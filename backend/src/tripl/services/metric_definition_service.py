@@ -80,7 +80,7 @@ _LIST_HARD_CAP = 1000
 # Ceiling on how many metrics ONE "collect now" click may sweep into its shared
 # batch. The fact-table dependency closure is transitive, so without this a click
 # on a metric in a long ratio chain can mark most of a project RUNNING and hand a
-# single Celery task more work than its soft_time_limit allows. Metrics past the
+# single worker task more work than its soft_time_limit allows. Metrics past the
 # cap simply stay on the scheduler.
 MAX_MANUAL_COLLECT_GROUP = 25
 
@@ -101,7 +101,7 @@ async def load_project_data_source(
     A ``sql`` metric's ``data_source_id`` selects the warehouse CREDENTIAL its
     free-text SELECT runs under. This check used to be a bare existence test with
     no project term, so an editor in project A could SAVE a metric against
-    project B's credential by supplying its UUID — and the catalog beat then ran
+    project B's credential by supplying its UUID — and the catalog scheduler then ran
     that query every five minutes, unattended, with nobody watching the result.
     Preview is a request the user sees; this is not.
 
@@ -119,7 +119,7 @@ async def load_project_data_source(
     colour-only PATCH on a metrics-only warehouse.
 
     Refusing by ownership still closes the hole the check was added for — an
-    editor supplying another project's data source UUID so the catalog beat runs
+    editor supplying another project's data source UUID so the catalog scheduler runs
     their free-text SELECT under it every five minutes, unattended.
 
     WHAT THIS STILL DOES NOT COVER. It is a SAVE-time door, and rows written
@@ -308,7 +308,7 @@ def _validate_fact_condition_type(
     column_type: str,
     role: str,
 ) -> None:
-    """Reject condition/operator mismatches before a metric reaches Celery.
+    """Reject condition/operator mismatches before a metric reaches the worker.
 
     Fact-table introspection normalises scalar types to ``number``, ``string``,
     ``bool`` and ``timestamp``. Unknown legacy types retain the collector's
@@ -1031,7 +1031,7 @@ def _collection_schedule(
     With no collected bucket, or with a bucket older than the latest complete
     interval, the metric is due now and ``next_collection_at`` is ``now``. When
     the latest complete bucket is present, the next dispatch becomes due at the
-    next interval boundary. Celery beat checks every five minutes, so the value
+    next interval boundary. The scheduler checks every five minutes, so the value
     is the earliest due boundary rather than a promise of second-exact execution.
 
     A metric in the error state is held back by the dispatcher's cooldown first,
@@ -1057,7 +1057,7 @@ def _collection_schedule(
     # alone, so the drilldown said "due now" for a metric the dispatcher would
     # skip for up to a full interval. Imported lazily, like the two
     # other scheduler reads in this module, to keep the request path out of the
-    # Celery import graph.
+    # worker import graph.
     from tripl.worker.tasks.metrics.schedule import metric_definition_cooldown_until
 
     cooldown_until = metric_definition_cooldown_until(metric, now=moment)
@@ -1288,7 +1288,7 @@ async def _clear_collected_metric_data(session: AsyncSession, metric: MetricDefi
     A material change is refused while the metric carries a live ``running``
     marker (see :func:`_reject_definition_change_during_collection`), and
     :func:`update_metric_definition` takes the dispatcher's advisory lock so a
-    beat tick cannot stamp that marker between the check and the deletes below.
+    scheduler tick cannot stamp that marker between the check and the deletes below.
     One window stays open and is meant to: a ``running`` marker older than
     ``STALE_ACTIVE_SCAN_JOB_TIMEOUT`` reads as dead, so if the worker that left
     it is somehow still alive, this clear does race it — the same trade the
@@ -1504,17 +1504,17 @@ async def update_metric_definition(
     data: MetricDefinitionUpdate,
 ) -> MetricDefinition:
     # Imported lazily, like this module's other scheduler reads, to keep the
-    # request path out of the Celery import graph.
+    # request path out of the worker import graph.
     from tripl.worker.tasks.metrics.schedule import _metric_collection_in_progress
 
     # A definition edit does the same read/check/write the dispatcher does —
     # read ``last_collection_status``, decide nothing is running, then write
-    # (here: delete the series and reset the marker). Unlocked, a beat tick could
+    # (here: delete the series and reset the marker). Unlocked, a scheduler tick could
     # stamp ``running`` and dispatch in the window between this read and the
     # commit at the bottom, and the clear would then wipe the marker the tick
     # just wrote and race the worker writing old-definition buckets.
     # So this takes the SAME advisory-lock key
-    # ``trigger_metric_collection`` and the beat use, and for the same reason;
+    # ``trigger_metric_collection`` and the scheduler use, and for the same reason;
     # the transaction-scoped lock is released by the commit below, which is the
     # write it has to cover. It MUST precede every ORM read in this transaction.
     # A presentation-only PATCH clears nothing and takes no lock, so a colour or
@@ -1747,7 +1747,7 @@ async def effective_manual_window(
     same thing as the structural 28-vs-210 gap this closes.
     """
     # Function-local for the reason every worker import in this module is:
-    # keeping the Celery stack out of the request path's import graph.
+    # keeping the worker stack out of the request path's import graph.
     from tripl.worker.tasks.metrics.metric_collect import (
         DEFAULT_COLLECTION_BUCKETS,
         compute_manual_collect_window,
@@ -1880,7 +1880,7 @@ async def trigger_metric_collection(
 
     Used by ``POST /projects/{slug}/metrics/{metric_id}/collect`` so a newly
     created metric shows a chart without waiting for the scheduler. The warehouse
-    query runs in the Celery worker, never in this request handler. A fact click
+    query runs in the worker, never in this request handler. A fact click
     expands to the active metric closure of every operand fact table, then one
     batch shares compatible source scans; different interval grids receive their
     own bounded manual window. ``event_composition`` has no interval, so it gets
@@ -1889,7 +1889,7 @@ async def trigger_metric_collection(
     has never stored a value for. Collection is idempotent (window-delete then
     upsert), so re-triggering never duplicates rows.
     """
-    # Imported here to avoid importing the Celery worker stack at module load.
+    # Imported here to avoid importing the worker stack at module load.
     from tripl.worker.tasks.metrics.metric_collect import (
         COLLECTION_STATUS_RUNNING,
         compute_manual_collect_window,
@@ -1898,7 +1898,7 @@ async def trigger_metric_collection(
 
     # This MUST precede every ORM read in the manual dispatch transaction. The
     # scheduler uses the same advisory-lock key, closing the read/check/write
-    # race between a manual click and a beat tick.
+    # race between a manual click and a scheduler tick.
     if not await _try_acquire_metric_dispatch_transaction_lock(session):
         await session.rollback()
         raise HTTPException(status_code=409, detail="Metric collection dispatcher is busy")
@@ -1967,7 +1967,7 @@ async def trigger_metric_collection(
             ),
             organization_id=org_id,
         )
-    except Exception as exc:  # broker unavailable, etc.
+    except Exception as exc:  # enqueue failed, etc.
         for definition in collection_group:
             # Through the model's own setter, never by assigning the two columns
             # here: ``mark_collection_error`` also stamps

@@ -10,30 +10,16 @@ release X vs <blank>".
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import datetime, timedelta
-from pathlib import Path
 
-import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from tripl.models import Base
 from tripl.models.event import Event
 from tripl.models.event_metric_breakdown import EventMetricBreakdown
 from tripl.models.release_regression import ReleaseRegression
-from tripl.tests.test_metrics_tasks import _create_scan_config
+from tripl.tests._metrics_world import _create_scan_config
 from tripl.worker.tasks.metrics.regression import _recalculate_release_regressions
-
-
-@pytest.fixture
-def factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'blank_version.db'}")
-    Base.metadata.create_all(engine)
-    try:
-        yield sessionmaker(engine, expire_on_commit=False)
-    finally:
-        engine.dispose()
 
 
 def _event(session: Session, project_id: uuid.UUID, event_type_id: uuid.UUID, name: str) -> Event:
@@ -50,9 +36,9 @@ def _event(session: Session, project_id: uuid.UUID, event_type_id: uuid.UUID, na
 
 
 def test_versionless_traffic_is_never_the_baseline_release(
-    factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
-    with factory() as session:
+    with sync_session_factory() as session:
         config = _create_scan_config(session, with_event_type=True)
         config.app_version_column = "app_version"
         assert config.event_type_id is not None

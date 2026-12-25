@@ -30,7 +30,7 @@ from tripl.models.alert_destination import AlertDestination, AlertDestinationTyp
 from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
 from tripl.services.alert_owner_routing import OWNER_EMAIL_REASON, build_owner_email
-from tripl.tests.test_alert_digest_timeline import _assert_strict_markdownv2
+from tripl.tests._alert_messages import _assert_strict_markdownv2
 from tripl.worker.tasks import alert_digest_send
 from tripl.worker.tasks import alerts_messages as am
 

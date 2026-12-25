@@ -1,6 +1,6 @@
 """Regressions for the alert SEND path (``worker/tasks/alerts.py``).
 
-The Telegram seeding these tests need already exists in ``test_alerting.py``
+The Telegram seeding these tests need already exists in ``_alert_world.py``
 and is imported rather than copied: a second copy of a 100-line delivery
 fixture stops matching the first the moment the model gains a column — and the
 model just gained one. What is covered here is what a send does to the DELIVERY
@@ -25,17 +25,13 @@ in ``EmailSettingsUpdate`` for the form that stores the value — because a
 single-file test of the answer is exactly what let the four sites disagree.
 """
 
-import ast
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
-from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
 
 from tripl.alert_templates import (
     ALERT_MESSAGE_FORMAT_PLAIN,
@@ -43,7 +39,6 @@ from tripl.alert_templates import (
     DIGEST_ALERT_MESSAGE_TEMPLATES,
 )
 from tripl.config import SMTP_SECURITY_STARTTLS
-from tripl.models import Base
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
@@ -51,12 +46,8 @@ from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
 from tripl.schemas.app_settings import EmailSettingsUpdate
 from tripl.services import app_settings_service
-from tripl.tests.test_alert_digest_delivery import _add_rule, _run_digest, _seed
-from tripl.tests.test_alerting import (
-    _retry_from_inbox,
-    _seed_telegram_length_case,
-    _telegram_units,
-)
+from tripl.tests._alert_digests import _add_rule, _digest_member, _run_digest, _seed
+from tripl.tests._alert_world import _retry_from_inbox, _seed_telegram_length_case, _telegram_units
 from tripl.worker.tasks import alerts
 from tripl.worker.tasks.alerts import TELEGRAM_DELIVERED_ITEM_IDS_KEY, _claim_delivery
 from tripl.worker.tasks.alerts_channels import _send_digest_to_destination
@@ -74,7 +65,7 @@ _TEMPLATE = "[tripl] ${matched_count} alerts\n${items_text}"
 
 
 def test_a_refused_telegram_message_counts_each_delivered_item_once(
-    tmp_path,
+    sync_session_factory,
     monkeypatch,
 ) -> None:
     """The failed delivery names the items that went out — not twice as many.
@@ -98,9 +89,6 @@ def test_a_refused_telegram_message_counts_each_delivered_item_once(
     text it can inject is the rule's message template, which prefixes EVERY
     part and would get the first message refused too.
     """
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch4_too_long.db'}")
-    Base.metadata.create_all(engine)
-    sync_session_factory = sessionmaker(engine, expire_on_commit=False)
 
     delivery_id, scope_names = _seed_telegram_length_case(
         sync_session_factory,
@@ -123,16 +111,7 @@ def test_a_refused_telegram_message_counts_each_delivered_item_once(
             raise ValueError(_TOO_LONG_ERROR)
         accepted.append(text)
 
-    monkeypatch.setitem(
-        alerts.send_alert_delivery.run.__globals__,
-        "_get_sync_session",
-        sync_session_factory,
-    )
-    monkeypatch.setitem(
-        alerts.send_alert_delivery.run.__globals__,
-        "_post_json",
-        telegram_post_json,
-    )
+    monkeypatch.setattr(alerts, "_post_json", telegram_post_json)
 
     result = alerts.send_alert_delivery.run(delivery_id)
 
@@ -167,12 +146,9 @@ def test_a_refused_telegram_message_counts_each_delivered_item_once(
         # back, which is the reason it can be quoted on its own.
         assert len(snapshot[TELEGRAM_DELIVERED_ITEM_IDS_KEY]) == reported
 
-    Base.metadata.drop_all(engine)
-    engine.dispose()
-
 
 def test_a_refused_retry_still_counts_what_the_earlier_attempt_sent(
-    tmp_path,
+    sync_session_factory,
     monkeypatch,
 ) -> None:
     """A resume that is refused immediately still reports the earlier messages.
@@ -189,9 +165,6 @@ def test_a_refused_retry_still_counts_what_the_earlier_attempt_sent(
     This one would stay green against the pre-fix code — it pins the half the
     bug did not break — so it belongs beside, not instead of, the test above.
     """
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch4_too_long_retry.db'}")
-    Base.metadata.create_all(engine)
-    sync_session_factory = sessionmaker(engine, expire_on_commit=False)
 
     delivery_id, scope_names = _seed_telegram_length_case(
         sync_session_factory,
@@ -212,16 +185,7 @@ def test_a_refused_retry_still_counts_what_the_earlier_attempt_sent(
             raise ValueError(_TOO_LONG_ERROR)
         accepted.append(text)
 
-    monkeypatch.setitem(
-        alerts.send_alert_delivery.run.__globals__,
-        "_get_sync_session",
-        sync_session_factory,
-    )
-    monkeypatch.setitem(
-        alerts.send_alert_delivery.run.__globals__,
-        "_post_json",
-        telegram_post_json,
-    )
+    monkeypatch.setattr(alerts, "_post_json", telegram_post_json)
 
     first = alerts.send_alert_delivery.run(delivery_id)
     assert first["status"] == "failed"
@@ -245,12 +209,9 @@ def test_a_refused_retry_still_counts_what_the_earlier_attempt_sent(
     assert reported == len(landed), error_message
     assert "0 message(s) of them in this attempt" in error_message
 
-    Base.metadata.drop_all(engine)
-    engine.dispose()
-
 
 def test_a_second_worker_handed_a_claimed_delivery_sends_nothing(
-    tmp_path,
+    sync_session_factory,
     monkeypatch,
 ) -> None:
     """Two workers, one delivery: the second must not put it in the chat again.
@@ -270,9 +231,6 @@ def test_a_second_worker_handed_a_claimed_delivery_sends_nothing(
     "sent", and ``posts`` holds the message the reader would have received a
     second time.
     """
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch4_claim.db'}")
-    Base.metadata.create_all(engine)
-    sync_session_factory = sessionmaker(engine, expire_on_commit=False)
 
     delivery_id, _scope_names = _seed_telegram_length_case(
         sync_session_factory,
@@ -302,16 +260,7 @@ def test_a_second_worker_handed_a_claimed_delivery_sends_nothing(
         claimed_at = held.claimed_at
         assert claimed_at is not None, "the first worker did not get the claim"
 
-    monkeypatch.setitem(
-        alerts.send_alert_delivery.run.__globals__,
-        "_get_sync_session",
-        sync_session_factory,
-    )
-    monkeypatch.setitem(
-        alerts.send_alert_delivery.run.__globals__,
-        "_post_json",
-        telegram_post_json,
-    )
+    monkeypatch.setattr(alerts, "_post_json", telegram_post_json)
 
     # Worker two: the reaper's redispatch of a row it believes stranded.
     result = alerts.send_alert_delivery.run(delivery_id)
@@ -329,12 +278,9 @@ def test_a_second_worker_handed_a_claimed_delivery_sends_nothing(
         assert persisted.error_message is None
         assert persisted.claimed_at == claimed_at
 
-    Base.metadata.drop_all(engine)
-    engine.dispose()
-
 
 def test_a_failed_attempt_releases_the_claim_so_a_retry_is_not_swallowed(
-    tmp_path,
+    sync_session_factory,
     monkeypatch,
 ) -> None:
     """The lease belongs to the attempt, not to the row.
@@ -349,9 +295,6 @@ def test_a_failed_attempt_releases_the_claim_so_a_retry_is_not_swallowed(
     ``send_alert_delivery`` and the retry below returns "already_claimed" with
     an empty ``posts``.
     """
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch4_claim_release.db'}")
-    Base.metadata.create_all(engine)
-    sync_session_factory = sessionmaker(engine, expire_on_commit=False)
 
     delivery_id, _scope_names = _seed_telegram_length_case(
         sync_session_factory,
@@ -374,16 +317,7 @@ def test_a_failed_attempt_releases_the_claim_so_a_retry_is_not_swallowed(
             raise RuntimeError("telegram said no")
         posts.append(str(body["text"]))
 
-    monkeypatch.setitem(
-        alerts.send_alert_delivery.run.__globals__,
-        "_get_sync_session",
-        sync_session_factory,
-    )
-    monkeypatch.setitem(
-        alerts.send_alert_delivery.run.__globals__,
-        "_post_json",
-        telegram_post_json,
-    )
+    monkeypatch.setattr(alerts, "_post_json", telegram_post_json)
 
     first = alerts.send_alert_delivery.run(delivery_id)
 
@@ -410,12 +344,9 @@ def test_a_failed_attempt_releases_the_claim_so_a_retry_is_not_swallowed(
         # some later path does hand back to a send task is claimable at once.
         assert persisted.claimed_at is None
 
-    Base.metadata.drop_all(engine)
-    engine.dispose()
-
 
 def test_a_claim_a_dead_worker_left_behind_expires_on_the_reapers_horizon(
-    tmp_path,
+    sync_session_factory,
     monkeypatch,
 ) -> None:
     """A lease outlives its worker, so it has to expire — on exactly one horizon.
@@ -434,9 +365,6 @@ def test_a_claim_a_dead_worker_left_behind_expires_on_the_reapers_horizon(
     re-opens the race the claim closes, a longer one refuses the reaper's own
     redispatch and burns a dispatch attempt on a no-op.
     """
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch4_claim_lease.db'}")
-    Base.metadata.create_all(engine)
-    sync_session_factory = sessionmaker(engine, expire_on_commit=False)
 
     delivery_id, _scope_names = _seed_telegram_length_case(
         sync_session_factory,
@@ -453,16 +381,7 @@ def test_a_claim_a_dead_worker_left_behind_expires_on_the_reapers_horizon(
     ) -> None:
         posts.append(str(body["text"]))
 
-    monkeypatch.setitem(
-        alerts.send_alert_delivery.run.__globals__,
-        "_get_sync_session",
-        sync_session_factory,
-    )
-    monkeypatch.setitem(
-        alerts.send_alert_delivery.run.__globals__,
-        "_post_json",
-        telegram_post_json,
-    )
+    monkeypatch.setattr(alerts, "_post_json", telegram_post_json)
 
     def leave_a_claim(age_minutes: float) -> None:
         """What a worker that claimed ``age_minutes`` ago and then died leaves."""
@@ -490,9 +409,6 @@ def test_a_claim_a_dead_worker_left_behind_expires_on_the_reapers_horizon(
         assert persisted.status == AlertDeliveryStatus.sent.value
         assert persisted.claimed_at is None
 
-    Base.metadata.drop_all(engine)
-    engine.dispose()
-
 
 def _set_destination_enabled(sync_session_factory, delivery_id: str, *, enabled: bool) -> str:
     """Flip a delivery's destination toggle the way the PATCH endpoint does.
@@ -511,7 +427,7 @@ def _set_destination_enabled(sync_session_factory, delivery_id: str, *, enabled:
 
 
 def test_a_delivery_is_not_sent_to_a_destination_switched_off_since_it_was_minted(
-    tmp_path,
+    sync_session_factory,
     monkeypatch,
 ) -> None:
     """The toggle is read when the message goes out, not when it was decided.
@@ -534,9 +450,6 @@ def test_a_delivery_is_not_sent_to_a_destination_switched_off_since_it_was_minte
     back on and retried, the same delivery ships. Without it a guard that
     failed every retry forever would pass just as well.
     """
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch4_disabled.db'}")
-    Base.metadata.create_all(engine)
-    sync_session_factory = sessionmaker(engine, expire_on_commit=False)
 
     delivery_id, _scope_names = _seed_telegram_length_case(
         sync_session_factory,
@@ -553,16 +466,7 @@ def test_a_delivery_is_not_sent_to_a_destination_switched_off_since_it_was_minte
     ) -> None:
         posts.append(str(body["text"]))
 
-    monkeypatch.setitem(
-        alerts.send_alert_delivery.run.__globals__,
-        "_get_sync_session",
-        sync_session_factory,
-    )
-    monkeypatch.setitem(
-        alerts.send_alert_delivery.run.__globals__,
-        "_post_json",
-        telegram_post_json,
-    )
+    monkeypatch.setattr(alerts, "_post_json", telegram_post_json)
 
     # The operator switches the destination off while the delivery is still
     # queued — the only way this row can exist at all.
@@ -598,12 +502,9 @@ def test_a_delivery_is_not_sent_to_a_destination_switched_off_since_it_was_minte
     assert second["status"] == "sent"
     assert len(posts) == 1, "a re-enabled destination still refused the delivery"
 
-    Base.metadata.drop_all(engine)
-    engine.dispose()
-
 
 def test_a_digest_member_whose_destination_went_off_fails_without_a_message(
-    tmp_path,
+    sync_session_factory,
     monkeypatch,
 ) -> None:
     """The scheduled digest had the identical hole, and takes the identical guard.
@@ -621,9 +522,6 @@ def test_a_digest_member_whose_destination_went_off_fails_without_a_message(
     would have received. The re-enabled run afterwards is the fixture's own
     proof that nothing else in this seed was stopping the send.
     """
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch4_disabled_digest.db'}")
-    Base.metadata.create_all(engine)
-    sync_session_factory = sessionmaker(engine, expire_on_commit=False)
 
     with sync_session_factory() as session:
         # Reused rather than rebuilt: this is the Slack destination + rule the
@@ -692,9 +590,6 @@ def test_a_digest_member_whose_destination_went_off_fails_without_a_message(
 
     assert second["sent"] == 1
     assert len(posts_after) == 1, "a re-enabled destination still refused the digest"
-
-    Base.metadata.drop_all(engine)
-    engine.dispose()
 
 
 # A 12-item digest of which a previous attempt already put 8 in the chat. Eight
@@ -765,7 +660,7 @@ def _half_sent_telegram_digest(
 
 
 def test_a_resumed_telegram_digest_still_summarises_the_whole_digest(
-    tmp_path,
+    sync_session_factory,
     monkeypatch,
 ) -> None:
     """The retried message describes the digest, not the leftovers it carries.
@@ -787,9 +682,6 @@ def test_a_resumed_telegram_digest_still_summarises_the_whole_digest(
     "fix" that summarised the whole digest by re-sending the whole digest would
     be no fix, and this is where that would show.
     """
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch4_digest_resume.db'}")
-    Base.metadata.create_all(engine)
-    sync_session_factory = sessionmaker(engine, expire_on_commit=False)
 
     delivery_id, scope_names = _seed_telegram_length_case(
         sync_session_factory,
@@ -817,16 +709,7 @@ def test_a_resumed_telegram_digest_still_summarises_the_whole_digest(
             raise ValueError(_TOO_LONG_ERROR)
         posts.append(text)
 
-    monkeypatch.setitem(
-        alerts.send_alert_delivery.run.__globals__,
-        "_get_sync_session",
-        sync_session_factory,
-    )
-    monkeypatch.setitem(
-        alerts.send_alert_delivery.run.__globals__,
-        "_post_json",
-        telegram_post_json,
-    )
+    monkeypatch.setattr(alerts, "_post_json", telegram_post_json)
 
     result = alerts.send_alert_delivery.run(delivery_id)
 
@@ -869,12 +752,9 @@ def test_a_resumed_telegram_digest_still_summarises_the_whole_digest(
         assert isinstance(snapshot, dict)
         assert len(snapshot[TELEGRAM_DELIVERED_ITEM_IDS_KEY]) == len(scope_names)
 
-    Base.metadata.drop_all(engine)
-    engine.dispose()
-
 
 def test_a_resumed_telegram_digest_does_not_regenerate_its_ai_note(
-    tmp_path,
+    sync_session_factory,
     monkeypatch,
 ) -> None:
     """The note rode out on the first message, so the resume neither asks nor repeats.
@@ -892,9 +772,6 @@ def test_a_resumed_telegram_digest_does_not_regenerate_its_ai_note(
     ``if is_digest and rule.ai_explanation_enabled and not is_demo_project:``
     and the second delivery's two assertions both fail.
     """
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch4_digest_resume_ai.db'}")
-    Base.metadata.create_all(engine)
-    sync_session_factory = sessionmaker(engine, expire_on_commit=False)
 
     posts: list[str] = []
     asked: list[str] = []
@@ -913,21 +790,8 @@ def test_a_resumed_telegram_digest_does_not_regenerate_its_ai_note(
         asked.append(str(delivery.id))
         return _AI_NOTE
 
-    monkeypatch.setitem(
-        alerts.send_alert_delivery.run.__globals__,
-        "_get_sync_session",
-        sync_session_factory,
-    )
-    monkeypatch.setitem(
-        alerts.send_alert_delivery.run.__globals__,
-        "_post_json",
-        telegram_post_json,
-    )
-    monkeypatch.setitem(
-        alerts.send_alert_delivery.run.__globals__,
-        "_build_ai_explanation",
-        build_ai_explanation,
-    )
+    monkeypatch.setattr(alerts, "_post_json", telegram_post_json)
+    monkeypatch.setattr(alerts, "_build_ai_explanation", build_ai_explanation)
 
     fresh_id, _fresh_names = _seed_telegram_length_case(
         sync_session_factory,
@@ -965,65 +829,12 @@ def test_a_resumed_telegram_digest_does_not_regenerate_its_ai_note(
     assert asked == [fresh_id], "a resume re-asked the model for a note the reader already has"
     assert _AI_NOTE not in "\n".join(posts), "the resume printed the note a second time"
 
-    Base.metadata.drop_all(engine)
-    engine.dispose()
-
 
 # ── a failed digest group must not erase a later group's body ──
 
 
-def _digest_member(
-    session,
-    *,
-    config,
-    destination,
-    rule,
-    scope_name: str,
-    created_at: datetime,
-) -> AlertDelivery:
-    """One `pending` digest member of ``destination``, carrying one item.
-
-    The shape the flush mints: an ordinary delivery row whose only record of
-    digest-ness is ``payload_snapshot["digest"]`` — the key ``send_alert_digest``
-    actually reads. ``created_at`` is passed in rather than defaulted because
-    the task orders its batch by it, and the defect under test only exists in
-    one of the two orders.
-    """
-    delivery = AlertDelivery(
-        id=uuid.uuid4(),
-        project_id=config.project_id,
-        scan_config_id=config.id,
-        destination_id=destination.id,
-        rule_id=rule.id,
-        channel="slack",
-        status="pending",
-        matched_count=1,
-        created_at=created_at,
-        payload_snapshot={"digest": True},
-    )
-    session.add(delivery)
-    session.add(
-        AlertDeliveryItem(
-            id=uuid.uuid4(),
-            delivery_id=delivery.id,
-            scope_type="event",
-            scope_ref=f"event-{scope_name}",
-            scope_name=scope_name,
-            bucket=datetime(2026, 4, 11, 9, tzinfo=UTC),
-            direction="drop",
-            actual_count=15403,
-            expected_count=32048,
-            absolute_delta=16645,
-            percent_delta=51.9,
-            details_path=f"https://tripl.example.com/p/digest/monitoring/event/{uuid.uuid4()}",
-        )
-    )
-    return delivery
-
-
 def _run_digest_refusing_one_format(
     monkeypatch,
-    sync_session_factory,
     delivery_ids: list[str],
     *,
     refused_format: str,
@@ -1051,7 +862,6 @@ def _run_digest_refusing_one_format(
             raise RuntimeError("slack said no")
         posts.append((text, message_format))
 
-    monkeypatch.setattr(digest_module, "_get_sync_session", sync_session_factory)
     monkeypatch.setattr(alerts_module, "_send_slack_message", fake_slack)
     monkeypatch.setattr(
         alerts_module, "_resolve_slack_webhook", lambda destination: "https://hooks.slack.com/x"
@@ -1060,7 +870,7 @@ def _run_digest_refusing_one_format(
 
 
 def test_a_failed_digest_group_does_not_erase_the_next_groups_rendered_body(
-    tmp_path,
+    sync_session_factory,
     monkeypatch,
 ) -> None:
     """The member that DID get its message keeps the body it sent.
@@ -1085,9 +895,6 @@ def test_a_failed_digest_group_does_not_erase_the_next_groups_rendered_body(
     empty body for a message the reader received, and ``_recent_alert_history``
     tells the model nothing was said about these scopes this morning.
     """
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch4_digest_rollback.db'}")
-    Base.metadata.create_all(engine)
-    sync_session_factory = sessionmaker(engine, expire_on_commit=False)
 
     with sync_session_factory() as session:
         # Reused rather than rebuilt, like the disabled-destination case above:
@@ -1142,7 +949,6 @@ def test_a_failed_digest_group_does_not_erase_the_next_groups_rendered_body(
 
     result, posts, attempted = _run_digest_refusing_one_format(
         monkeypatch,
-        sync_session_factory,
         [refused_id, survivor_id],
         refused_format=ALERT_MESSAGE_FORMAT_PLAIN,
     )
@@ -1184,9 +990,6 @@ def test_a_failed_digest_group_does_not_erase_the_next_groups_rendered_body(
         failed_snapshot = failed.payload_snapshot or {}
         assert "checkout:submit" in str(failed_snapshot.get("rendered_message") or "")
 
-    Base.metadata.drop_all(engine)
-    engine.dispose()
-
 
 # ── the digest's own single-flight claim (from the digest side) ──
 
@@ -1197,7 +1000,7 @@ _EARLIER_FAILURE = "slack said no at 09:00"
 
 
 def test_a_digest_member_another_worker_owns_is_dropped_from_the_batch(
-    tmp_path,
+    sync_session_factory,
     monkeypatch,
 ) -> None:
     """The digest sends the members it could claim, and only those.
@@ -1230,9 +1033,6 @@ def test_a_digest_member_another_worker_owns_is_dropped_from_the_batch(
     owned — which is the duplicate section in the reader's channel that the
     claim was added for.
     """
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch4_digest_claim.db'}")
-    Base.metadata.create_all(engine)
-    sync_session_factory = sessionmaker(engine, expire_on_commit=False)
 
     with sync_session_factory() as session:
         # Reused rather than rebuilt, like the two digest cases above: this is
@@ -1344,9 +1144,6 @@ def test_a_digest_member_another_worker_owns_is_dropped_from_the_batch(
     assert second["sent"] == 0
     assert posts_after == [], "the reader was sent the same section a second time"
 
-    Base.metadata.drop_all(engine)
-    engine.dispose()
-
 
 # What an operator types into Settings -> Email -> Default From when they want
 # the alert to arrive from a name rather than a bare mailbox. ``EmailMessage``
@@ -1398,22 +1195,17 @@ def _retarget_at_email_destination(sync_session_factory, delivery_id: str) -> No
 
 
 def _email_send_harness(
-    tmp_path,
+    sync_session_factory,
     monkeypatch,
     *,
-    db_name: str,
     default_from: str,
 ):
     """One pending email delivery with the send task wired to it and no socket.
 
-    Returns the engine, the session factory, the delivery id, and the list that
+    Returns the delivery id and the list that
     collects every kwarg set ``_send_email_message`` is called with — empty is
     the assertion that nothing was handed to SMTP at all.
     """
-    engine = create_engine(f"sqlite:///{tmp_path / db_name}")
-    Base.metadata.create_all(engine)
-    sync_session_factory = sessionmaker(engine, expire_on_commit=False)
-
     delivery_id, _scope_names = _seed_telegram_length_case(
         sync_session_factory,
         item_count=2,
@@ -1430,21 +1222,12 @@ def _email_send_harness(
         "get_email_config_sync",
         lambda *_args, **_kwargs: _email_config(default_from),
     )
-    monkeypatch.setitem(
-        alerts.send_alert_delivery.run.__globals__,
-        "_get_sync_session",
-        sync_session_factory,
-    )
-    monkeypatch.setitem(
-        alerts.send_alert_delivery.run.__globals__,
-        "_send_email_message",
-        lambda **kwargs: sent.append(kwargs),
-    )
-    return engine, sync_session_factory, delivery_id, sent
+    monkeypatch.setattr(alerts, "_send_email_message", lambda **kwargs: sent.append(kwargs))
+    return delivery_id, sent
 
 
 def test_a_display_name_default_from_delivers_the_alert_instead_of_failing_it(
-    tmp_path,
+    sync_session_factory,
     monkeypatch,
 ) -> None:
     """The send path accepts the sender both diagnostics told the operator was fine.
@@ -1468,10 +1251,9 @@ def test_a_display_name_default_from_delivers_the_alert_instead_of_failing_it(
     dropped the display name would still deliver — to a reader who no longer
     sees who it is from.
     """
-    engine, sync_session_factory, delivery_id, sent = _email_send_harness(
-        tmp_path,
+    delivery_id, sent = _email_send_harness(
+        sync_session_factory,
         monkeypatch,
-        db_name="batch4_sender_display_name.db",
         default_from=_DISPLAY_NAME_FROM,
     )
 
@@ -1496,12 +1278,9 @@ def test_a_display_name_default_from_delivers_the_alert_instead_of_failing_it(
         assert persisted.error_message is None
         assert persisted.claimed_at is None
 
-    Base.metadata.drop_all(engine)
-    engine.dispose()
-
 
 def test_a_default_from_with_no_at_sign_still_fails_before_any_smtp_call(
-    tmp_path,
+    sync_session_factory,
     monkeypatch,
 ) -> None:
     """The check is loosened, not deleted — the other way to make the test above pass.
@@ -1519,10 +1298,9 @@ def test_a_default_from_with_no_at_sign_still_fails_before_any_smtp_call(
     transport untouched — a check that runs after the SMTP call would leave the
     operator a failed delivery AND a half-open conversation with the relay.
     """
-    engine, sync_session_factory, delivery_id, sent = _email_send_harness(
-        tmp_path,
+    delivery_id, sent = _email_send_harness(
+        sync_session_factory,
         monkeypatch,
-        db_name="batch4_sender_no_at_sign.db",
         default_from="not-an-address",
     )
 
@@ -1542,9 +1320,6 @@ def test_a_default_from_with_no_at_sign_still_fails_before_any_smtp_call(
         assert persisted.status == AlertDeliveryStatus.failed.value
         assert "From: address is invalid" in (persisted.error_message or "")
         assert persisted.claimed_at is None, "a lease left behind makes Inbox Retry a no-op"
-
-    Base.metadata.drop_all(engine)
-    engine.dispose()
 
 
 def _digest_email_destination() -> AlertDestination:
@@ -1651,142 +1426,85 @@ def test_the_settings_form_accepts_exactly_the_senders_the_send_path_accepts() -
     )
 
 
-def _session_commits_in(node: ast.AST, *, via: frozenset[str]) -> list[tuple[str, int]]:
-    """Every point inside ``node`` where the delivery's own session is committed.
+@pytest.mark.parametrize(
+    ("channel", "settings", "response"),
+    [
+        (
+            "jira",
+            {
+                "jira_base_url": "https://example.atlassian.net",
+                "jira_auth_email": "alice@example.com",
+                "jira_api_token_encrypted": "api-token-1",
+                "jira_project_key": "ENG",
+                "jira_issue_type": "Task",
+            },
+            {"id": "10001", "key": "ENG-1"},
+        ),
+        (
+            "linear",
+            {"linear_api_key_encrypted": "lin_api_xyz", "linear_team_id": "team-eng-1"},
+            {
+                "data": {
+                    "issueCreate": {
+                        "success": True,
+                        "issue": {"id": "10001", "identifier": "ENG-1"},
+                    }
+                }
+            },
+        ),
+    ],
+)
+def test_a_worker_killed_after_creating_a_ticket_does_not_create_a_second_one(
+    sync_session_factory,
+    monkeypatch,
+    channel: str,
+    settings: dict[str, str],
+    response: dict[str, object],
+) -> None:
+    """The external id is committed before ``status=sent``, so a re-run finds it.
 
-    One level of indirection is resolved, because not every commit is written
-    inline: a call to a module-level function of ``alerts.py`` whose own body
-    commits counts as a commit here. That is how Telegram banks each accepted
-    message (``_record_delivered_items``), and a scan that only looked for
-    ``session.commit()`` would report that branch as writing nothing.
+    The kill is a ``BaseException`` out of the terminal write: the task's own
+    ``except Exception`` must not get to record anything, as it would not after
+    a SIGKILL.
     """
-    hits: list[tuple[str, int]] = []
-    for sub in ast.walk(node):
-        if not isinstance(sub, ast.Call):
-            continue
-        func = sub.func
-        if (
-            isinstance(func, ast.Attribute)
-            and func.attr == "commit"
-            and isinstance(func.value, ast.Name)
-            and func.value.id == "session"
-        ):
-            hits.append(("session.commit()", sub.lineno))
-        elif isinstance(func, ast.Name) and func.id in via:
-            hits.append((f"{func.id}()", sub.lineno))
-    return hits
-
-
-def _commits_per_destination_branch() -> dict[str, list[tuple[str, int]]]:
-    """What each ``destination.type ==`` branch of ``send_alert_delivery`` commits itself.
-
-    Read off the source rather than by running a send per channel, because the
-    question is about every channel at once, including the two that need live
-    Jira and Linear credentials to reach their commit at all. Only each
-    branch's own body is scanned: the terminal ``status=sent`` commit sits
-    after the if/elif chain and belongs to no branch.
-    """
-    module = ast.parse(Path(alerts.__file__).read_text(encoding="utf-8"))
-    committing_helpers = frozenset(
-        node.name
-        for node in module.body
-        if isinstance(node, ast.FunctionDef)
-        and node.name != "send_alert_delivery"
-        and _session_commits_in(node, via=frozenset())
+    delivery_id, _scope_names = _seed_telegram_length_case(
+        sync_session_factory, item_count=1, message_template=_TEMPLATE
     )
-    send = next(
-        node
-        for node in module.body
-        if isinstance(node, ast.FunctionDef) and node.name == "send_alert_delivery"
-    )
-    branches: dict[str, list[tuple[str, int]]] = {}
-    for node in ast.walk(send):
-        if not isinstance(node, ast.If) or not isinstance(node.test, ast.Compare):
-            continue
-        left = node.test.left
-        comparators = node.test.comparators
-        if (
-            isinstance(left, ast.Attribute)
-            and left.attr == "type"
-            and isinstance(left.value, ast.Name)
-            and left.value.id == "destination"
-            and len(comparators) == 1
-            and isinstance(comparators[0], ast.Attribute)
-            and isinstance(comparators[0].value, ast.Name)
-            and comparators[0].value.id == "AlertDestinationType"
-        ):
-            branches[comparators[0].attr] = [
-                hit
-                for statement in node.body
-                for hit in _session_commits_in(statement, via=committing_helpers)
-            ]
-    return branches
+    with sync_session_factory() as session:
+        delivery = session.get(AlertDelivery, uuid.UUID(delivery_id))
+        assert delivery is not None
+        destination = session.get(AlertDestination, delivery.destination_id)
+        assert destination is not None
+        delivery.channel = destination.type = channel
+        for name, value in settings.items():
+            setattr(destination, name, value)
+        session.commit()
 
+    created: list[str] = []
 
-# The word a sentence about the send path uses for each branch: prose about
-# what the Jira and Linear branches do says "ticket", not "jira/linear".
-_CHANNEL_PROSE_WORDS: dict[str, tuple[str, ...]] = {
-    "slack": ("slack",),
-    "telegram": ("telegram",),
-    "webhook": ("webhook",),
-    "email": ("email",),
-    "jira": ("jira", "ticket"),
-    "linear": ("linear", "ticket"),
-    "demo_sink": ("demo_sink", "demo sink"),
-}
+    def create_ticket(url: str, body: dict[str, object], headers: object = None) -> object:
+        created.append(url)
+        return response
 
+    def killed(*_args: object, **_kwargs: object) -> None:
+        raise SystemExit
 
-def test_the_claim_names_only_the_channels_whose_first_commit_is_status_sent() -> None:
-    """The argument for the claim is a per-channel fact, and it has to be the true one.
+    monkeypatch.setattr(alerts, "_post_json", create_ticket)
+    monkeypatch.setattr(alerts, "_reject_private_target", lambda url, *, field: None)
+    with monkeypatch.context() as crash:
+        crash.setattr(alerts, "_finish_sent", killed)
+        with pytest.raises(SystemExit):
+            alerts.send_alert_delivery.run(delivery_id)
 
-    :func:`_claim_delivery` exists because nothing in the row itself keeps a
-    second worker out, and the docstring makes that case by naming the channels
-    whose first commit is the terminal ``status=sent`` one. As shipped it named
-    the ticket paths among them, and those are the two that commit BEFORE it —
-    one ``payload_snapshot`` commit each, immediately after the create call
-    returns, holding the external issue id the re-run guard reads. Someone
-    auditing duplicate-ticket risk on the strength of that sentence concludes
-    the ticket paths have no crash-window protection, or deletes the commit
-    that provides it as redundant.
+    with sync_session_factory() as session:
+        stranded = session.get(AlertDelivery, uuid.UUID(delivery_id))
+        assert stranded is not None
+        assert stranded.status == AlertDeliveryStatus.pending.value
+        assert stranded.payload_snapshot["external_issue_id"] == "10001"
+        assert stranded.payload_snapshot["external_issue_key"] == "ENG-1"
+        # The dead worker's lease, run out.
+        stranded.claimed_at = None
+        session.commit()
 
-    So the prose is checked against the branches, in both directions. Put
-    "ticket" back in the clause ending "and the first commit is the
-    ``status=sent`` one" and the first loop goes red on the Jira and Linear
-    commits it would then be denying. Delete either of those commits — the move
-    the false sentence invites — and the second block goes red instead, because
-    the paragraph would then promise a commit that is not there.
-    """
-    doc = " ".join((_claim_delivery.__doc__ or "").split())
-    head, marker, _rest = doc.partition("and the first commit is the ``status=sent`` one")
-    assert marker, (
-        "the sentence this guard reads has been rewritten — re-point it at the clause "
-        "naming the channels that commit nothing before the terminal write"
-    )
-    # The aside between the em dashes, which is where the channels are named.
-    clause = head.rsplit("—", 1)[-1].lower()
-
-    branches = _commits_per_destination_branch()
-    assert {"slack", "telegram", "webhook", "jira", "linear"} <= set(branches), (
-        f"the branch scan resolved {sorted(branches)}; this guard guards nothing"
-    )
-
-    for channel, hits in sorted(branches.items()):
-        if not hits:
-            continue
-        for word in _CHANNEL_PROSE_WORDS.get(channel, (channel,)):
-            assert word not in clause, (
-                f"the claim's docstring puts the {channel} path among those whose first "
-                f"commit is status=sent, but that branch commits at {hits} first — a "
-                "reader auditing duplicate sends is told those commits do not exist"
-            )
-
-    for ticket_channel in ("jira", "linear"):
-        assert branches[ticket_channel], (
-            f"the {ticket_channel} branch no longer commits before status=sent, so the "
-            "docstring's sentence about the ticket paths recording the external issue id "
-            "in a commit of their own has become the false one"
-        )
-    assert "ticket" in doc.lower() and "external issue id" in doc.lower(), (
-        "the ticket paths' own commit is no longer described anywhere in the claim's "
-        "docstring — which is the state in which it came to say status=sent was their first"
-    )
+    assert alerts.send_alert_delivery.run(delivery_id)["status"] == "sent"
+    assert len(created) == 1, "the re-run filed a second ticket"

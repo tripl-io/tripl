@@ -17,9 +17,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.schemas.plan_revision import PlanRevisionCreate
 from tripl.services import plan_branch_service, plan_revision_service
+from tripl.tests._pg_app import _PgApp
+from tripl.tests._pg_app import pg_app as pg_app
+from tripl.tests._plan_branches import _seed_plan
 from tripl.tests.conftest import TestSessionLocal, engine
-from tripl.tests.test_merge_races_pg import _PgApp, pg_app  # noqa: F401
-from tripl.tests.test_plan_branches import _seed_plan
 
 
 @pytest.mark.asyncio
@@ -61,7 +62,7 @@ async def test_the_snapshot_reads_in_a_consistent_read_session_of_its_own(
 @pytest.mark.postgres
 @pytest.mark.asyncio
 async def test_a_plan_write_committed_mid_snapshot_stays_out_of_all_of_it(
-    pg_app: _PgApp,  # noqa: F811
+    pg_app: _PgApp,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     client, slug = pg_app.client, "pg-revision-read"

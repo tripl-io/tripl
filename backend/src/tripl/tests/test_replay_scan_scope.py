@@ -3,21 +3,17 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import timedelta
-from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.adapters.base import ColumnInfo
 from tripl.core.analyzers.event_generator import GenerationResult
-from tripl.models import Base
 from tripl.models.event_metric import EventMetric
 from tripl.models.scan_config import ScanConfig
-from tripl.tests.test_replay_live_catalog import (
+from tripl.tests._replay_catalog import (
     _BUCKET,
     _TEMPLATED,
     _Adapter,
@@ -32,14 +28,6 @@ from tripl.worker.tasks.metrics import tasks as metrics
 from tripl.worker.tasks.metrics.generation import ReplayGenerationResult, groups_in_scan
 
 _COLUMNS = ["event_name", "user_id", "kind"]
-
-
-@pytest.fixture
-def session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'replay_scan_scope.db'}")
-    Base.metadata.create_all(engine)
-    yield sessionmaker(engine, expire_on_commit=False)
-    engine.dispose()
 
 
 def _seed_two_scans_types(factory: sessionmaker[Session], evidence: str) -> ScanConfig:
@@ -89,18 +77,18 @@ class _BreakdownRecorder(_Adapter):
 @pytest.mark.parametrize("evidence", ["snapshot", "stored metrics", "rows only"])
 @pytest.mark.parametrize("mobile_arrives", [False, True])
 def test_only_types_the_replay_meets_add_breakdown_columns(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
     monkeypatch: pytest.MonkeyPatch,
     evidence: str,
     mobile_arrives: bool,
 ) -> None:
-    config = _seed_two_scans_types(session_factory, evidence)
+    config = _seed_two_scans_types(sync_session_factory, evidence)
     rows: list[tuple[object, ...]] = [(_BUCKET, "Login", "u1", "pv", 3)]
     if mobile_arrives:
         rows.append((_BUCKET, "Tap", "u1", "mobile", 2))
     adapter = _BreakdownRecorder(rows)
 
-    _replay(session_factory, monkeypatch, config, adapter)
+    _replay(sync_session_factory, monkeypatch, config, adapter)
 
     assert set(adapter.queried) == ({"user_id", "event_name"} if mobile_arrives else {"user_id"})
 
@@ -120,12 +108,12 @@ class _JsonAdapter(_Adapter):
     ],
 )
 def test_json_sampling_reads_only_events_of_the_scan(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
     monkeypatch: pytest.MonkeyPatch,
     evidence: str,
     sampled: set[str],
 ) -> None:
-    config = _seed_two_scans_types(session_factory, evidence)
+    config = _seed_two_scans_types(sync_session_factory, evidence)
     offered: list[str] = []
 
     def _record(
@@ -135,7 +123,7 @@ def test_json_sampling_reads_only_events_of_the_scan(
         return json_value_path_map
 
     monkeypatch.setattr(metrics, "_augment_json_value_paths_for_replay_tokens", _record)
-    _replay(session_factory, monkeypatch, config, _JsonAdapter(_COLUMNS, []))
+    _replay(sync_session_factory, monkeypatch, config, _JsonAdapter(_COLUMNS, []))
 
     type_of = {"user_id": "pv", "event_name": "mobile"}
     assert {type_of[column] for column in offered} == sampled

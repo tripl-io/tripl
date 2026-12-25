@@ -11,8 +11,8 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 import pytest
-from sqlalchemy import create_engine, event, select
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy import event, select
+from sqlalchemy.orm import Session
 
 from tripl.core.analyzers._event_generator_merge import (
     _merge_event_into_group,
@@ -21,7 +21,6 @@ from tripl.core.analyzers._event_generator_merge import (
 from tripl.core.analyzers._event_generator_variables import build_variable_index
 from tripl.core.analyzers._variable_value_drift import detect_variable_value_drifts
 from tripl.core.property_drift import detect_event_property_drifts
-from tripl.models import Base
 from tripl.models.event import Event
 from tripl.models.event_field_value import EventFieldValue
 from tripl.models.event_type import EventType
@@ -30,7 +29,6 @@ from tripl.models.project import Project
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
 from tripl.models.variable_value import VariableValue
-from tripl.tests._sqlite import enable_sqlite_foreign_keys
 
 
 @dataclass
@@ -51,81 +49,76 @@ class _World:
 
 
 @pytest.fixture
-def world() -> Iterator[_World]:
-    engine = create_engine("sqlite:///:memory:")
-    enable_sqlite_foreign_keys(engine)
-    Base.metadata.create_all(engine)
-    with sessionmaker(engine, expire_on_commit=False)() as session:
-        project = Project(id=uuid.uuid4(), name="Contexts", slug="contexts", description="")
-        session.add(project)
-        session.flush()
-        event_type = EventType(
-            id=uuid.uuid4(), project_id=project.id, name="track", display_name="Track"
+def world(sync_session: Session) -> _World:
+    project = Project(id=uuid.uuid4(), name="Contexts", slug="contexts", description="")
+    sync_session.add(project)
+    sync_session.flush()
+    event_type = EventType(
+        id=uuid.uuid4(), project_id=project.id, name="track", display_name="Track"
+    )
+    variable = Variable(
+        id=uuid.uuid4(),
+        project_id=project.id,
+        name="locale",
+        source_name="payload.locale",
+        variable_type="string",
+        allowed_values=["en"],
+    )
+    sync_session.add_all([event_type, variable])
+    sync_session.flush()
+    field = FieldDefinition(
+        id=uuid.uuid4(),
+        event_type_id=event_type.id,
+        name="payload",
+        display_name="Payload",
+        field_type="string",
+    )
+    events = [
+        Event(id=uuid.uuid4(), project_id=project.id, event_type_id=event_type.id, name=name)
+        for name in ("Source", "Target", "Bystander")
+    ]
+    sync_session.add_all([field, *events])
+    sync_session.flush()
+    for row in events:
+        sync_session.add_all(
+            [
+                EventFieldValue(
+                    id=uuid.uuid4(),
+                    event_id=row.id,
+                    field_definition_id=field.id,
+                    value="${locale}",
+                ),
+                VariableValue(
+                    id=uuid.uuid4(),
+                    project_id=project.id,
+                    variable_id=variable.id,
+                    event_id=row.id,
+                    field_definition_id=field.id,
+                    source_column="payload",
+                    values=["en"],
+                ),
+                VariableEventValueOverride(
+                    id=uuid.uuid4(),
+                    project_id=project.id,
+                    variable_id=variable.id,
+                    event_id=row.id,
+                    required=True,
+                ),
+            ]
         )
-        variable = Variable(
-            id=uuid.uuid4(),
-            project_id=project.id,
-            name="locale",
-            source_name="payload.locale",
-            variable_type="string",
-            allowed_values=["en"],
-        )
-        session.add_all([event_type, variable])
-        session.flush()
-        field = FieldDefinition(
-            id=uuid.uuid4(),
-            event_type_id=event_type.id,
-            name="payload",
-            display_name="Payload",
-            field_type="string",
-        )
-        events = [
-            Event(id=uuid.uuid4(), project_id=project.id, event_type_id=event_type.id, name=name)
-            for name in ("Source", "Target", "Bystander")
-        ]
-        session.add_all([field, *events])
-        session.flush()
-        for row in events:
-            session.add_all(
-                [
-                    EventFieldValue(
-                        id=uuid.uuid4(),
-                        event_id=row.id,
-                        field_definition_id=field.id,
-                        value="${locale}",
-                    ),
-                    VariableValue(
-                        id=uuid.uuid4(),
-                        project_id=project.id,
-                        variable_id=variable.id,
-                        event_id=row.id,
-                        field_definition_id=field.id,
-                        source_column="payload",
-                        values=["en"],
-                    ),
-                    VariableEventValueOverride(
-                        id=uuid.uuid4(),
-                        project_id=project.id,
-                        variable_id=variable.id,
-                        event_id=row.id,
-                        required=True,
-                    ),
-                ]
-            )
-        session.commit()
-        source, target, bystander = events
-        built = _World(
-            session=session,
-            project_id=project.id,
-            field_id=field.id,
-            variable_id=variable.id,
-            source_id=source.id,
-            target_id=target.id,
-            bystander_id=bystander.id,
-        )
-        session.expunge_all()
-        yield built
-    engine.dispose()
+    sync_session.commit()
+    source, target, bystander = events
+    built = _World(
+        session=sync_session,
+        project_id=project.id,
+        field_id=field.id,
+        variable_id=variable.id,
+        source_id=source.id,
+        target_id=target.id,
+        bystander_id=bystander.id,
+    )
+    sync_session.expunge_all()
+    return built
 
 
 def _plain_select(world: _World) -> None:

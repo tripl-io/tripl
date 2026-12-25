@@ -28,20 +28,19 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 import pytest
 from cryptography.fernet import Fernet
 from httpx import AsyncClient
-from sqlalchemy import create_engine, select, update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl import crypto
 from tripl.config import DEPLOYMENT_SELF_HOSTED, settings
 from tripl.core.adapters.base import ColumnInfo
+from tripl.core.adapters.registry import set_adapter_factory
 from tripl.middleware.org_context import OrgRef, bind_org, reset_org
-from tripl.models import Base
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination
@@ -59,8 +58,8 @@ from tripl.models.scan_job import ScanJob
 from tripl.models.user import User
 from tripl.services import alert_owner_notify_service, alert_owner_routing, incident_summary_service
 from tripl.tests._incident_summary_seed import GOOD_REPLY, FakeLlm, registered_user, seed_incident
-from tripl.tests._sqlite import enable_sqlite_foreign_keys
 from tripl.tests.conftest import TestSessionLocal
+from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks import alert_owner_notify, alerts, alerts_digest
 from tripl.worker.tasks import scan as scan_tasks
 from tripl.worker.tasks.metrics import tasks as metrics_tasks
@@ -167,23 +166,15 @@ def _settings_rows() -> tuple[list[Organization], list[AppSetting]]:
 
 
 @pytest.fixture
-def worker_db(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'worker_org_wiring.db'}")
-    enable_sqlite_foreign_keys(engine)
-    # ``create_all`` seeds the default organization; Alpha and Beta join it.
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
+def worker_db(sync_session_factory: sessionmaker[Session]) -> sessionmaker[Session]:
+    # The schema seeds the default organization; Alpha and Beta join it.
     orgs, rows = _settings_rows()
-    with factory() as session:
+    with sync_session_factory() as session:
         session.add_all(orgs)
         session.commit()
         session.add_all(rows)
         session.commit()
-    try:
-        yield factory
-    finally:
-        Base.metadata.drop_all(engine)
-        engine.dispose()
+    return sync_session_factory
 
 
 def _project(session: Session, org_id: uuid.UUID, slug: str) -> Project:
@@ -282,8 +273,8 @@ def test_run_scan_uses_the_projects_organization_row_limit(
         seen.append(row_limit)
         raise _Halt
 
-    monkeypatch.setattr(scan_tasks, "_get_sync_session", worker_db)
-    monkeypatch.setattr(scan_tasks, "_build_adapter", lambda ds: _Adapter())
+    set_worker_session_factory(worker_db)
+    set_adapter_factory(lambda ds: _Adapter())
     monkeypatch.setattr(scan_tasks, "analyze_cardinality_grouped", analyzer)
 
     with pytest.raises(_Halt):
@@ -323,8 +314,8 @@ def test_collect_metrics_uses_the_projects_organization_row_limits(
 
     window = (datetime(2026, 1, 1, 10, tzinfo=UTC), datetime(2026, 1, 1, 12, tzinfo=UTC), False)
     adapter = _Adapter()
-    monkeypatch.setattr(metrics_tasks, "_get_sync_session", worker_db)
-    monkeypatch.setattr(metrics_tasks, "_build_adapter", lambda ds: adapter)
+    set_worker_session_factory(worker_db)
+    set_adapter_factory(lambda ds: adapter)
     monkeypatch.setattr(metrics_tasks, "_resolve_collection_window", lambda *a, **k: window)
     monkeypatch.setattr(
         metrics_tasks, "_widen_for_held_buckets", lambda *a, time_from, **k: time_from
@@ -379,7 +370,7 @@ def test_digests_use_each_projects_organization_relay(
         session.commit()
 
     sent: list[dict[str, Any]] = []
-    monkeypatch.setattr(alerts_digest, "_get_sync_session", worker_db)
+    set_worker_session_factory(worker_db)
     monkeypatch.setattr(alerts_digest, builder_name, lambda *a, **k: "A synthetic digest body")
     monkeypatch.setattr(alerts_digest, "_send_email_message", lambda **kwargs: sent.append(kwargs))
 
@@ -480,7 +471,7 @@ def test_notify_owners_worker_uses_the_projects_organization_relay(
         delivery_id = delivery.id
 
     sent: list[dict[str, Any]] = []
-    monkeypatch.setattr(alert_owner_notify, "_get_sync_session", worker_db)
+    set_worker_session_factory(worker_db)
     # ``alert_owner_routing.send_owner_email`` sends through this at call time.
     monkeypatch.setattr(alerts, "_send_email_message", lambda **kwargs: sent.append(kwargs))
 

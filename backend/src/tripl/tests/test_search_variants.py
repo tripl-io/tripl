@@ -15,19 +15,7 @@ from httpx import AsyncClient
 
 from tripl.schemas.search import SearchResult
 from tripl.services.search_service import group_event_variants
-
-
-def _event(title: str, score: float) -> SearchResult:
-    event_id = uuid.uuid4()
-    return SearchResult(
-        id=uuid.uuid4(),
-        entity_type="event",
-        entity_id=event_id,
-        parent_event_id=event_id,
-        title=title,
-        route_path=f"/p/demo/events/detail/{event_id}",
-        score=score,
-    )
+from tripl.tests._search_seed import _event, _seed, _types
 
 
 def _other(entity_type: str, title: str, score: float) -> SearchResult:
@@ -39,12 +27,6 @@ def _other(entity_type: str, title: str, score: float) -> SearchResult:
         route_path="/",
         score=score,
     )
-
-
-def _types(items: list[SearchResult], event_type_id: uuid.UUID) -> dict[uuid.UUID, uuid.UUID]:
-    return {
-        item.parent_event_id: event_type_id for item in items if item.parent_event_id is not None
-    }
 
 
 def test_default_names_differing_in_one_segment_fold_under_the_best_ranked() -> None:
@@ -214,21 +196,6 @@ def test_non_event_hits_keep_their_rank_place() -> None:
     assert [item.id for item in grouped] == [event_type_hit.id, home.id, variable.id]
     assert grouped[1].variant_group is not None
     assert [v.id for v in grouped[1].variant_group.variants] == [map_.id]
-
-
-async def _seed(client: AsyncClient, slug: str) -> tuple[str, str]:
-    await client.post("/api/v1/projects", json={"name": "Variants", "slug": slug})
-    first = await client.post(
-        f"/api/v1/projects/{slug}/event-types",
-        json={"name": "screen_view", "display_name": "Screen view"},
-    )
-    second = await client.post(
-        f"/api/v1/projects/{slug}/event-types",
-        json={"name": "click", "display_name": "Click"},
-    )
-    assert first.status_code == 201
-    assert second.status_code == 201
-    return first.json()["id"], second.json()["id"]
 
 
 @pytest.mark.asyncio

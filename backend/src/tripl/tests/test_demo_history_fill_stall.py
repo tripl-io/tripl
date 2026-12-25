@@ -10,18 +10,15 @@ it, and fails it once the re-queues run out.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import pytest
 from _pytest.monkeypatch import MonkeyPatch
 from httpx import AsyncClient
-from sqlalchemy import create_engine, select, update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.config import settings
-from tripl.models import Base
 from tripl.models.domain_enums import DemoHistoryStatus
 from tripl.models.project import Project
 from tripl.models.scan_job import ScanJob
@@ -32,23 +29,10 @@ from tripl.services.demo_history_service import (
     HISTORY_FILL_STALL,
     stalled_fill_action,
 )
-from tripl.tests._sqlite import enable_sqlite_foreign_keys
+from tripl.tests._demo_pause import _run_dispatcher, _seed_scan_config
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_paused_demo_collection import _run_dispatcher, _seed_scan_config
 from tripl.worker.tasks import demo_provision
 from tripl.worker.tasks.metrics import schedule as metrics_schedule
-
-
-@pytest.fixture
-def sync_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'fill_stall.db'}")
-    enable_sqlite_foreign_keys(engine)
-    Base.metadata.create_all(engine)
-    try:
-        yield sessionmaker(engine, expire_on_commit=False)
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
 
 
 @pytest.fixture
@@ -119,52 +103,54 @@ def test_the_stall_policy(stalled: timedelta, attempts: int, action: str) -> Non
 
 
 def test_a_filling_demo_is_not_collected_on_schedule(
-    sync_factory: sessionmaker[Session], monkeypatch: MonkeyPatch, requeued: list[str]
+    sync_session_factory: sessionmaker[Session], monkeypatch: MonkeyPatch, requeued: list[str]
 ) -> None:
     """The fill runs the demo's live collection itself; a scheduled one would interleave."""
-    project_id = _filling_demo(sync_factory, last_alive=timedelta(minutes=5))
+    project_id = _filling_demo(sync_session_factory, last_alive=timedelta(minutes=5))
 
-    result, dispatched = _run_dispatcher(sync_factory, monkeypatch)
+    result, dispatched = _run_dispatcher(monkeypatch)
 
     assert (result, dispatched, requeued) == ({"checked": 1, "dispatched": 0}, [], [])
-    assert _fill_state(sync_factory, project_id) == ("filling", 0)
+    assert _fill_state(sync_session_factory, project_id) == ("filling", 0)
 
 
 def test_a_stalled_fill_is_requeued_once_per_stall(
-    sync_factory: sessionmaker[Session], monkeypatch: MonkeyPatch, requeued: list[str]
+    sync_session_factory: sessionmaker[Session], monkeypatch: MonkeyPatch, requeued: list[str]
 ) -> None:
-    project_id = _filling_demo(sync_factory, last_alive=HISTORY_FILL_STALL + timedelta(minutes=5))
+    project_id = _filling_demo(
+        sync_session_factory, last_alive=HISTORY_FILL_STALL + timedelta(minutes=5)
+    )
 
-    _run_dispatcher(sync_factory, monkeypatch)
-    _run_dispatcher(sync_factory, monkeypatch)
+    _run_dispatcher(monkeypatch)
+    _run_dispatcher(monkeypatch)
 
     # The second tick finds the attempt made: the queued task may just not
     # have started yet.
     assert requeued == [str(project_id)]
-    assert _fill_state(sync_factory, project_id) == ("filling", 1)
+    assert _fill_state(sync_session_factory, project_id) == ("filling", 1)
 
 
 def test_a_fill_that_keeps_dying_is_failed(
-    sync_factory: sessionmaker[Session], monkeypatch: MonkeyPatch, requeued: list[str]
+    sync_session_factory: sessionmaker[Session], monkeypatch: MonkeyPatch, requeued: list[str]
 ) -> None:
     project_id = _filling_demo(
-        sync_factory,
+        sync_session_factory,
         last_alive=(HISTORY_FILL_MAX_REQUEUES + 1) * HISTORY_FILL_STALL + timedelta(minutes=5),
         attempts=HISTORY_FILL_MAX_REQUEUES,
     )
 
-    _run_dispatcher(sync_factory, monkeypatch)
+    _run_dispatcher(monkeypatch)
 
     assert requeued == []
-    assert _fill_state(sync_factory, project_id) == ("failed", HISTORY_FILL_MAX_REQUEUES)
+    assert _fill_state(sync_session_factory, project_id) == ("failed", HISTORY_FILL_MAX_REQUEUES)
 
 
 def test_demo_runtime_off_holds_every_demos_catalog_metrics(
-    sync_factory: sessionmaker[Session], monkeypatch: MonkeyPatch
+    sync_session_factory: sessionmaker[Session], monkeypatch: MonkeyPatch
 ) -> None:
     """``DEMO_RUNTIME_ENABLED=false``: demos keep what provisioning built, metrics too."""
     now = datetime.now(UTC)
-    with sync_factory() as session:
+    with sync_session_factory() as session:
         seeded = _seed_scan_config(
             session, now=now, is_demo=True, seeded_at=now - timedelta(days=1), last_accessed=now
         )

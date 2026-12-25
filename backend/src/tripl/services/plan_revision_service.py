@@ -1230,7 +1230,7 @@ def _placed_entries(
     return entries, left_old, left_new
 
 
-def _diff_by_key(
+def _diff_by_key(  # noqa: C901
     *,
     entity_type: str,
     old_items: list[dict[str, Any]],

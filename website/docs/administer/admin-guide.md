@@ -27,7 +27,7 @@ contexts:
 :::note Settings vs. environment variables
 The **Platform** sections in the UI let a platform admin override a subset of
 the server's configuration, stored in the instance database. Everything else —
-database/broker URLs, the encryption key, the application secret — is set only
+database URLs, the encryption key, the application secret — is set only
 through environment variables. Sections differ in **when** an override applies —
 some at use-time, some on the next restart (see [When changes take effect](#when-changes-take-effect)).
 For the full env-var reference (including the variables behind the settings
@@ -701,7 +701,7 @@ organization stays in the deleting state and the job runs again later (see
 below), so no stored file is left behind with nothing pointing at it. The slug
 is free again once the job finishes.
 
-If the job cannot be queued (the message broker is down), the request answers
+If the job cannot be queued (the worker queue is unreachable), the request answers
 `503` and the organization is active again. Its audit log shows the
 `org.delete_request` followed by an `org.delete_cancel`.
 

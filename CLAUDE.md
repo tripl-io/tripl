@@ -52,7 +52,7 @@ for the longer architecture write-up. Product scope and concepts live in
 
 See the **Practical Coding Guidance** section of [AGENTS.md](AGENTS.md) and the
 contributor workflow in [CONTRIBUTING.md](CONTRIBUTING.md). In short: keep FastAPI
-routers thin (logic in services), use Celery for heavy/scheduled work, preserve the
+routers thin (logic in services), use the worker queue for heavy/scheduled work, preserve the
 async request path / sync worker split, and keep backend Pydantic schemas and
 frontend TS types in sync.
 

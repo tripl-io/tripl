@@ -14,25 +14,22 @@ curated message instead of "Scan failed due to an internal error.".
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import create_engine, select
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 import tripl.worker.app  # noqa: F401
 from tripl.core.adapters.base import ColumnInfo
 from tripl.core.analyzers.cardinality import BreakdownAnalysis, CardinalityResult
 from tripl.core.analyzers.event_generator import GenerationResult
-from tripl.models import Base
 from tripl.models.data_source import DataSource
 from tripl.models.event import Event
 from tripl.models.event_type import EventType
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
-from tripl.tests._sqlite import enable_sqlite_foreign_keys
 from tripl.worker.tasks._errors import NO_EVENT_NAMING_MSG, ScanError, user_facing_error
 from tripl.worker.tasks.metrics.catalog_sync import sync_catalog
 from tripl.worker.tasks.metrics.generation import _load_existing_generation_results
@@ -73,20 +70,6 @@ def test_a_chosen_event_type_beats_a_leftover_column() -> None:
 # --------------------------------------------------------------------------- #
 # Scheduled catalog sync and replay
 # --------------------------------------------------------------------------- #
-
-
-@pytest.fixture
-def sync_session() -> Iterator[Session]:
-    engine = create_engine("sqlite:///:memory:")
-    enable_sqlite_foreign_keys(engine)
-    Base.metadata.create_all(engine)
-    session = sessionmaker(engine, expire_on_commit=False)()
-    try:
-        yield session
-    finally:
-        session.close()
-        Base.metadata.drop_all(engine)
-        engine.dispose()
 
 
 def _seed_bound_scan(session: Session) -> tuple[Project, EventType, ScanConfig]:

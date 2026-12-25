@@ -20,18 +20,15 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import create_engine, select, update
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
 
 import tripl.worker.app  # noqa: F401
 from tripl.core.dead_events import DEAD_EVENT_DAYS, dead_event_clause
-from tripl.models import Base
 from tripl.models.data_source import DataSource
 from tripl.models.event import Event, EventStatus
 from tripl.models.event_metric import EventMetric
@@ -48,19 +45,6 @@ from tripl.worker.tasks.alerts_messages import (
 )
 
 _NOW = datetime(2026, 9, 27, 6, 0, tzinfo=UTC)
-
-
-@pytest.fixture
-def session(tmp_path: Path) -> Iterator[Session]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'prelaunch_digest.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        with factory() as db:
-            yield db
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
 
 
 def _seed_project(session: Session) -> tuple[Project, EventType, ScanConfig]:
@@ -135,16 +119,16 @@ def _sunset_digest_count(session: Session, project: Project, now: datetime) -> i
 # --------------------------------------------------------------------------- #
 
 
-def test_the_sunset_alert_stops_once_the_data_stops(session: Session) -> None:
+def test_the_sunset_alert_stops_once_the_data_stops(sync_session: Session) -> None:
     """Against the real sweep: the documented way out of the alert works.
 
     The event keeps ``last_seen_at`` past its sunset after the data stops, which
     is what the old predicate read, so reverting either builder to it keeps the
     second half naming the event.
     """
-    project, event_type, config = _seed_project(session)
+    project, event_type, config = _seed_project(sync_session)
     old = _add_event(
-        session,
+        sync_session,
         project,
         event_type,
         "old_checkout",
@@ -152,7 +136,7 @@ def test_the_sunset_alert_stops_once_the_data_stops(session: Session) -> None:
         sunset_at=_NOW - timedelta(days=30),
         last_seen_at=_NOW - timedelta(hours=2),
     )
-    session.add(
+    sync_session.add(
         EventMetric(
             id=uuid.uuid4(),
             scan_config_id=config.id,
@@ -162,38 +146,38 @@ def test_the_sunset_alert_stops_once_the_data_stops(session: Session) -> None:
             count=1240,
         )
     )
-    session.commit()
+    sync_session.commit()
 
-    lifecycle_tasks.compute_lifecycle_findings(session, now=_NOW)
-    session.commit()
+    lifecycle_tasks.compute_lifecycle_findings(sync_session, now=_NOW)
+    sync_session.commit()
 
-    alert = _build_sunset_alert_message(session, project=project, now=_NOW)
+    alert = _build_sunset_alert_message(sync_session, project=project, now=_NOW)
     assert alert is not None
     assert "Count: 1" in alert.splitlines()
     assert "- old_checkout (sunset 2026-08-28, 1,240 events in the last 24 hours)" in alert
-    assert _sunset_digest_count(session, project, _NOW) == 1
+    assert _sunset_digest_count(sync_session, project, _NOW) == 1
 
     # Two days on with no new buckets: the sweep resolves the finding, and both
     # messages follow it.
     quiet = _NOW + timedelta(days=2)
-    lifecycle_tasks.compute_lifecycle_findings(session, now=quiet)
-    session.commit()
+    lifecycle_tasks.compute_lifecycle_findings(sync_session, now=quiet)
+    sync_session.commit()
 
-    session.expire_all()
-    still_past_sunset = session.get(Event, old.id)
+    sync_session.expire_all()
+    still_past_sunset = sync_session.get(Event, old.id)
     assert still_past_sunset is not None
     assert still_past_sunset.last_seen_at is not None
     assert still_past_sunset.sunset_at is not None
     assert still_past_sunset.last_seen_at > still_past_sunset.sunset_at
-    assert _build_sunset_alert_message(session, project=project, now=quiet) is None
-    assert _sunset_digest_count(session, project, quiet) == 0
+    assert _build_sunset_alert_message(sync_session, project=project, now=quiet) is None
+    assert _sunset_digest_count(sync_session, project, quiet) == 0
 
 
-def test_a_resolved_finding_names_nothing(session: Session) -> None:
+def test_a_resolved_finding_names_nothing(sync_session: Session) -> None:
     """``last_seen_at > sunset_at`` alone is not "still receiving data"."""
-    project, event_type, _config = _seed_project(session)
+    project, event_type, _config = _seed_project(sync_session)
     event = _add_event(
-        session,
+        sync_session,
         project,
         event_type,
         "old_signup",
@@ -203,11 +187,11 @@ def test_a_resolved_finding_names_nothing(session: Session) -> None:
     )
     finding = open_sunset_finding(event, at=_NOW - timedelta(days=12))
     finding.resolved_at = _NOW - timedelta(days=9)
-    session.add(finding)
-    session.commit()
+    sync_session.add(finding)
+    sync_session.commit()
 
-    assert _build_sunset_alert_message(session, project=project, now=_NOW) is None
-    assert _sunset_digest_count(session, project, _NOW) == 0
+    assert _build_sunset_alert_message(sync_session, project=project, now=_NOW) is None
+    assert _sunset_digest_count(sync_session, project, _NOW) == 0
 
 
 @pytest.mark.parametrize(
@@ -220,12 +204,12 @@ def test_a_resolved_finding_names_nothing(session: Session) -> None:
     ids=["retired", "sunset-moved-out", "sunset-cleared"],
 )
 def test_a_finding_the_plan_has_moved_past_is_not_named(
-    session: Session, plan_edit: dict[str, object]
+    sync_session: Session, plan_edit: dict[str, object]
 ) -> None:
     """A plan edit after the morning sweep takes effect before the next one."""
-    project, event_type, _config = _seed_project(session)
+    project, event_type, _config = _seed_project(sync_session)
     event = _add_event(
-        session,
+        sync_session,
         project,
         event_type,
         "old_cart",
@@ -233,29 +217,29 @@ def test_a_finding_the_plan_has_moved_past_is_not_named(
         sunset_at=_NOW - timedelta(days=3),
         last_seen_at=_NOW - timedelta(hours=1),
     )
-    session.add(open_sunset_finding(event, at=_NOW))
-    session.commit()
-    assert _build_sunset_alert_message(session, project=project, now=_NOW) is not None
+    sync_session.add(open_sunset_finding(event, at=_NOW))
+    sync_session.commit()
+    assert _build_sunset_alert_message(sync_session, project=project, now=_NOW) is not None
 
-    session.execute(update(Event).where(Event.id == event.id).values(**plan_edit))
-    session.commit()
+    sync_session.execute(update(Event).where(Event.id == event.id).values(**plan_edit))
+    sync_session.commit()
 
-    assert _build_sunset_alert_message(session, project=project, now=_NOW) is None
-    assert _sunset_digest_count(session, project, _NOW) == 0
+    assert _build_sunset_alert_message(sync_session, project=project, now=_NOW) is None
+    assert _sunset_digest_count(sync_session, project, _NOW) == 0
 
 
-def test_only_sunset_overdue_findings_count(session: Session) -> None:
+def test_only_sunset_overdue_findings_count(sync_session: Session) -> None:
     """A silent successor is a lifecycle finding too, but not "still receiving data"."""
-    project, event_type, _config = _seed_project(session)
+    project, event_type, _config = _seed_project(sync_session)
     event = _add_event(
-        session,
+        sync_session,
         project,
         event_type,
         "old_search",
         status=EventStatus.deprecated,
         sunset_at=_NOW - timedelta(days=3),
     )
-    session.add(
+    sync_session.add(
         LifecycleFinding(
             id=uuid.uuid4(),
             project_id=project.id,
@@ -267,10 +251,10 @@ def test_only_sunset_overdue_findings_count(session: Session) -> None:
             successor_volume_7d=0,
         )
     )
-    session.commit()
+    sync_session.commit()
 
-    assert _build_sunset_alert_message(session, project=project, now=_NOW) is None
-    assert _sunset_digest_count(session, project, _NOW) == 0
+    assert _build_sunset_alert_message(sync_session, project=project, now=_NOW) is None
+    assert _sunset_digest_count(sync_session, project, _NOW) == 0
 
 
 # --------------------------------------------------------------------------- #
@@ -278,8 +262,8 @@ def test_only_sunset_overdue_findings_count(session: Session) -> None:
 # --------------------------------------------------------------------------- #
 
 
-def test_dead_event_clause_gives_only_never_seen_events_a_grace(session: Session) -> None:
-    project, event_type, _config = _seed_project(session)
+def test_dead_event_clause_gives_only_never_seen_events_a_grace(sync_session: Session) -> None:
+    project, event_type, _config = _seed_project(sync_session)
     cutoff = _NOW - timedelta(days=DEAD_EVENT_DAYS)
     old_row = _NOW - timedelta(days=DEAD_EVENT_DAYS + 10)
     young_row = _NOW - timedelta(days=1)
@@ -297,7 +281,7 @@ def test_dead_event_clause_gives_only_never_seen_events_a_grace(session: Session
     }
     for name, (status, seen, created) in cases.items():
         _add_event(
-            session,
+            sync_session,
             project,
             event_type,
             name,
@@ -307,13 +291,13 @@ def test_dead_event_clause_gives_only_never_seen_events_a_grace(session: Session
         )
 
     dead = set(
-        session.execute(
+        sync_session.execute(
             select(Event.name).where(Event.project_id == project.id, dead_event_clause(cutoff))
         ).scalars()
     )
 
     assert dead == {"never_seen_old", "quiet_live"}
-    digest = _build_plan_digest_message(session, project=project, now=_NOW)
+    digest = _build_plan_digest_message(sync_session, project=project, now=_NOW)
     assert _digest_count(digest, "Missing events (implemented or live, no data)") == len(dead)
 
 

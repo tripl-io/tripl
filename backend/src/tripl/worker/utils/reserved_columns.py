@@ -2,7 +2,7 @@
 
 Lives here rather than in ``worker.tasks.metrics.tasks`` because the scan task
 needs it too, and importing the metrics task module for one pure helper would
-couple two Celery entry points for no reason.
+couple two task entry points for no reason.
 """
 
 from __future__ import annotations

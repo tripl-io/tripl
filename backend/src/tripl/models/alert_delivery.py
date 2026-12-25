@@ -63,7 +63,7 @@ class AlertDelivery(UUIDMixin, TimestampMixin, Base):
     # The single-flight lease held by the worker currently sending this
     # delivery. Non-NULL means "an attempt is in flight", so a
     # second worker handed the same id — the reaper re-enqueues a `pending` row
-    # on age alone, and prefork runs several tasks per host — loses the
+    # on age alone, and a worker runs several jobs at once — loses the
     # compare-and-set in ``alerts._claim_delivery`` and returns without
     # sending. Every send path clears it when its attempt ends, sent or failed.
     #

@@ -33,8 +33,8 @@ from tripl.models.metric_value import MetricValue
 from tripl.models.metric_value_breakdown import MetricValueBreakdown
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.services import metric_series_service
-from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_metric_series_api import (
+from tripl.tests._event_metrics import _seed_event_metrics_at
+from tripl.tests._metric_series import (
     B0,
     B2,
     _create_sql_metric,
@@ -44,14 +44,10 @@ from tripl.tests.test_metric_series_api import (
     _seed_metric_values,
     _seed_scan_config,
 )
-from tripl.tests.test_metric_series_api import (
-    data_source as data_source,  # noqa: F401  — pytest fixture, consumed by name
-)
-from tripl.tests.test_metric_series_api import (
-    project as project,  # noqa: F401  — pytest fixture, consumed by name
-)
-from tripl.tests.test_metrics_api import _seed_event_metrics_at
-from tripl.tests.test_plan_branches import _create_branch, _seed_plan
+from tripl.tests._metric_series import data_source as data_source
+from tripl.tests._metric_series import project as project
+from tripl.tests._plan_branches import _create_branch, _seed_plan
+from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks._errors import ScanError
 from tripl.worker.tasks.metrics import detect as metrics_detect
 from tripl.worker.tasks.metrics.metric_collect import _FactBatchContext
@@ -120,7 +116,7 @@ class TestBreakdownGridPopulation:
     async def test_breakdowns_exclude_the_retired_grid(
         self,
         client: AsyncClient,
-        project: dict,  # noqa: F811
+        project: dict,
     ):
         """the Breakdowns tab sums the series line's population.
 
@@ -157,7 +153,7 @@ class TestBreakdownGridPopulation:
 class TestOpenAnchorProbePopulation:
     async def test_probe_ignores_a_retired_grid_newer_bucket(
         self,
-        project: dict,  # noqa: F811
+        project: dict,
     ):
         """the probe measures the plotted series only.
 
@@ -190,8 +186,8 @@ class TestMetricSeriesSigma:
     async def test_series_serves_the_project_sigma(
         self,
         client: AsyncClient,
-        project: dict,  # noqa: F811
-        data_source: dict,  # noqa: F811
+        project: dict,
+        data_source: dict,
     ):
         """the catalog chart gets the project's real multiplier."""
         slug = project["slug"]
@@ -206,8 +202,8 @@ class TestMetricSeriesSigma:
     async def test_series_honours_the_metric_scope_override(
         self,
         client: AsyncClient,
-        project: dict,  # noqa: F811
-        data_source: dict,  # noqa: F811
+        project: dict,
+        data_source: dict,
     ):
         """The override the false-positive ratchet stored for this metric wins."""
         slug = project["slug"]
@@ -342,8 +338,8 @@ class TestMetricCreateOrder:
     async def test_create_accepts_a_null_order_and_appends(
         self,
         client: AsyncClient,
-        project: dict,  # noqa: F811
-        data_source: dict,  # noqa: F811
+        project: dict,
+        data_source: dict,
     ):
         """``order`` is optional on create, and null means append.
 

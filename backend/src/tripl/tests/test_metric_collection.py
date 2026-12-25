@@ -1,27 +1,22 @@
 """End-to-end tests for catalog MetricDefinition collection + beat dispatch.
 
-Mirrors the sync-sqlite fixture style of ``test_metrics_tasks.py``: a file-backed
-SQLite engine built from ``Base.metadata.create_all`` (no migrations, no FK
-cascades), with the task module's ``_get_sync_session`` / ``_build_adapter`` /
-``_resolve_value_window`` globals monkey-patched per test.
+The task module's ``_resolve_value_window`` global is monkey-patched per test.
 """
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
+from typing import Any
 
 import pytest
 from _pytest.monkeypatch import MonkeyPatch
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from tripl.core.adapters.base import AggregateSpec, ColumnInfo
 from tripl.core.adapters.measure_validator import SqlDialect
+from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.bucketing import floor_to_bucket
-from tripl.models import Base
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import (
     MetricAggregation,
@@ -37,22 +32,12 @@ from tripl.models.metric_value import MetricValue
 from tripl.models.metric_value_breakdown import MetricValueBreakdown
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
+from tripl.tests._catalog_seed import add_event
+from tripl.tests._fake_warehouse import FakeWarehouse
 from tripl.worker.analyzers.metric_composition import evaluate_composition
 from tripl.worker.tasks._errors import ScanError
 from tripl.worker.tasks.metrics import _fact_conditions, metric_collect
 from tripl.worker.tasks.metrics import schedule as metrics_schedule
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'metric_collection.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
 
 
 def _seed_project_and_ds(session: Session) -> tuple[Project, DataSource]:
@@ -96,120 +81,23 @@ def _seed_scan_config(session: Session, project: Project, data_source: DataSourc
 # ── fact ───────────────────────────────────────────────────────────────────
 
 
-class _FactAdapter:
-    def __init__(self, rows: list[tuple[object, ...]]) -> None:
-        self._rows = rows
-
-    def test_connection(self) -> bool:
-        return True
-
-    def get_columns(self, base_query: str) -> list[ColumnInfo]:
-        return [
-            ColumnInfo(name="ts", type_name="DateTime"),
-            ColumnInfo(name="amount", type_name="Float64"),
-            ColumnInfo(name="user_id", type_name="String"),
-        ]
-
-    def get_time_bucketed_aggregate(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        agg_fn: MetricAggregation,
-        measure_column: str | None,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
-        time_from: datetime,
-        time_to: datetime,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        return ([], [], self._rows)
-
-    def close(self) -> None:
-        return None
+_FACT_COLUMNS = {"ts": "DateTime", "amount": "Float64", "user_id": "String"}
 
 
-class _FactRatioAdapter:
+class _FactRatioWarehouse(FakeWarehouse):
     """Returns a queued rowset per ``get_time_bucketed_aggregate`` call.
 
     A fact ratio collect drives the adapter once for the numerator and once for
-    the denominator (in that order), so the two rowsets are popped in turn.
+    the denominator (in that order), so the two rowsets are taken in turn.
     """
 
-    def __init__(self, rowsets: list[list[tuple[object, ...]]]) -> None:
-        self._rowsets = rowsets
-        self._calls = 0
+    def __init__(self, rowsets: list[list[tuple[object, ...]]], **warehouse: Any) -> None:
+        super().__init__(**{"columns": _FACT_COLUMNS, **warehouse})
+        self._rowsets = iter(rowsets)
 
-    def test_connection(self) -> bool:
-        return True
-
-    def get_columns(self, base_query: str) -> list[ColumnInfo]:
-        return [
-            ColumnInfo(name="ts", type_name="DateTime"),
-            ColumnInfo(name="amount", type_name="Float64"),
-            ColumnInfo(name="user_id", type_name="String"),
-        ]
-
-    def get_time_bucketed_aggregate(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        agg_fn: MetricAggregation,
-        measure_column: str | None,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
-        time_from: datetime,
-        time_to: datetime,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        rows = self._rowsets[self._calls]
-        self._calls += 1
-        return ([], [], rows)
-
-    def close(self) -> None:
-        return None
-
-
-class _FactRatioBreakdownAdapter(_FactRatioAdapter):
-    def __init__(
-        self,
-        rowsets: list[list[tuple[object, ...]]],
-        breakdown_rows: list[tuple[datetime, str, bool, tuple[object, ...]]],
-    ) -> None:
-        super().__init__(rowsets)
-        self._breakdown_rows = breakdown_rows
-        self.breakdown_calls: list[tuple[str, int | None, list[AggregateSpec]]] = []
-
-    def get_columns(self, base_query: str) -> list[ColumnInfo]:
-        return [
-            ColumnInfo(name="ts", type_name="DateTime"),
-            ColumnInfo(name="amount", type_name="Float64"),
-            ColumnInfo(name="user_id", type_name="String"),
-            ColumnInfo(name="subscription", type_name="String"),
-        ]
-
-    def get_time_bucketed_multi_aggregate_breakdown(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        breakdown_column: str,
-        specs: list[AggregateSpec],
-        time_from: datetime,
-        time_to: datetime,
-        *,
-        values_limit: int | None = None,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[tuple[object, ...]]]:
-        self.breakdown_calls.append((breakdown_column, values_limit, list(specs)))
-        col_names = ["bucket", "breakdown_value", "is_other", *[spec.key for spec in specs]]
-        rows: list[tuple[object, ...]] = []
-        for bucket, value, is_other, cells in self._breakdown_rows:
-            rows.append((bucket, value, is_other, *cells))
-        return col_names, rows
+    def get_time_bucketed_aggregate(self, *args: Any, **kwargs: Any) -> Any:
+        self.aggregate_rows = next(self._rowsets)
+        return super().get_time_bucketed_aggregate(*args, **kwargs)
 
 
 def _seed_fact_table(
@@ -269,9 +157,11 @@ def test_collect_fact_writes_metric_values(
         definition = _make_fact_metric(session, project, fact_table)
         def_id = str(definition.id)
 
-    adapter = _FactAdapter([(datetime(2026, 1, 1, 10), 12.5), (datetime(2026, 1, 1, 11), 7.0)])
-    monkeypatch.setattr(metric_collect, "_get_sync_session", sync_session_factory)
-    monkeypatch.setattr(metric_collect, "_build_adapter", lambda ds: adapter)
+    adapter = FakeWarehouse(
+        columns=_FACT_COLUMNS,
+        aggregate_rows=[(datetime(2026, 1, 1, 10), 12.5), (datetime(2026, 1, 1, 11), 7.0)],
+    )
+    set_adapter_factory(lambda ds: adapter)
     monkeypatch.setattr(
         metric_collect,
         "_resolve_value_window",
@@ -310,9 +200,11 @@ def test_collect_fact_is_idempotent_on_rerun(
         definition = _make_fact_metric(session, project, fact_table)
         def_id = str(definition.id)
 
-    adapter = _FactAdapter([(datetime(2026, 1, 1, 10), 5.0), (datetime(2026, 1, 1, 11), 6.0)])
-    monkeypatch.setattr(metric_collect, "_get_sync_session", sync_session_factory)
-    monkeypatch.setattr(metric_collect, "_build_adapter", lambda ds: adapter)
+    adapter = FakeWarehouse(
+        columns=_FACT_COLUMNS,
+        aggregate_rows=[(datetime(2026, 1, 1, 10), 5.0), (datetime(2026, 1, 1, 11), 6.0)],
+    )
+    set_adapter_factory(lambda ds: adapter)
     monkeypatch.setattr(
         metric_collect,
         "_resolve_value_window",
@@ -358,9 +250,10 @@ def test_collect_fact_floors_naive_bucket_to_utc(
         def_id = str(definition.id)
 
     # 10:37:12 (naive) must floor to the 10:00 bucket of the 1h interval.
-    adapter = _FactAdapter([(datetime(2026, 1, 1, 10, 37, 12), 12.5)])
-    monkeypatch.setattr(metric_collect, "_get_sync_session", sync_session_factory)
-    monkeypatch.setattr(metric_collect, "_build_adapter", lambda ds: adapter)
+    adapter = FakeWarehouse(
+        columns=_FACT_COLUMNS, aggregate_rows=[(datetime(2026, 1, 1, 10, 37, 12), 12.5)]
+    )
+    set_adapter_factory(lambda ds: adapter)
     monkeypatch.setattr(
         metric_collect,
         "_resolve_value_window",
@@ -432,14 +325,13 @@ def test_collect_fact_ratio_handles_divide_by_zero(
         def_id = str(definition.id)
 
     # Numerator series then denominator series (b11 denominator 0 -> divide-by-zero).
-    adapter = _FactRatioAdapter(
+    adapter = _FactRatioWarehouse(
         [
             [(datetime(2026, 1, 1, 10), 10.0), (datetime(2026, 1, 1, 11), 20.0)],
             [(datetime(2026, 1, 1, 10), 2.0), (datetime(2026, 1, 1, 11), 0.0)],
         ]
     )
-    monkeypatch.setattr(metric_collect, "_get_sync_session", sync_session_factory)
-    monkeypatch.setattr(metric_collect, "_build_adapter", lambda ds: adapter)
+    set_adapter_factory(lambda ds: adapter)
     monkeypatch.setattr(
         metric_collect,
         "_resolve_value_window",
@@ -499,19 +391,19 @@ def test_collect_fact_ratio_writes_breakdown_values(
         session.commit()
         def_id = str(definition.id)
 
-    adapter = _FactRatioBreakdownAdapter(
+    adapter = _FactRatioWarehouse(
         [
             [(datetime(2026, 1, 1, 10), 10.0), (datetime(2026, 1, 1, 11), 20.0)],
             [(datetime(2026, 1, 1, 10), 2.0), (datetime(2026, 1, 1, 11), 0.0)],
         ],
-        [
-            (datetime(2026, 1, 1, 10), "paid", False, (8.0, 2.0)),
-            (datetime(2026, 1, 1, 10), "free", False, (2.0, 0.0)),
-            (datetime(2026, 1, 1, 10), "Other", True, (None, 4.0)),
+        columns={**_FACT_COLUMNS, "subscription": "String"},
+        multi_aggregate_breakdown_rows=[
+            (datetime(2026, 1, 1, 10), "paid", False, 8.0, 2.0),
+            (datetime(2026, 1, 1, 10), "free", False, 2.0, 0.0),
+            (datetime(2026, 1, 1, 10), "Other", True, None, 4.0),
         ],
     )
-    monkeypatch.setattr(metric_collect, "_get_sync_session", sync_session_factory)
-    monkeypatch.setattr(metric_collect, "_build_adapter", lambda ds: adapter)
+    set_adapter_factory(lambda ds: adapter)
     monkeypatch.setattr(
         metric_collect,
         "_resolve_value_window",
@@ -522,9 +414,9 @@ def test_collect_fact_ratio_writes_breakdown_values(
 
     assert result["values"] == 1
     assert result["breakdown_values"] == 2
-    assert [(column, limit) for column, limit, _specs in adapter.breakdown_calls] == [
-        ("subscription", 2)
-    ]
+    [breakdown_call] = adapter.calls_to("get_time_bucketed_multi_aggregate_breakdown")
+    assert breakdown_call["breakdown_column"] == "subscription"
+    assert breakdown_call["values_limit"] == 2
     with sync_session_factory() as session:
         rows = (
             session.execute(
@@ -543,42 +435,17 @@ def test_collect_fact_ratio_writes_breakdown_values(
         }
 
 
-class _FactBreakdownAdapter(_FactAdapter):
-    def get_columns(self, base_query: str) -> list[ColumnInfo]:
-        # ``country`` on top of the base fact columns: the collector now
-        # rejects a breakdown dimension the fact table does not project.
-        return [
-            ColumnInfo(name="ts", type_name="DateTime"),
-            ColumnInfo(name="amount", type_name="Float64"),
-            ColumnInfo(name="user_id", type_name="String"),
-            ColumnInfo(name="country", type_name="String"),
-        ]
-
-    def get_time_bucketed_aggregate_breakdown(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        agg_fn: MetricAggregation,
-        measure_column: str | None,
-        breakdown_column: str,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
-        time_from: datetime,
-        time_to: datetime,
-        values_limit: int | None = None,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
+def _fact_breakdown_warehouse() -> FakeWarehouse:
+    return FakeWarehouse(
+        # The collector rejects a breakdown dimension the fact table does not project.
+        columns={**_FACT_COLUMNS, "country": "String"},
+        aggregate_rows=[(datetime(2026, 1, 1, 10), 12.0)],
         # Row layout: (_bucket, _breakdown_value, _is_other, col_val, aggregate).
-        return (
-            [breakdown_column],
-            [],
-            [
-                (datetime(2026, 1, 1, 10), "US", False, "US", 8.0),
-                (datetime(2026, 1, 1, 10), "Other", True, "FR", 4.0),
-            ],
-        )
+        aggregate_breakdown_rows=[
+            (datetime(2026, 1, 1, 10), "US", False, "US", 8.0),
+            (datetime(2026, 1, 1, 10), "Other", True, "FR", 4.0),
+        ],
+    )
 
 
 def test_collect_fact_writes_breakdown_values(
@@ -597,9 +464,8 @@ def test_collect_fact_writes_breakdown_values(
         )
         def_id = str(definition.id)
 
-    adapter = _FactBreakdownAdapter([(datetime(2026, 1, 1, 10), 12.0)])
-    monkeypatch.setattr(metric_collect, "_get_sync_session", sync_session_factory)
-    monkeypatch.setattr(metric_collect, "_build_adapter", lambda ds: adapter)
+    adapter = _fact_breakdown_warehouse()
+    set_adapter_factory(lambda ds: adapter)
     monkeypatch.setattr(
         metric_collect,
         "_resolve_value_window",
@@ -649,9 +515,8 @@ def test_truncated_breakdown_query_fails_instead_of_erasing_the_window(
         )
         def_id = str(definition.id)
 
-    adapter = _FactBreakdownAdapter([(datetime(2026, 1, 1, 10), 12.0)])
-    monkeypatch.setattr(metric_collect, "_get_sync_session", sync_session_factory)
-    monkeypatch.setattr(metric_collect, "_build_adapter", lambda ds: adapter)
+    adapter = _fact_breakdown_warehouse()
+    set_adapter_factory(lambda ds: adapter)
     monkeypatch.setattr(
         metric_collect,
         "_resolve_value_window",
@@ -689,29 +554,6 @@ def test_truncated_breakdown_query_fails_instead_of_erasing_the_window(
 # ── sql ──────────────────────────────────────────────────────────────────────
 
 
-class _SqlAdapter:
-    def __init__(self, column_names: list[str], rows: list[tuple[object, ...]]) -> None:
-        self._column_names = column_names
-        self._rows = rows
-
-    def test_connection(self) -> bool:
-        return True
-
-    def get_preview_rows(
-        self,
-        base_query: str,
-        limit: int = 10,
-        *,
-        time_column: str | None = None,
-        time_from: datetime | None = None,
-        time_to: datetime | None = None,
-    ) -> tuple[list[str], list[tuple[object, ...]]]:
-        return self._column_names, self._rows
-
-    def close(self) -> None:
-        return None
-
-
 def test_collect_sql_metric_writes_metric_values(
     sync_session_factory: sessionmaker[Session],
     monkeypatch: MonkeyPatch,
@@ -736,12 +578,13 @@ def test_collect_sql_metric_writes_metric_values(
         session.commit()
         def_id = str(definition.id)
 
-    adapter = _SqlAdapter(
-        ["bucket_ts", "value"],
-        [(datetime(2026, 1, 1, 10), 5), (datetime(2026, 1, 1, 11), 9)],
+    adapter = FakeWarehouse(
+        preview=(
+            ["bucket_ts", "value"],
+            [(datetime(2026, 1, 1, 10), 5), (datetime(2026, 1, 1, 11), 9)],
+        )
     )
-    monkeypatch.setattr(metric_collect, "_get_sync_session", sync_session_factory)
-    monkeypatch.setattr(metric_collect, "_build_adapter", lambda ds: adapter)
+    set_adapter_factory(lambda ds: adapter)
     monkeypatch.setattr(
         metric_collect,
         "_resolve_value_window",
@@ -794,12 +637,13 @@ def test_collect_sql_metric_honors_custom_value_column(
         session.commit()
         def_id = str(definition.id)
 
-    adapter = _SqlAdapter(
-        ["bucket_ts", "sessions"],
-        [(datetime(2026, 1, 1, 10), 5), (datetime(2026, 1, 1, 11), 9)],
+    adapter = FakeWarehouse(
+        preview=(
+            ["bucket_ts", "sessions"],
+            [(datetime(2026, 1, 1, 10), 5), (datetime(2026, 1, 1, 11), 9)],
+        )
     )
-    monkeypatch.setattr(metric_collect, "_get_sync_session", sync_session_factory)
-    monkeypatch.setattr(metric_collect, "_build_adapter", lambda ds: adapter)
+    set_adapter_factory(lambda ds: adapter)
     monkeypatch.setattr(
         metric_collect,
         "_resolve_value_window",
@@ -845,14 +689,11 @@ def _seed_draft_sql_metric(session: Session, project: Project, data_source: Data
 
 def test_collect_sql_metric_skipped_when_not_active_without_force(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     """The scheduler path (force=False) skips a non-active metric and writes nothing."""
     with sync_session_factory() as session:
         project, data_source = _seed_project_and_ds(session)
         def_id = _seed_draft_sql_metric(session, project, data_source)
-
-    monkeypatch.setattr(metric_collect, "_get_sync_session", sync_session_factory)
 
     result = metric_collect.collect_metric_definitions.run(def_id)
 
@@ -877,12 +718,13 @@ def test_collect_sql_metric_forced_collects_draft(
         project, data_source = _seed_project_and_ds(session)
         def_id = _seed_draft_sql_metric(session, project, data_source)
 
-    adapter = _SqlAdapter(
-        ["bucket_ts", "value"],
-        [(datetime(2026, 1, 1, 10), 5), (datetime(2026, 1, 1, 11), 9)],
+    adapter = FakeWarehouse(
+        preview=(
+            ["bucket_ts", "value"],
+            [(datetime(2026, 1, 1, 10), 5), (datetime(2026, 1, 1, 11), 9)],
+        )
     )
-    monkeypatch.setattr(metric_collect, "_get_sync_session", sync_session_factory)
-    monkeypatch.setattr(metric_collect, "_build_adapter", lambda ds: adapter)
+    set_adapter_factory(lambda ds: adapter)
     monkeypatch.setattr(
         metric_collect,
         "_resolve_value_window",
@@ -933,12 +775,11 @@ def _seed_numerator_metrics(
 
 def test_collect_event_composition_single_counts(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
-    numerator_event_id = uuid.uuid4()
     with sync_session_factory() as session:
         project, data_source = _seed_project_and_ds(session)
         scan_config = _seed_scan_config(session, project, data_source)
+        numerator_event_id = add_event(session, project.id).id
         _seed_numerator_metrics(
             session,
             scan_config,
@@ -959,8 +800,6 @@ def test_collect_event_composition_single_counts(
         session.commit()
         def_id = str(definition.id)
         scan_config_id = scan_config.id
-
-    monkeypatch.setattr(metric_collect, "_get_sync_session", sync_session_factory)
 
     result = metric_collect.collect_metric_definitions.run(def_id)
 
@@ -983,13 +822,12 @@ def test_collect_event_composition_single_counts(
 
 def test_collect_event_composition_ratio_handles_divide_by_zero(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
-    numerator_event_id = uuid.uuid4()
-    denominator_event_id = uuid.uuid4()
     with sync_session_factory() as session:
         project, data_source = _seed_project_and_ds(session)
         scan_config = _seed_scan_config(session, project, data_source)
+        numerator_event_id = add_event(session, project.id).id
+        denominator_event_id = add_event(session, project.id).id
         _seed_numerator_metrics(
             session,
             scan_config,
@@ -1031,8 +869,6 @@ def test_collect_event_composition_ratio_handles_divide_by_zero(
         session.commit()
         def_id = str(definition.id)
 
-    monkeypatch.setattr(metric_collect, "_get_sync_session", sync_session_factory)
-
     result = metric_collect.collect_metric_definitions.run(def_id)
 
     # Only the one finite-ratio bucket is stored; divide-by-zero buckets are not
@@ -1053,7 +889,6 @@ def test_collect_event_composition_ratio_handles_divide_by_zero(
 
 def test_collect_event_composition_ratio_clears_out_of_range_denominator_bucket(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     """The delete window must cover the UNION of numerator + denominator buckets.
 
@@ -1062,14 +897,14 @@ def test_collect_event_composition_ratio_clears_out_of_range_denominator_bucket(
     ratio becomes None (no UPSERT row), so only a union-derived delete window clears
     the now-stale row; a numerator-only window would strand it permanently.
     """
-    numerator_event_id = uuid.uuid4()
-    denominator_event_id = uuid.uuid4()
     b10 = datetime(2026, 1, 1, 10)
     b11 = datetime(2026, 1, 1, 11)
     b12 = datetime(2026, 1, 1, 12)
     with sync_session_factory() as session:
         project, data_source = _seed_project_and_ds(session)
         scan_config = _seed_scan_config(session, project, data_source)
+        numerator_event_id = add_event(session, project.id).id
+        denominator_event_id = add_event(session, project.id).id
         # Numerator only at b11, b12 -- b10 is denominator-only (out of range).
         _seed_numerator_metrics(session, scan_config, numerator_event_id, {b11: 10, b12: 20})
         denom_b10 = EventMetric(
@@ -1117,8 +952,6 @@ def test_collect_event_composition_ratio_clears_out_of_range_denominator_bucket(
         def_id = str(definition.id)
         denom_b10_id = denom_b10.id
 
-    monkeypatch.setattr(metric_collect, "_get_sync_session", sync_session_factory)
-
     # Run 1: b10 = 0/2 = 0.0 is stored alongside the finite b11, b12 ratios.
     metric_collect.collect_metric_definitions.run(def_id)
     with sync_session_factory() as session:
@@ -1158,52 +991,13 @@ def test_collect_event_composition_ratio_clears_out_of_range_denominator_bucket(
         }
 
 
-class _DistinctUserAdapter:
-    def __init__(self, rows: list[tuple[object, ...]]) -> None:
-        self._rows = rows
-
-    def test_connection(self) -> bool:
-        return True
-
-    def get_columns(self, base_query: str) -> list[ColumnInfo]:
-        # The columns the source scan's base_query projects: the collector
-        # introspects them to arm the adapter allowlist before it can hand
-        # the distinct-user column to the aggregate.
-        return [
-            ColumnInfo(name="ts", type_name="DateTime"),
-            ColumnInfo(name="user_id", type_name="String"),
-        ]
-
-    def get_time_bucketed_aggregate(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        agg_fn: MetricAggregation,
-        measure_column: str | None,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
-        time_from: datetime,
-        time_to: datetime,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        assert agg_fn is MetricAggregation.count_distinct
-        assert measure_column == "user_id"
-        return ([], [], self._rows)
-
-    def close(self) -> None:
-        return None
-
-
 def test_collect_event_composition_per_distinct_user(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
-    numerator_event_id = uuid.uuid4()
     with sync_session_factory() as session:
         project, data_source = _seed_project_and_ds(session)
         scan_config = _seed_scan_config(session, project, data_source)
+        numerator_event_id = add_event(session, project.id).id
         _seed_numerator_metrics(
             session,
             scan_config,
@@ -1224,14 +1018,18 @@ def test_collect_event_composition_per_distinct_user(
         session.commit()
         def_id = str(definition.id)
 
-    distinct_adapter = _DistinctUserAdapter(
-        [(datetime(2026, 1, 1, 10), 20), (datetime(2026, 1, 1, 11), 0)]
+    distinct_adapter = FakeWarehouse(
+        # The collector introspects these before it aggregates the user column.
+        columns={"ts": "DateTime", "user_id": "String"},
+        aggregate_rows=[(datetime(2026, 1, 1, 10), 20), (datetime(2026, 1, 1, 11), 0)],
     )
-    monkeypatch.setattr(metric_collect, "_get_sync_session", sync_session_factory)
-    monkeypatch.setattr(metric_collect, "_build_adapter", lambda ds: distinct_adapter)
+    set_adapter_factory(lambda ds: distinct_adapter)
 
     result = metric_collect.collect_metric_definitions.run(def_id)
 
+    [distinct_call] = distinct_adapter.calls_to("get_time_bucketed_aggregate")
+    assert distinct_call["agg_fn"] is MetricAggregation.count_distinct
+    assert distinct_call["measure_column"] == "user_id"
     # b10: 100 / 20 = 5.0; b11: distinct 0 -> None (not stored).
     assert result["values"] == 1
     with sync_session_factory() as session:
@@ -1332,7 +1130,6 @@ def test_check_metric_definitions_due_dispatches_and_marks_running(
         def_id = definition.id
 
     dispatched: list[list[str]] = []
-    monkeypatch.setattr(metrics_schedule, "_get_sync_session", sync_session_factory)
     # Fact metrics route through the batched collector (grouped by interval).
     monkeypatch.setattr(
         metrics_schedule.collect_fact_metrics_batch,
@@ -1362,7 +1159,6 @@ def test_check_metric_definitions_due_skips_when_running(
         session.commit()
 
     dispatched: list[str] = []
-    monkeypatch.setattr(metrics_schedule, "_get_sync_session", sync_session_factory)
     monkeypatch.setattr(
         metrics_schedule.collect_metric_definitions,
         "delay",
@@ -1391,7 +1187,6 @@ def test_check_metric_definitions_due_reaps_stale_running(
         def_id = definition.id
 
     dispatched: list[list[str]] = []
-    monkeypatch.setattr(metrics_schedule, "_get_sync_session", sync_session_factory)
     monkeypatch.setattr(
         metrics_schedule.collect_fact_metrics_batch,
         "delay",
@@ -1430,7 +1225,6 @@ def test_check_metric_definitions_due_skips_non_active(
         session.commit()
 
     dispatched: list[list[str]] = []
-    monkeypatch.setattr(metrics_schedule, "_get_sync_session", sync_session_factory)
     monkeypatch.setattr(
         metrics_schedule.collect_fact_metrics_batch,
         "delay",

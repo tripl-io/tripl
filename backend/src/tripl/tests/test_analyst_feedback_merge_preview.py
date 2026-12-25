@@ -32,9 +32,9 @@ from tripl.services.plan_branch_conflicts import (
     merge_blocking_conflicts,
 )
 from tripl.services.plan_revision_service import build_plan_snapshot
+from tripl.tests._branch_session import _signed_in_as
+from tripl.tests._plan_branches import _approve_and_merge, _create_branch, _transition
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_branch_context_main_and_read_only import _signed_in_as
-from tripl.tests.test_plan_branches import _approve_and_merge, _create_branch, _transition
 
 # --- pure projection --------------------------------------------------------
 

@@ -34,7 +34,7 @@ async def best_effort(
     try:
         async with session.begin_nested():
             await step()
-    except Exception:  # noqa: BLE001 — a notification must never fail the write
+    except Exception:  # a notification must never fail the write
         logger.exception("Notification step %r failed; the write stands", what)
 
 

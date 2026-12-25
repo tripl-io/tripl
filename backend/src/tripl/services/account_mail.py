@@ -74,7 +74,7 @@ def send(
 
     try:
         send_with_config(email_config, recipients=[recipient], subject=subject, body=body)
-    except Exception:  # noqa: BLE001 - best-effort; the caller has already answered.
+    except Exception:  # best-effort; the caller has already answered.
         logger.exception("Failed to send %s email", what)
 
 

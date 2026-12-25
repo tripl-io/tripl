@@ -24,7 +24,7 @@ from tripl.services.project_lookup import resolve_project_id
 ACTIVITY_WINDOW = timedelta(hours=24)
 
 # How long before the window a job can have been CREATED and still finish inside
-# it. A run is bounded by Celery's hard time limit (60 min) and a queued or
+# it. A run is bounded by the task hard time limit (60 min) and a queued or
 # running job older than STALE_ACTIVE_SCAN_JOB_TIMEOUT (75 min) is reaped, so a
 # day is a wide margin. It turns the 24h sum into a range scan on
 # ``ix_scan_job_config_created`` instead of a read of every retained job.

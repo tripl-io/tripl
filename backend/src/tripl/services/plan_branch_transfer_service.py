@@ -571,7 +571,7 @@ async def _refresh_derived(
                     await reindex_project_branch(
                         reindex_session, project_id=project_id, branch_id=branch_id, slug=slug
                     )
-        except Exception:  # noqa: BLE001 — search staleness must never fail a transfer
+        except Exception:  # search staleness must never fail a transfer
             logger.exception("Failed to reindex search after a transfer on branch %s", branch_id)
 
 

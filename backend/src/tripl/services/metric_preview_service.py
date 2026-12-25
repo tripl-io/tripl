@@ -2,7 +2,7 @@
 
 Two flavours, one purpose: the metric's SQL is EXECUTED against the selected
 warehouse while the editor is open, so a query that would otherwise only fail
-inside a Celery worker — where nobody is watching — can fail here instead, in
+inside a worker task — where nobody is watching — can fail here instead, in
 front of the person writing it.
 
 Preview is an OFFER, not a gate. Nothing in the save path calls it and the form
@@ -460,7 +460,7 @@ async def preview_sql_metric(
     would store. Nothing is persisted and the full SQL is never logged here.
     """
     # Reuses the worker's bucket/value coercion so preview points match what a
-    # collection would store. Imported lazily to keep the Celery worker stack
+    # collection would store. Imported lazily to keep the worker stack
     # out of module import (mirrors metric_definition_service).
     # Function-local for the same reason ``get_saved_fact_metric_sql`` imports
     # ``_fact_collection_group`` that way: this module is the light preview layer
@@ -495,7 +495,7 @@ async def preview_sql_metric(
     # Dialect gate, AFTER the read-only gate and never instead of it. Free-text SQL
     # is explicitly dialect-specific: a query written against ClickHouse cannot run
     # on the BigQuery source the user just pointed it at, and without this the first
-    # sign of that is a driver stack trace from inside a Celery worker — the query
+    # sign of that is a driver stack trace from inside a worker task — the query
     # having been saved and scheduled long before. Catching it here turns it into a
     # sentence naming the function and the form to use instead.
     mismatch = lint_dialect_sql(safe_sql, dialect)
@@ -517,7 +517,7 @@ async def preview_sql_metric(
             time_from=time_from,
             time_to=time_to,
         )
-    except Exception as exc:  # noqa: BLE001 - warehouse failures are user-facing
+    except Exception as exc:  # warehouse failures are user-facing
         logger.exception("Metric SQL preview failed for data source %s", ds.id)
         return _error_response(_warehouse_error_message(exc))
 
@@ -566,7 +566,7 @@ async def preview_fact_operand(
 
     A ``fact`` metric's filters are compiled per dialect and validated at compile
     time, but until this existed nothing ever *ran* them: the first execution was
-    inside a Celery worker, long after the user saved and walked away. This closes
+    inside a worker task, long after the user saved and walked away. This closes
     that — the same dry-run contract the ``sql`` kind already had.
 
     Divergence is designed out rather than tested for. The request body IS a
@@ -586,7 +586,7 @@ async def preview_fact_operand(
     of its own and relaxes nothing: it can only execute a string the collector
     would have executed anyway.
     """
-    # Imported lazily so the Celery worker stack stays out of module import (same
+    # Imported lazily so the worker stack stays out of module import (same
     # reason ``preview_sql_metric`` defers its import of the collector helpers).
     from tripl.services.metric_definition_service import load_project_data_source
     from tripl.worker.tasks._errors import ScanError
@@ -625,7 +625,7 @@ async def preview_fact_operand(
             time_from=time_from,
             time_to=time_to,
         )
-    except Exception as exc:  # noqa: BLE001 - warehouse failures are user-facing
+    except Exception as exc:  # warehouse failures are user-facing
         logger.exception("Fact operand preview failed for fact table %s", fact_table.id)
         return _fact_error_response(_warehouse_error_message(exc))
 
@@ -793,7 +793,7 @@ async def _preview_fact_series(
         # tripl-authored: a measure or condition column the query no longer
         # returns, a truncated window.
         return _error_response(_trimmed_error(exc))
-    except Exception as exc:  # noqa: BLE001 - warehouse failures are user-facing
+    except Exception as exc:  # warehouse failures are user-facing
         logger.exception("Fact metric series preview failed in project %s", project_id)
         return _error_response(_warehouse_error_message(exc))
 
@@ -974,7 +974,7 @@ async def _preview_event_composition_series(
         )
     except ScanError as exc:
         return _error_response(_trimmed_error(exc))
-    except Exception as exc:  # noqa: BLE001 - warehouse failures are user-facing
+    except Exception as exc:  # warehouse failures are user-facing
         logger.exception("Distinct-user preview failed for scan config %s", scan_config.id)
         return _error_response(_warehouse_error_message(exc))
     return _series_response(

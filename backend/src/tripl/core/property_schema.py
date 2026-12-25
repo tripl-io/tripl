@@ -95,7 +95,7 @@ def _check_bounds(node: Mapping[str, Any], path: str, low: str, high: str, *, co
         raise _fail(path, f"'{low}' is greater than '{high}'")
 
 
-def _check_node(node: object, path: str, depth: int, *, top_level: bool) -> None:
+def _check_node(node: object, path: str, depth: int, *, top_level: bool) -> None:  # noqa: C901
     if depth > SCHEMA_MAX_DEPTH:
         raise _fail(path, f"nested deeper than {SCHEMA_MAX_DEPTH} levels")
     if not isinstance(node, dict):
@@ -467,7 +467,7 @@ def _node_at(schema: dict[str, Any], path: _SchemaPath) -> dict[str, Any] | None
     return node if isinstance(node, dict) else None
 
 
-def object_schema_changes(
+def object_schema_changes(  # noqa: C901
     schema: Mapping[str, Any], samples: Sequence[object]
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Key drift of sampled objects against an object property's sub-schema.

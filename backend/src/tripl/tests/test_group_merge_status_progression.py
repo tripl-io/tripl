@@ -23,25 +23,22 @@ other member contributes the same maximum in any order.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import create_engine, delete, func, select
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy import delete, func, select
+from sqlalchemy.orm import Session
 
 from tripl.core.analyzers._event_generator_merge import (
     _PROGRESSION_STATUSES,
     _RETIRED_STATUSES,
 )
 from tripl.core.analyzers.event_generator import merge_existing_events_for_group_rules
-from tripl.models import Base
 from tripl.models.event import Event, EventStatus, event_status_rank
 from tripl.models.event_field_value import EventFieldValue
 from tripl.models.event_type import EventType
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.project import Project
-from tripl.tests._sqlite import enable_sqlite_foreign_keys
 
 NOW = datetime(2026, 9, 12, 12, 0, tzinfo=UTC)
 
@@ -73,25 +70,6 @@ _MINT_FLOOR = EventStatus.in_review
 
 
 _ProjectAndType = tuple[Project, EventType, dict[str, FieldDefinition]]
-
-
-@pytest.fixture
-def sync_session() -> Iterator[Session]:
-    engine = create_engine("sqlite:///:memory:")
-    # Before create_all: in-memory SQLite pools one connection, and a listener
-    # registered after the first checkout never fires — see ``_sqlite``. The
-    # merge ends in ``session.delete(source)``, so these tests need a database
-    # that actually deletes.
-    enable_sqlite_foreign_keys(engine)
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    session = factory()
-    try:
-        yield session
-    finally:
-        session.close()
-        Base.metadata.drop_all(engine)
-        engine.dispose()
 
 
 @pytest.fixture

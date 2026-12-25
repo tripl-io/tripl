@@ -927,7 +927,7 @@ _ESCAPED_NAME = (
 _QUALIFIER_OR_CALL_RE = re.compile(r"\s*[.(]")
 
 
-def _literal_bounds_problem(sql: str) -> str | None:
+def _literal_bounds_problem(sql: str) -> str | None:  # noqa: C901
     """What makes engines disagree about where ``sql``'s literals end, else ``None``.
 
     The text gates read ``_mask_quoted_spans``' view, which takes a closed quoted
@@ -1132,7 +1132,7 @@ def quote_sql_string_literal(text: str, dialect: SqlDialect) -> str:
 
     So the previously-shared ``''`` escaping meant ANY structured filter value
     containing an apostrophe was a hard BigQuery parse error — raised inside a
-    Celery worker, long after the user saved it.
+    worker task, long after the user saved it.
 
     Escaping order is load-bearing for the backslash dialects: the backslash is
     doubled FIRST, so a value ending in ``\\`` cannot escape the closing quote.

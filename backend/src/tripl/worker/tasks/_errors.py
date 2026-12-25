@@ -102,8 +102,8 @@ NO_EVENT_NAMING_MSG = (
 )
 
 # Substrings that identify the failure category from an exception's text without
-# echoing the (host/port/library-laden) text itself back to the user. Celery's
-# soft/hard time-limit exceptions carry no "timeout" word, so match them here too
+# echoing the (host/port/library-laden) text itself back to the user. The
+# soft/hard time-limit errors carry no "timeout" word, so match them here too
 # — a scan that runs into the task time limit is a data-source timeout in effect.
 _TIMEOUT_HINTS = (
     "timeout",

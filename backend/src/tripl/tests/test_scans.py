@@ -4,20 +4,21 @@ from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import create_engine, select
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import select
 
-from tripl.core.adapters.base import ColumnInfo
+from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.analyzers._event_generator_variables import SCAN_PROVENANCE_DESCRIPTION
 from tripl.core.analyzers.event_generator import GenerationResult
 from tripl.core.analyzers.preview import build_json_paths_payload, build_preview_payload
-from tripl.models import Base, DataSource, Project, ScanConfig, ScanJob, ScanPreviewJob
+from tripl.models import DataSource, Project, ScanConfig, ScanJob, ScanPreviewJob
 from tripl.models.event import Event
 from tripl.models.event_field_value import EventFieldValue
 from tripl.models.event_type import EventType
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.scan_job import ScanJobStatus
 from tripl.models.variable import Variable
+from tripl.tests._fake_warehouse import FakeWarehouse
+from tripl.tests._rejections import rejection
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks import _errors as task_errors
 from tripl.worker.tasks import metrics
@@ -156,21 +157,73 @@ class TestScanConfigsCRUD:
         refreshed = await client.get(f"/api/v1/projects/{project['slug']}/scans/{data['id']}")
         assert refreshed.json()["app_version_keep_releases"] == 4
 
-    async def test_create_scan_config_rejects_app_version_as_breakdown(
-        self, client: AsyncClient, project: dict, data_source: dict, event_type: dict
+    @pytest.mark.parametrize(
+        ("overrides", "reason"),
+        [
+            pytest.param(
+                {
+                    "app_version_column": "app_version",
+                    "metric_breakdown_columns": ["app_version"],
+                },
+                "metric_breakdown_columns cannot include",
+                id="app_version_as_breakdown",
+            ),
+            # platform_column is collected on its own path, so a breakdown on it
+            # would collect it twice.
+            pytest.param(
+                {"platform_column": "platform", "metric_breakdown_columns": ["platform"]},
+                "metric_breakdown_columns cannot include",
+                id="platform_as_breakdown",
+            ),
+            pytest.param(
+                {"time_column": "ts", "platform_column": "ts"},
+                "platform_column cannot also be",
+                id="platform_as_time_column",
+            ),
+            pytest.param(
+                {
+                    "event_group_rules": [
+                        {
+                            "name": "broken",
+                            "conditions": [{"field": "event_name", "pattern": "["}],
+                        }
+                    ]
+                },
+                "invalid regex pattern",
+                id="invalid_group_regex",
+            ),
+            pytest.param(
+                {"time_column": "time", "interval": "1d", "replay_chunk_interval": "1h"},
+                "replay_chunk_interval must be greater than or equal to interval",
+                id="replay_chunk_finer_than_interval",
+            ),
+            pytest.param(
+                {"replay_chunk_interval": "1d"},
+                "replay_chunk_interval requires a collection interval",
+                id="replay_chunk_without_interval",
+            ),
+        ],
+    )
+    async def test_create_refuses_settings_that_contradict_each_other(
+        self,
+        client: AsyncClient,
+        project: dict,
+        data_source: dict,
+        event_type: dict,
+        overrides: dict,
+        reason: str,
     ):
         resp = await client.post(
             f"/api/v1/projects/{project['slug']}/scans",
             json={
                 "data_source_id": data_source["id"],
-                "name": "Version clash scan",
+                "name": "Refused scan",
                 "base_query": "SELECT * FROM events",
                 "event_type_id": event_type["id"],
-                "app_version_column": "app_version",
-                "metric_breakdown_columns": ["app_version"],
+                **overrides,
             },
         )
-        assert resp.status_code == 422
+        assert reason in rejection(resp)
 
     async def test_create_scan_config_with_platform(
         self, client: AsyncClient, project: dict, data_source: dict, event_type: dict
@@ -187,61 +240,6 @@ class TestScanConfigsCRUD:
         )
         assert resp.status_code == 201
         assert resp.json()["platform_column"] == "platform"
-
-    async def test_create_scan_config_rejects_platform_as_breakdown(
-        self, client: AsyncClient, project: dict, data_source: dict, event_type: dict
-    ):
-        # platform_column is collected on its own path, so listing it as a generic
-        # breakdown column too would double-collect it.
-        resp = await client.post(
-            f"/api/v1/projects/{project['slug']}/scans",
-            json={
-                "data_source_id": data_source["id"],
-                "name": "Platform clash scan",
-                "base_query": "SELECT * FROM events",
-                "event_type_id": event_type["id"],
-                "platform_column": "platform",
-                "metric_breakdown_columns": ["platform"],
-            },
-        )
-        assert resp.status_code == 422
-
-    async def test_create_scan_config_rejects_platform_as_time_column(
-        self, client: AsyncClient, project: dict, data_source: dict, event_type: dict
-    ):
-        # The platform column cannot double as another reserved role.
-        resp = await client.post(
-            f"/api/v1/projects/{project['slug']}/scans",
-            json={
-                "data_source_id": data_source["id"],
-                "name": "Platform role clash scan",
-                "base_query": "SELECT * FROM events",
-                "event_type_id": event_type["id"],
-                "time_column": "ts",
-                "platform_column": "ts",
-            },
-        )
-        assert resp.status_code == 422
-
-    async def test_create_scan_config_rejects_invalid_group_regex(
-        self, client: AsyncClient, project: dict, data_source: dict, event_type: dict
-    ):
-        resp = await client.post(
-            f"/api/v1/projects/{project['slug']}/scans",
-            json={
-                "data_source_id": data_source["id"],
-                "name": "Bad group regex",
-                "base_query": "SELECT * FROM events",
-                "event_type_id": event_type["id"],
-                "event_group_rules": [
-                    {
-                        "name": "broken",
-                        "conditions": [{"field": "event_name", "pattern": "["}],
-                    }
-                ],
-            },
-        )
-        assert resp.status_code == 422
 
     async def test_apply_group_rules_dispatches_worker_job(
         self,
@@ -355,38 +353,6 @@ class TestScanConfigsCRUD:
         assert resp.status_code == 201
         assert resp.json()["replay_chunk_interval"] == "1d"
 
-    async def test_replay_chunk_interval_must_not_be_finer_than_interval(
-        self, client: AsyncClient, project: dict, data_source: dict, event_type: dict
-    ):
-        resp = await client.post(
-            f"/api/v1/projects/{project['slug']}/scans",
-            json={
-                "data_source_id": data_source["id"],
-                "name": "Bad chunk",
-                "base_query": "SELECT * FROM events",
-                "event_type_id": event_type["id"],
-                "time_column": "time",
-                "interval": "1d",
-                "replay_chunk_interval": "1h",
-            },
-        )
-        assert resp.status_code == 422
-
-    async def test_replay_chunk_interval_requires_interval(
-        self, client: AsyncClient, project: dict, data_source: dict, event_type: dict
-    ):
-        resp = await client.post(
-            f"/api/v1/projects/{project['slug']}/scans",
-            json={
-                "data_source_id": data_source["id"],
-                "name": "No interval chunk",
-                "base_query": "SELECT * FROM events",
-                "event_type_id": event_type["id"],
-                "replay_chunk_interval": "1d",
-            },
-        )
-        assert resp.status_code == 422
-
     async def test_update_rejects_replay_chunk_finer_than_existing_interval(
         self, client: AsyncClient, project: dict, data_source: dict, event_type: dict
     ):
@@ -407,7 +373,7 @@ class TestScanConfigsCRUD:
             f"/api/v1/projects/{project['slug']}/scans/{scan_id}",
             json={"replay_chunk_interval": "1h"},
         )
-        assert resp.status_code == 422
+        assert "must be greater than or equal to interval" in rejection(resp)
 
     async def test_list_scan_configs(self, client: AsyncClient, project: dict, data_source: dict):
         for i in range(3):
@@ -559,38 +525,21 @@ class TestScanConfigsCRUD:
         assert resp.status_code == 400
 
     def test_build_preview_payload(self) -> None:
-        class FakeAdapter:
-            def test_connection(self) -> bool:
-                return True
+        adapter = FakeWarehouse(
+            columns={"event_name": "String", "created_at": "DateTime", "payload": "JSON"},
+            preview=(
+                ["event_name", "created_at", "payload"],
+                [
+                    (
+                        "purchase",
+                        datetime(2026, 4, 12, 10, 30),
+                        {"extra": {"key": "TASK-123"}, "locale": "en"},
+                    ),
+                ],
+            ),
+        )
 
-            def get_columns(self, base_query: str) -> list[ColumnInfo]:
-                return [
-                    ColumnInfo(name="event_name", type_name="String"),
-                    ColumnInfo(name="created_at", type_name="DateTime"),
-                    ColumnInfo(name="payload", type_name="JSON"),
-                ]
-
-            def get_preview_rows(
-                self,
-                base_query: str,
-                limit: int = 10,
-                **_kwargs: object,
-            ) -> tuple[list[str], list[tuple[object, ...]]]:
-                return (
-                    ["event_name", "created_at", "payload"],
-                    [
-                        (
-                            "purchase",
-                            datetime(2026, 4, 12, 10, 30),
-                            {"extra": {"key": "TASK-123"}, "locale": "en"},
-                        ),
-                    ],
-                )
-
-            def close(self) -> None:
-                return None
-
-        payload = build_preview_payload(FakeAdapter(), "SELECT * FROM events", 5)
+        payload = build_preview_payload(adapter, "SELECT * FROM events", 5)
 
         assert [column["name"] for column in payload["columns"]] == [
             "event_name",
@@ -604,95 +553,45 @@ class TestScanConfigsCRUD:
         assert payload["json_columns"] == [{"column": "payload", "paths": []}]
 
     def test_build_preview_payload_prefers_varied_rows(self) -> None:
-        class FakeAdapter:
-            def test_connection(self) -> bool:
-                return True
+        adapter = FakeWarehouse(
+            columns={"created_at": "DateTime", "page": "String", "event_type": "String"},
+            preview=(
+                ["created_at", "page", "event_type"],
+                [
+                    (datetime(2026, 4, 12, 10, 0), "main", "pv"),
+                    (datetime(2026, 4, 12, 10, 1), "main", "pv"),
+                    (datetime(2026, 4, 12, 10, 2), "pricing", "pv"),
+                    (datetime(2026, 4, 12, 10, 3), "main", "signup"),
+                ],
+            ),
+        )
 
-            def get_columns(self, base_query: str) -> list[ColumnInfo]:
-                return [
-                    ColumnInfo(name="created_at", type_name="DateTime"),
-                    ColumnInfo(name="page", type_name="String"),
-                    ColumnInfo(name="event_type", type_name="String"),
-                ]
+        payload = build_preview_payload(adapter, "SELECT * FROM events", 2)
 
-            def get_preview_rows(
-                self,
-                base_query: str,
-                limit: int = 10,
-                **_kwargs: object,
-            ) -> tuple[list[str], list[tuple[object, ...]]]:
-                assert limit >= 16
-                return (
-                    ["created_at", "page", "event_type"],
-                    [
-                        (datetime(2026, 4, 12, 10, 0), "main", "pv"),
-                        (datetime(2026, 4, 12, 10, 1), "main", "pv"),
-                        (datetime(2026, 4, 12, 10, 2), "pricing", "pv"),
-                        (datetime(2026, 4, 12, 10, 3), "main", "signup"),
-                    ],
-                )
-
-            def close(self) -> None:
-                return None
-
-        payload = build_preview_payload(FakeAdapter(), "SELECT * FROM events", 2)
-
+        [preview_call] = adapter.calls_to("get_preview_rows")
+        assert preview_call["limit"] >= 16
         assert len(payload["rows"]) == 2
         assert {row["page"] for row in payload["rows"]} == {"main", "pricing"}
 
     def test_build_json_paths_payload_discovers_json_paths_separately(self) -> None:
-        class FakeAdapter:
-            def test_connection(self) -> bool:
-                return True
-
-            def get_columns(self, base_query: str) -> list[ColumnInfo]:
-                return [
-                    ColumnInfo(name="event_name", type_name="String"),
-                    ColumnInfo(name="payload", type_name="JSON"),
-                ]
-
-            def get_preview_rows(
-                self,
-                base_query: str,
-                limit: int = 10,
-                **_kwargs: object,
-            ) -> tuple[list[str], list[tuple[object, ...]]]:
-                return (
-                    ["event_name", "payload"],
-                    [
-                        ("purchase", {"locale": "en"}),
-                    ],
-                )
-
-            def get_json_path_samples(
-                self,
-                base_query: str,
-                json_columns: list[str],
-                *,
-                time_column: str | None = None,
-                time_from: datetime | None = None,
-                time_to: datetime | None = None,
-                path_limit: int,
-                sample_limit: int,
-                sample_row_limit: int,
-            ) -> dict[str, dict[str, list[object]]]:
-                assert json_columns == ["payload"]
-                assert path_limit > 10
-                assert sample_limit == 3
-                assert sample_row_limit > 10
-                return {
-                    "payload": {
-                        "extra.key": ['"TASK-999"'],
-                        "hidden.flag": [True],
-                        "locale": ['"en"'],
-                    }
+        adapter = FakeWarehouse(
+            columns={"event_name": "String", "payload": "JSON"},
+            json_samples={
+                "payload": {
+                    "extra.key": ['"TASK-999"'],
+                    "hidden.flag": [True],
+                    "locale": ['"en"'],
                 }
+            },
+        )
 
-            def close(self) -> None:
-                return None
+        payload = build_json_paths_payload(adapter, "SELECT * FROM events", [])
 
-        payload = build_json_paths_payload(FakeAdapter(), "SELECT * FROM events", [])
-
+        [samples_call] = adapter.calls_to("get_json_path_samples")
+        assert samples_call["json_columns"] == ["payload"]
+        assert samples_call["path_limit"] > 10
+        assert samples_call["sample_limit"] == 3
+        assert samples_call["sample_row_limit"] > 10
         assert payload["json_columns"] == [
             {
                 "column": "payload",
@@ -717,49 +616,12 @@ class TestScanConfigsCRUD:
         ]
 
     def test_build_json_paths_payload_keeps_selected_json_paths_visible(self) -> None:
-        class FakeAdapter:
-            def test_connection(self) -> bool:
-                return True
-
-            def get_columns(self, base_query: str) -> list[ColumnInfo]:
-                return [
-                    ColumnInfo(name="event_name", type_name="String"),
-                    ColumnInfo(name="payload", type_name="JSON"),
-                ]
-
-            def get_preview_rows(
-                self,
-                base_query: str,
-                limit: int = 10,
-                **_kwargs: object,
-            ) -> tuple[list[str], list[tuple[object, ...]]]:
-                return (
-                    ["event_name", "payload"],
-                    [
-                        ("purchase", {"locale": "en"}),
-                    ],
-                )
-
-            def get_json_path_samples(
-                self,
-                base_query: str,
-                json_columns: list[str],
-                *,
-                time_column: str | None = None,
-                time_from: datetime | None = None,
-                time_to: datetime | None = None,
-                path_limit: int,
-                sample_limit: int,
-                sample_row_limit: int,
-            ) -> dict[str, dict[str, list[object]]]:
-                return {"payload": {"locale": ['"en"']}}
-
-            def close(self) -> None:
-                return None
-
-        payload = build_json_paths_payload(
-            FakeAdapter(), "SELECT * FROM events", ["payload.saved.key"]
+        adapter = FakeWarehouse(
+            columns={"event_name": "String", "payload": "JSON"},
+            json_samples={"payload": {"locale": ['"en"']}},
         )
+
+        payload = build_json_paths_payload(adapter, "SELECT * FROM events", ["payload.saved.key"])
 
         assert payload["json_columns"] == [
             {
@@ -821,296 +683,184 @@ class TestScanConfigsCRUD:
         )
         assert resp.status_code == 404
 
-    def test_preview_scan_config_async_completes_job(self, tmp_path, monkeypatch) -> None:
-        engine = create_engine(f"sqlite:///{tmp_path / 'preview.db'}")
-        try:
-            Base.metadata.create_all(engine)
-            sync_session_factory = sessionmaker(engine, expire_on_commit=False)
-
-            project_id = uuid.uuid4()
-            data_source_id = uuid.uuid4()
-            job_id = uuid.uuid4()
-            with sync_session_factory() as session:
-                session.add_all(
-                    [
-                        Project(id=project_id, name="P", slug="p", description=""),
-                        DataSource(
-                            id=data_source_id,
-                            name="DS",
-                            db_type="clickhouse",
-                            host="localhost",
-                            port=8123,
-                            database_name="default",
-                            username="default",
-                            password_encrypted="",
-                        ),
-                        ScanPreviewJob(
-                            id=job_id,
-                            project_id=project_id,
-                            data_source_id=data_source_id,
-                            base_query="SELECT * FROM events",
-                            json_value_paths=[],
-                            row_limit=5,
-                            time_column="created_at",
-                            scan_lookback_hours=24,
-                            status="pending",
-                        ),
-                    ]
-                )
-                session.commit()
-
-            preview_kwargs: dict[str, object] = {}
-
-            class FakeAdapter:
-                def test_connection(self) -> bool:
-                    return True
-
-                def get_columns(self, base_query: str) -> list[ColumnInfo]:
-                    return [
-                        ColumnInfo(name="event_name", type_name="String"),
-                        ColumnInfo(name="payload", type_name="JSON"),
-                    ]
-
-                def get_preview_rows(
-                    self,
-                    base_query: str,
-                    limit: int = 10,
-                    **_kwargs: object,
-                ) -> tuple[list[str], list[tuple[object, ...]]]:
-                    preview_kwargs.update(_kwargs)
-                    return (["event_name", "payload"], [("purchase", {"locale": "en"})])
-
-                def get_json_path_samples(
-                    self,
-                    base_query: str,
-                    json_columns: list[str],
-                    *,
-                    time_column: str | None = None,
-                    time_from: datetime | None = None,
-                    time_to: datetime | None = None,
-                    path_limit: int,
-                    sample_limit: int,
-                    sample_row_limit: int,
-                ) -> dict[str, dict[str, list[object]]]:
-                    return {"payload": {"locale": ['"en"']}}
-
-                def close(self) -> None:
-                    return None
-
-            monkeypatch.setitem(
-                scan_tasks.preview_scan_config_async.run.__globals__,
-                "_get_sync_session",
-                sync_session_factory,
+    def test_preview_scan_config_async_completes_job(self, sync_session_factory) -> None:
+        project_id = uuid.uuid4()
+        data_source_id = uuid.uuid4()
+        job_id = uuid.uuid4()
+        with sync_session_factory() as session:
+            session.add_all(
+                [
+                    Project(id=project_id, name="P", slug="p", description=""),
+                    DataSource(
+                        id=data_source_id,
+                        name="DS",
+                        db_type="clickhouse",
+                        host="localhost",
+                        port=8123,
+                        database_name="default",
+                        username="default",
+                        password_encrypted="",
+                    ),
+                    ScanPreviewJob(
+                        id=job_id,
+                        project_id=project_id,
+                        data_source_id=data_source_id,
+                        base_query="SELECT * FROM events",
+                        json_value_paths=[],
+                        row_limit=5,
+                        time_column="created_at",
+                        scan_lookback_hours=24,
+                        status="pending",
+                    ),
+                ]
             )
-            monkeypatch.setitem(
-                scan_tasks.preview_scan_config_async.run.__globals__,
-                "_build_adapter",
-                lambda ds: FakeAdapter(),
-            )
+            session.commit()
 
-            result = scan_tasks.preview_scan_config_async.run(str(job_id))
+        adapter = FakeWarehouse(
+            columns={"event_name": "String", "payload": "JSON"},
+            preview=(["event_name", "payload"], [("purchase", {"locale": "en"})]),
+        )
 
-            assert [column["name"] for column in result["columns"]] == ["event_name", "payload"]
-            assert result["rows"][0]["payload"] == {"locale": "en"}
-            assert preview_kwargs["time_column"] == "created_at"
-            assert preview_kwargs["time_from"] is not None
-            assert preview_kwargs["time_to"] is not None
+        set_adapter_factory(lambda ds: adapter)
 
-            with sync_session_factory() as session:
-                job = session.get(ScanPreviewJob, job_id)
-                assert job.status == "completed"
-                assert job.started_at is not None
-                assert job.completed_at is not None
-                assert job.error_message is None
-                assert job.result_summary["rows"][0]["event_name"] == "purchase"
-        finally:
-            engine.dispose()
+        result = scan_tasks.preview_scan_config_async.run(str(job_id))
+
+        assert [column["name"] for column in result["columns"]] == ["event_name", "payload"]
+        assert result["rows"][0]["payload"] == {"locale": "en"}
+        [preview_call] = adapter.calls_to("get_preview_rows")
+        assert preview_call["time_column"] == "created_at"
+        assert preview_call["time_from"] is not None
+        assert preview_call["time_to"] is not None
+
+        with sync_session_factory() as session:
+            job = session.get(ScanPreviewJob, job_id)
+            assert job.status == "completed"
+            assert job.started_at is not None
+            assert job.completed_at is not None
+            assert job.error_message is None
+            assert job.result_summary["rows"][0]["event_name"] == "purchase"
 
     def test_preview_scan_config_async_discovers_json_paths_when_flagged(
-        self, tmp_path, monkeypatch
+        self, sync_session_factory
     ) -> None:
-        engine = create_engine(f"sqlite:///{tmp_path / 'preview_json.db'}")
-        try:
-            Base.metadata.create_all(engine)
-            sync_session_factory = sessionmaker(engine, expire_on_commit=False)
-
-            project_id = uuid.uuid4()
-            data_source_id = uuid.uuid4()
-            job_id = uuid.uuid4()
-            with sync_session_factory() as session:
-                session.add_all(
-                    [
-                        Project(id=project_id, name="P", slug="p", description=""),
-                        DataSource(
-                            id=data_source_id,
-                            name="DS",
-                            db_type="clickhouse",
-                            host="localhost",
-                            port=8123,
-                            database_name="default",
-                            username="default",
-                            password_encrypted="",
-                        ),
-                        ScanPreviewJob(
-                            id=job_id,
-                            project_id=project_id,
-                            data_source_id=data_source_id,
-                            base_query="SELECT * FROM events",
-                            json_value_paths=[],
-                            row_limit=5,
-                            time_column="created_at",
-                            scan_lookback_hours=24,
-                            include_json_paths=True,
-                            status="pending",
-                        ),
-                    ]
-                )
-                session.commit()
-
-            discovery_kwargs: dict[str, object] = {}
-            preview_rows_called = False
-
-            class FakeAdapter:
-                def test_connection(self) -> bool:
-                    return True
-
-                def get_columns(self, base_query: str) -> list[ColumnInfo]:
-                    return [
-                        ColumnInfo(name="event_name", type_name="String"),
-                        ColumnInfo(name="payload", type_name="JSON"),
-                    ]
-
-                def get_preview_rows(
-                    self,
-                    base_query: str,
-                    limit: int = 10,
-                    **_kwargs: object,
-                ) -> tuple[list[str], list[tuple[object, ...]]]:
-                    nonlocal preview_rows_called
-                    preview_rows_called = True
-                    return (["event_name", "payload"], [("purchase", {"locale": "en"})])
-
-                def get_json_path_samples(
-                    self,
-                    base_query: str,
-                    json_columns: list[str],
-                    **kwargs: object,
-                ) -> dict[str, dict[str, list[object]]]:
-                    discovery_kwargs.update(kwargs)
-                    assert json_columns == ["payload"]
-                    return {"payload": {"locale": ['"en"']}}
-
-                def close(self) -> None:
-                    return None
-
-            monkeypatch.setitem(
-                scan_tasks.preview_scan_config_async.run.__globals__,
-                "_get_sync_session",
-                sync_session_factory,
+        project_id = uuid.uuid4()
+        data_source_id = uuid.uuid4()
+        job_id = uuid.uuid4()
+        with sync_session_factory() as session:
+            session.add_all(
+                [
+                    Project(id=project_id, name="P", slug="p", description=""),
+                    DataSource(
+                        id=data_source_id,
+                        name="DS",
+                        db_type="clickhouse",
+                        host="localhost",
+                        port=8123,
+                        database_name="default",
+                        username="default",
+                        password_encrypted="",
+                    ),
+                    ScanPreviewJob(
+                        id=job_id,
+                        project_id=project_id,
+                        data_source_id=data_source_id,
+                        base_query="SELECT * FROM events",
+                        json_value_paths=[],
+                        row_limit=5,
+                        time_column="created_at",
+                        scan_lookback_hours=24,
+                        include_json_paths=True,
+                        status="pending",
+                    ),
+                ]
             )
-            monkeypatch.setitem(
-                scan_tasks.preview_scan_config_async.run.__globals__,
-                "_build_adapter",
-                lambda ds: FakeAdapter(),
+            session.commit()
+
+        adapter = FakeWarehouse(
+            columns={"event_name": "String", "payload": "JSON"},
+            json_samples={"payload": {"locale": ['"en"']}},
+        )
+
+        set_adapter_factory(lambda ds: adapter)
+
+        result = scan_tasks.preview_scan_config_async.run(str(job_id))
+
+        # Discovery mode returns only json_columns (no columns/rows preview).
+        assert "columns" not in result
+        assert "rows" not in result
+        assert result["json_columns"] == [
+            {
+                "column": "payload",
+                "paths": [
+                    {
+                        "full_path": "payload.locale",
+                        "path": "locale",
+                        "sample_values": ["en"],
+                    },
+                ],
+            }
+        ]
+        # The native discovery path is used; we do not fall back to sampling rows.
+        assert adapter.calls_to("get_preview_rows") == []
+        [discovery_call] = adapter.calls_to("get_json_path_samples")
+        assert discovery_call["json_columns"] == ["payload"]
+        assert discovery_call["time_column"] == "created_at"
+        assert discovery_call["time_from"] is not None
+        assert discovery_call["time_to"] is not None
+
+        with sync_session_factory() as session:
+            job = session.get(ScanPreviewJob, job_id)
+            assert job.status == "completed"
+            assert job.result_summary["json_columns"][0]["column"] == "payload"
+
+    def test_preview_scan_config_async_marks_job_failed(self, sync_session_factory) -> None:
+        project_id = uuid.uuid4()
+        data_source_id = uuid.uuid4()
+        job_id = uuid.uuid4()
+        with sync_session_factory() as session:
+            session.add_all(
+                [
+                    Project(id=project_id, name="P", slug="p", description=""),
+                    DataSource(
+                        id=data_source_id,
+                        name="DS",
+                        db_type="clickhouse",
+                        host="localhost",
+                        port=8123,
+                        database_name="default",
+                        username="default",
+                        password_encrypted="",
+                    ),
+                    ScanPreviewJob(
+                        id=job_id,
+                        project_id=project_id,
+                        data_source_id=data_source_id,
+                        base_query="SELECT * FROM events",
+                        json_value_paths=[],
+                        row_limit=5,
+                        status="pending",
+                    ),
+                ]
             )
+            session.commit()
 
-            result = scan_tasks.preview_scan_config_async.run(str(job_id))
+        adapter = FakeWarehouse(
+            connection_error=RuntimeError("connection refused"),
+        )
 
-            # Discovery mode returns only json_columns (no columns/rows preview).
-            assert "columns" not in result
-            assert "rows" not in result
-            assert result["json_columns"] == [
-                {
-                    "column": "payload",
-                    "paths": [
-                        {
-                            "full_path": "payload.locale",
-                            "path": "locale",
-                            "sample_values": ["en"],
-                        },
-                    ],
-                }
-            ]
-            # The native discovery path is used; we do not fall back to sampling rows.
-            assert preview_rows_called is False
-            assert discovery_kwargs["time_column"] == "created_at"
-            assert discovery_kwargs["time_from"] is not None
-            assert discovery_kwargs["time_to"] is not None
+        set_adapter_factory(lambda ds: adapter)
 
-            with sync_session_factory() as session:
-                job = session.get(ScanPreviewJob, job_id)
-                assert job.status == "completed"
-                assert job.result_summary["json_columns"][0]["column"] == "payload"
-        finally:
-            engine.dispose()
+        with pytest.raises(RuntimeError):
+            scan_tasks.preview_scan_config_async.run(str(job_id))
 
-    def test_preview_scan_config_async_marks_job_failed(self, tmp_path, monkeypatch) -> None:
-        engine = create_engine(f"sqlite:///{tmp_path / 'preview_fail.db'}")
-        try:
-            Base.metadata.create_all(engine)
-            sync_session_factory = sessionmaker(engine, expire_on_commit=False)
-
-            project_id = uuid.uuid4()
-            data_source_id = uuid.uuid4()
-            job_id = uuid.uuid4()
-            with sync_session_factory() as session:
-                session.add_all(
-                    [
-                        Project(id=project_id, name="P", slug="p", description=""),
-                        DataSource(
-                            id=data_source_id,
-                            name="DS",
-                            db_type="clickhouse",
-                            host="localhost",
-                            port=8123,
-                            database_name="default",
-                            username="default",
-                            password_encrypted="",
-                        ),
-                        ScanPreviewJob(
-                            id=job_id,
-                            project_id=project_id,
-                            data_source_id=data_source_id,
-                            base_query="SELECT * FROM events",
-                            json_value_paths=[],
-                            row_limit=5,
-                            status="pending",
-                        ),
-                    ]
-                )
-                session.commit()
-
-            class BrokenAdapter:
-                def test_connection(self) -> bool:
-                    raise RuntimeError("connection refused")
-
-                def close(self) -> None:
-                    return None
-
-            monkeypatch.setitem(
-                scan_tasks.preview_scan_config_async.run.__globals__,
-                "_get_sync_session",
-                sync_session_factory,
-            )
-            monkeypatch.setitem(
-                scan_tasks.preview_scan_config_async.run.__globals__,
-                "_build_adapter",
-                lambda ds: BrokenAdapter(),
-            )
-
-            with pytest.raises(RuntimeError):
-                scan_tasks.preview_scan_config_async.run(str(job_id))
-
-            with sync_session_factory() as session:
-                job = session.get(ScanPreviewJob, job_id)
-                assert job.status == "failed"
-                # The raw driver text never reaches the user-facing field; it is
-                # mapped to a friendly, category-specific summary instead.
-                assert job.error_message == "Scan failed: could not connect to the data source."
-                assert "connection refused" not in job.error_message
-                assert job.result_summary is None
-        finally:
-            engine.dispose()
+        with sync_session_factory() as session:
+            job = session.get(ScanPreviewJob, job_id)
+            assert job.status == "failed"
+            # The raw driver text never reaches the user-facing field; it is
+            # mapped to a friendly, category-specific summary instead.
+            assert job.error_message == "Scan failed: could not connect to the data source."
+            assert "connection refused" not in job.error_message
+            assert job.result_summary is None
 
     def test_user_facing_error_sanitizes_internals_but_keeps_curated_messages(
         self, monkeypatch: pytest.MonkeyPatch
@@ -1244,7 +994,7 @@ class TestScanConfigsCRUD:
         )
 
     def test_apply_event_groups_reindexes_after_the_merge_commits(
-        self, tmp_path, monkeypatch
+        self, sync_session_factory, monkeypatch
     ) -> None:
         """The one catalog-mutating task that never rebuilt the search index.
 
@@ -1255,186 +1005,151 @@ class TestScanConfigsCRUD:
         before the commit would index the pre-merge state and still look correct
         from the outside.
         """
-        engine = create_engine(f"sqlite:///{tmp_path / 'apply_groups.db'}")
-        try:
-            Base.metadata.create_all(engine)
-            sync_session_factory = sessionmaker(engine, expire_on_commit=False)
-
-            project_id = uuid.uuid4()
-            data_source_id = uuid.uuid4()
-            config_id = uuid.uuid4()
-            job_id = uuid.uuid4()
-            with sync_session_factory() as session:
-                session.add_all(
-                    [
-                        Project(id=project_id, name="P", slug="p-groups", description=""),
-                        DataSource(
-                            id=data_source_id,
-                            name="DS",
-                            db_type="clickhouse",
-                            host="localhost",
-                            port=8123,
-                            database_name="default",
-                            username="default",
-                            password_encrypted="",
-                        ),
-                        ScanConfig(
-                            id=config_id,
-                            project_id=project_id,
-                            data_source_id=data_source_id,
-                            name="Daily",
-                            base_query="SELECT * FROM events",
-                            event_group_rules=[
-                                {
-                                    "name": "click events",
-                                    "condition_logic": "all",
-                                    "conditions": [{"field": "__event_name", "pattern": "^click:"}],
-                                }
-                            ],
-                        ),
-                        ScanJob(id=job_id, scan_config_id=config_id, status="pending"),
-                    ]
-                )
-                session.flush()
-                # A catalog for the rule to actually act on: the task derives
-                # its event types from existing events, and the merge skips an
-                # event type with no field definitions.
-                event_type = EventType(
+        project_id = uuid.uuid4()
+        data_source_id = uuid.uuid4()
+        config_id = uuid.uuid4()
+        job_id = uuid.uuid4()
+        with sync_session_factory() as session:
+            session.add_all(
+                [
+                    Project(id=project_id, name="P", slug="p-groups", description=""),
+                    DataSource(
+                        id=data_source_id,
+                        name="DS",
+                        db_type="clickhouse",
+                        host="localhost",
+                        port=8123,
+                        database_name="default",
+                        username="default",
+                        password_encrypted="",
+                    ),
+                    ScanConfig(
+                        id=config_id,
+                        project_id=project_id,
+                        data_source_id=data_source_id,
+                        name="Daily",
+                        base_query="SELECT * FROM events",
+                        event_group_rules=[
+                            {
+                                "name": "click events",
+                                "condition_logic": "all",
+                                "conditions": [{"field": "__event_name", "pattern": "^click:"}],
+                            }
+                        ],
+                    ),
+                    ScanJob(id=job_id, scan_config_id=config_id, status="pending"),
+                ]
+            )
+            session.flush()
+            # A catalog for the rule to actually act on: the task derives
+            # its event types from existing events, and the merge skips an
+            # event type with no field definitions.
+            event_type = EventType(
+                id=uuid.uuid4(),
+                project_id=project_id,
+                name="pv",
+                display_name="Page View",
+                description="",
+            )
+            session.add(event_type)
+            session.flush()
+            field = FieldDefinition(
+                id=uuid.uuid4(),
+                event_type_id=event_type.id,
+                name="action",
+                display_name="Action",
+                field_type="string",
+                order=0,
+            )
+            session.add(field)
+            session.flush()
+            session.add(
+                Event(
                     id=uuid.uuid4(),
                     project_id=project_id,
-                    name="pv",
-                    display_name="Page View",
-                    description="",
-                )
-                session.add(event_type)
-                session.flush()
-                field = FieldDefinition(
-                    id=uuid.uuid4(),
                     event_type_id=event_type.id,
-                    name="action",
-                    display_name="Action",
-                    field_type="string",
+                    name="click:one",
+                    source_name="click:one",
                     order=0,
+                    status="implemented",
                 )
-                session.add(field)
-                session.flush()
-                session.add(
-                    Event(
-                        id=uuid.uuid4(),
-                        project_id=project_id,
-                        event_type_id=event_type.id,
-                        name="click:one",
-                        source_name="click:one",
-                        order=0,
-                        status="implemented",
-                    )
-                )
-                session.commit()
-
-            observed: list[bool] = []
-
-            def fake_reindex(session: object, project_id_arg: object) -> None:
-                # Reads through a SEPARATE session, the way the real reindex
-                # does — it opens its own engine, so anything still uncommitted
-                # in the task's session is invisible to it.
-                with sync_session_factory() as fresh:
-                    names = set(fresh.execute(select(Event.source_name)).scalars().all())
-                observed.append("click events" in names)
-
-            monkeypatch.setitem(
-                scan_tasks.apply_event_groups.run.__globals__,
-                "_get_sync_session",
-                lambda: sync_session_factory(),
             )
-            monkeypatch.setitem(
-                scan_tasks.apply_event_groups.run.__globals__,
-                "reindex_main_branch_from_worker",
-                fake_reindex,
-            )
+            session.commit()
 
-            scan_tasks.apply_event_groups.run(str(config_id), str(job_id))
+        observed: list[bool] = []
 
-            assert observed == [True], (
-                "the reindex must run exactly once, and only after the merge is committed"
-            )
-        finally:
-            engine.dispose()
+        def fake_reindex(session: object, project_id_arg: object) -> None:
+            # Reads through a SEPARATE session, the way the real reindex
+            # does — it opens its own engine, so anything still uncommitted
+            # in the task's session is invisible to it.
+            with sync_session_factory() as fresh:
+                names = set(fresh.execute(select(Event.source_name)).scalars().all())
+            observed.append("click events" in names)
+
+        monkeypatch.setattr(scan_tasks, "reindex_main_branch_from_worker", fake_reindex)
+
+        scan_tasks.apply_event_groups.run(str(config_id), str(job_id))
+
+        assert observed == [True], (
+            "the reindex must run exactly once, and only after the merge is committed"
+        )
 
     def test_run_scan_persists_friendly_error_and_hides_internals(
-        self, tmp_path, monkeypatch
+        self, sync_session_factory
     ) -> None:
-        engine = create_engine(f"sqlite:///{tmp_path / 'run_scan_fail.db'}")
-        try:
-            Base.metadata.create_all(engine)
-            sync_session_factory = sessionmaker(engine, expire_on_commit=False)
-
-            project_id = uuid.uuid4()
-            data_source_id = uuid.uuid4()
-            config_id = uuid.uuid4()
-            job_id = uuid.uuid4()
-            with sync_session_factory() as session:
-                session.add_all(
-                    [
-                        Project(id=project_id, name="P", slug="p", description=""),
-                        DataSource(
-                            id=data_source_id,
-                            name="DS",
-                            db_type="clickhouse",
-                            host="warehouse.internal",
-                            port=8123,
-                            database_name="default",
-                            username="default",
-                            password_encrypted="",
-                        ),
-                        ScanConfig(
-                            id=config_id,
-                            project_id=project_id,
-                            data_source_id=data_source_id,
-                            name="Daily",
-                            base_query="SELECT * FROM events",
-                        ),
-                        ScanJob(id=job_id, scan_config_id=config_id, status="pending"),
-                    ]
-                )
-                session.commit()
-
-            class TimingOutAdapter:
-                def test_connection(self) -> bool:
-                    raise TimeoutError(
-                        "clickhouse-connect: HTTPConnectionPool("
-                        "host='warehouse.internal', port=8123): Read timed out. "
-                        "(read timeout=30)"
-                    )
-
-                def close(self) -> None:
-                    return None
-
-            monkeypatch.setitem(
-                scan_tasks.run_scan.run.__globals__,
-                "_get_sync_session",
-                sync_session_factory,
+        project_id = uuid.uuid4()
+        data_source_id = uuid.uuid4()
+        config_id = uuid.uuid4()
+        job_id = uuid.uuid4()
+        with sync_session_factory() as session:
+            session.add_all(
+                [
+                    Project(id=project_id, name="P", slug="p", description=""),
+                    DataSource(
+                        id=data_source_id,
+                        name="DS",
+                        db_type="clickhouse",
+                        host="warehouse.internal",
+                        port=8123,
+                        database_name="default",
+                        username="default",
+                        password_encrypted="",
+                    ),
+                    ScanConfig(
+                        id=config_id,
+                        project_id=project_id,
+                        data_source_id=data_source_id,
+                        name="Daily",
+                        base_query="SELECT * FROM events",
+                    ),
+                    ScanJob(id=job_id, scan_config_id=config_id, status="pending"),
+                ]
             )
-            monkeypatch.setitem(
-                scan_tasks.run_scan.run.__globals__,
-                "_build_adapter",
-                lambda ds: TimingOutAdapter(),
-            )
+            session.commit()
 
-            with pytest.raises(TimeoutError):
-                scan_tasks.run_scan.run(str(config_id), str(job_id))
+        adapter = FakeWarehouse(
+            connection_error=TimeoutError(
+                "clickhouse-connect: HTTPConnectionPool("
+                "host='warehouse.internal', port=8123): Read timed out. "
+                "(read timeout=30)"
+            ),
+        )
 
-            with sync_session_factory() as session:
-                job = session.get(ScanJob, job_id)
-                assert job.status == "failed"
-                assert job.completed_at is not None
-                # User sees a friendly summary; raw driver detail goes to logs only.
-                assert job.error_message == "Scan failed: the data source did not respond in time."
-                assert "warehouse.internal" not in job.error_message
-                assert "8123" not in job.error_message
-                assert "clickhouse" not in job.error_message.lower()
-                assert "read timed out" not in job.error_message.lower()
-        finally:
-            engine.dispose()
+        set_adapter_factory(lambda ds: adapter)
+
+        with pytest.raises(TimeoutError):
+            scan_tasks.run_scan.run(str(config_id), str(job_id))
+
+        with sync_session_factory() as session:
+            job = session.get(ScanJob, job_id)
+            assert job.status == "failed"
+            assert job.completed_at is not None
+            # User sees a friendly summary; raw driver detail goes to logs only.
+            assert job.error_message == "Scan failed: the data source did not respond in time."
+            assert "warehouse.internal" not in job.error_message
+            assert "8123" not in job.error_message
+            assert "clickhouse" not in job.error_message.lower()
+            assert "read timed out" not in job.error_message.lower()
 
     @staticmethod
     def _seed_manual_scan_catalog(
@@ -1548,34 +1263,27 @@ class TestScanConfigsCRUD:
         return config_id, job_id, fossil_id
 
     @staticmethod
-    def _stub_manual_scan_pipeline(monkeypatch, sync_session_factory) -> None:
+    def _stub_manual_scan_pipeline(monkeypatch) -> None:
         """Everything ``run_scan`` needs except the sweep, which is under test."""
 
-        class _CatalogAdapter:
-            def test_connection(self) -> bool:
-                return True
-
-            def get_columns(self, base_query: str) -> list[ColumnInfo]:
-                return [ColumnInfo(name="event_name", type_name="String")]
-
-            def close(self) -> None:
-                return None
+        adapter = FakeWarehouse(
+            columns={"event_name": "String"},
+        )
 
         class _EmptyAnalysis:
             row_limit_reached = False
             rows: list[object] = []
 
+        set_adapter_factory(lambda ds: adapter)
         for name, value in (
-            ("_get_sync_session", sync_session_factory),
-            ("_build_adapter", lambda ds: _CatalogAdapter()),
             ("analyze_cardinality", lambda *a, **k: _EmptyAnalysis()),
             ("generate_events", lambda *a, **k: GenerationResult(columns_analyzed=1)),
             ("reindex_main_branch_from_worker", lambda session, project_id: None),
         ):
-            monkeypatch.setitem(scan_tasks.run_scan.run.__globals__, name, value)
+            monkeypatch.setattr(scan_tasks, name, value)
 
     def test_run_scan_summary_carries_variables_retired_even_when_it_took_nothing(
-        self, tmp_path, monkeypatch
+        self, sync_session_factory, monkeypatch
     ) -> None:
         """The manual run's summary must EMIT the count, and 0 is a real answer.
 
@@ -1595,62 +1303,50 @@ class TestScanConfigsCRUD:
         ``result_summary`` literal and the presence assertion below goes red —
         the count assertion alone would not, since the key would simply be gone.
         """
-        engine = create_engine(f"sqlite:///{tmp_path / 'run_scan_sweep_none.db'}")
-        try:
-            Base.metadata.create_all(engine)
-            sync_session_factory = sessionmaker(engine, expire_on_commit=False)
-            config_id, job_id, _ = self._seed_manual_scan_catalog(
-                sync_session_factory, slug="p-sweep-none", with_fossil=False
-            )
-            self._stub_manual_scan_pipeline(monkeypatch, sync_session_factory)
+        config_id, job_id, _ = self._seed_manual_scan_catalog(
+            sync_session_factory, slug="p-sweep-none", with_fossil=False
+        )
+        self._stub_manual_scan_pipeline(monkeypatch)
 
-            summary = scan_tasks.run_scan.run(str(config_id), str(job_id))
+        summary = scan_tasks.run_scan.run(str(config_id), str(job_id))
 
-            assert "variables_retired" in summary, (
-                "a manual scan always sweeps, so it must always report what the sweep took"
-            )
-            assert summary["variables_retired"] == 0
-            # Silent in the details list when there was nothing to say — the
-            # counter is where "swept, found nothing" is stated.
-            details = summary["details"]
-            assert isinstance(details, list)
-            assert not [line for line in details if "Retired" in line]
-        finally:
-            engine.dispose()
+        assert "variables_retired" in summary, (
+            "a manual scan always sweeps, so it must always report what the sweep took"
+        )
+        assert summary["variables_retired"] == 0
+        # Silent in the details list when there was nothing to say — the
+        # counter is where "swept, found nothing" is stated.
+        details = summary["details"]
+        assert isinstance(details, list)
+        assert not [line for line in details if "Retired" in line]
 
     def test_run_scan_summary_reports_the_rows_the_sweep_deleted(
-        self, tmp_path, monkeypatch
+        self, sync_session_factory, monkeypatch
     ) -> None:
         """And the count is the real one, beside ``variables_created`` where it is read.
 
         DISABLE-THE-FIX: drop ``"variables_retired"`` from ``run_scan``'s
         ``result_summary`` literal and this raises ``KeyError``.
         """
-        engine = create_engine(f"sqlite:///{tmp_path / 'run_scan_sweep_one.db'}")
-        try:
-            Base.metadata.create_all(engine)
-            sync_session_factory = sessionmaker(engine, expire_on_commit=False)
-            config_id, job_id, fossil_id = self._seed_manual_scan_catalog(
-                sync_session_factory, slug="p-sweep-one", with_fossil=True
-            )
-            self._stub_manual_scan_pipeline(monkeypatch, sync_session_factory)
+        config_id, job_id, fossil_id = self._seed_manual_scan_catalog(
+            sync_session_factory, slug="p-sweep-one", with_fossil=True
+        )
+        self._stub_manual_scan_pipeline(monkeypatch)
 
-            summary = scan_tasks.run_scan.run(str(config_id), str(job_id))
+        summary = scan_tasks.run_scan.run(str(config_id), str(job_id))
 
-            assert summary["variables_retired"] == 1
-            # The counter and the sentence agree, and both are on the same run.
-            details = summary["details"]
-            assert isinstance(details, list)
-            assert "Retired 1 unused variables no event refers to" in details
-            with sync_session_factory() as session:
-                assert session.get(Variable, fossil_id) is None
-                # The predicate, not a blanket delete: a live ``${token}`` keeps
-                # its row, so "Variables retired" can be read against
-                # "Variables created" without reading as a purge.
-                surviving = set(session.execute(select(Variable.name)).scalars().all())
-            assert surviving == {"plan"}
-        finally:
-            engine.dispose()
+        assert summary["variables_retired"] == 1
+        # The counter and the sentence agree, and both are on the same run.
+        details = summary["details"]
+        assert isinstance(details, list)
+        assert "Retired 1 unused variables no event refers to" in details
+        with sync_session_factory() as session:
+            assert session.get(Variable, fossil_id) is None
+            # The predicate, not a blanket delete: a live ``${token}`` keeps
+            # its row, so "Variables retired" can be read against
+            # "Variables created" without reading as a purge.
+            surviving = set(session.execute(select(Variable.name)).scalars().all())
+        assert surviving == {"plan"}
 
     def test_scan_error_and_user_facing_error_are_shared_from_errors_module(self) -> None:
         # scan.py re-exports the canonical implementations from worker.tasks._errors

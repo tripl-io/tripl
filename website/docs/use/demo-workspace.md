@@ -172,7 +172,7 @@ tables in its `warehouse` schema, `events` and `orders`, partitioned by day, and
 generated from one deterministic model of a recipe app: the same rows every time
 for the same hour, whoever reads them.
 
-- **Who writes it.** The worker's `write-demo-warehouse` beat task, every five
+- **Who writes it.** The worker's `write-demo-warehouse` scheduled task, every five
   minutes, writes the rows of the slice it runs in, so an hour is complete before
   it ends. Days are UTC days. Its first run backfills the whole retention window
   (about 28,000 rows a day, so about 850,000 over the default 30 days, under a

@@ -10,34 +10,19 @@ its head back by the project's ingestion-settling allowance; drift did not.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
-import pytest
-from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
-from tripl.models import Base
 from tripl.models.distribution_drift import DistributionDrift
 from tripl.models.domain_enums import DistributionDriftBand
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
-from tripl.tests.test_metrics_tasks import _create_scan_config
+from tripl.tests._metrics_world import _create_scan_config
 from tripl.worker.tasks.metrics import signals as metrics_signals
 
 _HOUR = timedelta(hours=1)
 # The newest collected bucket of an hourly scan: [23:00, 24:00).
 _NEWEST = datetime(2026, 1, 1, 23, tzinfo=UTC)
-
-
-@pytest.fixture
-def factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'drift_settling.db'}")
-    Base.metadata.create_all(engine)
-    try:
-        yield sessionmaker(engine, expire_on_commit=False)
-    finally:
-        engine.dispose()
 
 
 def _band(significant: bool) -> DistributionDriftBand:
@@ -74,9 +59,11 @@ def _candidate_buckets(session: Session, config_id: uuid.UUID) -> list[datetime]
     ]
 
 
-def test_a_partial_newest_bucket_does_not_alert(factory: sessionmaker[Session]) -> None:
+def test_a_partial_newest_bucket_does_not_alert(
+    sync_session_factory: sessionmaker[Session],
+) -> None:
     """Default allowance (120 minutes) on an hourly grid withholds two buckets."""
-    with factory() as session:
+    with sync_session_factory() as session:
         config = _create_scan_config(session)
         session.add_all(
             [
@@ -89,8 +76,8 @@ def test_a_partial_newest_bucket_does_not_alert(factory: sessionmaker[Session]) 
         assert _candidate_buckets(session, config.id) == []
 
 
-def test_a_settled_shift_still_alerts(factory: sessionmaker[Session]) -> None:
-    with factory() as session:
+def test_a_settled_shift_still_alerts(sync_session_factory: sessionmaker[Session]) -> None:
+    with sync_session_factory() as session:
         config = _create_scan_config(session)
         session.add_all(
             [
@@ -104,8 +91,8 @@ def test_a_settled_shift_still_alerts(factory: sessionmaker[Session]) -> None:
         assert _candidate_buckets(session, config.id) == [_NEWEST - 2 * _HOUR]
 
 
-def test_no_allowance_judges_the_newest_bucket(factory: sessionmaker[Session]) -> None:
-    with factory() as session:
+def test_no_allowance_judges_the_newest_bucket(sync_session_factory: sessionmaker[Session]) -> None:
+    with sync_session_factory() as session:
         config = _create_scan_config(session)
         session.add(
             ProjectAnomalySettings(

@@ -373,7 +373,7 @@ def _resolve_condition_fragment(
       the exact asymmetry that let this ship.
     * **String escaping.** ``quote_sql_literal`` now escapes per dialect. BigQuery has
       no ``''`` escape, so before this every filter value containing an apostrophe was
-      a hard GoogleSQL parse error raised inside a Celery worker.
+      a hard GoogleSQL parse error raised inside a worker task.
     * **Timestamp literals.** A time column's bound is emitted as a UTC-pinned typed
       literal (see ``_condition_scalar_literal``).
 

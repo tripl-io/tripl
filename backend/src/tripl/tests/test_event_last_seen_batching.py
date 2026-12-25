@@ -15,14 +15,12 @@ import contextlib
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import pytest
-from sqlalchemy import Engine, create_engine, select
+from sqlalchemy import Engine, select
 from sqlalchemy import event as sa_event
 from sqlalchemy.orm import Session, sessionmaker
 
-from tripl.models import Base
 from tripl.models.event import Event, EventStatus
 from tripl.models.event_change import EventChange
 from tripl.models.event_type import EventType
@@ -30,19 +28,6 @@ from tripl.models.project import Project
 from tripl.worker.tasks.metrics import collect as metrics_collect
 
 _BASE = datetime(2026, 5, 1, 10, tzinfo=UTC)
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    """A sync SQLite session factory, mirroring the worker's sync engine."""
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch3_e1.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
 
 
 @contextlib.contextmanager

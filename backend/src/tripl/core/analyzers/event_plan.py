@@ -77,7 +77,7 @@ _AVAILABLE_KEYS_IN_ERROR = 10
 # operator the list was summarised at all.
 #
 # Declared here rather than imported: this is ``core``, which must never import
-# ``worker`` (``test_core_does_not_import_worker``). The mirror is pinned by
+# ``worker`` (``test_architecture``). The mirror is pinned by
 # ``test_name_format_errors.test_error_budget_mirrors_the_curated_cap``.
 _NAME_FORMAT_ERROR_BUDGET = 500
 
@@ -340,7 +340,7 @@ def _value_kind_for(observed_count: int, cardinality_threshold: int) -> str:
     return VariableValueKind.high.value
 
 
-def plan_column_meta(
+def plan_column_meta(  # noqa: C901
     analysis: BreakdownAnalysis,
     field_ids: Mapping[str, uuid.UUID],
     *,
@@ -585,7 +585,7 @@ def plan_column_meta(
     return col_meta, variables_needed, details, columns_analyzed
 
 
-def plan_events(
+def plan_events(  # noqa: C901, PLR0915
     analysis: BreakdownAnalysis,
     field_ids: Mapping[str, uuid.UUID],
     *,

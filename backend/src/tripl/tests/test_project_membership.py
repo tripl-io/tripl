@@ -41,8 +41,8 @@ from tripl.models.scan_job import ScanJob
 from tripl.models.user import User
 from tripl.services import project_access
 from tripl.tests._members import add_member_by_slug, remove_member_by_slug
+from tripl.tests._rbac_accounts import MIN_API_ROUTES
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_rbac import MIN_API_ROUTES
 
 PASSWORD = "Password123!"
 NOT_FOUND = "Project not found"

@@ -15,14 +15,12 @@ from __future__ import annotations
 
 import io
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from httpx import ASGITransport, AsyncClient, Response
-from sqlalchemy import create_engine, select, update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl import admin_cli
@@ -30,53 +28,16 @@ from tripl.api.deps import ORG_ADMIN_REQUIRED, OWNER_SESSION_REQUIRED
 from tripl.api.v1._members import MEMBER_NOT_FOUND, OWNER_MANAGEMENT_REQUIRED
 from tripl.auth_utils import hash_session_token
 from tripl.config import settings
-from tripl.main import app
-from tripl.models import Base
 from tripl.models.audit_log import AuditLog
 from tripl.models.organization import DEFAULT_ORG_ID
 from tripl.models.password_reset_token import PasswordResetToken
 from tripl.models.user import User
 from tripl.services import password_reset_links
-from tripl.tests._members import add_org_member
-from tripl.tests._sqlite import enable_sqlite_foreign_keys
+from tripl.tests._password_resets import NEW_PASSWORD, _confirm, _login, _mint, _set_role, _token
+from tripl.tests._people import People
+from tripl.tests._platform_world import API, PASSWORD, new_client
 from tripl.tests._tenancy import use_multi_org, use_public_demo
 from tripl.tests.conftest import TestSessionLocal
-
-API = "/api/v1"
-PASSWORD = "Password123!"
-NEW_PASSWORD = "BrandNewPass9!"
-
-
-def _new_client() -> AsyncClient:
-    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
-
-
-class People:
-    """``root`` registers first: owner of the default organization and platform admin.
-
-    Everyone after joins it as a member, with a verified address (self-hosted).
-    """
-
-    def __init__(self) -> None:
-        self.clients: dict[str, AsyncClient] = {}
-        self.ids: dict[str, uuid.UUID] = {}
-
-    async def register(self, name: str) -> None:
-        client = _new_client()
-        resp = await client.post(
-            f"{API}/auth/register",
-            json={"email": f"{name}@example.com", "password": PASSWORD, "name": name},
-        )
-        assert resp.status_code == 201, resp.text
-        self.clients[name] = client
-        self.ids[name] = uuid.UUID(resp.json()["id"])
-
-    def __getitem__(self, name: str) -> AsyncClient:
-        return self.clients[name]
-
-    async def aclose(self) -> None:
-        for client in self.clients.values():
-            await client.aclose()
 
 
 @pytest.fixture
@@ -88,35 +49,6 @@ async def people() -> AsyncIterator[People]:
         yield crowd
     finally:
         await crowd.aclose()
-
-
-async def _set_role(user_id: uuid.UUID, role: str, org_id: uuid.UUID = DEFAULT_ORG_ID) -> None:
-    async with TestSessionLocal() as session:
-        await add_org_member(session, user_id, role, org_id=org_id)
-
-
-async def _mint(client: AsyncClient, user_id: uuid.UUID, org: str = "default") -> Response:
-    return await client.post(f"{API}/orgs/{org}/members/{user_id}/password-reset-link")
-
-
-def _token(minted_body: dict[str, str]) -> str:
-    query = parse_qs(urlsplit(minted_body["reset_path"]).query)
-    return query["reset_token"][0]
-
-
-async def _login(email: str, password: str) -> int:
-    async with _new_client() as anon:
-        resp = await anon.post(f"{API}/auth/login", json={"email": email, "password": password})
-    return resp.status_code
-
-
-async def _confirm(token: str, password: str = NEW_PASSWORD) -> int:
-    async with _new_client() as anon:
-        resp = await anon.post(
-            f"{API}/auth/password-reset/confirm",
-            json={"token": token, "new_password": password},
-        )
-    return resp.status_code
 
 
 # --------------------------------------------------------------------------- #
@@ -260,7 +192,7 @@ async def test_an_account_outside_the_organization_is_not_found(people: People) 
 async def test_an_api_key_cannot_create_one(people: People) -> None:
     key = await people["root"].post(f"{API}/me/api-keys", json={"name": "k", "scope": "write"})
     assert key.status_code == 201, key.text
-    async with _new_client() as bearer:
+    async with new_client() as bearer:
         refused = await bearer.post(
             f"{API}/orgs/default/members/{people.ids['alice']}/password-reset-link",
             headers={"Authorization": f"Bearer {key.json()['token']}"},
@@ -285,20 +217,13 @@ async def test_a_public_demo_creates_none(people: People, monkeypatch: pytest.Mo
 
 
 @pytest.fixture
-def shell_db(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
+def shell_db(sync_session_factory: sessionmaker[Session]) -> sessionmaker[Session]:
     """A sync SQLite database, as ``test_admin_cli`` drives the shell tool."""
-    engine = create_engine(f"sqlite:///{tmp_path / 'reset_link.db'}")
-    enable_sqlite_foreign_keys(engine)
-    Base.metadata.create_all(engine)
-    make = sessionmaker(engine, expire_on_commit=False)
-    with make() as session:
+    with sync_session_factory() as session:
         # Unverified, as a hosted sign-up can be: the operator vouches for it.
         session.add(User(email="dev@example.com", name="Dev", password_hash="x"))
         session.commit()
-    try:
-        yield make
-    finally:
-        engine.dispose()
+    return sync_session_factory
 
 
 def _shell(factory: sessionmaker[Session], *argv: str) -> tuple[int, list[str]]:

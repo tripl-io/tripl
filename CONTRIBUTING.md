@@ -59,15 +59,15 @@ cp .env.example .env
 docker compose -f compose.dev.yaml up --watch
 ```
 
-Services started: `postgres` (pgvector, pg18), `rabbitmq`, `redis`, `api`,
-`celery-worker`, `celery-beat` and `frontend` (`--profile mcp` adds the MCP
-server on `127.0.0.1:8765`). The dev worker runs two worker processes inside
-its 1 GB limit; for more, set `CELERY_WORKER_CONCURRENCY` in your shell or in
+Services started: `postgres` (pgvector, pg18), `redis`, `api`,
+`worker` and `frontend` (`--profile mcp` adds the MCP
+server on `127.0.0.1:8765`). The dev worker runs two child processes inside
+its 1 GB limit; for more, set `WORKER_CONCURRENCY` in your shell or in
 `.env`, where Compose reads it.
 
 Every published port is bound to `127.0.0.1`, so the dev stack is reachable
 from your machine only: it runs with `DEBUG=true` and default credentials
-(`tripl:tripl`, `guest:guest`, a Redis without auth). To use it from another
+(`tripl:tripl`, a Redis without auth). To use it from another
 machine, open an SSH tunnel (`ssh -L 5173:127.0.0.1:5173 <host>`) or run
 `compose.yaml` instead.
 
@@ -77,21 +77,20 @@ machine, open an SSH tunnel (`ssh -L 5173:127.0.0.1:5173 <host>`) or run
 | API | http://localhost:8000 |
 | API docs (Swagger) | http://localhost:8000/docs |
 | API health | http://localhost:8000/health |
-| RabbitMQ management | http://localhost:15672 |
 
 Useful facts about the dev stack:
 
 - The `api` service runs `alembic upgrade head` before launching `uvicorn`, so
-  the schema is migrated on startup. `celery-worker` and `celery-beat` wait for
+  the schema is migrated on startup. `worker` waits for
   the `api` healthcheck for that reason: started earlier, they would boot
   against an unmigrated schema, where the settings-override load degrades to a
   warning and that worker silently ignores persisted overrides until restarted.
 - `DEBUG=true` is set for the dev `api`, which relaxes the production-readiness
   checks (see [Common dev failures](#common-dev-failures)).
-- `celery-beat` polls for due metrics every 5 minutes (the `check-metrics-due`
-  task; scans themselves fire on interval boundaries) and also schedules the
-  daily/weekly maintenance and digest jobs. The actual scan/metrics/alert work
-  runs on `celery-worker`.
+- The `worker` service also runs the scheduler: it checks for due metrics every
+  5 minutes (the `check-metrics-due` task; scans themselves fire on interval
+  boundaries), enqueues the daily/weekly maintenance and digest jobs, and runs
+  the scan/metrics/alert work.
 - Watch uses file polling inside containers (`WATCHFILES_FORCE_POLLING` on the
   backend, `CHOKIDAR_USEPOLLING` on the frontend) so edits under `backend/src`
   and `frontend/src` sync automatically. Changing a lockfile, `pyproject.toml`,
@@ -152,7 +151,7 @@ moving or re-cloning the checkout keeps the hooks. If something else has set
 Notes:
 
 - Tests run against an in-memory SQLite database (`aiosqlite`), so `uv run
-  pytest` needs **no** Postgres, RabbitMQ, or warehouse running. `pytest-asyncio`
+  pytest` needs **no** Postgres or warehouse running. `pytest-asyncio`
   is in `auto` mode and the loop scope is session-wide (see
   `[tool.pytest.ini_options]` in `backend/pyproject.toml`).
 - The schema is built once per test process and every row is deleted after each
@@ -163,9 +162,16 @@ Notes:
   --dist worksteal ...`). Each worker has its own in-memory database, so
   `-n auto` works locally too; on a small machine prefer `-n 2` or plain
   `uv run pytest`.
-- Ruff is configured for `target-version = py314`, `line-length = 100`, rule set
-  `E, F, I, UP, B, SIM`, and excludes generated migrations under
-  `alembic/versions`.
+- Sync tests take the `sync_session_factory` or `sync_session` fixture, which
+  enforces foreign keys, instead of building their own engine.
+- Shared test helpers go in a `_name.py` support module; a test module never
+  imports from another `test_*` module.
+- Ruff is configured for `target-version = py314`, `line-length = 100`; the rule
+  set is in `[tool.ruff.lint]` in `backend/pyproject.toml` and covers migrations
+  and tests too.
+- A function may have a complexity of at most 20 and 100 statements. Today's
+  larger ones carry `# noqa: C901` or `# noqa: PLR0915`; split a new one instead
+  of adding a marker. Ruff reports a marker that is no longer needed.
 - mypy runs in `strict` mode over `src/tripl` and excludes the test tree.
 - Run the checks for the side you touched before opening a PR.
 
@@ -309,7 +315,7 @@ do not start the stack; bring up the dev stack first, with sign-up rate limits
 off so every test can sign up an account of its own:
 
 ```bash
-RATE_LIMIT_ENABLED=false docker compose -f compose.dev.yaml up --build -d api celery-worker celery-beat frontend
+RATE_LIMIT_ENABLED=false docker compose -f compose.dev.yaml up --build -d api worker frontend
 cd frontend
 bunx playwright install chromium   # once
 bun run test:e2e                   # against http://127.0.0.1:5173
@@ -490,7 +496,10 @@ uv run python -m alembic upgrade head
 :::
 
 Always review autogenerated migrations — Alembic does not catch everything
-(e.g. enum changes, server defaults, data backfills). The suite includes
+(e.g. enum changes, server defaults, data backfills). CI runs `alembic check`
+against the migrated database, so a model change needs its migration; an index
+that only a migration creates goes into `include_object` in `alembic/env.py`.
+The suite includes
 `test_alembic_revisions.py`, which guards migration integrity, so run
 `uv run pytest` after adding a revision.
 
@@ -516,7 +525,7 @@ Provider-agnostic, framework-agnostic logic lives in
 
 The core kernel exists so both the API and the worker call the **same** scan,
 metrics, and anomaly logic. Put analytics logic here (not in a router or a
-Celery task) so it stays reusable and unit-testable in isolation. Add a new
+worker task) so it stays reusable and unit-testable in isolation. Add a new
 warehouse by implementing the adapter `base` interface and registering it in
 `core/adapters/registry.py` — extend the registry rather than branching on
 warehouse type elsewhere.
@@ -526,7 +535,7 @@ warehouse type elsewhere.
 - **API** (`api/`, `services/`, `models/`, `schemas/`, `main.py`) runs on
   FastAPI with **async** SQLAlchemy + `asyncpg` via `DATABASE_URL`. Keep request
   paths async — do not introduce blocking DB calls into a router.
-- **Worker** (`worker/`) runs Celery tasks using **sync** SQLAlchemy + `psycopg`
+- **Worker** (`worker/`) runs background tasks using **sync** SQLAlchemy + `psycopg`
   via `SYNC_DATABASE_URL`. Sync DB access is expected and acceptable inside
   worker tasks.
 
@@ -541,17 +550,19 @@ When adding an HTTP feature:
 
 When adding heavy, retryable, or scheduled work:
 
-1. Add a Celery entrypoint under `worker/tasks/` (scan, metrics, alerts,
-   maintenance, search).
+1. Add a `@worker_task` entrypoint under `worker/tasks/` (scan, metrics,
+   alerts, maintenance, search) and list a new module in `TASK_MODULES`
+   (`worker/app.py`).
 2. Put the actual analysis in `core/analyzers/` and any warehouse access in a
    `core/adapters/` adapter.
 3. Prefer extending an existing task/adapter/analyzer flow over adding a
    parallel implementation.
 
 Operational invariants to preserve unless you are intentionally changing them:
-RabbitMQ is the Celery broker; PostgreSQL is the system of record for catalog,
-metrics, anomalies, and alert deliveries; warehouses are read-only external data
-sources; and API, worker, and beat must all stay runnable together via Compose.
+PostgreSQL is the job queue and the system of record for catalog, metrics,
+anomalies, and alert deliveries; a job whose lease is lost is re-claimed, so tasks
+must be safe to re-run; warehouses are read-only external data sources; and API
+and worker must stay runnable together via Compose.
 
 ## Common dev failures
 
@@ -563,7 +574,7 @@ sources; and API, worker, and beat must all stay runnable together via Compose.
 - **App refuses to start in non-debug mode.** `Settings.assert_production_ready()`
   rejects an empty/invalid `ENCRYPTION_KEY`, an empty `SECRET_KEY`, CORS that
   resolves to nothing or to the wildcard `*`, or `SESSION_COOKIE_SECURE=false`
-  (it also requires the database/broker URLs). The dev stack sets `DEBUG=true`
+  (it also requires the database URLs). The dev stack sets `DEBUG=true`
   so these are tolerated locally; if you run the API outside dev mode you must
   supply real values. Generation commands are documented inline in
   [`.env.example`](https://github.com/tripl-io/tripl/blob/main/.env.example).
@@ -571,10 +582,10 @@ sources; and API, worker, and beat must all stay runnable together via Compose.
   migrations section).
 - **Lockfile drift / CI mismatch.** Always use `uv` and `bun`. A stray `pip`,
   `npm`, or `yarn` install will desync the lockfiles.
-- **Port already in use.** The dev stack publishes `5173`, `8000`, `5432`,
-  `5672`, `6379` and `15672` (plus `8765` with the `mcp` profile) on
+- **Port already in use.** The dev stack publishes `5173`, `8000`, `5432`
+  and `6379` (plus `8765` with the `mcp` profile) on
   `127.0.0.1`. That still collides with a
-  local PostgreSQL, Redis or RabbitMQ listening on the same port: stop the
+  local PostgreSQL or Redis listening on the same port: stop the
   local service or remap the port in `compose.dev.yaml`.
 - **Edits not hot-reloading.** Compose watch only syncs `backend/src`,
   `frontend/src`, and a few config files; changes to `pyproject.toml`,
@@ -621,7 +632,7 @@ Always call out in the PR description when a change touches:
 
 - **API contracts** — request/response shapes (and run `make sync-types`).
 - **Event/tracking-plan schema** — models or Pydantic schemas.
-- **Queue, task, or schedule** behavior — Celery tasks or the beat schedule.
+- **Queue, task, or schedule** behavior — worker tasks or the schedule.
 - **Metrics or anomaly semantics** — collection, bucketing, or detection logic.
 - **Alerting** — channels, templates, or delivery behavior.
 - **Environment variables** — and keep `.env.example`, the Compose env blocks,

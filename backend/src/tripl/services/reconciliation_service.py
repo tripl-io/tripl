@@ -282,7 +282,7 @@ async def _event_type_on_branch(
 # --- inbox resolutions: what the route answers, and what its audit row needs ---
 #
 # Both resolutions are recorded, and the audit row is written in the ROUTER, never
-# here. That is not style. The sync Celery worker imports from ``services`` —
+# here. That is not style. The sync worker imports from ``services`` —
 # app_settings_service, search_service, embedding_service, the demo builders — and
 # never from ``api``, so keeping ``audit_service.record`` on the router side of
 # that line is what makes "a scan writes no audit rows" structural rather than a

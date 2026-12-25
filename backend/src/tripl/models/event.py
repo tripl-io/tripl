@@ -144,7 +144,7 @@ class Event(UUIDMixin, TimestampMixin, Base):
     # The earliest metric bucket that counted this event (#258). Stamped by the
     # metrics worker (``metrics.collect._bump_event_last_seen``) and only ever
     # moved EARLIER, so a replay of an older window corrects it and a fresh
-    # collection never rewrites it; backfilled by migration d5f7b9c1e3a8. Scans
+    # collection never rewrites it. Scans
     # only see main, so a branch copy keeps NULL and reads its main twin's
     # value (``event_service._attach_first_seen``).
     first_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

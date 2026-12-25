@@ -478,7 +478,7 @@ class ScanConfigResponse(BaseModel):
     def monitoring_enabled(self) -> bool:
         """Whether the scheduler collects metrics for this scan.
 
-        Derived, never stored: the beat schedule and every monitoring read path
+        Derived, never stored: the scheduler and every monitoring read path
         select on ``interval IS NOT NULL``, so this is that test said out loud
         rather than a second switch that could disagree with it.
         """

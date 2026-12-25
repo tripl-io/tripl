@@ -12,12 +12,8 @@ from tripl.models.audit_log import AuditLog
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.scan_config import ScanConfig
 from tripl.services.planned_event_service import retag_planned_anomalies
+from tripl.tests._signal_projects import _anomaly, _make_project_with_scan, _metric_rows
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_active_signals_incidents import (
-    _anomaly,
-    _make_project_with_scan,
-    _metric_rows,
-)
 from tripl.worker.tasks.metrics.signals import _get_latest_active_anomalies
 
 

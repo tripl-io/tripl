@@ -385,9 +385,14 @@ def _merge_replay_variable_samples(
     branch_id: uuid.UUID | None,
     cardinality_threshold: int,
     accumulated: dict[tuple[uuid.UUID, uuid.UUID, uuid.UUID], dict[str, object]],
-) -> int:
+) -> set[tuple[uuid.UUID, uuid.UUID, uuid.UUID]]:
+    """Write the sampled values and return the contexts the merge changed.
+
+    A stored list cut to the sample leaves its full union in ``accumulated``, so
+    a later merge of the same run still counts the values the cut dropped.
+    """
     if not accumulated:
-        return 0
+        return set()
 
     variable_ids = {cast(uuid.UUID, payload["variable_id"]) for payload in accumulated.values()}
     event_ids = {cast(uuid.UUID, payload["event_id"]) for payload in accumulated.values()}
@@ -408,7 +413,7 @@ def _merge_replay_variable_samples(
         (row.variable_id, row.event_id, row.field_definition_id): row for row in existing
     }
 
-    touched = 0
+    touched: set[tuple[uuid.UUID, uuid.UUID, uuid.UUID]] = set()
     for key, payload in accumulated.items():
         values = cast(list[str], payload["values"])
         if not values:
@@ -439,7 +444,7 @@ def _merge_replay_variable_samples(
             if branch_id is not None:
                 new_row.branch_id = branch_id
             session.add(new_row)
-            touched += 1
+            touched.add(key)
             continue
 
         if current.value_kind == VariableValueKind.low.value:
@@ -467,6 +472,7 @@ def _merge_replay_variable_samples(
             # just changed — and leave it out of the run's touched count.
             demoted = distinct_seen > cardinality_threshold
             if demoted:
+                payload["values"] = merged
                 merged = merged[:VARIABLE_VALUE_SAMPLE_LIMIT]
             # And the count is a third reason, for the same reason the demotion
             # is a second one: a row whose stored count sits below the distinct
@@ -479,7 +485,7 @@ def _merge_replay_variable_samples(
                     current.value_kind = VariableValueKind.high.value
                 current.values = merged
                 current.observed_count = max(current.observed_count, distinct_seen)
-                touched += 1
+                touched.add(key)
         else:
             # Existing high-cardinality contexts still benefit from sampled
             # examples in replay results (bounded list for UI visibility).
@@ -487,6 +493,7 @@ def _merge_replay_variable_samples(
             # store only the sample.
             merged = _extend_unique_values(current.values or [], values)
             distinct_seen = len(merged)
+            payload["values"] = merged
             merged = merged[:VARIABLE_VALUE_SAMPLE_LIMIT]
             # The count growing is this branch's own reason to write, and here it
             # is the ONLY one that can ever fire again on a row already holding
@@ -501,7 +508,7 @@ def _merge_replay_variable_samples(
             if count_grew or merged != (current.values or []):
                 current.values = merged
                 current.observed_count = max(current.observed_count, distinct_seen)
-                touched += 1
+                touched.add(key)
 
     return touched
 

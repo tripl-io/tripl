@@ -625,7 +625,7 @@ class _Applier:
             )
 
 
-async def apply_update_plan(
+async def apply_update_plan(  # noqa: C901
     session: AsyncSession,
     project_id: uuid.UUID,
     branch_id: uuid.UUID,

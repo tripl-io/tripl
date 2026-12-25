@@ -1,4 +1,4 @@
-"""Celery tasks for collecting time-bucketed event metrics from the warehouse.
+"""Worker tasks for collecting time-bucketed event metrics from the warehouse.
 
 Scheduled collection refreshes catalog events with the same cardinality analysis
 pipeline as the manual scan, then collects time-bucketed counts. Explicit
@@ -6,8 +6,8 @@ metrics replay reuses the existing catalog so replay chunking bounds every
 warehouse query it issues.
 
 Importing the package registers the collection tasks: ``schedule`` pulls in
-``metric_collect`` and ``tasks``. ``freshness_sweep`` is registered by
-``celery_app`` itself. Everything else is imported from its own submodule.
+``metric_collect`` and ``tasks``. ``freshness_sweep`` is listed in
+``worker/app.py``. Everything else is imported from its own submodule.
 """
 
 from __future__ import annotations

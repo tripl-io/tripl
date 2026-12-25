@@ -20,12 +20,11 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import pytest
 from _pytest.monkeypatch import MonkeyPatch
 from httpx import AsyncClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 # Imported first and for its side effect: the worker task package is
@@ -35,7 +34,6 @@ import tripl.worker.app  # noqa: F401
 from tripl.config import settings
 from tripl.core.bucketing import to_utc
 from tripl.core.demo_warehouse import status as warehouse_status_module
-from tripl.models import Base
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
@@ -54,8 +52,8 @@ from tripl.models.shadow_event_candidate import (
     ShadowEventCandidate,
 )
 from tripl.services.shadow_identity import resolve_held_candidates
-from tripl.tests._sqlite import enable_sqlite_foreign_keys
 from tripl.tests.conftest import TestSessionLocal
+from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks import alerts as alerts_task
 from tripl.worker.tasks import demo_runtime
 from tripl.worker.tasks._errors import ScanError, is_transient_send_error
@@ -64,19 +62,6 @@ from tripl.worker.tasks.metrics import schedule as metrics_schedule
 from tripl.worker.tasks.metrics import tasks as metrics_tasks
 
 _HOUR = timedelta(hours=1)
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'demo_v5_runtime.db'}")
-    enable_sqlite_foreign_keys(engine)
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
 
 
 @pytest.fixture(autouse=True)
@@ -179,7 +164,7 @@ def _seed_config(
 
 def _run_dispatcher(factory: sessionmaker[Session], monkeypatch: MonkeyPatch) -> list[str]:
     dispatched: list[str] = []
-    monkeypatch.setattr(metrics_schedule, "_get_sync_session", factory)
+    set_worker_session_factory(factory)
     monkeypatch.setattr(
         metrics_schedule.collect_metrics,
         "delay",
@@ -318,7 +303,7 @@ def test_a_window_the_warehouse_holds_nothing_of_is_refused_not_zeroed() -> None
 
 
 def test_the_prune_deletes_old_observed_rows_of_demos_only(
-    sync_session_factory: sessionmaker[Session], monkeypatch: MonkeyPatch
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     now = datetime(2026, 10, 16, 3, 17, tzinfo=UTC)
     cutoff = demo_runtime.demo_retention_cutoff(now)
@@ -368,7 +353,6 @@ def test_the_prune_deletes_old_observed_rows_of_demos_only(
             )
         session.commit()
 
-    monkeypatch.setattr(demo_runtime, "_get_sync_session", sync_session_factory)
     result = demo_runtime.prune_demo_history.run(now=now)
     assert result["pruned"] == 1
 
@@ -542,7 +526,7 @@ async def test_the_inbox_hides_a_held_candidate_and_accept_links_it(
 
 
 def test_a_flaky_demo_sink_fails_its_first_attempt_then_delivers(
-    sync_session_factory: sessionmaker[Session], monkeypatch: MonkeyPatch
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     now = datetime(2026, 10, 16, 14, 0, tzinfo=UTC)
     with sync_session_factory() as session:
@@ -597,9 +581,6 @@ def test_a_flaky_demo_sink_fails_its_first_attempt_then_delivers(
         session.commit()
         delivery_id = str(delivery.id)
 
-    monkeypatch.setitem(
-        alerts_task.send_alert_delivery.run.__globals__, "_get_sync_session", sync_session_factory
-    )
     first = alerts_task.send_alert_delivery.run(delivery_id)
     assert first["status"] == "failed"
     with sync_session_factory() as session:

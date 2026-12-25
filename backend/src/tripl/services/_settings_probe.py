@@ -40,7 +40,7 @@ async def probe_ai(config: AiConfig, prompt: str) -> SettingsTestResponse:
             temperature=0,
             config=config,
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.warning("AI settings test failed", exc_info=True)
         return SettingsTestResponse(ok=False, message=str(exc))
     message = (raw or "").strip()
@@ -78,7 +78,7 @@ async def probe_email(config: EmailConfig, recipient: str) -> SettingsTestRespon
             email_config=config,
             recipient=recipient,
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.warning("SMTP settings test failed", exc_info=True)
         if config.smtp_host_guarded and not _is_own_validation_error(exc):
             return SettingsTestResponse(ok=False, message=GUARDED_SMTP_FAILURE)

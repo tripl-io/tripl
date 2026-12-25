@@ -1,7 +1,7 @@
 """Unit tests for the fact-table column introspection service.
 
 No live warehouse: the adapter is faked and ``build_adapter`` is monkeypatched.
-Scope checks use an in-memory SQLite ``AsyncSession`` with Project / DataSource /
+Scope checks use the shared SQLite ``AsyncSession`` with Project / DataSource /
 ScanConfig fixtures (a data source "belongs to" a project via a ScanConfig).
 """
 
@@ -12,15 +12,9 @@ from collections.abc import AsyncIterator
 from datetime import datetime
 
 import pytest
-from sqlalchemy.ext.asyncio import (
-    AsyncSession,
-    async_sessionmaker,
-    create_async_engine,
-)
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.core.adapters.base import ColumnInfo
-from tripl.models import Base
 from tripl.models.data_source import DataSource
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
@@ -31,6 +25,7 @@ from tripl.services.fact_table_introspection_service import (
     introspect_fact_table,
     is_identifier_column,
 )
+from tripl.tests.conftest import TestSessionLocal
 
 # --------------------------------------------------------------------------- #
 # bucket_warehouse_type — pure helper, no DB / adapter                         #
@@ -177,17 +172,8 @@ def _install_fake_adapter(monkeypatch: pytest.MonkeyPatch, adapter: _FakeAdapter
 
 @pytest.fixture
 async def session() -> AsyncIterator[AsyncSession]:
-    engine = create_async_engine(
-        "sqlite+aiosqlite://",
-        poolclass=StaticPool,
-        connect_args={"check_same_thread": False},
-    )
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
-    async with factory() as db_session:
+    async with TestSessionLocal() as db_session:
         yield db_session
-    await engine.dispose()
 
 
 async def _make_project(session: AsyncSession) -> Project:

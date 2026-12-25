@@ -15,9 +15,9 @@ from tripl.models.variable import Variable
 from tripl.services._plan_branch_three_way_model import PRESENCE_FIELD
 from tripl.services.plan_branch_conflicts import detect_field_conflicts, main_value_hash
 from tripl.services.plan_branch_merged_plan_service import merged_plan
+from tripl.tests._branch_conflicts import _event, _field, _sides
+from tripl.tests._branch_update import EVENT, _edit, _ids, _one, _seed, _url
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_plan_branch_conflicts_all_entities import _event, _field, _sides
-from tripl.tests.test_plan_branch_update_from_main import EVENT, _edit, _ids, _one, _seed, _url
 
 Snapshot = dict[str, Any]
 Edit = Callable[[Snapshot, str], None]

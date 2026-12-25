@@ -662,7 +662,7 @@ async def _enqueue_implementation_ticket(
     events when the project has an enabled tracker config.
 
     The merge is already committed by the time this runs, so any failure here —
-    config lookup, name→id resolution, or the Celery enqueue — must be swallowed
+    config lookup, name→id resolution, or the job enqueue — must be swallowed
     and logged rather than propagated. It must NEVER fail or roll back the merge.
     """
     try:
@@ -684,7 +684,7 @@ async def _enqueue_implementation_ticket(
             event_ids,
             summary,
         )
-    except Exception:  # noqa: BLE001 — tracker automation must never break a merge
+    except Exception:  # tracker automation must never break a merge
         logger.exception("Failed to enqueue implementation ticket for branch %s", branch_id)
 
 
@@ -715,7 +715,7 @@ async def _release_photo_blobs(
     try:
         async with AsyncSession(session.bind, expire_on_commit=False) as blob_session:
             await delete_unreferenced_blobs(blob_session, blobs)
-    except Exception:  # noqa: BLE001 — a leaked blob must never break a merge
+    except Exception:  # a leaked blob must never break a merge
         logger.exception("Failed to release photo blobs after merging branch %s", branch_id)
 
 
@@ -976,7 +976,7 @@ async def merge_branch(
             await reindex_project_branch(
                 reindex_session, project_id=project.id, branch_id=main_branch_id, slug=slug
             )
-    except Exception:  # noqa: BLE001 — search staleness must never break a merge
+    except Exception:  # search staleness must never break a merge
         logger.exception("Failed to reindex search after merging branch %s", branch_id)
     await _announce_merge(
         session,
@@ -1033,7 +1033,7 @@ async def _enqueue_plan_change_feed(
             before_payload=before_payload,
             after_payload=after_payload,
         )
-    except Exception:  # noqa: BLE001 — a feed message must never break a merge
+    except Exception:  # a feed message must never break a merge
         logger.exception("Failed to queue the plan change feed for branch %s", branch_id)
 
 
@@ -1082,5 +1082,5 @@ async def _announce_merge(
                 watchers_of=[(subscription_service.BRANCH, branch_id)],
             )
             await notify_session.commit()
-    except Exception:  # noqa: BLE001 — a notification must never break a merge
+    except Exception:  # a notification must never break a merge
         logger.exception("Failed to notify about merged branch %s", branch_id)

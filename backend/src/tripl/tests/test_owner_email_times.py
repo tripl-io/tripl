@@ -9,21 +9,14 @@ from httpx import AsyncClient
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.models.project import Project
+from tripl.tests._alert_owners import BUCKET, Harness, _api_world, _build_world, _delivery
+from tripl.tests._alert_owners import api_mail as api_mail
+from tripl.tests._alert_owners import harness as harness
+from tripl.tests._alert_owners import mail_org_ids as mail_org_ids
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_owner_alert_routing import (
-    BUCKET,
-    Harness,
-    _api_world,
-    _build_world,
-    _delivery,
-    api_mail,
-    factory,
-    harness,
-    mail_org_ids,
-)
 from tripl.worker.tasks import alert_owner_notify, alerts
 
-__all__ = ["api_mail", "factory", "harness", "mail_org_ids"]
+__all__ = ["api_mail", "harness", "mail_org_ids"]
 
 ZONE = "Europe/Moscow"
 
@@ -38,9 +31,9 @@ def _assert_zoned(body: str) -> None:
 
 @pytest.mark.parametrize("scope", ["event_type", "event", "metric", "project_total"])
 def test_an_immediate_owner_email_is_timed_like_the_channel(
-    factory: sessionmaker[Session], harness: Harness, scope: str
+    sync_session_factory: sessionmaker[Session], harness: Harness, scope: str
 ) -> None:
-    with factory() as session:
+    with sync_session_factory() as session:
         world = _build_world(session)
         project = session.get(Project, world.project_id)
         assert project is not None

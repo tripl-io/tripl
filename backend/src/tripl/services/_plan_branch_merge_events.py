@@ -247,7 +247,7 @@ async def apply_event_types(ctx: MergeContext) -> MergedEventTypes:
     )
 
 
-async def apply_events(
+async def apply_events(  # noqa: C901
     ctx: MergeContext,
     event_types: MergedEventTypes,
     fields: MergedFields,

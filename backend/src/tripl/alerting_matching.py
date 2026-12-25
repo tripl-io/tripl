@@ -184,7 +184,7 @@ def filter_matches_anomaly(
     return True
 
 
-def rule_matches_anomaly(
+def rule_matches_anomaly(  # noqa: C901
     rule: AlertRule,
     anomaly: AlertMatchCandidate,
     *,

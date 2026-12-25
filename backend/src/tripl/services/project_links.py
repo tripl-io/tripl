@@ -108,7 +108,7 @@ async def project_link_slugs(
 def project_link_slugs_sync(
     session: Session, project_ids: Iterable[uuid.UUID]
 ) -> dict[uuid.UUID, tuple[str, str]]:
-    """The sync twin of :func:`project_link_slugs`, for Celery tasks."""
+    """The sync twin of :func:`project_link_slugs`, for worker tasks."""
     ids = set(project_ids)
     if not ids:
         return {}

@@ -53,13 +53,11 @@ class AuditLog(UUIDMixin, Base):
         # also what the ``ON DELETE SET NULL`` below scans on an org delete.
         Index("ix_audit_log_organization_created", "organization_id", "created_at", "id"),
         # There is deliberately NO standalone ``ix_audit_log_project`` on
-        # ``project_id`` alone. It existed for one revision, and e7a1c04b62d8
-        # dropped it as superseded once the composite above claimed the same
-        # leading column — a btree on ``(project_id, created_at, id)`` serves
-        # every predicate a btree on ``(project_id)`` could. The declaration
-        # outlived that migration here and made the ORM metadata disagree with
-        # the migrated schema, which is what ``alembic check`` reports and what
-        # ``create_all``-built test schemas hid. Do not restore it.
+        # ``project_id`` alone. The composite above claims the same
+        # leading column, and a btree on ``(project_id, created_at, id)`` serves
+        # every predicate a btree on ``(project_id)`` could. Declaring it
+        # would make the ORM metadata disagree with the migrated schema, which
+        # ``alembic check`` reports and ``create_all``-built test schemas hide.
     )
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

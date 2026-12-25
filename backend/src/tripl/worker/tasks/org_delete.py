@@ -75,7 +75,7 @@ def requeue_stranded_org_deletions() -> dict[str, object]:
     for org_id in claimed:
         try:
             purge_organization.delay(str(org_id))
-        except Exception:  # noqa: BLE001 - claimed again after the grace period
+        except Exception:  # claimed again after the grace period
             logger.exception("could not re-queue the purge of organization %s", org_id)
             continue
         queued.append(str(org_id))

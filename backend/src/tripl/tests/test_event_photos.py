@@ -11,21 +11,8 @@ from httpx import AsyncClient
 
 from tripl.config import settings
 from tripl.storage.photo_storage import reset_photo_storage
+from tripl.tests._event_seed import _setup_event
 from tripl.tests._tenancy import use_public_demo
-
-
-async def _setup_event(client: AsyncClient, slug: str = "ph-proj") -> tuple[str, str]:
-    await client.post("/api/v1/projects", json={"name": "P", "slug": slug})
-    et_resp = await client.post(
-        f"/api/v1/projects/{slug}/event-types",
-        json={"name": "pv", "display_name": "Page View"},
-    )
-    et_id = et_resp.json()["id"]
-    event_resp = await client.post(
-        f"/api/v1/projects/{slug}/events",
-        json={"event_type_id": et_id, "name": "Home Page View"},
-    )
-    return slug, event_resp.json()["id"]
 
 
 class _StubBlob:

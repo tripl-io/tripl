@@ -9,14 +9,14 @@ from httpx import AsyncClient
 
 from tripl.models.data_source import DataSource
 from tripl.services import metric_preview_service
-from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_fact_table_authoring import (
+from tripl.tests._fact_table_api import (
     _bind_data_source,
     _create_data_source,
     _create_fact_table,
     _create_project,
     _metrics_url,
 )
+from tripl.tests.conftest import TestSessionLocal
 
 
 async def _scanned_elsewhere(client: AsyncClient, data_source: dict) -> None:

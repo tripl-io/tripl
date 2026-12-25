@@ -18,18 +18,15 @@ All HTTP is faked; nothing here opens a socket.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 import tripl.alerting_validation as av
-from tripl.models import Base
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination
@@ -39,31 +36,23 @@ from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.services.demo_service import create_demo_project
+from tripl.tests._alert_digests import _fire_anomaly, _seed
+from tripl.tests._pagerduty_teams import (
+    ROUTING_KEY,
+    TEAMS_URL,
+    Posted,
+    _capture_enqueue,
+    _capture_pagerduty,
+    _seed_delivery,
+)
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_alert_digest_delivery import _fire_anomaly, _seed
+from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks import alerts, alerts_pagerduty
 from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
-
-ROUTING_KEY = "R0uT1nGkEy0123456789abcdefABCDEF"
-TEAMS_URL = "https://contoso.example.com/webhookb2/abc/IncomingWebhook/def/ghi"
-
-Posted = list[tuple[str, dict[str, Any]]]
-
 
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
-
-
-def _capture_pagerduty(monkeypatch: pytest.MonkeyPatch, *, status: int = 202) -> Posted:
-    posted: Posted = []
-
-    def fake(url: str, body: dict[str, Any], headers: dict[str, str] | None = None) -> Any:
-        posted.append((url, body))
-        return status, None
-
-    monkeypatch.setattr(alerts, "_post_json_with_status", fake)
-    return posted
 
 
 def _capture_post_json(monkeypatch: pytest.MonkeyPatch) -> Posted:
@@ -74,16 +63,6 @@ def _capture_post_json(monkeypatch: pytest.MonkeyPatch) -> Posted:
 
     monkeypatch.setattr(alerts, "_post_json", fake)
     return posted
-
-
-def _capture_enqueue(monkeypatch: pytest.MonkeyPatch) -> list[tuple[uuid.UUID, list[uuid.UUID]]]:
-    queued: list[tuple[uuid.UUID, list[uuid.UUID]]] = []
-    monkeypatch.setattr(
-        alerts_pagerduty,
-        "enqueue_resolve",
-        lambda project_id, group_ids: queued.append((project_id, list(group_ids))),
-    )
-    return queued
 
 
 async def _project(client: AsyncClient, slug: str) -> None:
@@ -99,111 +78,6 @@ def _pagerduty_body(**extra: object) -> dict[str, object]:
 
 def _teams_body(**extra: object) -> dict[str, object]:
     return {"type": "teams", "name": "Ops channel", "teams_webhook_url": TEAMS_URL, **extra}
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'pagerduty_teams.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
-
-
-def _route_worker_to(monkeypatch: pytest.MonkeyPatch, factory: sessionmaker[Session]) -> None:
-    monkeypatch.setitem(alerts.send_alert_delivery.run.__globals__, "_get_sync_session", factory)
-
-
-def _seed_delivery(
-    session: Session,
-    *,
-    destination_type: str,
-    group_ids: list[uuid.UUID | None],
-    is_demo: bool = False,
-    details_path: str | None = None,
-) -> AlertDelivery:
-    """One pending delivery with one item per entry of ``group_ids``."""
-    project = Project(
-        id=uuid.uuid4(),
-        name="Checkout",
-        slug=f"checkout-{uuid.uuid4().hex[:6]}",
-        description="",
-        is_demo=is_demo,
-    )
-    data_source = DataSource(
-        id=uuid.uuid4(),
-        name=f"DS {uuid.uuid4().hex[:6]}",
-        db_type="clickhouse",
-        host="localhost",
-        port=8123,
-        database_name="default",
-        username="default",
-        password_encrypted="",
-    )
-    scan = ScanConfig(
-        id=uuid.uuid4(),
-        data_source_id=data_source.id,
-        project_id=project.id,
-        name="Events scan",
-        base_query="SELECT * FROM events",
-        time_column="created_at",
-        cardinality_threshold=100,
-        interval="1h",
-    )
-    # The test crypto layer is a passthrough, so plaintext round-trips.
-    destination = AlertDestination(
-        id=uuid.uuid4(),
-        project_id=project.id,
-        type=destination_type,
-        name="Pager" if destination_type == "pagerduty" else "Teams",
-        enabled=True,
-        pagerduty_routing_key_encrypted=ROUTING_KEY if destination_type == "pagerduty" else None,
-        pagerduty_severity="critical" if destination_type == "pagerduty" else None,
-        teams_webhook_url_encrypted=TEAMS_URL if destination_type == "teams" else None,
-    )
-    rule = AlertRule(
-        id=uuid.uuid4(),
-        destination_id=destination.id,
-        name="Checkout drops",
-        enabled=True,
-        message_format="plain",
-    )
-    delivery = AlertDelivery(
-        id=uuid.uuid4(),
-        project_id=project.id,
-        scan_config_id=scan.id,
-        destination_id=destination.id,
-        rule_id=rule.id,
-        channel=destination_type,
-        status="pending",
-        matched_count=len(group_ids),
-        payload_snapshot={},
-    )
-    items = [
-        AlertDeliveryItem(
-            id=uuid.uuid4(),
-            delivery_id=delivery.id,
-            scope_type="event",
-            scope_ref=f"event-{index}",
-            scope_name=f"checkout:step{index}",
-            bucket=datetime(2026, 10, 1, 9, tzinfo=UTC),
-            direction="drop",
-            actual_count=10,
-            expected_count=20,
-            absolute_delta=10,
-            percent_delta=50,
-            details_path=details_path,
-            monitoring_path=None,
-            correlation_group_id=group_id,
-        )
-        for index, group_id in enumerate(group_ids)
-    ]
-    session.add_all([project, data_source, scan, destination, rule, delivery, *items])
-    session.commit()
-    return delivery
 
 
 # ---------------------------------------------------------------------------
@@ -391,7 +265,6 @@ def test_pagerduty_delivery_triggers_one_event_per_incident(
             details_path=link,
         )
         delivery_id, slug = str(delivery.id), session.get(Project, delivery.project_id).slug
-    _route_worker_to(monkeypatch, sync_session_factory)
     posted = _capture_pagerduty(monkeypatch)
 
     result = alerts.send_alert_delivery.run(delivery_id)
@@ -427,7 +300,6 @@ def test_items_without_an_incident_key_on_the_delivery(
     with sync_session_factory() as session:
         delivery = _seed_delivery(session, destination_type="pagerduty", group_ids=[None, None])
         delivery_id = str(delivery.id)
-    _route_worker_to(monkeypatch, sync_session_factory)
     posted = _capture_pagerduty(monkeypatch)
 
     assert alerts.send_alert_delivery.run(delivery_id)["status"] == "sent"
@@ -444,7 +316,6 @@ def test_a_rerun_after_a_partial_send_pages_only_what_is_missing(
         delivery_id = str(
             _seed_delivery(session, destination_type="pagerduty", group_ids=[group_a, group_b]).id
         )
-    _route_worker_to(monkeypatch, sync_session_factory)
     posted: Posted = []
 
     def second_event_fails(url: str, body: dict[str, Any], headers: Any = None) -> Any:
@@ -503,7 +374,6 @@ def test_a_refused_event_fails_without_echoing_the_routing_key(
         delivery_id = str(
             _seed_delivery(session, destination_type="pagerduty", group_ids=[uuid.uuid4()]).id
         )
-    _route_worker_to(monkeypatch, sync_session_factory)
     if failure == "status":
         _capture_pagerduty(monkeypatch, status=200)
     else:
@@ -539,7 +409,6 @@ def test_teams_delivery_posts_an_adaptive_card(
                 session, destination_type="teams", group_ids=[uuid.uuid4()], details_path=link
             ).id
         )
-    _route_worker_to(monkeypatch, sync_session_factory)
     posted = _capture_post_json(monkeypatch)
 
     assert alerts.send_alert_delivery.run(delivery_id)["status"] == "sent"
@@ -566,7 +435,6 @@ def test_teams_delivery_rechecks_the_host_at_send_time(
         delivery_id = str(
             _seed_delivery(session, destination_type="teams", group_ids=[uuid.uuid4()]).id
         )
-    _route_worker_to(monkeypatch, sync_session_factory)
     posted = _capture_post_json(monkeypatch)
     monkeypatch.setattr(
         av.socket, "getaddrinfo", lambda *a, **k: [(2, 1, 6, "", ("169.254.169.254", 0))]
@@ -590,7 +458,6 @@ def test_a_demo_project_sends_nothing(
                 session, destination_type=destination_type, group_ids=[uuid.uuid4()], is_demo=True
             ).id
         )
-    _route_worker_to(monkeypatch, sync_session_factory)
     pagerduty = _capture_pagerduty(monkeypatch)
     teams = _capture_post_json(monkeypatch)
 
@@ -621,7 +488,7 @@ def _paged_incident(
             session, config, scan_job_id=None
         )
         session.commit()
-    _route_worker_to(monkeypatch, factory)
+    set_worker_session_factory(factory)
     posted = _capture_pagerduty(monkeypatch)
     assert alerts.send_alert_delivery.run(str(delivery_id))["status"] == "sent"
     group_id = uuid.UUID(posted[0][1]["dedup_key"].removeprefix("tripl-"))
@@ -643,9 +510,7 @@ def _run_resolve(
     monkeypatch: pytest.MonkeyPatch,
     queued: list[tuple[uuid.UUID, list[uuid.UUID]]],
 ) -> Posted:
-    monkeypatch.setitem(
-        alerts.resolve_pagerduty_incidents.run.__globals__, "_get_sync_session", factory
-    )
+    set_worker_session_factory(factory)
     posted = _capture_pagerduty(monkeypatch)
     for project_id, group_ids in queued:
         result = alerts.resolve_pagerduty_incidents.run(

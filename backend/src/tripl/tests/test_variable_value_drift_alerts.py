@@ -3,9 +3,8 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 
-import pytest
-from sqlalchemy import create_engine, select
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from tripl.alerting_matching import (
     SCOPE_VARIABLE_VALUE_DRIFT,
@@ -16,7 +15,6 @@ from tripl.core.adapters.base import ColumnInfo
 from tripl.core.analyzers._variable_value_drift import detect_variable_value_drifts
 from tripl.core.analyzers.cardinality import BreakdownAnalysis, CardinalityResult
 from tripl.core.analyzers.event_generator import generate_events
-from tripl.models import Base
 from tripl.models.alert_rule import AlertRule
 from tripl.models.data_source import DataSource
 from tripl.models.event import Event
@@ -86,20 +84,6 @@ def test_rule_gate_requires_include_variable_value_drifts():
         min_expected_count=999,
     )
     assert rule_matches_anomaly(enabled, candidate) is True
-
-
-@pytest.fixture
-def sync_session():
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    session = factory()
-    try:
-        yield session
-    finally:
-        session.close()
-        Base.metadata.drop_all(engine)
-        engine.dispose()
 
 
 def test_candidates_built_from_active_drifts(sync_session: Session):

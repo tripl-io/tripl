@@ -129,7 +129,7 @@ class Project(UUIDMixin, TimestampMixin, Base):
     demo_history_attempts: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
     )
-    # When the demo-runtime tick (``advance_demos``) last advanced this demo's
+    # When the demo-runtime tick (``worker/tasks/metrics/tasks.py``) last advanced this demo's
     # synthetic clock. NULL until the first tick. Diagnostic/observability only —
     # the tick's correctness comes from the seeded series + DB unique constraints,
     # not this stamp.

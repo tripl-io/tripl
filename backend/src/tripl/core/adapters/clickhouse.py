@@ -62,7 +62,7 @@ def _normalized_type_name(server_type: str) -> str:
     """A server type string as clickhouse-connect names it; unchanged if unparsable."""
     try:
         return str(get_from_name(server_type).name)
-    except Exception:
+    except Exception:  # noqa: BLE001
         return server_type
 
 

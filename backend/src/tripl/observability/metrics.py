@@ -6,7 +6,7 @@ up". Worker processes write to PROMETHEUS_MULTIPROC_DIR; the API reads that
 shared directory at scrape time. Without that environment variable, only
 metrics from the API process are exported.
 
-The endpoint and the Celery handlers are wired up only when
+The endpoint and the task handlers are wired up only when
 ``settings.prometheus_metrics_enabled`` is true, so the dev path stays quiet.
 """
 
@@ -31,7 +31,7 @@ def _process_identifier() -> str:
     return f"{socket.gethostname()}-{os.getpid()}"
 
 
-# The API, worker and beat containers share PROMETHEUS_MULTIPROC_DIR but not a
+# The API and worker containers share PROMETHEUS_MULTIPROC_DIR but not a
 # PID namespace, so the library's default os.getpid() shard names collide across
 # containers and two processes would append to one mmap file. The container
 # hostname keeps them apart. Must be set before the first metric below.

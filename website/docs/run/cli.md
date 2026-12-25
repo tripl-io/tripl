@@ -1257,7 +1257,7 @@ dangerous than a typed one, and would make `--yes` meaningless.
 
 ### A `201` is not proof the scan started
 
-`scans run` reads the job it gets back. The backend catches a broker failure
+`scans run` reads the job it gets back. The backend catches a failed enqueue
 inside the trigger and still answers `201`, with the job already in status
 `failed` and an `error_message` on it — so a script that checked only the status
 code would report a scan that never started as started. The CLI prints the
@@ -4990,7 +4990,7 @@ summary follows.
 For `scans run` the same document carries `"command": "scans run"`,
 `"scan": {"id": ..., "name": ...}`, `"action": null`, and `result` is the
 created `ScanJobResponse`. **Read `result.status` before you call it a
-success**: a `201` with `"status": "failed"` is what a broker outage looks like,
+success**: a `201` with `"status": "failed"` is what a failed enqueue looks like,
 and it is the reason that case exits 1.
 
 For `annotate` it carries `"command": "annotate"`, `scan`, `job_id`, `drift_id`

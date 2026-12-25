@@ -33,8 +33,8 @@ from tripl.services import app_settings_service, event_photo_service, org_settin
 from tripl.services.app_settings_service import resolve_settings
 from tripl.services.photo_storage_service import operator_policy
 from tripl.storage.photo_storage import reset_photo_storage
+from tripl.tests._event_seed import _setup_event
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_event_photos import _setup_event
 
 _PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 _QUOTA_BYTES = 1024 * 1024

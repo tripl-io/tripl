@@ -11,7 +11,7 @@ from tripl.models.base import Base, TimestampMixin, UUIDMixin
 from tripl.models.enum_types import db_enum
 
 # Reuse the shared lifecycle states (pending/running/completed/failed).
-from tripl.models.scan_job import ScanJobStatus  # noqa: F401  (re-exported for callers)
+from tripl.models.scan_job import ScanJobStatus
 
 
 class ScanPreviewJob(UUIDMixin, TimestampMixin, Base):

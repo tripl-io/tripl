@@ -1,7 +1,7 @@
 """Logging baseline: JSON or human-friendly format, request-id-aware records.
 
 Call :func:`configure_logging` once at process startup; the FastAPI lifespan
-and the Celery worker entrypoint both do this.
+and the worker entrypoint both do this.
 """
 
 from __future__ import annotations

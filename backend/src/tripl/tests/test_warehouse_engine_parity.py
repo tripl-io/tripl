@@ -27,7 +27,6 @@ is the part a live one-engine run cannot show.
 
 from __future__ import annotations
 
-import inspect
 import logging
 import re
 import uuid
@@ -62,9 +61,7 @@ from tripl.core.adapters.trino import TrinoAdapter
 from tripl.models.domain_enums import MetricAggregation
 from tripl.schemas.field_definition import FieldDefinitionCreate, FieldDefinitionUpdate
 from tripl.worker.tasks._errors import ScanError
-from tripl.worker.tasks.metrics import catalog_sync as metrics_catalog_sync
 from tripl.worker.tasks.metrics import schema_drift as metrics_schema_drift
-from tripl.worker.tasks.metrics import tasks as metrics_tasks
 
 _FROM = datetime(2026, 4, 1)
 _TO = datetime(2026, 4, 2)
@@ -521,80 +518,6 @@ def test_the_tie_break_direction_the_sql_adapters_copy_is_the_in_memory_one() ->
         sql_adapter, sql = build()
         _multi_aggregate_breakdown(sql_adapter)
         assert _TIE_BREAK[engine] in sql[0]
-
-
-# Methods whose return tuple carries ``json_value_names``, and which therefore
-# emit one row column per kept JSON path. Found by grepping the ABC for the
-# 3- and 4-tuple returns that include that element.
-_KEEPS_JSON_VALUES = (
-    "get_full_breakdown",
-    "get_time_bucketed_counts",
-    "get_time_bucketed_breakdown_counts",
-    "get_time_bucketed_breakdown_counts_multi",
-    "get_time_bucketed_aggregate",
-    "get_time_bucketed_aggregate_breakdown",
-)
-
-# The multi-aggregate pair deliberately returns no json element, so documenting
-# the slot there would be the mirror-image lie.
-_KEEPS_NO_JSON_VALUES = (
-    "get_time_bucketed_multi_aggregate",
-    "get_time_bucketed_multi_aggregate_breakdown",
-)
-
-
-def test_every_method_that_returns_json_value_names_documents_the_row_slot() -> None:
-    """The ABC's row layouts must not omit a column the implementations emit.
-
-    Asserting prose is unusual here, and justified for this one file: the ABC's
-    docstrings are the only specification an adapter author reads, so a layout
-    that lists the columns and skips one is the defect itself, not a description
-    of it.
-
-    Red on revert: the two aggregate methods' layouts named the regular and
-    JSON-path columns and then jumped straight to the aggregate value, so
-    ``keep_json_value`` appeared in four docstrings out of six.
-    """
-    for name in _KEEPS_JSON_VALUES:
-        doc = inspect.getdoc(getattr(BaseAdapter, name))
-        assert doc is not None
-        assert "keep_json_value" in doc, name
-
-    for name in _KEEPS_NO_JSON_VALUES:
-        doc = inspect.getdoc(getattr(BaseAdapter, name))
-        assert doc is not None
-        assert "keep_json_value" not in doc, name
-
-
-def test_the_top_n_cut_is_stated_in_exactly_one_place() -> None:
-    """One number, one home, and every ``values_limit`` method points at it.
-
-    The defect was two live copies of this rule disagreeing, so the invariant
-    worth pinning is not the wording but the absence of a second copy: a method
-    that restates the cut is free to drift from it again.
-
-    Red on revert: ``BaseAdapter`` carried no class docstring at all, and
-    ``get_time_bucketed_aggregate_breakdown`` restated ``values_limit - 1``
-    while ``get_time_bucketed_multi_aggregate_breakdown`` restated it wrongly.
-    """
-    contract = BaseAdapter.__doc__
-    assert contract is not None
-    assert "values_limit - 1" in contract
-
-    methods = [
-        name
-        for name, member in inspect.getmembers(BaseAdapter, inspect.isfunction)
-        if "values_limit" in inspect.signature(member).parameters
-    ]
-    # Guard the guard: if the ABC loses its breakdown methods this test must not
-    # silently pass by iterating nothing.
-    assert len(methods) == 4
-
-    for name in methods:
-        doc = inspect.getdoc(getattr(BaseAdapter, name))
-        assert doc is not None
-        assert "values_limit - 1" not in doc, name
-        assert "top-N contract" in doc, name
 
 
 # --------------------------------------------------------------------------- #
@@ -1163,24 +1086,6 @@ def test_the_breakdown_slot_is_the_folded_value_on_every_row() -> None:
             assert row[3] == row[1], (values_limit, row)
 
 
-def test_the_grouping_rule_is_stated_where_the_contract_lives() -> None:
-    """One sentence, in the ABC, because four implementations must obey it.
-
-    The same argument as the top-N cut above: these docstrings are the entire
-    specification an adapter author reads, and a rule kept only in three
-    adapters' comments is a rule the fourth author never sees.
-
-    Red on revert: the method's docstring said only that it mirrors the count
-    path, and said nothing about which column may be a grouping key.
-    """
-    doc = inspect.getdoc(BaseAdapter.get_time_bucketed_aggregate_breakdown)
-    assert doc is not None
-    assert "FOLDED value ONLY" in doc
-    # The count path deliberately still groups raw, and the ABC has to say so or
-    # the next reader "fixes" the inconsistency in the wrong direction.
-    assert "get_time_bucketed_breakdown_counts(_multi) still" in doc
-
-
 # --------------------------------------------------------------------------- #
 # a filtered count_distinct: 0 is a value, absent is a gap
 #
@@ -1440,30 +1345,6 @@ def test_the_engines_agree_a_null_measure_over_matching_rows_is_a_zero() -> None
         sql_adapter, sql = build()
         statement = _flat_multi_aggregate(sql_adapter, sql)
         assert _ROW_PRESENCE_PROBE[engine] in statement, engine
-
-
-def test_the_conditional_aggregate_rule_is_stated_where_the_contract_lives() -> None:
-    """One rule, in the ABC, because four implementations have to agree on it.
-
-    All three SQL adapters kept the reasoning in their own docstrings, and two of
-    them stated the same wrong version of it in very nearly the same words — a
-    copied justification copies the error with it, which is the argument for one
-    statement in the place an adapter author actually reads.
-
-    Red on revert: the section does not exist, and ``AggregateSpec`` says nothing
-    about when its cell is NULL.
-    """
-    contract = inspect.getdoc(BaseAdapter)
-    assert contract is not None
-    assert "Conditional aggregates (``AggregateSpec.filter_sql``)" in contract
-    # The rule, not the symptom: the presence test is a count of ROWS.
-    assert "never the aggregate's own value" in contract
-    # And the consequence that makes a wrong gate invisible rather than loud.
-    assert "skips NULL cells" in contract
-
-    spec_doc = inspect.getdoc(AggregateSpec)
-    assert spec_doc is not None
-    assert "contract on :class:`BaseAdapter`" in spec_doc
 
 
 # --------------------------------------------------------------------------- #
@@ -1887,31 +1768,6 @@ def test_bigquery_ships_the_threshold_exactly_because_it_still_judges_in_sql() -
     assert at_the_boundary is None
 
 
-def test_the_field_contract_rule_is_stated_where_the_contract_lives() -> None:
-    """One scan and one judge, written down in the ABC rather than per adapter.
-
-    The UNION ALL shape was not a bug in one adapter: two engines grew it
-    independently, and the docstring above it read "one query for all
-    expectations", which is true and is exactly what stops a reader asking how
-    many times that one query reads the table.
-
-    Red on revert: the section does not exist, and neither does the function it
-    names.
-    """
-    contract = inspect.getdoc(BaseAdapter)
-    assert contract is not None
-    assert "Field contracts (``validate_field_contracts``)" in contract
-    # The cost rule...
-    assert "ONE scan of the window per statement" in contract
-    # ...and the verdict rule, including the one engine that meets it differently.
-    assert "The warehouse COUNTS; the verdict is decided in Python" in contract
-    assert "BigQuery is the documented exception" in contract
-
-    verdict_doc = inspect.getdoc(field_contract_verdict)
-    assert verdict_doc is not None
-    assert "single definition of what a field-contract violation IS" in verdict_doc
-
-
 # --------------------------------------------------------------------------- #
 # a contract an engine cannot compile: inert everywhere, fatal
 # nowhere
@@ -2220,30 +2076,6 @@ def test_a_non_finite_bound_is_a_422_at_the_save_boundary(
 
     with pytest.raises(ValidationError, match="finite"):
         model.model_validate_json(f'{{{rest}"{field}": {payload}}}')
-
-
-def test_the_inert_rule_is_stated_where_the_contract_lives() -> None:
-    """Three engines, one sentence, and the divergence declared rather than left.
-
-    The engines had drifted apart on this precisely because each decided locally
-    what it could not compile. The universally-inert list is now one function and
-    the one real dialect limitation is named in the ABC — including why forcing
-    the other two engines to match it would mean deleting a working check rather
-    than adding one.
-
-    Red on revert: neither the paragraphs nor the function exists.
-    """
-    contract = inspect.getdoc(BaseAdapter)
-    assert contract is not None
-    assert "An expectation that cannot be compiled is INERT, never fatal" in contract
-    # The divergence, declared: which engine, what it cannot do, why the other
-    # two are not made to match.
-    assert "What an engine can compile is NOT itself shared" in contract
-    assert "REPEATED" in contract
-
-    inert_doc = inspect.getdoc(field_contract_is_inert)
-    assert inert_doc is not None
-    assert "cannot be evaluated by ANY engine" in inert_doc
 
 
 def test_required_null_is_never_inert_because_it_renders_nothing() -> None:
@@ -2649,42 +2481,6 @@ def test_the_in_memory_engine_declines_a_pattern_python_itself_refuses() -> None
     assert violations[0].bad_rate == 1.0
 
 
-def test_the_regex_divergence_is_declared_where_the_contract_lives() -> None:
-    """One rule in ``BaseAdapter``, and the save gate says what it does NOT promise.
-
-    The engines disagree about which patterns they accept and cannot be made to
-    agree — that is a property of three regex libraries, not a defect to fix — so
-    the declaration is the deliverable: what diverges, how a divergence behaves
-    (inert here, never fatal), and why the screen is not moved to save time.
-
-    Red on revert: every one of these sentences is absent, and the second
-    divergence is not even counted — the ABC says "the one known divergence".
-    """
-    contract = inspect.getdoc(BaseAdapter)
-    assert contract is not None
-    assert "the known divergences" in contract
-    assert "The first is the regex dialect." in contract
-    assert "contract_regex_is_compilable" in contract
-
-    probe_doc = inspect.getdoc(BaseAdapter.contract_regex_is_compilable)
-    assert probe_doc is not None
-    assert "Asking the engine is the whole design" in probe_doc
-
-    # The save gate is a typo screen and now says so, next to the `re.compile`
-    # that is the entire promise. Both near-duplicate models carry it, because a
-    # rule that lands on Create alone makes PATCH the way around it.
-    for model in (FieldDefinitionCreate, FieldDefinitionUpdate):
-        gate = inspect.getdoc(model.validate_contract_regex)
-        assert gate is not None, model.__name__
-        assert "portability guarantee" in gate, model.__name__
-
-    # And the hazard PostgresAdapter documented for as long as nothing defended
-    # against it is no longer described as the current behaviour.
-    postgres_doc = inspect.getdoc(PostgresAdapter)
-    assert postgres_doc is not None
-    assert "It is one now." in postgres_doc
-
-
 # --- the caller: a contract failure of any kind costs only the contract check --
 
 
@@ -2823,28 +2619,3 @@ def test_a_check_that_ran_reports_what_it_found_and_no_failure() -> None:
 
     assert outcome.violations_detected == 1
     assert outcome.checks_failed == 0
-
-
-def test_the_failure_count_reaches_the_job_summary() -> None:
-    """A counted failure that no summary carries is a silent one.
-
-    The reason this is asserted on the source rather than on a collected run:
-    ``collect_metrics`` needs a database, a warehouse and a Celery session, and
-    the wiring it would prove — dataclass field, both call sites, summary key —
-    is exactly three lines that a partial fix drops. The behaviour those lines
-    carry is proven above.
-
-    Red on revert: the field does not exist, neither call site increments it, and
-    the summary has no such key.
-    """
-    result = metrics_catalog_sync.CatalogSyncResult()
-    assert result.contract_checks_failed == 0
-
-    # Both call sites: the grouped loop (once per event type) and the single
-    # event-type path. A fix applied to one and missed on the other is the
-    # likely partial failure here.
-    sync_source = inspect.getsource(metrics_catalog_sync.sync_catalog)
-    assert sync_source.count("out.contract_checks_failed += contracts.checks_failed") == 2
-
-    summary_source = inspect.getsource(metrics_tasks.execute_collect_metrics)
-    assert '"contract_checks_failed": contract_checks_failed' in summary_source

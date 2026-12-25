@@ -21,39 +21,25 @@ from sqlalchemy import func, select
 
 from tripl.core.plan_policy import PlanPolicyContext
 from tripl.models.event import Event
-from tripl.models.event_field_value import EventFieldValue
-from tripl.models.event_type import EventType
-from tripl.models.field_definition import FieldDefinition
-from tripl.models.plan_branch import BranchKind, PlanBranch
+from tripl.models.plan_branch import PlanBranch
 from tripl.models.plan_branch_merge_resolution import PlanBranchMergeResolution
 from tripl.models.plan_revision import PlanRevision
-from tripl.models.project import Project
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
 from tripl.services import plan_validation_service
 from tripl.services.plan_revision_service import build_plan_snapshot
+from tripl.tests._plan_validation import (
+    Seeded,
+    _add_event,
+    _branch,
+    _edit,
+    _ids,
+    _se,
+    seed_validation_plan,
+)
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_plan_validation import Seeded, _se, seed_validation_plan
 
 MERGED = {"merge_with_main": "true"}
-
-
-async def _ids(slug: str) -> tuple[uuid.UUID, uuid.UUID]:
-    async with TestSessionLocal() as session:
-        project_id = await session.scalar(select(Project.id).where(Project.slug == slug))
-        main_id = await session.scalar(
-            select(PlanBranch.id).where(
-                PlanBranch.project_id == project_id, PlanBranch.kind == BranchKind.main.value
-            )
-        )
-    assert project_id is not None and main_id is not None
-    return project_id, main_id
-
-
-async def _branch(client: AsyncClient, slug: str, name: str = "feature") -> uuid.UUID:
-    created = await client.post(f"/api/v1/projects/{slug}/branches", json={"name": name})
-    assert created.status_code == 201, created.text
-    return uuid.UUID(created.json()["id"])
 
 
 async def _validate(
@@ -78,57 +64,6 @@ async def _validate(
 
 def _codes(body: Mapping[str, Any]) -> list[list[str]]:
     return [[f["code"] for f in item["findings"]] for item in body["items"]]
-
-
-async def _type_id(branch_id: uuid.UUID, name: str = "se") -> uuid.UUID:
-    async with TestSessionLocal() as session:
-        found = await session.scalar(
-            select(EventType.id).where(EventType.branch_id == branch_id, EventType.name == name)
-        )
-    assert found is not None
-    return found
-
-
-async def _add_event(
-    project_id: uuid.UUID, branch_id: uuid.UUID, identity: str, status: str = "live"
-) -> uuid.UUID:
-    """An ``se`` event on ``branch_id`` with its category/action/label values."""
-    type_id = await _type_id(branch_id)
-    async with TestSessionLocal() as session, session.begin():
-        fields = {
-            fd.name: fd.id
-            for fd in (
-                await session.execute(
-                    select(FieldDefinition).where(FieldDefinition.event_type_id == type_id)
-                )
-            ).scalars()
-        }
-        event = Event(
-            id=uuid.uuid4(),
-            project_id=project_id,
-            branch_id=branch_id,
-            event_type_id=type_id,
-            name=identity,
-            source_name=identity,
-            status=status,
-        )
-        session.add(event)
-        await session.flush()
-        for key, value in zip(("category", "action", "label"), identity.split(":"), strict=True):
-            session.add(
-                EventFieldValue(event_id=event.id, field_definition_id=fields[key], value=value)
-            )
-    return event.id
-
-
-async def _edit(model: Any, branch_id: uuid.UUID, where: dict[str, Any], **values: Any) -> None:
-    async with TestSessionLocal() as session, session.begin():
-        stmt = select(model).where(model.branch_id == branch_id)
-        for column, value in where.items():
-            stmt = stmt.where(getattr(model, column) == value)
-        row = (await session.execute(stmt)).scalars().one()
-        for column, value in values.items():
-            setattr(row, column, value)
 
 
 async def _delete(model: Any, branch_id: uuid.UUID, **where: Any) -> None:
@@ -613,7 +548,7 @@ async def test_the_merged_read_writes_nothing(client: AsyncClient) -> None:
 async def test_check_and_read_keys_may_ask_for_the_merge(
     client: AsyncClient, anon_client: AsyncClient
 ) -> None:
-    from tripl.tests.test_check_runs import _bearer, _issue_key
+    from tripl.tests._check_runs import _bearer, _issue_key
 
     s = await seed_validation_plan(client, "pvm-keys")
     branch_id = await _branch(client, s.slug)

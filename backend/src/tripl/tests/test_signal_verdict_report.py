@@ -22,8 +22,8 @@ from tripl.models.metric_definition import MetricDefinition
 from tripl.models.signal_triage import SignalTriage
 from tripl.models.user import User
 from tripl.tests._members import PASSWORD_HASH_PLACEHOLDER, persisted_member_user
+from tripl.tests._signal_verdicts import _seed, _Seeded
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_signal_verdicts import _seed, _Seeded
 
 pytestmark = pytest.mark.asyncio
 

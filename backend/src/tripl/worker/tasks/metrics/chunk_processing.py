@@ -310,7 +310,7 @@ class _CatalogEventNames(_EventNameMemo):
         return name
 
 
-def process_chunk(
+def process_chunk(  # noqa: C901, PLR0915
     session: Session,
     *,
     adapter: BaseAdapter,

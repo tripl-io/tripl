@@ -5,7 +5,14 @@ from datetime import UTC, datetime
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy.orm import Session
 
+from tripl.models.alert_destination import AlertDestination
+from tripl.models.alert_rule import AlertRule
+from tripl.models.data_source import DataSource
+from tripl.models.project import Project
+from tripl.models.scan_config import ScanConfig
+from tripl.tests._sqlite import add_parents_first
 from tripl.tests._tenancy import use_public_demo
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
@@ -561,25 +568,40 @@ def test_append_ai_explanation_escapes_for_format():
 # --- alert explanation remembers what it already sent ---
 
 
-def _sync_alert_session(tmp_path):
-    """File-backed SQLite session with just the alerting tables created."""
-    from sqlalchemy import create_engine
-    from sqlalchemy.orm import sessionmaker
+def _seed_alert_rule(session: Session, rule_id: uuid.UUID) -> tuple[AlertRule, ScanConfig]:
+    project = Project(id=uuid.uuid4(), name="Shop", slug="ai-history", description="")
+    source = DataSource(
+        id=uuid.uuid4(),
+        name="ai-history",
+        db_type="clickhouse",
+        host="localhost",
+        port=8123,
+        database_name="default",
+        username="default",
+        password_encrypted="",
+    )
+    scan = ScanConfig(
+        id=uuid.uuid4(),
+        project_id=project.id,
+        data_source_id=source.id,
+        name="Events",
+        base_query="SELECT 1",
+    )
+    destination = AlertDestination(
+        id=uuid.uuid4(), project_id=project.id, type="slack", name="Slack", enabled=True
+    )
+    rule = AlertRule(id=rule_id, destination_id=destination.id, name="Drops", enabled=True)
+    add_parents_first(session, [project, source, scan, destination, rule])
+    return rule, scan
 
-    from tripl.models import Base
 
-    engine = create_engine(f"sqlite:///{tmp_path}/alerts.db")
-    Base.metadata.create_all(engine)
-    return sessionmaker(engine, expire_on_commit=False)
-
-
-def _past_delivery(rule_id, scope_ref, *, status, sent_at, said, scope_name="Home Page View"):
+def _past_delivery(rule, scan, scope_ref, *, status, sent_at, said, scope_name="Home Page View"):
     delivery = AlertDelivery(
         id=uuid.uuid4(),
-        project_id=uuid.uuid4(),
-        scan_config_id=uuid.uuid4(),
-        destination_id=uuid.uuid4(),
-        rule_id=rule_id,
+        project_id=scan.project_id,
+        scan_config_id=scan.id,
+        destination_id=rule.destination_id,
+        rule_id=rule.id,
         matched_count=1,
         status=status,
         channel="slack",
@@ -603,20 +625,21 @@ def _past_delivery(rule_id, scope_ref, *, status, sent_at, said, scope_name="Hom
     return delivery
 
 
-def test_recent_alert_history_recalls_only_what_was_really_sent(tmp_path):
+def test_recent_alert_history_recalls_only_what_was_really_sent(sync_session_factory):
     """The prompt must not claim to have told the reader something it never sent."""
     from tripl.worker.tasks import alerts_messages
 
-    factory = _sync_alert_session(tmp_path)
     current = _delivery_with_item()
     scope_ref = current.items[0].scope_ref
     now = datetime(2026, 6, 10, 12, 0, tzinfo=UTC)
 
-    with factory() as session:
+    with sync_session_factory() as session:
+        rule, scan = _seed_alert_rule(session, current.rule_id)
         session.add_all(
             [
                 _past_delivery(
-                    current.rule_id,
+                    rule,
+                    scan,
                     scope_ref,
                     status="sent",
                     sent_at=datetime(2026, 6, 10, 9, 0, tzinfo=UTC),
@@ -624,7 +647,8 @@ def test_recent_alert_history_recalls_only_what_was_really_sent(tmp_path):
                 ),
                 # Never reached anyone, so recalling it would be a lie.
                 _past_delivery(
-                    current.rule_id,
+                    rule,
+                    scan,
                     scope_ref,
                     status="failed",
                     sent_at=datetime(2026, 6, 10, 10, 0, tzinfo=UTC),
@@ -632,7 +656,8 @@ def test_recent_alert_history_recalls_only_what_was_really_sent(tmp_path):
                 ),
                 # A different event under the same rule is not this event's history.
                 _past_delivery(
-                    current.rule_id,
+                    rule,
+                    scan,
                     str(uuid.uuid4()),
                     status="sent",
                     sent_at=datetime(2026, 6, 10, 11, 0, tzinfo=UTC),
@@ -641,7 +666,8 @@ def test_recent_alert_history_recalls_only_what_was_really_sent(tmp_path):
                 ),
                 # Older than the window.
                 _past_delivery(
-                    current.rule_id,
+                    rule,
+                    scan,
                     scope_ref,
                     status="sent",
                     sent_at=datetime(2026, 5, 1, 9, 0, tzinfo=UTC),

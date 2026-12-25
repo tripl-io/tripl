@@ -12,33 +12,8 @@ from httpx import AsyncClient
 from tripl.models.variable import Variable
 from tripl.models.variable_value_drift import VariableValueDrift
 from tripl.services.plan_revision_service import with_snapshot_defaults
+from tripl.tests._event_seed import EVENT, _seed
 from tripl.tests.conftest import TestSessionLocal
-
-EVENT = "purchase:success"
-
-
-async def _seed(client: AsyncClient, slug: str) -> tuple[str, str]:
-    """A project with one event and a variable documenting ["USD", "EUR"]."""
-    resp = await client.post("/api/v1/projects", json={"name": slug, "slug": slug})
-    assert resp.status_code == 201, resp.text
-    et = await client.post(
-        f"/api/v1/projects/{slug}/event-types", json={"name": "track", "display_name": "Track"}
-    )
-    event = await client.post(
-        f"/api/v1/projects/{slug}/events",
-        json={"event_type_id": et.json()["id"], "name": EVENT},
-    )
-    assert event.status_code == 201, event.text
-    variable = await client.post(
-        f"/api/v1/projects/{slug}/variables",
-        json={
-            "name": "currency",
-            "allowed_values": ["USD", "EUR"],
-            "json_schema": {"type": "string", "pattern": "^[A-Z]{3}$"},
-        },
-    )
-    assert variable.status_code == 201, variable.text
-    return variable.json()["id"], event.json()["id"]
 
 
 def _q(branch: str | None) -> str:

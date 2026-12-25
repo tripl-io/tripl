@@ -24,7 +24,7 @@ import pkgutil
 import sqlalchemy as sa
 from pydantic import BaseModel
 
-import tripl.models  # noqa: F401  (populates Base.metadata with every table)
+import tripl.models  # populates Base.metadata with every table
 import tripl.schemas
 from tripl.models import domain_enums
 from tripl.models.base import Base

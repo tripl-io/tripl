@@ -21,25 +21,21 @@ allowed to close the job that ran it:
   alone and ignored the job watermark, so a source that had gone silent widened
   its window by one interval per tick without bound.
 
-Sync sqlite fixtures mirror ``test_metrics_tasks.py``; the API cases use the
-shared async ``client`` fixture.
+The API cases use the shared async ``client`` fixture.
 """
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import pytest
 from _pytest.monkeypatch import MonkeyPatch
 from httpx import AsyncClient
-from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.adapters.base import ColumnInfo
+from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.bucketing import floor_to_bucket
 from tripl.core.intervals import INTERVALS, get_interval
-from tripl.models import Base
 from tripl.models.data_source import DataSource
 from tripl.models.event import Event
 from tripl.models.event_metric import EventMetric
@@ -48,6 +44,7 @@ from tripl.models.field_definition import FieldDefinition
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob, ScanJobStatus
+from tripl.tests._catalog_seed import add_event
 from tripl.worker.tasks import metrics
 from tripl.worker.tasks._errors import ScanError, user_facing_error
 from tripl.worker.tasks.metrics import schedule as metrics_schedule
@@ -57,18 +54,6 @@ from tripl.worker.tasks.metrics.generation import _iter_window_chunks
 from tripl.worker.utils import job_status
 
 GENERIC_FAILURE = "Scan failed due to an internal error."
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch3_a3.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
 
 
 def _create_scan_config(
@@ -345,7 +330,6 @@ def _no_adapter(*args: object, **kwargs: object) -> object:
 )
 def test_collect_metrics_skips_a_job_that_is_already_finished(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
     status: str,
     error_message: str | None,
 ) -> None:
@@ -373,8 +357,7 @@ def test_collect_metrics_skips_a_job_that_is_already_finished(
         config_id = str(config.id)
         job_id = str(job.id)
 
-    monkeypatch.setattr(metrics_tasks, "_get_sync_session", sync_session_factory)
-    monkeypatch.setattr(metrics_tasks, "_build_adapter", _no_adapter)
+    set_adapter_factory(_no_adapter)
 
     result = metrics_tasks.collect_metrics.run(config_id, job_id)
 
@@ -500,8 +483,7 @@ def test_collect_metrics_does_not_unfail_a_job_reaped_mid_run(
             reaped.append(True)
         return stats
 
-    monkeypatch.setattr(metrics_tasks, "_get_sync_session", sync_session_factory)
-    monkeypatch.setattr(metrics_tasks, "_build_adapter", lambda ds: FakeAdapter())
+    set_adapter_factory(lambda ds: FakeAdapter())
     monkeypatch.setattr(metrics_tasks, "process_chunk", process_chunk_then_reap)
     monkeypatch.setattr(
         metrics_tasks,
@@ -573,7 +555,7 @@ def _add_bucket(session: Session, config: ScanConfig, bucket: datetime) -> None:
         EventMetric(
             id=uuid.uuid4(),
             scan_config_id=config.id,
-            event_id=uuid.uuid4(),
+            event_id=add_event(session, config.project_id).id,
             event_type_id=None,
             bucket=bucket,
             count=1,
@@ -755,11 +737,8 @@ def _demo_config_with_job(
     return config.id
 
 
-def _run_dispatcher(
-    sync_session_factory: sessionmaker[Session], monkeypatch: MonkeyPatch
-) -> list[tuple[str, str]]:
+def _run_dispatcher(monkeypatch: MonkeyPatch) -> list[tuple[str, str]]:
     dispatched: list[tuple[str, str]] = []
-    monkeypatch.setattr(metrics_schedule, "_get_sync_session", sync_session_factory)
     monkeypatch.setattr(
         metrics_schedule.collect_metrics,
         "delay",
@@ -797,7 +776,7 @@ def test_demo_cooldown_ignores_jobs_the_dispatcher_did_not_create(
     with sync_session_factory() as session:
         _demo_config_with_job(session, result_summary=result_summary, age=timedelta(minutes=5))
 
-    assert len(_run_dispatcher(sync_session_factory, monkeypatch)) == 1
+    assert len(_run_dispatcher(monkeypatch)) == 1
 
 
 def test_demo_cooldown_skips_past_a_manual_scan_to_the_real_collection(
@@ -828,7 +807,7 @@ def test_demo_cooldown_skips_past_a_manual_scan_to_the_real_collection(
         )
         session.commit()
 
-    assert _run_dispatcher(sync_session_factory, monkeypatch) == []
+    assert _run_dispatcher(monkeypatch) == []
 
 
 def test_demo_cooldown_counts_a_failed_dispatcher_job(
@@ -849,7 +828,7 @@ def test_demo_cooldown_counts_a_failed_dispatcher_job(
             status=ScanJobStatus.failed.value,
         )
 
-    assert _run_dispatcher(sync_session_factory, monkeypatch) == []
+    assert _run_dispatcher(monkeypatch) == []
 
 
 def test_the_dispatcher_reads_the_collection_identity_from_one_place() -> None:

@@ -10,8 +10,8 @@ from sqlalchemy.orm import ORMExecuteState, Session
 
 from tripl.models.alert_destination import AlertDestination
 from tripl.services._alerting_health import load_destination_health
+from tripl.tests._signal_verdicts import _route_total_to_incident, _seed
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_signal_verdicts import _route_total_to_incident, _seed
 
 
 async def test_a_rule_unseen_by_the_first_query_does_not_break_the_page(

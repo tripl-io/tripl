@@ -149,7 +149,7 @@ _REACHES = text(
                 CAST('' AS text) AS keywords
         ) AS d
     ) @@ ({TEXT_QUERY_EXPRESSION}) AS reached
-    """  # noqa: S608 - both operands are module constants, not user input
+    """  # both operands are module constants, not user input
 )
 
 #: The SAME question asked of the STEM LEG ALONE — i.e. of the index and query

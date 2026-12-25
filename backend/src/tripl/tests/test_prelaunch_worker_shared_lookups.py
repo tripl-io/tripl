@@ -13,17 +13,14 @@ only the tasks importing it registers; everything else comes from its own module
 from __future__ import annotations
 
 import importlib
-import uuid
-from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from tripl.core import plan_scope
 from tripl.core.analyzers import _event_generator_variables, event_generator
-from tripl.models import Base
 from tripl.models.plan_branch import BranchKind, BranchStatus, PlanBranch
+from tripl.models.project import Project
 from tripl.worker import search_reindex
 from tripl.worker.tasks import alerts_messages, metrics, scan, scan_dry_run
 from tripl.worker.tasks.metrics import _helpers, catalog_sync, generation
@@ -31,42 +28,30 @@ from tripl.worker.tasks.metrics import tasks as metrics_tasks
 from tripl.worker.utils import event_types, job_status, name_warnings
 
 
-def test_main_branch_id_finds_main_and_ignores_working_branches(tmp_path: Path) -> None:
-    engine = create_engine(f"sqlite:///{tmp_path / 'plan_scope.db'}")
-    Base.metadata.create_all(engine)
-    project_id = uuid.uuid4()
-    main_id = uuid.uuid4()
-    try:
-        with Session(engine) as session:
-            assert plan_scope.main_branch_id(session, project_id) is None
+def test_main_branch_id_finds_main_and_ignores_working_branches(sync_session: Session) -> None:
+    project = Project(name="Lookup", slug="lookup", description="")
+    sync_session.add(project)
+    sync_session.flush()
+    assert plan_scope.main_branch_id(sync_session, project.id) is None
 
-            # SQLite does not enforce the project foreign key here, so the
-            # branches need no project row (which would need an organization).
-            session.add_all(
-                [
-                    PlanBranch(
-                        id=uuid.uuid4(),
-                        project_id=project_id,
-                        name="feature",
-                        kind=BranchKind.working.value,
-                        status=BranchStatus.draft.value,
-                        description="",
-                    ),
-                    PlanBranch(
-                        id=main_id,
-                        project_id=project_id,
-                        name="main",
-                        kind=BranchKind.main.value,
-                        status=BranchStatus.merged.value,
-                        description="",
-                    ),
-                ]
-            )
-            session.flush()
+    main = PlanBranch(
+        project_id=project.id,
+        name="main",
+        kind=BranchKind.main.value,
+        status=BranchStatus.merged.value,
+        description="",
+    )
+    feature = PlanBranch(
+        project_id=project.id,
+        name="feature",
+        kind=BranchKind.working.value,
+        status=BranchStatus.draft.value,
+        description="",
+    )
+    sync_session.add_all([feature, main])
+    sync_session.flush()
 
-            assert plan_scope.main_branch_id(session, project_id) == main_id
-    finally:
-        engine.dispose()
+    assert plan_scope.main_branch_id(sync_session, project.id) == main.id
 
 
 def test_every_sync_caller_uses_the_one_lookup() -> None:

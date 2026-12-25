@@ -196,7 +196,7 @@ def _send_per_project(
     for project_id, (project, destinations) in by_project.items():
         try:
             message = build(session, project=project, now=now)
-        except Exception:  # noqa: BLE001
+        except Exception:
             session.rollback()
             failed += len(destinations)
             logger.warning("Failed to build %s for project %s", label, project_id, exc_info=True)
@@ -213,7 +213,7 @@ def _send_per_project(
                     subject_title=subject_title,
                 )
                 sent += 1
-            except Exception:  # noqa: BLE001
+            except Exception:
                 session.rollback()
                 failed += 1
                 logger.warning(
@@ -269,9 +269,9 @@ def send_weekly_plan_digest() -> dict[str, int]:
 def check_deprecated_sunset_events() -> dict[str, int]:
     """Alert on deprecated events that keep receiving data past their sunset_at.
 
-    Runs daily from beat (``check-deprecated-sunset-events`` in celery_app.py,
-    where the cadence is argued). It keeps no per-event state, so a project
-    whose overdue list has not changed receives the same message every day —
+    Runs daily (``check-deprecated-sunset-events`` in ``worker/app.py``).
+    It keeps no per-event state, so a project whose overdue list has not changed
+    receives the same message every day —
     intended, not an oversight: the list IS the work item.
 
     The list is the sunset watch's open ``sunset_overdue`` findings

@@ -24,21 +24,19 @@ import uuid
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
 from cryptography.fernet import Fernet
 from httpx import AsyncClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl import crypto
 from tripl.config import settings
 from tripl.middleware import org_context
 from tripl.middleware.org_context import OrgRef, bound_org
-from tripl.models import Base
 from tripl.models.app_setting import SERVICE_SETTINGS_KEY, AppSetting
 from tripl.models.organization import DEFAULT_ORG_ID, Organization
 from tripl.models.plan_branch import PlanBranch
@@ -48,10 +46,10 @@ from tripl.services import app_settings_service, embedding_service, org_settings
 from tripl.services._search_documents import DOCUMENT_BUILDER_VERSION
 from tripl.services.app_settings_service import ai_config_for, resolve_settings
 from tripl.services.embedding_service import embedding_provenance
-from tripl.tests._sqlite import enable_sqlite_foreign_keys
+from tripl.tests._org_settings import _move_to_org, _new_client, _register
 from tripl.tests._tenancy import use_multi_tenant
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_org_settings import _move_to_org, _new_client, _register
+from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks import search as search_tasks
 
 API = "/api/v1"
@@ -544,14 +542,12 @@ async def test_the_self_hosted_operator_endpoint_stays_env_only(client: AsyncCli
 
 
 @pytest.fixture
-def world(tmp_path: Path) -> Iterator[tuple[sessionmaker[Session], dict[str, uuid.UUID]]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'org_embeddings.db'}")
-    enable_sqlite_foreign_keys(engine)
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
+def world(
+    sync_session_factory: sessionmaker[Session],
+) -> tuple[sessionmaker[Session], dict[str, uuid.UUID]]:
     ids: dict[str, uuid.UUID] = {}
     old = datetime.now(UTC) - timedelta(hours=1)
-    with factory() as session:
+    with sync_session_factory() as session:
         session.add(Organization(id=ORG_A_ID, slug="alpha", name="Alpha"))
         session.commit()
         # The operator has semantic search OFF; alpha runs its own.
@@ -589,11 +585,7 @@ def world(tmp_path: Path) -> Iterator[tuple[sessionmaker[Session], dict[str, uui
             ids[f"{name}_project"] = project.id
             ids[f"{name}_branch"] = branch.id
         session.commit()
-    try:
-        yield factory, ids
-    finally:
-        Base.metadata.drop_all(engine)
-        engine.dispose()
+    return sync_session_factory, ids
 
 
 def test_the_stale_sweep_decides_per_organization(
@@ -601,7 +593,7 @@ def test_the_stale_sweep_decides_per_organization(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     factory, ids = world
-    monkeypatch.setattr(search_tasks, "_get_sync_session", factory)
+    set_worker_session_factory(factory)
     rebuilt: list[tuple[uuid.UUID, uuid.UUID]] = []
     monkeypatch.setattr(
         search_tasks,
@@ -620,7 +612,7 @@ def test_the_org_reindex_touches_only_that_organization(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     factory, ids = world
-    monkeypatch.setattr(search_tasks, "_get_sync_session", factory)
+    set_worker_session_factory(factory)
     fake = MagicMock()
     monkeypatch.setattr(search_tasks, "reindex_search_branch", fake)
 
@@ -639,7 +631,7 @@ def test_the_stranded_chaser_asks_each_organization(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     factory, ids = world
-    monkeypatch.setattr(search_tasks, "_get_sync_session", factory)
+    set_worker_session_factory(factory)
     fake = MagicMock()
     monkeypatch.setattr(search_tasks, "embed_search_documents", fake)
     assert search_tasks.requeue_stranded_search_embeddings() == {"branches_requeued": 1}
@@ -656,7 +648,7 @@ def test_the_stranded_chaser_skips_an_organization_that_cannot_embed(
         assert row is not None
         row.value = {**_alpha(), "search_embedding_api_key": ""}
         session.commit()
-    monkeypatch.setattr(search_tasks, "_get_sync_session", factory)
+    set_worker_session_factory(factory)
     fake = MagicMock()
     monkeypatch.setattr(search_tasks, "embed_search_documents", fake)
     assert search_tasks.requeue_stranded_search_embeddings() == {"branches_requeued": 0}

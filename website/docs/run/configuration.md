@@ -462,11 +462,11 @@ reads. All of them have working defaults, and none affects real projects.
 | `DEMO_WAREHOUSE_READER_PASSWORD` | *(empty)* | No | The password of the reader role, `<warehouse database>_reader` (`tripl_demo_reader` in compose), provisioned by hand. Empty derives one from `SECRET_KEY` (never stored; rotating the key rotates it on the next `migrate`) and lets `migrate` manage the role. |
 | `DEMO_WAREHOUSE_RETENTION_DAYS` | `30` | No | Days of rows the warehouse keeps (23–365); older day partitions are dropped. A demo project's own observed rows are pruned to the same horizon every day. |
 | `DEMO_WAREHOUSE_MAX_MB` | `1024` | No | Size cap of the warehouse database, in MB (at least 64). Over it, the oldest days beyond the 23 a demo replays are dropped and an error is logged: a backstop, not the plan. |
-| `DEMO_POOL_SIZE` | `0` | No | **[Enterprise edition](../editions.md)**: read by its package, ignored by Community. How many demos to keep seeded ahead of time (0–50). Above 0, the `refill-demo-pool` beat task keeps that many ready in a service organization, and **Generate demo project** hands one out at once instead of queueing a seed; with the pool empty it seeds as usual. The pool only refills after a claim, so an idle instance seeds nothing more. `0` turns it off. |
+| `DEMO_POOL_SIZE` | `0` | No | **[Enterprise edition](../editions.md)**: read by its package, ignored by Community. How many demos to keep seeded ahead of time (0–50). Above 0, the `refill-demo-pool` scheduled task keeps that many ready in a service organization, and **Generate demo project** hands one out at once instead of queueing a seed; with the pool empty it seeds as usual. The pool only refills after a claim, so an idle instance seeds nothing more. `0` turns it off. |
 | `DEMO_POOL_MAX_AGE_HOURS` | `20` | No | **[Enterprise edition](../editions.md)**: read by its package, ignored by Community. A pooled demo older than this (1–23 hours) is discarded and seeded again, so its seeded incident is still open when a visitor gets it. |
 
 :::note How a demo stays current
-The worker's `write-demo-warehouse` beat task writes the warehouse every five
+The worker's `write-demo-warehouse` scheduled task writes the warehouse every five
 minutes (its first run backfills the whole retention window in under a minute),
 and a demo is advanced by its scan's ordinary scheduled collection reading it.
 A demo collects **at most every six hours** rather than hourly, because most of

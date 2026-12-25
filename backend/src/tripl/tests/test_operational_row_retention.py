@@ -1,15 +1,12 @@
 """Retention of operational rows in regular projects."""
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from tripl.models import Base
 from tripl.models.anomaly_settings_dry_run_job import AnomalySettingsDryRunJob
 from tripl.models.data_source import DataSource
 from tripl.models.distribution_drift import DistributionDrift
@@ -19,16 +16,6 @@ from tripl.models.scan_dry_run_job import ScanDryRunJob
 from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.models.scan_preview_job import ScanPreviewJob
 from tripl.worker.tasks import maintenance
-
-
-@pytest.fixture
-def session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'retention.db'}")
-    Base.metadata.create_all(engine)
-    try:
-        yield sessionmaker(engine, expire_on_commit=False)
-    finally:
-        engine.dispose()
 
 
 def _scan_config(session: Session) -> ScanConfig:
@@ -59,12 +46,11 @@ def _scan_config(session: Session) -> ScanConfig:
 
 
 def test_cleanup_scan_jobs_keeps_active_and_recent_jobs(
-    session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+    sync_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(maintenance, "_get_sync_session", session_factory)
     monkeypatch.setattr(maintenance.settings, "scan_job_retention_days", 30)
     now = datetime.now(UTC)
-    with session_factory() as session:
+    with sync_session_factory() as session:
         config = _scan_config(session)
         rows = [
             ScanJob(
@@ -95,16 +81,15 @@ def test_cleanup_scan_jobs_keeps_active_and_recent_jobs(
     result = maintenance.cleanup_scan_jobs.run()
 
     assert result["deleted"] == 2
-    with session_factory() as session:
+    with sync_session_factory() as session:
         remaining = session.scalars(select(ScanJob)).all()
     assert {row.id for row in remaining} == {row.id for row in rows[2:]}
 
 
 def test_cleanup_scan_jobs_prunes_previews_and_dry_runs_on_their_own_horizon(
-    session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+    sync_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A preview is read once: it goes after a week, finished or long abandoned."""
-    monkeypatch.setattr(maintenance, "_get_sync_session", session_factory)
     monkeypatch.setattr(maintenance.settings, "scan_job_retention_days", 90)
     monkeypatch.setattr(maintenance.settings, "scan_preview_retention_days", 7)
     now = datetime.now(UTC)
@@ -119,7 +104,7 @@ def test_cleanup_scan_jobs_prunes_previews_and_dry_runs_on_their_own_horizon(
         # Finished yesterday after a long queue: measured from completion.
         (ScanJobStatus.completed.value, 10, 1, 1, False),
     ]
-    with session_factory() as session:
+    with sync_session_factory() as session:
         config = _scan_config(session)
 
         def stamps(created: int, updated: int, completed: int | None) -> dict[str, object]:
@@ -172,7 +157,7 @@ def test_cleanup_scan_jobs_prunes_previews_and_dry_runs_on_their_own_horizon(
         for row, age in zip(rows, ages, strict=True)
         if not age[4]
     }
-    with session_factory() as session:
+    with sync_session_factory() as session:
         remaining = {
             *session.scalars(select(ScanPreviewJob.id)).all(),
             *session.scalars(select(ScanDryRunJob.id)).all(),
@@ -183,13 +168,12 @@ def test_cleanup_scan_jobs_prunes_previews_and_dry_runs_on_their_own_horizon(
 
 
 def test_cleanup_distribution_drifts_uses_band_specific_horizons(
-    session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+    sync_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(maintenance, "_get_sync_session", session_factory)
     monkeypatch.setattr(maintenance.settings, "distribution_drift_retention_days", 90)
     monkeypatch.setattr(maintenance.settings, "distribution_drift_minor_retention_days", 30)
     now = datetime.now(UTC)
-    with session_factory() as session:
+    with sync_session_factory() as session:
         config = _scan_config(session)
         rows = [
             DistributionDrift(
@@ -218,6 +202,6 @@ def test_cleanup_distribution_drifts_uses_band_specific_horizons(
     result = maintenance.cleanup_distribution_drifts.run()
 
     assert result["deleted"] == 3
-    with session_factory() as session:
+    with sync_session_factory() as session:
         remaining = session.scalars(select(DistributionDrift)).all()
     assert {row.id for row in remaining} == {rows[3].id, rows[4].id}

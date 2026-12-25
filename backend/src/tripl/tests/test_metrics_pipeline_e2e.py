@@ -4,13 +4,9 @@ Exercises the FULL catalog-metric pipeline for each kind:
 
     definition -> collection -> anomaly recompute -> alert dispatch
 
-using the real services with the sync-sqlite fixture style of
-``test_metric_collection.py`` / ``test_metric_anomaly_scope.py`` /
-``test_alerting.py`` / ``test_metrics_tasks.py``: a file-backed SQLite engine
-from ``Base.metadata.create_all`` with the collection module's
-``_get_sync_session`` / ``_build_adapter`` / ``_resolve_value_window`` globals
-monkey-patched per test, and fake warehouse adapters / seeded ``event_metrics``
-rows feeding the collectors.
+using the real services on ``sync_session_factory``, with the collection module's
+``_resolve_value_window`` monkey-patched per test, and fake warehouse adapters /
+seeded ``event_metrics`` rows feeding the collectors.
 
 Each kind builds a real spiking series, collects it into ``metric_values``,
 recomputes the metric-scope anomaly (the ``detect.py`` metric branch), and then
@@ -25,17 +21,14 @@ the wiring assertion here is intentionally light (collection invokes
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
-import pytest
 from _pytest.monkeypatch import MonkeyPatch
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.adapters.base import ColumnInfo
-from tripl.models import Base
+from tripl.core.adapters.registry import set_adapter_factory
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination
@@ -56,6 +49,8 @@ from tripl.models.metric_value import MetricValue
 from tripl.models.project import Project
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
+from tripl.tests._catalog_seed import add_event
+from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks.metrics import detect as metrics_detect
 from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
 from tripl.worker.tasks.metrics import metric_collect
@@ -73,18 +68,6 @@ _EVAL_TO = _BASE + timedelta(hours=10)
 # the default NULL ``replay_chunk_interval`` this is a single query chunk, so the
 # fake adapter's rows are written verbatim (no per-chunk re-upsert double count).
 _VALUE_WINDOW = (_BASE, _BASE + timedelta(hours=10))
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'metrics_pipeline_e2e.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
 
 
 # ── seeding helpers ──────────────────────────────────────────────────────────
@@ -416,14 +399,14 @@ def _patch_collection(
     *,
     adapter: object | None = None,
 ) -> None:
-    monkeypatch.setattr(metric_collect, "_get_sync_session", factory)
+    set_worker_session_factory(factory)
     monkeypatch.setattr(
         metric_collect,
         "_resolve_value_window",
         lambda *a, **k: _VALUE_WINDOW,
     )
     if adapter is not None:
-        monkeypatch.setattr(metric_collect, "_build_adapter", lambda ds: adapter)
+        set_adapter_factory(lambda ds: adapter)
 
 
 # ── 1. fact ────────────────────────────────────────────────────────────────────
@@ -564,9 +547,9 @@ def test_event_composition_single_pipeline_end_to_end(
     sync_session_factory: sessionmaker[Session],
     monkeypatch: MonkeyPatch,
 ) -> None:
-    numerator_event_id = uuid.uuid4()
     with sync_session_factory() as session:
         project, _ds, config = _seed_pipeline_base(session)
+        numerator_event_id = add_event(session, project.id).id
         counts = {bucket: value for bucket, value in _spike_rows(10.0, 100.0)}
         _seed_event_metric_series(session, config, numerator_event_id, counts)
         metric = MetricDefinition(
@@ -625,11 +608,11 @@ def test_event_composition_ratio_pipeline_end_to_end(
     sync_session_factory: sessionmaker[Session],
     monkeypatch: MonkeyPatch,
 ) -> None:
-    numerator_event_id = uuid.uuid4()
-    denominator_event_id = uuid.uuid4()
     zero_denom_hour = 8
     with sync_session_factory() as session:
         project, _ds, config = _seed_pipeline_base(session)
+        numerator_event_id = add_event(session, project.id).id
+        denominator_event_id = add_event(session, project.id).id
         # Numerator: flat 30 then a hour-9 spike of 300.
         numerator = {bucket: value for bucket, value in _spike_rows(30.0, 300.0)}
         _seed_event_metric_series(session, config, numerator_event_id, numerator)
@@ -695,9 +678,9 @@ def test_event_composition_per_distinct_user_pipeline_end_to_end(
     sync_session_factory: sessionmaker[Session],
     monkeypatch: MonkeyPatch,
 ) -> None:
-    numerator_event_id = uuid.uuid4()
     with sync_session_factory() as session:
         project, _ds, config = _seed_pipeline_base(session)
+        numerator_event_id = add_event(session, project.id).id
         # Numerator events: flat 30 then a hour-9 spike of 300.
         numerator = {bucket: value for bucket, value in _spike_rows(30.0, 300.0)}
         _seed_event_metric_series(session, config, numerator_event_id, numerator)

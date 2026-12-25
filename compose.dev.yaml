@@ -9,7 +9,7 @@
 # and website/docs/run/release.md.
 #
 # Every published port is bound to 127.0.0.1. This stack runs with DEBUG on,
-# the default credentials (tripl:tripl, guest:guest, a Redis without auth) and,
+# the default credentials (tripl:tripl, a Redis without auth) and,
 # unless .env sets ENCRYPTION_KEY, warehouse passwords stored unencrypted, so
 # nothing here may be reachable from the network. From another machine, use an
 # SSH tunnel (ssh -L 5173:127.0.0.1:5173 <host>) or run compose.yaml instead.
@@ -81,7 +81,7 @@ x-backend-environment: &backend-environment
 
 # Container logs rotate, as in compose.yaml: Docker's default json-file driver
 # keeps everything a container writes for as long as the container lives, and a
-# dev stack left running for weeks (the worker and beat log every task) fills a
+# dev stack left running for weeks (the worker logs every task) fills a
 # laptop's disk the same way a server's. Five 10 MB files per container.
 x-logging: &logging
   driver: json-file

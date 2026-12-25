@@ -17,13 +17,11 @@ the 0-or-burst event, ``screen_view`` the dense event of the same stream.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.alert_templates import (
@@ -36,7 +34,6 @@ from tripl.alert_templates import (
     DIGEST_DRIFT_ALERT_ITEMS_TEMPLATES,
 )
 from tripl.alert_timeline import is_recurring, recurrence_text
-from tripl.models import Base
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
@@ -49,6 +46,8 @@ from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.project import Project
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
+from tripl.tests._catalog_seed import add_event
+from tripl.tests._sqlite import add_parents_first
 from tripl.worker.tasks import alert_flush
 from tripl.worker.tasks import alerts_messages as am
 from tripl.worker.tasks.alerts_ai_grounding import (
@@ -299,7 +298,7 @@ def test_a_recurring_markdownv2_digest_passes_the_strict_parser() -> None:
     """Telegram rejects the whole message over one unescaped character, so
     the recurring mark is checked by the same strict parser as the rest of
     the digest, with a scope name full of reserved characters beside it."""
-    from tripl.tests.test_alert_digest_timeline import _assert_strict_markdownv2
+    from tripl.tests._alert_messages import _assert_strict_markdownv2
 
     reserved = _item(
         "slider.moved_(v2)",
@@ -424,18 +423,6 @@ def test_a_window_with_no_recurring_item_gets_no_recurring_guidance(
 # ── the database: what a delivery snapshots, and the stream totals ────────
 
 
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'recurrence.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
-
-
 def _seed(
     session: Session, *, cron: str | None, last_flushed_at: datetime | None = None
 ) -> tuple[ScanConfig, AlertDestination, AlertRule, EventType]:
@@ -494,7 +481,9 @@ def _seed(
         min_expected_count=0,
         cooldown_minutes=1440,
     )
-    session.add_all([project, data_source, config, settings, event_type, destination, rule])
+    add_parents_first(
+        session, [project, data_source, config, settings, event_type, destination, rule]
+    )
     session.commit()
     return config, destination, rule, event_type
 
@@ -607,7 +596,6 @@ def test_a_digest_item_keeps_its_detection_time_and_its_incident_history(
     from tripl.worker.tasks import alert_digest_send as digest_module
     from tripl.worker.tasks import alerts as alerts_module
 
-    monkeypatch.setattr(alert_flush, "_get_sync_session", sync_session_factory)
     monkeypatch.setattr(alerts_module.send_alert_delivery, "delay", lambda _id: None)
     monkeypatch.setattr(digest_module.send_alert_digest, "delay", lambda _ids: None)
     alert_flush.flush_due_alert_digests.run()
@@ -648,11 +636,8 @@ def _stream(
     session: Session, config: ScanConfig, event_type: EventType
 ) -> tuple[uuid.UUID, EventType]:
     """Four weeks of hourly counts: the 0-or-burst event in the ``app`` type,
-    and a dense second type, so the project total is both.
-
-    The event's own catalog row is not needed: the totals read only the
-    stored counts, and SQLite does not enforce the foreign key."""
-    sparse_id = uuid.uuid4()
+    and a dense second type, so the project total is both."""
+    sparse_id = add_event(session, config.project_id).id
     other = EventType(
         id=uuid.uuid4(),
         project_id=config.project_id,

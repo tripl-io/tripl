@@ -268,7 +268,7 @@ def recorded_keys(snapshot: object, key: str) -> list[str]:
 
 _PENDING_KEY = "tripl.pagerduty_resolve_pending"
 _LISTENING_KEY = "tripl.pagerduty_resolve_listening"
-# Registered in ``worker.tasks.alerts`` (which celery_app imports); named here
+# Registered in ``worker.tasks.alerts`` (which the worker app loads); named here
 # so the API side can publish it without importing the worker task graph.
 RESOLVE_TASK_NAME = "tripl.worker.tasks.alerts.resolve_pagerduty_incidents"
 
@@ -387,7 +387,7 @@ def enqueue_resolve(project_id: uuid.UUID, group_ids: list[uuid.UUID]) -> None:
         task = loop.create_task(asyncio.to_thread(publish))
         _BACKGROUND.add(task)
         task.add_done_callback(_finish_background)
-    except Exception:  # noqa: BLE001 — a lost resolve must not fail the close
+    except Exception:  # a lost resolve must not fail the close
         logger.exception("Could not queue the PagerDuty resolve for project %s", project_id)
 
 
@@ -470,7 +470,7 @@ def resolve_incidents(
                     resolve_event(routing_key=routing_key, dedup_key=dedup_key),
                     routing_key=routing_key,
                 )
-            except Exception:  # noqa: BLE001 — best effort; the close stands
+            except Exception:  # best effort; the close stands
                 logger.warning(
                     "PagerDuty resolve failed for destination %s, key %s",
                     destination_id,

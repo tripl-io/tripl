@@ -455,7 +455,7 @@ def _variable_sides(base: Snapshot, main: Snapshot, branch: Snapshot) -> dict[st
 # --- the projection ------------------------------------------------------
 
 
-def project_merged_event(
+def project_merged_event(  # noqa: C901, PLR0915
     base: Snapshot,
     main: Snapshot,
     branch: Snapshot,

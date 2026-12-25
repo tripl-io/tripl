@@ -3,21 +3,19 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from typing import Any
 
 import pytest
 from fastapi import HTTPException
 from httpx import AsyncClient
 from pydantic import ValidationError
-from sqlalchemy import create_engine, false, select
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy import false, select
+from sqlalchemy.orm import Session
 
 from tripl.core.adapters.base import ColumnInfo
 from tripl.core.analyzers.cardinality import BreakdownAnalysis, CardinalityResult
 from tripl.core.analyzers.event_generator import merge_existing_events_for_group_rules
 from tripl.core.analyzers.event_plan import plan_events
-from tripl.models import Base
 from tripl.models.data_source import DataSource
 from tripl.models.event import Event
 from tripl.models.event_field_value import EventFieldValue
@@ -30,8 +28,7 @@ from tripl.schemas.data_source import DataSourceUpdate
 from tripl.schemas.metric_definition import SqlConfig
 from tripl.services import datasource_service
 from tripl.services._plan_branch_renames import pair_renames
-from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_plan_branches import (
+from tripl.tests._plan_branches import (
     _approve_and_merge,
     _attach_variable_values,
     _create_branch,
@@ -40,19 +37,7 @@ from tripl.tests.test_plan_branches import (
     _seed_main_variables,
     _seed_plan,
 )
-
-
-@pytest.fixture
-def sync_session() -> Iterator[Session]:
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    session = sessionmaker(engine, expire_on_commit=False)()
-    try:
-        yield session
-    finally:
-        session.close()
-        engine.dispose()
-
+from tripl.tests.conftest import TestSessionLocal
 
 # --- a rule condition on a JSON column --------------------------
 

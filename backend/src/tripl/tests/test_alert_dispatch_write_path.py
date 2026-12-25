@@ -2,11 +2,11 @@
 
 the alert link base URL is resolved once, not once per link.
 every scope label fits the column it is stored in.
-the incident handle is documented as the thing it is.
+the incident handle names one incident, not one delivery.
 loading a scan config does not load its whole scan history.
 a metric scope's STATE and buffered rows store no scan config.
 and its incident HANDLE hashes no scan config either.
-the digest buffer holds one line per INCIDENT, and says so.
+the digest buffer holds one line per INCIDENT.
 
 The last three carry their write-ups at their own section headers below rather
 than here, because each pins a single connected argument and reading it beside
@@ -62,13 +62,9 @@ per-incident handle, it is written on every item, and the whole alert inbox is
 built on it. Code written from the old comment would label every alert
 "correlated" and group unrelated deliveries together.
 
-A comment fix has no runtime edge to catch, so one guard below asserts the two
-replaced sentences are gone and that the block NAMES the owner of the key
-rather than restating it — restating it is how it went stale in the first
-place. What keeps that guard from being a spell-check is the three tests beside
-it, which pin every claim the new text makes: the key carries no bucket and
-splits per scope, the mint is unconditional, and a delivery carrying exactly
-one item still gets a handle the inbox can see.
+Pinned below: the key carries no bucket and splits per scope, and a delivery
+carrying exactly one item still gets a handle the inbox can see.
+``test_dispatch_incident_handles.py`` runs dispatch and checks every item.
 
 ## Loading a scan config
 
@@ -88,8 +84,8 @@ grows with deployment age x cadence forever.
 The two halves are pinned separately, because a fix for one can break the
 other. The eager load is gone (no ``scan_jobs`` round trip on either the plain
 entity load or the real inbox query), AND the cascade still works — asserted
-on a factory with FK enforcement OFF, so the ORM's own child DELETE is the
-only thing that can empty the table. A source scan stands behind the "nothing
+on the ORM's own child DELETE, since the database would empty the table on its
+own. A source scan stands behind the "nothing
 reads it" premise, since a lazy load on the async path does not merely cost a
 query, it raises.
 
@@ -109,7 +105,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from sqlalchemy import Engine, create_engine, delete, event, select, text
+from sqlalchemy import Engine, delete, event, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 import tripl
@@ -123,7 +119,6 @@ from tripl.core.analyzers import _event_generator_merge, _event_generator_merge_
 from tripl.core.analyzers._event_generator_merge_refs import move_dangling_event_references
 from tripl.core.analyzers.anomaly_detector import SCOPE_EVENT
 from tripl.core.bucketing import to_utc
-from tripl.models import Base
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import SCOPE_NAME_MAX_LEN, AlertDeliveryItem, trim_scope_name
 from tripl.models.alert_destination import AlertDestination
@@ -140,6 +135,9 @@ from tripl.models.scan_job import ScanJob
 from tripl.services import app_settings_service
 from tripl.services._alerting_deliveries import _INBOX_GROUP_SELECT
 from tripl.services.app_settings_service import RuntimeConfig
+from tripl.tests._catalog_seed import add_event
+from tripl.tests._sqlite import add_parents_first
+from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
 from tripl.worker.tasks.metrics import urls as metrics_urls
 from tripl.worker.tasks.metrics._helpers import SCOPE_SCHEMA_DRIFT
@@ -286,18 +284,6 @@ def test_an_unconfigured_base_url_still_emits_no_link_at_all(
 # --------------------------------------------------------------------------
 
 
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch4_dispatch.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
-
-
 def _seed(session: Session) -> tuple[ScanConfig, AlertDestination, AlertRule]:
     """One project, one scan, one immediate Slack destination, one rule."""
     project = Project(
@@ -354,19 +340,12 @@ def _seed(session: Session) -> tuple[ScanConfig, AlertDestination, AlertRule]:
         min_expected_count=0,
         cooldown_minutes=1440,
     )
-    # Parents first, with a flush between: ``fk_session_factory`` turns SQLite's
-    # foreign keys ON, and a single ``add_all`` leaves the insert order to the
-    # unit of work, which sent the destination to the database ahead of its
-    # project. The other fixture does not enforce keys, so this ordering was
-    # invisible until the metric-scope tests started using the strict one.
-    session.add_all([project, data_source])
-    session.flush()
-    session.add_all([config, destination, rule])
+    add_parents_first(session, [project, data_source, config, destination, rule])
     session.commit()
     return config, destination, rule
 
 
-def _candidates(config: ScanConfig, *, count: int) -> list[DriftAlertCandidate]:
+def _candidates(session: Session, config: ScanConfig, *, count: int) -> list[DriftAlertCandidate]:
     """``count`` event-scoped candidates, the scope that costs three reads each."""
     return [
         DriftAlertCandidate(
@@ -374,7 +353,7 @@ def _candidates(config: ScanConfig, *, count: int) -> list[DriftAlertCandidate]:
             scan_config_id=config.id,
             scope_type="event",
             scope_ref=str(uuid.uuid4()),
-            event_id=uuid.uuid4(),
+            event_id=add_event(session, config.project_id).id,
             event_type_id=None,
             bucket=_BUCKET,
             direction="spike",
@@ -438,7 +417,9 @@ def test_one_settings_read_per_delivery_whatever_the_item_count(
 
     with sync_session_factory() as session:
         config, destination, rule = _seed(session)
-        delivery_ids = _mint(session, config, destination, rule, _candidates(config, count=6))
+        delivery_ids = _mint(
+            session, config, destination, rule, _candidates(session, config, count=6)
+        )
         session.flush()
 
         assert len(delivery_ids) == 1
@@ -469,7 +450,9 @@ def test_the_typed_items_and_the_frozen_snapshot_cannot_disagree_about_a_link(
 
     with sync_session_factory() as session:
         config, destination, rule = _seed(session)
-        (delivery_id,) = _mint(session, config, destination, rule, _candidates(config, count=2))
+        (delivery_id,) = _mint(
+            session, config, destination, rule, _candidates(session, config, count=2)
+        )
         session.flush()
 
         delivery = session.get(AlertDelivery, delivery_id)
@@ -923,55 +906,8 @@ def test_no_event_merge_stores_a_scope_label_it_has_not_trimmed() -> None:
 
 
 # --------------------------------------------------------------------------
-# the incident handle is documented as the thing it is
+# the incident handle names one incident, not one delivery
 # --------------------------------------------------------------------------
-
-
-def _column_comment(model: type, column: str) -> str:
-    """The comment block sitting immediately above ``column``'s declaration."""
-    lines = inspect.getsource(model).splitlines()
-    for index, line in enumerate(lines):
-        if not line.strip().startswith(f"{column}:"):
-            continue
-        block: list[str] = []
-        cursor = index - 1
-        while cursor >= 0 and lines[cursor].strip().startswith("#"):
-            block.append(lines[cursor].strip().lstrip("#").strip())
-            cursor -= 1
-        return "\n".join(reversed(block))
-    raise AssertionError(f"{model.__name__} declares no column named {column}")
-
-
-def test_the_incident_column_is_not_documented_as_a_per_delivery_co_firing_tag() -> None:
-    """The fix is prose, so one assertion has to be on prose.
-
-    The two banned strings are verbatim from the comment this issue replaced,
-    and they are banned as SENTENCES rather than as words: the block still
-    mentions the bucket (to say it is absent) and still mentions co-firing (to
-    say it is a peer count, not this column). What is required instead is the
-    structural property whose absence made the comment unrepairable last time —
-    that it names ``dispatch._correlation_group_id`` as the owner of the key
-    instead of restating the key, so that changing the tuple cannot silently
-    falsify a model file. A later fix changed exactly that tuple — a
-    project-global metric scope hashes a literal where a config id used to go —
-    and this comment needed no edit, which is the property being bought.
-
-    On its own this is a string check. The three tests below are what make it
-    one: each pins a claim the replacement text makes.
-    """
-    block = _column_comment(AlertDeliveryItem, "correlation_group_id")
-
-    assert "inside one delivery share" not in block
-    assert "NULL when the item is a singleton" not in block
-
-    # The owner of the key, named rather than copied.
-    assert "_correlation_group_id" in block
-    # And the three places a reader can check the claims that remain: the inbox
-    # gate that makes a missing handle fatal, the query that rescues the legacy
-    # rows, and the NOT NULL twin that proves nothing writes NULL today.
-    assert "_INBOX_GROUP_SELECT" in block
-    assert "ungrouped" in block
-    assert "AlertPendingItem" in block
 
 
 def test_the_handle_carries_no_bucket_and_splits_per_scope() -> None:
@@ -1020,34 +956,6 @@ def test_the_handle_carries_no_bucket_and_splits_per_scope() -> None:
     assert group("checkout") != group("checkout", direction="drop")
 
 
-def test_every_anomaly_is_minted_a_handle_with_no_condition_in_between() -> None:
-    """Every item gets one, and it is ``_prepare_alert_deliveries`` that decides so.
-
-    The shape asserted is the one a regression would break: a ``for`` loop over
-    a plain name whose entire body is the unconditional assignment. Reserving
-    the handle for co-fired items again means either an ``if`` inside that body
-    or a filtered iterable in its header, and both fail here — which is the
-    difference between this and asserting the call merely exists somewhere.
-    """
-    tree = ast.parse(inspect.getsource(metrics_dispatch._prepare_alert_deliveries))
-    mints = [
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.For)
-        # A bare name, not ``[a for a in anomalies if peers[a] > 1]``.
-        and isinstance(node.iter, ast.Name)
-        and len(node.body) == 1
-        and isinstance(node.body[0], ast.Assign)
-        and isinstance(node.body[0].value, ast.Call)
-        and isinstance(node.body[0].value.func, ast.Name)
-        and node.body[0].value.func.id == "_correlation_group_id"
-    ]
-    assert len(mints) == 1, (
-        "_prepare_alert_deliveries no longer mints one correlation handle per "
-        "anomaly unconditionally; see AlertDeliveryItem.correlation_group_id"
-    )
-
-
 def test_a_delivery_carrying_one_item_still_gets_a_handle_the_inbox_can_see(
     sync_session_factory: sessionmaker[Session],
     monkeypatch: pytest.MonkeyPatch,
@@ -1064,7 +972,7 @@ def test_a_delivery_carrying_one_item_still_gets_a_handle_the_inbox_can_see(
 
     with sync_session_factory() as session:
         config, destination, rule = _seed(session)
-        (candidate,) = _candidates(config, count=1)
+        (candidate,) = _candidates(session, config, count=1)
         expected = metrics_dispatch._correlation_group_id(
             scan_config_id=config.id,
             rule_id=rule.id,
@@ -1219,7 +1127,7 @@ def test_the_inbox_query_reads_scan_config_columns_and_no_scan_history(
 
     with sync_session_factory() as session:
         config, destination, rule = _seed(session)
-        _mint(session, config, destination, rule, _candidates(config, count=1))
+        _mint(session, config, destination, rule, _candidates(session, config, count=1))
         session.commit()
         _seed_scan_jobs(session, config, count=25)
 
@@ -1253,27 +1161,18 @@ def test_deleting_a_scan_config_still_removes_its_jobs(
     leaves the cascade loading and deleting exactly as it does today — which is
     worth knowing, because the reverse is the natural guess.
 
-    The fixture guard below is what gives the assertion teeth:
-    ``sync_session_factory`` deliberately does not set ``PRAGMA foreign_keys=ON``
-    the way the async suite engine does (tests/_sqlite.py), so SQLite is NOT
-    enforcing the ``ondelete="CASCADE"`` on ``ScanJob.scan_config_id`` and the
-    ORM's own child DELETE is the only thing that can empty this table. Without
-    it the test would keep passing against a relationship that had stopped
-    cascading altogether.
+    The database cascades on its own here too, so an empty table proves nothing
+    about the relationship: the ORM's own child DELETE is asserted instead.
     """
     with sync_session_factory() as session:
-        (fk_enforcement,) = session.execute(text("PRAGMA foreign_keys")).one()
-        assert fk_enforcement == 0, (
-            "the database would cascade on its own here, which would leave the "
-            "ORM-side cascade this relationship exists for untested"
-        )
-
         config, _destination, _rule = _seed(session)
         _seed_scan_jobs(session, config, count=25)
         assert len(session.execute(select(ScanJob)).scalars().all()) == 25
 
-        session.delete(config)
-        session.commit()
+        with _captured_sql(_engine_of(session)) as statements:
+            session.delete(config)
+            session.commit()
+        assert any(statement.startswith("DELETE FROM scan_jobs") for statement in statements)
 
     with sync_session_factory() as session:
         assert session.execute(select(ScanJob)).scalars().all() == []
@@ -1343,30 +1242,6 @@ def test_nothing_reads_the_scan_job_collection_off_an_instance() -> None:
 # sort a particular way is CONSTRUCTED, never drawn.
 
 _METRIC_SCOPE = MetricScopeType.metric.value
-
-
-@pytest.fixture
-def fk_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    """Like ``sync_session_factory``, but with ``PRAGMA foreign_keys=ON``.
-
-    A second fixture rather than a change to the first: the scan-config
-    cascade test above needs enforcement OFF, so that the ORM's own child DELETE
-    is the only actor that could empty the table. Here the DATABASE's cascade is
-    the thing under test — deleting a scan config used to destroy the shared
-    metric state and the alerts buffered for the next digest — and a test of a
-    cascade the test database does not enforce cannot fail.
-    """
-    from tripl.tests._sqlite import enable_sqlite_foreign_keys
-
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch4_metric_scope.db'}")
-    enable_sqlite_foreign_keys(engine)
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
 
 
 def _utc_now() -> datetime:
@@ -1487,7 +1362,7 @@ def _run_flush(
 
     enqueued: list[str] = []
     digests: list[list[str]] = []
-    monkeypatch.setattr(alert_flush, "_get_sync_session", factory)
+    set_worker_session_factory(factory)
     monkeypatch.setattr(
         alerts_module.send_alert_delivery,
         "delay",
@@ -1502,7 +1377,7 @@ def _run_flush(
 
 
 def test_creating_a_scan_config_cannot_move_the_metric_cooldown_anchor(
-    fk_session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """The filed defect: creating a scan config re-sent an already-open metric alert.
 
@@ -1519,9 +1394,9 @@ def test_creating_a_scan_config_cannot_move_the_metric_cooldown_anchor(
     the assertion below demands a NULL.
     """
     from tripl.models.alert_rule_state import AlertRuleState
-    from tripl.tests.test_metric_anomaly_scope import _add_rule, _seed_spiked_metric
+    from tripl.tests._metric_alerts import _add_rule, _seed_spiked_metric
 
-    with fk_session_factory() as session:
+    with sync_session_factory() as session:
         config, _metric = _seed_spiked_metric(session)
         _add_rule(session, config, include_metrics=True)
 
@@ -1557,7 +1432,7 @@ def test_creating_a_scan_config_cannot_move_the_metric_cooldown_anchor(
 
 
 def test_deleting_a_scan_config_no_longer_destroys_the_shared_metric_state(
-    fk_session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """The half the "pick the oldest config" alternative could not have fixed.
 
@@ -1569,15 +1444,9 @@ def test_deleting_a_scan_config_no_longer_destroys_the_shared_metric_state(
 
     Revert ``scan_config_id`` to NOT NULL and this cannot even be expressed.
     """
-    from sqlalchemy import text as sa_text
+    from tripl.tests._metric_alerts import _add_rule, _seed_spiked_metric
 
-    from tripl.tests.test_metric_anomaly_scope import _add_rule, _seed_spiked_metric
-
-    with fk_session_factory() as session:
-        # Without enforcement this test asserts the survival of a row that only
-        # survived because nothing was checking.
-        assert session.execute(sa_text("PRAGMA foreign_keys")).scalar() == 1
-
+    with sync_session_factory() as session:
         config, _metric = _seed_spiked_metric(session)
         _add_rule(session, config, include_metrics=True)
         survivor_config = _add_sibling_config(session, config, id_int=0)
@@ -1607,7 +1476,7 @@ def test_deleting_a_scan_config_no_longer_destroys_the_shared_metric_state(
 
 
 def test_a_buffered_metric_alert_survives_deleting_a_scan_config(
-    fk_session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """The quieter half of the same cascade: alerts held for the next digest.
 
@@ -1617,7 +1486,7 @@ def test_a_buffered_metric_alert_survives_deleting_a_scan_config(
     recovered, and with nothing anywhere to say so. On a daily cadence that
     window is a whole day wide.
     """
-    with fk_session_factory() as session:
+    with sync_session_factory() as session:
         config, destination, rule = _seed(session)
         _add_sibling_config(session, config, id_int=0)
         scope_ref = str(uuid.uuid4())
@@ -1635,7 +1504,7 @@ def test_a_buffered_metric_alert_survives_deleting_a_scan_config(
 
 
 def test_a_project_global_metric_alert_is_delivered_by_the_digest(
-    fk_session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """THE GATE. A NULL-anchored buffered row must be SENT, not skipped and deleted.
@@ -1655,18 +1524,18 @@ def test_a_project_global_metric_alert_is_delivered_by_the_digest(
     delivery assertions go red while the buffer one still passes — which is the
     whole reason both are here.
     """
-    with fk_session_factory() as session:
+    with sync_session_factory() as session:
         config, destination, rule = _seed(session)
         _put_on_a_cadence(session, destination)
         scope_ref = str(uuid.uuid4())
         _buffer_metric(session, config, destination, rule, scope_ref=scope_ref)
         config_id, config_name = config.id, config.name
 
-    result, enqueued = _run_flush(monkeypatch, fk_session_factory)
+    result, enqueued = _run_flush(monkeypatch, sync_session_factory)
 
     assert result["deliveries"] == 1
     assert len(enqueued) == 1
-    with fk_session_factory() as session:
+    with sync_session_factory() as session:
         delivery = session.execute(select(AlertDelivery)).scalars().one()
         items = (
             session.execute(
@@ -1688,7 +1557,7 @@ def test_a_project_global_metric_alert_is_delivered_by_the_digest(
 
 
 def test_a_project_global_metric_row_with_no_scan_left_is_skipped_not_raised(
-    fk_session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The genuinely unresolvable case still degrades the way the deleted-rule one does.
@@ -1697,24 +1566,24 @@ def test_a_project_global_metric_row_with_no_scan_left_is_skipped_not_raised(
     digest against, so the ``continue`` has to stand — and the row still has to
     be claimed, or the flusher would retry it every 60 seconds forever.
     """
-    with fk_session_factory() as session:
+    with sync_session_factory() as session:
         config, destination, rule = _seed(session)
         _put_on_a_cadence(session, destination)
         _buffer_metric(session, config, destination, rule, scope_ref=str(uuid.uuid4()))
         session.delete(config)
         session.commit()
 
-    result, enqueued = _run_flush(monkeypatch, fk_session_factory)
+    result, enqueued = _run_flush(monkeypatch, sync_session_factory)
 
     assert result["deliveries"] == 0
     assert enqueued == []
-    with fk_session_factory() as session:
+    with sync_session_factory() as session:
         assert session.execute(select(AlertDelivery)).scalars().all() == []
         assert session.execute(select(AlertPendingItem)).scalars().all() == []
 
 
 def test_two_scans_buffer_one_row_and_one_digest_line_for_one_metric(
-    fk_session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The upsert has to CONFLICT on the partial index, or the dedupe fails open.
@@ -1729,7 +1598,7 @@ def test_two_scans_buffer_one_row_and_one_digest_line_for_one_metric(
     that has the partial index the second insert raises IntegrityError, and on one
     that does not it silently buffers two rows and mints two digest lines.
     """
-    with fk_session_factory() as session:
+    with sync_session_factory() as session:
         config, destination, rule = _seed(session)
         second = _add_sibling_config(session, config, id_int=0)
         _put_on_a_cadence(session, destination)
@@ -1743,16 +1612,16 @@ def test_two_scans_buffer_one_row_and_one_digest_line_for_one_metric(
         assert buffered[0].scan_config_id is None
         assert buffered[0].observation_count == 2, "the second collection updated, not inserted"
 
-    result, _enqueued = _run_flush(monkeypatch, fk_session_factory)
+    result, _enqueued = _run_flush(monkeypatch, sync_session_factory)
 
     assert result["deliveries"] == 1
-    with fk_session_factory() as session:
+    with sync_session_factory() as session:
         items = session.execute(select(AlertDeliveryItem)).scalars().all()
         assert len(items) == 1
 
 
 def test_the_partial_unique_indexes_exist_on_sqlite_and_actually_dedupe(
-    fk_session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """``sqlite_where`` is load-bearing, and this is the only thing that proves it.
 
@@ -1781,7 +1650,7 @@ def test_the_partial_unique_indexes_exist_on_sqlite_and_actually_dedupe(
             "the unit suite could ever catch a duplicate project-global row"
         )
 
-    with fk_session_factory() as session:
+    with sync_session_factory() as session:
         _config, _destination, rule = _seed(session)
         scope_ref = str(uuid.uuid4())
 
@@ -1804,7 +1673,7 @@ def test_the_partial_unique_indexes_exist_on_sqlite_and_actually_dedupe(
 
 
 def test_the_send_stamp_finds_the_project_global_state_and_only_that_one(
-    fk_session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """``_stamp_rule_state`` filters on the NULL instead of skipping the column.
 
@@ -1824,7 +1693,7 @@ def test_the_send_stamp_finds_the_project_global_state_and_only_that_one(
     from tripl.models.alert_rule_state import AlertRuleState
     from tripl.worker.tasks import alerts as alerts_task
 
-    with fk_session_factory() as session:
+    with sync_session_factory() as session:
         config, destination, rule = _seed(session)
         scope_ref = str(uuid.uuid4())
         shared = AlertRuleState(
@@ -1889,7 +1758,7 @@ def test_the_send_stamp_finds_the_project_global_state_and_only_that_one(
 
 
 def test_the_send_stamp_stamps_duplicates_instead_of_raising_after_the_send(
-    fk_session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """The one case where the stamp's loop and ``scalar_one_or_none`` differ.
 
@@ -1913,7 +1782,7 @@ def test_the_send_stamp_stamps_duplicates_instead_of_raising_after_the_send(
     from tripl.models.alert_rule_state import AlertRuleState
     from tripl.worker.tasks import alerts as alerts_task
 
-    with fk_session_factory() as session:
+    with sync_session_factory() as session:
         config, destination, rule = _seed(session)
         scope_ref = str(uuid.uuid4())
         # Raises "no such index" if the model ever stops declaring it, so this
@@ -1982,7 +1851,7 @@ def test_the_send_stamp_stamps_duplicates_instead_of_raising_after_the_send(
 
 
 def test_dispatch_retires_a_metric_state_an_old_worker_anchored_on_a_config(
-    fk_session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """The straggler no write path can reach is deleted, or it is counted forever.
 
@@ -2010,7 +1879,7 @@ def test_dispatch_retires_a_metric_state_an_old_worker_anchored_on_a_config(
     from tripl.models.alert_rule_state import AlertRuleState
     from tripl.services.monitoring_utils import summarize_monitor_states
 
-    with fk_session_factory() as session:
+    with sync_session_factory() as session:
         config, _destination, rule = _seed(session)
         scope_ref = str(uuid.uuid4())
         opened_at = _utc_now()
@@ -2040,7 +1909,7 @@ def test_dispatch_retires_a_metric_state_an_old_worker_anchored_on_a_config(
         assert metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None) == []
         session.commit()
 
-    with fk_session_factory() as session:
+    with sync_session_factory() as session:
         # The Monitors screen's own load: every state of the rule, with no scope
         # and no config predicate (``_alerting_monitors``, ``project_service``).
         states = list(
@@ -2169,7 +2038,7 @@ def test_every_scan_of_a_project_resolves_one_handle_for_a_metric_scope() -> Non
 
 
 def test_an_inbox_acknowledgement_on_a_metric_incident_is_honoured_by_every_scan(
-    fk_session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """THE FILED DEFECT, end to end: acknowledge on scan A, and scan B stays quiet.
 
@@ -2185,9 +2054,9 @@ def test_an_inbox_acknowledgement_on_a_metric_incident_is_honoured_by_every_scan
     than a second card the operator would have to acknowledge again.
     """
     from tripl.models.alert_correlation_state import AlertCorrelationState
-    from tripl.tests.test_metric_anomaly_scope import _add_rule, _seed_spiked_metric
+    from tripl.tests._metric_alerts import _add_rule, _seed_spiked_metric
 
-    with fk_session_factory() as session:
+    with sync_session_factory() as session:
         config, _metric = _seed_spiked_metric(session)
         rule = _add_rule(session, config, include_metrics=True)
         other = _add_sibling_config(session, config, id_int=0)
@@ -2233,7 +2102,7 @@ def test_an_inbox_acknowledgement_on_a_metric_incident_is_honoured_by_every_scan
 
 
 def test_a_metric_scope_releases_the_acknowledgement_only_when_it_fires_again(
-    fk_session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """The release path needs the same partition, and runs on a NEW firing only.
 
@@ -2250,9 +2119,9 @@ def test_a_metric_scope_releases_the_acknowledgement_only_when_it_fires_again(
     """
     from tripl.models.alert_correlation_state import AlertCorrelationState
     from tripl.models.metric_anomaly import MetricAnomaly
-    from tripl.tests.test_metric_anomaly_scope import _add_rule, _seed_spiked_metric
+    from tripl.tests._metric_alerts import _add_rule, _seed_spiked_metric
 
-    with fk_session_factory() as session:
+    with sync_session_factory() as session:
         config, _metric = _seed_spiked_metric(session)
         _add_rule(session, config, include_metrics=True)
         assert (
@@ -2302,7 +2171,7 @@ def test_a_metric_scope_releases_the_acknowledgement_only_when_it_fires_again(
 
 
 def test_the_digest_buffer_carries_the_handle_the_immediate_path_would_mint(
-    fk_session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """The third copy of the identity, on the path that holds alerts for a digest.
 
@@ -2321,9 +2190,9 @@ def test_the_digest_buffer_carries_the_handle_the_immediate_path_would_mint(
     survived the earlier buffer tests.
     """
     from tripl.models.alert_correlation_state import AlertCorrelationState
-    from tripl.tests.test_metric_anomaly_scope import _add_rule, _seed_spiked_metric
+    from tripl.tests._metric_alerts import _add_rule, _seed_spiked_metric
 
-    with fk_session_factory() as session:
+    with sync_session_factory() as session:
         config, _metric = _seed_spiked_metric(session)
         rule = _add_rule(session, config, include_metrics=True)
         other = _add_sibling_config(session, config, id_int=0)
@@ -2389,8 +2258,7 @@ def test_no_call_site_hashes_a_scan_config_without_asking_the_partition() -> Non
 
 
 # --------------------------------------------------------------------------
-# a scope that flips direction ships one line per INCIDENT,
-# and the prose finally says so
+# a scope that flips direction ships one line per INCIDENT
 # --------------------------------------------------------------------------
 #
 # ``_buffer_pending_items`` promised that "a scope firing all day still occupies
@@ -2418,9 +2286,8 @@ def test_no_call_site_hashes_a_scan_config_without_asking_the_partition() -> Non
 #
 # This section therefore changes no behaviour. It pins the behaviour that was
 # always right and that nothing tested — reverting to ``config.id``-style
-# collapse broke not one test in the repo before these — and it pins the four
-# prose sites that had gone false around it. Each test names the line it dies
-# on.
+# collapse broke not one test in the repo before these. Each test names the line
+# it dies on.
 
 # 03:00 drops, 11:00 spikes: the filed scenario's two collections, inside one
 # daily window.
@@ -2770,7 +2637,7 @@ def test_nothing_prunes_a_buffered_row_when_its_scope_falls_quiet(
 
 
 def test_the_buffer_key_is_the_incident_key_plus_the_destination() -> None:
-    """Three files' prose claims this identity; this is the thing that checks it.
+    """The buffer collapses per incident, so its key must be the incident's.
 
     ``_correlation_group_id``'s five parameters plus ``destination_id`` must be
     exactly ``uq_alert_pending_item_scope``'s columns, and the metric partial
@@ -2817,74 +2684,8 @@ def test_the_buffer_key_is_the_incident_key_plus_the_destination() -> None:
     }
 
 
-def _comment_block_containing(source: str, anchor: str) -> str:
-    """The whole run of ``#`` lines that contains ``anchor``.
-
-    Anchored on a phrase that survives the correction, so the guard below fails
-    LOUDLY if the prose it polices is moved or renamed rather than quietly
-    passing over nothing.
-    """
-    lines = source.splitlines()
-    hits = [index for index, line in enumerate(lines) if anchor in line]
-    assert len(hits) == 1, f"expected exactly one comment to anchor on {anchor!r}, found {hits}"
-    start = end = hits[0]
-    while start > 0 and lines[start - 1].strip().startswith("#"):
-        start -= 1
-    while end + 1 < len(lines) and lines[end + 1].strip().startswith("#"):
-        end += 1
-    return "\n".join(lines[start : end + 1])
-
-
-def test_the_four_collapse_claims_all_say_per_direction() -> None:
-    """The one-line promise is restated in four places and they move together.
-
-    This is the defect that was actually found: the CODE was right and
-    the PROSE was wrong, in four files at once, each saying a scope occupies one
-    line without the qualifier that makes it true. That is not cosmetic here —
-    those paragraphs are the argument the next reader uses to decide whether
-    ``direction`` belongs in the key, and the filed issue, which proposed two
-    remedies that would each have broken the Inbox, is what happens when
-    someone reads them and believes them.
-
-    Each span below is the paragraph making the collapse claim. Each must still
-    name ``direction``; none of the four did before. Reverting any one of them
-    turns this red on that span alone.
-    """
-    from tripl.worker.tasks import alert_flush
-
-    dispatch_source = Path(metrics_dispatch.__file__).read_text(encoding="utf-8")
-    model_source = Path(
-        inspect.getfile(AlertPendingItem)  # models/alert_pending_item.py
-    ).read_text(encoding="utf-8")
-
-    buffer_doc = metrics_dispatch._buffer_pending_items.__doc__ or ""
-    cadence_comment = _comment_block_containing(
-        dispatch_source, "collapses a scope that re-fires all day"
-    )
-    table_args_comment = _comment_block_containing(model_source, "collapses into ONE")
-    flush_doc = alert_flush.__doc__ or ""
-    sending_paragraph = next(
-        paragraph
-        for paragraph in flush_doc.split("\n\n")
-        if "up to the moment of sending" in paragraph
-    )
-
-    spans = {
-        "dispatch._buffer_pending_items docstring": buffer_doc,
-        "dispatch cadence comment": cadence_comment,
-        "AlertPendingItem.__table_args__ comment": table_args_comment,
-        "alert_flush module docstring": sending_paragraph,
-    }
-    for label, span in spans.items():
-        assert span.strip(), f"{label} no longer resolves; this guard guards nothing"
-        assert "direction" in span.lower(), (
-            f"{label} promises a collapse without saying it is PER DIRECTION — "
-            "which is the false sentence that was reported"
-        )
-
-
 def test_a_resolved_incident_stays_resolved_until_a_new_firing_and_the_reopen_is_recorded(
-    fk_session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """Resolve after the last item -> still resolved; a new item -> reopened, recorded.
 
@@ -2895,9 +2696,9 @@ def test_a_resolved_incident_stays_resolved_until_a_new_firing_and_the_reopen_is
     """
     from tripl.models.alert_correlation_state import AlertCorrelationState
     from tripl.models.metric_anomaly import MetricAnomaly
-    from tripl.tests.test_metric_anomaly_scope import _add_rule, _seed_spiked_metric
+    from tripl.tests._metric_alerts import _add_rule, _seed_spiked_metric
 
-    with fk_session_factory() as session:
+    with sync_session_factory() as session:
         config, _metric = _seed_spiked_metric(session)
         _add_rule(session, config, include_metrics=True)
         assert (

@@ -9,8 +9,8 @@ import uuid
 from itertools import product
 
 import pytest
-from sqlalchemy import create_engine, select
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from tripl.core.adapters.base import ColumnInfo
 from tripl.core.analyzers.cardinality import BreakdownAnalysis, CardinalityResult
@@ -24,7 +24,6 @@ from tripl.core.analyzers.event_plan import (
     plan_events,
     unnamed_skip_detail,
 )
-from tripl.models import Base
 from tripl.models.event import Event
 from tripl.models.event_field_value import EventFieldValue
 from tripl.models.event_type import EventType
@@ -51,19 +50,6 @@ def _make_analysis(cardinality: dict[str, CardinalityResult]) -> BreakdownAnalys
         reg_names=reg_names,
         json_names=json_names,
     )
-
-
-@pytest.fixture
-def sync_session():
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    session = factory()
-    try:
-        yield session
-    finally:
-        session.close()
-        engine.dispose()
 
 
 @pytest.fixture

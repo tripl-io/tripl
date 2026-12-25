@@ -349,7 +349,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     result = asyncio.run(generate_fixture(args.output, batch_size=args.batch_size))
-    print(  # noqa: T201 - CLI output
+    print(
         f"Wrote {result.path} ({result.doc_count} doc vectors, "
         f"{result.query_count} query vectors, model={result.model}, "
         f"dims={result.dimensions})"

@@ -15,17 +15,13 @@ and ``test_notification_email``.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.config import SMTP_SECURITY_STARTTLS
-from tripl.models import Base
 from tripl.models.domain_enums import OrganizationRole
 from tripl.models.event_type import EventType
 from tripl.models.event_type_owner import EventTypeOwner
@@ -39,16 +35,6 @@ from tripl.services import alert_owner_routing, app_settings_service, notificati
 from tripl.worker.tasks import alerts, notification_email
 
 BASE_URL = "https://tripl.example.com"
-
-
-@pytest.fixture
-def factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'org_role_fanout.db'}")
-    Base.metadata.create_all(engine)
-    try:
-        yield sessionmaker(engine, expire_on_commit=False)
-    finally:
-        engine.dispose()
 
 
 @dataclass(frozen=True)
@@ -166,9 +152,9 @@ def _world(session: Session) -> World:
 
 
 def test_alert_owners_are_limited_to_the_projects_org_admins_and_row_holders(
-    factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
-    with factory() as session:
+    with sync_session_factory() as session:
         world = _world(session)
         [owners] = alert_owner_routing.resolve_owners_sync(
             session,
@@ -187,9 +173,9 @@ def test_alert_owners_are_limited_to_the_projects_org_admins_and_row_holders(
 
 
 def test_notify_reaches_only_the_projects_org_admins_and_row_holders(
-    factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
-    with factory() as session:
+    with sync_session_factory() as session:
         world = _world(session)
         notified = notification_service.notify_sync(
             session,
@@ -208,9 +194,9 @@ def test_notify_reaches_only_the_projects_org_admins_and_row_holders(
 
 
 def test_members_among_sync_matches_the_shared_statement(
-    factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
-    with factory() as session:
+    with sync_session_factory() as session:
         world = _world(session)
         among = notification_service._members_among_sync(
             session, world.project_id, set(world.everyone)
@@ -228,13 +214,12 @@ class Outbox:
 
 
 @pytest.fixture
-def outbox(monkeypatch: pytest.MonkeyPatch, factory: sessionmaker[Session]) -> Outbox:
+def outbox(monkeypatch: pytest.MonkeyPatch, sync_session_factory: sessionmaker[Session]) -> Outbox:
     box = Outbox(recipients=[])
 
     def _send(**kwargs: object) -> None:
         box.recipients.append(str(list(kwargs["recipients"])[0]))  # type: ignore[call-overload]
 
-    monkeypatch.setattr(notification_email, "_get_sync_session", factory)
     monkeypatch.setattr(alerts, "_send_email_message", _send)
     monkeypatch.setattr(
         app_settings_service,
@@ -259,9 +244,9 @@ def outbox(monkeypatch: pytest.MonkeyPatch, factory: sessionmaker[Session]) -> O
 
 
 def test_notification_email_goes_only_to_the_projects_org_admins_and_row_holders(
-    factory: sessionmaker[Session], outbox: Outbox
+    sync_session_factory: sessionmaker[Session], outbox: Outbox
 ) -> None:
-    with factory() as session:
+    with sync_session_factory() as session:
         world = _world(session)
         emails = {
             user_id: session.get(User, user_id).email  # type: ignore[union-attr]

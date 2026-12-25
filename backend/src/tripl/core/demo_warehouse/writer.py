@@ -1,6 +1,6 @@
 """The writer: keeps the PostgreSQL warehouse filled up to now, and bounded.
 
-One run (the ``write_demo_warehouse`` beat task, every five minutes):
+One run (the ``write_demo_warehouse`` scheduled task, every five minutes):
 
 1. takes a session advisory lock IN TRIPL'S MAIN DATABASE, so two runs never
    interleave (a run that finds it held skips). Not in the warehouse database:
@@ -248,7 +248,7 @@ def write(now: datetime | None = None, *, wait_seconds: int | None = None) -> Wr
     """One writer run; ``None`` when skipped (no warehouse, or another run holds the lock).
 
     ``wait_seconds`` makes the run WAIT up to that long for a run already in
-    progress (the beat's backfill, say) instead of skipping, and then bring the
+    progress (the scheduled backfill, say) instead of skipping, and then bring the
     warehouse current itself. That is what a demo build needs before it reads:
     a cold warehouse is still being backfilled, and a skipped run would let the
     build replay three weeks of empty days. Timing out skips, as a held lock

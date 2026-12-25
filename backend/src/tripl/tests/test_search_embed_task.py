@@ -20,6 +20,7 @@ from tripl.config import settings
 from tripl.models.search_document import SearchDocument
 from tripl.services import embedding_service
 from tripl.services.app_settings_service import env_ai_config
+from tripl.worker.db import set_worker_session_factory
 from tripl.worker.exceptions import RetryTask as Retry
 from tripl.worker.tasks import search as search_tasks
 
@@ -111,7 +112,7 @@ def test_task_retries_on_batch_failure_and_keeps_docs_pending(
     session = MagicMock()
     session.get_bind.return_value.dialect.name = "postgresql"
     session.execute.return_value.scalars.return_value.all.return_value = docs
-    monkeypatch.setattr(search_tasks, "_get_sync_session", lambda: session)
+    set_worker_session_factory(lambda: session)
     enabled_config = replace(
         env_ai_config(),
         search_embeddings_enabled=True,
@@ -144,7 +145,7 @@ def test_stranded_chaser_requeues_one_embed_task_per_pending_branch(
     session = MagicMock()
     # (project, branch, the project's organization) — F20 PR10.
     session.execute.return_value.all.return_value = [(project_id, branch_id, org_id)]
-    monkeypatch.setattr(search_tasks, "_get_sync_session", lambda: session)
+    set_worker_session_factory(lambda: session)
     enabled_config = replace(
         env_ai_config(),
         search_embeddings_enabled=True,
@@ -172,7 +173,7 @@ def test_stranded_chaser_noop_when_embeddings_disabled(
     # Stranded rows exist, but their organization has embeddings off (F20 PR10:
     # each organization's own config decides, not one for the instance).
     session.execute.return_value.all.return_value = [(uuid.uuid4(), uuid.uuid4(), uuid.uuid4())]
-    monkeypatch.setattr(search_tasks, "_get_sync_session", lambda: session)
+    set_worker_session_factory(lambda: session)
     disabled_config = replace(env_ai_config(), search_embeddings_enabled=False)
     monkeypatch.setattr(
         search_tasks.app_settings_service,

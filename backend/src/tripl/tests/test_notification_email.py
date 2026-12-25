@@ -11,17 +11,14 @@ releasing its claim.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.config import SMTP_SECURITY_STARTTLS
-from tripl.models import Base
 from tripl.models.notification import Notification
 from tripl.models.organization import DEFAULT_ORG_ID, Organization, OrganizationMember
 from tripl.models.project import Project
@@ -45,16 +42,6 @@ def _email_config(host: str = "relay.example.com") -> app_settings_service.Email
     )
 
 
-@pytest.fixture
-def factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'notification_email.db'}")
-    Base.metadata.create_all(engine)
-    try:
-        yield sessionmaker(engine, expire_on_commit=False)
-    finally:
-        engine.dispose()
-
-
 @dataclass
 class Outbox:
     emails: list[dict[str, object]]
@@ -69,7 +56,7 @@ class Outbox:
 
 
 @pytest.fixture
-def outbox(monkeypatch: pytest.MonkeyPatch, factory: sessionmaker[Session]) -> Outbox:
+def outbox(monkeypatch: pytest.MonkeyPatch, sync_session_factory: sessionmaker[Session]) -> Outbox:
     box = Outbox(emails=[])
 
     def _send(**kwargs: object) -> None:
@@ -78,7 +65,6 @@ def outbox(monkeypatch: pytest.MonkeyPatch, factory: sessionmaker[Session]) -> O
             raise OSError("relay refused")
         box.emails.append(kwargs)
 
-    monkeypatch.setattr(notification_email, "_get_sync_session", factory)
     monkeypatch.setattr(alerts, "_send_email_message", _send)
     monkeypatch.setattr(
         app_settings_service,
@@ -178,9 +164,9 @@ def _emailed(factory: sessionmaker[Session], row_id: uuid.UUID) -> datetime | No
 
 
 def test_instant_sends_one_email_per_notification_to_instant_users_only(
-    factory: sessionmaker[Session], outbox: Outbox
+    sync_session_factory: sessionmaker[Session], outbox: Outbox
 ) -> None:
-    with factory() as session:
+    with sync_session_factory() as session:
         world = _world(session)
         anna_note = _note(session, world.anna, world.project_id)
         oleg_note = _note(session, world.oleg, world.project_id)  # daily: not instant
@@ -195,15 +181,15 @@ def test_instant_sends_one_email_per_notification_to_instant_users_only(
     mail = outbox.emails[0]
     assert mail["subject"] == "[Shop] New comment on page_view"
     assert f"{BASE_URL}/p/shop/events/tracked/abc" in str(mail["body"])
-    assert _emailed(factory, anna_note) is not None
-    assert _emailed(factory, oleg_note) is None
-    assert _emailed(factory, ivan_note) is None
+    assert _emailed(sync_session_factory, anna_note) is not None
+    assert _emailed(sync_session_factory, oleg_note) is None
+    assert _emailed(sync_session_factory, ivan_note) is None
 
 
 def test_instant_is_idempotent_across_enqueue_and_sweep(
-    factory: sessionmaker[Session], outbox: Outbox
+    sync_session_factory: sessionmaker[Session], outbox: Outbox
 ) -> None:
-    with factory() as session:
+    with sync_session_factory() as session:
         world = _world(session)
         row = _note(session, world.anna, world.project_id)
 
@@ -216,9 +202,9 @@ def test_instant_is_idempotent_across_enqueue_and_sweep(
 
 
 def test_mentions_follow_mentions_email_not_email_mode(
-    factory: sessionmaker[Session], outbox: Outbox
+    sync_session_factory: sessionmaker[Session], outbox: Outbox
 ) -> None:
-    with factory() as session:
+    with sync_session_factory() as session:
         world = _world(session)
         oleg_mention = _note(session, world.oleg, world.project_id, kind="mention")
         ivan_mention = _note(session, world.ivan, world.project_id, kind="mention")
@@ -228,18 +214,18 @@ def test_mentions_follow_mentions_email_not_email_mode(
     # Oleg (daily, defaults) still gets his mention at once; Ivan turned
     # mention emails off.
     assert outbox.recipients() == ["oleg@example.com"]
-    assert _emailed(factory, ivan_mention) is None
+    assert _emailed(sync_session_factory, ivan_mention) is None
 
     # Mention emails off means off: not in Ivan's weekly digest either.
     notification_email.send_notification_digest.run("weekly")
     assert outbox.recipients() == ["oleg@example.com"]
-    assert _emailed(factory, oleg_mention) is not None
+    assert _emailed(sync_session_factory, oleg_mention) is not None
 
 
 def test_non_members_and_demo_projects_are_never_emailed(
-    factory: sessionmaker[Session], outbox: Outbox
+    sync_session_factory: sessionmaker[Session], outbox: Outbox
 ) -> None:
-    with factory() as session:
+    with sync_session_factory() as session:
         world = _world(session)
         gone_note = _note(session, world.gone, world.project_id)
         demo_note = _note(session, world.anna, world.demo_project_id)
@@ -247,12 +233,14 @@ def test_non_members_and_demo_projects_are_never_emailed(
     notification_email.send_notification_emails.run(None)
 
     assert outbox.emails == []
-    assert _emailed(factory, gone_note) is None
-    assert _emailed(factory, demo_note) is None
+    assert _emailed(sync_session_factory, gone_note) is None
+    assert _emailed(sync_session_factory, demo_note) is None
 
 
-def test_membership_is_checked_at_send_time(factory: sessionmaker[Session], outbox: Outbox) -> None:
-    with factory() as session:
+def test_membership_is_checked_at_send_time(
+    sync_session_factory: sessionmaker[Session], outbox: Outbox
+) -> None:
+    with sync_session_factory() as session:
         world = _world(session)
         row = _note(session, world.anna, world.project_id)
         membership = session.execute(
@@ -270,9 +258,9 @@ def test_membership_is_checked_at_send_time(factory: sessionmaker[Session], outb
 
 
 def test_daily_digest_groups_unread_unemailed_rows_per_user(
-    factory: sessionmaker[Session], outbox: Outbox
+    sync_session_factory: sessionmaker[Session], outbox: Outbox
 ) -> None:
-    with factory() as session:
+    with sync_session_factory() as session:
         world = _world(session)
         first = _note(session, world.oleg, world.project_id, title="First")
         second = _note(session, world.oleg, world.project_id, title="Second")
@@ -288,11 +276,11 @@ def test_daily_digest_groups_unread_unemailed_rows_per_user(
     assert "First" in body and "Second" in body
     assert "Already read" not in body and "Old" not in body
     assert outbox.emails[0]["subject"] == "[tripl] 2 unread notifications"
-    assert _emailed(factory, first) is not None
-    assert _emailed(factory, second) is not None
-    assert _emailed(factory, read) is None
-    assert _emailed(factory, stale) is None
-    assert _emailed(factory, weekly) is None
+    assert _emailed(sync_session_factory, first) is not None
+    assert _emailed(sync_session_factory, second) is not None
+    assert _emailed(sync_session_factory, read) is None
+    assert _emailed(sync_session_factory, stale) is None
+    assert _emailed(sync_session_factory, weekly) is None
 
     # A second run the same day has nothing left to send.
     notification_email.send_notification_digest.run("daily")
@@ -303,10 +291,10 @@ def test_daily_digest_groups_unread_unemailed_rows_per_user(
 
 
 def test_missing_smtp_skips_silently_and_stamps_nothing(
-    factory: sessionmaker[Session], outbox: Outbox
+    sync_session_factory: sessionmaker[Session], outbox: Outbox
 ) -> None:
     outbox.smtp_host = ""
-    with factory() as session:
+    with sync_session_factory() as session:
         world = _world(session)
         row = _note(session, world.anna, world.project_id)
 
@@ -314,7 +302,7 @@ def test_missing_smtp_skips_silently_and_stamps_nothing(
 
     assert result["status"] == "smtp_unavailable"
     assert outbox.emails == []
-    assert _emailed(factory, row) is None
+    assert _emailed(sync_session_factory, row) is None
 
     # Configured later: the sweep picks the row up.
     outbox.smtp_host = "relay.example.com"
@@ -323,22 +311,22 @@ def test_missing_smtp_skips_silently_and_stamps_nothing(
 
 
 def test_failed_send_releases_the_claim_for_a_retry(
-    factory: sessionmaker[Session], outbox: Outbox
+    sync_session_factory: sessionmaker[Session], outbox: Outbox
 ) -> None:
     outbox.fail_for = "anna@example.com"
-    with factory() as session:
+    with sync_session_factory() as session:
         world = _world(session)
         row = _note(session, world.anna, world.project_id)
 
     result = notification_email.send_notification_emails.run([str(row)])
 
     assert result["failed"] == 1
-    assert _emailed(factory, row) is None
+    assert _emailed(sync_session_factory, row) is None
 
     outbox.fail_for = None
     notification_email.send_notification_emails.run(None)
     assert outbox.recipients() == ["anna@example.com"]
-    assert _emailed(factory, row) is not None
+    assert _emailed(sync_session_factory, row) is not None
 
 
 def test_invalid_digest_mode_is_refused(outbox: Outbox) -> None:
@@ -355,7 +343,7 @@ def test_enqueue_never_raises(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_digest_mails_each_organization_through_its_own_relay(
-    factory: sessionmaker[Session], outbox: Outbox, monkeypatch: pytest.MonkeyPatch
+    sync_session_factory: sessionmaker[Session], outbox: Outbox, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """One user, rows in two organizations: one digest per organization, each
     through that organization's relay; an organization with no relay leaves its
@@ -367,7 +355,7 @@ def test_digest_mails_each_organization_through_its_own_relay(
         "get_email_config_sync",
         lambda _session, *, org_id: _email_config(relays[org_id]),
     )
-    with factory() as session:
+    with sync_session_factory() as session:
         world = _world(session)
         session.add(Organization(id=other_org, slug="other", name="Other"))
         session.flush()
@@ -389,8 +377,8 @@ def test_digest_mails_each_organization_through_its_own_relay(
     assert [mail["smtp_host"] for mail in outbox.emails] == ["default-relay.example.com"]
     assert "Here" in str(outbox.emails[0]["body"])
     assert "There" not in str(outbox.emails[0]["body"])
-    assert _emailed(factory, here) is not None
-    assert _emailed(factory, there) is None
+    assert _emailed(sync_session_factory, here) is not None
+    assert _emailed(sync_session_factory, there) is None
 
     # The other organization sets its relay: its row goes out through it, alone.
     relays[other_org] = "other-relay.example.com"
@@ -400,13 +388,13 @@ def test_digest_mails_each_organization_through_its_own_relay(
         "other-relay.example.com",
     ]
     assert "There" in str(outbox.emails[1]["body"])
-    assert _emailed(factory, there) is not None
+    assert _emailed(sync_session_factory, there) is not None
 
 
 def test_being_added_to_a_project_is_emailed_at_once_like_a_mention(
-    factory: sessionmaker[Session], outbox: Outbox
+    sync_session_factory: sessionmaker[Session], outbox: Outbox
 ) -> None:
-    with factory() as session:
+    with sync_session_factory() as session:
         world = _world(session)
         # Oleg is on the daily digest, but nobody waits a day to learn they can
         # open a project; Ivan switched mention emails off, which covers this too.
@@ -430,4 +418,4 @@ def test_being_added_to_a_project_is_emailed_at_once_like_a_mention(
     assert result["sent"] == 1
     assert outbox.recipients() == ["oleg@example.com"]
     assert outbox.emails[0]["subject"] == "[Shop] You were added to Shop as viewer"
-    assert _emailed(factory, ivan_note) is None
+    assert _emailed(sync_session_factory, ivan_note) is None

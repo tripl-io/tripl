@@ -39,14 +39,13 @@ from tripl.models.alert_pending_item import AlertPendingItem
 from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
-from tripl.tests.test_alert_digest_delivery import (
+from tripl.tests._alert_digests import (
     _ALWAYS_DUE,
     _BUCKET,
     _DAILY,
     _fire_anomaly,
     _run_flush,
     _seed,
-    sync_session_factory,  # noqa: F401  (fixture)
 )
 from tripl.worker.tasks import alerts_messages as am
 from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
@@ -125,7 +124,7 @@ def _utc(moment: datetime | None) -> datetime | None:
 
 
 def test_a_run_keeps_its_first_bucket_and_its_peak_across_collections(
-    sync_session_factory: sessionmaker[Session],  # noqa: F811
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """14:00, 15:00 (the peak), 16:00: the row's latest is 16:00, its run 14:00."""
     start = datetime(2026, 11, 26, 14, tzinfo=UTC)
@@ -152,7 +151,7 @@ def test_a_run_keeps_its_first_bucket_and_its_peak_across_collections(
 
 
 def test_re_collecting_one_bucket_counts_it_once_and_takes_its_newer_reading(
-    sync_session_factory: sessionmaker[Session],  # noqa: F811
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     start = datetime(2026, 11, 26, 14, tzinfo=UTC)
     with sync_session_factory() as session:
@@ -169,7 +168,7 @@ def test_re_collecting_one_bucket_counts_it_once_and_takes_its_newer_reading(
 
 
 def test_a_gap_starts_a_new_episode_and_the_span_follows_the_latest_run(
-    sync_session_factory: sessionmaker[Session],  # noqa: F811
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """11:00–12:00, quiet, then 20:00: two episodes on one line, span 20:00 alone."""
     with sync_session_factory() as session:
@@ -195,7 +194,7 @@ def test_a_gap_starts_a_new_episode_and_the_span_follows_the_latest_run(
 
 
 def test_the_gap_is_measured_in_the_scan_s_own_interval(
-    sync_session_factory: sessionmaker[Session],  # noqa: F811
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """On a daily scan, two consecutive days are one run, not two episodes."""
     with sync_session_factory() as session:
@@ -220,7 +219,7 @@ def test_the_gap_is_measured_in_the_scan_s_own_interval(
 
 
 def test_a_drop_peaks_at_its_deepest_bucket(
-    sync_session_factory: sessionmaker[Session],  # noqa: F811
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     start = datetime(2026, 11, 26, 14, tzinfo=UTC)
     with sync_session_factory() as session:
@@ -242,7 +241,7 @@ def test_a_drop_peaks_at_its_deepest_bucket(
 
 
 def test_a_bucket_with_a_baseline_outranks_one_without(
-    sync_session_factory: sessionmaker[Session],  # noqa: F811
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """A zero-baseline hour would turn the line "new" and drop it out of up/down."""
     start = datetime(2026, 11, 26, 14, tzinfo=UTC)
@@ -265,7 +264,7 @@ def test_a_bucket_with_a_baseline_outranks_one_without(
 
 
 def test_the_collection_path_buffers_the_span_too(
-    sync_session_factory: sessionmaker[Session],  # noqa: F811
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """The same through ``_prepare_alert_deliveries``, which picks each scope's
     newest anomaly per collection: three collections, three consecutive hours."""
@@ -290,7 +289,7 @@ def test_the_collection_path_buffers_the_span_too(
 
 
 def test_the_delivered_item_carries_the_peak_and_the_span(
-    sync_session_factory: sessionmaker[Session],  # noqa: F811
+    sync_session_factory: sessionmaker[Session],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     start = datetime(2026, 11, 26, 14, tzinfo=UTC)
@@ -323,7 +322,7 @@ def test_the_delivered_item_carries_the_peak_and_the_span(
 
 
 def test_a_one_bucket_incident_is_delivered_as_before(
-    sync_session_factory: sessionmaker[Session],  # noqa: F811
+    sync_session_factory: sessionmaker[Session],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     with sync_session_factory() as session:
@@ -343,7 +342,7 @@ def test_a_one_bucket_incident_is_delivered_as_before(
 
 
 def test_an_immediate_delivery_leaves_the_span_empty(
-    sync_session_factory: sessionmaker[Session],  # noqa: F811
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     with sync_session_factory() as session:
         config, _destination, _rule, event_type = _seed(session, cron=None)
@@ -361,7 +360,7 @@ def test_an_immediate_delivery_leaves_the_span_empty(
 
 
 def test_the_headline_s_worst_is_ranked_by_the_peak(
-    sync_session_factory: sessionmaker[Session],  # noqa: F811
+    sync_session_factory: sessionmaker[Session],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A scope that peaked at +3900% and is back near +100% is still the worst.

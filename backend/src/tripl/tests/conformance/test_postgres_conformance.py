@@ -263,8 +263,8 @@ def test_the_scan_enumerates_top_level_keys_and_discovery_enumerates_nested_leav
     """
     pg.get_columns(BASE)
 
-    scan_sql = pg._json_paths_expression("doc")  # noqa: SLF001
-    with pg._conn.cursor() as cur:  # noqa: SLF001
+    scan_sql = pg._json_paths_expression("doc")
+    with pg._conn.cursor() as cur:
         cur.execute(f"SELECT DISTINCT {scan_sql} FROM ({BASE}) AS _src")
         scan_paths = {p for (row,) in cur.fetchall() for p in (row or [])}
 

@@ -21,6 +21,7 @@ from unittest.mock import AsyncMock, MagicMock
 from sqlalchemy.pool import NullPool
 
 from tripl.worker import search_reindex
+from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks import search as search_tasks
 
 
@@ -106,7 +107,7 @@ def test_reindex_search_branch_task_parses_its_ids_and_closes_its_session(monkey
     branch, which looks exactly like success.
     """
     session = MagicMock()
-    monkeypatch.setattr(search_tasks, "_get_sync_session", lambda: session)
+    set_worker_session_factory(lambda: session)
     reindexed: list[tuple[object, object, object]] = []
     monkeypatch.setattr(
         search_tasks,

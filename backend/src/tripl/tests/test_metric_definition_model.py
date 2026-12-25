@@ -1,15 +1,13 @@
 """Model-level tests for the MetricDefinition catalog entity."""
 
 import uuid
-from collections.abc import Iterator
-from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from tripl.models import Base
+from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import (
     MetricAggregation,
     MetricComposition,
@@ -17,20 +15,10 @@ from tripl.models.domain_enums import (
     MetricStatus,
     ScanInterval,
 )
+from tripl.models.fact_table import FactTable
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.project import Project
-
-
-@pytest.fixture
-def session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'metric_def.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
+from tripl.tests._catalog_seed import add_event
 
 
 def _project(session: Session) -> Project:
@@ -45,10 +33,31 @@ def _project(session: Session) -> Project:
     return project
 
 
-def test_fact_metric_roundtrips(session_factory: sessionmaker[Session]) -> None:
-    fact_table_id = uuid.uuid4()
-    with session_factory() as session:
+def test_fact_metric_roundtrips(sync_session_factory: sessionmaker[Session]) -> None:
+    with sync_session_factory() as session:
         project = _project(session)
+        source = DataSource(
+            name="warehouse",
+            db_type="clickhouse",
+            host="localhost",
+            port=8123,
+            database_name="default",
+            username="default",
+            password_encrypted="",
+        )
+        session.add(source)
+        session.flush()
+        fact_table = FactTable(
+            project_id=project.id,
+            name="signups",
+            display_name="Signups",
+            data_source_id=source.id,
+            sql="SELECT ts, user_id FROM signups",
+            timestamp_column="ts",
+        )
+        session.add(fact_table)
+        session.flush()
+        fact_table_id = fact_table.id
         metric = MetricDefinition(
             project_id=project.id,
             name="signups_per_day",
@@ -74,7 +83,7 @@ def test_fact_metric_roundtrips(session_factory: sessionmaker[Session]) -> None:
         session.commit()
         metric_id = metric.id
 
-    with session_factory() as session:
+    with sync_session_factory() as session:
         loaded = session.get(MetricDefinition, metric_id)
         assert loaded is not None
         # Defaults applied.
@@ -93,8 +102,8 @@ def test_fact_metric_roundtrips(session_factory: sessionmaker[Session]) -> None:
         assert loaded.config["row_filter"] == "exclude_test"
 
 
-def test_sql_metric_roundtrips(session_factory: sessionmaker[Session]) -> None:
-    with session_factory() as session:
+def test_sql_metric_roundtrips(sync_session_factory: sessionmaker[Session]) -> None:
+    with sync_session_factory() as session:
         project = _project(session)
         metric = MetricDefinition(
             project_id=project.id,
@@ -112,7 +121,7 @@ def test_sql_metric_roundtrips(session_factory: sessionmaker[Session]) -> None:
         session.commit()
         metric_id = metric.id
 
-    with session_factory() as session:
+    with sync_session_factory() as session:
         loaded = session.get(MetricDefinition, metric_id)
         assert loaded is not None
         assert loaded.kind == MetricKind.sql
@@ -120,11 +129,11 @@ def test_sql_metric_roundtrips(session_factory: sessionmaker[Session]) -> None:
         assert loaded.config["metric_sql"].startswith("SELECT sum(amount)")
 
 
-def test_event_composition_metric_roundtrips(session_factory: sessionmaker[Session]) -> None:
-    num_event = uuid.uuid4()
-    den_event = uuid.uuid4()
-    with session_factory() as session:
+def test_event_composition_metric_roundtrips(sync_session_factory: sessionmaker[Session]) -> None:
+    with sync_session_factory() as session:
         project = _project(session)
+        num_event = add_event(session, project.id).id
+        den_event = add_event(session, project.id).id
         metric = MetricDefinition(
             project_id=project.id,
             name="purchase_per_view",
@@ -138,7 +147,7 @@ def test_event_composition_metric_roundtrips(session_factory: sessionmaker[Sessi
         session.commit()
         metric_id = metric.id
 
-    with session_factory() as session:
+    with sync_session_factory() as session:
         loaded = session.get(MetricDefinition, metric_id)
         assert loaded is not None
         assert loaded.kind == MetricKind.event_composition
@@ -151,8 +160,8 @@ def test_event_composition_metric_roundtrips(session_factory: sessionmaker[Sessi
         assert loaded.breakdown_columns == []
 
 
-def test_name_unique_per_project(session_factory: sessionmaker[Session]) -> None:
-    with session_factory() as session:
+def test_name_unique_per_project(sync_session_factory: sessionmaker[Session]) -> None:
+    with sync_session_factory() as session:
         project = _project(session)
         session.add(
             MetricDefinition(
@@ -175,8 +184,8 @@ def test_name_unique_per_project(session_factory: sessionmaker[Session]) -> None
             session.commit()
 
 
-def test_same_name_allowed_across_projects(session_factory: sessionmaker[Session]) -> None:
-    with session_factory() as session:
+def test_same_name_allowed_across_projects(sync_session_factory: sessionmaker[Session]) -> None:
+    with sync_session_factory() as session:
         project_a = _project(session)
         project_b = _project(session)
         session.add_all(

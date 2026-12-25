@@ -8,15 +8,10 @@ from httpx import AsyncClient
 
 from tripl.models.scan_config import ScanConfig
 from tripl.services import release_scan_view, release_scorecard_service
+from tripl.tests._plan_branches import _seed_plan
 from tripl.tests._project_ids import project_id_by_slug
+from tripl.tests._release_scorecard import HOURS, seed_branch, seed_events, seed_scan
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_plan_branches import _seed_plan
-from tripl.tests.test_release_scorecard_service import (
-    HOURS,
-    seed_branch,
-    seed_events,
-    seed_scan,
-)
 
 _TARGETS = ["6.19.0", "6.20.0", "6.21.0", "6.22.0", "6.23.0-beta.1", "7.0.0"]
 

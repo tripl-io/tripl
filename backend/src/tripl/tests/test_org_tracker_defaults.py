@@ -40,9 +40,9 @@ from tripl.services.org_tracker_defaults_service import (
     effective_linear,
     inherited_fields,
 )
+from tripl.tests._org_settings import _move_to_org, _new_client, _register
 from tripl.tests._tenancy import use_multi_tenant
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_org_settings import _move_to_org, _new_client, _register
 from tripl.worker.tasks import implementation_tickets as impl_tasks
 
 API = "/api/v1"
@@ -214,7 +214,7 @@ async def test_a_ticket_is_created_with_the_org_defaults(
 
     calls: list[tuple[str, dict[str, Any], dict[str, str] | None]] = []
 
-    def fake_post_json(url: str, body: dict[str, Any], headers: dict[str, str] | None = None):  # noqa: ANN202
+    def fake_post_json(url: str, body: dict[str, Any], headers: dict[str, str] | None = None):
         calls.append((url, body, headers))
         return {"id": "10001", "key": "OWN-1"}
 

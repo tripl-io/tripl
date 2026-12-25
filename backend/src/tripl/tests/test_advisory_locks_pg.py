@@ -37,9 +37,8 @@ from tripl.models.project_member import ProjectMember
 from tripl.models.user import User
 from tripl.schemas.auth import RegisterRequest
 from tripl.services import auth_service, metric_definition_service, project_member_service
-from tripl.tests._pg_url import asyncpg_url
-from tripl.tests.test_alert_digest_concurrency_pg import _engine_or_skip
-from tripl.tests.test_merge_races_pg import _SEARCH_CONFIGURATIONS
+from tripl.tests._pg_app import _SEARCH_CONFIGURATIONS
+from tripl.tests._pg_url import _engine_or_skip, asyncpg_url
 from tripl.worker.tasks.metrics.schedule import _METRIC_DEFINITION_DISPATCH_ADVISORY_LOCK_KEY
 
 # Long enough that a call which is NOT blocked has finished by then on any CI

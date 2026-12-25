@@ -17,11 +17,9 @@ from datetime import UTC, datetime
 
 import httpx
 import pytest
-from sqlalchemy import create_engine, select
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import select
 
 from tripl.crypto import encrypt_value
-from tripl.models import Base
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
@@ -33,6 +31,7 @@ from tripl.services import alerting_service
 from tripl.services.demo import pipeline
 from tripl.services.demo.builders.alerts import DEMO_SINK_NAME, FIRING_RULE_NAME, FLAKY_SINK_NAME
 from tripl.services.demo_service import create_demo_project
+from tripl.tests._sqlite import add_parents_first
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks import alerts as alerts_task
 
@@ -164,13 +163,15 @@ def _seed_demo_sink_delivery(
         absolute_delta=80,
         percent_delta=200,
     )
-    session.add_all([project, data_source, scan_config, destination, rule, delivery, item])
+    add_parents_first(
+        session, [project, data_source, scan_config, destination, rule, delivery, item]
+    )
     session.commit()
     return str(delivery.id)
 
 
 def test_demo_sink_dispatch_and_retry_take_local_no_network_path(
-    tmp_path,
+    sync_session_factory,
     monkeypatch,
 ) -> None:
     """Dispatch AND retry of a demo_sink delivery render + record locally, no net.
@@ -183,24 +184,14 @@ def test_demo_sink_dispatch_and_retry_take_local_no_network_path(
     """
     _install_network_guard(monkeypatch)
 
-    engine = create_engine(f"sqlite:///{tmp_path / 'demo_sink.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-
-    with factory() as session:
+    with sync_session_factory() as session:
         delivery_id = _seed_demo_sink_delivery(session, status="pending")
-
-    monkeypatch.setitem(
-        alerts_task.send_alert_delivery.run.__globals__,
-        "_get_sync_session",
-        factory,
-    )
 
     # First dispatch (tick).
     result = alerts_task.send_alert_delivery.run(delivery_id)
     assert result["status"] == "sent"
 
-    with factory() as session:
+    with sync_session_factory() as session:
         delivery = session.get(AlertDelivery, uuid.UUID(delivery_id))
         assert delivery is not None
         assert delivery.status == AlertDeliveryStatus.sent.value
@@ -227,16 +218,13 @@ def test_demo_sink_dispatch_and_retry_take_local_no_network_path(
     retry_result = alerts_task.send_alert_delivery.run(delivery_id)
     assert retry_result["status"] == "sent"
 
-    with factory() as session:
+    with sync_session_factory() as session:
         delivery = session.get(AlertDelivery, uuid.UUID(delivery_id))
         assert delivery is not None
         assert delivery.status == AlertDeliveryStatus.sent.value
         assert delivery.error_message is None
         assert delivery.payload_snapshot is not None
         assert delivery.payload_snapshot["is_local"] is True
-
-    Base.metadata.drop_all(engine)
-    engine.dispose()
 
 
 @pytest.mark.asyncio
@@ -389,7 +377,9 @@ async def test_demo_sink_creation_is_demo_only_and_credential_free(client) -> No
     assert resp.status_code == 422
 
 
-def test_demo_project_never_delivers_to_an_external_destination(tmp_path, monkeypatch) -> None:
+def test_demo_project_never_delivers_to_an_external_destination(
+    sync_session_factory, monkeypatch
+) -> None:
     """Dispatch REFUSES an external destination on a demo project, before dialling.
 
     Defence in depth for the zero-egress promise. The API now refuses to create
@@ -407,11 +397,7 @@ def test_demo_project_never_delivers_to_an_external_destination(tmp_path, monkey
     """
     attempts = _install_network_guard(monkeypatch)
 
-    engine = create_engine(f"sqlite:///{tmp_path / 'demo_external.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-
-    with factory() as session:
+    with sync_session_factory() as session:
         delivery_id = _seed_demo_sink_delivery(
             session,
             status="pending",
@@ -419,26 +405,17 @@ def test_demo_project_never_delivers_to_an_external_destination(tmp_path, monkey
             webhook_url="https://hooks.slack.com/services/T000/B000/xxxxxxxx",
         )
 
-    monkeypatch.setitem(
-        alerts_task.send_alert_delivery.run.__globals__,
-        "_get_sync_session",
-        factory,
-    )
-
     result = alerts_task.send_alert_delivery.run(delivery_id)
 
     assert result["status"] == "failed"
     assert attempts == [], "a demo project must not even attempt an outbound alert"
 
-    with factory() as session:
+    with sync_session_factory() as session:
         delivery = session.get(AlertDelivery, uuid.UUID(delivery_id))
         assert delivery is not None
         assert delivery.status == AlertDeliveryStatus.failed.value
         # Refused by the demo guard, not by a network error / bad credential.
         assert "disabled for demo projects" in (delivery.error_message or "")
-
-    Base.metadata.drop_all(engine)
-    engine.dispose()
 
 
 @pytest.mark.asyncio

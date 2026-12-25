@@ -20,33 +20,14 @@ from sqlalchemy import select, update
 from tripl.models.event import Event
 from tripl.models.event_photo_comment import EventPhotoComment
 from tripl.models.event_type import EventType
+from tripl.tests._event_comments import _create_on_branch, _event_id
+from tripl.tests._plan_branches import _approve_and_merge, _create_branch, _seed_plan
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_plan_branches import _approve_and_merge, _create_branch, _seed_plan
 
 # A moment nothing in these tests runs at. SQLite's CURRENT_TIMESTAMP has
 # one-second resolution, so comparing against a timestamp the test itself
 # produced could not tell "kept" from "re-stamped in the same second".
 _LONG_AGO = datetime(2020, 1, 2, 3, 4, 5)
-
-
-async def _create_on_branch(client: AsyncClient, slug: str, branch_id: str, name: str) -> str:
-    # A branch deep-copies its event types under new ids, so the event is
-    # authored against the branch's own "track".
-    branch_ets = await client.get(f"/api/v1/projects/{slug}/event-types?branch={branch_id}")
-    branch_et_id = next(et["id"] for et in branch_ets.json() if et["name"] == "track")
-    created = await client.post(
-        f"/api/v1/projects/{slug}/events?branch={branch_id}",
-        json={"event_type_id": branch_et_id, "name": name},
-    )
-    assert created.status_code == 201, created.text
-    return str(created.json()["id"])
-
-
-async def _event_id(client: AsyncClient, slug: str, name: str, *, branch: str = "") -> str:
-    params = {"branch": branch} if branch else {}
-    listed = await client.get(f"/api/v1/projects/{slug}/events", params=params)
-    assert listed.status_code == 200
-    return str(next(item["id"] for item in listed.json()["items"] if item["name"] == name))
 
 
 async def _post(

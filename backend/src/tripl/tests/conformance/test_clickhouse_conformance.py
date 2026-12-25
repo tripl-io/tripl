@@ -107,7 +107,7 @@ def test_the_tokyo_column_fixture_actually_has_teeth(ch: ClickHouseAdapter) -> N
     column and shows it selects a DIFFERENT SET of rows. If it ever stops doing so,
     the gate above has quietly gone toothless and this test says so.
     """
-    client = ch._client  # noqa: SLF001 — deliberately bypassing the adapter's own SQL
+    client = ch._client  # deliberately bypassing the adapter's own SQL
     result = client.query(
         f"SELECT id FROM {TABLE} "
         "WHERE ts >= '2026-04-02 00:00:00' AND ts < '2026-04-09 00:00:00' "

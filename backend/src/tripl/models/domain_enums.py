@@ -112,16 +112,13 @@ class MetricScopeType(enum.StrEnum):
     # epic's anomaly-scope ticket via an ALTER TYPE migration.
     metric = "metric"
     # Observed variable values outside the documented list (S13).
-    # Added via ALTER TYPE migration d1c2b3a4f5e6.
     variable_value_drift = "variable_value_drift"
-    # A late or overdue scan source (#269). Added via ALTER TYPE migration
-    # c4e8a2f6b1d3.
+    # A late or overdue scan source (#269).
     source_freshness = "source_freshness"
     # An open lifecycle finding (#258): sunset overdue or successor silent.
-    # Added via ALTER TYPE migration d5f7b9c1e3a8.
     lifecycle = "lifecycle"
     # An open property drift (F23, #306): an event's property list against
-    # what a scan saw. Added via ALTER TYPE migration c3e5a7b9d1f2.
+    # what a scan saw.
     property_drift = "property_drift"
 
 
@@ -260,21 +257,18 @@ class AlertDriftType(enum.StrEnum):
     distribution_shift = "distribution_shift"
     missing = "missing"
     volume_drop = "volume_drop"
-    # Written by the variable-value-drift candidate builder. The scope shipped
-    # in d1c2b3a4f5e6 without this member, so the delivery INSERT failed on the
-    # Postgres enum and took the whole collection transaction with it.
-    # Added to the type by e2f3a4b5c6d7.
+    # Written by the variable-value-drift candidate builder. A scope missing
+    # from the native enum fails the delivery INSERT and takes the whole
+    # collection transaction with it.
     value_drift = "value_drift"
     # Written by the source-freshness candidate builder (#269): the scan's data
     # is late (``source_late``) or the scan itself stopped collecting
     # (``source_overdue``). Prefixed rather than the bare ``late``/``overdue``
-    # freshness statuses so the shared column reads unambiguously. Added to the
-    # type by c4e8a2f6b1d3.
+    # freshness statuses so the shared column reads unambiguously.
     source_late = "source_late"
     source_overdue = "source_overdue"
     # Written by the lifecycle candidate builder (#258): the finding kind of a
-    # ``lifecycle`` scope (``LifecycleFindingKind``). Added to the type by
-    # d5f7b9c1e3a8.
+    # ``lifecycle`` scope (``LifecycleFindingKind``).
     sunset_overdue = "sunset_overdue"
     successor_silent = "successor_silent"
     # Written by the property-drift candidate builder (F23, #306): the drift
@@ -384,7 +378,7 @@ class OrganizationStatus(enum.StrEnum):
     """Lifecycle of an organization row (``organizations.status``, F20 PR6).
 
     ``deleting`` is set the moment an owner asks to delete the organization; a
-    Celery job then purges it. From that moment every read of it answers 404
+    worker job then purges it. From that moment every read of it answers 404
     (``services.org_resolution``), so nothing new lands in an organization that
     is on its way out.
 

@@ -538,8 +538,8 @@ class PostgresAdapter(BaseAdapter):
 
         # connect_timeout bounds the TCP/handshake; statement_timeout (set
         # server-side via libpq options) caps every query so a runaway
-        # base_query is cancelled by Postgres long before Celery's hard limit
-        # SIGKILLs the worker. statement_timeout is in milliseconds.
+        # base_query is cancelled by Postgres long before the task's hard time limit
+        # SIGKILLs the child. statement_timeout is in milliseconds.
         connect_timeout = timeout_seconds if timeout_seconds and timeout_seconds > 0 else None
         # timezone=UTC pins the *session*, not just our literals: an offset-less
         # timestamp column is compared and binned in the session timezone, so a

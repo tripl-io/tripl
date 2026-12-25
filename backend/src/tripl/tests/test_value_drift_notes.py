@@ -3,7 +3,7 @@
 import pytest
 from httpx import AsyncClient
 
-from tripl.tests.test_variable_value_drift import _insert_drift, _seed
+from tripl.tests._value_drift import _insert_drift, _seed
 
 
 @pytest.mark.asyncio

@@ -9,19 +9,15 @@ from __future__ import annotations
 
 import uuid
 from collections import Counter
-from collections.abc import Iterator
-from pathlib import Path
 from typing import Any
 
 import pytest
 from _pytest.monkeypatch import MonkeyPatch
-from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
-from tripl.models import Base
 from tripl.models.domain_enums import MetricAggregation, MetricStatus, ScanInterval
 from tripl.models.metric_definition import MetricDefinition
-from tripl.tests.test_fact_metric_batched_collector import (
+from tripl.tests._fact_metrics import (
     B10,
     _BatchAdapter,
     _make_single_metric,
@@ -35,16 +31,6 @@ from tripl.worker.tasks.metrics import metric_collect
 RUNNING = metric_collect.COLLECTION_STATUS_RUNNING
 SUCCESS = metric_collect.COLLECTION_STATUS_SUCCESS
 ERROR = metric_collect.COLLECTION_STATUS_ERROR
-
-
-@pytest.fixture
-def session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'marker.db'}")
-    Base.metadata.create_all(engine)
-    try:
-        yield sessionmaker(engine, expire_on_commit=False)
-    finally:
-        engine.dispose()
 
 
 class _InterruptedAdapter(_BatchAdapter):
@@ -144,28 +130,28 @@ def _statuses(session_factory: sessionmaker[Session], ids: list[uuid.UUID]) -> l
     ],
 )
 def test_the_soft_time_limit_stops_the_batch_and_errors_every_metric(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
     monkeypatch: MonkeyPatch,
     method: str,
     at_call: int,
     first_error: Exception | None,
 ) -> None:
-    ids, spec_values = _seed_running_batch(session_factory)
+    ids, spec_values = _seed_running_batch(sync_session_factory)
     adapter = _InterruptedAdapter(method, at_call, first_error, spec_values=spec_values)
-    _patch(monkeypatch, session_factory, adapter)
+    _patch(monkeypatch, sync_session_factory, adapter)
 
     with pytest.raises(SoftTimeLimitExceeded):
         metric_collect.collect_fact_metrics_batch.run([str(metric_id) for metric_id in ids])
 
     assert adapter.calls_after_interrupt == 0
-    assert _statuses(session_factory, ids) == [ERROR, ERROR, ERROR]
+    assert _statuses(sync_session_factory, ids) == [ERROR, ERROR, ERROR]
 
 
 def test_the_soft_time_limit_during_assembly_keeps_the_committed_metric(
-    session_factory: sessionmaker[Session], monkeypatch: MonkeyPatch
+    sync_session_factory: sessionmaker[Session], monkeypatch: MonkeyPatch
 ) -> None:
-    ids, spec_values = _seed_running_batch(session_factory)
-    _patch(monkeypatch, session_factory, _BatchAdapter(spec_values=spec_values))
+    ids, spec_values = _seed_running_batch(sync_session_factory)
+    _patch(monkeypatch, sync_session_factory, _BatchAdapter(spec_values=spec_values))
     upsert = metric_collect._upsert_metric_values_rows
     calls = 0
 
@@ -182,16 +168,16 @@ def test_the_soft_time_limit_during_assembly_keeps_the_committed_metric(
         metric_collect.collect_fact_metrics_batch.run([str(metric_id) for metric_id in ids])
 
     assert calls == 2
-    *first_group, next_group = _statuses(session_factory, ids)
+    *first_group, next_group = _statuses(sync_session_factory, ids)
     assert sorted(first_group, key=str) == [ERROR, SUCCESS]
     assert next_group == ERROR
 
 
 def test_any_failure_that_aborts_the_batch_errors_the_unfinished_metrics(
-    session_factory: sessionmaker[Session], monkeypatch: MonkeyPatch
+    sync_session_factory: sessionmaker[Session], monkeypatch: MonkeyPatch
 ) -> None:
-    ids, spec_values = _seed_running_batch(session_factory)
-    _patch(monkeypatch, session_factory, _BatchAdapter(spec_values=spec_values))
+    ids, spec_values = _seed_running_batch(sync_session_factory)
+    _patch(monkeypatch, sync_session_factory, _BatchAdapter(spec_values=spec_values))
 
     def _broken_chunks(*args: Any, **kwargs: Any) -> Any:
         raise RuntimeError("no chunks")
@@ -201,7 +187,7 @@ def test_any_failure_that_aborts_the_batch_errors_the_unfinished_metrics(
     with pytest.raises(RuntimeError):
         metric_collect.collect_fact_metrics_batch.run([str(metric_id) for metric_id in ids])
 
-    assert _statuses(session_factory, ids) == [ERROR, ERROR, ERROR]
+    assert _statuses(sync_session_factory, ids) == [ERROR, ERROR, ERROR]
 
 
 @pytest.mark.parametrize("task", ["single", "batch"])
@@ -210,30 +196,30 @@ def test_any_failure_that_aborts_the_batch_errors_the_unfinished_metrics(
     ("marker", "expected"), [(RUNNING, None), (ERROR, ERROR), (SUCCESS, SUCCESS), (None, None)]
 )
 def test_a_metric_skipped_as_not_active_is_released(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
     monkeypatch: MonkeyPatch,
     task: str,
     status: MetricStatus,
     marker: str | None,
     expected: str | None,
 ) -> None:
-    ids, spec_values = _seed_running_batch(session_factory)
+    ids, spec_values = _seed_running_batch(sync_session_factory)
     skipped, *others = ids
-    with session_factory() as session:
+    with sync_session_factory() as session:
         definition = session.get(MetricDefinition, skipped)
         assert definition is not None
         definition.status = status
         definition.last_collection_status = marker
         session.commit()
-    _patch(monkeypatch, session_factory, _BatchAdapter(spec_values=spec_values))
+    _patch(monkeypatch, sync_session_factory, _BatchAdapter(spec_values=spec_values))
 
     if task == "single":
         metric_collect.collect_metric_definitions.run(str(skipped))
-        assert _statuses(session_factory, ids) == [expected, RUNNING, RUNNING]
+        assert _statuses(sync_session_factory, ids) == [expected, RUNNING, RUNNING]
         return
 
     metric_collect.collect_fact_metrics_batch.run([str(skipped)])
-    assert _statuses(session_factory, [skipped]) == [expected]
+    assert _statuses(sync_session_factory, [skipped]) == [expected]
     metric_collect.collect_fact_metrics_batch.run([str(metric_id) for metric_id in ids])
-    assert _statuses(session_factory, [skipped]) == [expected]
-    assert _statuses(session_factory, others) == [SUCCESS, SUCCESS]
+    assert _statuses(sync_session_factory, [skipped]) == [expected]
+    assert _statuses(sync_session_factory, others) == [SUCCESS, SUCCESS]

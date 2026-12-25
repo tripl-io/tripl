@@ -20,7 +20,7 @@ from tripl.core.adapters.athena import AthenaAdapter
 from tripl.core.adapters.base import ColumnInfo
 from tripl.core.analyzers.cardinality import analyze_cardinality
 from tripl.core.warehouse_types import ComplexKind, classify_complex, is_complex_type
-from tripl.tests.test_trino_adapter import FakeConnection, make_adapter
+from tripl.tests._trino_fake import FakeConnection, make_adapter
 
 _FROM = datetime(2026, 4, 1, tzinfo=UTC)
 _TO = datetime(2026, 4, 2, tzinfo=UTC)

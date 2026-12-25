@@ -27,7 +27,7 @@ async def get_release_scorecard(
     slug: str,
     version: Annotated[FreeTextFilter | None, Query(max_length=500)] = None,
     branch_id: uuid.UUID | None = None,
-    format: ScorecardFormat = "json",  # noqa: A002 - the public query parameter name
+    format: ScorecardFormat = "json",  # the public query parameter name
 ) -> ReleaseScorecardResponse:
     """What a release shipped: status per scan and a verdict per merged event.
 

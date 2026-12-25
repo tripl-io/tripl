@@ -30,16 +30,8 @@ from tripl.services._plan_branch_three_way import plan_three_way
 from tripl.services._plan_branch_three_way_apply import apply_ops
 from tripl.services._plan_branch_three_way_model import Op
 from tripl.services.plan_revision_service import build_plan_snapshot
+from tripl.tests._branch_update import EVENT, _edit, _ids, _one, _rename_variable, _seed, _url
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_plan_branch_update_from_main import (
-    EVENT,
-    _edit,
-    _ids,
-    _one,
-    _rename_variable,
-    _seed,
-    _url,
-)
 
 # Keys that name WHICH row, never what it says: the real update makes new
 # rows, ``apply_ops`` keeps main's ids for what it creates.

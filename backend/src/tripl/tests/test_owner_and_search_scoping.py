@@ -13,9 +13,9 @@ from sqlalchemy import delete
 
 from tripl.main import app
 from tripl.models.organization import OrganizationMember
+from tripl.tests._event_metrics import _seed_event_metrics_at
 from tripl.tests._members import add_member_by_slug
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_metrics_api import _seed_event_metrics_at
 
 PASSWORD = "Password123!"
 

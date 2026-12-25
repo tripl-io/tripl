@@ -200,7 +200,7 @@ async def _build_event_type_by_event_id(
     return {event_id: event_type_id for event_id, event_type_id in rows.all()}
 
 
-async def _build_scope_name_map(
+async def _build_scope_name_map(  # noqa: C901
     session: AsyncSession,
     anomalies: list[AlertMatchCandidate],
 ) -> dict[tuple[str, str], str]:

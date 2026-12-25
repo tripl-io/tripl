@@ -110,9 +110,7 @@ No network, and the DB is a throwaway sqlite file.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -122,49 +120,15 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.bucketing import to_utc
-from tripl.models import Base
 from tripl.models.alert_correlation_state import AlertCorrelationState
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_rule import AlertRule
 from tripl.models.alert_rule_state import AlertRuleState
 from tripl.models.metric_anomaly import MetricAnomaly
-from tripl.models.scan_config import ScanConfig
+from tripl.tests._metric_alerts import _seed_metric_alerting
 from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
 
 _METRIC_SCOPE = "metric"
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    """A file-backed SQLite database carrying the partial index under test.
-
-    The unit suite builds its schema from ``Base.metadata.create_all`` and never
-    runs the (Postgres-gated) migration chain, so ``sqlite_where`` on
-    ``uq_alert_rule_state_metric_scope`` is the only reason SQLite enforces the
-    NULL-space uniqueness at all — without it the race below would write two
-    rows quietly and every assertion here would be vacuous.
-    """
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch4_copilot.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
-
-
-def _seed_metric_alerting(session: Session) -> tuple[ScanConfig, AlertRule, str, datetime]:
-    """A spiked catalog metric with a rule that alerts on it, plus its scope key."""
-    from tripl.tests.test_metric_anomaly_scope import _add_rule, _seed_spiked_metric
-
-    config, metric = _seed_spiked_metric(session)
-    rule = _add_rule(session, config, include_metrics=True)
-    anomaly = session.execute(
-        select(MetricAnomaly).where(MetricAnomaly.scope_ref == str(metric.id))
-    ).scalar_one()
-    assert anomaly.scan_config_id is None, "a metric anomaly is project-global; that is the premise"
-    return config, rule, str(metric.id), anomaly.bucket
 
 
 def _sibling_worker_opens_the_state_first(

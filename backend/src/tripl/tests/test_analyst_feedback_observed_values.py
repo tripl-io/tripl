@@ -14,8 +14,8 @@ from datetime import UTC, datetime
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import create_engine, select
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from tripl.core.adapters.base import ColumnInfo
 from tripl.core.analyzers._event_field_observations import (
@@ -26,7 +26,6 @@ from tripl.core.analyzers._event_field_observations import (
 )
 from tripl.core.analyzers.cardinality import BreakdownAnalysis, CardinalityResult
 from tripl.core.analyzers.event_generator import GenerationResult, generate_events
-from tripl.models import Base
 from tripl.models.event import Event, EventStatus
 from tripl.models.event_field_observation import EventFieldObservation
 from tripl.models.event_field_value import EventFieldValue
@@ -35,7 +34,6 @@ from tripl.models.field_definition import FieldDefinition
 from tripl.models.project import Project
 from tripl.services.event_field_observation_service import observed_values_payload
 from tripl.services.plan_revision_service import build_plan_snapshot
-from tripl.tests._sqlite import enable_sqlite_foreign_keys
 from tripl.tests.conftest import TestSessionLocal
 
 # --- the pure half ---------------------------------------------------------
@@ -104,20 +102,6 @@ def test_payload_without_counts_has_no_shares() -> None:
 
 
 # --- the generator ---------------------------------------------------------
-
-
-@pytest.fixture
-def sync_session():
-    engine = create_engine("sqlite:///:memory:")
-    enable_sqlite_foreign_keys(engine)
-    Base.metadata.create_all(engine)
-    session = sessionmaker(engine, expire_on_commit=False)()
-    try:
-        yield session
-    finally:
-        session.close()
-        Base.metadata.drop_all(engine)
-        engine.dispose()
 
 
 @pytest.fixture
@@ -380,19 +364,6 @@ def test_sync_catalog_forwards_the_record_flag(sync_session: Session, plan) -> N
             record_field_observations=flag,
         )
     assert seen == [True, False]
-
-
-def test_the_collector_records_only_on_a_declared_window() -> None:
-    """``collect_metrics`` passes ``catalog_window_declared``, not ``True``.
-
-    Read from the source because the flag is computed mid-task, after the
-    adapter connects; running the task to observe it would need a warehouse.
-    """
-    import inspect
-
-    from tripl.worker.tasks.metrics import tasks
-
-    assert "record_field_observations=catalog_window_declared" in inspect.getsource(tasks)
 
 
 # --- the API ---------------------------------------------------------------

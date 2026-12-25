@@ -50,12 +50,6 @@ async def _rename_main_variables(
     third value does. Park every mover on one, flush that, then write the real
     names.
 
-    ``4e5f60718293`` is the migration that gave the constraint its current
-    ``(project_id, branch_id, name)`` shape, not ``d4f5e6a7b8c9``: that later
-    revision only re-asserts both variable constraints ``IF NOT EXISTS`` for
-    drifted environments, and on a database built by running the chain in order
-    it creates nothing at all — its own downgrade comment says so.
-
     Parking ALL of them rather than only the ones that look blocked is what
     makes the second pass safe in any order, which matters because the order is
     SQLAlchemy's and not ours — the pending names go out on whichever flush

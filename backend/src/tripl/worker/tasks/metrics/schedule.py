@@ -2,9 +2,9 @@
 
 ``check_metrics_due`` scans all configured scan configs and dispatches
 ``collect_metrics`` for every config with a newly completed interval bucket.
-The Celery task name is kept identical via the explicit ``name=`` string.
+The task name is kept identical via the explicit ``name=`` string.
 
-Tests monkey-patch the session/helper globals of THIS module.
+Tests monkey-patch the helper globals of THIS module.
 """
 
 from __future__ import annotations
@@ -133,7 +133,7 @@ def _hours_since_last_scheduled_collection(
 # "Due" is derived from how far collection has actually got — the written metrics
 # (``max(EventMetric.bucket)``) or the window a COMPLETED job recorded — and a
 # collection that dies before writing its first row advances NEITHER, so the
-# config is due again on the very next beat tick — every 300 s, forever, ignoring
+# config is due again on the very next scheduler tick — every 300 s, forever, ignoring
 # its own interval (the zero-row twin of this is a separate bug). Prod ran
 # 200 consecutive failed jobs in 17 h for one 1h-interval config, each a ~30 s
 # warehouse query, and the junk rows pushed real scan history out of the API's
@@ -242,7 +242,7 @@ def scan_config_collection_schedule(
     report the same answer the dispatcher acts on without porting the rule. When
     the collected grid lags the current interval boundary the config is due now
     and ``next_collection_at`` is ``now``; otherwise the next dispatch becomes
-    due at the next boundary. Celery beat ticks every 300 s, so the value is the
+    due at the next boundary. The scheduler ticks every 300 s, so the value is the
     earliest due moment, not a second-exact promise.
 
     Deliberately only the bucket half: the dispatcher can still hold a due config
@@ -310,12 +310,12 @@ def _scan_config_collection_due(
     # Short-circuited on purpose: the job watermark can only ever push progress
     # FORWARD, so a config that is already not due by its stored buckets cannot
     # become due by reading jobs — and skipping that read keeps a healthy config
-    # at one job query per interval instead of one per 300 s beat tick.
+    # at one job query per interval instead of one per 300 s scheduler tick.
     return _due(None) and _due(_last_collected_window_to(session, scan_config_id))
 
 
 # A single Postgres session-level advisory lock serialises the whole dispatcher
-# across worker processes. With concurrency=N, a backlog of redelivered
+# across worker processes. With concurrency=N, a backlog of queued
 # ``check_metrics_due`` messages (e.g. accumulated while the worker was busy or
 # after a restart) used to be drained in parallel; the per-config "one active
 # job" guard is not atomic, so overlapping runs each created a job for the same
@@ -333,7 +333,7 @@ _METRIC_DEFINITION_DISPATCH_ADVISORY_LOCK_KEY = 4_021_968_018
 
 
 @worker_task(name="tripl.worker.tasks.metrics.check_metrics_due", lane="fast")
-def check_metrics_due() -> dict[str, int]:
+def check_metrics_due() -> dict[str, int]:  # noqa: C901
     """Check which scan configs are due for metrics collection and dispatch tasks."""
     session = _get_sync_session()
     lock_conn = None
@@ -373,7 +373,7 @@ def check_metrics_due() -> dict[str, int]:
         # activity map — the demo gates below would then have two things to
         # keep in agreement. Carried on the join the dispatcher already does
         # rather than re-read per config: this loop runs over every scan config
-        # on every 300 s beat tick, and two more columns on one query is free
+        # on every 300 s scheduler tick, and two more columns on one query is free
         # where a per-config Project load is not.
         demo_activity_by_config: dict[
             uuid.UUID, tuple[datetime | None, datetime | None, str | None]
@@ -387,7 +387,7 @@ def check_metrics_due() -> dict[str, int]:
             row[0].id for row in config_rows if row[1] and row[4] == DBType.synthetic
         }
 
-        # One grouped aggregate instead of one max() per config per beat tick.
+        # One grouped aggregate instead of one max() per config per scheduler tick.
         # Safe to snapshot before the loop: collection is dispatched asynchronously
         # and each config's buckets are independent, so no config's watermark can
         # be advanced by an earlier iteration of this same loop.
@@ -448,7 +448,7 @@ def check_metrics_due() -> dict[str, int]:
             if should_run:
                 # Only measured once the bucket check says "due", so a healthy
                 # config pays this read once per interval instead of once per
-                # 300 s beat tick — and, its newest job being a success, gets
+                # 300 s scheduler tick — and, its newest job being a success, gets
                 # streak 0 and dispatches unchanged.
                 streak, last_failure_at = _consecutive_failure_streak(session, config.id)
                 backoff = _failure_backoff_delay(streak, delta)
@@ -752,7 +752,7 @@ def _metric_definition_due(
 #
 # ``event_composition`` re-derives from already-collected event_metrics on the
 # source scan grid, which this dispatcher never loads, so the metric's natural
-# cadence is not available here. An hour is 12x the 300 s beat that produced the
+# cadence is not available here. An hour is 12x the 300 s tick that produced the
 # storm, and deferring costs nothing: ``_collect_event_composition`` ignores its
 # window and recomputes the FULL stored series on every run, so a skipped attempt
 # loses no bucket — it only delays recovery by up to an hour after a fix.

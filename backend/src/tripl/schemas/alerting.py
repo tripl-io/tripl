@@ -1719,7 +1719,7 @@ class SimulatedRuleFiring(BaseModel):
     # Defaulted, like the four drift fields above it and unlike the always-sent
     # nullables on the response models in this module: ``SimulatedRuleFiring``
     # is also hand-built where there is usually no window to give —
-    # ``demo.builders.alerts._build_firings``, and the rendering tests for every
+    # the demo seeder, and the rendering tests for every
     # family except the release regression — and requiring an explicit ``None``
     # at all of those buys nothing. FastAPI still emits the key on every firing.
     window_from: datetime | None = None
@@ -1745,7 +1745,7 @@ class SimulatedRuleFiring(BaseModel):
 
         Both builders of this DTO go through here — the rule simulator
         (``alerting_service.simulate_rule``) and the demo seeder
-        (``demo.builders.alerts._build_firings``). They used to be two
+        (``services/demo``). They used to be two
         hand-maintained constructor calls, and they had already drifted: the
         seeder never passed the drift fields, so a field added here reached the
         live replay and silently not the demo.

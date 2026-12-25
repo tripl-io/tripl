@@ -25,8 +25,9 @@ from tripl.api.deps import PROJECT_SCOPED_GATES
 from tripl.main import app
 from tripl.models.project import Project
 from tripl.tests._members import add_member_by_slug
+from tripl.tests._rbac_accounts import READ_LIKE_MUTATING_PATHS
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_rbac import READ_LIKE_MUTATING_PATHS, iter_api_routes
+from tripl.tests.test_rbac import iter_api_routes
 
 PASSWORD = "Password123!"
 

@@ -1,15 +1,12 @@
 """Drops of an event-composition metric are held while a scan it reads is late."""
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine, select
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
-from tripl.models import Base
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import MetricComposition, MetricKind, MetricStatus
 from tripl.models.metric_anomaly import MetricAnomaly
@@ -27,17 +24,6 @@ _END = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
 _BASE = _END - _HOUR * _BUCKETS
 _SPIKE_AT = _BUCKETS - 10
 _DROP_AT = _BUCKETS - 3
-
-
-@pytest.fixture
-def session(tmp_path: Path) -> Iterator[Session]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'hold.db'}")
-    Base.metadata.create_all(engine)
-    try:
-        with sessionmaker(engine, expire_on_commit=False)() as opened:
-            yield opened
-    finally:
-        engine.dispose()
 
 
 def _value(index: int) -> float:
@@ -160,38 +146,38 @@ def _directions(session: Session, ref: str) -> set[str]:
 @pytest.mark.parametrize("stalled", [None, "running", "other"])
 @pytest.mark.parametrize("stale_fact", ["last_event_at", "last_collection_at"])
 def test_drops_are_held_exactly_while_a_source_scan_is_late(
-    session: Session, sources: list[str], stalled: str | None, stale_fact: str
+    sync_session: Session, sources: list[str], stalled: str | None, stale_fact: str
 ) -> None:
-    configs = _seed(session)
+    configs = _seed(sync_session)
     running = configs["running"]
     kind = MetricKind.event_composition if sources else MetricKind.fact
-    ref = _add_metric(session, running.project_id, [configs[name] for name in sources], kind)
+    ref = _add_metric(sync_session, running.project_id, [configs[name] for name in sources], kind)
     if stalled is not None:
         setattr(configs[stalled], stale_fact, _END - timedelta(hours=8))
-        session.commit()
+        sync_session.commit()
 
-    held = _recalculate(session, running, hold=stalled == "running")
+    held = _recalculate(sync_session, running, hold=stalled == "running")
 
     if stalled in sources:
-        assert _directions(session, ref) == {"spike"}
+        assert _directions(sync_session, ref) == {"spike"}
         assert held >= 1
     else:
-        assert _directions(session, ref) == {"spike", "drop"}
+        assert _directions(sync_session, ref) == {"spike", "drop"}
         assert held == 0
 
 
 def test_a_drop_stored_before_the_delay_survives_and_returns_nothing_new(
-    session: Session,
+    sync_session: Session,
 ) -> None:
-    configs = _seed(session)
+    configs = _seed(sync_session)
     running, other = configs["running"], configs["other"]
-    ref = _add_metric(session, running.project_id, [other], MetricKind.event_composition)
-    _recalculate(session, running, hold=False)
-    before = _directions(session, ref)
+    ref = _add_metric(sync_session, running.project_id, [other], MetricKind.event_composition)
+    _recalculate(sync_session, running, hold=False)
+    before = _directions(sync_session, ref)
 
     other.last_event_at = _END - timedelta(hours=8)
-    session.commit()
-    _recalculate(session, running, hold=False)
+    sync_session.commit()
+    _recalculate(sync_session, running, hold=False)
 
     assert before == {"spike", "drop"}
-    assert _directions(session, ref) == before
+    assert _directions(sync_session, ref) == before

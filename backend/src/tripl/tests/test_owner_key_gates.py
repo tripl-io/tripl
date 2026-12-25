@@ -29,7 +29,8 @@ from tripl.api.deps import (
 )
 from tripl.main import app
 from tripl.tests._members import add_member_by_slug
-from tripl.tests.test_rbac import MIN_API_ROUTES, iter_api_routes
+from tripl.tests._rbac_accounts import MIN_API_ROUTES
+from tripl.tests.test_rbac import iter_api_routes
 from tripl.worker.tasks import metrics
 
 PASSWORD = "Password123!"
@@ -376,7 +377,7 @@ async def test_org_admin_write_key_can_replay(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """``admin`` passes the owner gates exactly like ``owner`` does."""
-    from tripl.tests.test_rbac import _set_role
+    from tripl.tests._rbac_accounts import _set_role
 
     monkeypatch.setattr(metrics.collect_metrics, "delay", lambda *args: None)
     async with _bearer_client() as admin_session:

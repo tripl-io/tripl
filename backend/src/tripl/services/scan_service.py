@@ -359,7 +359,7 @@ async def trigger_event_groups_apply(
             organization_id=await _project_org_id(session, config.project_id),
         )
         job.celery_task_id = enqueued.id
-    except Exception:
+    except Exception:  # noqa: BLE001
         job.status = ScanJobStatus.failed.value
         job.error_message = "Failed to dispatch task to worker (broker unavailable)"
         await session.commit()
@@ -409,7 +409,7 @@ async def trigger_preview(
             str(job.id),
             organization_id=await _project_org_id(session, project_id),
         )
-    except Exception:
+    except Exception:  # noqa: BLE001
         job.status = ScanJobStatus.failed.value
         job.error_message = "Failed to dispatch task to worker (broker unavailable)"
         await session.commit()
@@ -509,7 +509,7 @@ async def trigger_dry_run(
             str(job.id),
             organization_id=await _project_org_id(session, project_id),
         )
-    except Exception:
+    except Exception:  # noqa: BLE001
         job.status = ScanJobStatus.failed.value
         job.error_message = "Failed to dispatch task to worker (broker unavailable)"
         await session.commit()
@@ -633,7 +633,7 @@ async def trigger_scan(session: AsyncSession, slug: str, scan_id: uuid.UUID) -> 
             organization_id=await _project_org_id(session, config.project_id),
         )
         job.celery_task_id = enqueued.id
-    except Exception:
+    except Exception:  # noqa: BLE001
         job.status = ScanJobStatus.failed.value
         job.error_message = "Failed to dispatch task to worker (broker unavailable)"
         await session.commit()
@@ -696,7 +696,7 @@ async def trigger_metrics_replay(
             organization_id=await _project_org_id(session, config.project_id),
         )
         job.celery_task_id = enqueued.id
-    except Exception:
+    except Exception:  # noqa: BLE001
         job.status = ScanJobStatus.failed.value
         job.error_message = "Failed to dispatch task to worker (broker unavailable)"
         await session.commit()
@@ -749,7 +749,7 @@ async def cancel_scan_job(
 ) -> ScanJob:
     """Cancel an active (pending/running) scan job.
 
-    Marks the job ``cancelled`` and best-effort revokes the Celery task. A
+    Marks the job ``cancelled`` and best-effort cancels the queued job. A
     running task is not killed; it stops cooperatively at its next checkpoint,
     and every scan task has one: a metrics collection or replay polls this status
     at each chunk boundary and keeps the points it already wrote, while a catalog

@@ -131,7 +131,7 @@ def _stored_fact(item: dict[str, Any], org_slug: str | None) -> IncidentSummaryF
 
     Rows written before org-qualified links hold ``/p/{slug}/...`` hrefs. They
     are completed on read instead of rewritten: the organization slug is
-    immutable, and the hash never covered hrefs after ``d4e8f1a2b3c5``.
+    immutable, and the hash never covers hrefs.
     """
     fact = IncidentSummaryFact.model_validate(item)
     if org_slug is None or fact.href is None:

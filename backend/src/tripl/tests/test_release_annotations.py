@@ -15,18 +15,16 @@ import re
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
-from types import SimpleNamespace
-from typing import cast
 
 import pytest
 from _pytest.monkeypatch import MonkeyPatch
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.sql.dml import Insert
 
 from tripl.core.adapters.base import ColumnInfo
+from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.analyzers.event_generator import GenerationResult
 from tripl.models import Base
 from tripl.models.chart_annotation import ChartAnnotation
@@ -42,8 +40,9 @@ from tripl.services.release_annotations import (
     release_annotation_label,
     releases_to_annotate,
 )
-from tripl.tests.test_alert_digest_concurrency_pg import _engine_or_skip
-from tripl.tests.test_metrics_tasks import _create_scan_config
+from tripl.tests._catalog_seed import add_event
+from tripl.tests._metrics_world import _create_scan_config
+from tripl.tests._pg_url import _engine_or_skip
 from tripl.worker.tasks.metrics import tasks as metrics
 from tripl.worker.tasks.metrics.release_annotations import (
     RELEASE_LABEL_MAX_LENGTH,
@@ -194,56 +193,27 @@ def test_release_label_is_the_version_behind_a_fixed_prefix() -> None:
 # ── worker pass ───────────────────────────────────────────────────────────────
 
 
-@pytest.fixture
-def sync_session() -> Iterator[Session]:
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    try:
-        with Session(engine) as session:
-            yield session
-    finally:
-        engine.dispose()
-
-
-def _config(
-    project_id: uuid.UUID,
-    *,
-    scan_config_id: uuid.UUID | None = None,
-    app_version_column: str | None = "app_version",
-) -> ScanConfig:
-    # The pass reads only these attributes; a full ScanConfig needs a data source.
-    return cast(
-        ScanConfig,
-        SimpleNamespace(
-            id=scan_config_id or uuid.uuid4(),
-            project_id=project_id,
-            app_version_column=app_version_column,
-            app_version_active_share_min=None,
-            app_version_prerelease_pattern=None,
-        ),
-    )
-
-
-def _seed_project(session: Session) -> uuid.UUID:
-    project_id = uuid.uuid4()
-    session.add(Project(id=project_id, name="Releases", slug=f"rel-{project_id.hex[:8]}"))
+def _config(session: Session, *, app_version_column: str | None = "app_version") -> ScanConfig:
+    config = _create_scan_config(session)
+    config.app_version_column = app_version_column
     session.commit()
-    return project_id
+    return config
 
 
 def _seed_version_rows(
     session: Session,
-    scan_config_id: uuid.UUID,
+    config: ScanConfig,
     series: dict[str, dict[datetime, float]] | None = None,
     *,
     event_id: uuid.UUID | None = None,
 ) -> None:
-    event_id = event_id or uuid.uuid4()
+    if event_id is None:
+        event_id = add_event(session, config.project_id).id
     for version, by_bucket in (series or _rollout_series()).items():
         for bucket, count in by_bucket.items():
             session.add(
                 EventMetricBreakdown(
-                    scan_config_id=scan_config_id,
+                    scan_config_id=config.id,
                     event_id=event_id,
                     bucket=bucket,
                     breakdown_column="app_version",
@@ -264,9 +234,9 @@ def _annotations(session: Session, project_id: uuid.UUID) -> list[ChartAnnotatio
 
 
 def test_worker_creates_one_project_wide_release_annotation(sync_session: Session) -> None:
-    project_id = _seed_project(sync_session)
-    config = _config(project_id)
-    _seed_version_rows(sync_session, config.id)
+    config = _config(sync_session)
+    project_id = config.project_id
+    _seed_version_rows(sync_session, config)
 
     created = _sync_release_annotations(sync_session, config)
     sync_session.commit()
@@ -284,9 +254,9 @@ def test_worker_creates_one_project_wide_release_annotation(sync_session: Sessio
 
 
 def test_worker_pass_is_idempotent(sync_session: Session) -> None:
-    project_id = _seed_project(sync_session)
-    config = _config(project_id)
-    _seed_version_rows(sync_session, config.id)
+    config = _config(sync_session)
+    project_id = config.project_id
+    _seed_version_rows(sync_session, config)
 
     assert _sync_release_annotations(sync_session, config) == 1
     sync_session.commit()
@@ -297,11 +267,20 @@ def test_worker_pass_is_idempotent(sync_session: Session) -> None:
 
 
 def test_two_scans_of_one_project_mark_a_release_once(sync_session: Session) -> None:
-    project_id = _seed_project(sync_session)
-    first = _config(project_id)
-    second = _config(project_id)
-    _seed_version_rows(sync_session, first.id)
-    _seed_version_rows(sync_session, second.id)
+    first = _config(sync_session)
+    project_id = first.project_id
+    second = ScanConfig(
+        project_id=project_id,
+        data_source_id=first.data_source_id,
+        name="Second scan",
+        base_query=first.base_query,
+        time_column="time",
+        app_version_column="app_version",
+    )
+    sync_session.add(second)
+    sync_session.commit()
+    _seed_version_rows(sync_session, first)
+    _seed_version_rows(sync_session, second)
 
     assert _sync_release_annotations(sync_session, first) == 1
     assert _sync_release_annotations(sync_session, second) == 0
@@ -314,9 +293,9 @@ def test_release_uniqueness_ignores_manual_markers_with_the_same_label(
     sync_session: Session,
 ) -> None:
     """A person's own "Release 1.1.0" note does not block the automatic one."""
-    project_id = _seed_project(sync_session)
-    config = _config(project_id)
-    _seed_version_rows(sync_session, config.id)
+    config = _config(sync_session)
+    project_id = config.project_id
+    _seed_version_rows(sync_session, config)
     sync_session.add(
         ChartAnnotation(project_id=project_id, bucket=T0, label=release_annotation_label("1.1.0"))
     )
@@ -330,9 +309,9 @@ def test_release_uniqueness_ignores_manual_markers_with_the_same_label(
 
 
 def test_worker_pass_is_inert_without_an_app_version_column(sync_session: Session) -> None:
-    project_id = _seed_project(sync_session)
-    config = _config(project_id, app_version_column=None)
-    _seed_version_rows(sync_session, config.id)
+    config = _config(sync_session, app_version_column=None)
+    project_id = config.project_id
+    _seed_version_rows(sync_session, config)
 
     assert _sync_release_annotations(sync_session, config) == 0
     sync_session.commit()
@@ -341,22 +320,22 @@ def test_worker_pass_is_inert_without_an_app_version_column(sync_session: Sessio
 
 
 def test_worker_pass_is_inert_without_version_rows(sync_session: Session) -> None:
-    project_id = _seed_project(sync_session)
+    config = _config(sync_session)
 
-    assert _sync_release_annotations(sync_session, _config(project_id)) == 0
-    assert _annotations(sync_session, project_id) == []
+    assert _sync_release_annotations(sync_session, config) == 0
+    assert _annotations(sync_session, config.project_id) == []
 
 
 def test_a_version_whose_label_would_overflow_the_column_is_skipped(
     sync_session: Session,
 ) -> None:
     """Versions hold up to 500 characters, labels 200: skip, never truncate."""
-    project_id = _seed_project(sync_session)
-    config = _config(project_id)
+    config = _config(sync_session)
+    project_id = config.project_id
     long_version = "2." + "1" * RELEASE_LABEL_MAX_LENGTH
     series = _rollout_series()
     series[long_version] = {bucket: 500 for bucket in _hours(HOURS)[50:]}
-    _seed_version_rows(sync_session, config.id, series)
+    _seed_version_rows(sync_session, config, series)
 
     assert _sync_release_annotations(sync_session, config) == 1
     sync_session.commit()
@@ -367,11 +346,11 @@ def test_a_version_whose_label_would_overflow_the_column_is_skipped(
 def test_one_failing_insert_does_not_drop_the_other_markers(
     sync_session: Session, monkeypatch: MonkeyPatch
 ) -> None:
-    project_id = _seed_project(sync_session)
-    config = _config(project_id)
+    config = _config(sync_session)
+    project_id = config.project_id
     series = _rollout_series()
     series["1.2.0"] = {bucket: 500 for bucket in _hours(HOURS)[50:]}
-    _seed_version_rows(sync_session, config.id, series)
+    _seed_version_rows(sync_session, config, series)
 
     real_execute = sync_session.execute
     failed: list[bool] = []
@@ -394,17 +373,6 @@ def test_one_failing_insert_does_not_drop_the_other_markers(
 
 
 # ── collect_metrics hook ──────────────────────────────────────────────────────
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    # A file, not :memory:: collect_metrics opens several sessions of its own.
-    engine = create_engine(f"sqlite:///{tmp_path / 'release_annotations.db'}")
-    Base.metadata.create_all(engine)
-    try:
-        yield sessionmaker(engine, expire_on_commit=False)
-    finally:
-        engine.dispose()
 
 
 def test_collect_metrics_runs_the_release_annotation_pass(
@@ -481,8 +449,7 @@ def test_collect_metrics_runs_the_release_annotation_pass(
         def close(self) -> None:
             return None
 
-    monkeypatch.setattr(metrics, "_get_sync_session", sync_session_factory)
-    monkeypatch.setattr(metrics, "_build_adapter", lambda ds: FakeAdapter())
+    set_adapter_factory(lambda ds: FakeAdapter())
     monkeypatch.setattr(
         metrics,
         "_resolve_collection_window",
@@ -573,7 +540,7 @@ def test_release_sync_on_postgres_infers_the_partial_unique_index(pg_session: Se
     pg_session.flush()
     pg_session.add_all([event, config])
     pg_session.commit()
-    _seed_version_rows(pg_session, config.id, event_id=event.id)
+    _seed_version_rows(pg_session, config, event_id=event.id)
 
     assert _sync_release_annotations(pg_session, config) == 1
     pg_session.commit()

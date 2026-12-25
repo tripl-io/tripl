@@ -4,9 +4,9 @@ Three entry points, ONE delivery routine (:func:`_deliver`):
 
 * ``send_notification_emails`` — the INSTANT path. Enqueued with the ids a
   ``notify`` call just committed (:func:`enqueue_notification_emails`), and run
-  every minute by beat with no ids as a sweep, so a lost enqueue only delays
+  every minute by the scheduler with no ids as a sweep, so a lost enqueue only delays
   an email instead of dropping it. One email per notification.
-* ``send_notification_digest("daily" | "weekly")`` — the digest beat tasks.
+* ``send_notification_digest("daily" | "weekly")`` — the scheduled digest tasks.
   One email per user and organization (each organization mails through its own
   relay, F20 PR9), grouping what is still unread and not yet emailed.
 
@@ -66,7 +66,7 @@ logger = logging.getLogger(__name__)
 # How far back each path looks. The instant sweep only retries recent rows, so
 # an address that keeps failing (or SMTP configured weeks later) does not turn
 # into a burst of stale one-by-one emails; a digest covers its own period plus
-# slack for a missed beat.
+# slack for a missed tick.
 INSTANT_LOOKBACK = timedelta(hours=24)
 DIGEST_LOOKBACK: dict[str, timedelta] = {
     EmailMode.daily.value: timedelta(days=3),
@@ -112,7 +112,7 @@ class _Row:
 
 @worker_task(name="tripl.worker.tasks.notification_email.send_notification_emails", lane="fast")
 def send_notification_emails(notification_ids: list[str] | None = None) -> dict[str, object]:
-    """Instant emails: for ``notification_ids``, or (beat, no ids) a sweep of recent rows."""
+    """Instant emails: for ``notification_ids``, or (scheduled, no ids) a sweep of recent rows."""
     ids = _parse_ids(notification_ids) if notification_ids is not None else None
     session = _get_sync_session()
     try:
@@ -123,7 +123,7 @@ def send_notification_emails(notification_ids: list[str] | None = None) -> dict[
 
 @worker_task(name="tripl.worker.tasks.notification_email.send_notification_digest", lane="fast")
 def send_notification_digest(mode: str) -> dict[str, object]:
-    """The daily / weekly digest (beat ``send-notification-digest-daily`` / ``-weekly``)."""
+    """The daily / weekly digest (scheduled ``send-notification-digest-daily`` / ``-weekly``)."""
     if mode not in DIGEST_LOOKBACK:
         return {"status": "invalid_mode", "mode": mode}
     session = _get_sync_session()
@@ -137,7 +137,7 @@ def enqueue_notification_emails(notification_ids: Iterable[uuid.UUID]) -> None:
     """Queue the instant path for rows a ``notify`` call just COMMITTED; never raises.
 
     Safe to call for every notification: the task itself decides who wants an
-    instant email. The per-minute sweep is the safety net, so a broker hiccup
+    instant email. The per-minute sweep is the safety net, so a failed enqueue
     here only delays an email.
     """
     ids = [str(notification_id) for notification_id in notification_ids]
@@ -145,7 +145,7 @@ def enqueue_notification_emails(notification_ids: Iterable[uuid.UUID]) -> None:
         return
     try:
         send_notification_emails.delay(ids)
-    except Exception:  # noqa: BLE001 — never fail the write that produced the rows
+    except Exception:  # never fail the write that produced the rows
         logger.exception("Could not enqueue notification emails for %d row(s)", len(ids))
 
 
@@ -371,7 +371,7 @@ def _release(session: Session, row_ids: list[uuid.UUID], *, stamp: datetime) -> 
             .execution_options(synchronize_session=False)
         )
         session.commit()
-    except Exception:  # noqa: BLE001 — the rows stay stamped; worst case one email is lost
+    except Exception:  # the rows stay stamped; worst case one email is lost
         logger.exception("Could not release %d notification email claim(s)", len(row_ids))
         session.rollback()
 

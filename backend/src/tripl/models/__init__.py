@@ -197,6 +197,6 @@ __all__ = [
 
 # Extensions' model modules, named by the ``tripl.models`` entry point group:
 # imported last, so their relationships resolve against the core's mappers.
-from tripl.extensions import import_model_modules  # noqa: E402
+from tripl.extensions import import_model_modules
 
 import_model_modules()

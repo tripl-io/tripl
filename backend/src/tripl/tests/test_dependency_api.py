@@ -15,8 +15,8 @@ from sqlalchemy import select
 from tripl.models.event import Event
 from tripl.models.event_type import EventType
 from tripl.tests._members import add_member_by_slug
+from tripl.tests._plan_dependencies import seed_dependency_plan
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_dependency_service import seed_dependency_plan
 
 PASSWORD = "Password123!"
 

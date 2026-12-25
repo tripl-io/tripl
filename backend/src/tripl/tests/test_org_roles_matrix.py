@@ -18,61 +18,28 @@ import uuid
 from collections.abc import AsyncIterator
 
 import pytest
-from httpx import ASGITransport, AsyncClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete
 from starlette.requests import Request
 
 from tripl.api import deps
-from tripl.main import app
 from tripl.middleware.org_context import OrgRef, bound_org
 from tripl.models.domain_enums import OrganizationRole
 from tripl.models.organization import (
     DEFAULT_ORG_ID,
     DEFAULT_ORG_SLUG,
     Organization,
-    OrganizationMember,
 )
-from tripl.models.project import Project
 from tripl.models.user import User
 from tripl.services import project_access, user_service
-from tripl.tests._members import add_member_by_slug, add_org_member
+from tripl.tests._members import add_member_by_slug
+from tripl.tests._org_roles import _create_project, _leave_org, _project_id, _set_org_role, _user
+from tripl.tests._people import People
 from tripl.tests.conftest import TestSessionLocal
 
-PASSWORD = "Password123!"
 ACME_ID = uuid.UUID("00000000-0000-0000-0000-0000000ac3e2")
 ACME_SLUG = "acme"
 ACME = OrgRef(id=ACME_ID, slug=ACME_SLUG)
 DEFAULT = OrgRef(id=DEFAULT_ORG_ID, slug=DEFAULT_ORG_SLUG)
-
-
-def _new_client() -> AsyncClient:
-    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
-
-
-class People:
-    """Clients with their own cookie jars, created on demand."""
-
-    def __init__(self) -> None:
-        self.clients: dict[str, AsyncClient] = {}
-        self.ids: dict[str, uuid.UUID] = {}
-
-    async def register(self, name: str) -> AsyncClient:
-        client = _new_client()
-        resp = await client.post(
-            "/api/v1/auth/register",
-            json={"email": f"{name}@example.com", "password": PASSWORD, "name": name},
-        )
-        assert resp.status_code == 201, resp.text
-        self.clients[name] = client
-        self.ids[name] = uuid.UUID(resp.json()["id"])
-        return client
-
-    def __getitem__(self, name: str) -> AsyncClient:
-        return self.clients[name]
-
-    async def aclose(self) -> None:
-        for client in self.clients.values():
-            await client.aclose()
 
 
 @pytest.fixture
@@ -84,47 +51,10 @@ async def people() -> AsyncIterator[People]:
     await crowd.aclose()
 
 
-async def _set_org_role(user_id: uuid.UUID, role: str, org_id: uuid.UUID = DEFAULT_ORG_ID) -> None:
-    async with TestSessionLocal() as session:
-        await add_org_member(session, user_id, role, org_id=org_id)
-
-
-async def _leave_org(user_id: uuid.UUID, org_id: uuid.UUID = DEFAULT_ORG_ID) -> None:
-    async with TestSessionLocal() as session:
-        await session.execute(
-            delete(OrganizationMember).where(
-                OrganizationMember.organization_id == org_id,
-                OrganizationMember.user_id == user_id,
-            )
-        )
-        await session.commit()
-
-
 async def _add_acme() -> None:
     async with TestSessionLocal() as session:
         session.add(Organization(id=ACME_ID, slug=ACME_SLUG, name="Acme"))
         await session.commit()
-
-
-async def _project_id(slug: str, org_id: uuid.UUID = DEFAULT_ORG_ID) -> uuid.UUID:
-    async with TestSessionLocal() as session:
-        project_id = await session.scalar(
-            select(Project.id).where(Project.slug == slug, Project.organization_id == org_id)
-        )
-    assert project_id is not None
-    return project_id
-
-
-async def _user(user_id: uuid.UUID) -> User:
-    async with TestSessionLocal() as session:
-        user = await session.get(User, user_id)
-    assert user is not None
-    return user
-
-
-async def _create_project(client: AsyncClient, slug: str, prefix: str = "/api/v1") -> None:
-    resp = await client.post(f"{prefix}/projects", json={"name": slug, "slug": slug})
-    assert resp.status_code == 201, resp.text
 
 
 # ── the role matrix ─────────────────────────────────────────────────────────

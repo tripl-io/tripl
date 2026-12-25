@@ -14,8 +14,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-from sqlalchemy import create_engine, select
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from tripl.core.adapters.base import ColumnInfo
 from tripl.core.adapters.clickhouse import ClickHouseAdapter
@@ -39,7 +39,6 @@ from tripl.core.property_schema import (
     validate_property_schema,
 )
 from tripl.json_paths import build_json_value, flatten_json_paths, object_property_paths
-from tripl.models import Base
 from tripl.models.event import Event
 from tripl.models.event_field_value import EventFieldValue
 from tripl.models.event_type import EventType
@@ -49,7 +48,6 @@ from tripl.models.property_drift import PropertyDrift, PropertyDriftKind
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
 from tripl.models.variable_value import VariableValue
-from tripl.tests._sqlite import enable_sqlite_foreign_keys
 from tripl.worker.variable_sweep import retire_unused_variables
 
 # --- The fold ------------------------------------------------------------------
@@ -469,7 +467,7 @@ def test_merge_nested_changes() -> None:
     assert len(merge_nested_changes([], [*kept, *more])) == NESTED_CHANGES_MAX
 
 
-def test_nested_flapping_unions_changes_and_schema(session: Session, catalog) -> None:
+def test_nested_flapping_unions_changes_and_schema(sync_session: Session, catalog) -> None:
     import asyncio
 
     from tripl.models.property_drift import PropertyDrift
@@ -477,7 +475,7 @@ def test_nested_flapping_unions_changes_and_schema(session: Session, catalog) ->
     from tripl.worker.tasks.metrics.catalog_sync import _detect_type_drifts
 
     project, _, _ = catalog
-    config = _scan_config(session, project)
+    config = _scan_config(sync_session, project)
     user = Variable(
         id=uuid.uuid4(),
         project_id=project.id,
@@ -493,8 +491,8 @@ def test_nested_flapping_unions_changes_and_schema(session: Session, catalog) ->
         description="Who signed up",
         excluded_from_scans=False,
     )
-    session.add(user)
-    session.commit()
+    sync_session.add(user)
+    sync_session.commit()
     scans = [
         [{"id": "u1", "plan": "pro", "seats": 3}],  # an optional key appears
         [{"id": "u2", "plan": "free"}],  # agrees
@@ -503,18 +501,18 @@ def test_nested_flapping_unions_changes_and_schema(session: Session, catalog) ->
 
     def run(samples: list[dict[str, Any]]) -> int:
         detected = _detect_type_drifts(
-            session,
+            sync_session,
             project_id=project.id,
             branch_id=None,
             scan_config_id=config.id,
             types={"payload": {"user": infer_property_type(samples)}},  # type: ignore[dict-item]
             objects={"payload": {"user": samples}},
         )
-        session.commit()
+        sync_session.commit()
         return detected
 
     assert [run(samples) for samples in scans] == [1, 0, 1]
-    [row] = session.execute(select(PropertyDrift)).scalars()
+    [row] = sync_session.execute(select(PropertyDrift)).scalars()
     assert row.detail["nested_changes"] == [
         {"path": "plan", "change": "missing_required"},
         {"path": "seats", "change": "new_key"},
@@ -528,10 +526,10 @@ def test_nested_flapping_unions_changes_and_schema(session: Session, catalog) ->
     # _accept leaves the session alone for a type change.
     asyncio.run(_accept(None, row, user))  # type: ignore[arg-type]
     row.status = "accepted"
-    session.commit()
+    sync_session.commit()
     assert user.json_schema == observed_schema
     assert [run(samples) for samples in scans] == [0, 0, 0]
-    [after] = session.execute(select(PropertyDrift)).scalars()
+    [after] = sync_session.execute(select(PropertyDrift)).scalars()
     assert (after.id, after.status) == (row.id, "accepted")
 
 
@@ -700,30 +698,15 @@ def test_postgres_keeps_non_empty_object_nodes_when_asked() -> None:
 
 
 @pytest.fixture
-def session():
-    engine = create_engine("sqlite:///:memory:")
-    enable_sqlite_foreign_keys(engine)
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    db = factory()
-    try:
-        yield db
-    finally:
-        db.close()
-        Base.metadata.drop_all(engine)
-        engine.dispose()
-
-
-@pytest.fixture
-def catalog(session: Session):
+def catalog(sync_session: Session):
     project = Project(id=uuid.uuid4(), name="Objects", slug="objects", description="")
-    session.add(project)
-    session.flush()
+    sync_session.add(project)
+    sync_session.flush()
     event_type = EventType(
         id=uuid.uuid4(), project_id=project.id, name="pv", display_name="PV", description=""
     )
-    session.add(event_type)
-    session.flush()
+    sync_session.add(event_type)
+    sync_session.flush()
     fields = {
         "screen": FieldDefinition(
             id=uuid.uuid4(),
@@ -742,8 +725,8 @@ def catalog(session: Session):
             order=1,
         ),
     }
-    session.add_all(fields.values())
-    session.commit()
+    sync_session.add_all(fields.values())
+    sync_session.commit()
     return project, event_type, fields
 
 
@@ -801,24 +784,24 @@ def _payload(session: Session, event: Event, fields: dict[str, FieldDefinition])
 
 
 def test_a_scan_mints_one_object_property_and_references_it_whole(
-    session: Session, catalog
+    sync_session: Session, catalog
 ) -> None:
     project, event_type, fields = catalog
     paths = ["screen", "user.address.city", "user.id"]
     analysis = _analysis([(paths, 10)])
 
-    result = generate_events(session, project.id, event_type.id, analysis, fields)
-    session.commit()
+    result = generate_events(sync_session, project.id, event_type.id, analysis, fields)
+    sync_session.commit()
 
-    variables = _variables(session)
+    variables = _variables(sync_session)
     assert set(variables) == {"payload.screen", "payload.user"}
     user = variables["payload.user"]
     assert (user.variable_type, user.json_schema) == ("json", {"type": "object"})
     assert user.description == SCAN_PROVENANCE_DESCRIPTION
     assert result.variables_created == 2
 
-    event = session.execute(select(Event)).scalar_one()
-    assert _payload(session, event, fields) == {
+    event = sync_session.execute(select(Event)).scalar_one()
+    assert _payload(sync_session, event, fields) == {
         "screen": f"${{{variables['payload.screen'].name}}}",
         "user": f"${{{user.name}}}",
     }
@@ -827,7 +810,7 @@ def test_a_scan_mints_one_object_property_and_references_it_whole(
     assert event.source_name == render_default_event_name(
         [("payload", build_json_value("payload", paths))]
     )
-    context = session.execute(
+    context = sync_session.execute(
         select(VariableValue).where(VariableValue.variable_id == user.id)
     ).scalar_one()
     assert context.source_column == "payload.user"
@@ -835,7 +818,7 @@ def test_a_scan_mints_one_object_property_and_references_it_whole(
 
 
 def test_an_object_property_gets_the_presence_of_rows_carrying_it(
-    session: Session, catalog
+    sync_session: Session, catalog
 ) -> None:
     project, event_type, fields = catalog
     analysis = _analysis(
@@ -848,25 +831,25 @@ def test_an_object_property_gets_the_presence_of_rows_carrying_it(
     )
 
     generate_events(
-        session, project.id, event_type.id, analysis, fields, event_name_format="{screen}"
+        sync_session, project.id, event_type.id, analysis, fields, event_name_format="{screen}"
     )
-    session.commit()
+    sync_session.commit()
 
-    variables = _variables(session)
+    variables = _variables(sync_session)
     assert set(variables) == {"payload.user", "payload.x"}
-    event = session.execute(select(Event)).scalar_one()
-    assert _payload(session, event, fields) == {
+    event = sync_session.execute(select(Event)).scalar_one()
+    assert _payload(sync_session, event, fields) == {
         "user": f"${{{variables['payload.user'].name}}}",
         "x": f"${{{variables['payload.x'].name}}}",
     }
     rates = {
         row.variable_id: row.presence_rate
-        for row in session.execute(select(VariableValue)).scalars()
+        for row in sync_session.execute(select(VariableValue)).scalars()
     }
     assert rates == {variables["payload.user"].id: 0.5, variables["payload.x"].id: 0.5}
 
 
-def test_kept_values_and_name_placeholders_stay_dotted(session: Session, catalog) -> None:
+def test_kept_values_and_name_placeholders_stay_dotted(sync_session: Session, catalog) -> None:
     project, event_type, fields = catalog
     paths = ["ctx.os.name", "ctx.os.version", "user.id", "user.type"]
     analysis = _analysis(
@@ -978,76 +961,82 @@ def _legacy_catalog(
 
 
 def test_a_rescan_folds_the_dotted_properties_an_older_scan_minted(
-    session: Session, catalog
+    sync_session: Session, catalog
 ) -> None:
     project, event_type, fields = catalog
     paths = ["screen", "user.id", "user.plan"]
-    event, old = _legacy_catalog(session, catalog, paths)
+    event, old = _legacy_catalog(sync_session, catalog, paths)
 
-    result = generate_events(session, project.id, event_type.id, _analysis([(paths, 3)]), fields)
-    session.commit()
+    result = generate_events(
+        sync_session, project.id, event_type.id, _analysis([(paths, 3)]), fields
+    )
+    sync_session.commit()
 
     # Same event, re-planned in place.
     assert result.events_created == 0
-    assert session.execute(select(Event)).scalars().all() == [event]
-    user = _variables(session)["payload.user"]
-    assert _payload(session, event, fields) == {
+    assert sync_session.execute(select(Event)).scalars().all() == [event]
+    user = _variables(sync_session)["payload.user"]
+    assert _payload(sync_session, event, fields) == {
         "screen": f"${{{old['payload.screen'].name}}}",
         "user": f"${{{user.name}}}",
     }
     # The dotted leaves lost their token and their contexts ...
     orphaned = {old["payload.user.id"].id, old["payload.user.plan"].id}
-    assert not session.execute(
+    assert not sync_session.execute(
         select(VariableValue).where(VariableValue.variable_id.in_(orphaned))
     ).all()
 
     # ... and the sweep that retires every orphaned scan-owned property takes them.
-    retired = retire_unused_variables(session, project_id=project.id, branch_id=None)
-    session.commit()
+    retired = retire_unused_variables(sync_session, project_id=project.id, branch_id=None)
+    sync_session.commit()
     assert retired == 2
-    assert set(_variables(session)) == {"payload.screen", "payload.user"}
+    assert set(_variables(sync_session)) == {"payload.screen", "payload.user"}
 
 
 @pytest.mark.parametrize("claim", ["edited", "listed"])
 def test_a_rescan_never_folds_away_a_property_a_person_made_theirs(
-    session: Session, catalog, claim: str
+    sync_session: Session, catalog, claim: str
 ) -> None:
     project, event_type, fields = catalog
     paths = ["user.id", "user.plan", "user.geo.lat", "user.geo.lon"]
     kwargs = {claim: "payload.user.plan"}
-    event, old = _legacy_catalog(session, catalog, paths, **kwargs)  # type: ignore[arg-type]
+    event, old = _legacy_catalog(sync_session, catalog, paths, **kwargs)  # type: ignore[arg-type]
 
-    generate_events(session, project.id, event_type.id, _analysis([(paths, 3)]), fields)
-    session.commit()
+    generate_events(sync_session, project.id, event_type.id, _analysis([(paths, 3)]), fields)
+    sync_session.commit()
 
-    geo = _variables(session)["payload.user.geo"]
+    geo = _variables(sync_session)["payload.user.geo"]
     # ``user.plan`` keeps naming its property, so ``user`` cannot fold; its
     # sibling leaf stays a leaf and ``user.geo`` folds on its own.
-    assert _payload(session, event, fields) == {
+    assert _payload(sync_session, event, fields) == {
         "user": {
             "geo": f"${{{geo.name}}}",
             "id": f"${{{old['payload.user.id'].name}}}",
             "plan": f"${{{old['payload.user.plan'].name}}}",
         }
     }
-    retire_unused_variables(session, project_id=project.id, branch_id=None)
-    session.commit()
-    assert set(_variables(session)) == {"payload.user.id", "payload.user.plan", "payload.user.geo"}
+    retire_unused_variables(sync_session, project_id=project.id, branch_id=None)
+    sync_session.commit()
+    assert set(_variables(sync_session)) == {
+        "payload.user.id",
+        "payload.user.plan",
+        "payload.user.geo",
+    }
 
 
-def test_an_authored_template_is_never_rewritten(session: Session, catalog) -> None:
+def test_an_authored_template_is_never_rewritten(sync_session: Session, catalog) -> None:
     project, event_type, fields = catalog
     paths = ["user.id", "user.plan"]
-    event, _old = _legacy_catalog(session, catalog, paths)
-    stored = session.execute(select(EventFieldValue)).scalar_one()
+    event, _old = _legacy_catalog(sync_session, catalog, paths)
+    stored = sync_session.execute(select(EventFieldValue)).scalar_one()
     stored.is_authored = True
     before = stored.value
-    session.commit()
+    sync_session.commit()
 
-    generate_events(session, project.id, event_type.id, _analysis([(paths, 3)]), fields)
-    session.commit()
+    generate_events(sync_session, project.id, event_type.id, _analysis([(paths, 3)]), fields)
+    sync_session.commit()
 
-    assert session.execute(select(EventFieldValue.value)).scalar_one() == before
+    assert sync_session.execute(select(EventFieldValue.value)).scalar_one() == before
 
 
 # --- Catalog sync: sampling objects, refining the schema -------------------------------
@@ -1081,7 +1070,7 @@ def _scan_config(session: Session, project: Project):
 
 
 def test_the_sampler_asks_for_objects_only_for_an_object_property(
-    session: Session, catalog
+    sync_session: Session, catalog
 ) -> None:
     from tripl.worker.tasks.metrics.catalog_sync import (
         _apply_inferred_types,
@@ -1090,9 +1079,9 @@ def test_the_sampler_asks_for_objects_only_for_an_object_property(
     )
 
     project, event_type, fields = catalog
-    config = _scan_config(session, project)
-    generate_events(session, project.id, event_type.id, _analysis([(["user.id"], 2)]), fields)
-    session.commit()
+    config = _scan_config(sync_session, project)
+    generate_events(sync_session, project.id, event_type.id, _analysis([(["user.id"], 2)]), fields)
+    sync_session.commit()
 
     calls: list[dict[str, object]] = []
 
@@ -1105,7 +1094,7 @@ def test_the_sampler_asks_for_objects_only_for_an_object_property(
 
     def sample():
         return _collect_json_path_samples(
-            session,
+            sync_session,
             adapter=_Adapter(),
             config=config,
             columns=[ColumnInfo("payload", "JSON")],
@@ -1128,10 +1117,10 @@ def test_the_sampler_asks_for_objects_only_for_an_object_property(
     assert sampling.types == {"payload": {"user": ("json", expected_schema)}}
 
     typed = _apply_inferred_types(
-        session, project_id=project.id, branch_id=None, types=sampling.types
+        sync_session, project_id=project.id, branch_id=None, types=sampling.types
     )
-    session.commit()
-    user = _variables(session)["payload.user"]
+    sync_session.commit()
+    user = _variables(sync_session)["payload.user"]
     assert typed == 1
     assert user.json_schema == expected_schema
     # Still the scan's: the sweep and diff housekeeping read it as untouched.
@@ -1139,16 +1128,18 @@ def test_the_sampler_asks_for_objects_only_for_an_object_property(
 
     # Refined once. A later sample with another key is drift, not a rewrite.
     later = {"payload": {"user": ("json", {"type": "object"})}}
-    assert _apply_inferred_types(session, project_id=project.id, branch_id=None, types=later) == 0
+    assert (
+        _apply_inferred_types(sync_session, project_id=project.id, branch_id=None, types=later) == 0
+    )
     detected = _detect_type_drifts(
-        session,
+        sync_session,
         project_id=project.id,
         branch_id=None,
         scan_config_id=config.id,
         types={"payload": {"user": infer_property_type([{"id": "u3", "seats": 2}])}},  # type: ignore[dict-item]
         objects={"payload": {"user": [{"id": "u3", "seats": 2}]}},
     )
-    session.commit()
+    sync_session.commit()
     assert detected == 1
     assert user.json_schema == expected_schema
 
@@ -1164,7 +1155,7 @@ def test_the_sampler_asks_for_objects_only_for_an_object_property(
     ],
 )
 def test_objects_mixed_with_strings_or_arrays_are_a_type_change(
-    session: Session, catalog, others: list[str], observed: list[str]
+    sync_session: Session, catalog, others: list[str], observed: list[str]
 ) -> None:
     from tripl.worker.tasks.metrics.catalog_sync import (
         _collect_json_path_samples,
@@ -1172,9 +1163,9 @@ def test_objects_mixed_with_strings_or_arrays_are_a_type_change(
     )
 
     project, event_type, fields = catalog
-    config = _scan_config(session, project)
-    generate_events(session, project.id, event_type.id, _analysis([(["user.id"], 2)]), fields)
-    session.commit()
+    config = _scan_config(sync_session, project)
+    generate_events(sync_session, project.id, event_type.id, _analysis([(["user.id"], 2)]), fields)
+    sync_session.commit()
 
     class _Adapter:
         json_path_samples_are_text = True
@@ -1183,7 +1174,7 @@ def test_objects_mixed_with_strings_or_arrays_are_a_type_change(
             return {"payload": {"user": ['{"id":"u1"}', *others]}}
 
     sampling = _collect_json_path_samples(
-        session,
+        sync_session,
         adapter=_Adapter(),
         config=config,
         columns=[ColumnInfo("payload", "JSON")],
@@ -1192,7 +1183,7 @@ def test_objects_mixed_with_strings_or_arrays_are_a_type_change(
         time_to_dt=datetime(2026, 9, 1, 1, tzinfo=UTC),
     )
     detected = _detect_type_drifts(
-        session,
+        sync_session,
         project_id=project.id,
         branch_id=None,
         scan_config_id=config.id,
@@ -1201,26 +1192,26 @@ def test_objects_mixed_with_strings_or_arrays_are_a_type_change(
         # getattr: so the test fails on the finding, not on the field.
         **({"mixed_objects": sampling.mixed_objects} if hasattr(sampling, "mixed_objects") else {}),
     )
-    session.commit()
+    sync_session.commit()
     assert detected == 1
-    row = session.execute(select(PropertyDrift)).scalar_one()
+    row = sync_session.execute(select(PropertyDrift)).scalar_one()
     assert row.detail["expected_type"] == "json"
     assert row.detail["observed_type"] == (observed or ["json"])[0]
     assert row.detail["observed_types"] == ["json", *observed]
 
 
-def test_a_person_typed_object_property_is_never_refined(session: Session, catalog) -> None:
+def test_a_person_typed_object_property_is_never_refined(sync_session: Session, catalog) -> None:
     from tripl.worker.tasks.metrics.catalog_sync import _apply_inferred_types
 
     project, event_type, fields = catalog
-    generate_events(session, project.id, event_type.id, _analysis([(["user.id"], 2)]), fields)
-    user = _variables(session)["payload.user"]
+    generate_events(sync_session, project.id, event_type.id, _analysis([(["user.id"], 2)]), fields)
+    user = _variables(sync_session)["payload.user"]
     user.description = "The signed-in user"
-    session.commit()
+    sync_session.commit()
 
     types = {"payload": {"user": infer_property_type([{"id": "u1"}])}}
     assert (
-        _apply_inferred_types(session, project_id=project.id, branch_id=None, types=types)  # type: ignore[arg-type]
+        _apply_inferred_types(sync_session, project_id=project.id, branch_id=None, types=types)  # type: ignore[arg-type]
         == 0
     )
     assert user.json_schema == {"type": "object"}
@@ -1253,13 +1244,13 @@ def test_replay_never_extracts_an_object_property_as_a_grouping_value() -> None:
     assert paths == {"props": ["plan"]}
 
 
-def test_a_leaf_sampler_is_called_as_it_always_was(session: Session, catalog) -> None:
+def test_a_leaf_sampler_is_called_as_it_always_was(sync_session: Session, catalog) -> None:
     from tripl.worker.tasks.metrics.catalog_sync import _collect_json_path_samples
 
     project, event_type, fields = catalog
-    config = _scan_config(session, project)
-    generate_events(session, project.id, event_type.id, _analysis([(["plan"], 2)]), fields)
-    session.commit()
+    config = _scan_config(sync_session, project)
+    generate_events(sync_session, project.id, event_type.id, _analysis([(["plan"], 2)]), fields)
+    sync_session.commit()
 
     calls: list[dict[str, object]] = []
 
@@ -1269,7 +1260,7 @@ def test_a_leaf_sampler_is_called_as_it_always_was(session: Session, catalog) ->
             return {"payload": {"plan": ["pro"]}}
 
     _collect_json_path_samples(
-        session,
+        sync_session,
         adapter=_Adapter(),
         config=config,
         columns=[ColumnInfo("payload", "JSON")],

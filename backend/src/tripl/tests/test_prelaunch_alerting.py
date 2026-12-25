@@ -14,7 +14,7 @@ import pytest
 from httpx import AsyncClient
 
 from tripl.services._alerting_deliveries import INBOX_SCOPE_NAME_LIMIT
-from tripl.tests.test_alerting import _inbox_item, _seed_inbox_delivery, _seed_inbox_fixture
+from tripl.tests._alert_world import _inbox_item, _seed_inbox_delivery, _seed_inbox_fixture
 
 
 async def _new_project(client: AsyncClient, slug: str) -> uuid.UUID:

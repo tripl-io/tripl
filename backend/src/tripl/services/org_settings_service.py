@@ -119,7 +119,7 @@ HOSTED_LOCAL_STORAGE_REFUSED = (
 _BUCKET_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]$")
 _REQUIRED_CREDENTIAL_KEYS: tuple[str, ...] = ("type", "client_email", "private_key")
 
-#: The Celery task a change of an organization's embedding identity enqueues.
+#: The worker task a change of an organization's embedding identity enqueues.
 ORG_REINDEX_TASK = "tripl.worker.tasks.search.reindex_org_search_documents"
 
 #: The operator's embedding endpoint is ``SEARCH_EMBEDDING_BASE_URL``, never a
@@ -383,7 +383,7 @@ def _check_service_account(raw: str) -> None:
         service_account.Credentials.from_service_account_info(pinned)  # type: ignore[no-untyped-call]
     except ImportError:  # pragma: no cover - google-cloud-storage is a dependency
         return
-    except Exception as exc:  # noqa: BLE001 - never echo the key back
+    except Exception as exc:  # never echo the key back
         raise HTTPException(
             status_code=422, detail="The GCS service-account key could not be loaded."
         ) from exc
@@ -504,7 +504,7 @@ async def _check_embedding_dimensions(
     checked. One that inherits the operator's endpoint is not probed over HTTP
     (the operator's infrastructure), but switching embeddings on still needs a
     config that can embed at all — a supported provider and a key — or its
-    whole corpus would go ``pending`` and be chased every beat for nothing.
+    whole corpus would go ``pending`` and be chased on every tick for nothing.
     """
     prospective = app_settings_service.apply_org_override_changes(
         await app_settings_service.get_org_overrides(session, scope), changes

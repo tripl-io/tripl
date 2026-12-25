@@ -13,21 +13,19 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any, cast
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import create_engine, delete, select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.api.deps import get_current_user
 from tripl.core.adapters.base import ColumnInfo
+from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.analyzers.event_generator import GenerationResult
 from tripl.main import app
-from tripl.models import Base
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.data_source import DataSource
 from tripl.models.event import Event
@@ -41,13 +39,8 @@ from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
 from tripl.models.user import User
 from tripl.tests._members import PASSWORD_HASH_PLACEHOLDER
-from tripl.tests._sqlite import enable_sqlite_foreign_keys
+from tripl.tests._metrics_world import _ANOMALY_BASE, _seed_alert_rule, _seed_anomaly_scan_state
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_metrics_tasks import (
-    _ANOMALY_BASE,
-    _seed_alert_rule,
-    _seed_anomaly_scan_state,
-)
 from tripl.worker.tasks.alerts import send_alert_delivery
 from tripl.worker.tasks.metrics import tasks as metrics_tasks
 from tripl.worker.tasks.metrics.attribution import (
@@ -60,20 +53,6 @@ from tripl.worker.tasks.metrics.attribution import (
 _BASE = datetime(2026, 9, 1, 0, 0, tzinfo=UTC)
 _FLAGGED = _BASE + timedelta(hours=4)
 _WINDOW = (_BASE, _BASE + timedelta(hours=5))
-
-
-@pytest.fixture
-def sync_session(tmp_path: Path) -> Iterator[Session]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'attribution.db'}")
-    enable_sqlite_foreign_keys(engine)
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        with factory() as session:
-            yield session
-    finally:
-        Base.metadata.drop_all(engine)
-        engine.dispose()
 
 
 def _seed_scan(
@@ -380,25 +359,13 @@ def test_values_seen_in_under_half_the_baseline_fold_into_other(sync_session: Se
 # ── collect_metrics: stored before the alert snapshot ────────────────────────
 
 
-@pytest.fixture
-def collect_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    # A file, not :memory:: collect_metrics opens several sessions of its own.
-    engine = create_engine(f"sqlite:///{tmp_path / 'attribution_collect.db'}")
-    Base.metadata.create_all(engine)
-    try:
-        yield sessionmaker(engine, expire_on_commit=False)
-    finally:
-        Base.metadata.drop_all(engine)
-        engine.dispose()
-
-
 def test_collect_metrics_stores_the_attribution_before_the_alert_snapshot(
-    collect_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+    sync_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The run's own attribution pass writes the rows BEFORE
     ``_prepare_alert_deliveries`` freezes the snapshot, so the queued alert's
     event item carries its "why" line."""
-    with collect_session_factory() as session:
+    with sync_session_factory() as session:
         config, _event_type, event = _seed_anomaly_scan_state(session, base=_ANOMALY_BASE)
         # An event-level breakdown column: the attribution pass splits by it.
         # The fake warehouse has no such column, so the collection itself
@@ -435,7 +402,7 @@ def test_collect_metrics_stores_the_attribution_before_the_alert_snapshot(
             return None
 
     def fake_generate_events(*args: object, **kwargs: object) -> GenerationResult:
-        with collect_session_factory() as session:
+        with sync_session_factory() as session:
             persisted_event = session.execute(select(Event)).scalar_one()
             return GenerationResult(
                 columns_analyzed=1,
@@ -483,8 +450,7 @@ def test_collect_metrics_stores_the_attribution_before_the_alert_snapshot(
 
     queued: list[str] = []
     monkeypatch.setattr(metrics_tasks, "is_holding", lambda freshness: False)
-    monkeypatch.setattr(metrics_tasks, "_get_sync_session", collect_session_factory)
-    monkeypatch.setattr(metrics_tasks, "_build_adapter", lambda ds: FakeAdapter())
+    set_adapter_factory(lambda ds: FakeAdapter())
     monkeypatch.setattr(
         metrics_tasks, "_floor_to_interval", lambda dt, delta: _ANOMALY_BASE + timedelta(hours=13)
     )
@@ -501,7 +467,7 @@ def test_collect_metrics_stores_the_attribution_before_the_alert_snapshot(
     assert result["anomaly_attributions_computed"] >= 1
     assert stored_before_snapshot and stored_before_snapshot[0] >= 1
     assert result["alerts_queued"] >= 1
-    with collect_session_factory() as session:
+    with sync_session_factory() as session:
         snapshots = [
             delivery.payload_snapshot
             for delivery in session.execute(select(AlertDelivery)).scalars().all()

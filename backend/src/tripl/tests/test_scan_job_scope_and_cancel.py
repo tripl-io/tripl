@@ -23,28 +23,24 @@ Four defects on the scan-job seam — what a run is allowed to touch, and what
   collection window, so a replay of a past window replaced the current release's
   verdict with the release that was newest back then.
 
-Sync sqlite fixtures mirror ``test_metrics_tasks.py`` and the worker-task tests
-in ``test_scans.py``: a file-backed engine plus ``monkeypatch.setitem`` on the
-task's ``__globals__``, which is how a Celery task body is driven here.
+The task bodies run in-process on ``sync_session_factory``.
 """
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 import pytest
 from _pytest.monkeypatch import MonkeyPatch
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.adapters.base import ColumnInfo
+from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.analyzers.cardinality import BreakdownAnalysis, CardinalityResult
 from tripl.core.analyzers.event_generator import GenerationResult
-from tripl.models import Base
 from tripl.models.data_source import DataSource
 from tripl.models.event import Event
 from tripl.models.event_metric_breakdown import EventMetricBreakdown
@@ -56,7 +52,6 @@ from tripl.models.release_regression import ReleaseComparability, ReleaseRegress
 from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.services import scan_service
-from tripl.tests._sqlite import enable_sqlite_foreign_keys
 from tripl.worker.tasks import scan as scan_tasks
 from tripl.worker.tasks._errors import ScanError, user_facing_error
 from tripl.worker.tasks.metrics.regression import _recalculate_release_regressions
@@ -74,19 +69,6 @@ CLICK_RULE = [
         "conditions": [{"field": "__event_name", "pattern": "^click:"}],
     }
 ]
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch3_a4.db'}")
-    enable_sqlite_foreign_keys(engine)
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
 
 
 def _seed_project(session: Session) -> tuple[uuid.UUID, uuid.UUID]:
@@ -248,13 +230,8 @@ def test_apply_event_groups_leaves_working_branch_events_untouched(
         )
         session.commit()
 
-    monkeypatch.setitem(
-        scan_tasks.apply_event_groups.run.__globals__,
-        "_get_sync_session",
-        sync_session_factory,
-    )
-    monkeypatch.setitem(
-        scan_tasks.apply_event_groups.run.__globals__,
+    monkeypatch.setattr(
+        scan_tasks,
         "reindex_main_branch_from_worker",
         lambda session, project_id: None,
     )
@@ -351,7 +328,6 @@ class _CatalogAdapter:
 
 def _stub_run_scan_pipeline(
     monkeypatch: MonkeyPatch,
-    sync_session_factory: sessionmaker[Session],
     *,
     adapter: _CatalogAdapter,
     swept: list[object],
@@ -367,19 +343,18 @@ def _stub_run_scan_pipeline(
         if on_reindex is not None:
             on_reindex()
 
+    set_adapter_factory(lambda ds: adapter)
     for name, value in (
-        ("_get_sync_session", sync_session_factory),
-        ("_build_adapter", lambda ds: adapter),
         ("analyze_cardinality", lambda *a, **k: _EmptyAnalysis()),
         ("generate_events", lambda *a, **k: GenerationResult(columns_analyzed=1)),
         ("retire_unused_variables", _sweep),
         ("reindex_main_branch_from_worker", _reindex),
     ):
-        monkeypatch.setitem(scan_tasks.run_scan.run.__globals__, name, value)
+        monkeypatch.setattr(scan_tasks, name, value)
 
 
 def test_run_scan_skips_a_job_cancelled_before_start(
-    sync_session_factory: sessionmaker[Session], monkeypatch: MonkeyPatch
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """A stopped job must not be resurrected by an ``acks_late`` redelivery.
 
@@ -401,10 +376,7 @@ def test_run_scan_skips_a_job_cancelled_before_start(
     def _explode(ds: object) -> None:
         raise AssertionError("adapter must not be built for a cancelled job")
 
-    monkeypatch.setitem(
-        scan_tasks.run_scan.run.__globals__, "_get_sync_session", sync_session_factory
-    )
-    monkeypatch.setitem(scan_tasks.run_scan.run.__globals__, "_build_adapter", _explode)
+    set_adapter_factory(_explode)
 
     result = scan_tasks.run_scan.run(str(config_id), str(job_id))
 
@@ -454,7 +426,6 @@ def test_run_scan_cancelled_mid_run_writes_nothing_and_stays_cancelled(
     reindexed: list[object] = []
     _stub_run_scan_pipeline(
         monkeypatch,
-        sync_session_factory,
         adapter=_CatalogAdapter(on_get_columns=_cancel_from_elsewhere),
         swept=swept,
         reindexed=reindexed,
@@ -475,7 +446,7 @@ def test_run_scan_cancelled_mid_run_writes_nothing_and_stays_cancelled(
 
 
 def test_run_scan_skips_a_job_whose_completed_ack_was_lost(
-    sync_session_factory: sessionmaker[Session], monkeypatch: MonkeyPatch
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """``completed`` is terminal here too, exactly as it is for ``collect_metrics``.
 
@@ -503,10 +474,7 @@ def test_run_scan_skips_a_job_whose_completed_ack_was_lost(
     def _explode(ds: object) -> None:
         raise AssertionError("adapter must not be built for an already-completed job")
 
-    monkeypatch.setitem(
-        scan_tasks.run_scan.run.__globals__, "_get_sync_session", sync_session_factory
-    )
-    monkeypatch.setitem(scan_tasks.run_scan.run.__globals__, "_build_adapter", _explode)
+    set_adapter_factory(_explode)
 
     result = scan_tasks.run_scan.run(str(config_id), str(job_id))
 
@@ -567,7 +535,6 @@ def test_run_scan_cancelled_during_the_reindex_keeps_the_cancelled_verdict(
     reindexed: list[object] = []
     _stub_run_scan_pipeline(
         monkeypatch,
-        sync_session_factory,
         adapter=_CatalogAdapter(),
         swept=swept,
         reindexed=reindexed,
@@ -619,7 +586,6 @@ def test_run_scan_failing_after_a_cancel_keeps_the_cancellation(
     reindexed: list[object] = []
     _stub_run_scan_pipeline(
         monkeypatch,
-        sync_session_factory,
         adapter=_CatalogAdapter(on_get_columns=_cancel_then_die),
         swept=swept,
         reindexed=reindexed,
@@ -669,20 +635,10 @@ def test_apply_event_groups_cancelled_during_the_reindex_keeps_the_verdict(
         _seed_event_type_with_clicks(session, project_id=project_id, branch_id=main_id)
         session.commit()
 
-    monkeypatch.setitem(
-        scan_tasks.apply_event_groups.run.__globals__,
-        "_get_sync_session",
-        sync_session_factory,
-    )
-
     def _reindex_then_cancel(session: Session, project_id: uuid.UUID) -> None:
         _cancel_job_from_another_session(sync_session_factory, job_id)
 
-    monkeypatch.setitem(
-        scan_tasks.apply_event_groups.run.__globals__,
-        "reindex_main_branch_from_worker",
-        _reindex_then_cancel,
-    )
+    monkeypatch.setattr(scan_tasks, "reindex_main_branch_from_worker", _reindex_then_cancel)
 
     summary = scan_tasks.apply_event_groups.run(str(config_id), str(job_id))
 
@@ -709,7 +665,6 @@ def test_run_scan_records_its_celery_task_id_so_a_cancel_can_revoke(
 
     _stub_run_scan_pipeline(
         monkeypatch,
-        sync_session_factory,
         adapter=_CatalogAdapter(),
         swept=[],
         reindexed=[],
@@ -759,21 +714,8 @@ def test_apply_event_groups_skips_a_cancelled_job(
     def _explode(*args: object, **kwargs: object) -> None:
         raise AssertionError("a cancelled job must not merge or reindex")
 
-    monkeypatch.setitem(
-        scan_tasks.apply_event_groups.run.__globals__,
-        "_get_sync_session",
-        sync_session_factory,
-    )
-    monkeypatch.setitem(
-        scan_tasks.apply_event_groups.run.__globals__,
-        "merge_existing_events_for_group_rules",
-        _explode,
-    )
-    monkeypatch.setitem(
-        scan_tasks.apply_event_groups.run.__globals__,
-        "reindex_main_branch_from_worker",
-        _explode,
-    )
+    monkeypatch.setattr(scan_tasks, "merge_existing_events_for_group_rules", _explode)
+    monkeypatch.setattr(scan_tasks, "reindex_main_branch_from_worker", _explode)
 
     result = scan_tasks.apply_event_groups.run(str(config_id), str(job_id))
 

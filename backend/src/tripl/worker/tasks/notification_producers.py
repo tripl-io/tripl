@@ -125,11 +125,11 @@ def produce_notifications(session: Session, source: str, subject: Any) -> int:
             written += _write(session, draft, source)
         session.commit()
         return written
-    except Exception:  # noqa: BLE001 — a notification must never fail the producer's work
+    except Exception:  # a notification must never fail the producer's work
         logger.exception("Notification producer %r failed", source)
         try:
             session.rollback()
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.exception("Rollback after notification producer %r failed", source)
         return 0
 
@@ -155,7 +155,7 @@ def _write(session: Session, draft: _Draft, source: str) -> int:
                     now=draft.now,
                 )
             )
-    except Exception:  # noqa: BLE001 — one bad draft must not cost the others
+    except Exception:  # one bad draft must not cost the others
         logger.exception("Notification producer %r failed on one draft", source)
         return 0
 

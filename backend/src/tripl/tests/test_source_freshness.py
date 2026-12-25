@@ -18,22 +18,20 @@ alert candidate and no new volume drop for its scopes.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, tzinfo
-from pathlib import Path
 from typing import Any
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import create_engine, delete, select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.adapters.base import ColumnInfo
+from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.analyzers.anomaly_detector import settling_buckets_for
 from tripl.core.analyzers.event_generator import GenerationResult
 from tripl.core.bucketing import to_utc
-from tripl.models import Base
 from tripl.models.alert_destination import AlertDestination
 from tripl.models.data_source import DataSource
 from tripl.models.event import Event
@@ -54,8 +52,8 @@ from tripl.services.source_freshness import (
     late_threshold,
     overdue_threshold,
 )
+from tripl.tests._metrics_world import _create_scan_config
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_metrics_tasks import _create_scan_config
 from tripl.worker.tasks.metrics import detect as metrics_detect
 from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
 from tripl.worker.tasks.metrics import signals as metrics_signals
@@ -246,18 +244,6 @@ def _bucket(index: int) -> datetime:
 
 _EVAL_START = _bucket(_HISTORY - 4)
 _EVAL_END = _bucket(_HISTORY)
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'source_freshness.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
 
 
 def _seed(session: Session) -> tuple[ScanConfig, EventType, EventType]:
@@ -660,8 +646,7 @@ def test_collect_metrics_holds_a_delay_and_rescores_it_against_the_late_rows(
                 events_by_name={"event_name=Login": persisted},
             )
 
-    monkeypatch.setattr(metrics_tasks, "_get_sync_session", sync_session_factory)
-    monkeypatch.setattr(metrics_tasks, "_build_adapter", lambda ds: FakeAdapter())
+    set_adapter_factory(lambda ds: FakeAdapter())
     monkeypatch.setattr(metrics_tasks, "_floor_to_interval", lambda dt, delta: _CLOCK)
     monkeypatch.setattr(metrics_tasks, "analyze_cardinality", lambda *a, **k: object())
     monkeypatch.setattr(metrics_tasks, "generate_events", fake_generate_events)
@@ -890,8 +875,7 @@ def test_a_live_run_straddling_the_hour_does_not_judge_its_source_late(
 
     monkeypatch.setattr(metrics_tasks, "datetime", _Clock)
     monkeypatch.setattr(metrics_signals, "datetime", _Clock)
-    monkeypatch.setattr(metrics_tasks, "_get_sync_session", sync_session_factory)
-    monkeypatch.setattr(metrics_tasks, "_build_adapter", lambda ds: FakeAdapter())
+    set_adapter_factory(lambda ds: FakeAdapter())
     monkeypatch.setattr(metrics_tasks, "analyze_cardinality", lambda *a, **k: object())
     monkeypatch.setattr(metrics_tasks, "generate_events", fake_generate_events)
     monkeypatch.setattr(metrics_dispatch, "_get_source_freshness_candidates", spy_candidates)

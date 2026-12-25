@@ -16,7 +16,7 @@ def lock_project_catalog(session: Session, project_id: uuid.UUID) -> None:
     """Serialise catalog writers of one project until the caller's transaction ends.
 
     Several scan configs of one project can sync the same event type in the same
-    beat tick. Each deletes stale ``variable_values`` rows it read earlier and
+    scheduler tick. Each deletes stale ``variable_values`` rows it read earlier and
     inserts fresh ones, so without a lock the second writer's INSERT meets the
     first one's committed row on ``uq_variable_value_context`` and its whole
     collection fails. The lock is taken before the variable index

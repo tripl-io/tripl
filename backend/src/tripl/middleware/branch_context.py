@@ -52,7 +52,7 @@ def current_branch() -> tuple[uuid.UUID, str] | None:
 
     ``None`` means "no branch scope": a request with no ``?branch=`` or one
     naming main, a route that does not declare ``BranchIdDep``, or any caller
-    outside an HTTP request — the Celery workers write no audit rows today, but
+    outside an HTTP request — worker tasks write no audit rows today, but
     a future one must degrade to a null branch rather than raise.
     """
     return _branch_var.get()

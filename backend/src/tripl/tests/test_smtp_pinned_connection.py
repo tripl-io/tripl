@@ -97,11 +97,11 @@ class _RefusingSmtplib:
     """The module the unguarded path would use; a guarded send must not touch it."""
 
     @property
-    def SMTP(self) -> type:  # noqa: N802 — mirrors smtplib's own name
+    def SMTP(self) -> type:  # mirrors smtplib's own name
         raise AssertionError("a guarded relay was sent through smtp_module")
 
     @property
-    def SMTP_SSL(self) -> type:  # noqa: N802 — mirrors smtplib's own name
+    def SMTP_SSL(self) -> type:  # mirrors smtplib's own name
         raise AssertionError("a guarded relay was sent through smtp_module")
 
 

@@ -11,8 +11,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session
 
 from tripl.alert_templates import (
     ALERT_MESSAGE_FORMAT_PLAIN,
@@ -21,7 +20,6 @@ from tripl.alert_templates import (
 )
 from tripl.alerting_matching import SCOPE_RELEASE_REGRESSION
 from tripl.anomaly_context import load_recent_metric_points
-from tripl.models import Base
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
@@ -46,20 +44,6 @@ from tripl.worker.tasks.alerts_messages import (
     telegram_message_length,
 )
 from tripl.worker.tasks.metrics.alert_payload import _build_delivery_snapshot
-
-
-@pytest.fixture
-def sync_session():
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    session = factory()
-    try:
-        yield session
-    finally:
-        session.close()
-        Base.metadata.drop_all(engine)
-        engine.dispose()
 
 
 def _seed_event_with_metrics(session: Session) -> tuple[uuid.UUID, uuid.UUID, datetime]:

@@ -1,4 +1,4 @@
-"""Celery task that collects per-bucket values for catalog MetricDefinitions.
+"""Worker task that collects per-bucket values for catalog MetricDefinitions.
 
 Mirrors ``collect_metrics`` (event metrics) but writes Float values into
 ``metric_values`` / ``metric_value_breakdowns`` for one ``MetricDefinition`` per
@@ -31,8 +31,7 @@ window-delete-then-insert pass means any previously stored value for that bucket
 is cleared, so the bucket reads back as "no value" (absent) rather than a
 misleading ``0``.
 
-Tests monkey-patch ``_get_sync_session``, ``_build_adapter`` and
-``_resolve_value_window`` as globals of THIS module.
+Tests monkey-patch ``_resolve_value_window`` as a global of THIS module.
 """
 
 from __future__ import annotations
@@ -463,7 +462,7 @@ def _effective_value_window(
 def _parse_window_override(
     window_from: str | None, window_to: str | None
 ) -> tuple[datetime, datetime] | None:
-    """Parse the optional manual-collection window passed to the Celery tasks.
+    """Parse the optional manual-collection window passed to the worker tasks.
 
     Both bounds are required together (mirrors ``collect_metrics`` replay). ISO
     strings are coerced to aware datetimes; ``None``/``None`` means "no override"
@@ -1549,7 +1548,7 @@ def _stamp_metric_error(session: Session, definition: MetricDefinition, exc: Exc
         session.commit()
     except SoftTimeLimitExceeded:
         raise
-    except Exception:  # pragma: no cover - best-effort status write
+    except Exception:  # pragma: no cover - best-effort status write  # noqa: BLE001
         session.rollback()
 
 
@@ -2155,7 +2154,7 @@ def _scan_fact_breakdown_chunk(
     )
 
 
-def _run_fact_interval_group(
+def _run_fact_interval_group(  # noqa: C901
     session: Session,
     *,
     definitions: list[MetricDefinition],
@@ -2419,7 +2418,7 @@ def _reject_foreign_data_source(
     The save doors (``load_project_data_source`` for a ``sql`` metric,
     ``fact_table_service._verify_data_source`` for a fact table) are SAVE-time,
     and rows written before them walked in while they were open: this collector
-    resolves the credential by primary key alone and the beat dispatches every
+    resolves the credential by primary key alone and the scheduler dispatches every
     active metric with no scoping join, so such a row kept running its project's
     free-text SELECT under a foreign warehouse credential, unattended, forever.
 

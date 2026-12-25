@@ -149,7 +149,7 @@ async def delete_prefix(prefix: str) -> None:
         logger.warning("redis SCAN+DEL %s* failed: %s", prefix, exc)
 
 
-# ── Sync helpers (for Celery workers — don't bridge back to asyncio) ────
+# ── Sync helpers (for worker tasks — don't bridge back to asyncio) ────
 
 _sync_client: redis_sync.Redis | None = None
 _sync_client_failed: bool = False
@@ -176,7 +176,7 @@ def _get_sync_client() -> redis_sync.Redis | None:
 
 
 def sync_delete(*keys: str) -> None:
-    """Sync variant of :func:`delete` for Celery workers."""
+    """Sync variant of :func:`delete` for worker tasks."""
     if not keys:
         return
     client = _get_sync_client()
@@ -189,7 +189,7 @@ def sync_delete(*keys: str) -> None:
 
 
 def sync_delete_prefix(prefix: str) -> None:
-    """Sync variant of :func:`delete_prefix` for Celery workers."""
+    """Sync variant of :func:`delete_prefix` for worker tasks."""
     client = _get_sync_client()
     if client is None:
         return

@@ -2,7 +2,7 @@
 
 A translation is asked for once (:func:`request_translation`): the language
 the person typed is turned into a tag (by the model when it is a name), a
-``pending`` row is written and a Celery task (``worker/tasks/docs_translate``)
+``pending`` row is written and a worker task (``worker/tasks/docs_translate``)
 makes the text with the organization's AI key. From then on it is stored text:
 people edit it (:func:`write_translation`), every save is a revision, and it
 never follows the original by itself. Reading it is :func:`served`, which picks

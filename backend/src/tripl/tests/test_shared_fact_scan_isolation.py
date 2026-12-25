@@ -9,9 +9,8 @@ the warehouse itself is never multiplied into one failing scan per aggregate.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from datetime import datetime
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -23,13 +22,12 @@ from clickhouse_connect.driver import exceptions as clickhouse
 from databricks.sql import exc as databricks
 from google.api_core import exceptions as google
 from snowflake.connector import errors as snowflake
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 from trino import exceptions as trino
 
 from tripl.core.adapters.base import AggregateSpec, BaseAdapter
 from tripl.core.adapters.synthetic import SyntheticCapabilityError
-from tripl.models import Base
 from tripl.models.domain_enums import (
     MetricAggregation,
     MetricComposition,
@@ -41,7 +39,7 @@ from tripl.models.fact_table import FactTable
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.metric_value_breakdown import MetricValueBreakdown
 from tripl.models.project import Project
-from tripl.tests.test_fact_metric_batched_collector import (
+from tripl.tests._fact_metrics import (
     B10,
     B10_UTC,
     B11,
@@ -61,16 +59,6 @@ BAD_FILTER = "countyr = 'DE'"
 
 def _unknown_column() -> Exception:
     return clickhouse.DatabaseError("Unknown expression identifier `countyr`", code=47)
-
-
-@pytest.fixture
-def session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'isolation.db'}")
-    Base.metadata.create_all(engine)
-    try:
-        yield sessionmaker(engine, expire_on_commit=False)
-    finally:
-        engine.dispose()
 
 
 class _BrokenSpecAdapter(_BatchAdapter):
@@ -164,12 +152,12 @@ def _status(session: Session, metric_id: uuid.UUID) -> str | None:
 @pytest.mark.parametrize("failing_scan", ["main", "breakdown"])
 @pytest.mark.parametrize("shape", ["single", "numerator", "denominator"])
 def test_only_the_metric_with_the_invalid_filter_fails(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
     monkeypatch: MonkeyPatch,
     shape: str,
     failing_scan: str,
 ) -> None:
-    with session_factory() as session:
+    with sync_session_factory() as session:
         project, data_source = _seed_project_and_ds(session)
         fact_table = _seed_fact_table(session, project, data_source)
         total = _make_single_metric(
@@ -198,14 +186,14 @@ def test_only_the_metric_with_the_invalid_filter_fails(
         },
     )
     adapter.fail_main = failing_scan == "main"
-    _patch(monkeypatch, session_factory, adapter)
+    _patch(monkeypatch, sync_session_factory, adapter)
 
     result = metric_collect.collect_fact_metrics_batch.run(
         [str(total_id), str(rows_id), str(broken_id)]
     )
 
     assert (result["collected"], result["errors"]) == (2, 1)
-    with session_factory() as session:
+    with sync_session_factory() as session:
         assert _status(session, broken_id) == "error"
         assert _values_for(session, broken_id) == set()
         assert _status(session, total_id) == "success"
@@ -219,9 +207,9 @@ def test_only_the_metric_with_the_invalid_filter_fails(
 
 
 def test_a_cell_that_is_not_a_number_fails_only_its_own_metric(
-    session_factory: sessionmaker[Session], monkeypatch: MonkeyPatch
+    sync_session_factory: sessionmaker[Session], monkeypatch: MonkeyPatch
 ) -> None:
-    with session_factory() as session:
+    with sync_session_factory() as session:
         project, data_source = _seed_project_and_ds(session)
         fact_table = _seed_fact_table(session, project, data_source)
         good = _make_single_metric(
@@ -244,11 +232,11 @@ def test_a_cell_that_is_not_a_number_fails_only_its_own_metric(
             ),
         }
     )
-    _patch(monkeypatch, session_factory, adapter)
+    _patch(monkeypatch, sync_session_factory, adapter)
 
     metric_collect.collect_fact_metrics_batch.run([str(good_id), str(text_id)])
 
-    with session_factory() as session:
+    with sync_session_factory() as session:
         assert _status(session, text_id) == "error"
         assert _status(session, good_id) == "success"
         assert _values_for(session, good_id) == {(B10_UTC, 3.0)}

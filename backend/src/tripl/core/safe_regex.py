@@ -6,7 +6,7 @@ from text they wrote (an ``event_name_format`` or a plan identity read back
 slot by slot) is matched here, never with ``re`` directly. ``re`` backtracks
 without bound — ``^(a|aa)+$`` against sixty ``a`` and a ``!`` runs for hours —
 and holds the GIL while it does, so one such pattern stalls a whole API process
-or Celery worker. The ``regex`` package, in its default VERSION0 mode, reads the
+or worker child. The ``regex`` package, in its default VERSION0 mode, reads the
 syntax ``re`` reads and takes a per-match ``timeout``.
 
 :func:`compile_pattern` asks ``re`` first, so the patterns a save accepts are

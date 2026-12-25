@@ -10,10 +10,8 @@ from tripl.models.event import Event
 from tripl.models.event_metric import EventMetric
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.scan_config import ScanConfig
-from tripl.tests.test_detection_series_batching import _seed, _series_reads, session
+from tripl.tests._series_reads import _seed, _series_reads
 from tripl.worker.tasks.metrics import signals
-
-__all__ = ["session"]
 
 _NOW = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
 _SCOPES = ("project_total", "event_type", "event")
@@ -58,28 +56,28 @@ def _seed_outages(session: Session, silent_for: timedelta) -> tuple[ScanConfig, 
 
 @pytest.mark.parametrize("days", [1, 30, 179, 400])
 def test_a_running_outage_stays_open_however_old_the_last_bucket_is(
-    session: Session, days: int
+    sync_session: Session, days: int
 ) -> None:
-    config, refs = _seed_outages(session, timedelta(days=days))
+    config, refs = _seed_outages(sync_session, timedelta(days=days))
 
-    active = signals._get_latest_active_anomalies(session, config)
+    active = signals._get_latest_active_anomalies(sync_session, config)
 
     assert set(active) == set(refs.items())
 
 
-def test_no_lookup_aggregates_the_scans_whole_history(session: Session) -> None:
-    config, _ = _seed_outages(session, timedelta(hours=3))
+def test_no_lookup_aggregates_the_scans_whole_history(sync_session: Session) -> None:
+    config, _ = _seed_outages(sync_session, timedelta(hours=3))
 
-    with _series_reads(session) as reads:
-        signals._get_latest_active_anomalies(session, config)
-        signals._get_visible_signal_scope_keys(session, config.id)
+    with _series_reads(sync_session) as reads:
+        signals._get_latest_active_anomalies(sync_session, config)
+        signals._get_visible_signal_scope_keys(sync_session, config.id)
 
     assert [sql for sql in reads if "GROUP BY" in sql] == []
 
 
-def test_heads_are_the_newest_stored_bucket_of_each_asked_scope(session: Session) -> None:
-    config, event_ids = _seed(session, 2)
-    events = [session.get(Event, event_id) for event_id in event_ids]
+def test_heads_are_the_newest_stored_bucket_of_each_asked_scope(sync_session: Session) -> None:
+    config, event_ids = _seed(sync_session, 2)
+    events = [sync_session.get(Event, event_id) for event_id in event_ids]
     assert events[0] is not None and events[1] is not None
     newest = _NOW - timedelta(hours=1)
     asked = {
@@ -90,7 +88,7 @@ def test_heads_are_the_newest_stored_bucket_of_each_asked_scope(session: Session
         ("event", str(uuid.uuid4())),
     }
 
-    heads = signals._get_latest_metric_buckets(session, config.id, asked)
+    heads = signals._get_latest_metric_buckets(sync_session, config.id, asked)
 
     assert {scope_type for scope_type, _ in heads} == set(_SCOPES)
     assert len(heads) == len(_SCOPES)

@@ -432,7 +432,7 @@ async def _to_detail(session: AsyncSession, branch: PlanBranch) -> PlanBranchDet
             {
                 "user_id": a.user_id,
                 "approved_at": a.approved_at,
-                # A NULL plan_hash (approved before f8a9b0c1d2e3) never equals a
+                # A NULL plan_hash (an approval with no recorded plan) never equals a
                 # digest, so legacy rows report stale — exactly how the merge
                 # gate scores them.
                 "stale": a.plan_hash != current_hash,
@@ -451,7 +451,7 @@ async def get_branch(
     return await _to_detail(session, branch)
 
 
-async def deep_copy_plan_to_branch(
+async def deep_copy_plan_to_branch(  # noqa: C901
     session: AsyncSession,
     *,
     project_id: uuid.UUID,

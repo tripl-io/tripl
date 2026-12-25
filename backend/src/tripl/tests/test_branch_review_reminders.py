@@ -8,16 +8,13 @@ file-backed SQLite database, with branches, reviewers and the original
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import create_engine, delete, select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
-from tripl.models import Base
 from tripl.models.notification import Notification
 from tripl.models.organization import DEFAULT_ORG_ID, OrganizationMember
 from tripl.models.plan_branch import BranchKind, PlanBranch
@@ -34,16 +31,6 @@ from tripl.worker.tasks import notification_producers
 
 NOW = datetime(2026, 9, 27, 9, tzinfo=UTC)
 AFTER = branch_review_queue.REVIEW_REMINDER_AFTER
-
-
-@pytest.fixture
-def factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'reminders.db'}")
-    Base.metadata.create_all(engine)
-    try:
-        yield sessionmaker(engine, expire_on_commit=False)
-    finally:
-        engine.dispose()
 
 
 class World:
@@ -115,8 +102,10 @@ def _reminders(session: Session) -> list[Notification]:
     )
 
 
-def test_a_due_reviewer_is_reminded_once_per_period(factory: sessionmaker[Session]) -> None:
-    with factory() as session:
+def test_a_due_reviewer_is_reminded_once_per_period(
+    sync_session_factory: sessionmaker[Session],
+) -> None:
+    with sync_session_factory() as session:
         world = World(session)
         world.request(world.added)
 
@@ -141,19 +130,19 @@ def test_a_due_reviewer_is_reminded_once_per_period(factory: sessionmaker[Sessio
 
 
 def test_a_reviewer_added_without_any_notification_is_still_reminded(
-    factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """The notification may have been muted or failed: fall back to when they were added."""
-    with factory() as session:
+    with sync_session_factory() as session:
         world = World(session)
         assert _remind(session) == 1
         assert [note.user_id for note in _reminders(session)] == [world.reviewer]
 
 
 def test_nothing_before_the_threshold_and_a_resubmit_restarts_the_clock(
-    factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
-    with factory() as session:
+    with sync_session_factory() as session:
         world = World(session)
         world.request(NOW - timedelta(days=1))
         assert _remind(session) == 0
@@ -164,10 +153,12 @@ def test_nothing_before_the_threshold_and_a_resubmit_restarts_the_clock(
         assert _remind(session, due + timedelta(minutes=1)) == 1
 
 
-def test_a_reminder_row_does_not_restart_the_clock(factory: sessionmaker[Session]) -> None:
+def test_a_reminder_row_does_not_restart_the_clock(
+    sync_session_factory: sessionmaker[Session],
+) -> None:
     """The next reminder is due one period after the last, not one period after a reminder
     moved the request forward."""
-    with factory() as session:
+    with sync_session_factory() as session:
         world = World(session)
         world.request(world.added)
         _remind(session)
@@ -176,29 +167,33 @@ def test_a_reminder_row_does_not_restart_the_clock(factory: sessionmaker[Session
 
 @pytest.mark.parametrize("status", ["draft", "changes_requested", "merged", "closed"])
 def test_no_reminder_for_a_branch_that_is_not_in_review(
-    factory: sessionmaker[Session], status: str
+    sync_session_factory: sessionmaker[Session], status: str
 ) -> None:
-    with factory() as session:
+    with sync_session_factory() as session:
         World(session, status=status)
         assert _remind(session) == 0
 
 
-def test_no_reminder_for_a_demo_project(factory: sessionmaker[Session]) -> None:
-    with factory() as session:
+def test_no_reminder_for_a_demo_project(sync_session_factory: sessionmaker[Session]) -> None:
+    with sync_session_factory() as session:
         World(session, demo=True)
         assert _remind(session) == 0
 
 
-def test_no_reminder_once_approved_by_the_reviewer(factory: sessionmaker[Session]) -> None:
-    with factory() as session:
+def test_no_reminder_once_approved_by_the_reviewer(
+    sync_session_factory: sessionmaker[Session],
+) -> None:
+    with sync_session_factory() as session:
         world = World(session)
         session.add(PlanBranchApproval(branch_id=world.branch.id, user_id=world.reviewer))
         session.commit()
         assert _remind(session) == 0
 
 
-def test_the_author_is_never_reminded_of_their_own_branch(factory: sessionmaker[Session]) -> None:
-    with factory() as session:
+def test_the_author_is_never_reminded_of_their_own_branch(
+    sync_session_factory: sessionmaker[Session],
+) -> None:
+    with sync_session_factory() as session:
         world = World(session)
         session.execute(delete(PlanBranchReviewer))
         session.add(
@@ -210,24 +205,26 @@ def test_the_author_is_never_reminded_of_their_own_branch(factory: sessionmaker[
         assert _remind(session) == 0
 
 
-def test_no_reminder_for_a_removed_reviewer(factory: sessionmaker[Session]) -> None:
-    with factory() as session:
+def test_no_reminder_for_a_removed_reviewer(sync_session_factory: sessionmaker[Session]) -> None:
+    with sync_session_factory() as session:
         World(session)
         session.execute(delete(PlanBranchReviewer))
         session.commit()
         assert _remind(session) == 0
 
 
-def test_no_reminder_for_a_reviewer_who_left_the_project(factory: sessionmaker[Session]) -> None:
-    with factory() as session:
+def test_no_reminder_for_a_reviewer_who_left_the_project(
+    sync_session_factory: sessionmaker[Session],
+) -> None:
+    with sync_session_factory() as session:
         world = World(session)
         session.execute(delete(ProjectMember).where(ProjectMember.user_id == world.reviewer))
         session.commit()
         assert _remind(session) == 0
 
 
-def test_no_reminder_for_a_muted_branch(factory: sessionmaker[Session]) -> None:
-    with factory() as session:
+def test_no_reminder_for_a_muted_branch(sync_session_factory: sessionmaker[Session]) -> None:
+    with sync_session_factory() as session:
         world = World(session)
         session.add(
             Subscription(
@@ -243,8 +240,10 @@ def test_no_reminder_for_a_muted_branch(factory: sessionmaker[Session]) -> None:
         assert _remind(session) == 0
 
 
-def test_one_draft_covers_every_due_reviewer_of_a_branch(factory: sessionmaker[Session]) -> None:
-    with factory() as session:
+def test_one_draft_covers_every_due_reviewer_of_a_branch(
+    sync_session_factory: sessionmaker[Session],
+) -> None:
+    with sync_session_factory() as session:
         world = World(session)
         second = world.member("second@example.com")
         session.add(
@@ -256,13 +255,13 @@ def test_one_draft_covers_every_due_reviewer_of_a_branch(factory: sessionmaker[S
 
 
 def test_a_failure_never_escapes(
-    factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+    sync_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def boom(*_args: object) -> None:
         raise RuntimeError("db down")
 
     monkeypatch.setattr(branch_review_queue, "due_reviews", boom)
-    with factory() as session:
+    with sync_session_factory() as session:
         World(session)
         assert _remind(session) == 0
         assert session.scalar(select(Notification.id)) is None
@@ -283,9 +282,11 @@ def test_the_task_is_registered_and_scheduled_before_the_daily_digest() -> None:
     )
 
 
-def test_a_reviewer_with_a_stale_approval_is_not_reminded(factory: sessionmaker[Session]) -> None:
+def test_a_reviewer_with_a_stale_approval_is_not_reminded(
+    sync_session_factory: sessionmaker[Session],
+) -> None:
     """Documented limit: any approval row takes the reviewer out, fresh or not."""
-    with factory() as session:
+    with sync_session_factory() as session:
         world = World(session)
         session.add(
             PlanBranchApproval(branch_id=world.branch.id, user_id=world.reviewer, plan_hash="old")
@@ -294,8 +295,10 @@ def test_a_reviewer_with_a_stale_approval_is_not_reminded(factory: sessionmaker[
         assert branch_review_queue.due_reviews(session, NOW) == []
 
 
-def test_each_reminder_states_that_reviewers_own_wait(factory: sessionmaker[Session]) -> None:
-    with factory() as session:
+def test_each_reminder_states_that_reviewers_own_wait(
+    sync_session_factory: sessionmaker[Session],
+) -> None:
+    with sync_session_factory() as session:
         world = World(session)
         later = world.member("later@example.com")
         world.request(NOW - timedelta(days=10))
@@ -317,9 +320,9 @@ def test_each_reminder_states_that_reviewers_own_wait(factory: sessionmaker[Sess
 
 
 def test_a_reviewer_who_only_holds_a_viewer_seat_is_not_reminded(
-    factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
-    with factory() as session:
+    with sync_session_factory() as session:
         world = World(session)
         session.execute(
             update(ProjectMember)
@@ -331,10 +334,10 @@ def test_a_reviewer_who_only_holds_a_viewer_seat_is_not_reminded(
 
 
 def test_a_muted_reviewer_gets_the_branch_wide_request_not_their_old_added_date(
-    factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """The submit notified someone else only; the muted reviewer's wait starts there."""
-    with factory() as session:
+    with sync_session_factory() as session:
         world = World(session)
         other = world.member("other@example.com")
         submitted = NOW - timedelta(hours=2)
@@ -355,9 +358,9 @@ def test_a_muted_reviewer_gets_the_branch_wide_request_not_their_old_added_date(
 
 
 def test_one_failing_draft_does_not_cost_the_others(
-    factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+    sync_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    with factory() as session:
+    with sync_session_factory() as session:
         world = World(session)
         real = notification_service.notify_sync
         calls: list[str] = []

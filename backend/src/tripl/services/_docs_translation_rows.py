@@ -1,4 +1,4 @@
-"""Row writes of docs translations shared by the API and the Celery task.
+"""Row writes of docs translations shared by the API and the worker task.
 
 Neither function queries; each changes the ORM objects it is handed and asks
 ``add`` to stage the revision, so the async request path and the sync worker

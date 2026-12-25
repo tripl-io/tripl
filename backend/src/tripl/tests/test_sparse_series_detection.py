@@ -18,13 +18,11 @@ from __future__ import annotations
 import math
 import random
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.analyzers._sparse_series import (
@@ -43,11 +41,10 @@ from tripl.core.analyzers.anomaly_detector import (
     _spare_ordinary_sparse_points,
     detect_anomalies,
 )
-from tripl.models import Base
 from tripl.models.metric_baseline import MetricBaseline
 from tripl.services.metrics_service import _build_metric_points
+from tripl.tests._baseline_series import _point_at, _seed_route_scope, _seed_scope
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_metric_baseline_band import _point_at, _seed_route_scope, _seed_scope
 from tripl.worker.tasks.metrics import detect as metrics_detect
 
 _HOUR = timedelta(hours=1)
@@ -413,18 +410,6 @@ def test_low_non_empty_buckets_and_usual_bursts_are_ordinary_but_not_on_a_dense_
 # --------------------------------------------------------------------------- #
 # The reason travels to the chart
 # --------------------------------------------------------------------------- #
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'sparse_series.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
 
 
 def test_the_worker_stores_the_reason_with_the_baseline(

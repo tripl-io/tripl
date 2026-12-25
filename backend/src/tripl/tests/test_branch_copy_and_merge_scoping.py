@@ -44,8 +44,8 @@ from tripl.models.event_type import EventType
 from tripl.models.event_type_relation import EventTypeRelation
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.meta_field_definition import MetaFieldDefinition
+from tripl.tests._plan_branches import _approve_and_merge, _create_branch, _transition
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_plan_branches import _approve_and_merge, _create_branch, _transition
 
 # --- helpers ------------------------------------------------------------------
 

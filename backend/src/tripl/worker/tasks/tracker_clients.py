@@ -133,7 +133,7 @@ def find_linear_issue_by_marker(
     """The team's issue whose description carries ``marker``, or ``(None, None, "")``.
 
     The Linear twin of ``_find_jira_issue_by_label``: Linear's create takes no
-    idempotency key either, so a redelivered create asks first. The marker is
+    idempotency key either, so a re-run create asks first. The marker is
     written into the description by ``create_linear_issue``'s caller; it is a
     uuid-derived token, so a substring match cannot hit an unrelated issue.
     """

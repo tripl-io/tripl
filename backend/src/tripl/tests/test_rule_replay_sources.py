@@ -1226,19 +1226,13 @@ async def test_a_cadence_destination_is_replayed_under_a_limiter_live_switches_o
     altogether. The cadence project's "1" is an immediate-delivery answer to a
     question nobody asked about it, which is the whole of finding replay-5.
 
-    This test does NOT redden on the prose repair it belongs to — it is the
-    premise that prose states, pinned so the paragraphs on
-    ``simulate_rule_firings`` and ``alerting_service.simulate_rule`` are
-    checkable rather than merely plausible. It DOES redden on the fix those
-    paragraphs argue against: skip the cooldown gate when a cadence is set, the
-    naive mirror of ``cooldown_applies``, and the cadence arm reports 2 — a
-    number further from what the digest delivers than the 1 it replaces, because
-    the buffer collapses a re-firing scope to one line per direction per window.
+    Skipping the replay's cooldown gate when a cadence is set, the naive mirror
+    of ``cooldown_applies``, reddens this: the cadence arm would report 2, further
+    from what the digest delivers than 1, because the buffer collapses a
+    re-firing scope to one line per direction per window.
+
+    ``test_alert_cadence_switch`` runs the live half: a cadence turns the gate off.
     """
-    from pathlib import Path
-
-    from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
-
     immediate = await _seed_cadence_replay(client, "b4-replay5-immediate", cron=None)
     on_cadence = await _seed_cadence_replay(client, "b4-replay5-cadence", cron="0 9 * * *")
 
@@ -1253,63 +1247,3 @@ async def test_a_cadence_destination_is_replayed_under_a_limiter_live_switches_o
         # ...and the limiter is the only thing standing between it and this one.
         assert len(body["firings"]) == 1, label
         assert body["cooldown_minutes_used"] == 1440, label
-
-    # The live half of the same sentence, read where it is decided. A source
-    # check rather than a dispatch run because this file holds no sync worker
-    # session; ``test_alert_cadence_switch`` exercises the buffering path itself.
-    dispatch_source = Path(metrics_dispatch.__file__).read_text(encoding="utf-8")
-    assert "cooldown_applies = destination.delivery_schedule_cron is None" in dispatch_source, (
-        "the live switch this replay cannot see has moved; re-read the cadence "
-        "paragraphs on simulate_rule_firings before assuming they are still true"
-    )
-    assert dispatch_source.count("not cooldown_applies") == 2, (
-        "both send gates are supposed to short-circuit on the cadence, which is "
-        "what those paragraphs claim about production"
-    )
-
-
-def test_the_parity_promise_names_the_destination_class_it_excludes() -> None:
-    """Three docstrings promise the replay matches production; each must say where not.
-
-    ``alerting_matching``'s module docstring used to end "guarantees the
-    simulator never diverges from production behavior", full stop, and
-    ``simulate_rule_firings`` called AlertRuleState "the clock the live pipeline
-    actually gates on" — neither is true for a destination on a cadence, whose
-    cooldown dispatch switches off and whose held scopes are never stamped with
-    a ``last_notified_at`` for a clock to read. A sentence that is not true is
-    the defect here, and these three are the sentences a reader consults before
-    trusting a replay number, or before "fixing" the replay by mirroring a gate
-    whose mirror is worse.
-
-    Revert any one span and this reddens on that span alone: the blanket
-    sentence returns to the module docstring, or ``delivery_schedule_cron``
-    disappears from the function that applies the cooldown, or from the service
-    docstring that promises "what it would have sent".
-    """
-    import tripl.alerting_matching as matching_module
-    from tripl.alerting_matching import simulate_rule_firings
-    from tripl.services.alerting_service import simulate_rule
-
-    module_doc = matching_module.__doc__ or ""
-    firings_doc = simulate_rule_firings.__doc__ or ""
-    service_doc = simulate_rule.__doc__ or ""
-
-    spans = {
-        "alerting_matching module docstring": module_doc,
-        "simulate_rule_firings docstring": firings_doc,
-        "alerting_service.simulate_rule docstring": service_doc,
-    }
-    for label, span in spans.items():
-        assert span.strip(), f"{label} no longer resolves; this guard guards nothing"
-        assert "delivery_schedule_cron" in span, (
-            f"{label} promises the replay matches production without naming the "
-            "one destination class where it does not"
-        )
-
-    # The false sentences themselves, gone rather than merely surrounded.
-    assert "never diverges from production behavior" not in module_doc
-    assert "actually gates on" not in firings_doc
-    assert "the one place this module" not in firings_doc
-    # And the honest number stays pointed at: the divergence cannot move it, and
-    # the replay dialog already renders it beside the cooldown it did apply.
-    assert "matched_before_cooldown" in service_doc

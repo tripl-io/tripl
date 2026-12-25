@@ -18,10 +18,7 @@ from tripl.models.alert_rule import AlertRule
 from tripl.models.alert_rule_state import AlertRuleState
 from tripl.models.domain_enums import MetricScopeType
 from tripl.models.scan_config import ScanConfig
-from tripl.tests.test_metric_state_creation_race import (
-    _seed_metric_alerting,
-    sync_session_factory,  # noqa: F401
-)
+from tripl.tests._metric_alerts import _seed_metric_alerting
 from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
 
 
@@ -45,7 +42,7 @@ def _state_reads(session: Session, config: ScanConfig) -> list[Any]:
 
 @pytest.mark.parametrize("rule_count", [1, 3])
 def test_one_ordered_locking_read_covers_every_project_global_state(
-    sync_session_factory: sessionmaker[Session],  # noqa: F811
+    sync_session_factory: sessionmaker[Session],
     rule_count: int,
 ) -> None:
     with sync_session_factory() as session:

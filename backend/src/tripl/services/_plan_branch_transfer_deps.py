@@ -729,7 +729,7 @@ def _field_writes(
     return write
 
 
-def entry_to_op(unit: Unit, sides: Sides, present: _Present, *, mode: Mode) -> UnitOutcome:
+def entry_to_op(unit: Unit, sides: Sides, present: _Present, *, mode: Mode) -> UnitOutcome:  # noqa: C901
     """One unit as the op that writes it on the target, a skip, or refusals."""
     outcome = UnitOutcome()
     entity_type = unit.entity_type

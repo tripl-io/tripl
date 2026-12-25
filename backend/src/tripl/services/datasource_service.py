@@ -814,7 +814,7 @@ def _friendly_test_error(exc: Exception) -> str:
     """Map a raw connection-probe exception to a safe, user-facing message.
 
     THE owner of ``DataSource.last_test_message`` wording for the in-request
-    connection probe. The unused Celery probe was removed.
+    connection probe.
 
     Never echoes host/port/driver/credential internals — those go to logs only.
     """
@@ -853,13 +853,13 @@ def _run_adapter_test(ds: DataSource) -> tuple[bool, str]:
 
     try:
         adapter = build_adapter(ds)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.exception("Data source adapter build failed for %s", ds.id)
         return False, _friendly_test_error(exc)
 
     try:
         ok = bool(adapter.test_connection())
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.exception("Data source connection test failed for %s", ds.id)
         return False, _friendly_test_error(exc)
     finally:

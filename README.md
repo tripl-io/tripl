@@ -180,7 +180,7 @@ lists every field. Enterprise has it off by default.
 
 ## Contributing
 
-tripl is a FastAPI + PostgreSQL backend, a Celery worker that talks to your
+tripl is a FastAPI + PostgreSQL backend, a background worker that talks to your
 warehouses, and a React frontend, all runnable locally with Docker Compose.
 
 - **[CONTRIBUTING.md](CONTRIBUTING.md)** — local setup and commands. The root

@@ -820,7 +820,7 @@ def resolve_item(item: ValidationItem, plan: PlanSnapshot) -> Resolution:
     return res
 
 
-def check_item(
+def check_item(  # noqa: C901
     res: Resolution,
     plan: PlanSnapshot,
     ctx: EventContext | None,

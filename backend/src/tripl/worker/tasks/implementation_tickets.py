@@ -1,4 +1,4 @@
-"""Celery tasks for branch → implementation ticket automation.
+"""Worker tasks for branch → implementation ticket automation.
 
 ``create_implementation_ticket`` opens one Jira or Linear ticket (GH #258) for a
 merged branch, covering its added/changed events. ``sync_implementation_tickets``
@@ -127,7 +127,7 @@ def _resolve_jira_config(
     token come whole from one side). Returns ``(base_url, auth_email,
     api_token, project_key, issue_type)`` or ``None`` when the result is
     incomplete/invalid — the worker logs and skips rather than crashing so one
-    bad config can't wedge the beat sweep. The site is re-checked against
+    bad config can't wedge the scheduled sweep. The site is re-checked against
     private addresses here, whichever side it came from. A site that does not
     resolve says nothing about the config, so ``HostResolutionError`` raises."""
     target = effective_jira(config, defaults)
@@ -193,7 +193,7 @@ def _find_existing_issue(
             api_token=api_token,
             label=label,
         )
-    except Exception:
+    except Exception:  # noqa: BLE001
         logger.warning(
             "Could not search Jira for an existing issue labelled %s; creating one", label
         )
@@ -252,8 +252,8 @@ async def _create_ticket(
         raise TransientTrackerError("Temporary Jira host resolution failure") from exc
 
     # ASK BEFORE CREATING. The row is committed after the POST,
-    # and the worker runs acks_late with a hard time limit that SIGKILLs the
-    # child — so a worker killed in between is redelivered, finds no row, and
+    # and a child that dies in between loses its lease, so the job is re-claimed
+    # (up to ``worker_max_lost_leases``), finds no row, and
     # used to open a SECOND Jira issue. Jira's create takes no idempotency key,
     # so nothing local can close that window: the only durable record of the
     # first attempt is the issue itself, and the only way to recognise it is to
@@ -317,7 +317,7 @@ async def _create_linear_ticket(
     operator-supplied URL to SSRF-check. The branch marker goes into the
     description (Linear labels are workspace objects that would have to be
     created first), and ``find_linear_issue_by_marker`` looks it up on a
-    redelivery exactly as the Jira arm looks up its label.
+    re-claim exactly as the Jira arm looks up its label.
     """
     resolved = _resolve_linear_config(config, defaults)
     if resolved is None:
@@ -333,7 +333,7 @@ async def _create_linear_ticket(
         issue_id, identifier, url = find_linear_issue_by_marker(
             _post_json, api_key=api_key, team_id=team_id, marker=marker
         )
-    except Exception:
+    except Exception:  # noqa: BLE001
         # Same trade as ``_find_existing_issue``: a failed lookup falls through
         # to the create.
         logger.warning(
@@ -630,7 +630,7 @@ async def _comment_seen_in_data(
     lane="fast",
 )
 def comment_seen_in_data(ticket_id: str, event_ids: list[str], seen_at_iso: str) -> None:
-    """Celery entry for the auto-live ticket comment (GH #258).
+    """Worker task for the auto-live ticket comment (GH #258).
 
     NOT auto-retried: the trackers take no idempotency key for a comment, so a
     retry after a create that actually landed would post it twice.

@@ -8,26 +8,22 @@ Two defects on the same function, ``metric_collect._collect_sql``:
 * a ``NULL`` value cell went straight into ``float()`` and killed the whole
   collection with "Scan failed due to an internal error.".
 
-The worker cases use the sync-sqlite fixture style of ``test_metric_collection``
-(a file-backed engine from ``Base.metadata.create_all``, with the task module's
-``_get_sync_session`` / ``_build_adapter`` / ``_resolve_value_window`` globals
-monkey-patched); the dispatcher and preview cases go through the app.
+The worker cases run on ``sync_session_factory`` with ``_resolve_value_window``
+monkey-patched; the dispatcher and preview cases go through the app.
 """
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 import tripl.core.adapters.registry as adapter_registry
-from tripl.models import Base
+from tripl.core.adapters.registry import set_adapter_factory
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import MetricKind, MetricStatus, ScanInterval
 from tripl.models.metric_definition import MetricDefinition
@@ -35,6 +31,7 @@ from tripl.models.metric_value import MetricValue
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.tests.conftest import TestSessionLocal
+from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks.metrics import metric_collect
 
 # The metric is far behind: its own resume window opens ten days before the
@@ -42,18 +39,6 @@ from tripl.worker.tasks.metrics import metric_collect
 LAGGING_FROM = datetime(2026, 1, 1, tzinfo=UTC)
 WINDOW_TO = datetime(2026, 1, 11, 12, tzinfo=UTC)
 MANUAL_FROM = WINDOW_TO - timedelta(hours=48)
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch3_c1.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
 
 
 class _SqlAdapter:
@@ -129,8 +114,8 @@ def _patch_collector(
     adapter: _SqlAdapter,
     resume_window: tuple[datetime, datetime],
 ) -> None:
-    monkeypatch.setattr(metric_collect, "_get_sync_session", session_factory)
-    monkeypatch.setattr(metric_collect, "_build_adapter", lambda ds: adapter)
+    set_worker_session_factory(session_factory)
+    set_adapter_factory(lambda ds: adapter)
     monkeypatch.setattr(metric_collect, "_resolve_value_window", lambda *a, **k: resume_window)
 
 

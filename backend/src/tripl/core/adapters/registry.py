@@ -25,11 +25,13 @@ from tripl.schemas.trino_settings import AthenaSettings, TrinoSettings
 AdapterFactory = Callable[[DataSource, str], BaseAdapter]
 
 _REGISTRY: dict[str, AdapterFactory] = {}
+#: Builds every adapter in place of ``_REGISTRY`` when set (see ``set_adapter_factory``).
+_adapter_factory: Callable[[DataSource], BaseAdapter] | None = None
 #: Each registered type's adapter class, as ``"module.Class"`` (see ``register_adapter``).
 _CLASS_PATHS: dict[str, str] = {}
 
 # Fallback connect/query budget when a data source leaves timeout_seconds unset.
-# Comfortably under Celery's 55/60-min hard limit so a runaway query is cut off
+# Comfortably under the 55/60-min task time limits so a runaway query is cut off
 # by the adapter long before the worker is SIGKILLed.
 _DEFAULT_TIMEOUT_SECONDS = DEFAULT_TIMEOUT_SECONDS
 
@@ -81,7 +83,15 @@ def supported_db_types() -> list[str]:
     return sorted(_REGISTRY.keys())
 
 
+def set_adapter_factory(factory: Callable[[DataSource], BaseAdapter] | None) -> None:
+    """Build every source's adapter with ``factory``; ``None`` restores the registry."""
+    global _adapter_factory
+    _adapter_factory = factory
+
+
 def build_adapter(ds: DataSource) -> BaseAdapter:
+    if _adapter_factory is not None:
+        return _adapter_factory(ds)
     factory = _REGISTRY.get(ds.db_type)
     if factory is None:
         msg = f"Unsupported db_type: {ds.db_type}"
@@ -113,7 +123,7 @@ def vetted_address(ds: DataSource) -> str | None:
     When outbound hosts must be public (``Settings.public_hosts_only``: set, or
     a hosted instance) the host an organization typed must be public: a
     warehouse connection is outbound traffic like a webhook, and a private one
-    would let a tenant read the instance's own database, cache or broker (or a
+    would let a tenant read the instance's own database or cache (or a
     cloud metadata endpoint) through scans. The name is resolved here, every
     address it gives is vetted, and the driver connects to the vetted one, so a
     short-TTL name cannot answer publicly for the check and privately for the
@@ -150,7 +160,7 @@ def _build_clickhouse(ds: DataSource, password: str) -> BaseAdapter:
     ClickHouseSettings.model_validate(_stored_settings(ds))  # no CH-specific settings today
     timeout = _effective_timeout_seconds(ds)
     # connect_timeout bounds the TCP/handshake; send_receive_timeout bounds the
-    # query so a runaway base_query can't run until Celery's hard limit.
+    # query so a runaway base_query can't run until the task hard time limit.
     kwargs: dict[str, object] = {
         "connect_timeout": timeout,
         "send_receive_timeout": timeout,
@@ -234,7 +244,7 @@ def _build_bigquery(ds: DataSource, password: str) -> BaseAdapter:
         password=password,
         location=settings.location,
         # BigQuery used to get no deadline at all: a stuck job could hold a worker
-        # until Celery's hard limit. It now shares the data source's budget.
+        # until the task hard time limit. It now shares the data source's budget.
         timeout_seconds=_effective_timeout_seconds(ds),
         # Cost guard — a query whose dry-run estimate exceeds this is refused by
         # BigQuery before it runs.

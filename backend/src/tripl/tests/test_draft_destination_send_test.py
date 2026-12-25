@@ -18,44 +18,11 @@ from sqlalchemy import select
 from tripl.models.alert_destination import AlertDestination
 from tripl.models.audit_log import AuditLog
 from tripl.models.project import Project
+from tripl.tests._destination_tests import _capture_posts, _destination, _project
 from tripl.tests.conftest import TestSessionLocal
 
 SLACK_WEBHOOK = "https://hooks.slack.com/services/T000/B000/XXX"
 OTHER_SLACK_WEBHOOK = "https://hooks.slack.com/services/T111/B111/YYY"
-
-Posted = list[tuple[str, dict[str, object], dict[str, str] | None]]
-
-
-def _capture_posts(monkeypatch: pytest.MonkeyPatch) -> Posted:
-    from tripl.worker.tasks import alerts
-
-    posted: Posted = []
-
-    def capture_post_json(
-        url: str,
-        body: dict[str, object],
-        headers: dict[str, str] | None = None,
-    ) -> dict[str, object] | None:
-        posted.append((url, body, headers))
-        return None
-
-    monkeypatch.setattr(alerts, "_post_json", capture_post_json)
-    return posted
-
-
-async def _project(client: AsyncClient, slug: str) -> uuid.UUID:
-    resp = await client.post(
-        "/api/v1/projects",
-        json={"name": slug.replace("-", " ").title(), "slug": slug, "description": ""},
-    )
-    assert resp.status_code == 201, resp.text
-    return uuid.UUID(resp.json()["id"])
-
-
-async def _destination(client: AsyncClient, slug: str, body: dict[str, object]) -> str:
-    resp = await client.post(f"/api/v1/projects/{slug}/alert-destinations", json=body)
-    assert resp.status_code == 201, resp.text
-    return str(resp.json()["id"])
 
 
 def _test_url(slug: str) -> str:

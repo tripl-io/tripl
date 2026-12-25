@@ -54,7 +54,7 @@ CHANGE_KEYS: dict[str, tuple[str, ...]] = {
 _RENAMEABLE = frozenset({"event", "variable"})
 
 # An event's value collections: keyed per definition, so a definition whose
-# existence differs between the sides is spliced out of them (``_values_fate``).
+# existence differs between the sides is spliced out of them.
 _VALUE_FIELDS: dict[str, str] = {"field_values": "field_name", "meta_values": "meta_field_name"}
 
 # ``plan_branch_merge_resolutions.entity_name`` is ``String(255)``; a dotted

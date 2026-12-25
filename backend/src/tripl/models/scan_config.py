@@ -172,7 +172,7 @@ class ScanConfig(UUIDMixin, TimestampMixin, Base):
     # history — JSON ``result_summary`` and ``error_message`` included — for
     # callers that only wanted ``name`` or ``interval``: the alert inbox's
     # ``_alerting_deliveries._INBOX_GROUP_SELECT`` (four call sites, once per
-    # request), ``alert_flush``, the metrics scheduler's beat tick over every
+    # request), ``alert_flush``, the metrics scheduler's tick over every
     # scheduled config, the Scans tab, the metrics/insights services and the
     # search indexer.
     #

@@ -19,8 +19,8 @@ from tripl.models.plan_branch import BranchStatus, PlanBranch
 from tripl.models.user import User
 from tripl.schemas.plan_branch import BranchTransitionAction
 from tripl.services.plan_branch_service import _TRANSITIONS, transition_branch
+from tripl.tests._plan_branches import _create_branch, _seed_plan
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_plan_branches import _create_branch, _seed_plan
 
 
 @pytest.mark.asyncio

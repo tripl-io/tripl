@@ -151,7 +151,7 @@ async def _metrics_schedule(
     failure backoff, a demo's cooldown) — the same promise the monitoring
     drilldown's ``next_collection_at`` makes. Imported lazily, like
     ``metrics_service``'s scheduler read, to keep the request path out of the
-    Celery import graph until it is used.
+    worker import graph until it is used.
     """
     from tripl.worker.tasks.metrics.schedule import (
         scan_config_collection_progress,

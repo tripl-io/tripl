@@ -216,7 +216,7 @@ def grounding_lines(
     if session is not None and scan_config_id is not None:
         try:
             lines.extend(stream_total_lines(session, scan_config_id, items, zone))
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.warning("Stream totals for the AI explanation failed", exc_info=True)
     if has_recurring(items):
         lines.extend(["", RECURRING_GUIDANCE])

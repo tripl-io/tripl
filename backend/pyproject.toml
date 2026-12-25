@@ -166,7 +166,34 @@ src = ["src"]
 # that already satisfy these rules.
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "SIM"]
+select = ["E", "F", "I", "UP", "B", "SIM", "BLE", "C901", "PLR0915", "RUF100", "TID251"]
+
+# Ceilings only go down. A function over one carries its own noqa, and RUF100
+# asks for that noqa back once the function fits. Next step: 15 and 75.
+[tool.ruff.lint.mccabe]
+max-complexity = 20
+
+[tool.ruff.lint.pylint]
+max-statements = 100
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"sqlalchemy.create_engine".msg = "SQLite tests take sync_session_factory, sync_session or sync_engine from conftest: they enforce foreign keys as PostgreSQL does."
+
+[tool.ruff.lint.per-file-ignores]
+# The ban is for tests: application code and migrations build real engines.
+"!src/tripl/tests/**" = ["TID251"]
+"src/tripl/tests/**/conftest.py" = ["TID251"]
+"src/tripl/tests/_anomaly_dry_run_support.py" = ["TID251"]
+"src/tripl/tests/_full_demo_snapshot.py" = ["TID251"]
+# PostgreSQL: a real server, its dialect, or the engine options it is given.
+"src/tripl/tests/test_*_pg.py" = ["TID251"]
+"src/tripl/tests/_pg_url.py" = ["TID251"]
+"src/tripl/tests/test_metric_state_creation_race.py" = ["TID251"]
+"src/tripl/tests/test_worker_engine_fork.py" = ["TID251"]
+"src/tripl/tests/test_worker_postgres.py" = ["TID251"]
+# Migrations run against the tables of their own revision, not the models.
+"src/tripl/tests/test_alert_digest_span.py" = ["TID251"]
+"src/tripl/tests/test_variable_values_json_text_migration.py" = ["TID251"]
 
 [tool.mypy]
 python_version = "3.14"
@@ -176,7 +203,7 @@ exclude = ["src/tripl/tests/"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["celery.*", "statsmodels.*", "google.cloud.*", "opentelemetry.*", "botocore.*"]
+module = ["statsmodels.*", "google.cloud.*", "opentelemetry.*", "botocore.*"]
 ignore_missing_imports = true
 
 # Coverage for `pytest --cov=tripl` (CI runs it; see CONTRIBUTING.md, "Coverage").

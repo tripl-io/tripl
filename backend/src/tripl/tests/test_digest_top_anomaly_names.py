@@ -12,16 +12,13 @@ from tripl.models.domain_enums import MetricScopeType
 from tripl.models.event import Event
 from tripl.models.event_type import EventType
 from tripl.models.metric_anomaly import MetricAnomaly
-from tripl.tests.test_alert_message_content import (
+from tripl.tests._alert_messages import (
     _NOW,
     _add_catalog_metric,
     _seed_digest_project,
     _top_anomaly_lines,
-    sync_session_factory,
 )
 from tripl.worker.tasks.alerts_messages import _build_plan_digest_message
-
-__all__ = ["sync_session_factory"]
 
 
 @pytest.mark.parametrize(

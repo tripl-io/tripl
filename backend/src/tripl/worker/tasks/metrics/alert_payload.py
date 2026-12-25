@@ -51,7 +51,7 @@ logger = logging.getLogger(__name__)
 _ATTRIBUTION_SCOPES = frozenset({SCOPE_PROJECT_TOTAL, SCOPE_EVENT_TYPE, SCOPE_EVENT})
 
 
-def _build_alert_scope_names(
+def _build_alert_scope_names(  # noqa: C901
     session: Session,
     anomalies: list[AlertMatchCandidate],
 ) -> dict[tuple[str, str], str]:
@@ -255,7 +255,7 @@ def _build_attribution_lines(
     try:
         with session.no_autoflush:
             rows = load_attributions_for_scopes(session, scan_config_id=config.id, keys=keys)
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.warning("Failed to load anomaly attributions for the snapshot", exc_info=True)
         return {}
     lines: dict[tuple[str, str], str] = {}

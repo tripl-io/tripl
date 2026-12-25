@@ -68,8 +68,12 @@ Locally, all of the above (except the warehouses) run under Docker Compose:
 - Shared compute that both the request path and the worker need — warehouse
   **adapters**, **analyzers** (anomaly/drift/scan logic), and interval helpers —
   lives in a neutral `src/tripl/core` kernel that imports neither `services` nor
-  `worker`. This keeps `services` from importing `worker` at module level; the
-  request path reaches the worker only via the PostgreSQL job queue (`worker/queue.py`).
+  `worker`; the request path hands work to the worker through the PostgreSQL job
+  queue (`worker/queue.py`).
+- `src/tripl/tests/test_architecture.py` holds the table of which layer may
+  import which and forbids import-time cycles. The imports that still break
+  those rules are listed in `tests/_architecture_allowlist.py`, which only
+  shrinks.
 - DB engine and pool configuration is centralized in `src/tripl/db_config.py`
   (an async pooled engine for the API, a sync pooled engine for the worker; the
   worker→async bridge uses a throwaway NullPool engine — see
@@ -87,8 +91,10 @@ Locally, all of the above (except the warehouses) run under Docker Compose:
   and does a full round trip on an empty database: `upgrade head`, then
   `downgrade base`, then `upgrade head` again, asserting after each leg that
   Alembic is where it claims and that the downgrade left no table or enum type
-  behind. It runs on every push to `main`, on the release gate, and on pull
-  requests that touch `backend/alembic/`. A downgrade you cannot implement must
+  behind. After the first `upgrade head`, `alembic check` fails the job when the
+  migrated schema differs from the ORM (server defaults are not compared). It runs
+  on every push to `main`, on the release gate, and on pull requests that touch
+  `backend/alembic/` or `backend/src/tripl/models/`. A downgrade you cannot implement must
   be a documented no-op, never a `raise` — a raising downgrade would make the
   round trip unrunnable.
 - Health check: `GET /health`.
@@ -234,7 +240,7 @@ Locally, all of the above (except the warehouses) run under Docker Compose:
   reusable fact table, with optional filters and breakdowns), and
   **`event_composition`** (a `single` event count, a `ratio` A/B, or an event
   `per_distinct_user`, derived from already-collected `event_metrics`).
-- **Scheduling.** The `check_metric_definitions_due` beat task runs about every
+- **Scheduling.** The `check_metric_definitions_due` scheduled task runs about every
   **300 s** and dispatches each **active** metric whose interval is due. SQL
   metrics use `collect_metric_definitions`; fact metrics are grouped by interval
   and use `collect_fact_metrics_batch`, which folds compatible aggregates into
@@ -604,7 +610,7 @@ session — so `reserved_catalog_columns` can be reused verbatim on it.
 
 ### Metrics flow
 
-1. Beat schedules due-checks. Every polling beat entry (every minute up to
+1. The worker scheduler enqueues due-checks. Every polling schedule entry (every minute up to
    hourly) expires after one interval: a tick that cannot start while long
    scans or collections hold the workers is dropped rather than queued behind
    them, and the next tick covers it. Daily and weekly entries never expire.
@@ -633,7 +639,7 @@ with an explicit UTC `Z` suffix, for example `2026-09-24T08:00:00Z`.
 
 ### Catalog metric flow
 
-1. Beat (`check_metric_definitions_due`, ~300 s) finds active, due metrics.
+1. The scheduler (`check_metric_definitions_due`, ~300 s) finds active, due metrics.
 2. `collect_metric_definitions` evaluates SQL metrics and composes event series;
    `collect_fact_metrics_batch` groups fact metrics by interval, then runs one
    multi-aggregate query per fact table for every compatible group. When that
@@ -655,7 +661,7 @@ with an explicit UTC `Z` suffix, for example `2026-09-24T08:00:00Z`.
 3. A worker task sends the formatted notification.
 4. Delivery status becomes `pending`, `sent`, or `failed`.
 
-Separately, the weekly plan-digest beat task sends directly to every enabled
+Separately, the weekly plan-digest scheduled task sends directly to every enabled
 Slack/email destination on a non-demo project; it does not evaluate routing rules
 or create a normal anomaly delivery.
 
@@ -701,7 +707,7 @@ or create a normal anomaly delivery.
    `first_seen_at` once, records a history entry with `event_changes.source =
    'scan'` (shown as `tripl (scan)`; `NULL` means a person) and comments on
    the ticket. This is a data fact on `main` and bypasses branch rules.
-6. A daily beat task computes lifecycle findings (deprecated events still
+6. A daily scheduled task computes lifecycle findings (deprecated events still
    firing past their sunset date, silent successors), each keyed on the
    deprecated event; `include_lifecycle` rules alert on the open ones. Every
    scan run offers them as project-global alert candidates (no scan config),

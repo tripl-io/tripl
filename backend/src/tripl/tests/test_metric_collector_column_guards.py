@@ -17,201 +17,46 @@ Three defects, one worker module (``worker/tasks/metrics/metric_collect.py``):
   cell, no collection-time condition-column recheck, and no column allowlist at
   all for a ``count`` metric's breakdown.
 
-Same sync-SQLite fixture style as ``test_metric_collection.py``: a file-backed
-engine from ``Base.metadata.create_all`` with the task module's
-``_get_sync_session`` / ``_build_adapter`` / ``_resolve_value_window`` globals
+The collectors run on ``sync_session_factory`` with ``_resolve_value_window``
 monkey-patched per test.
 """
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
-from datetime import UTC, datetime, timedelta
-from pathlib import Path
+from datetime import datetime
 
 import pytest
 from _pytest.monkeypatch import MonkeyPatch
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from tripl.core.adapters.base import ColumnInfo
+from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.bucketing import to_utc
-from tripl.models import Base
-from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import (
     MetricAggregation,
     MetricComposition,
-    MetricKind,
-    MetricStatus,
-    ScanInterval,
 )
-from tripl.models.event_metric import EventMetric
-from tripl.models.fact_table import FactTable
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.metric_value import MetricValue
 from tripl.models.metric_value_breakdown import MetricValueBreakdown
-from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
+from tripl.tests._catalog_seed import add_event
+from tripl.tests._metric_collectors import (
+    HOUR,
+    _b,
+    _DistinctUserAdapter,
+    _FactAdapter,
+    _make_fact_metric,
+    _make_per_user_metric,
+    _patch_fact_collector,
+    _seed_fact_table,
+    _seed_numerator_metrics,
+    _seed_project_and_ds,
+    _seed_scan_config,
+)
 from tripl.worker.tasks._errors import ScanError
 from tripl.worker.tasks.metrics import metric_collect
-
-BASE = datetime(2026, 1, 1, 0, tzinfo=UTC)
-HOUR = timedelta(hours=1)
-
-
-def _b(hour: int) -> datetime:
-    """The bucket ``hour`` hours after the fixture's base instant."""
-    return BASE + HOUR * hour
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch3_c2.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
-
-
-def _seed_project_and_ds(session: Session) -> tuple[Project, DataSource]:
-    project = Project(
-        id=uuid.uuid4(),
-        name="Metrics Project",
-        slug=f"metrics-{uuid.uuid4().hex[:8]}",
-        description="",
-    )
-    data_source = DataSource(
-        id=uuid.uuid4(),
-        name=f"Metrics DS {uuid.uuid4().hex[:8]}",
-        db_type="clickhouse",
-        host="localhost",
-        port=8123,
-        database_name="default",
-        username="default",
-        password_encrypted="",
-    )
-    session.add_all([project, data_source])
-    session.commit()
-    return project, data_source
-
-
-def _seed_fact_table(session: Session, project: Project, data_source: DataSource) -> FactTable:
-    fact_table = FactTable(
-        id=uuid.uuid4(),
-        project_id=project.id,
-        name=f"ft-{uuid.uuid4().hex[:6]}",
-        display_name="Revenue Facts",
-        data_source_id=data_source.id,
-        sql="SELECT ts, amount, user_id FROM revenue",
-        timestamp_column="ts",
-        columns=[
-            {"name": "ts", "type": "timestamp"},
-            {"name": "amount", "type": "number"},
-            {"name": "user_id", "type": "string"},
-        ],
-        identifier_columns=["user_id"],
-        row_filters=[],
-    )
-    session.add(fact_table)
-    session.commit()
-    return fact_table
-
-
-def _make_fact_metric(
-    session: Session, project: Project, fact_table: FactTable, **overrides: object
-) -> MetricDefinition:
-    values: dict[str, object] = {
-        "composition": MetricComposition.single,
-        "aggregation": MetricAggregation.sum,
-        "config": {"measure_column": "amount"},
-    }
-    values.update(overrides)
-    definition = MetricDefinition(
-        id=uuid.uuid4(),
-        project_id=project.id,
-        name=f"fact-{uuid.uuid4().hex[:6]}",
-        display_name="Revenue",
-        kind=MetricKind.fact,
-        fact_table_id=fact_table.id,
-        interval=ScanInterval.h1,
-        status=MetricStatus.active,
-        **values,
-    )
-    session.add(definition)
-    session.commit()
-    return definition
-
-
-class _FactAdapter:
-    """Fake warehouse adapter recording what the collector introspects.
-
-    ``columns`` is what ``get_columns`` reports for ANY query, so a test can
-    withhold a column the metric references and watch the collector notice.
-    """
-
-    def __init__(
-        self,
-        rows: list[tuple[object, ...]],
-        *,
-        columns: list[str] | None = None,
-        breakdown_rows: list[tuple[object, ...]] | None = None,
-    ) -> None:
-        self._rows = rows
-        self._columns = ["ts", "amount", "user_id"] if columns is None else columns
-        self._breakdown_rows = breakdown_rows or []
-        self.column_queries: list[str] = []
-        self.aggregate_calls = 0
-        self.breakdown_calls: list[str] = []
-
-    def test_connection(self) -> bool:
-        return True
-
-    def get_columns(self, base_query: str) -> list[ColumnInfo]:
-        self.column_queries.append(base_query)
-        return [ColumnInfo(name=name, type_name="String") for name in self._columns]
-
-    def get_time_bucketed_aggregate(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        agg_fn: MetricAggregation,
-        measure_column: str | None,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
-        time_from: datetime,
-        time_to: datetime,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        self.aggregate_calls += 1
-        return ([], [], self._rows)
-
-    def get_time_bucketed_aggregate_breakdown(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        agg_fn: MetricAggregation,
-        measure_column: str | None,
-        breakdown_column: str,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
-        time_from: datetime,
-        time_to: datetime,
-        values_limit: int | None = None,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        self.breakdown_calls.append(breakdown_column)
-        return ([breakdown_column], [], self._breakdown_rows)
-
-    def close(self) -> None:
-        return None
 
 
 class _RefusingFactAdapter(_FactAdapter):
@@ -237,18 +82,6 @@ class _RefusingFactAdapter(_FactAdapter):
     ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
         msg = "the aggregate query must not run once a column guard has failed"
         raise AssertionError(msg)
-
-
-def _patch_fact_collector(
-    monkeypatch: MonkeyPatch,
-    *,
-    session_factory: sessionmaker[Session],
-    adapter: object,
-    window: tuple[datetime, datetime] = (_b(10), _b(12)),
-) -> None:
-    monkeypatch.setattr(metric_collect, "_get_sync_session", session_factory)
-    monkeypatch.setattr(metric_collect, "_build_adapter", lambda ds: adapter)
-    monkeypatch.setattr(metric_collect, "_resolve_value_window", lambda *a, **k: window)
 
 
 def _collection_error(session_factory: sessionmaker[Session], def_id: str) -> str:
@@ -560,107 +393,6 @@ def test_collect_fact_names_the_missing_measure_column(
 # ── event_composition fixtures ───────────────────────────────────────────────
 
 
-def _seed_scan_config(session: Session, project: Project, data_source: DataSource) -> ScanConfig:
-    config = ScanConfig(
-        id=uuid.uuid4(),
-        data_source_id=data_source.id,
-        project_id=project.id,
-        name="Source Scan",
-        base_query="SELECT ts, user_id FROM events",
-        time_column="ts",
-        cardinality_threshold=100,
-        interval="1h",
-    )
-    session.add(config)
-    session.commit()
-    return config
-
-
-def _seed_numerator_metrics(
-    session: Session, scan_config: ScanConfig, event_id: uuid.UUID, counts: dict[datetime, int]
-) -> None:
-    for bucket, count in counts.items():
-        session.add(
-            EventMetric(
-                id=uuid.uuid4(),
-                scan_config_id=scan_config.id,
-                event_id=event_id,
-                event_type_id=None,
-                bucket=bucket,
-                count=count,
-            )
-        )
-    session.commit()
-
-
-def _make_per_user_metric(
-    session: Session, project: Project, numerator_event_id: uuid.UUID, **overrides: object
-) -> MetricDefinition:
-    definition = MetricDefinition(
-        id=uuid.uuid4(),
-        project_id=project.id,
-        name=f"per-user-{uuid.uuid4().hex[:6]}",
-        display_name="Events per user",
-        kind=MetricKind.event_composition,
-        composition=MetricComposition.per_distinct_user,
-        numerator_event_id=numerator_event_id,
-        status=MetricStatus.active,
-        **overrides,
-    )
-    session.add(definition)
-    session.commit()
-    return definition
-
-
-class _DistinctUserAdapter:
-    """Denominator adapter that records its window and answers over it.
-
-    Returning one row per bucket of the REQUESTED window (rather than a canned
-    list) is what lets a test see how far back the collector reached.
-    """
-
-    def __init__(self, *, columns: list[str] | None = None, users_per_bucket: float = 10.0) -> None:
-        self._columns = ["ts", "user_id"] if columns is None else columns
-        self._users_per_bucket = users_per_bucket
-        self.column_queries: list[str] = []
-        self.windows: list[tuple[datetime, datetime]] = []
-        self.measure_columns: list[str | None] = []
-
-    def test_connection(self) -> bool:
-        return True
-
-    def get_columns(self, base_query: str) -> list[ColumnInfo]:
-        self.column_queries.append(base_query)
-        return [ColumnInfo(name=name, type_name="String") for name in self._columns]
-
-    def get_time_bucketed_aggregate(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        agg_fn: MetricAggregation,
-        measure_column: str | None,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
-        time_from: datetime,
-        time_to: datetime,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        assert agg_fn is MetricAggregation.count_distinct
-        self.windows.append((to_utc(time_from), to_utc(time_to)))
-        self.measure_columns.append(measure_column)
-        rows: list[tuple[object, ...]] = []
-        bucket = to_utc(time_from)
-        while bucket < to_utc(time_to):
-            rows.append((bucket, self._users_per_bucket))
-            bucket += HOUR
-        return ([], [], rows)
-
-    def close(self) -> None:
-        return None
-
-
 class _RefusingDistinctUserAdapter(_DistinctUserAdapter):
     """The denominator counterpart of ``_RefusingFactAdapter``."""
 
@@ -687,7 +419,6 @@ class _RefusingDistinctUserAdapter(_DistinctUserAdapter):
 
 def test_per_distinct_user_rejects_a_column_the_source_scan_does_not_project(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     """The only collection path that never populated the adapter's allowlist.
 
@@ -696,16 +427,15 @@ def test_per_distinct_user_rejects_a_column_the_source_scan_does_not_project(
     ``get_columns`` ever fills it — so ``user_id_column`` reached the warehouse
     checked against nothing but the bare-identifier regex.
     """
-    numerator_event_id = uuid.uuid4()
     with sync_session_factory() as session:
         project, data_source = _seed_project_and_ds(session)
         scan_config = _seed_scan_config(session, project, data_source)
+        numerator_event_id = add_event(session, project.id).id
         _seed_numerator_metrics(session, scan_config, numerator_event_id, {_b(10): 100})
         def_id = str(_make_per_user_metric(session, project, numerator_event_id).id)
 
     adapter = _RefusingDistinctUserAdapter(columns=["ts", "uid"])
-    monkeypatch.setattr(metric_collect, "_get_sync_session", sync_session_factory)
-    monkeypatch.setattr(metric_collect, "_build_adapter", lambda ds: adapter)
+    set_adapter_factory(lambda ds: adapter)
 
     with pytest.raises(ScanError):
         metric_collect.collect_metric_definitions.run(def_id)
@@ -718,19 +448,17 @@ def test_per_distinct_user_rejects_a_column_the_source_scan_does_not_project(
 
 def test_per_distinct_user_fails_loudly_when_the_source_query_has_no_columns(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     """An empty allowlist must raise, never be read as "everything is allowed"."""
-    numerator_event_id = uuid.uuid4()
     with sync_session_factory() as session:
         project, data_source = _seed_project_and_ds(session)
         scan_config = _seed_scan_config(session, project, data_source)
+        numerator_event_id = add_event(session, project.id).id
         _seed_numerator_metrics(session, scan_config, numerator_event_id, {_b(10): 100})
         def_id = str(_make_per_user_metric(session, project, numerator_event_id).id)
 
     adapter = _RefusingDistinctUserAdapter(columns=[])
-    monkeypatch.setattr(metric_collect, "_get_sync_session", sync_session_factory)
-    monkeypatch.setattr(metric_collect, "_build_adapter", lambda ds: adapter)
+    set_adapter_factory(lambda ds: adapter)
 
     with pytest.raises(ScanError):
         metric_collect.collect_metric_definitions.run(def_id)
@@ -740,17 +468,16 @@ def test_per_distinct_user_fails_loudly_when_the_source_query_has_no_columns(
 
 def test_per_distinct_user_validates_the_configured_column_not_the_default(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     """The guard answers to ``config["user_id_column"]``, not ``DEFAULT_USER_ID_COLUMN``.
 
     The source scan here does NOT project ``user_id``, so a guard that checked the
     default would reject a perfectly valid metric.
     """
-    numerator_event_id = uuid.uuid4()
     with sync_session_factory() as session:
         project, data_source = _seed_project_and_ds(session)
         scan_config = _seed_scan_config(session, project, data_source)
+        numerator_event_id = add_event(session, project.id).id
         _seed_numerator_metrics(session, scan_config, numerator_event_id, {_b(10): 100})
         def_id = str(
             _make_per_user_metric(
@@ -762,8 +489,7 @@ def test_per_distinct_user_validates_the_configured_column_not_the_default(
         )
 
     adapter = _DistinctUserAdapter(columns=["ts", "device_id"], users_per_bucket=20.0)
-    monkeypatch.setattr(metric_collect, "_get_sync_session", sync_session_factory)
-    monkeypatch.setattr(metric_collect, "_build_adapter", lambda ds: adapter)
+    set_adapter_factory(lambda ds: adapter)
 
     result = metric_collect.collect_metric_definitions.run(def_id)
 
@@ -786,10 +512,10 @@ def test_per_distinct_user_validates_the_configured_column_not_the_default(
 def _seed_per_user_grid(
     session_factory: sessionmaker[Session], *, buckets: int, count: int = 100
 ) -> tuple[str, uuid.UUID, ScanConfig]:
-    numerator_event_id = uuid.uuid4()
     with session_factory() as session:
         project, data_source = _seed_project_and_ds(session)
         scan_config = _seed_scan_config(session, project, data_source)
+        numerator_event_id = add_event(session, project.id).id
         _seed_numerator_metrics(
             session,
             scan_config,
@@ -813,7 +539,6 @@ def _append_numerator_bucket(
 
 def test_per_distinct_user_denominator_query_resumes_from_the_last_stored_bucket(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     """The second run asks the warehouse for a resume window, not all of history.
 
@@ -824,8 +549,7 @@ def test_per_distinct_user_denominator_query_resumes_from_the_last_stored_bucket
     def_id, numerator_event_id, scan_config = _seed_per_user_grid(sync_session_factory, buckets=6)
 
     adapter = _DistinctUserAdapter()
-    monkeypatch.setattr(metric_collect, "_get_sync_session", sync_session_factory)
-    monkeypatch.setattr(metric_collect, "_build_adapter", lambda ds: adapter)
+    set_adapter_factory(lambda ds: adapter)
 
     metric_collect.collect_metric_definitions.run(def_id)
     _append_numerator_bucket(sync_session_factory, scan_config, numerator_event_id, 6)
@@ -853,8 +577,7 @@ def test_per_distinct_user_survives_a_history_longer_than_the_row_limit(
     def_id, numerator_event_id, scan_config = _seed_per_user_grid(sync_session_factory, buckets=20)
 
     adapter = _DistinctUserAdapter()
-    monkeypatch.setattr(metric_collect, "_get_sync_session", sync_session_factory)
-    monkeypatch.setattr(metric_collect, "_build_adapter", lambda ds: adapter)
+    set_adapter_factory(lambda ds: adapter)
 
     metric_collect.collect_metric_definitions.run(def_id)
 
@@ -882,7 +605,6 @@ def test_per_distinct_user_survives_a_history_longer_than_the_row_limit(
 
 def test_event_composition_leaves_history_outside_the_resume_region_alone(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     """The honest record of what bounding the work gives up.
 
@@ -894,8 +616,7 @@ def test_event_composition_leaves_history_outside_the_resume_region_alone(
     def_id, numerator_event_id, scan_config = _seed_per_user_grid(sync_session_factory, buckets=6)
 
     adapter = _DistinctUserAdapter()
-    monkeypatch.setattr(metric_collect, "_get_sync_session", sync_session_factory)
-    monkeypatch.setattr(metric_collect, "_build_adapter", lambda ds: adapter)
+    set_adapter_factory(lambda ds: adapter)
 
     metric_collect.collect_metric_definitions.run(def_id)
     with sync_session_factory() as session:
@@ -942,8 +663,7 @@ def test_per_distinct_user_first_collection_is_capped(
     )
 
     adapter = _DistinctUserAdapter()
-    monkeypatch.setattr(metric_collect, "_get_sync_session", sync_session_factory)
-    monkeypatch.setattr(metric_collect, "_build_adapter", lambda ds: adapter)
+    set_adapter_factory(lambda ds: adapter)
     monkeypatch.setattr(metric_collect, "EVENT_COMPOSITION_BACKFILL_BUCKETS", 3)
 
     metric_collect.collect_metric_definitions.run(def_id)
@@ -1171,8 +891,7 @@ def test_event_composition_backfills_pre_history_over_successive_runs(
     def_id, numerator_event_id, scan_config = _seed_per_user_grid(sync_session_factory, buckets=10)
 
     adapter = _DistinctUserAdapter()
-    monkeypatch.setattr(metric_collect, "_get_sync_session", sync_session_factory)
-    monkeypatch.setattr(metric_collect, "_build_adapter", lambda ds: adapter)
+    set_adapter_factory(lambda ds: adapter)
     monkeypatch.setattr(metric_collect, "EVENT_COMPOSITION_BACKFILL_BUCKETS", 3)
 
     metric_collect.collect_metric_definitions.run(def_id)

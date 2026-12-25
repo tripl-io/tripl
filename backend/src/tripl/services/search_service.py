@@ -140,11 +140,11 @@ class ReindexOutcome:
 
     ``embeddings_scheduled`` used to be answered by the caller re-reading the
     ``search_embeddings_enabled`` flag, so the API reported a refresh as queued
-    whenever the feature was switched on — including when the broker was down and
+    whenever the feature was switched on — including when the queue was unreachable and
     the enqueue had just been swallowed by the ``except`` in
     :func:`_queue_embedding_refresh`. The operator reading
     that response is deciding whether to go and look at the queue, so it has to
-    mean "a task was handed to the broker", not "a task would have been if
+    mean "a task was queued for the worker", not "a task would have been if
     everything worked".
     """
 
@@ -955,10 +955,10 @@ _CHECKED_BRANCH_INDEXES: set[tuple[uuid.UUID, uuid.UUID]] = set()
 
 
 async def _queue_branch_reindex(project_id: uuid.UUID, branch_id: uuid.UUID) -> bool:
-    """Hand one branch's rebuild to the worker; ``False`` if the broker refused.
+    """Hand one branch's rebuild to the worker; ``False`` if the enqueue failed.
 
     Same shape as :func:`_queue_embedding_refresh`: a search GET must not 500
-    because the broker is down, so the failure is logged and reported back, never
+    because the enqueue failed, so the failure is logged and reported back, never
     raised at the caller.
     """
     try:
@@ -1007,7 +1007,7 @@ async def _ensure_index_exists(
     ``worker/tasks/search.py`` selects on ``builder_version``, so it cannot see a
     branch that has no rows at all.
 
-    The memo is recorded whether or not the enqueue succeeded, so a broker outage
+    The memo is recorded whether or not the enqueue succeeded, so a failed enqueue
     costs one wasted attempt per branch instead of one per search. A branch left
     unindexed that way is picked up by the same triggers every other branch
     relies on: a CRUD mutation, the post-scan reindex of main, or an explicit
@@ -1025,7 +1025,7 @@ async def _ensure_index_exists(
     )
     # The dialect check is not a test accommodation: ``reindex_branch_from_worker``
     # returns immediately on any non-postgresql bind, so publishing the message
-    # from one would hand the broker work no worker can do. Production is
+    # from one would queue work no worker can do. Production is
     # PostgreSQL (see ``config.Settings.database_url``); a SQLite bind keeps the
     # index it gets from mutations and merges, and gets no lazy first build.
     if exists is None and _is_postgres(session):
@@ -1036,8 +1036,8 @@ async def _ensure_index_exists(
 #: The stored-vector expression: the STEMMED lexemes of a document, plus its
 #: SURFACE lexemes, in one tsvector.
 #:
-#: WHY BOTH, WHEN a7c3e1b9d5f2 JUST FINISHED ARGUING FOR THE STEM
-#: --------------------------------------------------------------
+#: WHY BOTH, WHEN STEMMING IS THE RIGHT DEFAULT
+#: --------------------------------------------
 #: Stemming was right and is kept. What it did not anticipate is that Snowball
 #: OVER-stems, and that it over-stems the shortest form of a word — the bare
 #: nominative — hardest. Measured on production: ``to_tsvector('tripl_search',
@@ -1103,7 +1103,7 @@ async def _ensure_index_exists(
 #: WHY A SECOND CONFIGURATION RATHER THAN ``'simple'``
 #: ---------------------------------------------------
 #: ``tripl_search_surface`` (created by the migration that introduced this
-#: expression) is byte-for-byte what ``tripl_search`` was BEFORE a7c3e1b9d5f2:
+#: expression) is byte-for-byte what ``tripl_search`` was before stemming:
 #: ``COPY = simple`` with the six word token types on ``unaccent, simple``. The
 #: ``unaccent`` is load-bearing, not decoration. The stem leg unaccents a token
 #: before stemming it, so ``зачёты`` stems via ``зачеты``; if the surface leg
@@ -1111,7 +1111,7 @@ async def _ensure_index_exists(
 #: inflected form produced ``зачет``, and the ``surface(A) == stem(B)`` identity
 #: the whole fix rests on would break on every word containing ``ё``.
 #:
-#: This is NOT the per-language pair a7c3e1b9d5f2 rejected. That rejection was
+#: This is NOT the per-language pair the stemmed configuration rejects. That rejection is
 #: about needing to CLASSIFY a query (``spot`` vs ``спот`` vs ``screen спота``)
 #: to pick one configuration, and about two stored columns and two indexes. Here
 #: both configurations are applied unconditionally to every token, nothing is
@@ -1174,8 +1174,8 @@ async def _refresh_text_vectors(
     is indexed one way and half the other, no error is raised anywhere, and the
     only symptom is that some documents are unreachable by some forms of some
     words — which is the bug being fixed, reintroduced silently and partially.
-    a7c3e1b9d5f2 kept them in sync by copying the string and saying so in a
-    docstring; that is a convention and a convention is not a check.
+    Keeping copies in sync by saying so in a
+    docstring is a convention and a convention is not a check.
 
     So the string now lives in :data:`TEXT_VECTOR_EXPRESSION`, the migration
     keeps its own frozen copy (a migration must not import application code — it
@@ -1193,7 +1193,7 @@ async def _refresh_text_vectors(
             SET text_vector = {TEXT_VECTOR_EXPRESSION}
             WHERE project_id = :project_id AND branch_id = :branch_id
               AND text_vector IS NULL
-            """  # noqa: S608 - no interpolation of user input; the operand is a module constant
+            """  # no interpolation of user input; the operand is a module constant
         ),
         {"project_id": project_id, "branch_id": branch_id},
     )

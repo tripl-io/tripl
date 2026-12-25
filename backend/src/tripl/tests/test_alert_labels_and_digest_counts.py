@@ -6,12 +6,10 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 import tripl.worker.app  # noqa: F401
 from tripl.alert_templates import alert_scope_label
-from tripl.models import Base
 from tripl.models.data_source import DataSource
 from tripl.models.distribution_drift import DistributionDrift
 from tripl.models.domain_enums import MetricScopeType
@@ -27,78 +25,73 @@ NOW = datetime(2026, 9, 14, 9, tzinfo=UTC)
 
 
 @pytest.fixture
-def digest_rows():
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    with Session(engine, expire_on_commit=False) as session:
-        project = Project(id=uuid.uuid4(), name="Checkout", slug="checkout", description="")
-        other = Project(id=uuid.uuid4(), name="Other", slug="other", description="")
-        session.add_all([project, other])
-        session.flush()
-        main = PlanBranch(
-            id=uuid.uuid4(),
-            project_id=project.id,
-            name="main",
-            kind=BranchKind.main.value,
-            status=BranchStatus.merged.value,
-        )
-        working = PlanBranch(
-            id=uuid.uuid4(),
-            project_id=project.id,
-            name="draft",
-            kind=BranchKind.working.value,
-            status=BranchStatus.draft.value,
-        )
-        other_main = PlanBranch(
-            id=uuid.uuid4(),
-            project_id=other.id,
-            name="main",
-            kind=BranchKind.main.value,
-            status=BranchStatus.merged.value,
-        )
-        session.add_all([main, working, other_main])
-        session.flush()
-        event_type = EventType(
-            id=uuid.uuid4(),
-            project_id=project.id,
-            branch_id=main.id,
-            name="checkout",
-            display_name="Checkout",
-            description="",
-        )
-        other_type = EventType(
-            id=uuid.uuid4(),
-            project_id=other.id,
-            branch_id=other_main.id,
-            name="other",
-            display_name="Other",
-            description="",
-        )
-        session.add_all([event_type, other_type])
-        source = DataSource(
-            id=uuid.uuid4(),
-            name="warehouse",
-            db_type="clickhouse",
-            host="localhost",
-            port=8123,
-            database_name="default",
-            username="default",
-            password_encrypted="",
-        )
-        session.add(source)
-        session.flush()
-        scan = ScanConfig(
-            id=uuid.uuid4(),
-            project_id=project.id,
-            data_source_id=source.id,
-            name="scan",
-            base_query="SELECT 1",
-        )
-        session.add(scan)
-        session.flush()
-        yield session, project, other_type, event_type, scan, main, working
-    Base.metadata.drop_all(engine)
-    engine.dispose()
+def digest_rows(sync_session: Session):
+    project = Project(id=uuid.uuid4(), name="Checkout", slug="checkout", description="")
+    other = Project(id=uuid.uuid4(), name="Other", slug="other", description="")
+    sync_session.add_all([project, other])
+    sync_session.flush()
+    main = PlanBranch(
+        id=uuid.uuid4(),
+        project_id=project.id,
+        name="main",
+        kind=BranchKind.main.value,
+        status=BranchStatus.merged.value,
+    )
+    working = PlanBranch(
+        id=uuid.uuid4(),
+        project_id=project.id,
+        name="draft",
+        kind=BranchKind.working.value,
+        status=BranchStatus.draft.value,
+    )
+    other_main = PlanBranch(
+        id=uuid.uuid4(),
+        project_id=other.id,
+        name="main",
+        kind=BranchKind.main.value,
+        status=BranchStatus.merged.value,
+    )
+    sync_session.add_all([main, working, other_main])
+    sync_session.flush()
+    event_type = EventType(
+        id=uuid.uuid4(),
+        project_id=project.id,
+        branch_id=main.id,
+        name="checkout",
+        display_name="Checkout",
+        description="",
+    )
+    other_type = EventType(
+        id=uuid.uuid4(),
+        project_id=other.id,
+        branch_id=other_main.id,
+        name="other",
+        display_name="Other",
+        description="",
+    )
+    sync_session.add_all([event_type, other_type])
+    source = DataSource(
+        id=uuid.uuid4(),
+        name="warehouse",
+        db_type="clickhouse",
+        host="localhost",
+        port=8123,
+        database_name="default",
+        username="default",
+        password_encrypted="",
+    )
+    sync_session.add(source)
+    sync_session.flush()
+    scan = ScanConfig(
+        id=uuid.uuid4(),
+        project_id=project.id,
+        data_source_id=source.id,
+        name="scan",
+        base_query="SELECT 1",
+    )
+    sync_session.add(scan)
+    sync_session.flush()
+    return sync_session, project, other_type, event_type, scan, main, working
 
 
 def _message(session: Session, project: Project) -> str:

@@ -16,20 +16,18 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import pytest
 from fastapi import HTTPException
 from fastapi.routing import APIRoute
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl import cache
 from tripl.api.deps import ORG_ADMIN_REQUIRED, WRITE_GATES, get_branch_id_override
-from tripl.main import app
 from tripl.models.data_source import DataSource
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.scan_config import ScanConfig
@@ -40,11 +38,11 @@ from tripl.schemas.field_definition import (
     FieldReorder,
 )
 from tripl.services import field_service
-from tripl.tests._members import add_member_by_slug
+from tripl.tests._branch_session import _signed_in_as
+from tripl.tests._plan_branches import _approve_and_merge, _create_branch, _transition
 from tripl.tests._project_ids import project_id_by_slug
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_plan_branches import _approve_and_merge, _create_branch, _transition
-from tripl.tests.test_rbac import _register, _set_role, iter_api_routes
+from tripl.tests.test_rbac import iter_api_routes
 
 # --- helpers ------------------------------------------------------------------
 
@@ -496,39 +494,6 @@ def _resolves_the_branch_first(method: str, path: str) -> bool:
     walk(route.dependant)
     first_gate = min(i for i, call in enumerate(order) if call in WRITE_GATES)
     return order.index(get_branch_id_override) < first_gate
-
-
-@asynccontextmanager
-async def _signed_in_as(
-    principal: str, owner: AsyncClient, slug: str
-) -> AsyncIterator[tuple[AsyncClient, dict[str, str]]]:
-    """A second client acting as ``principal``, with the headers it must send.
-
-    The viewer is made a member of ``slug`` so the answer under test is the
-    write gate's 403, not the membership gate's 404.
-    """
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as other:
-        if principal == "read-key":
-            resp = await owner.post("/api/v1/me/api-keys", json={"name": "agent", "scope": "read"})
-            assert resp.status_code == 201, resp.text
-            yield other, {"Authorization": f"Bearer {resp.json()['token']}"}
-            return
-        await _register(other, "viewer@example.com")
-        await add_member_by_slug(slug, "viewer@example.com", "viewer")
-        # A role change ends the user's sessions, so sign in again after it.
-        await _set_role(owner, "viewer@example.com", "viewer")
-        resp = await other.post(
-            "/api/v1/auth/login",
-            json={"email": "viewer@example.com", "password": "Password123!"},
-        )
-        assert resp.status_code == 200, resp.text
-        # A plain organization member whose row in this project is read-only.
-        assert resp.json()["role"] == "member"
-        project = await other.get(f"/api/v1/projects/{slug}")
-        assert project.status_code == 200, project.text
-        assert project.json()["my_role"] == "viewer"
-        assert project.json()["can_mutate"] is False
-        yield other, {}
 
 
 @pytest.mark.asyncio

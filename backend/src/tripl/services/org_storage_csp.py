@@ -136,7 +136,7 @@ async def refresh_if_stale(now: float | None = None) -> None:
     _REGISTRY.loaded_at = at
     try:
         _REGISTRY.gcs = dict(await asyncio.wait_for(loader(), timeout=_LOAD_TIMEOUT_SECONDS))
-    except Exception:  # noqa: BLE001 - a header decision must never fail a request
+    except Exception:  # a header decision must never fail a request
         logger.warning("Could not reload the organizations with GCS photo storage", exc_info=True)
 
 

@@ -7,9 +7,6 @@ action") into "Scan failed due to an internal error." for four days.
 
 from __future__ import annotations
 
-import ast
-from pathlib import Path
-
 import pytest
 
 from tripl.core.analyzers.event_generator import (
@@ -94,81 +91,9 @@ def test_metric_rows_name_format_failure_raises_the_same_curated_error() -> None
     assert str(excinfo.value).startswith("Scan failed")
 
 
-def _imported_modules(path: Path, package_parts: tuple[str, ...]) -> set[str]:
-    """Absolute module names a file imports, relative imports resolved.
-
-    ``package_parts`` is the dotted package the file lives in, which is what a
-    ``from ..x import y`` has to be resolved against.
-    """
-    modules: set[str] = set()
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-        if isinstance(node, ast.Import):
-            modules.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            if node.level == 0:
-                if node.module:
-                    modules.add(node.module)
-                continue
-            base = package_parts[: len(package_parts) - (node.level - 1)]
-            modules.add(".".join((*base, *(node.module.split(".") if node.module else ()))))
-    return modules
-
-
-def test_core_does_not_import_worker() -> None:
-    """``core`` must never import ``worker`` — that layering is why NameFormatError
-    lives in ``core.name_template`` instead of subclassing ``ScanError``.
-
-    Parsed with ``ast``, not grepped, the way ``test_cli_constant_mirror`` reads the
-    CLI. A text search fails on a comment or docstring that merely QUOTES an import
-    line — and the files this rule governs are exactly the ones whose docstrings now
-    have to explain the rule, so the grep version would have started failing on its
-    own subject matter.
-    """
-    tripl = Path(__file__).resolve().parents[1]
-    core = tripl / "core"
-    offenders = sorted(
-        str(path.relative_to(core))
-        for path in core.rglob("*.py")
-        if any(
-            module == "tripl.worker" or module.startswith("tripl.worker.")
-            for module in _imported_modules(path, ("tripl", *path.relative_to(tripl).parent.parts))
-        )
-    )
-
-    assert offenders == [], f"core modules importing worker: {offenders}"
-
-
-def test_the_layering_check_reads_imports_not_prose(tmp_path: Path) -> None:
-    """The grep version's two failure modes, pinned so nobody reverts to it.
-
-    ``core.name_template`` and ``core.analyzers.event_generator`` exist to explain
-    WHY core must not import worker, so a docstring quoting the forbidden line is
-    the expected state of those files, not a violation. A relative import is the
-    opposite error: it is a real violation the ``from tripl.worker`` grep never saw.
-    """
-    prose = tmp_path / "prose.py"
-    prose.write_text(
-        '"""Never write ``from tripl.worker.tasks._errors import ScanError`` here."""\n'
-        "# import tripl.worker is likewise banned\n"
-        "from tripl.core.name_template import NameFormatError\n",
-        encoding="utf-8",
-    )
-    assert not any(
-        module.startswith("tripl.worker") for module in _imported_modules(prose, ("tripl", "core"))
-    )
-
-    # ``...`` from tripl.core.analyzers is tripl — the same forbidden import,
-    # spelled the one way the ``from tripl.worker`` grep could never see.
-    relative = tmp_path / "relative.py"
-    relative.write_text("from ...worker.tasks._errors import ScanError\n", encoding="utf-8")
-    assert "tripl.worker.tasks._errors" in _imported_modules(
-        relative, ("tripl", "core", "analyzers")
-    )
-
-
 def test_error_budget_mirrors_the_curated_cap() -> None:
-    """``core`` cannot import ``_MAX_CURATED_LEN`` (see the layering test above), so
-    it declares its own copy. Nothing else ties the two together."""
+    """``core`` cannot import ``_MAX_CURATED_LEN`` from ``worker`` (test_architecture),
+    so it declares its own copy. Nothing else ties the two together."""
     assert _NAME_FORMAT_ERROR_BUDGET == _MAX_CURATED_LEN
 
 

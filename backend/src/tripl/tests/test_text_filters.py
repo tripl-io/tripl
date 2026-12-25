@@ -119,7 +119,7 @@ def _unguarded_string_parameters() -> dict[str, set[str]]:
     for route in _api_routes(app.router):
         try:
             hints = get_type_hints(route.endpoint, include_extras=True)
-        except Exception:  # pragma: no cover - a route whose hints cannot resolve
+        except Exception:  # pragma: no cover - a route whose hints cannot resolve  # noqa: BLE001
             continue
         for name, annotation in hints.items():
             if name == "return" or f"{{{name}}}" in route.path:

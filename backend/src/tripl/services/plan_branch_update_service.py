@@ -316,8 +316,8 @@ async def update_from_main(
         # The worker rebuilds the branch's search documents: inline, that was
         # two thirds of the call, with the person who resolved the overlaps
         # watching "Updating…". A working branch is searched seconds later at
-        # the earliest. Inline only where no worker runs (SQLite) or the broker
-        # refused, so the branch never stays stale.
+        # the earliest. Inline only where no worker runs (SQLite) or the enqueue
+        # failed, so the branch never stays stale.
         queued = _worker_reindexes(session) and await _queue_branch_reindex(
             project_id, branch_row_id
         )
@@ -326,7 +326,7 @@ async def update_from_main(
                 await reindex_project_branch(
                     reindex_session, project_id=project_id, branch_id=branch_row_id, slug=slug
                 )
-    except Exception:  # noqa: BLE001 — search staleness must never fail an update
+    except Exception:  # search staleness must never fail an update
         logger.exception("Failed to reindex search after updating branch %s", branch_row_id)
 
     choice_counts = Counter(

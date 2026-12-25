@@ -404,10 +404,10 @@ class SmtpModule(Protocol):
     # rejects exactly that. Declared this way the match is covariant, which is
     # what "I only ever read these two names off you" actually means.
     @property
-    def SMTP(self) -> type: ...  # noqa: N802 — mirrors smtplib's own name
+    def SMTP(self) -> type: ...  # mirrors smtplib's own name
 
     @property
-    def SMTP_SSL(self) -> type: ...  # noqa: N802 — mirrors smtplib's own name
+    def SMTP_SSL(self) -> type: ...  # mirrors smtplib's own name
 
 
 # Long enough for a busy relay to answer, short enough that a caller waiting on
@@ -515,9 +515,9 @@ def send_with_config(
 
 # The title half of the email subject the weekly plan digest has always
 # carried, and the default below so that path keeps sending exactly the subject
-# it did. It is a parameter at all because this helper now serves two beats:
+# it did. It is a parameter at all because this helper now serves two schedules:
 # ``check_deprecated_sunset_events`` reuses it on its own DAILY schedule
-# (celery_app.py's ``check-deprecated-sunset-events``), and with the subject
+# (``check-deprecated-sunset-events`` in ``worker/app.py``), and with the subject
 # hardcoded here that alert reached the operator's inbox titled "Weekly tripl
 # digest" — wrong about the cadence, wrong about the contents, and threaded by
 # the mail client into the weekly digest's conversation.
@@ -649,7 +649,7 @@ def _find_jira_issue_by_label(
     caller creates, which is exactly what it did before this existed:
 
     - Jira indexes asynchronously, so an issue created moments ago may not be
-      searchable yet. A redelivery inside that window still duplicates.
+      searchable yet. A re-claimed job inside that window still duplicates.
     - This asks the JQL search endpoint. If an instance answers it differently
       than expected, the parse below yields ``None`` and nothing breaks.
     """

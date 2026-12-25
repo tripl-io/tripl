@@ -1,7 +1,7 @@
 """Message-building helpers for alert deliveries.
 
 Pure rendering/formatting logic extracted from alerts.py so that module stays
-under a manageable size.  Nothing here touches Celery or outbound HTTP — all
+under a manageable size.  Nothing here touches the worker queue or outbound HTTP — all
 I/O lives in alerts.py.
 """
 
@@ -121,7 +121,7 @@ DIGEST_WINDOW_DAYS = 7
 # _build_plan_digest_message makes between the counters it reports and the
 # ".limit(5)" its "Top anomalies" list is drawn from.
 #
-# Capped because that message is an outbound payload on a timer: beat's
+# Capped because that message is an outbound payload on a timer: the
 # "check-deprecated-sunset-events" entry sends it once a day to every enabled
 # Slack and email destination, one line per open ``sunset_overdue`` finding.
 # Uncapped, the size of that daily payload is bounded by nothing except how many
@@ -395,7 +395,7 @@ def _resolve_item_owners(
                 session, project_id, [owned_scope_of(item) for item in pending]
             )
             event_owner = _event_owner_names(session, project_id, pending)
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.warning("Failed to resolve the alert item owners", exc_info=True)
         return {}
     return {
@@ -468,7 +468,7 @@ def _load_item_attribution(
                 bucket=item.bucket,
                 direction=item.direction,
             )
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.warning("Failed to load the alert item attribution", exc_info=True)
         return ""
 
@@ -551,7 +551,7 @@ def _build_item_template_context(
                 scope_ref=item.scope_ref,
                 bucket=item.bucket,
             )
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.warning("Failed to build alert item context", exc_info=True)
         attribution = _load_item_attribution(session, scan_config_id, item)
         if item_context_cache is not None:
@@ -1683,7 +1683,7 @@ def _build_ai_explanation(
     if session is not None:
         try:
             history = _recent_alert_history(session, delivery, now=now or datetime.now(UTC))
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.warning("Alert history lookup for the AI explanation failed", exc_info=True)
             history = []
         if history:
@@ -1701,7 +1701,7 @@ def _build_ai_explanation(
             temperature=0.3,
             config=ai_config,
         )
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.warning("AI explanation generation failed", exc_info=True)
         return None
     if raw is None:

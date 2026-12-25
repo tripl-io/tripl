@@ -18,12 +18,10 @@ dispatch is sync and needs a real session.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.alert_templates import (
@@ -37,7 +35,6 @@ from tripl.alerting_matching import (
     DriftAlertCandidate,
     rule_matches_anomaly,
 )
-from tripl.models import Base
 from tripl.models.alert_correlation_state import AlertCorrelationState
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
@@ -49,6 +46,7 @@ from tripl.models.domain_enums import AlertDriftType
 from tripl.models.project import Project
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
+from tripl.tests._sqlite import add_parents_first
 from tripl.worker.tasks import alerts as alerts_task
 from tripl.worker.tasks.alerts_messages import _build_item_template_context
 from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
@@ -56,16 +54,6 @@ from tripl.worker.tasks.metrics import freshness_sweep
 from tripl.worker.tasks.metrics.signals import _get_source_freshness_candidates
 
 _SCAN_NAME = "Warehouse events"
-
-
-@pytest.fixture
-def session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'freshness.db'}")
-    Base.metadata.create_all(engine)
-    try:
-        yield sessionmaker(engine, expire_on_commit=False)
-    finally:
-        engine.dispose()
 
 
 def _now() -> datetime:
@@ -149,7 +137,7 @@ def _seed(
         min_expected_count=10,
         cooldown_minutes=cooldown_minutes,
     )
-    session.add_all([project, data_source, config, settings, destination, rule])
+    add_parents_first(session, [project, data_source, config, settings, destination, rule])
     session.commit()
     return config, rule
 
@@ -288,9 +276,9 @@ def test_an_overdue_scan_reads_as_overdue() -> None:
 
 
 def test_a_late_scan_yields_exactly_one_candidate(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
-    with session_factory() as session:
+    with sync_session_factory() as session:
         config, _rule_row = _seed(session)
         candidates = _get_source_freshness_candidates(session, config)
 
@@ -305,15 +293,15 @@ def test_a_late_scan_yields_exactly_one_candidate(
     assert candidate.expected_count == 3.0
 
 
-def test_a_fresh_scan_yields_no_candidate(session_factory: sessionmaker[Session]) -> None:
-    with session_factory() as session:
+def test_a_fresh_scan_yields_no_candidate(sync_session_factory: sessionmaker[Session]) -> None:
+    with sync_session_factory() as session:
         config, _rule_row = _seed(session, last_event_age=timedelta(minutes=30))
         assert _get_source_freshness_candidates(session, config) == {}
 
 
-def test_a_manual_scan_yields_no_candidate(session_factory: sessionmaker[Session]) -> None:
+def test_a_manual_scan_yields_no_candidate(sync_session_factory: sessionmaker[Session]) -> None:
     """No interval means no expectation, so freshness is ``unknown``."""
-    with session_factory() as session:
+    with sync_session_factory() as session:
         config, _rule_row = _seed(session)
         config.interval = None
         session.commit()
@@ -323,14 +311,14 @@ def test_a_manual_scan_yields_no_candidate(session_factory: sessionmaker[Session
 # --- dispatch -----------------------------------------------------------------
 
 
-def test_one_delay_produces_one_alert(session_factory: sessionmaker[Session]) -> None:
+def test_one_delay_produces_one_alert(sync_session_factory: sessionmaker[Session]) -> None:
     """The issue's "done when": a delayed source pages once, not per collection."""
-    with session_factory() as session:
+    with sync_session_factory() as session:
         config, rule = _seed(session)
 
-    first = _collect(session_factory, config.id)
+    first = _collect(sync_session_factory, config.id)
     assert len(first) == 1
-    with session_factory() as session:
+    with sync_session_factory() as session:
         items = _freshness_items(session)
         assert len(items) == 1
         item = items[0]
@@ -343,13 +331,13 @@ def test_one_delay_produces_one_alert(session_factory: sessionmaker[Session]) ->
         )
         assert f"Data late: {_SCAN_NAME} — newest event 7h ago" in rendered
         assert "(expected within 3h)" in rendered
-    _mark_sent(session_factory, first)
+    _mark_sent(sync_session_factory, first)
 
     # The load is still delayed on the next collections: same stale bucket, so
     # the scope's state stays open and nothing new is sent.
-    assert _collect(session_factory, config.id) == []
-    assert _collect(session_factory, config.id) == []
-    with session_factory() as session:
+    assert _collect(sync_session_factory, config.id) == []
+    assert _collect(sync_session_factory, config.id) == []
+    with sync_session_factory() as session:
         assert len(_freshness_items(session)) == 1
         state = session.execute(
             select(AlertRuleState).where(
@@ -361,42 +349,42 @@ def test_one_delay_produces_one_alert(session_factory: sessionmaker[Session]) ->
 
 
 def test_the_cooldown_dedups_a_trickle_of_late_data(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """A few late events move the stale bucket forward; the cooldown still holds."""
-    with session_factory() as session:
+    with sync_session_factory() as session:
         config, _rule_row = _seed(session, cooldown_minutes=1440)
 
-    first = _collect(session_factory, config.id)
+    first = _collect(sync_session_factory, config.id)
     assert len(first) == 1
-    _mark_sent(session_factory, first)
+    _mark_sent(sync_session_factory, first)
 
-    with session_factory() as session:
+    with sync_session_factory() as session:
         stored = session.get(ScanConfig, config.id)
         assert stored is not None
         # Still late (5h > 3h), but on a newer bucket than the one notified.
         stored.last_event_at = _now() - timedelta(hours=5)
         session.commit()
 
-    assert _collect(session_factory, config.id) == []
+    assert _collect(sync_session_factory, config.id) == []
 
 
-def test_recovery_closes_the_incident(session_factory: sessionmaker[Session]) -> None:
-    with session_factory() as session:
+def test_recovery_closes_the_incident(sync_session_factory: sessionmaker[Session]) -> None:
+    with sync_session_factory() as session:
         config, rule = _seed(session)
 
-    first = _collect(session_factory, config.id)
+    first = _collect(sync_session_factory, config.id)
     assert len(first) == 1
-    _mark_sent(session_factory, first)
+    _mark_sent(sync_session_factory, first)
 
-    with session_factory() as session:
+    with sync_session_factory() as session:
         stored = session.get(ScanConfig, config.id)
         assert stored is not None
         stored.last_event_at = _now() - timedelta(minutes=20)
         session.commit()
 
-    assert _collect(session_factory, config.id) == []
-    with session_factory() as session:
+    assert _collect(sync_session_factory, config.id) == []
+    with sync_session_factory() as session:
         state = session.execute(
             select(AlertRuleState).where(
                 AlertRuleState.rule_id == rule.id,
@@ -406,12 +394,12 @@ def test_recovery_closes_the_incident(session_factory: sessionmaker[Session]) ->
         assert state.is_active is False
 
 
-def test_a_rule_without_the_flag_stays_silent(session_factory: sessionmaker[Session]) -> None:
-    with session_factory() as session:
+def test_a_rule_without_the_flag_stays_silent(sync_session_factory: sessionmaker[Session]) -> None:
+    with sync_session_factory() as session:
         config, _rule_row = _seed(session, include_source_freshness=False)
 
-    assert _collect(session_factory, config.id) == []
-    with session_factory() as session:
+    assert _collect(sync_session_factory, config.id) == []
+    with sync_session_factory() as session:
         assert _freshness_items(session) == []
 
 
@@ -419,7 +407,7 @@ def test_a_rule_without_the_flag_stays_silent(session_factory: sessionmaker[Sess
 
 
 def test_the_freshness_drift_type_is_a_valid_alert_drift_type(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """The item row flushes: ``drift_type`` is an ``alert_drift_type`` member.
 
@@ -427,33 +415,33 @@ def test_the_freshness_drift_type_is_a_valid_alert_drift_type(
     ``validate_strings`` rejects it on bind — on Postgres the INSERT fails on
     the native enum and takes the whole collection transaction with it.
     """
-    with session_factory() as session:
+    with sync_session_factory() as session:
         config, _rule_row = _seed(session)
         delivery_ids = metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
         session.flush()
         assert len(delivery_ids) == 1
         session.commit()
 
-    with session_factory() as session:
+    with sync_session_factory() as session:
         (item,) = _freshness_items(session)
         assert item.drift_type == AlertDriftType.source_late.value
 
 
 def test_repeated_collections_during_one_delay_mint_one_item(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """Across N collections of one delay, ``_prepare_alert_deliveries`` mints ONE item."""
-    with session_factory() as session:
+    with sync_session_factory() as session:
         config, _rule_row = _seed(session)
 
     minted: list[uuid.UUID] = []
     for _ in range(4):
-        delivery_ids = _collect(session_factory, config.id)
+        delivery_ids = _collect(sync_session_factory, config.id)
         minted.extend(delivery_ids)
-        _mark_sent(session_factory, delivery_ids)
+        _mark_sent(sync_session_factory, delivery_ids)
 
     assert len(minted) == 1
-    with session_factory() as session:
+    with sync_session_factory() as session:
         items = _freshness_items(session)
         assert len(items) == 1
         assert items[0].delivery_id == minted[0]
@@ -468,76 +456,76 @@ def _sweep(factory: sessionmaker[Session]) -> tuple[dict[str, int], list[uuid.UU
 
 
 def test_the_sweep_alerts_once_on_a_stopped_scan(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """No collection for 5h on an hourly scan: overdue, one alert, then quiet."""
-    with session_factory() as session:
+    with sync_session_factory() as session:
         config, _rule_row = _seed(
             session,
             last_event_age=timedelta(hours=6),
             last_collection_age=timedelta(hours=5),
         )
 
-    summary, first = _sweep(session_factory)
+    summary, first = _sweep(sync_session_factory)
     assert summary["overdue"] == 1
     assert len(first) == 1
-    with session_factory() as session:
+    with sync_session_factory() as session:
         (item,) = _freshness_items(session)
         assert item.drift_type == AlertDriftType.source_overdue.value
         assert item.scope_ref == str(config.id)
         assert item.sample_value is not None
         assert item.sample_value.startswith("last collection 5h ago")
-    _mark_sent(session_factory, first)
+    _mark_sent(sync_session_factory, first)
 
     # Still stopped on the next ticks: the bucket (last_collection_at) has not
     # moved, so the open state sends nothing more.
-    assert _sweep(session_factory)[1] == []
-    assert _sweep(session_factory)[1] == []
-    with session_factory() as session:
+    assert _sweep(sync_session_factory)[1] == []
+    assert _sweep(sync_session_factory)[1] == []
+    with sync_session_factory() as session:
         assert len(_freshness_items(session)) == 1
 
 
-def test_the_sweep_ignores_a_fresh_scan(session_factory: sessionmaker[Session]) -> None:
-    with session_factory() as session:
+def test_the_sweep_ignores_a_fresh_scan(sync_session_factory: sessionmaker[Session]) -> None:
+    with sync_session_factory() as session:
         _seed(session, last_event_age=timedelta(minutes=30))
 
-    summary, delivery_ids = _sweep(session_factory)
+    summary, delivery_ids = _sweep(sync_session_factory)
     assert summary["checked"] == 1
     assert summary["overdue"] == 0
     assert delivery_ids == []
-    with session_factory() as session:
+    with sync_session_factory() as session:
         assert _freshness_items(session) == []
 
 
 def test_the_sweep_leaves_a_late_scan_to_the_dispatch(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """Late (collecting, data old) is the per-run dispatch's; the sweep must not double it."""
-    with session_factory() as session:
+    with sync_session_factory() as session:
         _seed(session)
 
-    assert _sweep(session_factory)[1] == []
-    with session_factory() as session:
+    assert _sweep(sync_session_factory)[1] == []
+    with sync_session_factory() as session:
         assert _freshness_items(session) == []
 
 
 def test_the_sweep_skips_projects_without_a_freshness_rule(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
-    with session_factory() as session:
+    with sync_session_factory() as session:
         _seed(
             session,
             include_source_freshness=False,
             last_collection_age=timedelta(hours=5),
         )
 
-    summary, delivery_ids = _sweep(session_factory)
+    summary, delivery_ids = _sweep(sync_session_factory)
     assert summary["checked"] == 0
     assert delivery_ids == []
 
 
 def test_the_sweep_does_not_duplicate_a_still_queued_overdue_alert(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """The sweep shares the dispatch's single-flight gate for an unsent incident.
 
@@ -547,46 +535,46 @@ def test_the_sweep_does_not_duplicate_a_still_queued_overdue_alert(
     delivery for the same incident. A delivery that really failed is still
     recovered by the next tick.
     """
-    with session_factory() as session:
+    with sync_session_factory() as session:
         _seed(
             session,
             last_event_age=timedelta(hours=6),
             last_collection_age=timedelta(hours=5),
         )
 
-    first = _sweep(session_factory)[1]
+    first = _sweep(sync_session_factory)[1]
     assert len(first) == 1
     # Still queued on the next ticks: nothing more is minted.
-    assert _sweep(session_factory)[1] == []
-    assert _sweep(session_factory)[1] == []
-    with session_factory() as session:
+    assert _sweep(sync_session_factory)[1] == []
+    assert _sweep(sync_session_factory)[1] == []
+    with sync_session_factory() as session:
         assert len(_freshness_items(session)) == 1
 
     # The delivery fails for good: the NULL stamp recovers it on the next tick.
-    with session_factory() as session:
+    with sync_session_factory() as session:
         delivery = session.get(AlertDelivery, first[0])
         assert delivery is not None
         delivery.status = "failed"
         session.commit()
-    retried = _sweep(session_factory)[1]
+    retried = _sweep(sync_session_factory)[1]
     assert len(retried) == 1 and retried != first
 
 
 def test_the_sweep_keeps_a_resolved_incident_resolved_until_a_delivered_re_fire(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """A resolved overdue incident stays resolved while quiet; a delivered re-fire reopens it."""
-    with session_factory() as session:
+    with sync_session_factory() as session:
         config, rule = _seed(
             session,
             last_event_age=timedelta(hours=6),
             last_collection_age=timedelta(hours=5),
         )
 
-    _, first = _sweep(session_factory)
+    _, first = _sweep(sync_session_factory)
     assert len(first) == 1
-    _mark_sent(session_factory, first)
-    with session_factory() as session:
+    _mark_sent(sync_session_factory, first)
+    with sync_session_factory() as session:
         (item,) = _freshness_items(session)
         assert item.correlation_group_id is not None
         group_id = item.correlation_group_id
@@ -618,21 +606,21 @@ def test_the_sweep_keeps_a_resolved_incident_resolved_until_a_delivered_re_fire(
         session.commit()
 
     # Quiet: a healthy scan is not a firing, so nothing is released.
-    assert _sweep(session_factory)[1] == []
-    with session_factory() as session:
+    assert _sweep(sync_session_factory)[1] == []
+    with sync_session_factory() as session:
         quiet = session.execute(select(AlertCorrelationState)).scalar_one()
         assert quiet.status == "resolved"
         assert quiet.reopened_at is None
 
     # The scan stops again: a new, delivered firing reopens it with the reason.
-    with session_factory() as session:
+    with sync_session_factory() as session:
         stored = session.get(ScanConfig, config.id)
         assert stored is not None
         stored.last_collection_at = _now() - timedelta(hours=5)
         session.commit()
-    _, again = _sweep(session_factory)
+    _, again = _sweep(sync_session_factory)
     assert len(again) == 1
-    with session_factory() as session:
+    with sync_session_factory() as session:
         released = session.execute(select(AlertCorrelationState)).scalar_one()
         assert released.status == "open"
         assert released.reopen_reason == "new_firing"

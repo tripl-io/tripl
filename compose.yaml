@@ -263,7 +263,7 @@ services:
         condition: service_healthy
 
   # Clear stale Prometheus worker shards once, before any instrumented process
-  # starts. All API/worker/beat processes share this directory.
+  # starts. All API and worker processes share this directory.
   metrics-init:
     logging: *logging
     image: *app-image

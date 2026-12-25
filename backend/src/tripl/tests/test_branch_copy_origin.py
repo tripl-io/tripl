@@ -34,8 +34,8 @@ from tripl.models.project import Project
 from tripl.models.variable_event_value_override import VariableEventValueOverride
 from tripl.services._origin_pairing import pair_rows
 from tripl.services.plan_revision_service import build_plan_snapshot, plan_snapshot_hash
+from tripl.tests._plan_branches import _approve_and_merge, _create_branch, _seed_plan
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_plan_branches import _approve_and_merge, _create_branch, _seed_plan
 
 # --- helpers --------------------------------------------------------------------
 

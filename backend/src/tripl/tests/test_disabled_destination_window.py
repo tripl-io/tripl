@@ -42,12 +42,10 @@ issued on the TASK'S OWN session, as a Core UPDATE with
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime
-from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine, update
+from sqlalchemy import update
 from sqlalchemy.orm import Session, sessionmaker
 
 # Imported first, and for its side effect — the same import-order note
@@ -55,13 +53,13 @@ from sqlalchemy.orm import Session, sessionmaker
 # what pulls the worker task modules in an order they all survive, and entering
 # the package at ``alerts`` or ``alerts_digest`` instead raises ImportError.
 import tripl.worker.app  # noqa: F401
-from tripl.models import Base
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.project import Project
-from tripl.tests.test_alert_digest_delivery import _run_digest, _seed
-from tripl.tests.test_alerting import _retry_from_inbox, _seed_telegram_length_case
+from tripl.tests._alert_digests import _run_digest, _seed
+from tripl.tests._alert_world import _retry_from_inbox, _seed_telegram_length_case
+from tripl.tests._sqlite import add_parents_first
 from tripl.worker.tasks import alerts as alerts_module
 from tripl.worker.tasks import alerts_messages as messages_module
 from tripl.worker.tasks.alerts import (
@@ -73,18 +71,6 @@ from tripl.worker.tasks.alerts import (
 _DIGEST = "tripl.worker.tasks.alerts_digest"
 
 _TEMPLATE = "[tripl] ${matched_count} alerts\n${items_text}"
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch4_copilot_enabled.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
 
 
 def _switch_off_from_inside(session: Session, destination_id: uuid.UUID) -> None:
@@ -172,7 +158,6 @@ def test_a_destination_switched_off_during_the_render_is_not_posted_to(
             flipped.append(True)
         return original_render(delivery, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(alerts_module, "_get_sync_session", sync_session_factory)
     monkeypatch.setattr(alerts_module, "_post_json", telegram_post_json)
     monkeypatch.setattr(alerts_module, "_render_delivery_message", render_and_switch_off)
 
@@ -358,7 +343,7 @@ def _seed_scheduled_digest_project(session: Session) -> tuple[uuid.UUID, str]:
         enabled=True,
         webhook_url_encrypted="fake-secret",
     )
-    session.add_all([project, destination])
+    add_parents_first(session, [project, destination])
     session.commit()
     return destination.id, destination.name
 
@@ -427,7 +412,6 @@ def test_the_weekly_plan_digest_re_reads_the_toggle_after_building_its_message(
         return f"Weekly tripl digest for {project.name}"
 
     sends = _capture_scheduled_sends(monkeypatch)
-    monkeypatch.setattr(f"{_DIGEST}._get_sync_session", sync_session_factory)
     monkeypatch.setattr(f"{_DIGEST}._build_plan_digest_message", build_and_switch_off)
 
     result = send_weekly_plan_digest.run()
@@ -491,7 +475,6 @@ def test_the_daily_sunset_alert_re_reads_the_toggle_after_building_its_message(
         return "Deprecated events still receiving data\nCount: 1\n- app:old_purchase"
 
     sends = _capture_scheduled_sends(monkeypatch)
-    monkeypatch.setattr(f"{_DIGEST}._get_sync_session", sync_session_factory)
     monkeypatch.setattr(f"{_DIGEST}._build_sunset_alert_message", build_and_switch_off)
 
     result = check_deprecated_sunset_events.run()

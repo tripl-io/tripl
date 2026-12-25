@@ -51,7 +51,7 @@ class PhotoStorage(ABC):
     def list_objects(self, prefix: str) -> Iterator[StoredObject]:
         """Every object whose key starts with *prefix*, for the orphan sweep.
 
-        Synchronous on purpose: the only caller is a Celery task, which runs
+        Synchronous on purpose: the only caller is a worker task, which runs
         outside an event loop. A backend without a listing API leaves this
         unimplemented and the sweep skips it.
         """

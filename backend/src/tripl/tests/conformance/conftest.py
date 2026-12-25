@@ -152,7 +152,7 @@ def seeding_cursor(adapter: PostgresAdapter) -> Iterator[Any]:
     refuse ``executemany``), which would put the read-only pin straight back,
     so the seeding cursor is a plain one on the same connection.
     """
-    conn = adapter._conn  # noqa: SLF001 — seed on the adapter's own session
+    conn = adapter._conn  # seed on the adapter's own session
     with psycopg.Cursor(conn) as cur:
         cur.execute("SET default_transaction_read_only = off")
         try:
@@ -286,7 +286,7 @@ def _ch_adapter() -> ClickHouseAdapter:
 
 
 def _seed_clickhouse(adapter: ClickHouseAdapter) -> None:
-    client = adapter._client  # noqa: SLF001
+    client = adapter._client
     settings = {"allow_experimental_json_type": 1}
     client.command(f"DROP TABLE IF EXISTS {TABLE}")
     # `props` and `tup` are ClickHouse-only and deliberately absent from dataset.py:
@@ -352,14 +352,14 @@ def ch() -> Iterator[ClickHouseAdapter]:
 
 
 def _post_query(sql: str) -> dict[str, object]:
-    request = urllib.request.Request(  # noqa: S310 — fixed localhost emulator URL
+    request = urllib.request.Request(  # fixed localhost emulator URL
         f"{_BQ_EMULATOR_URL}/bigquery/v2/projects/{_BQ_PROJECT}/queries",
         data=json.dumps({"query": sql, "useLegacySql": False}).encode(),
         headers={"Content-Type": "application/json"},
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310
+        with urllib.request.urlopen(request, timeout=60) as response:
             return dict(json.loads(response.read()))
     except urllib.error.HTTPError as exc:
         return dict(json.loads(exc.read()))
@@ -433,7 +433,7 @@ def _seed_postgres_pipeline(adapter: PostgresAdapter) -> None:
 
 
 def _seed_clickhouse_pipeline(adapter: ClickHouseAdapter) -> None:
-    client = adapter._client  # noqa: SLF001
+    client = adapter._client
     client.command(f"DROP TABLE IF EXISTS {PIPELINE_TABLE}")
     client.command(
         f"CREATE TABLE {PIPELINE_TABLE} ("

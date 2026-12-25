@@ -12,17 +12,14 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.analyzers.cardinality import BreakdownAnalysis
-from tripl.models import Base
 from tripl.models.event_metric import EventMetric
 from tripl.models.project import Project
 from tripl.models.scan_job import ScanJob, ScanJobStatus
@@ -31,6 +28,7 @@ from tripl.models.shadow_event_candidate import (
     SHADOW_STATUS_NEW,
     ShadowEventCandidate,
 )
+from tripl.tests._metrics_world import _create_scan_config
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks.metrics.chunk_processing import (
     _add_shadow_sample,
@@ -124,29 +122,16 @@ def test_folded_shadow_rows_pool_their_samples() -> None:
     assert by_name["close"]["sample_properties"] == []
 
 
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'followups_scans.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-    finally:
-        Base.metadata.drop_all(engine)
-        engine.dispose()
-
-
 def test_shadow_upsert_replaces_samples_with_the_latest_window(
     sync_session_factory: sessionmaker[Session],
 ) -> None:
-    project_id, scan_id = uuid.uuid4(), uuid.uuid4()
     now = datetime(2026, 9, 26, 12, tzinfo=UTC)
 
     def row(samples: list[dict[str, str]]) -> dict[str, object]:
         return {
             "id": uuid.uuid4(),
-            "project_id": project_id,
-            "scan_config_id": scan_id,
+            "project_id": config.project_id,
+            "scan_config_id": config.id,
             "event_type_id": None,
             "event_name": "shadow | x",
             "observed_count": 3,
@@ -157,6 +142,7 @@ def test_shadow_upsert_replaces_samples_with_the_latest_window(
         }
 
     with sync_session_factory() as session:
+        config = _create_scan_config(session)
         _upsert_shadow_event_candidates(session, rows=[row([{"screen": "home"}])])
         session.commit()
         _upsert_shadow_event_candidates(session, rows=[row([{"screen": "cart"}])])

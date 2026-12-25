@@ -12,19 +12,17 @@ dry run, which must not promise events the run would not create.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import datetime
-from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import create_engine, select, update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.adapters.base import ColumnInfo
+from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.analyzers.cardinality import BreakdownAnalysis, CardinalityResult
 from tripl.core.analyzers.event_generator import GenerationResult, generate_events
-from tripl.models import Base
 from tripl.models.data_source import DataSource
 from tripl.models.event import Event
 from tripl.models.event_type import EventType
@@ -39,24 +37,12 @@ from tripl.models.shadow_event_candidate import (
     ShadowEventCandidate,
 )
 from tripl.models.variable import Variable
+from tripl.tests._metrics_world import _create_scan_config
+from tripl.tests._scan_dry_runs import _FakeAdapter, _run, _seed
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_metrics_tasks import _create_scan_config
-from tripl.tests.test_scan_dry_run import _FakeAdapter, _run, _seed
 from tripl.worker.tasks import scan_dry_run as dry_run_tasks
 
 INBOX_WARNING = "This scan sends undocumented events to the reconciliation inbox"
-
-
-@pytest.fixture
-def session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'unplanned.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-    finally:
-        Base.metadata.drop_all(engine)
-        engine.dispose()
 
 
 def _catalog(session: Session) -> tuple[Project, EventType, dict[str, FieldDefinition]]:
@@ -118,9 +104,9 @@ def _events(session: Session, project_id: uuid.UUID) -> list[Event]:
 
 
 def test_a_scan_adds_unplanned_events_in_review_by_default(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
-    with session_factory() as session:
+    with sync_session_factory() as session:
         project, event_type, fields = _catalog(session)
         result = generate_events(
             session,
@@ -137,7 +123,7 @@ def test_a_scan_adds_unplanned_events_in_review_by_default(
 
 
 def test_with_creation_off_the_catalog_is_left_alone_and_known_events_still_match(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """The plan is the authority: only events it already has are touched.
 
@@ -145,7 +131,7 @@ def test_with_creation_off_the_catalog_is_left_alone_and_known_events_still_matc
     run's count is the number of events the inbox will be asked about, not a
     row count.
     """
-    with session_factory() as session:
+    with sync_session_factory() as session:
         project, event_type, fields = _catalog(session)
         generate_events(session, project.id, event_type.id, _analysis([("/home", "click")]), fields)
         session.commit()
@@ -186,7 +172,7 @@ def _variable_names(session: Session, project_id: uuid.UUID) -> list[str]:
 
 
 def test_with_creation_off_no_property_is_minted_for_traffic_the_run_leaves_out(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """A property only unplanned rows carry would be referenced by nothing.
 
@@ -194,7 +180,7 @@ def test_with_creation_off_no_property_is_minted_for_traffic_the_run_leaves_out(
     created/retired pair per tick. Once the plan has an event whose row carries
     the token, the property is the plan's and is created as before.
     """
-    with session_factory() as session:
+    with sync_session_factory() as session:
         project, event_type, fields = _catalog(session)
         fields["path"] = FieldDefinition(
             id=uuid.uuid4(),
@@ -247,11 +233,11 @@ def test_with_creation_off_no_property_is_minted_for_traffic_the_run_leaves_out(
 
 
 def test_with_creation_off_a_group_rule_mints_no_group_event(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """The merge pass is a second way to create an event, and obeys the same setting."""
     rules = [{"name": "Pages", "conditions": [{"field": "screen", "pattern": "^/"}]}]
-    with session_factory() as session:
+    with sync_session_factory() as session:
         project, event_type, fields = _catalog(session)
         rows = [("/home", "click"), ("/about", "click")]
         generate_events(session, project.id, event_type.id, _analysis(rows), fields)
@@ -325,7 +311,7 @@ async def test_the_api_stores_the_setting_and_an_edit_without_it_keeps_it(
 
 
 def test_the_metrics_collection_files_an_unplanned_event_in_the_inbox(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The setting reaches the collection's catalog step, and the inbox gets the event.
@@ -337,7 +323,7 @@ def test_the_metrics_collection_files_an_unplanned_event_in_the_inbox(
     """
     from tripl.worker.tasks.metrics import tasks as metrics
 
-    with session_factory() as session:
+    with sync_session_factory() as session:
         config = _create_scan_config(session, with_event_type=True)
         assert config.event_type_id is not None
         config.auto_create_events = False
@@ -381,7 +367,7 @@ def test_the_metrics_collection_files_an_unplanned_event_in_the_inbox(
 
     def spy_generate_events(*args: object, **kwargs: object) -> GenerationResult:
         create_events_seen.append(kwargs.get("create_events"))
-        with session_factory() as session:
+        with sync_session_factory() as session:
             event = session.get(Event, login_id)
             assert event is not None
             return GenerationResult(
@@ -391,8 +377,7 @@ def test_the_metrics_collection_files_an_unplanned_event_in_the_inbox(
                 events_left_unplanned=1,
             )
 
-    monkeypatch.setattr(metrics, "_get_sync_session", session_factory)
-    monkeypatch.setattr(metrics, "_build_adapter", lambda ds: Adapter())
+    set_adapter_factory(lambda ds: Adapter())
     monkeypatch.setattr(
         metrics,
         "_resolve_collection_window",
@@ -404,7 +389,7 @@ def test_the_metrics_collection_files_an_unplanned_event_in_the_inbox(
     metrics.collect_metrics.run(str(config_id))
 
     assert create_events_seen == [False]
-    with session_factory() as session:
+    with sync_session_factory() as session:
         candidate = session.scalars(
             select(ShadowEventCandidate).where(ShadowEventCandidate.scan_config_id == config_id)
         ).one()
@@ -416,7 +401,7 @@ def test_the_metrics_collection_files_an_unplanned_event_in_the_inbox(
 
 
 def test_the_collection_itself_resolves_a_candidate_the_plan_now_holds(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Driven through ``collect_metrics``, not the resolver: the wiring is the claim.
@@ -428,7 +413,7 @@ def test_the_collection_itself_resolves_a_candidate_the_plan_now_holds(
     from tripl.worker.tasks.metrics import tasks as metrics
 
     seen = datetime(2026, 1, 1, 9)
-    with session_factory() as session:
+    with sync_session_factory() as session:
         config = _create_scan_config(session, with_event_type=True)
         assert config.event_type_id is not None
         config.auto_create_events = False
@@ -495,7 +480,7 @@ def test_the_collection_itself_resolves_a_candidate_the_plan_now_holds(
             return None
 
     def generate(*args: object, **kwargs: object) -> GenerationResult:
-        with session_factory() as session:
+        with sync_session_factory() as session:
             return GenerationResult(
                 columns_analyzed=1,
                 col_meta={"event_name": {"is_json": False, "is_low": True}},
@@ -506,8 +491,7 @@ def test_the_collection_itself_resolves_a_candidate_the_plan_now_holds(
                 events_left_unplanned=1,
             )
 
-    monkeypatch.setattr(metrics, "_get_sync_session", session_factory)
-    monkeypatch.setattr(metrics, "_build_adapter", lambda ds: Adapter())
+    set_adapter_factory(lambda ds: Adapter())
     monkeypatch.setattr(
         metrics,
         "_resolve_collection_window",
@@ -518,7 +502,7 @@ def test_the_collection_itself_resolves_a_candidate_the_plan_now_holds(
 
     metrics.collect_metrics.run(str(config_id))
 
-    with session_factory() as session:
+    with sync_session_factory() as session:
         rows = {
             row.event_name: row
             for row in session.scalars(
@@ -541,7 +525,7 @@ def _upsert(session: Session, rows: list[dict[str, object]], **kwargs: object) -
 
 
 def test_a_chunked_run_adds_its_chunks_and_a_resolved_type_stays_put(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """``observed_count`` is one run's window, however many chunks collect it.
 
@@ -550,7 +534,7 @@ def test_a_chunked_run_adds_its_chunks_and_a_resolved_type_stays_put(
     person has resolved a candidate, its event type is the one they resolved it
     under, whatever type later windows find busiest.
     """
-    with session_factory() as session:
+    with sync_session_factory() as session:
         config = _create_scan_config(session, with_event_type=True)
         other_type = EventType(
             id=uuid.uuid4(),
@@ -611,20 +595,19 @@ def test_a_chunked_run_adds_its_chunks_and_a_resolved_type_stays_put(
 
 @pytest.mark.parametrize("auto_create_events", [True, False])
 def test_the_dry_run_warns_when_its_new_events_would_go_to_the_inbox(
-    session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
+    sync_session_factory: sessionmaker[Session],
     auto_create_events: bool,
 ) -> None:
     """Still listed, so the reader sees what the inbox will get, but not promised."""
-    job_id, project_id = _seed(session_factory)
-    with session_factory() as session:
+    job_id, project_id = _seed(sync_session_factory)
+    with sync_session_factory() as session:
         config = session.scalars(
             select(ScanConfig).where(ScanConfig.project_id == project_id)
         ).one()
         config.auto_create_events = auto_create_events
         session.commit()
 
-    result = _run(monkeypatch, session_factory, _FakeAdapter([("/home", "click", 9)]), job_id)
+    result = _run(sync_session_factory, _FakeAdapter([("/home", "click", 9)]), job_id)
 
     assert len(result["events"]) == 1
     warned = [warning for warning in result["warnings"] if warning.startswith(INBOX_WARNING)]
@@ -653,10 +636,10 @@ def test_the_dry_run_warns_when_a_new_name_is_shared_by_several_event_types() ->
 
 
 def test_a_draft_dry_run_reads_the_setting_the_form_holds(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """A draft has no saved config to read it from, so its job carries the answer."""
-    with session_factory() as session:
+    with sync_session_factory() as session:
         project = Project(id=uuid.uuid4(), name="Draft", slug="draft", description="")
         source = DataSource(
             id=uuid.uuid4(),

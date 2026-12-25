@@ -1,15 +1,13 @@
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session
 
-from tripl.models import Base
+from tripl.core.adapters.registry import set_adapter_factory
 from tripl.models.coverage_metric import CoverageMetric
 from tripl.models.data_source import DataSource
 from tripl.models.event import Event
@@ -23,18 +21,6 @@ from tripl.models.shadow_event_candidate import (
 from tripl.tests.conftest import TestSessionLocal
 
 NOW = datetime(2026, 6, 10, 12, 0, tzinfo=UTC)
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'reconciliation_metrics.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-    finally:
-        Base.metadata.drop_all(engine)
-        engine.dispose()
 
 
 async def _setup_project(client: AsyncClient, slug: str) -> tuple[str, str]:
@@ -699,13 +685,13 @@ async def test_coverage_aggregates_buckets_and_summary(client: AsyncClient):
 
 
 def test_collect_metrics_records_coverage_and_shadow_candidates(
-    sync_session_factory,  # noqa: F811
+    sync_session_factory,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
 
     from tripl.core.adapters.base import ColumnInfo
     from tripl.core.analyzers.event_generator import GenerationResult
-    from tripl.tests.test_metrics_tasks import _create_scan_config
+    from tripl.tests._metrics_world import _create_scan_config
     from tripl.worker.tasks.metrics import tasks as metrics
 
     with sync_session_factory() as session:
@@ -759,8 +745,7 @@ def test_collect_metrics_records_coverage_and_shadow_candidates(
         def close(self) -> None:
             return None
 
-    monkeypatch.setattr(metrics, "_get_sync_session", sync_session_factory)
-    monkeypatch.setattr(metrics, "_build_adapter", lambda ds: FakeAdapter())
+    set_adapter_factory(lambda ds: FakeAdapter())
     monkeypatch.setattr(
         metrics,
         "_resolve_collection_window",
@@ -803,100 +788,90 @@ def test_collect_metrics_records_coverage_and_shadow_candidates(
 # --- worker upsert semantics ---
 
 
-@pytest.mark.asyncio
-async def test_shadow_upsert_keeps_status_and_moves_first_seen_back(client: AsyncClient):
-    from sqlalchemy import create_engine
-    from sqlalchemy.orm import sessionmaker
-
-    from tripl.models import Base
+def test_shadow_upsert_keeps_status_and_moves_first_seen_back(sync_session: Session) -> None:
+    from tripl.tests._metrics_world import _create_scan_config
     from tripl.worker.tasks.metrics.metric_rows import _upsert_shadow_event_candidates
 
-    engine = create_engine("sqlite://")
-    try:
-        Base.metadata.create_all(engine)
-        sync_session = sessionmaker(engine)()
+    config = _create_scan_config(sync_session)
+    project_id = config.project_id
+    scan_id = config.id
+    first_rows: list[dict[str, object]] = [
+        {
+            "id": uuid.uuid4(),
+            "project_id": project_id,
+            "scan_config_id": scan_id,
+            "event_type_id": None,
+            "event_name": "shadow | x",
+            "observed_count": 10,
+            "first_seen_at": NOW - timedelta(days=3),
+            "last_seen_at": NOW - timedelta(days=1),
+            "status": SHADOW_STATUS_NEW,
+            "sample_properties": [{"screen": "home"}],
+        }
+    ]
+    _upsert_shadow_event_candidates(sync_session, rows=first_rows)
+    sync_session.commit()
 
-        project_id = uuid.uuid4()
-        scan_id = uuid.uuid4()
-        first_rows: list[dict[str, object]] = [
-            {
-                "id": uuid.uuid4(),
-                "project_id": project_id,
-                "scan_config_id": scan_id,
-                "event_type_id": None,
-                "event_name": "shadow | x",
-                "observed_count": 10,
-                "first_seen_at": NOW - timedelta(days=3),
-                "last_seen_at": NOW - timedelta(days=1),
-                "status": SHADOW_STATUS_NEW,
-                "sample_properties": [{"screen": "home"}],
-            }
-        ]
-        _upsert_shadow_event_candidates(sync_session, rows=first_rows)
-        sync_session.commit()
+    candidate = sync_session.execute(select(ShadowEventCandidate)).scalar_one()
+    candidate.status = SHADOW_STATUS_DISMISSED
+    sync_session.commit()
 
-        candidate = sync_session.execute(select(ShadowEventCandidate)).scalar_one()
-        candidate.status = SHADOW_STATUS_DISMISSED
-        sync_session.commit()
+    # Re-collection of older history (the newest-first demo fill ends on its
+    # oldest window): count and samples stay the newer window's, last_seen
+    # never rewinds, first_seen moves back to the earlier sighting, status
+    # survives.
+    second_rows: list[dict[str, object]] = [
+        {
+            "id": uuid.uuid4(),
+            "project_id": project_id,
+            "scan_config_id": scan_id,
+            "event_type_id": None,
+            "event_name": "shadow | x",
+            "observed_count": 7,
+            "first_seen_at": NOW - timedelta(days=10),
+            "last_seen_at": NOW - timedelta(days=5),
+            "status": SHADOW_STATUS_NEW,
+            "sample_properties": [{"screen": "cart"}],
+        }
+    ]
+    _upsert_shadow_event_candidates(sync_session, rows=second_rows)
+    sync_session.commit()
+    sync_session.expire_all()
 
-        # Re-collection of older history (the newest-first demo fill ends on its
-        # oldest window): count and samples stay the newer window's, last_seen
-        # never rewinds, first_seen moves back to the earlier sighting, status
-        # survives.
-        second_rows: list[dict[str, object]] = [
-            {
-                "id": uuid.uuid4(),
-                "project_id": project_id,
-                "scan_config_id": scan_id,
-                "event_type_id": None,
-                "event_name": "shadow | x",
-                "observed_count": 7,
-                "first_seen_at": NOW - timedelta(days=10),
-                "last_seen_at": NOW - timedelta(days=5),
-                "status": SHADOW_STATUS_NEW,
-                "sample_properties": [{"screen": "cart"}],
-            }
-        ]
-        _upsert_shadow_event_candidates(sync_session, rows=second_rows)
-        sync_session.commit()
+    refreshed = sync_session.execute(select(ShadowEventCandidate)).scalar_one()
+    assert refreshed.status == SHADOW_STATUS_DISMISSED
+    assert refreshed.observed_count == 10
+    assert refreshed.sample_properties == [{"screen": "home"}]
+    # Stored without tz on sqlite; compare naive.
+    assert refreshed.last_seen_at.replace(tzinfo=UTC) == NOW - timedelta(days=1)
+    assert refreshed.first_seen_at.replace(tzinfo=UTC) == NOW - timedelta(days=10)
 
-        refreshed = sync_session.execute(select(ShadowEventCandidate)).scalar_one()
-        assert refreshed.status == SHADOW_STATUS_DISMISSED
-        assert refreshed.observed_count == 10
-        assert refreshed.sample_properties == [{"screen": "home"}]
-        # Stored without tz on sqlite; compare naive.
-        assert refreshed.last_seen_at.replace(tzinfo=UTC) == NOW - timedelta(days=1)
-        assert refreshed.first_seen_at.replace(tzinfo=UTC) == NOW - timedelta(days=10)
+    # A chunk of that older run adds nothing onto the newer window's count.
+    _upsert_shadow_event_candidates(
+        sync_session,
+        rows=[{**second_rows[0], "id": uuid.uuid4(), "observed_count": 4}],
+        accumulate_names={"shadow | x"},
+    )
+    sync_session.commit()
+    sync_session.expire_all()
+    assert sync_session.execute(select(ShadowEventCandidate)).scalar_one().observed_count == 10
 
-        # A chunk of that older run adds nothing onto the newer window's count.
-        _upsert_shadow_event_candidates(
-            sync_session,
-            rows=[{**second_rows[0], "id": uuid.uuid4(), "observed_count": 4}],
-            accumulate_names={"shadow | x"},
-        )
-        sync_session.commit()
-        sync_session.expire_all()
-        assert sync_session.execute(select(ShadowEventCandidate)).scalar_one().observed_count == 10
+    # A newer window replaces count and samples, and never moves first_seen
+    # forward.
+    third_rows: list[dict[str, object]] = [
+        {
+            **second_rows[0],
+            "id": uuid.uuid4(),
+            "first_seen_at": NOW - timedelta(hours=2),
+            "last_seen_at": NOW - timedelta(hours=1),
+        }
+    ]
+    _upsert_shadow_event_candidates(sync_session, rows=third_rows)
+    sync_session.commit()
+    sync_session.expire_all()
 
-        # A newer window replaces count and samples, and never moves first_seen
-        # forward.
-        third_rows: list[dict[str, object]] = [
-            {
-                **second_rows[0],
-                "id": uuid.uuid4(),
-                "first_seen_at": NOW - timedelta(hours=2),
-                "last_seen_at": NOW - timedelta(hours=1),
-            }
-        ]
-        _upsert_shadow_event_candidates(sync_session, rows=third_rows)
-        sync_session.commit()
-        sync_session.expire_all()
-
-        refreshed = sync_session.execute(select(ShadowEventCandidate)).scalar_one()
-        assert refreshed.first_seen_at.replace(tzinfo=UTC) == NOW - timedelta(days=10)
-        assert refreshed.last_seen_at.replace(tzinfo=UTC) == NOW - timedelta(hours=1)
-        assert refreshed.observed_count == 7
-        assert refreshed.sample_properties == [{"screen": "cart"}]
-        sync_session.close()
-    finally:
-        engine.dispose()
+    refreshed = sync_session.execute(select(ShadowEventCandidate)).scalar_one()
+    assert refreshed.first_seen_at.replace(tzinfo=UTC) == NOW - timedelta(days=10)
+    assert refreshed.last_seen_at.replace(tzinfo=UTC) == NOW - timedelta(hours=1)
+    assert refreshed.observed_count == 7
+    assert refreshed.sample_properties == [{"screen": "cart"}]

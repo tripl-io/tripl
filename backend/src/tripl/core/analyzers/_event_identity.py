@@ -40,9 +40,8 @@ def scan_identity_winner_order() -> tuple[ColumnElement[Any], ...]:
     NAME (authored through the API under a type with no name format, or seeded
     by the demo), and ``index_events_by_identity`` lets exactly one of them take
     that name. Preference: the row traffic most recently landed on, then the
-    older row, then a stable id — the same preference 340d91a8825a picked each
-    surviving twin by, so "the live row" means one thing to the repair and to
-    the scan.
+    older row, then a stable id, so "the live row" means one thing to every
+    reader.
     """
     return (
         Event.last_seen_at.desc().nullslast(),

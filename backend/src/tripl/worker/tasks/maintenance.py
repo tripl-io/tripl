@@ -7,8 +7,7 @@
 - re-enqueue AlertDelivery rows stranded in `pending`. Deliveries are
   committed as pending and dispatched via ``send_alert_delivery.delay()``
   after the outer commit; if the worker crashes between commit and dispatch,
-  or ``.delay()`` raises against a down broker, those rows are never sent and
-  never retried. The reaper picks them up.
+  or ``.delay()`` raises, those rows are never sent and never retried. The reaper picks them up.
 - auto-retry AlertDelivery rows that recently `failed` on a transient network
   error. A send that dies on an egress blip ("[Errno 101] Network is
   unreachable" while 98 of the previous 100 deliveries sent — caught live
@@ -82,7 +81,7 @@ logger = logging.getLogger(__name__)
 # on the very next tick, racing the send those paths just dispatched.
 STRANDED_DELIVERY_MINUTES = 15
 # Cap re-enqueues so a delivery that keeps failing to dispatch (e.g. a
-# permanently unreachable broker target) is eventually marked failed instead
+# permanently failing enqueue) is eventually marked failed instead
 # of being requeued forever.
 MAX_DISPATCH_ATTEMPTS = 5
 # Auto-retry (the failed arm of the reaper) exists for blips: a delivery that
@@ -314,7 +313,7 @@ def _superseded_delivery_ids(session: Session, deliveries: list[AlertDelivery]) 
 
 # The Inbox statuses that stop delivery — dispatch's
 # ``_SUPPRESSING_INBOX_STATUSES``, spelled out here because the worker's dispatch
-# module is heavy to import from the beat's maintenance task.
+# module is heavy to import from the maintenance task.
 _INBOX_SILENCING_STATUSES = ("acknowledged", "resolved", "false_positive", "muted")
 
 
@@ -368,8 +367,8 @@ def requeue_stranded_alert_deliveries() -> dict[str, object]:
 
     Pending arm: a delivery that is still pending well after creation was
     never picked up by ``send_alert_delivery`` (the worker died between the
-    outer commit and dispatch, or the broker was down when ``.delay()`` was
-    called). We bump a per-delivery attempt counter and re-enqueue; once
+    outer commit and dispatch, or ``.delay()`` itself failed).
+    We bump a per-delivery attempt counter and re-enqueue; once
     attempts are exhausted the delivery is marked failed so it stops cycling.
 
     Failed arm: a delivery that recently failed on a transient network error
@@ -377,14 +376,12 @@ def requeue_stranded_alert_deliveries() -> dict[str, object]:
     back to `pending` — keeping its error text — and re-enqueued within the
     same attempt budget. Ticket channels (Jira/Linear) and disabled
     destinations are never auto-retried. Pacing: this task runs on a 5-minute
-    beat (see ``celery_app.beat_schedule``), each failure refreshes
+    schedule (see ``worker/app.py``), each failure refreshes
     ``updated_at``, and the pending flip makes every requeue single-flight —
     a blip is retried up to ``MAX_DISPATCH_ATTEMPTS`` times a few minutes
     apart, then left failed for the manual Retry button, which resets the
     budget.
     """
-    # Deferred import to avoid a circular import at module load: alerts ->
-    # celery_app -> (beat registers tasks) and maintenance both import the app.
     from tripl.worker.tasks.alert_digest_send import COMBINABLE_CHANNELS, send_alert_digest
     from tripl.worker.tasks.alerts import send_alert_delivery
 

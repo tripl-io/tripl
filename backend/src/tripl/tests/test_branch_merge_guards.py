@@ -25,8 +25,8 @@ from tripl.models.event_photo import EventPhoto
 from tripl.models.plan_branch import PlanBranch
 from tripl.models.plan_revision import PlanRevision
 from tripl.storage.photo_storage import LocalPhotoStorage, reset_photo_storage
+from tripl.tests._plan_branches import _approve_and_merge, _create_branch, _seed_plan
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_plan_branches import _approve_and_merge, _create_branch, _seed_plan
 
 _PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 

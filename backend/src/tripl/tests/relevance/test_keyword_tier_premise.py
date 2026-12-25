@@ -66,7 +66,7 @@ _EVENT_BOOSTS = text(
     WHERE d.project_id = :project_id
       AND d.branch_id = :branch_id
       AND d.entity_type = 'event'
-    """  # noqa: S608 - both operands are module constants, not user input
+    """  # both operands are module constants, not user input
 )
 
 #: The three pageview events ``${property.screen_name}`` is bound to. They have a

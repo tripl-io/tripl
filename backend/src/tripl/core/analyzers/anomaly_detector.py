@@ -456,7 +456,7 @@ def _fit_components_cached(
             )
         trend = np.asarray(result.trend, dtype=float)
         residuals = np.asarray(result.resid, dtype=float)
-    except Exception:
+    except Exception:  # noqa: BLE001
         return None
 
     return tuple(trend.tolist()), tuple(seasonal.tolist()), tuple(residuals.tolist())
@@ -1449,7 +1449,7 @@ def _departs_from_pre_shift(actual: float, reconstructed: float) -> bool:
     return abs(actual - reconstructed) / reference >= _TREND_MIN_RELATIVE_SHIFT
 
 
-def _detect_trend_shift(
+def _detect_trend_shift(  # noqa: C901
     expanded: list[SeriesPoint],
     components: _FitComponents,
     *,
@@ -2274,7 +2274,7 @@ def _excursion_free_counts(
     return cleaned
 
 
-def detect_anomalies(
+def detect_anomalies(  # noqa: C901, PLR0915
     points: list[SeriesPoint],
     *,
     interval: timedelta,
@@ -2695,7 +2695,7 @@ def forecast_next_buckets(
             )
             trend = np.asarray(mstl_result.trend, dtype=float)
             residuals = np.asarray(mstl_result.resid, dtype=float)
-    except Exception:
+    except Exception:  # noqa: BLE001
         return []
 
     # MSTL silently drops periods whose length exceeds half the series, so the

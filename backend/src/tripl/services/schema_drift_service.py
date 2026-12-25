@@ -239,8 +239,8 @@ async def apply_drift_action(
         # Read the row's OWN branch, mirroring ``field_service._on_main``, which
         # is the one other place that writes these same FieldDefinition rows.
         # The guard this replaces asked ``event_type.branch_id is None``, and
-        # ``event_types.branch_id`` has been NOT NULL since 4e5f60718293 — the
-        # guard predates branches (aeb15a8d) — so it never fired and accepting a
+        # ``event_types.branch_id`` is NOT NULL, so
+        # it never fired and accepting a
         # drift left the 300 s ``GET /event-types`` cache serving a field list
         # the accept had just changed. Not invalidated
         # unconditionally: drift rows are only ever written against scanned

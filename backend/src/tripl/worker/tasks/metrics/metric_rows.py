@@ -863,7 +863,7 @@ def _delete_distribution_drifts_rows(
     return deleted
 
 
-def _collect_metric_breakdown_rows(
+def _collect_metric_breakdown_rows(  # noqa: C901
     *,
     adapter: BaseAdapter,
     config: ScanConfig,
@@ -1316,7 +1316,7 @@ def _collect_distribution_drift_rows(
     # one bucket's values and its handful of predecessors at a time; against a
     # flat dict that is a full rescan per (scope, bucket) pair, and the fetch is
     # bounded only by metrics_row_limit (100k rows, two scopes each), so a chunk
-    # spent minutes of pure-Python dict iteration inside one Celery task.
+    # spent minutes of pure-Python dict iteration inside one worker task.
     # ``grouped[scope].keys()`` is exactly the set of buckets
     # the scope has data for, so no parallel bucket index is needed.
     grouped: dict[tuple[uuid.UUID | None, str], dict[datetime, dict[str, int]]] = {}

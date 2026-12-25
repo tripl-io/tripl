@@ -9,11 +9,10 @@ pattern also matches what the group event stores: its name and the
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 
 import pytest
-from sqlalchemy import create_engine, select
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from tripl.core.adapters.base import ColumnInfo
 from tripl.core.analyzers.cardinality import BreakdownAnalysis, CardinalityResult
@@ -22,13 +21,11 @@ from tripl.core.analyzers.event_generator import (
     generate_events,
     merge_existing_events_for_group_rules,
 )
-from tripl.models import Base
 from tripl.models.event import Event
 from tripl.models.event_field_value import EventFieldValue
 from tripl.models.event_type import EventType
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.project import Project
-from tripl.tests._sqlite import enable_sqlite_foreign_keys
 
 _Catalog = tuple[Project, EventType, dict[str, FieldDefinition]]
 
@@ -60,25 +57,15 @@ _CASES = [
 
 
 @pytest.fixture
-def session() -> Iterator[Session]:
-    engine = create_engine("sqlite:///:memory:")
-    enable_sqlite_foreign_keys(engine)
-    Base.metadata.create_all(engine)
-    with sessionmaker(engine, expire_on_commit=False)() as db:
-        yield db
-    engine.dispose()
-
-
-@pytest.fixture
-def catalog(session: Session) -> _Catalog:
+def catalog(sync_session: Session) -> _Catalog:
     project = Project(id=uuid.uuid4(), name="Groups", slug="groups", description="")
-    session.add(project)
-    session.flush()
+    sync_session.add(project)
+    sync_session.flush()
     event_type = EventType(
         id=uuid.uuid4(), project_id=project.id, name="tap", display_name="Tap", description=""
     )
-    session.add(event_type)
-    session.flush()
+    sync_session.add(event_type)
+    sync_session.flush()
     action = FieldDefinition(
         id=uuid.uuid4(),
         event_type_id=event_type.id,
@@ -87,8 +74,8 @@ def catalog(session: Session) -> _Catalog:
         field_type="string",
         order=0,
     )
-    session.add(action)
-    session.commit()
+    sync_session.add(action)
+    sync_session.commit()
     return project, event_type, {"action": action}
 
 
@@ -126,27 +113,27 @@ def _ids(session: Session, project: Project) -> dict[str | None, uuid.UUID]:
 
 @pytest.mark.parametrize(("name", "identity", "broad"), _CASES)
 def test_every_scan_keeps_the_specific_group(
-    session: Session, catalog: _Catalog, name: str, identity: str, broad: dict[str, object]
+    sync_session: Session, catalog: _Catalog, name: str, identity: str, broad: dict[str, object]
 ) -> None:
     rules = [_rule(name, "action", "^click$"), broad]
 
-    first = _scan(session, catalog, rules)
-    after_first = _ids(session, catalog[0])
-    second = _scan(session, catalog, rules)
+    first = _scan(sync_session, catalog, rules)
+    after_first = _ids(sync_session, catalog[0])
+    second = _scan(sync_session, catalog, rules)
 
     # The collector names raw "click" rows after the specific group, so the map
     # it looks events up in has to hold it.
     assert identity in first.events_by_name
     assert identity in second.events_by_name
     assert len(after_first) == 2
-    assert _ids(session, catalog[0]) == after_first, "a rescan re-minted an event"
+    assert _ids(sync_session, catalog[0]) == after_first, "a rescan re-minted an event"
     assert (first.events_merged, second.events_merged) == (0, 0)
     assert (first.events_created, second.events_created) == (2, 0)
 
 
 @pytest.mark.parametrize(("name", "identity", "broad"), _CASES)
 def test_applying_groups_to_stored_events_keeps_the_specific_group(
-    session: Session, catalog: _Catalog, name: str, identity: str, broad: dict[str, object]
+    sync_session: Session, catalog: _Catalog, name: str, identity: str, broad: dict[str, object]
 ) -> None:
     project, event_type, fields = catalog
     # A group an earlier pass made, and one raw event it has yet to absorb.
@@ -158,9 +145,9 @@ def test_applying_groups_to_stored_events_keeps_the_specific_group(
             name=source_name,
             source_name=source_name,
         )
-        session.add(event)
-        session.flush()
-        session.add(
+        sync_session.add(event)
+        sync_session.flush()
+        sync_session.add(
             EventFieldValue(
                 id=uuid.uuid4(),
                 event_id=event.id,
@@ -168,16 +155,16 @@ def test_applying_groups_to_stored_events_keeps_the_specific_group(
                 value=value,
             )
         )
-    session.commit()
-    group_id = _ids(session, project)[identity]
+    sync_session.commit()
+    group_id = _ids(sync_session, project)[identity]
 
     merged = merge_existing_events_for_group_rules(
-        session,
+        sync_session,
         project_id=project.id,
         event_type_ids=[event_type.id],
         event_group_rules=[_rule(name, "action", "^click$"), broad],
     )
-    session.commit()
+    sync_session.commit()
 
     assert merged == 1
-    assert _ids(session, project) == {identity: group_id}
+    assert _ids(sync_session, project) == {identity: group_id}

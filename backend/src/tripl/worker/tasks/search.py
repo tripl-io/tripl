@@ -375,7 +375,7 @@ def reindex_search_branch(project_id: str, branch_id: str) -> dict[str, int]:
 
     The sweep above cannot stand in for it: it selects on ``builder_version``, so
     it only ever sees branches that already have rows, and a never-indexed branch
-    has none. Nothing here is scheduled by beat — one enqueue per branch, from
+    has none. Nothing here is scheduled — one enqueue per branch, from
     the reader that noticed.
     """
     session = _get_sync_session()
@@ -387,8 +387,8 @@ def reindex_search_branch(project_id: str, branch_id: str) -> dict[str, int]:
 
 
 # Docs stuck in `pending` longer than this are stranded: the follow-up queue
-# message was lost (broker/worker down at enqueue time) or the batch retries
-# were exhausted. The beat chaser below re-queues one embed task per branch.
+# message was lost (enqueue failed) or the batch retries
+# were exhausted. The scheduled chaser below re-queues one embed task per branch.
 STRANDED_EMBEDDING_MINUTES = 15
 
 
@@ -401,9 +401,9 @@ def requeue_stranded_search_embeddings() -> dict[str, int]:
 
     Embeddings normally refresh via the task queued after every reindex (API
     CRUD, worker post-scan/metrics, post-merge). That message can be lost —
-    broker down at enqueue time, worker killed mid-batch, batch retries
+    failed enqueue, worker killed mid-batch, batch retries
     exhausted — leaving documents ``pending`` with nothing chasing them. This
-    beat task re-queues one embed task per (project, branch) that still has
+    scheduled task re-queues one embed task per (project, branch) that still has
     pending documents older than the stranded horizon; fresh pending docs are
     skipped so in-flight batches are not double-processed.
 

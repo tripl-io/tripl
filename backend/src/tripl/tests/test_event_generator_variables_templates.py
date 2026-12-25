@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import inspect
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.adapters.base import ColumnInfo
@@ -24,28 +23,19 @@ from tripl.core.analyzers.event_generator import lock_project_catalog
 from tripl.core.analyzers.event_plan import plan_column_meta
 from tripl.core.analyzers.variable_detector import detect_variables
 from tripl.core.name_template import resolve_dotted_keys
-from tripl.models import Base
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.event import Event
+from tripl.models.field_definition import FieldDefinition
+from tripl.models.plan_branch import PlanBranch
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.models.variable import VARIABLE_NAME_MAX_LENGTH, Variable
 from tripl.models.variable_value import VariableValue
 from tripl.schemas.variable import VariableUpdate
 from tripl.services.scan_config_lookup import configs_naming_column
+from tripl.tests._alert_world import _seed_telegram_length_case
+from tripl.tests._catalog_seed import add_event, add_event_type
 from tripl.worker.utils.reserved_columns import reserved_catalog_columns
-
-
-@pytest.fixture
-def sync_session() -> Iterator[Session]:
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    session = sessionmaker(engine, expire_on_commit=False)()
-    try:
-        yield session
-    finally:
-        session.close()
-        engine.dispose()
 
 
 def _project(session: Session) -> Project:
@@ -59,11 +49,13 @@ def test_adoption_does_not_backfill_a_source_name_another_variable_holds(
     sync_session: Session,
 ) -> None:
     project = _project(sync_session)
-    branch_id = uuid.uuid4()
+    branch = PlanBranch(id=uuid.uuid4(), project_id=project.id, name="main", kind="main")
+    sync_session.add(branch)
+    sync_session.flush()
     renamed = Variable(
         id=uuid.uuid4(),
         project_id=project.id,
-        branch_id=branch_id,
+        branch_id=branch.id,
         name="screen_name",
         source_name="screen",
         variable_type="string",
@@ -72,7 +64,7 @@ def test_adoption_does_not_backfill_a_source_name_another_variable_holds(
     hand_made = Variable(
         id=uuid.uuid4(),
         project_id=project.id,
-        branch_id=branch_id,
+        branch_id=branch.id,
         name="screen",
         variable_type="string",
         bindings=[],
@@ -83,7 +75,7 @@ def test_adoption_does_not_backfill_a_source_name_another_variable_holds(
     assert index.resolve("screen") is hand_made
 
     created = ensure_variable(
-        sync_session, project.id, "screen", "string", branch_id=branch_id, index=index
+        sync_session, project.id, "screen", "string", branch_id=branch.id, index=index
     )
     sync_session.commit()
 
@@ -144,9 +136,14 @@ def test_catalog_lock_is_taken_on_postgresql_only() -> None:
     assert statements == ["SELECT pg_advisory_xact_lock(:namespace, :key)"]
 
 
-def test_group_merge_keeps_a_value_drift_items_own_reference(sync_session: Session) -> None:
+def test_group_merge_keeps_a_value_drift_items_own_reference(
+    sync_session_factory: sessionmaker[Session], sync_session: Session
+) -> None:
+    delivery_id, _ = _seed_telegram_length_case(
+        sync_session_factory, item_count=0, message_template="${items_text}"
+    )
     project = _project(sync_session)
-    event_type_id = uuid.uuid4()
+    event_type_id = add_event_type(sync_session, project.id).id
     source = Event(id=uuid.uuid4(), project_id=project.id, event_type_id=event_type_id, name="Home")
     target = Event(
         id=uuid.uuid4(), project_id=project.id, event_type_id=event_type_id, name="Group"
@@ -158,7 +155,7 @@ def test_group_merge_keeps_a_value_drift_items_own_reference(sync_session: Sessi
     def _item(scope_type: str, scope_ref: str, scope_name: str) -> AlertDeliveryItem:
         return AlertDeliveryItem(
             id=uuid.uuid4(),
-            delivery_id=uuid.uuid4(),
+            delivery_id=uuid.UUID(delivery_id),
             event_id=source.id,
             scope_type=scope_type,
             scope_ref=scope_ref,
@@ -200,13 +197,23 @@ def test_variable_index_does_not_load_value_contexts(sync_session: Session) -> N
         id=uuid.uuid4(), project_id=project.id, name="screen", variable_type="string"
     )
     sync_session.add(variable)
+    event = add_event(sync_session, project.id)
+    field = FieldDefinition(
+        id=uuid.uuid4(),
+        event_type_id=event.event_type_id,
+        name="screen",
+        display_name="Screen",
+        field_type="string",
+    )
+    sync_session.add(field)
+    sync_session.flush()
     sync_session.add(
         VariableValue(
             id=uuid.uuid4(),
             project_id=project.id,
             variable_id=variable.id,
-            event_id=uuid.uuid4(),
-            field_definition_id=uuid.uuid4(),
+            event_id=event.id,
+            field_definition_id=field.id,
             source_column="screen",
             values=["home"],
         )

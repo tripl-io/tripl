@@ -839,7 +839,7 @@ checked, so a name that answers publicly for the check and privately for the
 connection (DNS rebinding) is refused too. Redirects are refused (search
 embeddings included), and a BigQuery key may only exchange tokens with Google. Turn it on when the people
 who configure these hosts must not reach the instance's own network: the
-database, the broker or a cloud metadata endpoint.
+database or a cloud metadata endpoint.
 
 **An organization's own endpoints.** An organization's own AI base URL, search
 embedding base URL and SMTP relay (its own `smtp_host`, in any deployment mode)
@@ -1064,6 +1064,6 @@ Operations:
 - [ ] `/metrics` (if enabled) and any admin surfaces restricted to an internal network.
 - [ ] First-run account created promptly so self-registration cannot grab the default organization's `owner` and the platform admin.
 - [ ] **`REGISTRATION_MODE` decided deliberately. The default is `open`** — anyone who can reach the instance can create an account, read the member roster, and create projects of their own (existing projects stay hidden until someone adds them). Set `REGISTRATION_MODE=disabled` (or Registration → **Disabled** in **Settings → Platform → Security & access**) once your team has accounts. Closing it is not a dead end: an org owner or admin adds people from **Settings → Organization → Invitations**, so you never need to reopen self-registration to onboard someone.
-- [ ] Database and broker on a private network; `ENCRYPTION_KEY` and `SECRET_KEY` not committed to the repo or image.
+- [ ] Database and Redis on a private network; `ENCRYPTION_KEY` and `SECRET_KEY` not committed to the repo or image.
 
 For symptom-level help (login loops, blocked CORS, 429s), see [Troubleshooting & FAQ](../use/troubleshooting.md).

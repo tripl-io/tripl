@@ -119,7 +119,7 @@ monitoring charts stay empty and no anomalies or alerts ever show up.
 - Open the scan and check **What this scan does** at the top of the form. Choose
   **Catalog + monitoring**, then fill in the **Time column** and **Schedule** it
   asks for — the form refuses to save until both are answered. Save, then wait
-  one beat cycle (≤ 5 minutes) for the first collection, or fill a past window
+  one scheduler tick (≤ 5 minutes) for the first collection, or fill a past window
   right away with **Replay a period…** in the scan page header, which opens a
   dialog (it needs the same time column and schedule, so it unlocks with them).
 - If the scan is deliberately **Catalog only**, nothing is broken: that mode
@@ -234,7 +234,7 @@ sends. A break anywhere in that chain produces silence.
    `failed` with a message like *"Slack destination configuration is invalid.
    Update the webhook URL."* Check the failed delivery's error in the UI/logs.
 8. **The delivery was stranded.** If the worker died between creating the
-   `pending` delivery and dispatching it, or the broker was down at dispatch, a
+   `pending` delivery and dispatching it, or the enqueue failed at dispatch, a
    maintenance task (`requeue_stranded_alert_deliveries`, every 5 minutes)
    re-enqueues deliveries still `pending` after 15 minutes, up to 5 attempts,
    then marks them `failed`. The same task retries a delivery that already
@@ -766,7 +766,7 @@ jobs stay pending, or scheduled tasks never fire.
 ### Background worker queue
 
 - Jobs live in PostgreSQL (`worker_jobs`, `worker_schedules`, and
-  `worker_heartbeats`). There is no RabbitMQ broker to run or tune.
+  `worker_heartbeats`). There is no separate message broker to run or tune.
 - Check that `worker` is running, that `WORKER_PAUSED` is not `true`, and that
   **Settings → Platform → System** shows a non-zero **Active workers** count.
 - Inspect the supervisor logs:

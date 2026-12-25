@@ -28,48 +28,8 @@ from tripl.models.schema_drift import SCHEMA_DRIFT_STATUS_ACCEPTED, SCHEMA_DRIFT
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
 from tripl.models.variable_value_drift import VariableValueDrift
+from tripl.tests._alert_scopes import _add, _make_project, _make_scan, _readiness
 from tripl.tests.conftest import TestSessionLocal
-
-
-async def _make_project(client: AsyncClient, slug: str) -> uuid.UUID:
-    resp = await client.post(
-        "/api/v1/projects",
-        json={"name": slug, "slug": slug, "description": ""},
-    )
-    assert resp.status_code == 201
-    return uuid.UUID(resp.json()["id"])
-
-
-async def _make_scan(
-    client: AsyncClient,
-    slug: str,
-    *,
-    distribution_drift_fields: list[str],
-) -> uuid.UUID:
-    data_source_resp = await client.post(
-        "/api/v1/data-sources",
-        json={
-            "name": f"Warehouse {slug}",
-            "db_type": "clickhouse",
-            "host": "localhost",
-            "port": 8123,
-            "database_name": "analytics",
-            "username": "default",
-            "password": "",
-        },
-    )
-    assert data_source_resp.status_code == 201
-    scan_resp = await client.post(
-        f"/api/v1/projects/{slug}/scans",
-        json={
-            "data_source_id": data_source_resp.json()["id"],
-            "name": "Production scan",
-            "base_query": "SELECT 1",
-            "distribution_drift_fields": distribution_drift_fields,
-        },
-    )
-    assert scan_resp.status_code == 201
-    return uuid.UUID(scan_resp.json()["id"])
 
 
 async def _main_branch_id(project_id: uuid.UUID) -> uuid.UUID:
@@ -83,12 +43,6 @@ async def _main_branch_id(project_id: uuid.UUID) -> uuid.UUID:
                 )
             )
         ).scalar_one()
-
-
-async def _add(*rows: object) -> None:
-    async with TestSessionLocal() as session:
-        session.add_all(list(rows))
-        await session.commit()
 
 
 def _variable(
@@ -162,12 +116,6 @@ def _drift_row(scan_config_id: uuid.UUID) -> DistributionDrift:
         current_total=900,
         top_movers=[],
     )
-
-
-async def _readiness(client: AsyncClient, slug: str) -> dict[str, bool]:
-    resp = await client.get(f"/api/v1/projects/{slug}/monitors-summary")
-    assert resp.status_code == 200
-    return resp.json()["scope_readiness"]
 
 
 @pytest.mark.asyncio

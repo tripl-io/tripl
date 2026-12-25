@@ -10,29 +10,25 @@ before the non-finite filter, and an unscoped ``EventType`` name lookup; those
 repairs are pinned here too. Each test names the revert that reddens it, because
 a test that passes either way certifies the defect instead of catching it.
 
-Sync-sqlite fixture style follows ``test_metric_collection.py``: a file-backed
-engine from ``Base.metadata.create_all`` with the task module's ``_build_adapter``
-/ ``_resolve_value_window`` globals monkey-patched per test. The two async tests
-at the bottom use the suite's shared in-memory engine, because the helper they
-cover lives on the request path.
+The worker tests run on ``sync_session_factory``. The two async tests at the
+bottom use the suite's shared in-memory engine, because the helper they cover
+lives on the request path.
 """
 
 from __future__ import annotations
 
 import math
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime
-from pathlib import Path
 
 import pytest
 from _pytest.monkeypatch import MonkeyPatch
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, sessionmaker
 
+from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.intervals import get_interval
-from tripl.models import Base
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import (
     MetricAggregation,
@@ -58,18 +54,6 @@ _HOUR = get_interval("1h")
 _BUCKET = datetime(2026, 1, 1, 10, tzinfo=UTC)
 _NEXT_BUCKET = datetime(2026, 1, 1, 11, tzinfo=UTC)
 _WINDOW_END = datetime(2026, 1, 1, 12, tzinfo=UTC)
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch6_repairs.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
 
 
 # ── seeding ──────────────────────────────────────────────────────────────────
@@ -195,12 +179,12 @@ def _seed_fact_metric(
 
 
 class _CredentialOpened(RuntimeError):
-    """Raised by the stand-in ``_build_adapter`` when a credential is opened.
+    """Raised by the stand-in adapter factory when a credential is opened.
 
     Deliberately NOT a ``ScanError``: every guard below is supposed to refuse
     before the warehouse connection is built, so a test that expects a
     ``ScanError`` fails loudly — rather than passing on the wrong exception — if
-    the guard is removed and the collector walks on to ``_build_adapter``.
+    the guard is removed and the collector walks on to build an adapter.
     """
 
 
@@ -231,11 +215,11 @@ class _SqlAdapter(_StubAdapter):
         return self._column_names, self._rows
 
 
-def _forbid_adapters(monkeypatch: MonkeyPatch) -> None:
+def _forbid_adapters() -> None:
     def _build(ds: DataSource) -> object:
         raise _CredentialOpened(f"opened data source {ds.id}")
 
-    monkeypatch.setattr(metric_collect, "_build_adapter", _build)
+    set_adapter_factory(_build)
 
 
 # ── the collector applies the save door's scope rule ──────────
@@ -250,7 +234,7 @@ class TestCollectionRefusesAForeignWarehouse:
     """
 
     def test_a_sql_metric_stored_against_another_projects_source_fails(
-        self, sync_session_factory: sessionmaker[Session], monkeypatch: MonkeyPatch
+        self, sync_session_factory: sessionmaker[Session]
     ) -> None:
         """Reverting: delete the ``_reject_foreign_data_source`` call in
         ``_collect_sql`` and this raises ``_CredentialOpened`` instead of
@@ -261,13 +245,13 @@ class TestCollectionRefusesAForeignWarehouse:
             foreign_ds = _seed_data_source(session, owner=other)
             definition = _seed_sql_metric(session, project, foreign_ds)
 
-            _forbid_adapters(monkeypatch)
+            _forbid_adapters()
 
             with pytest.raises(ScanError, match="belongs to another project"):
                 metric_collect._collect_sql(session, definition=definition)
 
     def test_a_single_operand_fact_metric_is_held_to_the_same_rule(
-        self, sync_session_factory: sessionmaker[Session], monkeypatch: MonkeyPatch
+        self, sync_session_factory: sessionmaker[Session]
     ) -> None:
         """The fact half reaches its warehouse through ``fact_tables``.
 
@@ -285,7 +269,7 @@ class TestCollectionRefusesAForeignWarehouse:
             fact_table = _seed_fact_table(session, project, foreign_ds)
             definition = _seed_fact_metric(session, project, fact_table)
 
-            _forbid_adapters(monkeypatch)
+            _forbid_adapters()
 
             with pytest.raises(ScanError, match="belongs to another project"):
                 metric_collect._collect_fact_single(
@@ -298,7 +282,7 @@ class TestCollectionRefusesAForeignWarehouse:
                 )
 
     def test_a_ratio_is_refused_on_its_denominator_operand_alone(
-        self, sync_session_factory: sessionmaker[Session], monkeypatch: MonkeyPatch
+        self, sync_session_factory: sessionmaker[Session]
     ) -> None:
         """Each operand may sit on its own warehouse, so each is its own door.
 
@@ -322,7 +306,7 @@ class TestCollectionRefusesAForeignWarehouse:
             }
             session.commit()
 
-            _forbid_adapters(monkeypatch)
+            _forbid_adapters()
 
             with pytest.raises(ScanError, match="belongs to another project"):
                 metric_collect._collect_fact_ratio(
@@ -335,7 +319,7 @@ class TestCollectionRefusesAForeignWarehouse:
                 )
 
     def test_the_batch_adapter_cache_never_lends_one_project_anothers_verdict(
-        self, sync_session_factory: sessionmaker[Session], monkeypatch: MonkeyPatch
+        self, sync_session_factory: sessionmaker[Session]
     ) -> None:
         """One fact batch spans every project due at an interval.
 
@@ -363,7 +347,7 @@ class TestCollectionRefusesAForeignWarehouse:
                 builds.append(ds.id)
                 return _StubAdapter()
 
-            monkeypatch.setattr(metric_collect, "_build_adapter", _build)
+            set_adapter_factory(_build)
 
             context = metric_collect._FactBatchContext(session=session)
             fact_table, _adapter = context.resolve(scanning_ft.id, project_id=scanning.id)
@@ -378,7 +362,7 @@ class TestCollectionRefusesAForeignWarehouse:
             assert builds == [shared_ds.id]
 
     def test_a_source_this_project_scans_is_still_collected(
-        self, sync_session_factory: sessionmaker[Session], monkeypatch: MonkeyPatch
+        self, sync_session_factory: sessionmaker[Session]
     ) -> None:
         """The positive control: the guard must not simply refuse everything.
 
@@ -391,7 +375,7 @@ class TestCollectionRefusesAForeignWarehouse:
             _seed_scan_config(session, project, shared_ds)
             fact_table = _seed_fact_table(session, project, shared_ds)
 
-            monkeypatch.setattr(metric_collect, "_build_adapter", lambda ds: _StubAdapter())
+            set_adapter_factory(lambda ds: _StubAdapter())
 
             context = metric_collect._FactBatchContext(session=session)
             resolved, adapter = context.resolve(fact_table.id, project_id=project.id)
@@ -405,7 +389,7 @@ class TestCollectionRefusesAForeignWarehouse:
 
 class TestStoredSqlReportsTheValidatorsMessage:
     def test_a_missing_time_column_is_named_instead_of_summarised(
-        self, sync_session_factory: sessionmaker[Session], monkeypatch: MonkeyPatch
+        self, sync_session_factory: sessionmaker[Session]
     ) -> None:
         """The save-side 422 was already pinned; this is the STORED-row path.
 
@@ -429,7 +413,7 @@ class TestStoredSqlReportsTheValidatorsMessage:
                 metric_sql="SELECT count() AS value FROM t",
             )
 
-            _forbid_adapters(monkeypatch)
+            _forbid_adapters()
 
             with pytest.raises(ScanError) as caught:
                 metric_collect._collect_sql(session, definition=definition)
@@ -622,7 +606,7 @@ class TestCollectionCountsWhatItStored:
                 ["bucket_ts", "value"],
                 [(_BUCKET, 5), (_NEXT_BUCKET, float("inf"))],
             )
-            monkeypatch.setattr(metric_collect, "_build_adapter", lambda ds: adapter)
+            set_adapter_factory(lambda ds: adapter)
             monkeypatch.setattr(
                 metric_collect,
                 "_resolve_value_window",

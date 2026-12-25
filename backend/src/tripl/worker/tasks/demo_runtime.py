@@ -34,8 +34,7 @@ was seeded into tripl and advanced by a synthetic tick that no longer exists.
 It is frozen: the scheduler skips it (``metrics.schedule``), the app shows a
 "built by an older version" banner with Reset, and this prune still bounds it.
 
-Tests monkey-patch ``_get_sync_session`` on this module's globals (the shared
-sync-session pattern) and pass an explicit ``now`` (fake clock).
+Tests pass an explicit ``now`` (fake clock).
 """
 
 from __future__ import annotations
@@ -93,9 +92,7 @@ logger = logging.getLogger(__name__)
 # logs even though the sweep swallows it to keep pruning the other demos.
 DEMO_PRUNE_FAILED_EVENT = "demo.runtime.prune_failed"
 
-# One sweep at a time. The key the retired ``advance_demos`` sweep held, so an
-# old worker still running that sweep during an upgrade and a new one pruning
-# never interleave. Distinct from the metrics dispatchers (…017 / …018), the
+# One sweep at a time. Distinct from the metrics dispatchers (…017 / …018), the
 # digest flusher (…019) and the overdue-source sweep (…020).
 _PRUNE_DEMOS_ADVISORY_LOCK_KEY = 4_021_968_021
 

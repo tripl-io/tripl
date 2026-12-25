@@ -10,14 +10,12 @@ loader that joins items back to their anomaly by the metric_anomalies unique key
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.alert_templates import (
@@ -28,7 +26,6 @@ from tripl.alert_templates import (
     DIGEST_ALERT_ITEMS_TEMPLATES,
 )
 from tripl.core.analyzers.attribution import attribution_headline, release_line
-from tripl.models import Base
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.data_source import DataSource
@@ -430,18 +427,6 @@ def test_snapshot_attribution_lines_skip_foreign_and_non_volume_candidates(
 
 
 # --- DB loaders -----------------------------------------------------------------
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'attribution_alerts.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
 
 
 def test_loaders_join_items_to_their_stored_attribution(

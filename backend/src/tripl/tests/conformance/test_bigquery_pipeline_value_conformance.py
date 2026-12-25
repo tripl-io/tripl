@@ -42,7 +42,7 @@ def bq_pipeline_run(app_db: sessionmaker[Session]) -> Iterator[pipeline.Pipeline
         events_query=f"SELECT ts, event_name, user_id FROM ({PIPELINE_BASE})",
         facts_query=PIPELINE_BASE,
     )
-    yield pipeline._run_pipeline(app_db, warehouse)  # noqa: SLF001
+    yield pipeline._run_pipeline(app_db, warehouse)
 
 
 def test_full_bigquery_pipeline_matches_the_reference(

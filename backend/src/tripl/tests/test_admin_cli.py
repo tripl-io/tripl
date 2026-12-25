@@ -9,28 +9,20 @@ patched, as the console script calls it.
 from __future__ import annotations
 
 import io
-from collections.abc import Iterator
 from datetime import UTC, datetime
-from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl import admin_cli
-from tripl.models import Base
 from tripl.models.audit_log import AuditLog
 from tripl.models.user import User
-from tripl.tests._sqlite import enable_sqlite_foreign_keys
 
 
 @pytest.fixture
-def factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'admin_cli.db'}")
-    enable_sqlite_foreign_keys(engine)
-    Base.metadata.create_all(engine)
-    make = sessionmaker(engine, expire_on_commit=False)
-    with make() as session:
+def factory(sync_session_factory: sessionmaker[Session]) -> sessionmaker[Session]:
+    with sync_session_factory() as session:
         session.add_all(
             [
                 User(email="ops@example.com", name="Ops", password_hash="x"),
@@ -38,10 +30,7 @@ def factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
             ]
         )
         session.commit()
-    try:
-        yield make
-    finally:
-        engine.dispose()
+    return sync_session_factory
 
 
 def _run(factory: sessionmaker[Session], *argv: str) -> tuple[int, str]:

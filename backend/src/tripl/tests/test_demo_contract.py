@@ -353,7 +353,7 @@ async def full_demo_env(
 
 
 @pytest.mark.asyncio
-async def test_demo_populates_every_advertised_surface(full_demo_env: FullDemoEnv) -> None:
+async def test_demo_populates_every_advertised_surface(full_demo_env: FullDemoEnv) -> None:  # noqa: PLR0915
     # Shared full-history snapshot (copied per test for isolation).
     snapshot = full_demo_env.snapshot
     client = full_demo_env.client

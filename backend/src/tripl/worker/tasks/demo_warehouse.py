@@ -1,4 +1,4 @@
-"""Refresh the demo warehouse (beat, every five minutes).
+"""Refresh the demo warehouse (scheduled, every five minutes).
 
 Writes the rows of the demo warehouse model up to the end of the current
 five-minute slice, backfills after downtime, and keeps the database inside its

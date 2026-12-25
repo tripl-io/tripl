@@ -1,0 +1,19 @@
+{
+  "changes": {
+    "metric_breakdown_anomalies": {
+      "added": [
+        {"actual_count": 0.0, "breakdown_column": "country", "breakdown_value": "FR", "bucket": "2026-01-14T10:00", "detector_kind": "rolling", "direction": "drop", "effective_stddev": 10.0, "event_id": "<events Login>", "expected_count": 100.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<events Login>", "scope_type": "event", "stddev": 0.0, "z_score": -10.0},
+        {"actual_count": 100.0, "breakdown_column": "country", "breakdown_value": "FR", "bucket": "2026-01-14T10:00", "detector_kind": "rolling", "direction": "drop", "effective_stddev": 14.142136, "event_type_id": "<event_types app>", "expected_count": 200.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<event_types app>", "scope_type": "event_type", "stddev": 0.0, "z_score": -7.071068},
+        {"actual_count": 100.0, "breakdown_column": "country", "breakdown_value": "FR", "bucket": "2026-01-14T10:00", "detector_kind": "rolling", "direction": "drop", "effective_stddev": 14.142136, "expected_count": 200.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<scan_configs Runtime Scan>", "scope_type": "project_total", "stddev": 0.0, "z_score": -7.071068},
+        {"actual_count": 400.0, "breakdown_column": "country", "breakdown_value": "DE", "bucket": "2026-01-14T11:00", "detector_kind": "rolling", "direction": "spike", "effective_stddev": 10.0, "event_id": "<events Login>", "expected_count": 100.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<events Login>", "scope_type": "event", "stddev": 0.0, "z_score": 30.0},
+        {"actual_count": 500.0, "breakdown_column": "country", "breakdown_value": "DE", "bucket": "2026-01-14T11:00", "detector_kind": "rolling", "direction": "spike", "effective_stddev": 14.142136, "event_type_id": "<event_types app>", "expected_count": 200.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<event_types app>", "scope_type": "event_type", "stddev": 0.0, "z_score": 21.213203},
+        {"actual_count": 500.0, "breakdown_column": "country", "breakdown_value": "DE", "bucket": "2026-01-14T11:00", "detector_kind": "rolling", "direction": "spike", "effective_stddev": 14.142136, "expected_count": 200.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<scan_configs Runtime Scan>", "scope_type": "project_total", "stddev": 0.0, "z_score": 21.213203}
+      ],
+      "removed": [
+        {"actual_count": 1.0, "breakdown_column": "country", "breakdown_value": "DE", "bucket": "2026-01-14T10:00", "direction": "drop", "event_id": "<events Search>", "expected_count": 100.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<events Search>", "scope_type": "event", "stddev": 1.0, "z_score": -99.0}
+      ]
+    }
+  },
+  "detected": 6,
+  "held": 0
+}

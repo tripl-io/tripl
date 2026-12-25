@@ -8,8 +8,8 @@ from sqlalchemy import select
 
 from tripl.models.plan_branch import PlanBranch
 from tripl.services.plan_branch_merge_service import scope_event_ids
+from tripl.tests._plan_branches import _approve_and_merge, _create_branch, _seed_plan
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_plan_branches import _approve_and_merge, _create_branch, _seed_plan
 
 
 def _event(name: str, *, type_name: str = "track", status: str = "active", desc: str = "") -> dict:

@@ -16,40 +16,17 @@ Two things have to stay true for that fix to hold:
 
 from __future__ import annotations
 
-import contextlib
 import uuid
-from collections.abc import Iterator
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import event, select
+from sqlalchemy import select
 
 from tripl.models.event_type import EventType
 from tripl.models.variable import Variable
 from tripl.services.project_lookup import resolve_project
-from tripl.tests.conftest import TestSessionLocal, engine
-
-
-@contextlib.contextmanager
-def captured_sql() -> Iterator[list[str]]:
-    """Collect every statement the test engine executes inside the block."""
-    statements: list[str] = []
-
-    def _record(
-        _conn: object,
-        _cursor: object,
-        statement: str,
-        _parameters: object,
-        _context: object,
-        _executemany: bool,
-    ) -> None:
-        statements.append(statement)
-
-    event.listen(engine.sync_engine, "before_cursor_execute", _record)
-    try:
-        yield statements
-    finally:
-        event.remove(engine.sync_engine, "before_cursor_execute", _record)
+from tripl.tests._sql_capture import captured_sql
+from tripl.tests.conftest import TestSessionLocal
 
 
 async def _seed_project_with_plan(client: AsyncClient, slug: str) -> str:

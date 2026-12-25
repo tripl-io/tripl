@@ -186,7 +186,7 @@ def test_a_backslash_value_stays_inside_its_literal(rs_real: RedshiftAdapter) ->
     """The literal quoting is what keeps a value ending in a backslash from
     closing the string early: the server must read it back unchanged."""
     values = ("a\\", "b'\\")
-    literals = ", ".join(rs_real._quote_string(value) for value in values)  # noqa: SLF001
-    with rs_real._conn.cursor() as cur:  # noqa: SLF001 - one literal, no fixture table
+    literals = ", ".join(rs_real._quote_string(value) for value in values)
+    with rs_real._conn.cursor() as cur:  # one literal, no fixture table
         cur.execute(f"SELECT {literals}")
         assert cur.fetchone() == values
