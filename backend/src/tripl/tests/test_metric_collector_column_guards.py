@@ -1,4 +1,4 @@
-"""Column guards and the bounded resume region of the per-metric collectors.
+"""Column guards and the bounded resume region of the metric collectors.
 
 Three defects, one worker module (``worker/tasks/metrics/metric_collect.py``):
 
@@ -11,11 +11,9 @@ Three defects, one worker module (``worker/tasks/metrics/metric_collect.py``):
   event-metric history on every dispatch, so a ``per_distinct_user`` metric
   re-queried the warehouse over its whole history every time and errored
   permanently once that history passed ``METRIC_QUERY_ROW_LIMIT`` buckets.
-* the per-metric fact collectors (kept deliberately as the
-  independent oracle the Gate-4 conformance run compares the batched path
-  against) had drifted: an unguarded ``float(None)`` on an all-NULL aggregate
-  cell, no collection-time condition-column recheck, and no column allowlist at
-  all for a ``count`` metric's breakdown.
+* the fact collector must read an all-NULL aggregate cell as absent, recheck
+  condition columns at collection time and hold a ``count`` metric's breakdown
+  to the fact table's columns.
 
 The collectors run on ``sync_session_factory`` with ``_resolve_value_window``
 monkey-patched per test.
@@ -31,6 +29,7 @@ from _pytest.monkeypatch import MonkeyPatch
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from tripl.core.adapters.base import AggregateSpec
 from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.bucketing import to_utc
 from tripl.models.domain_enums import (
@@ -59,28 +58,41 @@ from tripl.worker.tasks._errors import ScanError
 from tripl.worker.tasks.metrics import metric_collect
 
 
-class _RefusingFactAdapter(_FactAdapter):
-    """Fails the test if the collector reaches the warehouse at all.
+class _RefusingBatchAdapter(_FactAdapter):
+    """Fails the test if the BATCHED collector reaches the warehouse at all.
 
-    A column guard that fires only AFTER the query has run is no guard; this is
-    what pins the ordering.
+    The batch path's own scans are ``get_time_bucketed_multi_aggregate`` and its
+    breakdown sibling; a column guard that fires only after one of those has run
+    is no guard, and a guard that lets the query run and reports the adapter's
+    bare ``ValueError`` is the generic internal-error message again.
     """
 
-    def get_time_bucketed_aggregate(
+    def get_time_bucketed_multi_aggregate(
         self,
         base_query: str,
         time_column: str,
         interval: str,
-        agg_fn: MetricAggregation,
-        measure_column: str | None,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
+        specs: list[object],
         time_from: datetime,
         time_to: datetime,
         limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        msg = "the aggregate query must not run once a column guard has failed"
+    ) -> tuple[list[str], list[tuple[object, ...]]]:
+        msg = "the batched multi-aggregate must not run once a column guard has failed"
+        raise AssertionError(msg)
+
+    def get_time_bucketed_multi_aggregate_breakdown(
+        self,
+        base_query: str,
+        time_column: str,
+        interval: str,
+        breakdown_column: str,
+        specs: list[object],
+        time_from: datetime,
+        time_to: datetime,
+        values_limit: int | None = None,
+        limit: int = 100000,
+    ) -> tuple[list[str], list[tuple[object, ...]]]:
+        msg = "the batched breakdown scan must not run once a column guard has failed"
         raise AssertionError(msg)
 
 
@@ -93,7 +105,7 @@ def _collection_error(session_factory: sessionmaker[Session], def_id: str) -> st
         return definition.last_collection_error
 
 
-# ── NULL aggregate cells on the per-metric fact path ────────────
+# ── NULL aggregate cells on the fact path ─────────────────────────
 
 
 def test_collect_fact_records_a_null_aggregate_bucket_as_absent(
@@ -103,9 +115,7 @@ def test_collect_fact_records_a_null_aggregate_bucket_as_absent(
     """An all-NULL aggregate cell is an absent bucket, not a failed collection.
 
     ``sum``/``avg`` over a bucket whose measure is NULL in every row projects
-    NULL. The batched path already reads that as absent
-    (``_index_multi_aggregate``); the per-metric path fed it straight to
-    ``float()`` and lost the whole chunk to a ``TypeError``.
+    NULL.
     """
     with sync_session_factory() as session:
         project, data_source = _seed_project_and_ds(session)
@@ -115,7 +125,7 @@ def test_collect_fact_records_a_null_aggregate_bucket_as_absent(
     adapter = _FactAdapter([(_b(10), 5.0), (_b(11), None)])
     _patch_fact_collector(monkeypatch, session_factory=sync_session_factory, adapter=adapter)
 
-    result = metric_collect.collect_metric_definitions.run(def_id)
+    result = metric_collect.collect_fact_metrics_batch.run([def_id])
 
     assert result["values"] == 1
     with sync_session_factory() as session:
@@ -137,11 +147,7 @@ def test_collect_fact_breakdown_skips_an_all_null_group(
     sync_session_factory: sessionmaker[Session],
     monkeypatch: MonkeyPatch,
 ) -> None:
-    """A breakdown group whose aggregate is NULL records no row, and no crash.
-
-    The conformance fixture refused to construct such a group precisely because
-    this path could not survive it.
-    """
+    """A breakdown group whose aggregate is NULL records no row, and no crash."""
     with sync_session_factory() as session:
         project, data_source = _seed_project_and_ds(session)
         fact_table = _seed_fact_table(session, project, data_source)
@@ -159,8 +165,8 @@ def test_collect_fact_breakdown_skips_an_all_null_group(
         [(_b(10), 12.0)],
         columns=["ts", "amount", "user_id", "country"],
         breakdown_rows=[
-            (_b(10), "US", False, "US", 8.0),
-            (_b(10), "FR", False, "FR", None),
+            (_b(10), "US", False, 8.0),
+            (_b(10), "FR", False, None),
         ],
     )
     _patch_fact_collector(
@@ -170,7 +176,7 @@ def test_collect_fact_breakdown_skips_an_all_null_group(
         window=(_b(10), _b(11)),
     )
 
-    result = metric_collect.collect_metric_definitions.run(def_id)
+    result = metric_collect.collect_fact_metrics_batch.run([def_id])
 
     assert result["breakdown_values"] == 1
     with sync_session_factory() as session:
@@ -186,7 +192,7 @@ def test_collect_fact_breakdown_skips_an_all_null_group(
         assert {(row.breakdown_value, row.value) for row in rows} == {("US", 8.0)}
 
 
-# ── column guards the per-metric path had lost ──────────────────
+# ── the fact path's column guards ───────────────────────────────
 
 
 def test_collect_fact_condition_column_missing_from_the_fact_table_fails_with_its_name(
@@ -197,12 +203,7 @@ def test_collect_fact_condition_column_missing_from_the_fact_table_fails_with_it
 
     Condition columns are verified when the metric is saved and never again, so a
     column dropped or renamed in the warehouse afterwards used to compile into a
-    query that died deep inside the worker. The batched path already refuses it by
-    name (``_resolve_batch_operand`` -> ``_validate_condition_columns``).
-
-    This is also the input that discriminates RAW fact SQL from the operand's
-    filtered wrapper, so the allowlist's source is pinned here rather than on an
-    unfiltered metric where the two strings are identical.
+    query that died deep inside the worker.
     """
     with sync_session_factory() as session:
         project, data_source = _seed_project_and_ds(session)
@@ -220,25 +221,18 @@ def test_collect_fact_condition_column_missing_from_the_fact_table_fails_with_it
             ).id
         )
 
-    adapter = _RefusingFactAdapter([])
+    adapter = _RefusingBatchAdapter([])
     _patch_fact_collector(monkeypatch, session_factory=sync_session_factory, adapter=adapter)
 
-    with pytest.raises(ScanError):
-        metric_collect.collect_metric_definitions.run(def_id)
+    result = metric_collect.collect_fact_metrics_batch.run([def_id])
+
+    assert result["errors"] == 1
 
     message = _collection_error(sync_session_factory, def_id)
     assert "'country'" in message
     assert "not columns of the fact table" in message
-    # The allowlist is taken from the RAW fact SQL, never the operand's filtered
-    # wrapper — and THIS metric is what makes that a testable claim: its condition
-    # compiles INTO the wrapper, which ``_resolve_fact_operand_query`` renders as
-    # ``SELECT * FROM (<fact sql>) AS _filtered WHERE (<quoted country> = 'US')``
-    # — a different string from ``fact_table.sql``. Probing the wrapper would hand
-    # the warehouse the unknown column inside the probe itself and die there,
-    # before ``_validate_condition_columns`` could name it, which is the entire
-    # reason the call was moved off the wrapper. The message assertions above
-    # cannot see that: the adapter answers ``get_columns`` with the same column
-    # list for any query, so only the recorded query distinguishes the two.
+    # Introspected once, and from the RAW fact SQL: a query that already carries the
+    # condition would fail in the warehouse before the column could be named.
     assert adapter.column_queries == [fact_sql]
 
 
@@ -248,11 +242,7 @@ def test_collect_fact_count_breakdown_rejects_an_unknown_breakdown_column(
 ) -> None:
     """A ``count`` metric introspects its fact table like every other metric.
 
-    ``requires_measure`` is False for ``count``, and the only ``get_columns`` call
-    on this path sat inside that branch — so a ``count`` metric reached the
-    warehouse with an EMPTY adapter allowlist, which disables the adapters' own
-    ``_validate_column`` membership check (it short-circuits on a falsy allowlist)
-    for the breakdown query's dimension.
+    ``count`` needs no measure, so only the breakdown guard reads its columns.
     """
     with sync_session_factory() as session:
         project, data_source = _seed_project_and_ds(session)
@@ -278,20 +268,13 @@ def test_collect_fact_count_breakdown_rejects_an_unknown_breakdown_column(
         window=(_b(10), _b(11)),
     )
 
-    with pytest.raises(ScanError):
-        metric_collect.collect_metric_definitions.run(def_id)
+    result = metric_collect.collect_fact_metrics_batch.run([def_id])
+
+    assert result["errors"] == 1
 
     message = _collection_error(sync_session_factory, def_id)
     assert "'country'" in message
     assert "not columns of the fact table" in message
-    # Exactly ONE introspection, and it happened at all: ``requires_measure`` is
-    # False for ``count``, and the call this path used to make sat inside that
-    # branch, so before the fix this list was EMPTY. It says nothing about the
-    # allowlist's SOURCE — this metric has no conditions, no ``filter_sql`` and no
-    # row filters, so ``_resolve_fact_operand_query`` returns the fact SQL
-    # verbatim and the raw form and the filtered wrapper are the same string here.
-    # Raw-vs-wrapper is pinned where it can differ, in
-    # ``test_collect_fact_condition_column_missing_from_the_fact_table_fails_with_its_name``.
     assert adapter.column_queries == [fact_sql]
     # No breakdown query ran: a column guard that fires after the query is no guard.
     assert adapter.breakdown_calls == []
@@ -337,79 +320,34 @@ def test_collect_fact_ratio_validates_the_denominator_operand_columns(
     adapter = _FactAdapter([(_b(10), 4.0)])
     _patch_fact_collector(monkeypatch, session_factory=sync_session_factory, adapter=adapter)
 
-    with pytest.raises(ScanError):
-        metric_collect.collect_metric_definitions.run(def_id)
+    result = metric_collect.collect_fact_metrics_batch.run([def_id])
+
+    assert result["errors"] == 1
 
     message = _collection_error(sync_session_factory, def_id)
     assert "'subscription'" in message
     assert "not columns of the fact table" in message
-    # ONE introspection PER OPERAND — the two adapters are separate instances even
-    # for a same-table ratio, so each needs its own ``_allowed_columns`` armed —
-    # and both taken from the RAW fact SQL. The denominator is what makes the
-    # second half testable: it carries the condition, so probing its filtered
-    # wrapper would record ``SELECT * FROM (...) AS _filtered WHERE (...)`` here
-    # instead. ``_patch_fact_collector`` hands the same adapter object to both
-    # operands, so one list holds both queries, numerator first.
-    assert adapter.column_queries == [fact_sql, fact_sql]
-
-
-# ── the fact path's missing measure column is named ─────────────
-
-
-def test_collect_fact_names_the_missing_measure_column(
-    sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
-) -> None:
-    """A measure column the fact table does not have is named, not swallowed.
-
-    ``validate_measure_column`` lives in ``core`` and raises ``ValueError``, which
-    is not in ``_CURATED_ERRORS`` — so the message read "Scan failed due to an
-    internal error." with nothing pointing at the column.
-
-    This is the PER-METRIC collector, which production no longer dispatches (every
-    fact metric goes through ``collect_fact_metrics_batch``); it survives as the
-    conformance oracle. The operator-visible half is
-    ``test_batch_fact_collection_names_the_missing_measure_column`` below — both
-    now answer to the one ``_validated_measure_column`` helper.
-    """
-    with sync_session_factory() as session:
-        project, data_source = _seed_project_and_ds(session)
-        fact_table = _seed_fact_table(session, project, data_source)
-        def_id = str(
-            _make_fact_metric(session, project, fact_table, config={"measure_column": "revenue"}).id
-        )
-
-    adapter = _RefusingFactAdapter([])
-    _patch_fact_collector(monkeypatch, session_factory=sync_session_factory, adapter=adapter)
-
-    with pytest.raises(ScanError):
-        metric_collect.collect_metric_definitions.run(def_id)
-
-    message = _collection_error(sync_session_factory, def_id)
-    assert "revenue" in message
-    assert "internal error" not in message
+    # Both operands read one fact table, so it is introspected once.
+    assert adapter.column_queries == [fact_sql]
 
 
 # ── event_composition fixtures ───────────────────────────────────────────────
 
 
 class _RefusingDistinctUserAdapter(_DistinctUserAdapter):
-    """The denominator counterpart of ``_RefusingFactAdapter``."""
+    """Fails the test if the denominator query runs."""
 
-    def get_time_bucketed_aggregate(
+    def get_time_bucketed_multi_aggregate(
         self,
         base_query: str,
         time_column: str,
         interval: str,
-        agg_fn: MetricAggregation,
-        measure_column: str | None,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
+        specs: list[AggregateSpec],
         time_from: datetime,
         time_to: datetime,
+        *,
         limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
+    ) -> tuple[list[str], list[tuple[object, ...]]]:
         msg = "the denominator query must not run once the column guard has failed"
         raise AssertionError(msg)
 
@@ -674,55 +612,14 @@ def test_per_distinct_user_first_collection_is_capped(
 # ── the LIVE fact path answers to the same column guards ─────────────────────
 
 
-class _RefusingBatchAdapter(_FactAdapter):
-    """Fails the test if the BATCHED collector reaches the warehouse at all.
-
-    The batch path's own scans are ``get_time_bucketed_multi_aggregate`` and its
-    breakdown sibling; a column guard that fires only after one of those has run
-    is no guard, and a guard that lets the query run and reports the adapter's
-    bare ``ValueError`` is the generic internal-error message again.
-    """
-
-    def get_time_bucketed_multi_aggregate(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        specs: list[object],
-        time_from: datetime,
-        time_to: datetime,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[tuple[object, ...]]]:
-        msg = "the batched multi-aggregate must not run once a column guard has failed"
-        raise AssertionError(msg)
-
-    def get_time_bucketed_multi_aggregate_breakdown(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        breakdown_column: str,
-        specs: list[object],
-        time_from: datetime,
-        time_to: datetime,
-        values_limit: int | None = None,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[tuple[object, ...]]]:
-        msg = "the batched breakdown scan must not run once a column guard has failed"
-        raise AssertionError(msg)
-
-
 def test_batch_fact_collection_names_the_missing_measure_column(
     sync_session_factory: sessionmaker[Session],
     monkeypatch: MonkeyPatch,
 ) -> None:
     """The path an operator actually hits must name the column too.
 
-    Every fact metric is dispatched through ``collect_fact_metrics_batch`` — both
-    by the scheduler and by "collect now" — so a fix that only reached
-    ``_aggregate_fact_window`` fixed nothing anyone sees. ``_resolve_batch_operand``
-    raised the bare ``ValueError`` straight into ``_stamp_metric_error``, which
-    persisted "Scan failed due to an internal error." on the metric card.
+    A bare ``ValueError`` would be stored as "Scan failed due to an internal
+    error." on the metric card.
     """
     with sync_session_factory() as session:
         project, data_source = _seed_project_and_ds(session)
@@ -783,11 +680,7 @@ def test_batch_ratio_breakdown_names_an_unknown_breakdown_column(
     sync_session_factory: sessionmaker[Session],
     monkeypatch: MonkeyPatch,
 ) -> None:
-    """``_plan_ratio_metric`` carries the same guard as ``_plan_single_metric``.
-
-    A ratio metric reaches the breakdown registry through a different planner; the
-    guard has to be on both or the asymmetry simply moves.
-    """
+    """A ratio's breakdown dimension is held to the same guard as a single metric's."""
     with sync_session_factory() as session:
         project, data_source = _seed_project_and_ds(session)
         fact_table = _seed_fact_table(session, project, data_source)

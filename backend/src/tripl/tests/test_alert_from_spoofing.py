@@ -30,14 +30,16 @@ from tripl.models.alert_destination import AlertDestination
 from tripl.models.app_setting import SERVICE_SETTINGS_KEY, AppSetting
 from tripl.models.organization import DEFAULT_ORG_ID, Organization
 from tripl.models.project import Project
-from tripl.services import _alerting_test_send, app_settings_service, safe_smtp
+from tripl.outbound import safe_smtp
+from tripl.outbound import smtp as smtp_transport
+from tripl.outbound.plain import ChannelTarget
+from tripl.services import _alerting_test_send, app_settings_service
 from tripl.services._alerting_from_policy import assert_from_override_allowed
 from tripl.services.app_settings_service import email_sender_for, resolve_settings
 from tripl.tests._tenancy import use_multi_tenant
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks import alerts as alerts_task
-from tripl.worker.tasks import alerts_channels
-from tripl.worker.tasks.alerts_plain import ChannelTarget, send_plain_message
+from tripl.worker.tasks import alerts_digest
 
 OWN_RELAY_ORG = uuid.UUID("00000000-0000-0000-0000-00000000c0a1")
 INHERITING_ORG = uuid.UUID("00000000-0000-0000-0000-00000000c0b2")
@@ -163,6 +165,7 @@ def _email_destination(session: Session, org_id: uuid.UUID, slug: str) -> AlertD
         project_id=project.id,
         type="email",
         name="Ops",
+        enabled=True,
         email_recipients="oncall@example.com",
         email_from_address=SPOOFED,
     )
@@ -202,7 +205,7 @@ class _CapturingSmtplib:
 @pytest.fixture
 def smtp(monkeypatch: pytest.MonkeyPatch) -> _CapturingSmtplib:
     fake = _CapturingSmtplib()
-    monkeypatch.setattr(alerts_task, "smtplib", fake)
+    monkeypatch.setattr("tripl.outbound.smtp.smtplib", fake)
     # An organization's own relay is connected to through ``safe_smtp`` (the
     # vetted address) rather than the module above; the stand-in takes it too.
     monkeypatch.setattr(safe_smtp, "open_pinned", lambda *_a, **_k: fake.SMTP())
@@ -211,12 +214,8 @@ def smtp(monkeypatch: pytest.MonkeyPatch) -> _CapturingSmtplib:
 
 def _send_resolved(session: Session, destination: AlertDestination) -> None:
     config, recipients, from_address = alerts_task._resolve_email_context(session, destination)
-    alerts_task._send_email_message(
-        smtp_host=config.smtp_host,
-        smtp_port=config.smtp_port,
-        smtp_username=config.smtp_username,
-        smtp_password=config.smtp_password,
-        smtp_security=config.smtp_security,
+    smtp_transport.send(
+        relay=config,
         from_address=from_address,
         recipients=recipients,
         subject="alert",
@@ -253,32 +252,29 @@ def test_self_hosted_default_org_keeps_the_override(
 
 
 def test_the_digest_path_ignores_the_override_on_the_operator_relay(
-    hosted: None, sync_factory: sessionmaker[Session]
+    hosted: None, sync_factory: sessionmaker[Session], smtp: _CapturingSmtplib
 ) -> None:
-    sent: list[dict[str, Any]] = []
     with sync_factory() as session:
         destination = _email_destination(session, INHERITING_ORG, "globex-digest")
         project = session.get(Project, destination.project_id)
         assert project is not None
         config = app_settings_service.get_email_config_for_project_sync(session, project.id)
-        alerts_channels._send_digest_to_destination(
+        alerts_digest._send_digest_to_destination(
             destination=destination,
             message="digest",
             project=project,
             email_config=config,
-            send_slack_message=lambda *_a, **_k: None,
-            send_email_message=lambda **kwargs: sent.append(kwargs),
+            subject_title="Digest",
         )
-    assert [call["from_address"] for call in sent] == [OPERATOR_SENDER]
+    assert [msg["From"] for msg in smtp.sent] == [OPERATOR_SENDER]
 
 
-def _test_target(org_id: uuid.UUID) -> ChannelTarget:
+def _test_target() -> ChannelTarget:
     return ChannelTarget(
         destination_type="email",
         destination_name="Ops",
         email_recipients="oncall@example.com",
         email_from_address=SPOOFED,
-        organization_id=org_id,
     )
 
 
@@ -295,9 +291,10 @@ def test_the_test_send_follows_the_same_rule(
     expected: str,
 ) -> None:
     monkeypatch.setattr(app_settings_service, "_open_sync_session", sync_factory)
-    send_plain_message(
-        _test_target(org_id),
+    _alerting_test_send._send_blocking(
+        _test_target(),
         _alerting_test_send._test_message(project_name="Shop", destination_name="Ops"),
+        org_id,
     )
     assert [msg["From"] for msg in smtp.sent] == [expected]
 

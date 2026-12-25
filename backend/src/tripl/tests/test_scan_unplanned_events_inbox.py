@@ -41,6 +41,7 @@ from tripl.tests._metrics_world import _create_scan_config
 from tripl.tests._scan_dry_runs import _FakeAdapter, _run, _seed
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks import scan_dry_run as dry_run_tasks
+from tripl.worker.tasks.metrics import catalog_sync as metrics_catalog_sync
 
 INBOX_WARNING = "This scan sends undocumented events to the reconciliation inbox"
 
@@ -383,8 +384,10 @@ def test_the_metrics_collection_files_an_unplanned_event_in_the_inbox(
         "_resolve_collection_window",
         lambda *args, **kwargs: (datetime(2026, 1, 1, 10), datetime(2026, 1, 1, 11), False),
     )
-    monkeypatch.setattr(metrics, "analyze_cardinality", lambda *args, **kwargs: object())
-    monkeypatch.setattr(metrics, "generate_events", spy_generate_events)
+    monkeypatch.setattr(
+        metrics_catalog_sync, "analyze_cardinality", lambda *args, **kwargs: object()
+    )
+    monkeypatch.setattr(metrics_catalog_sync, "generate_events", spy_generate_events)
 
     metrics.collect_metrics.run(str(config_id))
 
@@ -497,8 +500,10 @@ def test_the_collection_itself_resolves_a_candidate_the_plan_now_holds(
         "_resolve_collection_window",
         lambda *args, **kwargs: (datetime(2026, 1, 1, 10), datetime(2026, 1, 1, 11), False),
     )
-    monkeypatch.setattr(metrics, "analyze_cardinality", lambda *args, **kwargs: object())
-    monkeypatch.setattr(metrics, "generate_events", generate)
+    monkeypatch.setattr(
+        metrics_catalog_sync, "analyze_cardinality", lambda *args, **kwargs: object()
+    )
+    monkeypatch.setattr(metrics_catalog_sync, "generate_events", generate)
 
     metrics.collect_metrics.run(str(config_id))
 

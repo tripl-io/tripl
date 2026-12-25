@@ -6836,10 +6836,10 @@ export interface components {
          *     ``acted_by`` and is indistinguishable from N single-incident clicks.
          *
          *     A persistent supergroup was costed and rejected:
-         *     ``_reopen_closed_incidents`` runs inside the per-rule loop and resets member
+         *     ``_release_incident_decisions`` runs inside the per-rule loop and resets member
          *     incidents individually, so a parent row would either never release — because
          *     no single member's release can speak for it — or leak the moment one member
-         *     went quiet. Copying the decision into the members has neither failure.
+         *     fired again. Copying the decision into the members has neither failure.
          *
          *     ``correlation_group_ids`` comes FIRST to match the ``<entity>_ids``-first
          *     convention every other bulk body in the repo already uses

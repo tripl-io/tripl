@@ -2,6 +2,7 @@ import uuid
 
 from fastapi import APIRouter
 
+from tripl.api.audit import AuditDep
 from tripl.api.deps import BranchIdDep, EditorUserDep, SessionDep
 from tripl.models.meta_field_definition import MetaFieldDefinition
 from tripl.schemas.meta_field import (
@@ -10,7 +11,7 @@ from tripl.schemas.meta_field import (
     MetaFieldUpdate,
     MetaFieldUsageResponse,
 )
-from tripl.services import audit_service, meta_field_service
+from tripl.services import meta_field_service
 
 router = APIRouter(prefix="/projects/{slug}/meta-fields", tags=["meta-fields"])
 
@@ -27,20 +28,12 @@ async def create_meta_field(
     session: SessionDep,
     slug: str,
     data: MetaFieldCreate,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
     branch_id: BranchIdDep,
 ) -> MetaFieldDefinition:
     mf = await meta_field_service.create_meta_field(session, slug, data, branch_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="meta_field.create",
-        target_type="meta_field",
-        target_id=mf.id,
-        target_name=mf.name,
-        project_slug=slug,
-        payload=data.model_dump(),
-    )
+    await audit("meta_field.create", mf, payload=data)
     return mf
 
 
@@ -61,20 +54,12 @@ async def update_meta_field(
     slug: str,
     meta_field_id: uuid.UUID,
     data: MetaFieldUpdate,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
     branch_id: BranchIdDep,
 ) -> MetaFieldDefinition:
     mf = await meta_field_service.update_meta_field(session, slug, meta_field_id, data, branch_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="meta_field.update",
-        target_type="meta_field",
-        target_id=mf.id,
-        target_name=mf.name,
-        project_slug=slug,
-        payload=data.model_dump(exclude_unset=True),
-    )
+    await audit("meta_field.update", mf, payload=data.model_dump(exclude_unset=True))
     return mf
 
 
@@ -83,25 +68,9 @@ async def delete_meta_field(
     session: SessionDep,
     slug: str,
     meta_field_id: uuid.UUID,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
     branch_id: BranchIdDep,
 ) -> None:
-    existing = next(
-        (
-            mf
-            for mf in await meta_field_service.list_meta_fields(session, slug, branch_id)
-            if mf.id == meta_field_id
-        ),
-        None,
-    )
-    name = existing.name if existing else ""
-    await meta_field_service.delete_meta_field(session, slug, meta_field_id, branch_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="meta_field.delete",
-        target_type="meta_field",
-        target_id=meta_field_id,
-        target_name=name,
-        project_slug=slug,
-    )
+    name = await meta_field_service.delete_meta_field(session, slug, meta_field_id, branch_id)
+    await audit("meta_field.delete", target_id=meta_field_id, target_name=name)

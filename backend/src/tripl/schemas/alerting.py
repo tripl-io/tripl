@@ -1,41 +1,28 @@
 import uuid
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
-from pydantic import BaseModel, Field, field_serializer, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    ValidationInfo,
+    field_serializer,
+    field_validator,
+    model_validator,
+)
+from sqlalchemy import Table
 
+from tripl.alert_channel_fields import CHANNEL_FIELD_BY_NAME, CHANNEL_FIELDS
 from tripl.alert_templates import percent_delta_of, percent_delta_or_none
 from tripl.alerting_matching import AlertMatchCandidate
-from tripl.alerting_validation import (
-    DEFAULT_PAGERDUTY_SEVERITY,
-    _validate_https_url,
-    normalize_optional_secret,
-    normalize_required_text,
-    validate_email_recipients,
-    validate_email_subject_template,
-    validate_jira_api_token,
-    validate_jira_auth_email,
-    validate_jira_issue_type,
-    validate_jira_project_key,
-    validate_linear_api_key,
-    validate_linear_label_ids,
-    validate_linear_state_id,
-    validate_linear_team_id,
-    validate_pagerduty_routing_key,
-    validate_pagerduty_severity,
-    validate_sender_address,
-    validate_slack_webhook_url,
-    validate_telegram_bot_token,
-    validate_telegram_chat_id,
-    validate_webhook_header_name,
-    validate_webhook_header_value,
-)
+from tripl.alerting_validation import normalize_optional_secret, normalize_required_text
 from tripl.core.alert_schedule import parse_cron
 from tripl.core.bucketing import to_utc
 from tripl.models.alert_delivery import AlertDeliveryStatus
 from tripl.models.alert_delivery_item import trim_scope_name
-from tripl.models.alert_destination import AlertDestinationType
-from tripl.models.alert_rule import DEFAULT_MIN_PERCENT_DELTA
+from tripl.models.alert_destination import AlertDestination, AlertDestinationType
+from tripl.models.alert_rule import DEFAULT_MIN_PERCENT_DELTA, AlertRule
+from tripl.models.base import Base
 from tripl.models.domain_enums import (
     AlertDriftType,
     AlertInboxStatus,
@@ -51,7 +38,7 @@ from tripl.schemas.time_guards import require_future_instant
 
 # Said in the contract because the field cannot say it itself: a destination
 # with a delivery schedule holds every firing for its next digest, and the
-# schedule is its rate limit (``dispatch._prepare_alert_deliveries``).
+# schedule is its rate limit (``dispatch.dispatch_candidates_for_rule``).
 COOLDOWN_MINUTES_DESCRIPTION = (
     "Minutes before the same scope may alert again. Applies to destinations that send "
     "immediately only: a destination with a delivery schedule (a digest) ignores it, and "
@@ -156,9 +143,7 @@ class AlertRuleBase(BaseModel):
         today: pydantic never validates an unset default, and an explicit
         ``null`` for ``name`` is already refused by
         ``reject_null_for_required_fields``. The arm stays because this field is
-        declared ``str | None`` while that guard is a frozenset a hundred lines
-        below — covering the whole declared type here costs one line and cannot
-        fall out of step with a set it does not own.
+        declared ``str | None``, so the whole declared type is covered here.
         """
         if value is None:
             return None
@@ -217,7 +202,13 @@ class AlertRuleCreate(AlertRuleBase):
     filters: list[AlertRuleFilterPayload] = Field(default_factory=list)
 
 
-def _reject_explicit_nulls(data: Any, *, not_nullable: frozenset[str]) -> Any:
+def _not_null_fields(schema: type[BaseModel], model: type[Base]) -> set[str]:
+    """The ``schema`` fields written to a NOT NULL column of ``model``."""
+    columns = cast(Table, model.__table__).columns
+    return {name for name in schema.model_fields if name in columns and not columns[name].nullable}
+
+
+def _reject_explicit_nulls(data: Any, *, not_nullable: set[str]) -> Any:
     """Refuse a PATCH body that spells a required field as ``null``.
 
     Every field on the update schemas below is Optional-with-None, because
@@ -248,61 +239,19 @@ def _reject_explicit_nulls(data: Any, *, not_nullable: frozenset[str]) -> Any:
     return data
 
 
-# The ``AlertRuleBase`` fields a PATCH must not null out: every NOT NULL column
-# on ``alert_rules``, plus ``filters``.
-#
-# The three fields deliberately ABSENT are the three nullable columns, where a
-# null is the documented way to clear something and must keep working:
-# ``scan_config_id`` (widens the rule back to the whole project),
-# ``message_template`` and ``items_template`` (restore the built-in template).
-# A blanket "reject every explicit null" breaks all three.
-#
-# ``filters`` is here for a different reason — it is a relationship, not a
-# column, and ``update_rule`` treats a null as "not mentioned", so a caller who
-# meant to clear the filters got a 200 and kept every one of them. The way to
-# clear them is ``[]``, and the 422 says so.
-#
-# ``tests/test_alerting_service_regressions.py`` re-derives the column half of this set from
-# ``AlertRule.__table__`` and fails if the two disagree, so a NOT NULL column
-# added tomorrow cannot quietly fall out of it.
-_RULE_NOT_NULLABLE_ON_UPDATE = frozenset(
-    {
-        "name",
-        "enabled",
-        "include_project_total",
-        "include_event_types",
-        "include_events",
-        "include_schema_drifts",
-        "include_distribution_drifts",
-        "include_variable_value_drifts",
-        "include_release_regressions",
-        "include_metrics",
-        "include_source_freshness",
-        "include_lifecycle",
-        "include_property_drifts",
-        "confirm_hourly_anomalies",
-        "notify_on_spike",
-        "notify_on_drop",
-        "ai_explanation_enabled",
-        "notify_owners",
-        "min_percent_delta",
-        "min_absolute_delta",
-        "min_expected_count",
-        "cooldown_minutes",
-        "message_format",
-        "filters",
-    }
-)
-
-
 class AlertRuleUpdate(AlertRuleBase):
     # No docstring: a model's docstring is emitted as the schema ``description``
     # in backend/openapi.json, and this class carries none today. The reasoning
-    # lives on ``_reject_explicit_nulls`` and on the set above instead.
+    # lives on ``_reject_explicit_nulls`` instead.
+    #
+    # ``filters`` is a relationship, not a column: ``update_rule`` reads a null as
+    # "not mentioned", so it is refused by name. ``[]`` is how filters are cleared.
     @model_validator(mode="before")
     @classmethod
     def reject_null_for_required_fields(cls, data: Any) -> Any:
-        return _reject_explicit_nulls(data, not_nullable=_RULE_NOT_NULLABLE_ON_UPDATE)
+        return _reject_explicit_nulls(
+            data, not_nullable=_not_null_fields(cls, AlertRule) | {"filters"}
+        )
 
 
 class AlertRuleResponse(BaseModel):
@@ -374,113 +323,31 @@ class AlertRuleResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
-# --- destination URL guards: shape here, reachability in the service ---------
-#
-# The two free-form destination URLs — a webhook's ``target_url`` and a Jira
-# ``jira_base_url`` — are checked in TWO places, and the split is deliberate.
-# Their SHAPE (present, https, no whitespace or control characters, trailing
-# slash normalized) is a property of the string and is settled here, at parse
-# time, so a malformed URL comes back as an ordinary field-level 422 naming the
-# field. WHERE THEY POINT is settled in ``_alerting_destinations``, before the
-# row is written.
-#
-# The public ``validate_webhook_target_url`` / ``validate_jira_base_url`` are
-# these same two calls with ``block_private_hosts=True``, and that flag ends in
-# ``reject_private_host`` -> ``socket.getaddrinfo``: a BLOCKING resolver call
-# with no timeout of ours. A pydantic validator runs inside FastAPI's body
-# parsing, which for an ``async def`` route happens ON THE EVENT LOOP — so
-# saving a destination whose host resolved slowly stalled the entire uvicorn
-# worker, and every unrelated request already in flight on it, for however long
-# the resolver took. That is why these wrappers exist and why
-# neither of them may grow a ``block_private_hosts=True``.
-#
-# The SSRF guard is NOT weakened by the move, only relocated: it still runs on
-# every create and every update before anything is stored, off the loop via
-# ``asyncio.to_thread`` — the same offload ``_alerting_test_send`` already uses
-# for the same guard. Send time keeps its own independent re-check
-# (``alerts_channels._reject_private_target``); that one is the DNS-rebinding
-# defence and belongs exactly where it is.
-#
-# Calling the private ``_validate_https_url`` is the point rather than an
-# accident. The alternative is restating the https / emptiness / whitespace
-# rules and their exact error sentences in this file, and two spellings of one
-# rule drift apart. The field labels below are the SAME strings the public
-# wrappers pass, so which half refused a URL cannot change the sentence the
-# operator reads — ``tests/test_alerting_service_regressions.py`` compares the two messages
-# and fails if they ever diverge.
+def _normalize_cadence(value: str | None) -> str | None:
+    """Reject an unusable cadence at write time, naming the bad field.
 
-
-def _validate_webhook_target_url_format(value: str | None) -> str:
-    return _validate_https_url(value, field="Webhook target_url", block_private_hosts=False)
-
-
-def _validate_teams_webhook_url_format(value: str | None) -> str:
-    return _validate_https_url(value, field="Teams webhook_url", block_private_hosts=False)
-
-
-def _validate_jira_base_url_format(value: str | None) -> str:
-    return _validate_https_url(
-        value, field="Jira base_url", strip_trailing_slash=True, block_private_hosts=False
-    )
-
-
-def _validate_email_from_override(value: str | None) -> str | None:
-    """The destination's optional From: override — None falls back to the global.
-
-    Checked with ``validate_sender_address``, the SEND PATH's own helper, and
-    NOT with the strict ``validate_email_address`` it used to reach through
-    ``validate_email_from_address`` — a helper this change DELETED, because this
-    was its last caller. Both places that resolve
-    a From: at send time read this exact column —
-    ``alerts._resolve_email_context`` for the immediate alert and the combined
-    digest, ``alerts_channels._send_digest_to_destination`` for the weekly plan
-    digest and the sunset alert — and both of them run the result through
-    ``validate_sender_address`` and hand the ORIGINAL string to ``msg["From"]``.
-    The destination's own Test button does the same (``alerts_plain`` reads
-    ``destination.email_from_address`` straight into ``ChannelTarget``).
-
-    So ``Tripl Alerts <no-reply@example.com>`` on a destination delivers, and
-    delivers with the display name intact — the strict helper here was refusing
-    a value every consumer of the column already accepts. That is
-    the inverse of an earlier bug at the other end of the same pipe: there the
-    diagnostics were more permissive than delivery, here the SAVE was stricter
-    than delivery. Both mislead the operator about a configuration they cannot
-    otherwise inspect, and both are fixed by the columns' readers and writers
-    answering the question the same way.
-
-    The global ``EmailSettingsUpdate.smtp_from_address`` — the value this one
-    overrides — has been checked this way for some time. A value whose
-    SHAPE was accepted globally and then refused on the destination that
-    overrides it was the last asymmetry of that kind left in the pair.
-
-    An asymmetry of a different kind remains, and it is about storage rather
-    than validation: the global lives in ``app_settings.value``, a JSON
-    document, so it genuinely has no width, while this override is a
-    ``String(255)`` column. That matters here because dropping the strict helper
-    dropped a length bound with it — ``validate_email_address`` normalises
-    through ``email_validator``, which refuses an address over 254 octets, while
-    ``validate_sender_address`` parses the address out of the value and hands
-    back the WHOLE original string, display name and surrounding whitespace
-    included. Neither of those is an address, so neither was ever capped. The
-    two fields that call this helper therefore carry an explicit
-    ``max_length=255`` of their own; without it a long organisation display name
-    is accepted here and then fails in the INSERT, the 500 naming no field that
-    ``AlertRuleBase.name`` describes. The bound belongs on the
-    fields and not in this function: the send paths that share
-    ``validate_sender_address`` read a column this wide or wider, or none at all.
-
-    What is still refused is a string with no @-sign in it. ``validate_email_address``
-    behind ``parseaddr`` sees to that, and it is the one thing worth catching:
-    it serialises into the header happily and comes back from the relay hours
-    later as an error naming nothing.
-
-    None and whitespace stay None, exactly as before — that is how the override
-    is CLEARED, and an empty override is the supported state that falls back to
-    ``settings.smtp_from_address``.
+    The worker degrades on a bad expression (logs and skips that
+    destination) so one typo cannot stop every other digest — which is
+    exactly why it must not be possible to store one from the API.
     """
-    if value is None or not value.strip():
+    cleaned = " ".join((value or "").split())
+    if not cleaned:
         return None
-    return validate_sender_address(value)
+    parse_cron(cleaned)
+    return cleaned
+
+
+# The write-only secrets and the free-form URLs: a PATCH trims and validates them
+# before the length bounds, so their refusals name the shape first.
+_SECRET_CHANNEL_FIELDS = [name for name, field in CHANNEL_FIELD_BY_NAME.items() if field.secret]
+_RAW_CHANNEL_FIELDS = [
+    name for name, field in CHANNEL_FIELD_BY_NAME.items() if field.secret or field.url_label
+]
+_TEXT_CHANNEL_FIELDS = [name for name in CHANNEL_FIELD_BY_NAME if name not in _RAW_CHANNEL_FIELDS]
+_REQUIRED_CHANNEL_FIELDS = [
+    name for name, field in CHANNEL_FIELD_BY_NAME.items() if not field.optional
+]
+_OPTIONAL_CHANNEL_FIELDS = [name for name, field in CHANNEL_FIELD_BY_NAME.items() if field.optional]
 
 
 class AlertDestinationCreate(BaseModel):
@@ -526,11 +393,8 @@ class AlertDestinationCreate(BaseModel):
     webhook_header_value: str | None = None
     email_recipients: str | None = None
     # Same width as ``alert_destinations.email_from_address`` (String(255)).
-    # ``_validate_email_from_override`` checks the SHAPE of this value and
-    # returns the original string, so nothing in it caps a length: only the
-    # address part goes through ``email_validator``, and the display name an
-    # override exists to carry is not the address part. See that helper for why
-    # the bound sits on the field rather than inside it.
+    # The validator checks only the address part and keeps the display name, so
+    # nothing but this bound caps the length.
     email_from_address: str | None = Field(None, max_length=255)
     email_subject_template: str | None = Field(None, max_length=500)
     jira_base_url: str | None = Field(None, max_length=255)
@@ -557,28 +421,13 @@ class AlertDestinationCreate(BaseModel):
     pagerduty_severity: str | None = Field(None, max_length=16)
     # Microsoft Teams: an incoming-webhook / Workflows URL. Like the generic
     # webhook's ``target_url`` only its SHAPE is checked here; where it points
-    # is settled in the service (see the long comment above).
+    # is settled in the service.
     teams_webhook_url: str | None = None
 
     @field_validator("delivery_schedule_cron")
     @classmethod
     def validate_delivery_schedule_cron(cls, value: str | None) -> str | None:
-        """Reject an unusable cadence at write time, naming the bad field.
-
-        The worker degrades on a bad expression (logs and skips that
-        destination) so one typo cannot stop every other digest — which is
-        exactly why it must not be possible to store one from the API.
-        """
-        if value is None:
-            return None
-        cleaned = " ".join(value.split())
-        if not cleaned:
-            return None
-        try:
-            parse_cron(cleaned)
-        except ValueError as exc:
-            raise ValueError(str(exc)) from exc
-        return cleaned
+        return _normalize_cadence(value)
 
     @field_validator("type", mode="before")
     @classmethod
@@ -590,18 +439,7 @@ class AlertDestinationCreate(BaseModel):
     def normalize_name(cls, value: str) -> str:
         return normalize_required_text(value, field_name="Destination name")
 
-    @field_validator(
-        "webhook_url",
-        "bot_token",
-        "target_url",
-        "webhook_header_name",
-        "webhook_header_value",
-        "jira_api_token",
-        "linear_api_key",
-        "pagerduty_routing_key",
-        "teams_webhook_url",
-        mode="before",
-    )
+    @field_validator(*_SECRET_CHANNEL_FIELDS, "webhook_header_name", mode="before")
     @classmethod
     def normalize_optional_secret_fields(cls, value: str | None) -> str | None:
         return normalize_optional_secret(value)
@@ -620,92 +458,24 @@ class AlertDestinationCreate(BaseModel):
 
     @model_validator(mode="after")
     def validate_channel_config(self) -> AlertDestinationCreate:
-        if self.type == "slack":
-            self.webhook_url = validate_slack_webhook_url(self.webhook_url)
-        elif self.type == "telegram":
-            self.bot_token = validate_telegram_bot_token(self.bot_token)
-            self.chat_id = validate_telegram_chat_id(self.chat_id)
-        elif self.type == "webhook":
-            self.target_url = _validate_webhook_target_url_format(self.target_url)
-            self.webhook_header_name = validate_webhook_header_name(self.webhook_header_name)
-            self.webhook_header_value = validate_webhook_header_value(self.webhook_header_value)
-            if (self.webhook_header_name is None) != (self.webhook_header_value is None):
-                raise ValueError("Webhook header name and value must be provided together")
-        elif self.type == "email":
-            self.email_recipients = validate_email_recipients(self.email_recipients)
-            self.email_from_address = _validate_email_from_override(self.email_from_address)
-            self.email_subject_template = validate_email_subject_template(
-                self.email_subject_template
+        # A demo_sink has no fields of its own, so it may carry no field at all.
+        if self.type == AlertDestinationType.demo_sink and any(
+            getattr(self, name) is not None for name in CHANNEL_FIELD_BY_NAME
+        ):
+            raise ValueError(
+                "A demo_sink destination is a local sink and must not carry "
+                "any credentials or channel configuration"
             )
-        elif self.type == "jira":
-            self.jira_base_url = _validate_jira_base_url_format(self.jira_base_url)
-            self.jira_auth_email = validate_jira_auth_email(self.jira_auth_email)
-            self.jira_api_token = validate_jira_api_token(self.jira_api_token)
-            self.jira_project_key = validate_jira_project_key(self.jira_project_key)
-            self.jira_issue_type = validate_jira_issue_type(self.jira_issue_type or "Task")
-        elif self.type == "linear":
-            self.linear_api_key = validate_linear_api_key(self.linear_api_key)
-            self.linear_team_id = validate_linear_team_id(self.linear_team_id)
-            self.linear_state_id = validate_linear_state_id(self.linear_state_id)
-            self.linear_label_ids = validate_linear_label_ids(self.linear_label_ids)
-        elif self.type == "pagerduty":
-            self.pagerduty_routing_key = validate_pagerduty_routing_key(self.pagerduty_routing_key)
-            self.pagerduty_severity = (
-                validate_pagerduty_severity(self.pagerduty_severity) or DEFAULT_PAGERDUTY_SEVERITY
-            )
-        elif self.type == "teams":
-            self.teams_webhook_url = _validate_teams_webhook_url_format(self.teams_webhook_url)
-        elif self.type == "demo_sink":
-            # A demo_sink is a local, non-sendable sink: it carries NO
-            # credentials or channel configuration and never stores a secret or
-            # fake token. Reject any attempt to supply them.
-            provided = [
-                name
-                for name in (
-                    "webhook_url",
-                    "bot_token",
-                    "chat_id",
-                    "target_url",
-                    "webhook_header_name",
-                    "webhook_header_value",
-                    "email_recipients",
-                    "email_from_address",
-                    "email_subject_template",
-                    "jira_base_url",
-                    "jira_auth_email",
-                    "jira_api_token",
-                    "jira_project_key",
-                    "jira_issue_type",
-                    "linear_api_key",
-                    "linear_team_id",
-                    "linear_state_id",
-                    "linear_label_ids",
-                    "pagerduty_routing_key",
-                    "pagerduty_severity",
-                    "teams_webhook_url",
-                )
-                if getattr(self, name) is not None
-            ]
-            if provided:
-                raise ValueError(
-                    "A demo_sink destination is a local sink and must not carry "
-                    "any credentials or channel configuration"
-                )
-        else:
-            raise ValueError("Unsupported destination type")
+        for field in CHANNEL_FIELDS[self.type]:
+            value = getattr(self, field.name)
+            if not value and field.default is not None:
+                value = field.default
+            setattr(self, field.name, field.validate(value) or field.default)
+        if self.type == AlertDestinationType.webhook and (self.webhook_header_name is None) != (
+            self.webhook_header_value is None
+        ):
+            raise ValueError("Webhook header name and value must be provided together")
         return self
-
-
-# The ``AlertDestinationUpdate`` fields a PATCH must not null out. Much smaller
-# than the rule's set because almost everything on a destination IS a nullable
-# column or an ignore-if-None secret: only ``name`` and ``enabled`` are NOT NULL
-# on ``alert_destinations``. In particular ``delivery_schedule_cron`` stays out
-# — null there means IMMEDIATE and is how a cadence is removed — as do
-# ``linear_label_ids``, ``linear_state_id`` and the rest of the optional channel
-# config, where null clears the stored value. Same guard test as the rule set.
-_DESTINATION_NOT_NULLABLE_ON_UPDATE = frozenset(
-    {"name", "enabled", "weekly_digest_enabled", "plan_changes_enabled"}
-)
 
 
 class AlertDestinationUpdate(BaseModel):
@@ -756,22 +526,7 @@ class AlertDestinationUpdate(BaseModel):
     @field_validator("delivery_schedule_cron")
     @classmethod
     def validate_delivery_schedule_cron(cls, value: str | None) -> str | None:
-        """Reject an unusable cadence at write time, naming the bad field.
-
-        The worker degrades on a bad expression (logs and skips that
-        destination) so one typo cannot stop every other digest — which is
-        exactly why it must not be possible to store one from the API.
-        """
-        if value is None:
-            return None
-        cleaned = " ".join(value.split())
-        if not cleaned:
-            return None
-        try:
-            parse_cron(cleaned)
-        except ValueError as exc:
-            raise ValueError(str(exc)) from exc
-        return cleaned
+        return _normalize_cadence(value)
 
     @field_validator("name")
     @classmethod
@@ -780,160 +535,33 @@ class AlertDestinationUpdate(BaseModel):
         # ``AlertRuleBase.normalize_name``: nothing reaches it today (an unset
         # default is never validated, and an explicit null is refused by
         # ``reject_null_for_required_fields``), but the field is declared
-        # ``str | None`` and this covers that declaration instead of trusting a
-        # frozenset defined elsewhere in the file.
+        # ``str | None`` and this covers that declaration.
         if value is None:
             return None
         return normalize_required_text(value, field_name="Destination name")
 
-    @field_validator("webhook_url", mode="before")
+    @field_validator(*_RAW_CHANNEL_FIELDS, mode="before")
     @classmethod
-    def validate_webhook_url(cls, value: str | None) -> str | None:
-        normalized = normalize_optional_secret(value)
-        if normalized is None:
-            return None
-        return validate_slack_webhook_url(normalized)
+    def validate_secret_or_url(cls, value: str | None, info: ValidationInfo) -> str | None:
+        field = CHANNEL_FIELD_BY_NAME[str(info.field_name)]
+        # Blank is "not given": the stored value stays.
+        if not field.optional:
+            value = normalize_optional_secret(value)
+        return None if value is None else field.validate(value)
 
-    @field_validator("bot_token", mode="before")
+    @field_validator(*_TEXT_CHANNEL_FIELDS)
     @classmethod
-    def validate_bot_token(cls, value: str | None) -> str | None:
-        normalized = normalize_optional_secret(value)
-        if normalized is None:
-            return None
-        return validate_telegram_bot_token(normalized)
-
-    @field_validator("chat_id")
-    @classmethod
-    def validate_chat_id(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        return validate_telegram_chat_id(value)
-
-    @field_validator("target_url", mode="before")
-    @classmethod
-    def validate_target_url(cls, value: str | None) -> str | None:
-        normalized = normalize_optional_secret(value)
-        if normalized is None:
-            return None
-        return _validate_webhook_target_url_format(normalized)
-
-    @field_validator("webhook_header_value", mode="before")
-    @classmethod
-    def validate_header_value(cls, value: str | None) -> str | None:
-        return validate_webhook_header_value(value)
-
-    @field_validator("webhook_header_name")
-    @classmethod
-    def validate_header_name(cls, value: str | None) -> str | None:
-        return validate_webhook_header_name(value)
-
-    @field_validator("email_recipients")
-    @classmethod
-    def validate_recipients(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        return validate_email_recipients(value)
-
-    @field_validator("email_from_address")
-    @classmethod
-    def validate_from(cls, value: str | None) -> str | None:
-        return _validate_email_from_override(value)
-
-    @field_validator("email_subject_template")
-    @classmethod
-    def validate_subject(cls, value: str | None) -> str | None:
-        return validate_email_subject_template(value)
-
-    @field_validator("jira_base_url", mode="before")
-    @classmethod
-    def validate_jira_base_url_update(cls, value: str | None) -> str | None:
-        normalized = normalize_optional_secret(value)
-        if normalized is None:
-            return None
-        return _validate_jira_base_url_format(normalized)
-
-    @field_validator("jira_auth_email")
-    @classmethod
-    def validate_jira_auth_email_update(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        return validate_jira_auth_email(value)
-
-    @field_validator("jira_api_token", mode="before")
-    @classmethod
-    def validate_jira_api_token_update(cls, value: str | None) -> str | None:
-        normalized = normalize_optional_secret(value)
-        if normalized is None:
-            return None
-        return validate_jira_api_token(normalized)
-
-    @field_validator("jira_project_key")
-    @classmethod
-    def validate_jira_project_key_update(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        return validate_jira_project_key(value)
-
-    @field_validator("jira_issue_type")
-    @classmethod
-    def validate_jira_issue_type_update(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        return validate_jira_issue_type(value)
-
-    @field_validator("linear_api_key", mode="before")
-    @classmethod
-    def validate_linear_api_key_update(cls, value: str | None) -> str | None:
-        normalized = normalize_optional_secret(value)
-        if normalized is None:
-            return None
-        return validate_linear_api_key(normalized)
-
-    @field_validator("linear_team_id")
-    @classmethod
-    def validate_linear_team_id_update(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        return validate_linear_team_id(value)
-
-    @field_validator("linear_state_id")
-    @classmethod
-    def validate_linear_state_id_update(cls, value: str | None) -> str | None:
-        return validate_linear_state_id(value)
-
-    @field_validator("linear_label_ids")
-    @classmethod
-    def validate_linear_label_ids_update(cls, value: str | None) -> str | None:
-        return validate_linear_label_ids(value)
-
-    @field_validator("pagerduty_routing_key", mode="before")
-    @classmethod
-    def validate_pagerduty_routing_key_update(cls, value: str | None) -> str | None:
-        normalized = normalize_optional_secret(value)
-        if normalized is None:
-            return None
-        return validate_pagerduty_routing_key(normalized)
-
-    @field_validator("pagerduty_severity")
-    @classmethod
-    def validate_pagerduty_severity_update(cls, value: str | None) -> str | None:
-        return validate_pagerduty_severity(value)
-
-    @field_validator("teams_webhook_url", mode="before")
-    @classmethod
-    def validate_teams_webhook_url_update(cls, value: str | None) -> str | None:
-        normalized = normalize_optional_secret(value)
-        if normalized is None:
-            return None
-        return _validate_teams_webhook_url_format(normalized)
+    def validate_text(cls, value: str | None, info: ValidationInfo) -> str | None:
+        return (
+            None if value is None else CHANNEL_FIELD_BY_NAME[str(info.field_name)].validate(value)
+        )
 
     # Runs before every field validator above, so a null is named and refused
-    # before ``update_destination`` can assign it. See ``_reject_explicit_nulls``
-    # and ``_DESTINATION_NOT_NULLABLE_ON_UPDATE`` for which fields and why.
+    # before ``update_destination`` can assign it. See ``_reject_explicit_nulls``.
     @model_validator(mode="before")
     @classmethod
     def reject_null_for_required_fields(cls, data: Any) -> Any:
-        return _reject_explicit_nulls(data, not_nullable=_DESTINATION_NOT_NULLABLE_ON_UPDATE)
+        return _reject_explicit_nulls(data, not_nullable=_not_null_fields(cls, AlertDestination))
 
 
 class AlertDestinationResponse(BaseModel):
@@ -1058,61 +686,18 @@ class AlertDestinationDraftTestRequest(BaseModel):
     def normalize_type(cls, value: object) -> str:
         return normalize_required_text(str(value), field_name="Destination type").lower()
 
-    @field_validator(
-        "name",
-        "webhook_url",
-        "bot_token",
-        "chat_id",
-        "target_url",
-        "email_recipients",
-        "jira_base_url",
-        "jira_auth_email",
-        "jira_api_token",
-        "jira_project_key",
-        "jira_issue_type",
-        "linear_api_key",
-        "linear_team_id",
-        "pagerduty_routing_key",
-        "teams_webhook_url",
-        mode="before",
-    )
+    @field_validator("name", *_REQUIRED_CHANNEL_FIELDS, mode="before")
     @classmethod
     def blank_is_absent(cls, value: str | None) -> str | None:
         # Blank is "not given", as on the create schema: the form sends every
         # input it holds, and an empty one is not a value to test with.
         return normalize_optional_secret(value)
 
-    @field_validator("webhook_header_name")
+    # ``check_fields`` off: a test has no subject template to send.
+    @field_validator(*_OPTIONAL_CHANNEL_FIELDS, check_fields=False)
     @classmethod
-    def validate_header_name(cls, value: str | None) -> str | None:
-        return validate_webhook_header_name(value)
-
-    @field_validator("webhook_header_value", mode="before")
-    @classmethod
-    def validate_header_value(cls, value: str | None) -> str | None:
-        return validate_webhook_header_value(value)
-
-    @field_validator("email_from_address")
-    @classmethod
-    def validate_from(cls, value: str | None) -> str | None:
-        return _validate_email_from_override(value)
-
-    @field_validator("linear_state_id")
-    @classmethod
-    def validate_state_id(cls, value: str | None) -> str | None:
-        return validate_linear_state_id(normalize_optional_secret(value))
-
-    @field_validator("linear_label_ids")
-    @classmethod
-    def validate_label_ids(cls, value: str | None) -> str | None:
-        return validate_linear_label_ids(value)
-
-    @field_validator("pagerduty_severity")
-    @classmethod
-    def validate_severity(cls, value: str | None) -> str | None:
-        # Settled here rather than left to the test: it is a closed set, and a
-        # value outside it is a request no send could ever honour.
-        return validate_pagerduty_severity(value)
+    def validate_optional(cls, value: str | None, info: ValidationInfo) -> str | None:
+        return CHANNEL_FIELD_BY_NAME[str(info.field_name)].validate(value)
 
 
 class AlertDestinationTestResponse(BaseModel):
@@ -1575,10 +1160,10 @@ class AlertInboxBulkActionRequest(BaseModel):
     ``acted_by`` and is indistinguishable from N single-incident clicks.
 
     A persistent supergroup was costed and rejected:
-    ``_reopen_closed_incidents`` runs inside the per-rule loop and resets member
+    ``_release_incident_decisions`` runs inside the per-rule loop and resets member
     incidents individually, so a parent row would either never release — because
     no single member's release can speak for it — or leak the moment one member
-    went quiet. Copying the decision into the members has neither failure.
+    fired again. Copying the decision into the members has neither failure.
 
     ``correlation_group_ids`` comes FIRST to match the ``<entity>_ids``-first
     convention every other bulk body in the repo already uses
@@ -1898,11 +1483,11 @@ class AlertScopeReadiness(BaseModel):
     # Documentation on a working branch does not count until it merges: the
     # detector runs against main (core/analyzers/event_generator.py). Rows alone
     # are enough — the candidate builder reads rows, not documentation
-    # (worker/tasks/metrics/signals.py).
+    # (services/alerting/candidates.py).
     variable_value_drift: bool
     # False when no scan config lists ``distribution_drift_fields`` AND no
     # DistributionDrift row exists yet. Rows alone are enough — the candidate
-    # builder reads rows, not config (worker/tasks/metrics/signals.py).
+    # builder reads rows, not config (services/alerting/candidates.py).
     distribution_drift: bool
 
 

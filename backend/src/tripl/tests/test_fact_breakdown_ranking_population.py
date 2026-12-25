@@ -1,9 +1,8 @@
 """A limited fact breakdown keeps the top values of the rows the metric reads.
 
 The values that stay explicit are ranked over the metric's own row filter (for a
-ratio, over the rows either operand reads), in the batched collector and in the
-per-metric one alike, so a segment's main values never disappear into ``Other``
-because another segment of the fact table is larger.
+ratio, over the rows either operand reads), so a segment's main values never
+disappear into ``Other`` because another segment of the fact table is larger.
 """
 
 from __future__ import annotations
@@ -133,7 +132,6 @@ def _seed_metrics(
     return ids
 
 
-@pytest.mark.parametrize("collector", ["batched", "per-metric"])
 @pytest.mark.parametrize(
     ("filters", "expected"),
     [
@@ -161,16 +159,12 @@ def _seed_metrics(
 def test_the_top_values_are_ranked_over_the_rows_the_metric_reads(
     sync_session_factory: sessionmaker[Session],
     warehouse: _OrdersWarehouse,
-    collector: str,
     filters: tuple[str | None, ...],
     expected: dict[tuple[str, bool], float],
 ) -> None:
     [metric_id] = _seed_metrics(sync_session_factory, [filters], values_limit=2)
 
-    if collector == "batched":
-        metric_collect.collect_fact_metrics_batch.run([metric_id])
-    else:
-        metric_collect.collect_metric_definitions.run(metric_id)
+    metric_collect.collect_fact_metrics_batch.run([metric_id])
 
     with sync_session_factory() as session:
         rows = session.scalars(select(MetricValueBreakdown)).all()

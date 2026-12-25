@@ -3,6 +3,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from tripl.api.audit import AuditDep
 from tripl.api.deps import (
     BranchIdDep,
     CurrentUserDep,
@@ -38,24 +39,10 @@ from tripl.services import (
 )
 
 router = APIRouter(prefix="/projects/{slug}/events", tags=["events"])
-# Kept for the two routes that only permute ``Event.order`` and are deliberately
-# not audited (see reorder_events / move_event). The six routes that DO record
-# take the same gate as a ``current_user: EditorUserDep`` parameter instead,
-# because the audit row needs the user object — the shape event_types.py and
-# variables.py already use. Both spellings land in ``route.dependant.dependencies``,
-# which is what tests/test_rbac.py checks, so the write gate is unchanged.
+# For the two routes that only permute ``Event.order`` and are deliberately not
+# audited (see reorder_events / move_event). The routes that record take the
+# same gate as an ``EditorUserDep`` parameter.
 _editor_required = [Depends(get_editor_user)]
-
-# How many ids/names one bulk audit payload carries.
-#
-# ONE ROW PER BULK REQUEST, not one per event — the call the closest sibling
-# already made (``variable.bulk_update`` / ``variable.bulk_delete`` in
-# variables.py). ``EventBulkDelete.event_ids`` and ``EventBulkUpdate.event_ids``
-# carry ``min_length=1`` and NO upper bound, so a row per event would let one API
-# call write an unbounded number of audit rows. The lists inside the payload are
-# sampled for the same reason: ``audit_log.payload`` is an uncapped JSON column
-# and nobody reads the 201st id off a compliance row.
-_BULK_SAMPLE = 200
 
 
 def event_create_audit_payload(
@@ -80,10 +67,9 @@ def event_create_audit_payload(
     writer in the repo bloats one — a length cap for those belongs in
     ``audit_service``, where it would cover all six routers at once, not here.
 
-    Public, and with an ``extra`` escape hatch, for the same reason
-    ``bulk_event_audit_payload`` is: reconciliation.py files ``event.create`` too
-    when an editor admits a shadow-event candidate into the plan, and one action
-    must not have two payload shapes. ``extra`` is merged FIRST,
+    Public, and with an ``extra`` escape hatch, because reconciliation.py files
+    ``event.create`` too when an editor admits a shadow-event candidate into the
+    plan, and one action must not have two payload shapes. ``extra`` is merged FIRST,
     so a caller cannot shadow a field of the event that was actually created.
     """
     return {
@@ -102,36 +88,6 @@ def _update_payload(data: EventUpdate) -> dict[str, object]:
         **data.model_dump(mode="json", exclude_unset=True, exclude={"field_values", "meta_values"}),
         "field_values_replaced": data.field_values is not None,
         "meta_values_replaced": data.meta_values is not None,
-    }
-
-
-def bulk_event_audit_payload(
-    event_ids: list[uuid.UUID],
-    *,
-    event_names: list[str] | None = None,
-    extra: dict[str, object] | None = None,
-) -> dict[str, object]:
-    """One bulk route's payload: the true count, a sample of the ids and (for
-    deletes) of the names, plus whatever the request itself said.
-
-    ``count`` is the real number of events; the two lists are samples, so a
-    reader can always tell a 3-event delete from a 3000-event one even when the
-    ids are cut off. That makes ``event_ids`` the caller's contract: pass the
-    events the service actually touched, not the ids the request listed — see
-    ``bulk_update_events`` below, the one route where those differ.
-
-    The fixed keys are written last so a request field can never shadow them.
-
-    Public, not ``_``-prefixed, because reconciliation.py's dead-event archive
-    files the same ``event.bulk_update`` action and one action must not have two
-    payload shapes.
-    """
-    return {
-        **(extra or {}),
-        "count": len(event_ids),
-        "event_ids": [str(event_id) for event_id in event_ids[:_BULK_SAMPLE]],
-        "truncated": len(event_ids) > _BULK_SAMPLE,
-        **({} if event_names is None else {"event_names": event_names[:_BULK_SAMPLE]}),
     }
 
 
@@ -312,22 +268,14 @@ async def create_event(
     data: EventCreate,
     branch_id: BranchIdDep,
     current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> Event:
     event = await event_service.create_event(
         session, slug, data, branch_id, user_id=current_user.id
     )
     # ``event.name``, not ``data.name``: a governing scan rule can generate the
     # name, and the audit row has to name the event that exists.
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="event.create",
-        target_type="event",
-        target_id=event.id,
-        target_name=event.name,
-        project_slug=slug,
-        payload=event_create_audit_payload(data),
-    )
+    await audit("event.create", event, payload=event_create_audit_payload(data))
     return event
 
 
@@ -338,19 +286,15 @@ async def bulk_create_events(
     data: list[EventCreate],
     branch_id: BranchIdDep,
     current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> list[Event]:
     created = await event_service.bulk_create_events(
         session, slug, data, branch_id, user_id=current_user.id
     )
     # Ids only: these rows are alive, so their names are one GET away.
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="event.bulk_create",
-        target_type="event",
-        target_id=None,
-        project_slug=slug,
-        payload=bulk_event_audit_payload([event.id for event in created]),
+    await audit(
+        "event.bulk_create",
+        payload=audit_service.bulk_payload("event", [event.id for event in created]),
     )
     return created
 
@@ -361,25 +305,22 @@ async def bulk_delete_events(
     slug: str,
     data: EventBulkDelete,
     branch_id: BranchIdDep,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> None:
     # The service validates the ids, raises the 404 when one is missing, and
     # hands back (id, name) per deleted row — the division of labour
     # variables.py:delete_property documents.
     deleted = await event_service.bulk_delete_events(session, slug, data, branch_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="event.bulk_delete",
-        target_type="event",
-        target_id=None,
-        project_slug=slug,
+    await audit(
+        "event.bulk_delete",
         # Names, not just ids. After this request the ids resolve to nothing and
         # each event's change history went with it (FK ondelete=CASCADE), so the
         # names are the only readable trace of what was deleted.
-        payload=bulk_event_audit_payload(
+        payload=audit_service.bulk_payload(
+            "event",
             [event_id for event_id, _ in deleted],
-            event_names=[name for _, name in deleted],
+            names=[name for _, name in deleted],
         ),
     )
 
@@ -391,16 +332,13 @@ async def bulk_update_events(
     data: EventBulkUpdate,
     branch_id: BranchIdDep,
     current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> None:
     await event_service.bulk_update_events(session, slug, data, branch_id, user_id=current_user.id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="event.bulk_update",
-        target_type="event",
-        target_id=None,
-        project_slug=slug,
-        payload=bulk_event_audit_payload(
+    await audit(
+        "event.bulk_update",
+        payload=audit_service.bulk_payload(
+            "event",
             # Deduplicated, order-preserving — the idiom
             # reconciliation_service.archive_dead_events already uses. Unlike the
             # two routes above, this one has no rows to count: the service
@@ -482,6 +420,7 @@ async def update_event(
     data: EventUpdate,
     branch_id: BranchIdDep,
     current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> Event:
     event = await event_service.update_event(
         session, slug, event_id, data, branch_id, user_id=current_user.id
@@ -492,16 +431,7 @@ async def update_event(
     # who/what/when/which-branch and outlives it. The count is deliberately not
     # spelled out here — it was written as "four fields" and the tuple has since
     # grown to six.
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="event.update",
-        target_type="event",
-        target_id=event.id,
-        target_name=event.name,
-        project_slug=slug,
-        payload=_update_payload(data),
-    )
+    await audit("event.update", event, payload=_update_payload(data))
     return event
 
 
@@ -527,7 +457,8 @@ async def delete_event(
     slug: str,
     event_id: uuid.UUID,
     branch_id: BranchIdDep,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> None:
     # The service does the branch-scoped lookup, raises the 404 when the event is
     # missing, and hands back the name for the audit record. This is the row the
@@ -535,12 +466,4 @@ async def delete_event(
     # event's own history is destroyed by the very delete it would need to
     # record, and without this the deletion leaves no trace anywhere.
     name = await event_service.delete_event(session, slug, event_id, branch_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="event.delete",
-        target_type="event",
-        target_id=event_id,
-        target_name=name,
-        project_slug=slug,
-    )
+    await audit("event.delete", target_id=event_id, target_name=name)

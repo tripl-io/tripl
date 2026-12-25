@@ -346,16 +346,13 @@ def test_collect_each_kind_over_the_demo_engine(
 
     _patch_collectors(monkeypatch, sync_session_factory, _make_adapter())
 
-    for name in (
-        "active_sessions",
-        "revenue_completed",
-        "average_order_value",
-        "purchase_conversion",
-    ):
+    for name in ("active_sessions", "purchase_conversion"):
         result = metric_collect.collect_metric_definitions.run(
             str(seeded.metric_ids[name]), force=True
         )
         assert result.get("skipped") is None, name
+    facts = [str(seeded.metric_ids[n]) for n in ("revenue_completed", "average_order_value")]
+    assert metric_collect.collect_fact_metrics_batch.run(facts, force=True)["errors"] == 0
 
     with sync_session_factory() as session:
         # sql: distinct sessions per day -- positive integer-ish counts.
@@ -424,7 +421,7 @@ def test_fact_metric_breakdown_over_the_demo_engine(
 
     _patch_collectors(monkeypatch, sync_session_factory, _make_adapter())
 
-    result = metric_collect.collect_metric_definitions.run(str(breakdown_metric_id), force=True)
+    result = metric_collect.collect_fact_metrics_batch.run([str(breakdown_metric_id)], force=True)
     assert result["values"] > 0
     assert result["breakdown_values"] > 0
 

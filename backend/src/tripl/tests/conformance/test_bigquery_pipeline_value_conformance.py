@@ -60,7 +60,8 @@ def test_full_bigquery_pipeline_matches_the_reference(
     pipeline.test_fact_ratio_matches_the_reference(run)
     pipeline.test_fact_ratio_drops_the_divide_by_zero_bucket(run)
     pipeline.test_fact_breakdown_rows_match_the_reference(run)
-    pipeline.test_batched_fact_collection_reproduces_the_per_metric_values(run)
+    for metric in pipeline.FACT_METRICS:
+        pipeline.test_fact_metrics_match_the_hand_written_values(run, metric)
     pipeline.test_the_batch_actually_collected_every_metric(run)
     pipeline.test_event_composition_single_matches_the_event_metrics(run)
     pipeline.test_event_composition_ratio_matches_the_reference(run)

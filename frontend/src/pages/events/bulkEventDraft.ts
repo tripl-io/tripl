@@ -84,7 +84,7 @@ export interface ParseBulkDraftOptions {
   /**
    * Identities already in the catalog — `source_name` where an event has one,
    * its `name` otherwise, which is what the next scan would adopt. Matching the
-   * server's own rule (`_event_holding_scan_identity`) is the point: a name is
+   * server's own rule (`_identities_already_held`) is the point: a name is
    * not free just because no event DISPLAYS it.
    */
   taken?: ReadonlySet<string>

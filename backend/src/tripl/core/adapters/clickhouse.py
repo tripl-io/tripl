@@ -1101,169 +1101,6 @@ class ClickHouseAdapter(BaseAdapter):
 
         return col_names, json_value_names, _as_rows(result.result_rows)
 
-    @override
-    def _quote_ident(self, name: str) -> str:
-        return f"`{name}`"
-
-    def get_time_bucketed_aggregate(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        agg_fn: MetricAggregation,
-        measure_column: str | None,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
-        time_from: datetime,
-        time_to: datetime,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        """Time-bucketed aggregate, mirroring get_time_bucketed_counts.
-
-        Returned tuple and row layout: see
-        :meth:`BaseAdapter.get_time_bucketed_aggregate`.
-        """
-        tc = self._validate_column(time_column)
-        bucket_sql = self._bucket_expression(tc, interval)
-        reg_cols = [self._validate_column(c) for c in regular_columns]
-        json_cols = [self._validate_column(c) for c in json_columns]
-        json_value_paths = json_value_paths or {}
-        value_sql = self._aggregate_value_sql(agg_fn, measure_column)
-
-        select_parts = [f"{bucket_sql} AS _bucket"]
-        col_names: list[str] = []
-        json_value_names: list[str] = []
-        for c in reg_cols:
-            select_parts.append(f"`{c}`")
-            col_names.append(c)
-        for c in json_cols:
-            select_parts.append(self._json_paths_expression(c))
-            col_names.append(c)
-        for c in json_cols:
-            for path in json_value_paths.get(c, []):
-                full_path = f"{c}.{path}"
-                select_parts.append(
-                    f"toJSONString({self._json_path_expression(c, path)}) AS `{full_path}`"
-                )
-                json_value_names.append(full_path)
-        select_parts.append(f"{value_sql} AS _value")
-
-        where_clause = self._time_window_where_clause(tc, time_from, time_to)
-        sql = (
-            f"SELECT {', '.join(select_parts)} "
-            f"FROM ({base_query}) AS _src{where_clause} "
-            f"GROUP BY ALL "
-            f"ORDER BY _bucket "
-            f"LIMIT {int(limit)}"
-        )
-
-        logger.debug("CH bucketed aggregate query: %s", truncate_sql(sql))
-        t0 = time.monotonic()
-        result = self._client.query(sql)
-        elapsed = time.monotonic() - t0
-        n_rows = len(result.result_rows)
-        logger.info("CH bucketed aggregate done in %.2fs, %s rows", elapsed, n_rows)
-
-        return col_names, json_value_names, _as_rows(result.result_rows)
-
-    def get_time_bucketed_aggregate_breakdown(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        agg_fn: MetricAggregation,
-        measure_column: str | None,
-        breakdown_column: str,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
-        time_from: datetime,
-        time_to: datetime,
-        values_limit: int | None = None,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        """Time-bucketed aggregate grouped by one breakdown column.
-
-        Returned tuple and row layout: see
-        :meth:`BaseAdapter.get_time_bucketed_aggregate_breakdown`.
-        """
-        tc = self._validate_column(time_column)
-        bucket_sql = self._bucket_expression(tc, interval)
-        reg_cols = [self._validate_column(c) for c in regular_columns]
-        json_cols = [self._validate_column(c) for c in json_columns]
-        breakdown = self._validate_column(breakdown_column)
-        if breakdown not in reg_cols:
-            msg = f"Breakdown column must be a scalar column: {breakdown}"
-            raise ValueError(msg)
-        json_value_paths = json_value_paths or {}
-        value_sql = self._aggregate_value_sql(agg_fn, measure_column)
-
-        raw_expr = self._string_value_expression(breakdown)
-        breakdown_expr, is_other_expr = self._breakdown_value_exprs(
-            base_query,
-            time_column,
-            breakdown,
-            raw_expr,
-            time_from,
-            time_to,
-            values_limit,
-        )
-
-        select_parts = [f"{bucket_sql} AS _bucket"]
-        select_parts.append(f"{breakdown_expr} AS _breakdown_value")
-        select_parts.append(f"{is_other_expr} AS _is_other")
-        col_names: list[str] = []
-        json_value_names: list[str] = []
-        for c in reg_cols:
-            if c == breakdown:
-                # The breakdown keeps its regular-column slot but carries the
-                # FOLDED value there: see
-                # BaseAdapter.get_time_bucketed_aggregate_breakdown for why the
-                # raw column may not be a grouping key. Here the projection IS
-                # the grouping — `GROUP BY ALL` groups by every non-aggregate
-                # SELECT term — so emitting the fold leaves ALL with two terms
-                # that always hold the same value, hence one group. Replacing
-                # ALL with an explicit grouping list would work too and was
-                # rejected: it means restating the whole projection a second
-                # time and keeping the two copies in step by hand, for a query
-                # that has never needed one.
-                select_parts.append(f"{breakdown_expr} AS `{c}`")
-            else:
-                select_parts.append(f"`{c}`")
-            col_names.append(c)
-        for c in json_cols:
-            select_parts.append(self._json_paths_expression(c))
-            col_names.append(c)
-        for c in json_cols:
-            for path in json_value_paths.get(c, []):
-                full_path = f"{c}.{path}"
-                select_parts.append(
-                    f"toJSONString({self._json_path_expression(c, path)}) AS `{full_path}`"
-                )
-                json_value_names.append(full_path)
-        select_parts.append(f"{value_sql} AS _value")
-
-        where_clause = self._time_window_where_clause(tc, time_from, time_to)
-        sql = (
-            f"SELECT {', '.join(select_parts)} "
-            f"FROM ({base_query}) AS _src{where_clause} "
-            f"GROUP BY ALL "
-            f"ORDER BY _bucket, _breakdown_value "
-            f"LIMIT {int(limit)}"
-        )
-
-        logger.debug(
-            "CH bucketed aggregate breakdown query for %s: %s", breakdown, truncate_sql(sql)
-        )
-        t0 = time.monotonic()
-        result = self._client.query(sql)
-        elapsed = time.monotonic() - t0
-        n_rows = len(result.result_rows)
-        logger.info("CH bucketed aggregate breakdown done in %.2fs, %s rows", elapsed, n_rows)
-
-        return col_names, json_value_names, _as_rows(result.result_rows)
-
     def _breakdown_value_exprs(
         self,
         base_query: str,
@@ -1299,10 +1136,9 @@ class ClickHouseAdapter(BaseAdapter):
     def _spec_aggregate_sql(self, spec: AggregateSpec) -> str:
         """Build one (optionally conditional) aggregate fragment for a spec.
 
-        With no ``filter_sql`` this reuses the single-aggregate path
-        (``validate_measure_column`` + ``build_aggregate_sql``) so the unfiltered
-        value is IDENTICAL to ``get_time_bucketed_aggregate`` (``count(*)`` /
-        ``sum(m)`` / ``avg(m)`` / ``min(m)`` / ``max(m)`` / ``count(DISTINCT m)``).
+        With no ``filter_sql`` this is the plain ``build_aggregate_sql`` fragment
+        (``count(*)`` / ``sum(m)`` / ``avg(m)`` / ``min(m)`` / ``max(m)`` /
+        ``count(DISTINCT m)``).
         When ``filter_sql`` is set, the aggregate becomes a ClickHouse conditional
         ``-If`` variant (``countIf`` / ``sumIf`` / ``avgIf`` / ``minIf`` /
         ``maxIf`` / ``uniqExactIf``) so specs with different filters share one
@@ -1312,7 +1148,7 @@ class ClickHouseAdapter(BaseAdapter):
         Each conditional aggregate is wrapped in ``if(countIf(cond) = 0, NULL,
         ...)`` so a bucket with rows but none matching ``cond`` reads as NULL
         (absent) for that key. This is required for value-identity with the
-        per-metric path, whose filtered scan emits no row at all for such a
+        metric preview, whose filtered scan emits no row at all for such a
         bucket: ClickHouse ``-If`` functions instead return the numeric default
         (``countIf``/``sumIf`` -> 0) or a type extreme/NaN (``minIf``/``maxIf``/
         ``avgIf``) for empty groups, none of which is NULL. The count sentinel
@@ -1364,9 +1200,8 @@ class ClickHouseAdapter(BaseAdapter):
     ) -> tuple[list[str], str]:
         """Build the many-aggregate statement without executing it.
 
-        Mirrors get_time_bucketed_aggregate's windowing, bucketing, quoting and
-        row limit, but emits one (optionally conditional) aggregate column per
-        spec aliased by ``spec.key``.
+        One (optionally conditional) aggregate column per spec, aliased by
+        ``spec.key``.
         """
         tc = self._validate_column(time_column)
         bucket_sql = self._bucket_expression(tc, interval)
@@ -1435,15 +1270,8 @@ class ClickHouseAdapter(BaseAdapter):
     ) -> tuple[list[str], list[tuple[object, ...]]]:
         """Many bucketed aggregates grouped by one breakdown column, ONE scan.
 
-        Reuses ``_breakdown_value_exprs``, so both the folding expression and
-        the grouping match get_time_bucketed_aggregate_breakdown: one row per
-        (bucket, folded value), never one per raw value behind ``'Other'``.
-        Then one aggregate column per spec.
-
-        "Matches exactly" was written here while that other method still also
-        grouped by the raw breakdown column, so the two did not in fact agree —
-        which is why the claim now names the property it is claiming instead of
-        asserting sameness.
+        One row per (bucket, folded value), never one per raw value behind
+        ``'Other'``, then one aggregate column per spec.
         """
         tc = self._validate_column(time_column)
         bucket_sql = self._bucket_expression(tc, interval)

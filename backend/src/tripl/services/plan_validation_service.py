@@ -47,6 +47,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl import extensions
 from tripl.core.analyzers._event_generator_variables import VariableIndex
+from tripl.core.id_chunks import chunked
 from tripl.core.plan_policy import PlanPolicyContext, PolicyCall
 from tripl.core.plan_validation import (
     CODE_POLICY_VIOLATION,
@@ -80,7 +81,6 @@ from tripl.schemas.plan_validation import (
     PlanValidationResponse,
     PlanValidationSummary,
 )
-from tripl.services._id_chunks import chunked
 from tripl.services.plan_branch_merged_plan_service import MergedPlan, merged_plan
 from tripl.services.plan_branch_service import resolve_branch_id
 from tripl.services.plan_revision_service import (

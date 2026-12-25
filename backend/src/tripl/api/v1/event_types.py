@@ -2,6 +2,7 @@ import uuid
 
 from fastapi import APIRouter
 
+from tripl.api.audit import AuditDep
 from tripl.api.deps import BranchIdDep, EditorUserDep, SessionDep, hold_main_for_a_write
 from tripl.models.event_type import EventType
 from tripl.schemas.event_type import EventTypeCreate, EventTypeResponse, EventTypeUpdate
@@ -10,7 +11,7 @@ from tripl.schemas.schema_drift import (
     SchemaDriftListResponse,
     SchemaDriftResponse,
 )
-from tripl.services import audit_service, event_type_service, schema_drift_service
+from tripl.services import event_type_service, schema_drift_service
 
 router = APIRouter(prefix="/projects/{slug}/event-types", tags=["event-types"])
 
@@ -27,20 +28,12 @@ async def create_event_type(
     session: SessionDep,
     slug: str,
     data: EventTypeCreate,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
     branch_id: BranchIdDep,
 ) -> EventType:
     et = await event_type_service.create_event_type(session, slug, data, branch_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="event_type.create",
-        target_type="event_type",
-        target_id=et.id,
-        target_name=et.name,
-        project_slug=slug,
-        payload=data.model_dump(),
-    )
+    await audit("event_type.create", et, payload=data)
     return et
 
 
@@ -60,20 +53,12 @@ async def update_event_type(
     slug: str,
     event_type_id: uuid.UUID,
     data: EventTypeUpdate,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
     branch_id: BranchIdDep,
 ) -> EventType:
     et = await event_type_service.update_event_type(session, slug, event_type_id, data, branch_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="event_type.update",
-        target_type="event_type",
-        target_id=et.id,
-        target_name=et.name,
-        project_slug=slug,
-        payload=data.model_dump(exclude_unset=True),
-    )
+    await audit("event_type.update", et, payload=data.model_dump(exclude_unset=True))
     return et
 
 
@@ -82,21 +67,12 @@ async def delete_event_type(
     session: SessionDep,
     slug: str,
     event_type_id: uuid.UUID,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
     branch_id: BranchIdDep,
 ) -> None:
-    existing = await event_type_service.get_event_type(session, slug, event_type_id, branch_id)
-    name = existing.name
-    await event_type_service.delete_event_type(session, slug, event_type_id, branch_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="event_type.delete",
-        target_type="event_type",
-        target_id=event_type_id,
-        target_name=name,
-        project_slug=slug,
-    )
+    name = await event_type_service.delete_event_type(session, slug, event_type_id, branch_id)
+    await audit("event_type.delete", target_id=event_type_id, target_name=name)
 
 
 @router.get("/{event_type_id}/drifts", response_model=SchemaDriftListResponse)
@@ -113,6 +89,7 @@ async def apply_schema_drift_action(
     drift_id: uuid.UUID,
     data: SchemaDriftActionRequest,
     current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> SchemaDriftResponse:
     if data.action == "accept":
         await hold_main_for_a_write(session, slug, current_user)
@@ -123,14 +100,10 @@ async def apply_schema_drift_action(
         data,
         current_user,
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action=f"schema_drift.{data.action}",
-        target_type="schema_drift",
+    await audit(
+        f"schema_drift.{data.action}",
         target_id=drift_id,
         target_name=drift.field_name,
-        project_slug=slug,
-        payload=data.model_dump(),
+        payload=data,
     )
     return drift

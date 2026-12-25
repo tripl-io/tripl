@@ -13,6 +13,7 @@ import uuid
 from fastapi import APIRouter, HTTPException, Request, status
 
 from tripl import extensions
+from tripl.api.audit import AuditDep
 from tripl.api.deps import (
     CurrentUserDep,
     SessionDep,
@@ -28,7 +29,7 @@ from tripl.schemas.api_key import (
     ApiKeyCreateResponse,
     ApiKeyResponse,
 )
-from tripl.services import api_key_service, audit_service, project_lookup
+from tripl.services import api_key_service, project_lookup
 from tripl.services.project_access import member_role
 from tripl.services.project_lookup import PROJECT_NOT_FOUND
 
@@ -51,6 +52,7 @@ async def create_api_key(
     request: Request,
     session: SessionDep,
     current_user: WriteUserDep,
+    audit: AuditDep,
     data: ApiKeyCreate,
 ) -> ApiKeyCreateResponse:
     require_browser_session(request, SESSION_REQUIRED)
@@ -95,13 +97,9 @@ async def create_api_key(
         # get_current_user that skip request.state keep working.
         credential_epoch=getattr(request.state, "session_credential_epoch", None),
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="api_key.create",
-        target_type="api_key",
-        target_id=row.id,
-        target_name=row.name,
+    await audit(
+        "api_key.create",
+        row,
         project_slug=data.project_slug,
         payload={"scope": row.scope, "project_id": str(project_id) if project_id else None},
     )
@@ -121,22 +119,18 @@ async def create_api_key(
 
 @router.delete("/{key_id}", status_code=204)
 async def revoke_api_key(
-    request: Request, session: SessionDep, current_user: WriteUserDep, key_id: uuid.UUID
+    request: Request,
+    session: SessionDep,
+    current_user: WriteUserDep,
+    audit: AuditDep,
+    key_id: uuid.UUID,
 ) -> None:
     require_browser_session(request, SESSION_REQUIRED)
     revoked = await api_key_service.revoke_key(session, current_user.id, key_id)
     if revoked is None:
         return
     row, project_slug = revoked
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="api_key.revoke",
-        target_type="api_key",
-        target_id=key_id,
-        target_name=row.name,
-        project_slug=project_slug,
-    )
+    await audit("api_key.revoke", target_id=key_id, target_name=row.name, project_slug=project_slug)
 
 
 def _sso_org_of_session(request: Request) -> uuid.UUID | None:

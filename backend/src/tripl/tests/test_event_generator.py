@@ -3588,32 +3588,33 @@ def _run_scheduled_tick(
     handed the same analysis the way one flat table gives every group the same
     columns.
     """
-    from tripl.worker.tasks.metrics.catalog_sync import sync_catalog
+    from tripl.worker.tasks.metrics import catalog_sync
     from tripl.worker.utils.reserved_columns import reserved_catalog_columns
 
     analysis = _json_scan_analysis(screens=screens)
     window_to = datetime(2026, 8, 30, 1, tzinfo=UTC)
     window_from = window_to - timedelta(hours=1)
-    sync_catalog(
-        sync_session,
-        adapter=adapter,
-        config=config,
-        columns=_JSON_SCAN_COLUMNS,
-        skip_cols=reserved_catalog_columns(config),
-        json_value_path_map={},
-        scan_row_limit=50000,
-        metrics_row_limit=50000,
-        time_from_dt=window_from,
-        time_to_dt=window_to,
-        catalog_scan_window=(window_from, window_to),
-        is_replay=False,
-        analyze_cardinality_fn=lambda *args, **kwargs: analysis,
-        analyze_cardinality_grouped_fn=lambda *args, **kwargs: (
-            list(groups),
-            dict.fromkeys(groups, analysis),
-        ),
-        generate_events_fn=generate_events,
-    )
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(catalog_sync, "analyze_cardinality", lambda *args, **kwargs: analysis)
+        patch.setattr(
+            catalog_sync,
+            "analyze_cardinality_grouped",
+            lambda *args, **kwargs: (list(groups), dict.fromkeys(groups, analysis)),
+        )
+        catalog_sync.sync_catalog(
+            sync_session,
+            adapter=adapter,
+            config=config,
+            columns=_JSON_SCAN_COLUMNS,
+            skip_cols=reserved_catalog_columns(config),
+            json_value_path_map={},
+            scan_row_limit=50000,
+            metrics_row_limit=50000,
+            time_from_dt=window_from,
+            time_to_dt=window_to,
+            catalog_scan_window=(window_from, window_to),
+            is_replay=False,
+        )
     sync_session.commit()
 
 
@@ -5274,7 +5275,7 @@ def test_inferred_types_land_only_on_untyped_scan_variables(
     sync_session: Session, project_and_type
 ):
     from tripl.core.analyzers._event_generator_variables import SCAN_PROVENANCE_DESCRIPTION
-    from tripl.worker.tasks.metrics.catalog_sync import _apply_inferred_types
+    from tripl.worker.tasks.metrics.catalog_sync import _apply_inferred_types, _branch_variables
 
     project, _et, _fds = project_and_type
 
@@ -5301,9 +5302,7 @@ def test_inferred_types_land_only_on_untyped_scan_variables(
     excluded = variable("payload.cart.flag", excluded_from_scans=True)
 
     typed = _apply_inferred_types(
-        sync_session,
-        project_id=project.id,
-        branch_id=None,
+        _branch_variables(sync_session, project_id=project.id, branch_id=None),
         types={
             "payload": {
                 "cart.qty": ("json", {"type": "array"}),
@@ -5412,7 +5411,9 @@ def test_type_backfill_takes_only_untyped_observed_scan_variables_a_batch_at_a_t
     sync_session: Session, project_and_type
 ):
     from tripl.worker.tasks.metrics.catalog_sync import (
+        _branch_variables,
         _mark_type_checked,
+        _observed_ranges,
         _type_backfill_candidates,
     )
 
@@ -5449,9 +5450,8 @@ def test_type_backfill_takes_only_untyped_observed_scan_variables_a_batch_at_a_t
 
     def candidates(limit: int) -> list[tuple[str, str]]:
         return _type_backfill_candidates(
-            sync_session,
-            project_id=project.id,
-            branch_id=None,
+            _branch_variables(sync_session, project_id=project.id, branch_id=None),
+            _observed_ranges(sync_session, project_id=project.id, branch_id=None),
             json_columns={"payload"},
             limit=limit,
         )
@@ -5461,9 +5461,7 @@ def test_type_backfill_takes_only_untyped_observed_scan_variables_a_batch_at_a_t
     first = candidates(2)
     assert first == [("payload", "a.one"), ("payload", "a.three")]
     stamped = _mark_type_checked(
-        sync_session,
-        project_id=project.id,
-        branch_id=None,
+        _branch_variables(sync_session, project_id=project.id, branch_id=None),
         tokens={f"{column}.{path}" for column, path in first},
     )
     sync_session.commit()

@@ -56,6 +56,7 @@ from tripl.models.signal_triage import SignalTriage
 from tripl.services import signal_triage_service
 from tripl.services._signal_verdict_read import VERDICT_ACTIONS
 from tripl.services.planned_event_service import planned_event_for
+from tripl.services.source_freshness import load_settling_delay
 from tripl.worker.db import _get_sync_session
 from tripl.worker.exceptions import SoftTimeLimitExceeded
 from tripl.worker.registry import worker_task
@@ -86,7 +87,6 @@ from tripl.worker.tasks.metrics.dry_run_scopes import (
     signals_of,
     sort_rows,
 )
-from tripl.worker.tasks.metrics.signals import _ingestion_settling_delay
 from tripl.worker.utils.advisory_lock import release_advisory_lock, try_acquire_advisory_lock
 
 logger = logging.getLogger(__name__)
@@ -267,10 +267,6 @@ class _Scope:
     scan_covered: set[datetime] | None = None
 
 
-def _settling(session: Session, project_id: uuid.UUID) -> timedelta:
-    return _ingestion_settling_delay(session, project_id)
-
-
 def _build_context(
     session: Session,
     job: Job,
@@ -309,7 +305,7 @@ def _build_context(
         history_from=history_from,
         covered=covered,
         overrides=overrides,
-        settling_buckets=settling_buckets_for(delta, _settling(session, job.project_id)),
+        settling_buckets=settling_buckets_for(delta, load_settling_delay(session, job.project_id)),
     )
 
 
@@ -616,7 +612,7 @@ def _run(
         scopes = _enumerate_scopes(
             score_session, job, contexts, sides, beat=lambda: _progress(job_session, job_id)
         )
-        settling = _settling(score_session, job.project_id)
+        settling = load_settling_delay(score_session, job.project_id)
         window_start = min(ctx.window_start for ctx in contexts)
         window_end = max(ctx.window_end for ctx in contexts)
         planned_events = list(

@@ -814,9 +814,9 @@ describe('AlertDeliveryRow deep link', () => {
   })
 })
 
-// A telegram delivery carries up to 8 items (_MAX_ITEMS_PER_DELIVERY), and every
+// A delivery carries every scope its rule matched, and every
 // one of those lines printed the same delivery-keyed URL. Landing on the row was
-// therefore landing on 8 siblings with nothing marking the one the message
+// therefore landing on all the siblings with nothing marking the one the message
 // quoted. `?item=<scope_type>:<scope_ref>` names it.
 describe('AlertDeliveryRow per-item anchor', () => {
   const sent = () => mockDelivery({ status: 'sent', error_message: null, matched_count: 3 })

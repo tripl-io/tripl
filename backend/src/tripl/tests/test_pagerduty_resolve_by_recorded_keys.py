@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
+from tripl.outbound import pagerduty
 from tripl.tests._pagerduty_teams import _capture_pagerduty, _queued_resolves, _seed_delivery
 from tripl.worker.tasks import alerts, alerts_pagerduty
 
@@ -23,7 +24,7 @@ def test_a_recorded_key_is_queued_and_resolved_in_every_status(
     with sync_session_factory() as session:
         delivery = _seed_delivery(session, destination_type="pagerduty", group_ids=[paged, unsent])
         delivery.status = status
-        delivery.payload_snapshot = {alerts_pagerduty.DEDUP_KEYS_SNAPSHOT_KEY: [f"tripl-{paged}"]}
+        delivery.payload_snapshot = {pagerduty.DEDUP_KEYS_SNAPSHOT_KEY: [f"tripl-{paged}"]}
         session.commit()
         project_id = delivery.project_id
 
@@ -60,17 +61,17 @@ def test_a_resolve_recorded_during_the_send_survives_it(
                 assert row is not None
                 row.payload_snapshot = {
                     **row.payload_snapshot,
-                    alerts_pagerduty.RESOLVED_KEYS_SNAPSHOT_KEY: [triggered[0]],
+                    pagerduty.RESOLVED_KEYS_SNAPSHOT_KEY: [triggered[0]],
                 }
                 other.commit()
             if second_event == "refused":
                 raise ValueError("HTTP 500")
         return 202, None
 
-    monkeypatch.setattr(alerts, "_post_json_with_status", post)
+    monkeypatch.setattr("tripl.outbound.http.post_json_with_status", post)
     alerts.send_alert_delivery.run(str(delivery_id))
 
     with sync_session_factory() as session:
         row = session.get(AlertDelivery, delivery_id)
         assert row is not None
-        assert row.payload_snapshot[alerts_pagerduty.RESOLVED_KEYS_SNAPSHOT_KEY] == [triggered[0]]
+        assert row.payload_snapshot[pagerduty.RESOLVED_KEYS_SNAPSHOT_KEY] == [triggered[0]]

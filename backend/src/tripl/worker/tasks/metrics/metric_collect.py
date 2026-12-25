@@ -1,12 +1,11 @@
 """Worker task that collects per-bucket values for catalog MetricDefinitions.
 
 Mirrors ``collect_metrics`` (event metrics) but writes Float values into
-``metric_values`` / ``metric_value_breakdowns`` for one ``MetricDefinition`` per
-run. Three kinds are supported:
+``metric_values`` / ``metric_value_breakdowns``. Three kinds are supported:
 
 * ``fact`` -- an aggregation over a column of a separately-defined ``FactTable``,
-  via ``adapter.get_time_bucketed_aggregate`` (+ optional per-dimension
-  breakdowns via ``get_time_bucketed_aggregate_breakdown``). ``single`` collects
+  collected only by ``collect_fact_metrics_batch``, which shares one warehouse
+  scan between the metrics of a fact table. ``single`` collects
   one operand series; ``ratio`` divides a numerator series by a denominator
   series (each operand a — possibly different — FactTable). The base query, time
   column and data source are taken from the referenced FactTable; a named row
@@ -55,12 +54,12 @@ from tripl import cache
 from tripl.core.adapters.base import AggregateSpec, BaseAdapter, rank_top_n_once
 from tripl.core.adapters.measure_validator import (
     SqlDialect,
-    coerce_aggregation,
     dialect_for_db_type,
     requires_measure,
     validate_select_sql,
 )
 from tripl.core.bucketing import floor_to_bucket, to_utc
+from tripl.core.bulk_rows import delete_window
 from tripl.core.collection_progress import collection_progress_to
 from tripl.core.intervals import IntervalSpec, get_interval
 from tripl.models.data_source import DataSource
@@ -88,6 +87,7 @@ from tripl.models.metric_definition import (
 )
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.metric_value import MetricValue
+from tripl.models.metric_value_breakdown import MetricValueBreakdown
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.services.data_source_scope import data_source_out_of_project_scope
@@ -97,9 +97,7 @@ from tripl.worker.registry import worker_task
 from tripl.worker.tasks._errors import ScanError, user_facing_error
 from tripl.worker.tasks.metrics._fact_conditions import (
     _breakdown_population_filter,
-    _conditions_from_config,
     _config_str,
-    _config_str_list,
     _fact_operand_measure,
     _FactOperand,
     _filtered_fact_query,
@@ -118,8 +116,6 @@ from tripl.worker.tasks.metrics._helpers import (
 from tripl.worker.tasks.metrics.detect import recalculate_collected_metric_anomalies
 from tripl.worker.tasks.metrics.generation import _iter_window_chunks
 from tripl.worker.tasks.metrics.metric_rows import (
-    _delete_metric_value_breakdowns_window,
-    _delete_metric_values_window,
     _upsert_metric_value_breakdown_rows,
     _upsert_metric_values_rows,
 )
@@ -645,7 +641,7 @@ def _dialect_for_data_source(ds: DataSource) -> SqlDialect:
 
 
 def _load_fact_table(
-    session: Session, fact_table_id: uuid.UUID | None, *, project_id: uuid.UUID
+    session: Session, fact_table_id: uuid.UUID, *, project_id: uuid.UUID
 ) -> FactTable:
     """Load a bound FactTable for a fact metric or raise a ``ScanError``.
 
@@ -653,9 +649,6 @@ def _load_fact_table(
     the loaded fact table's ``project_id`` is checked against the metric's
     ``project_id`` as defence in depth against a cross-project reference.
     """
-    if fact_table_id is None:
-        msg = "fact metric requires a fact_table_id"
-        raise ScanError(msg)
     fact_table = session.get(FactTable, fact_table_id)
     if fact_table is None:
         msg = f"FactTable {fact_table_id} for fact metric not found"
@@ -679,17 +672,11 @@ def _aggregate_fact_window(
     interval_code: str,
     chunk_from: datetime,
     chunk_to: datetime,
-) -> tuple[dict[datetime, float], str, str | None]:
-    """Run one fact operand's bucketed aggregate over a chunk window.
+) -> dict[datetime, float]:
+    """One draft fact operand's per-bucket values, for the metric series preview.
 
-    Returns ``(values_by_bucket, base_query, validated_measure)`` so a SINGLE
-    caller can reuse the base query / measure for its breakdown pass.
-
-    ``allowed_columns`` is the caller's one-per-metric introspection of the RAW
-    fact SQL. It is resolved by the caller, not here: this function runs once per
-    chunk, and the guards below must also hold for a ``count`` metric, which
-    needs no measure and so used to reach the warehouse with nothing validated at
-    all. Mirrors ``_resolve_batch_operand`` on the batched path.
+    ``allowed_columns`` is the caller's introspection of the RAW fact SQL. Applies
+    the guards of ``_resolve_batch_operand``, so a draft fails like the collection.
     """
     base_query = _resolve_fact_operand_query(fact_table, operand, dialect=dialect)
     measure = _fact_operand_measure(operand)
@@ -709,15 +696,11 @@ def _aggregate_fact_window(
     # nothing rechecked them here, so a column dropped or renamed in the
     # warehouse since compiled into a query that failed deep inside the worker.
     _validate_condition_columns(operand, allowed_columns=allowed_columns)
-    _cols, _json_value_names, rows = adapter.get_time_bucketed_aggregate(
+    _cols, rows = adapter.get_time_bucketed_multi_aggregate(
         base_query,
         fact_table.timestamp_column,
         interval_code,
-        operand.aggregation,
-        measure,
-        [],
-        [],
-        None,
+        [AggregateSpec("_value", operand.aggregation, measure)],
         chunk_from,
         chunk_to,
         limit=metric_query_fetch_limit(),
@@ -732,13 +715,11 @@ def _aggregate_fact_window(
     for row in rows:
         cell = row[-1]
         if cell is None:
-            # A bucket whose aggregate cell is NULL (``sum``/``avg`` over rows
-            # that are all NULL for the measure) records an ABSENT bucket, the
-            # same reading ``_index_multi_aggregate`` gives it on the batched
-            # path — not a ``float(None)`` TypeError that fails the whole chunk.
+            # ``sum``/``avg`` over rows that are all NULL for the measure: an ABSENT
+            # bucket, as in the stored series (``_GroupScans.series``).
             continue
         values[_coerce_bucket(row[0], interval_code)] = _coerce_value(cell)
-    return values, base_query, measure
+    return values
 
 
 def _metric_breakdown_columns(definition: MetricDefinition) -> list[str]:
@@ -764,237 +745,6 @@ def _metric_breakdown_columns(definition: MetricDefinition) -> list[str]:
     return breakdown_columns
 
 
-def _ratio_breakdown_value(
-    numerator_cell: object,
-    denominator_cell: object,
-) -> float | None:
-    """Compute one grouped ratio cell with the same zero-safe semantics as values."""
-    denominator = 0.0 if denominator_cell is None else _coerce_value(denominator_cell)
-    if denominator == 0:
-        return None
-    numerator = 0.0 if numerator_cell is None else _coerce_value(numerator_cell)
-    return numerator / denominator
-
-
-def _append_ratio_breakdown_rows(
-    rows_out: list[dict[str, object]],
-    *,
-    definition: MetricDefinition,
-    rows: list[tuple[object, ...]],
-    interval_code: str,
-    time_from: datetime,
-    time_to: datetime,
-    breakdown_column: str,
-    numerator_index: int,
-    denominator_index: int,
-) -> None:
-    """Append finite ratio rows from one multi-aggregate breakdown result."""
-    compare_from = to_utc(time_from)
-    compare_to = to_utc(time_to)
-    for row in rows:
-        bucket = _coerce_bucket(row[0], interval_code)
-        if not (compare_from <= bucket < compare_to):
-            continue
-        value = _ratio_breakdown_value(row[numerator_index], row[denominator_index])
-        if value is None:
-            continue
-        rows_out.append(
-            {
-                "id": uuid.uuid4(),
-                "metric_definition_id": definition.id,
-                "scan_config_id": None,
-                "bucket": bucket,
-                "breakdown_column": breakdown_column,
-                "breakdown_value": _fact_breakdown_value(row[1]),
-                "is_other": bool(row[2]),
-                "value": value,
-            }
-        )
-
-
-def _collect_fact_breakdown_rows(
-    session: Session,
-    *,
-    adapter: BaseAdapter,
-    definition: MetricDefinition,
-    base_query: str,
-    time_column: str,
-    interval_code: str,
-    agg: MetricAggregation,
-    measure_column: str | None,
-    allowed_columns: set[str],
-    chunk_from: datetime,
-    chunk_to: datetime,
-) -> int:
-    """Collect per-dimension breakdown values for a single fact-metric chunk.
-
-    Each configured breakdown column (plus the optional app-version / platform
-    columns) runs one ``get_time_bucketed_aggregate_breakdown`` query. Rows are
-    window-deleted then UPSERTed so re-runs do not duplicate. Returns the number
-    of breakdown rows written.
-
-    The breakdown dimensions are held to the caller's ``allowed_columns``. Nothing
-    validates them against the fact table when the metric is SAVED — see
-    ``_validate_breakdown_columns`` — and a ``count`` metric needs no measure, so
-    nothing on this path had ever introspected the table at all.
-    """
-    breakdown_columns = _metric_breakdown_columns(definition)
-    if not breakdown_columns:
-        return 0
-    _validate_breakdown_columns(breakdown_columns, allowed_columns=allowed_columns)
-
-    rows_out: list[dict[str, object]] = []
-    for column in breakdown_columns:
-        _cols, _json_value_names, rows = adapter.get_time_bucketed_aggregate_breakdown(
-            base_query,
-            time_column,
-            interval_code,
-            agg,
-            measure_column,
-            column,
-            [column],
-            [],
-            None,
-            chunk_from,
-            chunk_to,
-            values_limit=definition.breakdown_values_limit,
-            limit=metric_query_fetch_limit(),
-        )
-        rows = _reject_truncated_rows(
-            rows,
-            what=f"Fact metric breakdown {column!r}",
-            chunk_from=chunk_from,
-            chunk_to=chunk_to,
-        )
-        for row in rows:
-            cell = row[-1]
-            if cell is None:
-                # An all-NULL group records an absent value, exactly as the
-                # batched breakdown pass does (``_assemble_single_metric``).
-                continue
-            rows_out.append(
-                {
-                    "id": uuid.uuid4(),
-                    "metric_definition_id": definition.id,
-                    "scan_config_id": None,
-                    "bucket": _coerce_bucket(row[0], interval_code),
-                    "breakdown_column": column,
-                    "breakdown_value": _fact_breakdown_value(row[1]),
-                    "is_other": bool(row[2]),
-                    "value": _coerce_value(cell),
-                }
-            )
-
-    _delete_metric_value_breakdowns_window(
-        session,
-        metric_definition_id=definition.id,
-        time_from=chunk_from,
-        time_to=chunk_to,
-    )
-    # The upsert's own return, not ``len(rows_out)``: it drops non-finite values
-    # first, and the count the task reports has to be what was stored.
-    return _upsert_metric_value_breakdown_rows(session, rows=rows_out)
-
-
-def _collect_fact_ratio_breakdown_rows(
-    session: Session,
-    *,
-    adapter: BaseAdapter,
-    definition: MetricDefinition,
-    fact_table: FactTable,
-    numerator_op: _FactOperand,
-    denominator_op: _FactOperand,
-    dialect: SqlDialect,
-    interval_code: str,
-    chunk_from: datetime,
-    chunk_to: datetime,
-) -> int:
-    """Collect same-table ratio breakdown values for one fact-metric chunk.
-
-    Holds the breakdown dimensions to the fact table's columns for the same reason
-    ``_collect_fact_breakdown_rows`` does; the guard belongs on every path that turns
-    a configured dimension into a warehouse query, not just the SINGLE one.
-    """
-    breakdown_columns = _metric_breakdown_columns(definition)
-    if not breakdown_columns:
-        return 0
-
-    allowed_columns = {column.name for column in adapter.get_columns(fact_table.sql)}
-    _validate_breakdown_columns(breakdown_columns, allowed_columns=allowed_columns)
-    numerator_measure, numerator_filter = _resolve_batch_operand(
-        numerator_op,
-        fact_table=fact_table,
-        allowed_columns=allowed_columns,
-        dialect=dialect,
-    )
-    denominator_measure, denominator_filter = _resolve_batch_operand(
-        denominator_op,
-        fact_table=fact_table,
-        allowed_columns=allowed_columns,
-        dialect=dialect,
-    )
-
-    base_query = _filtered_fact_query(
-        fact_table.sql,
-        _breakdown_population_filter(
-            (numerator_filter, denominator_filter),
-            values_limit=definition.breakdown_values_limit,
-        ),
-    )
-    rows_out: list[dict[str, object]] = []
-    for column in breakdown_columns:
-        registry = _SpecRegistry()
-        numerator_key = registry.register(
-            aggregation=numerator_op.aggregation,
-            measure=numerator_measure,
-            filter_sql=numerator_filter,
-        )
-        denominator_key = registry.register(
-            aggregation=denominator_op.aggregation,
-            measure=denominator_measure,
-            filter_sql=denominator_filter,
-        )
-        col_names, rows = adapter.get_time_bucketed_multi_aggregate_breakdown(
-            base_query,
-            fact_table.timestamp_column,
-            interval_code,
-            column,
-            registry.specs,
-            chunk_from,
-            chunk_to,
-            values_limit=definition.breakdown_values_limit,
-            limit=metric_query_fetch_limit(),
-        )
-        rows = _reject_truncated_rows(
-            rows,
-            what=f"Ratio metric breakdown {column!r}",
-            chunk_from=chunk_from,
-            chunk_to=chunk_to,
-        )
-        index_by_name = {name: index for index, name in enumerate(col_names)}
-        _append_ratio_breakdown_rows(
-            rows_out,
-            definition=definition,
-            rows=list(rows),
-            interval_code=interval_code,
-            time_from=chunk_from,
-            time_to=chunk_to,
-            breakdown_column=column,
-            numerator_index=index_by_name[numerator_key],
-            denominator_index=index_by_name[denominator_key],
-        )
-
-    _delete_metric_value_breakdowns_window(
-        session,
-        metric_definition_id=definition.id,
-        time_from=chunk_from,
-        time_to=chunk_to,
-    )
-    # The upsert's own return, not ``len(rows_out)``: it drops non-finite values
-    # first, and the count the task reports has to be what was stored.
-    return _upsert_metric_value_breakdown_rows(session, rows=rows_out)
-
-
 def _resolve_fact_composition(definition: MetricDefinition) -> MetricComposition:
     """Coerce a fact metric's composition, defaulting an unset value to single."""
     if definition.composition is None:
@@ -1004,315 +754,12 @@ def _resolve_fact_composition(definition: MetricDefinition) -> MetricComposition
     return MetricComposition(definition.composition)
 
 
-def _collect_fact(
-    session: Session,
-    *,
-    definition: MetricDefinition,
-    window: tuple[datetime, datetime] | None = None,
-    manual_backfill: bool = False,
-) -> dict[str, object]:
-    """Collect a ``fact`` metric: an aggregation over a FactTable per bucket.
-
-    SINGLE collects one operand series (+ optional per-dimension breakdowns).
-    RATIO divides a numerator series by a denominator series (each over a —
-    possibly different — FactTable); a zero/absent denominator maps to ``None``
-    (divide-by-zero), which the NOT-NULL row builder drops. ``window`` overrides
-    the resume window for a manual backfill; ``manual_backfill`` marks that
-    window a "collect now" slice, which may only reach FURTHER BACK than the
-    metric's own resume point (see ``_effective_value_window``).
-    """
-    if definition.interval is None:
-        msg = "fact metric requires an interval"
-        raise ScanError(msg)
-    interval_spec = get_interval(definition.interval)
-    delta = interval_spec.delta
-    time_from, time_to = _effective_value_window(
-        session,
-        metric_definition_id=definition.id,
-        interval_code=interval_spec.code,
-        window_override=window,
-        manual_backfill=manual_backfill,
-    )
-    composition = _resolve_fact_composition(definition)
-    if composition is MetricComposition.ratio:
-        summary = _collect_fact_ratio(
-            session,
-            definition=definition,
-            interval_spec=interval_spec,
-            delta=delta,
-            time_from=time_from,
-            time_to=time_to,
-        )
-    else:
-        summary = _collect_fact_single(
-            session,
-            definition=definition,
-            interval_spec=interval_spec,
-            delta=delta,
-            time_from=time_from,
-            time_to=time_to,
-        )
-    # Private orchestration metadata: the task removes it before returning its
-    # public summary and persists it as source-grid progress even for zero rows.
-    summary["_collection_window_to"] = time_to
-    return summary
-
-
-def _collect_fact_single(
-    session: Session,
-    *,
-    definition: MetricDefinition,
-    interval_spec: IntervalSpec,
-    delta: timedelta,
-    time_from: datetime,
-    time_to: datetime,
-) -> dict[str, object]:
-    """Collect a single-operand fact metric (agg(measure) per bucket + breakdowns)."""
-    if definition.aggregation is None:
-        msg = "single fact metric requires an aggregation"
-        raise ScanError(msg)
-    config = definition.config or {}
-    fact_table = _load_fact_table(
-        session, definition.fact_table_id, project_id=definition.project_id
-    )
-    operand = _FactOperand(
-        fact_table_id=fact_table.id,
-        aggregation=coerce_aggregation(definition.aggregation),
-        measure_column=_config_str(config, "measure_column"),
-        distinct_column=_config_str(config, "distinct_column"),
-        row_filters=tuple(_config_str_list(config, "row_filters")),
-        filter_sql=_config_str(config, "filter_sql"),
-        conditions=_conditions_from_config(config),
-    )
-    ds = session.get(DataSource, fact_table.data_source_id)
-    if ds is None:
-        msg = "DataSource for fact metric not found"
-        raise ScanError(msg)
-    # ``_load_fact_table`` scoped the fact TABLE to this project; this scopes the
-    # warehouse credential behind it, which nothing else on this path does.
-    _reject_foreign_data_source(session, project_id=definition.project_id, data_source=ds)
-    interval_code = interval_spec.code
-    dialect = _dialect_for_data_source(ds)
-
-    adapter = _build_adapter(ds)
-    total_values = 0
-    total_breakdowns = 0
-    try:
-        adapter.test_connection()
-        # One introspection per metric, taken from the RAW fact SQL rather than
-        # the operand's filtered wrapper: a condition column is compiled INTO
-        # that wrapper's WHERE clause, so probing the wrapper would fail at the
-        # warehouse before ``_validate_condition_columns`` could name the column.
-        # It is the same source the batched path introspects, and the call also
-        # arms the adapter's own ``_validate_column`` membership check, which a
-        # ``count`` metric's breakdown query has no other way to get.
-        allowed_columns = {column.name for column in adapter.get_columns(fact_table.sql)}
-        chunks = _iter_window_chunks(
-            time_from,
-            time_to,
-            interval_delta=delta,
-            chunk_interval_code=definition.replay_chunk_interval,
-        )
-        # Rank top-N breakdown values once over the whole window.
-        # That pre-query is not chunked: it is the one statement spanning it.
-        with rank_top_n_once(adapter, time_from, time_to):
-            for chunk_from, chunk_to in chunks:
-                values, base_query, measure = _aggregate_fact_window(
-                    adapter,
-                    fact_table=fact_table,
-                    operand=operand,
-                    allowed_columns=allowed_columns,
-                    dialect=dialect,
-                    interval_code=interval_code,
-                    chunk_from=chunk_from,
-                    chunk_to=chunk_to,
-                )
-                value_rows = _build_metric_value_rows(
-                    metric_definition_id=definition.id,
-                    scan_config_id=None,
-                    values=values,
-                )
-                _delete_metric_values_window(
-                    session,
-                    metric_definition_id=definition.id,
-                    time_from=chunk_from,
-                    time_to=chunk_to,
-                )
-                total_values += _upsert_metric_values_rows(session, rows=value_rows)
-                total_breakdowns += _collect_fact_breakdown_rows(
-                    session,
-                    adapter=adapter,
-                    definition=definition,
-                    base_query=base_query,
-                    time_column=fact_table.timestamp_column,
-                    interval_code=interval_code,
-                    agg=operand.aggregation,
-                    measure_column=measure,
-                    allowed_columns=allowed_columns,
-                    chunk_from=chunk_from,
-                    chunk_to=chunk_to,
-                )
-                session.commit()
-    finally:
-        adapter.close()
-
-    return {"values": total_values, "breakdown_values": total_breakdowns}
-
-
-def _collect_fact_ratio(
-    session: Session,
-    *,
-    definition: MetricDefinition,
-    interval_spec: IntervalSpec,
-    delta: timedelta,
-    time_from: datetime,
-    time_to: datetime,
-) -> dict[str, object]:
-    """Collect a ratio fact metric: numerator / denominator per bucket.
-
-    Each operand may reference a different FactTable / data source, so a separate
-    adapter is built per operand. The two series are divided via
-    ``evaluate_composition``; divide-by-zero buckets map to ``None`` and are
-    dropped by the NOT-NULL row builder. Breakdown rows are supported for the
-    same-table case: both operand aggregates are sliced by the same dimension
-    values in one grouped query, then divided per ``(bucket, value)``.
-    """
-    config = definition.config or {}
-    numerator_raw = config.get("numerator")
-    denominator_raw = config.get("denominator")
-    if not isinstance(numerator_raw, Mapping) or not isinstance(denominator_raw, Mapping):
-        msg = "ratio fact metric requires numerator and denominator operands in config"
-        raise ScanError(msg)
-    numerator_op = _operand_from_config(numerator_raw)
-    denominator_op = _operand_from_config(denominator_raw)
-    numerator_ft = _load_fact_table(
-        session, numerator_op.fact_table_id, project_id=definition.project_id
-    )
-    denominator_ft = _load_fact_table(
-        session, denominator_op.fact_table_id, project_id=definition.project_id
-    )
-    numerator_ds = session.get(DataSource, numerator_ft.data_source_id)
-    denominator_ds = session.get(DataSource, denominator_ft.data_source_id)
-    if numerator_ds is None or denominator_ds is None:
-        msg = "DataSource for fact ratio operand not found"
-        raise ScanError(msg)
-    # Both operands, because they may sit on different warehouses and either one
-    # is a credential this collection is about to open.
-    for operand_ds in (numerator_ds, denominator_ds):
-        _reject_foreign_data_source(
-            session, project_id=definition.project_id, data_source=operand_ds
-        )
-    breakdown_columns = _metric_breakdown_columns(definition)
-    if breakdown_columns and numerator_ft.id != denominator_ft.id:
-        msg = (
-            "ratio fact metric breakdowns require numerator and denominator "
-            "to use the same fact table"
-        )
-        raise ScanError(msg)
-    interval_code = interval_spec.code
-    numerator_dialect = _dialect_for_data_source(numerator_ds)
-    denominator_dialect = _dialect_for_data_source(denominator_ds)
-
-    numerator_adapter = _build_adapter(numerator_ds)
-    total_values = 0
-    total_breakdowns = 0
-    try:
-        denominator_adapter = _build_adapter(denominator_ds)
-        try:
-            numerator_adapter.test_connection()
-            denominator_adapter.test_connection()
-            # One introspection per operand, from the RAW fact SQL — see
-            # ``_collect_fact_single``. Each operand gets its own, because the two
-            # may reference different fact tables on different data sources; and
-            # each adapter needs its own ``_allowed_columns`` armed regardless,
-            # since they are separate instances even for a same-table ratio.
-            numerator_allowed = {
-                column.name for column in numerator_adapter.get_columns(numerator_ft.sql)
-            }
-            denominator_allowed = {
-                column.name for column in denominator_adapter.get_columns(denominator_ft.sql)
-            }
-            chunks = _iter_window_chunks(
-                time_from,
-                time_to,
-                interval_delta=delta,
-                chunk_interval_code=definition.replay_chunk_interval,
-            )
-            # Rank top-N breakdown values once over the whole window;
-            # only the numerator adapter serves the ratio breakdown pass. That
-            # pre-query is not chunked: it is the one statement spanning it.
-            with rank_top_n_once(numerator_adapter, time_from, time_to):
-                for chunk_from, chunk_to in chunks:
-                    numerator_values, _nq, _nm = _aggregate_fact_window(
-                        numerator_adapter,
-                        fact_table=numerator_ft,
-                        operand=numerator_op,
-                        allowed_columns=numerator_allowed,
-                        dialect=numerator_dialect,
-                        interval_code=interval_code,
-                        chunk_from=chunk_from,
-                        chunk_to=chunk_to,
-                    )
-                    denominator_values, _dq, _dm = _aggregate_fact_window(
-                        denominator_adapter,
-                        fact_table=denominator_ft,
-                        operand=denominator_op,
-                        allowed_columns=denominator_allowed,
-                        dialect=denominator_dialect,
-                        interval_code=interval_code,
-                        chunk_from=chunk_from,
-                        chunk_to=chunk_to,
-                    )
-                    values = evaluate_composition(
-                        MetricComposition.ratio,
-                        numerator=numerator_values,
-                        denominator=denominator_values,
-                    )
-                    value_rows = _build_metric_value_rows(
-                        metric_definition_id=definition.id,
-                        scan_config_id=None,
-                        values=values,
-                    )
-                    _delete_metric_values_window(
-                        session,
-                        metric_definition_id=definition.id,
-                        time_from=chunk_from,
-                        time_to=chunk_to,
-                    )
-                    total_values += _upsert_metric_values_rows(session, rows=value_rows)
-                    if breakdown_columns:
-                        total_breakdowns += _collect_fact_ratio_breakdown_rows(
-                            session,
-                            adapter=numerator_adapter,
-                            definition=definition,
-                            fact_table=numerator_ft,
-                            numerator_op=numerator_op,
-                            denominator_op=denominator_op,
-                            dialect=numerator_dialect,
-                            interval_code=interval_code,
-                            chunk_from=chunk_from,
-                            chunk_to=chunk_to,
-                        )
-                    session.commit()
-        finally:
-            denominator_adapter.close()
-    finally:
-        numerator_adapter.close()
-
-    return {"values": total_values, "breakdown_values": total_breakdowns}
-
-
 # ── batched fact collection ──────────────────────────────────────────────────
 #
-# The per-metric path above runs one warehouse query per metric (per operand for
-# a ratio, plus one per breakdown column). The batched path below collapses every
-# fact metric of a fact table into ONE multi-aggregate scan (plus one scan per
-# distinct breakdown dimension), turning each per-metric row filter into a
-# per-aggregate conditional so metrics with different filters still share one
-# scan (all but a limited breakdown's, see ``_BreakdownScanKey``). The per-bucket
-# VALUES are identical to the per-metric path: an unfiltered aggregate over the fact
-# SQL equals the single-aggregate path, and a conditional aggregate equals the same
-# aggregate over the row-filtered subquery.
+# Every fact metric of a fact table shares ONE multi-aggregate scan (plus one scan
+# per distinct breakdown dimension). A metric's row filter becomes a per-aggregate
+# conditional, so metrics with different filters still share the scan (all but a
+# limited breakdown's, see ``_BreakdownScanKey``).
 
 
 # A spec's dedup identity: same aggregation, same measure/distinct column and
@@ -1365,9 +812,9 @@ class _SpecRegistry:
 # A breakdown scan is keyed by (fact table, column, values_limit, ranking window,
 # ranking filter). A limited breakdown folds its tail into "Other", so it can only be
 # shared by metrics that rank the same rows: same limit, same collection window, same
-# row filter — the population the per-metric collectors rank too. An unlimited one
-# ranks nothing and keeps ``None`` for both, sharing one scan across windows and
-# filters. The per-spec aggregate columns are layered on top of the shared GROUP BY.
+# row filter. An unlimited one ranks nothing and keeps ``None`` for both, sharing one
+# scan across windows and filters. The per-spec aggregate columns are layered on top of
+# the shared GROUP BY.
 _BreakdownScanKey = tuple[uuid.UUID, str, int | None, tuple[datetime, datetime] | None, str | None]
 
 
@@ -1390,83 +837,80 @@ def _breakdown_scan_key(
 
 @dataclass(frozen=True)
 class _BreakdownPlan:
-    """One breakdown dimension a single metric reads from a shared scan."""
+    """One breakdown dimension a metric reads from a shared scan."""
 
     column: str
     scan_key: _BreakdownScanKey
-    spec_key: str
+    #: One key per operand, in operand order.
+    spec_keys: tuple[str, ...]
 
 
 @dataclass(frozen=True)
-class _RatioBreakdownPlan:
-    """One breakdown dimension a ratio metric reads from a shared scan."""
+class _MetricPlan:
+    """Which shared aggregates one metric is assembled from."""
 
-    column: str
-    scan_key: _BreakdownScanKey
-    numerator_key: str
-    denominator_key: str
-
-
-@dataclass(frozen=True)
-class _SingleMetricPlan:
     definition: MetricDefinition
-    fact_table_id: uuid.UUID
-    spec_key: str
+    #: ``(fact table, spec key)``: one operand, or a ratio's numerator and denominator.
+    operands: tuple[tuple[uuid.UUID, str], ...]
     window: tuple[datetime, datetime]
     breakdowns: tuple[_BreakdownPlan, ...]
 
 
-@dataclass(frozen=True)
-class _RatioMetricPlan:
-    definition: MetricDefinition
-    numerator_fact_table_id: uuid.UUID
-    numerator_key: str
-    denominator_fact_table_id: uuid.UUID
-    denominator_key: str
-    window: tuple[datetime, datetime]
-    breakdowns: tuple[_RatioBreakdownPlan, ...]
+@dataclass
+class _SharedScan:
+    """One shared warehouse scan: planned aggregates, then what they returned."""
+
+    #: Cells before the aggregates in a row: the bucket, then a breakdown's value
+    #: and ``is_other``.
+    group_columns: int
+    registry: _SpecRegistry = field(default_factory=_SpecRegistry)
+    #: Every chunk's rows, one cell per registered spec after the group columns.
+    #: Chunks are interval-aligned, so no bucket straddles two of them.
+    rows: list[tuple[object, ...]] = field(default_factory=list)
+    #: Failures by spec key.
+    errors: dict[str, Exception] = field(default_factory=dict)
+
+    def position(self, key: str) -> int:
+        """Where ``key``'s aggregate sits in a row."""
+        return self.group_columns + [spec.key for spec in self.registry.specs].index(key)
 
 
-def _index_multi_aggregate(
-    col_names: list[str], rows: list[tuple[object, ...]], interval_code: str
-) -> dict[str, dict[datetime, float]]:
-    """Index a multi-aggregate result into ``{spec_key: {bucket: value}}``.
+@dataclass
+class _GroupScans:
+    """Every shared scan of one interval group."""
 
-    ``col_names`` is ``["bucket", key1, key2, ...]``. ``NULL`` cells (a
-    conditional aggregate over an empty group, e.g. ``avgIf`` with no matching
-    rows) are skipped so the bucket reads as absent for that key — matching the
-    per-metric path, where a filtered scan would not emit that bucket at all.
-    """
-    out: dict[str, dict[datetime, float]] = {name: {} for name in col_names[1:]}
-    for row in rows:
-        bucket = _coerce_bucket(row[0], interval_code)
-        for index, name in enumerate(col_names[1:], start=1):
-            cell = row[index]
-            if cell is None:
-                continue
-            out[name][bucket] = _coerce_value(cell)
-    return out
+    interval_code: str
+    facts: defaultdict[uuid.UUID, _SharedScan] = field(
+        default_factory=lambda: defaultdict(lambda: _SharedScan(group_columns=1))
+    )
+    breakdowns: defaultdict[_BreakdownScanKey, _SharedScan] = field(
+        default_factory=lambda: defaultdict(lambda: _SharedScan(group_columns=3))
+    )
 
+    def error_for(self, plan: _MetricPlan) -> Exception | None:
+        """The first failure among the aggregates ``plan`` reads, main series first."""
+        reads = [(self.facts[table_id], key) for table_id, key in plan.operands]
+        reads += [
+            (self.breakdowns[breakdown.scan_key], key)
+            for breakdown in plan.breakdowns
+            for key in breakdown.spec_keys
+        ]
+        return next((scan.errors[key] for scan, key in reads if key in scan.errors), None)
 
-def _clip_series(
-    series: Mapping[datetime, float], window: tuple[datetime, datetime]
-) -> dict[datetime, float]:
-    """Restrict a per-bucket series to a metric's own ``[from, to)`` window."""
-    time_from, time_to = window
-    return {bucket: value for bucket, value in series.items() if time_from <= bucket < time_to}
-
-
-def _merge_multi_aggregate(
-    dst: dict[str, dict[datetime, float]], src: Mapping[str, dict[datetime, float]]
-) -> None:
-    """Merge one chunk's ``{spec_key: {bucket: value}}`` into the accumulator.
-
-    Chunks are interval-aligned (see ``_iter_window_chunks``), so a bucket never
-    straddles two chunks and the merged series is IDENTICAL to what a single
-    covering scan would have produced — value-identity is preserved.
-    """
-    for key, bucket_values in src.items():
-        dst.setdefault(key, {}).update(bucket_values)
+    def series(
+        self, fact_table_id: uuid.UUID, key: str, window: tuple[datetime, datetime]
+    ) -> dict[datetime, float]:
+        """One aggregate's per-bucket values inside ``window``; a NULL cell is absent."""
+        scan = self.facts[fact_table_id]
+        position = scan.position(key)
+        values: dict[datetime, float] = {}
+        for row in scan.rows:
+            # Both cells were coerced by ``_scan_fact_chunk``.
+            bucket = cast("datetime", row[0])
+            cell = cast("float | None", row[position])
+            if cell is not None and window[0] <= bucket < window[1]:
+                values[bucket] = cell
+        return values
 
 
 def _batch_chunk_interval_code(definitions: list[MetricDefinition]) -> str | None:
@@ -1474,9 +918,9 @@ def _batch_chunk_interval_code(definitions: list[MetricDefinition]) -> str | Non
 
     The batch's covering window is chunked by the most aggressive (smallest)
     chunk any member requested, so no member's warehouse scan ends up wider than
-    it would have been on the per-metric path. ``None`` (no member configures
-    chunking) keeps the legacy single covering query. Unknown codes are ignored
-    so one metric's bad config never aborts the whole group.
+    the chunk it asked for. ``None`` (no member configures chunking) keeps the
+    single covering query. Unknown codes are ignored so one metric's bad config
+    never aborts the whole group.
     """
     codes = {definition.replay_chunk_interval for definition in definitions}
     deltas: list[tuple[str, timedelta]] = []
@@ -1596,7 +1040,7 @@ class _FactBatchContext:
     #: metrics by interval alone), so an entry cached under project A used to be
     #: served to project B's metric past the check that would refuse it
     #:. The out-of-resolve readers in
-    #: ``_run_fact_interval_group`` only index ids a successful ``resolve``
+    #: ``_run_shared_scans`` only index ids a successful ``resolve``
     #: registered, so every entry they read has already been scoped.
     fact_tables: dict[uuid.UUID, FactTable] = field(default_factory=dict)
     adapters: dict[uuid.UUID, BaseAdapter] = field(default_factory=dict)
@@ -1615,9 +1059,9 @@ class _FactBatchContext:
     scoped: set[tuple[uuid.UUID, uuid.UUID]] = field(default_factory=set)
 
     def resolve(
-        self, fact_table_id: uuid.UUID | None, *, project_id: uuid.UUID
+        self, fact_table_id: uuid.UUID, *, project_id: uuid.UUID
     ) -> tuple[FactTable, BaseAdapter]:
-        fact_table = self.fact_tables.get(fact_table_id) if fact_table_id else None
+        fact_table = self.fact_tables.get(fact_table_id)
         # A cached table is reused only for its own project; for any other the
         # load runs again and ``_load_fact_table`` refuses it.
         if fact_table is None or fact_table.project_id != project_id:
@@ -1677,309 +1121,174 @@ class _FactBatchContext:
             adapter.close()
 
 
-def _plan_single_metric(
-    context: _FactBatchContext,
-    *,
-    definition: MetricDefinition,
-    window: tuple[datetime, datetime],
-    ft_registries: dict[uuid.UUID, _SpecRegistry],
-    bd_registries: dict[_BreakdownScanKey, _SpecRegistry],
-) -> _SingleMetricPlan:
-    """Resolve a single-operand fact metric into a shared-scan plan."""
+def _fact_metric_operands(definition: MetricDefinition) -> tuple[_FactOperand, ...]:
+    """The operands a fact metric aggregates: one, or a ratio's two in order."""
+    config = definition.config or {}
+    if _resolve_fact_composition(definition) is MetricComposition.ratio:
+        numerator = config.get("numerator")
+        denominator = config.get("denominator")
+        if not isinstance(numerator, Mapping) or not isinstance(denominator, Mapping):
+            msg = "ratio fact metric requires numerator and denominator operands in config"
+            raise ScanError(msg)
+        return _operand_from_config(numerator), _operand_from_config(denominator)
     if definition.aggregation is None:
         msg = "single fact metric requires an aggregation"
         raise ScanError(msg)
-    config = definition.config or {}
-    fact_table, adapter = context.resolve(
-        definition.fact_table_id, project_id=definition.project_id
-    )
-    operand = _FactOperand(
-        fact_table_id=fact_table.id,
-        aggregation=coerce_aggregation(definition.aggregation),
-        measure_column=_config_str(config, "measure_column"),
-        distinct_column=_config_str(config, "distinct_column"),
-        row_filters=tuple(_config_str_list(config, "row_filters")),
-        filter_sql=_config_str(config, "filter_sql"),
-        conditions=_conditions_from_config(config),
-    )
-    allowed_columns = context.allowed_columns(fact_table, adapter)
-    measure, filter_sql = _resolve_batch_operand(
-        operand,
-        fact_table=fact_table,
-        allowed_columns=allowed_columns,
-        dialect=context.dialect_for(fact_table),
-    )
-    registry = ft_registries.setdefault(fact_table.id, _SpecRegistry())
-    spec_key = registry.register(
-        aggregation=operand.aggregation,
-        measure=measure,
-        filter_sql=filter_sql,
-    )
-
-    breakdown_columns = _metric_breakdown_columns(definition)
-    # This is the LIVE fact path (``collect_fact_metrics_batch``); the per-metric
-    # collectors are kept only as the conformance oracle. Without this the unknown
-    # dimension is caught by the adapter's ``_validate_column`` as a bare
-    # ``ValueError``, which ``_stamp_metric_error`` persists as the generic
-    # "Scan failed due to an internal error." and the metric card names nothing.
-    _validate_breakdown_columns(breakdown_columns, allowed_columns=allowed_columns)
-    breakdowns: list[_BreakdownPlan] = []
-    for column in breakdown_columns:
-        scan_key = _breakdown_scan_key(
-            fact_table.id, column, definition.breakdown_values_limit, window, (filter_sql,)
-        )
-        bd_registry = bd_registries.setdefault(scan_key, _SpecRegistry())
-        bd_key = bd_registry.register(
-            aggregation=operand.aggregation,
-            measure=measure,
-            filter_sql=filter_sql,
-        )
-        breakdowns.append(
-            _BreakdownPlan(
-                column=column,
-                scan_key=scan_key,
-                spec_key=bd_key,
-            )
-        )
-
-    return _SingleMetricPlan(
-        definition=definition,
-        fact_table_id=fact_table.id,
-        spec_key=spec_key,
-        window=window,
-        breakdowns=tuple(breakdowns),
+    if definition.fact_table_id is None:
+        msg = "fact metric requires a fact_table_id"
+        raise ScanError(msg)
+    return (
+        _operand_from_config(
+            {
+                **config,
+                "fact_table_id": str(definition.fact_table_id),
+                "aggregation": definition.aggregation,
+            }
+        ),
     )
 
 
-def _plan_ratio_metric(
+def _plan_metric(
     context: _FactBatchContext,
+    scans: _GroupScans,
     *,
     definition: MetricDefinition,
     window: tuple[datetime, datetime],
-    ft_registries: dict[uuid.UUID, _SpecRegistry],
-    bd_registries: dict[_BreakdownScanKey, _SpecRegistry],
-) -> _RatioMetricPlan:
-    """Resolve a ratio fact metric's two operands into shared-scan plans."""
-    config = definition.config or {}
-    numerator_raw = config.get("numerator")
-    denominator_raw = config.get("denominator")
-    if not isinstance(numerator_raw, Mapping) or not isinstance(denominator_raw, Mapping):
-        msg = "ratio fact metric requires numerator and denominator operands in config"
-        raise ScanError(msg)
-    keys: list[tuple[uuid.UUID, str]] = []
-    operand_plans: list[tuple[_FactOperand, uuid.UUID, str | None, str | None]] = []
-    allowed_by_fact_table: dict[uuid.UUID, set[str]] = {}
-    for raw in (numerator_raw, denominator_raw):
-        operand = _operand_from_config(raw)
+) -> _MetricPlan:
+    """Validate one metric and register its aggregates in the group's shared scans."""
+    operands: list[tuple[uuid.UUID, str]] = []
+    aggregates: list[_SpecDedupKey] = []
+    allowed_columns: set[str] = set()
+    for operand in _fact_metric_operands(definition):
         fact_table, adapter = context.resolve(
             operand.fact_table_id, project_id=definition.project_id
         )
         allowed_columns = context.allowed_columns(fact_table, adapter)
-        allowed_by_fact_table[fact_table.id] = allowed_columns
         measure, filter_sql = _resolve_batch_operand(
             operand,
             fact_table=fact_table,
             allowed_columns=allowed_columns,
             dialect=context.dialect_for(fact_table),
         )
-        registry = ft_registries.setdefault(fact_table.id, _SpecRegistry())
-        spec_key = registry.register(
-            aggregation=operand.aggregation,
-            measure=measure,
-            filter_sql=filter_sql,
+        key = scans.facts[fact_table.id].registry.register(
+            aggregation=operand.aggregation, measure=measure, filter_sql=filter_sql
         )
-        keys.append((fact_table.id, spec_key))
-        operand_plans.append((operand, fact_table.id, measure, filter_sql))
-    (numerator_ft_id, numerator_key), (denominator_ft_id, denominator_key) = keys
+        aggregates.append((operand.aggregation, measure, filter_sql))
+        operands.append((fact_table.id, key))
 
-    ratio_breakdowns: list[_RatioBreakdownPlan] = []
+    breakdowns: list[_BreakdownPlan] = []
     breakdown_columns = _metric_breakdown_columns(definition)
     if breakdown_columns:
-        if numerator_ft_id != denominator_ft_id:
+        fact_table_id = operands[0][0]
+        if any(table_id != fact_table_id for table_id, _key in operands):
             msg = (
                 "ratio fact metric breakdowns require numerator and denominator "
                 "to use the same fact table"
             )
             raise ScanError(msg)
-        # Same guard as ``_plan_single_metric``: a dimension the shared fact table
-        # does not project must fail by name here, not as a bare adapter
-        # ``ValueError`` that reaches the operator as an internal error.
-        _validate_breakdown_columns(
-            breakdown_columns, allowed_columns=allowed_by_fact_table[numerator_ft_id]
-        )
-        numerator_op, _num_ft_id, numerator_measure, numerator_filter = operand_plans[0]
-        denominator_op, _den_ft_id, denominator_measure, denominator_filter = operand_plans[1]
+        # Without this an unknown dimension fails in the adapter as a bare
+        # ``ValueError``, and the metric card shows an internal error naming nothing.
+        _validate_breakdown_columns(breakdown_columns, allowed_columns=allowed_columns)
         for column in breakdown_columns:
             scan_key = _breakdown_scan_key(
-                numerator_ft_id,
+                fact_table_id,
                 column,
                 definition.breakdown_values_limit,
                 window,
-                (numerator_filter, denominator_filter),
+                [filter_sql for _aggregation, _measure, filter_sql in aggregates],
             )
-            bd_registry = bd_registries.setdefault(scan_key, _SpecRegistry())
-            numerator_bd_key = bd_registry.register(
-                aggregation=numerator_op.aggregation,
-                measure=numerator_measure,
-                filter_sql=numerator_filter,
+            registry = scans.breakdowns[scan_key].registry
+            spec_keys = tuple(
+                registry.register(aggregation=aggregation, measure=measure, filter_sql=filter_sql)
+                for aggregation, measure, filter_sql in aggregates
             )
-            denominator_bd_key = bd_registry.register(
-                aggregation=denominator_op.aggregation,
-                measure=denominator_measure,
-                filter_sql=denominator_filter,
-            )
-            ratio_breakdowns.append(
-                _RatioBreakdownPlan(
-                    column=column,
-                    scan_key=scan_key,
-                    numerator_key=numerator_bd_key,
-                    denominator_key=denominator_bd_key,
-                )
-            )
+            breakdowns.append(_BreakdownPlan(column, scan_key, spec_keys))
 
-    return _RatioMetricPlan(
+    return _MetricPlan(
         definition=definition,
-        numerator_fact_table_id=numerator_ft_id,
-        numerator_key=numerator_key,
-        denominator_fact_table_id=denominator_ft_id,
-        denominator_key=denominator_key,
+        operands=tuple(operands),
         window=window,
-        breakdowns=tuple(ratio_breakdowns),
+        breakdowns=tuple(breakdowns),
     )
 
 
-def _assemble_single_metric(
-    session: Session,
-    *,
-    plan: _SingleMetricPlan,
-    results: Mapping[uuid.UUID, Mapping[str, dict[datetime, float]]],
-    breakdown_results: Mapping[_BreakdownScanKey, tuple[dict[str, int], list[tuple[object, ...]]]],
-    interval_code: str,
-) -> tuple[int, int]:
-    """Write one single metric's values + breakdowns from the shared scan results.
+def _combine_series(
+    series: Sequence[dict[datetime, float]],
+) -> Mapping[datetime, float | None]:
+    """A metric's values from its operands' series: the series itself, or the ratio."""
+    if len(series) == 1:
+        return series[0]
+    numerator, denominator = series
+    return evaluate_composition(
+        MetricComposition.ratio, numerator=numerator, denominator=denominator
+    )
+
+
+def _combine_cells(cells: Sequence[object]) -> float | None:
+    """One breakdown value from its operands' cells, ``None`` when it has none.
+
+    A NULL cell is an absent value for a single operand and a zero side of a ratio,
+    the reading ``evaluate_composition`` gives an absent bucket.
+    """
+    if len(cells) == 1:
+        return None if cells[0] is None else _coerce_value(cells[0])
+    numerator, denominator = (0.0 if cell is None else _coerce_value(cell) for cell in cells)
+    return None if denominator == 0 else numerator / denominator
+
+
+def _assemble_metric(session: Session, scans: _GroupScans, plan: _MetricPlan) -> tuple[int, int]:
+    """Write one metric's values + breakdowns from the shared scan results.
 
     Returns ``(values_written, breakdown_values_written)``.
     """
-    definition = plan.definition
-    series = _clip_series(results.get(plan.fact_table_id, {}).get(plan.spec_key, {}), plan.window)
-    value_rows = _build_metric_value_rows(
-        metric_definition_id=definition.id,
-        scan_config_id=None,
-        values=series,
-    )
+    metric_id = plan.definition.id
     time_from, time_to = plan.window
-    _delete_metric_values_window(
-        session,
-        metric_definition_id=definition.id,
-        time_from=time_from,
-        time_to=time_to,
+    values = _combine_series(
+        [scans.series(table_id, key, plan.window) for table_id, key in plan.operands]
     )
-    values_written = _upsert_metric_values_rows(session, rows=value_rows)
+    delete_window(
+        session, MetricValue, time_from, time_to, MetricValue.metric_definition_id == metric_id
+    )
+    values_written = _upsert_metric_values_rows(
+        session,
+        rows=_build_metric_value_rows(
+            metric_definition_id=metric_id, scan_config_id=None, values=values
+        ),
+    )
+    if not plan.breakdowns:
+        return values_written, 0
 
     breakdown_rows: list[dict[str, object]] = []
     for breakdown in plan.breakdowns:
-        entry = breakdown_results.get(breakdown.scan_key)
-        if entry is None:
-            continue
-        index_by_key, rows = entry
-        value_index = index_by_key[breakdown.spec_key]
-        for row in rows:
-            bucket = _coerce_bucket(row[0], interval_code)
+        scan = scans.breakdowns[breakdown.scan_key]
+        positions = [scan.position(key) for key in breakdown.spec_keys]
+        for row in scan.rows:
+            bucket = _coerce_bucket(row[0], scans.interval_code)
             if not (time_from <= bucket < time_to):
                 continue
-            cell = row[value_index]
-            if cell is None:
+            value = _combine_cells([row[position] for position in positions])
+            if value is None:
                 continue
             breakdown_rows.append(
                 {
                     "id": uuid.uuid4(),
-                    "metric_definition_id": definition.id,
+                    "metric_definition_id": metric_id,
                     "scan_config_id": None,
                     "bucket": bucket,
                     "breakdown_column": breakdown.column,
                     "breakdown_value": _fact_breakdown_value(row[1]),
                     "is_other": bool(row[2]),
-                    "value": _coerce_value(cell),
+                    "value": value,
                 }
             )
-
-    breakdowns_written = 0
-    if plan.breakdowns:
-        _delete_metric_value_breakdowns_window(
-            session,
-            metric_definition_id=definition.id,
-            time_from=time_from,
-            time_to=time_to,
-        )
-        breakdowns_written = _upsert_metric_value_breakdown_rows(session, rows=breakdown_rows)
-
-    return values_written, breakdowns_written
-
-
-def _assemble_ratio_metric(
-    session: Session,
-    *,
-    plan: _RatioMetricPlan,
-    results: Mapping[uuid.UUID, Mapping[str, dict[datetime, float]]],
-    breakdown_results: Mapping[_BreakdownScanKey, tuple[dict[str, int], list[tuple[object, ...]]]],
-    interval_code: str,
-) -> tuple[int, int]:
-    """Write one ratio metric's values + same-table breakdowns from shared scans."""
-    definition = plan.definition
-    numerator = _clip_series(
-        results.get(plan.numerator_fact_table_id, {}).get(plan.numerator_key, {}), plan.window
-    )
-    denominator = _clip_series(
-        results.get(plan.denominator_fact_table_id, {}).get(plan.denominator_key, {}), plan.window
-    )
-    values = evaluate_composition(
-        MetricComposition.ratio,
-        numerator=numerator,
-        denominator=denominator,
-    )
-    value_rows = _build_metric_value_rows(
-        metric_definition_id=definition.id,
-        scan_config_id=None,
-        values=values,
-    )
-    time_from, time_to = plan.window
-    _delete_metric_values_window(
+    delete_window(
         session,
-        metric_definition_id=definition.id,
-        time_from=time_from,
-        time_to=time_to,
+        MetricValueBreakdown,
+        time_from,
+        time_to,
+        MetricValueBreakdown.metric_definition_id == metric_id,
     )
-    values_written = _upsert_metric_values_rows(session, rows=value_rows)
-
-    breakdown_rows: list[dict[str, object]] = []
-    for breakdown in plan.breakdowns:
-        entry = breakdown_results.get(breakdown.scan_key)
-        if entry is None:
-            continue
-        index_by_key, rows = entry
-        _append_ratio_breakdown_rows(
-            breakdown_rows,
-            definition=definition,
-            rows=rows,
-            interval_code=interval_code,
-            time_from=time_from,
-            time_to=time_to,
-            breakdown_column=breakdown.column,
-            numerator_index=index_by_key[breakdown.numerator_key],
-            denominator_index=index_by_key[breakdown.denominator_key],
-        )
-
-    breakdowns_written = 0
-    if plan.breakdowns:
-        _delete_metric_value_breakdowns_window(
-            session,
-            metric_definition_id=definition.id,
-            time_from=time_from,
-            time_to=time_to,
-        )
-        breakdowns_written = _upsert_metric_value_breakdown_rows(session, rows=breakdown_rows)
-
-    return values_written, breakdowns_written
+    return values_written, _upsert_metric_value_breakdown_rows(session, rows=breakdown_rows)
 
 
 # Driver error classes that report the warehouse or the connection rather than the
@@ -2154,7 +1463,158 @@ def _scan_fact_breakdown_chunk(
     )
 
 
-def _run_fact_interval_group(  # noqa: C901
+def _plan_fact_metrics(
+    context: _FactBatchContext,
+    scans: _GroupScans,
+    totals: dict[str, int],
+    *,
+    definitions: Sequence[MetricDefinition],
+    window_override: tuple[datetime, datetime] | None,
+    manual_backfill: bool,
+    completion_metric_id: uuid.UUID | None,
+) -> tuple[list[_MetricPlan], tuple[MetricDefinition, Exception] | None]:
+    """Plan every metric of the group, stamping the ones that cannot be planned.
+
+    The completion metric's own failure is returned instead: the UI polls it, so
+    it is stamped once every sibling is written.
+    """
+    plans: list[_MetricPlan] = []
+    completion_error: tuple[MetricDefinition, Exception] | None = None
+    for definition in definitions:
+        try:
+            window = _effective_value_window(
+                context.session,
+                metric_definition_id=definition.id,
+                interval_code=scans.interval_code,
+                window_override=window_override,
+                manual_backfill=manual_backfill,
+            )
+            plans.append(_plan_metric(context, scans, definition=definition, window=window))
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception as exc:
+            logger.exception("Batch planning failed for metric %s", definition.id)
+            if definition.id == completion_metric_id:
+                completion_error = (definition, exc)
+            else:
+                _stamp_metric_error(context.session, definition, exc)
+            totals["errors"] += 1
+    return plans, completion_error
+
+
+def _run_shared_scans(
+    context: _FactBatchContext,
+    scans: _GroupScans,
+    *,
+    covering: tuple[datetime, datetime],
+    chunks: Sequence[tuple[datetime, datetime]],
+) -> None:
+    """Run every planned scan chunk by chunk, collecting rows and per-spec failures."""
+    # One ranking block per adapter spans the whole chunk loop, so each top-N
+    # pre-query runs once rather than once per chunk. The window it ranks over
+    # is set per limited breakdown scan below — the scan's metric window, not
+    # this covering one; the outer window only owns the cache.
+    with ExitStack() as ranking:
+        for group_adapter in context.adapters.values():
+            ranking.enter_context(rank_top_n_once(group_adapter, *covering))
+        for chunk in chunks:
+            for fact_table_id, scan in scans.facts.items():
+                fact_table = context.fact_tables[fact_table_id]
+                adapter = context.adapter_for(fact_table)
+                scan.rows += _scan_isolating_bad_specs(
+                    adapter,
+                    fact_table=fact_table,
+                    specs=scan.registry.specs,
+                    errors=scan.errors,
+                    group_columns=scan.group_columns,
+                    scan=partial(_scan_fact_chunk, adapter, fact_table, scans.interval_code, chunk),
+                )
+            for scan_key in scans.breakdowns:
+                _run_breakdown_scan(context, scans, scan_key, chunk)
+
+
+def _run_breakdown_scan(
+    context: _FactBatchContext,
+    scans: _GroupScans,
+    scan_key: _BreakdownScanKey,
+    chunk: tuple[datetime, datetime],
+) -> None:
+    """Run one shared breakdown scan over one chunk."""
+    fact_table_id, column, values_limit, rank_window, ranking_filter = scan_key
+    # A limited scan serves only metrics sharing ``rank_window``, so chunks
+    # outside it would be read only to be clipped away.
+    if rank_window is not None and not (chunk[0] < rank_window[1] and rank_window[0] < chunk[1]):
+        return
+    scan = scans.breakdowns[scan_key]
+    main = scans.facts[fact_table_id]
+    # A metric whose main series failed never reads its breakdown, so its
+    # aggregates stay out of the breakdown scan too.
+    for spec in scan.registry.specs:
+        main_error = main.errors.get(main.registry.key_of(spec) or "")
+        if main_error is not None:
+            scan.errors.setdefault(spec.key, main_error)
+    fact_table = context.fact_tables[fact_table_id]
+    adapter = context.adapter_for(fact_table)
+    ranking = rank_top_n_once(adapter, *rank_window) if rank_window is not None else nullcontext()
+    with ranking:
+        scan.rows += _scan_isolating_bad_specs(
+            adapter,
+            fact_table=fact_table,
+            specs=scan.registry.specs,
+            errors=scan.errors,
+            group_columns=scan.group_columns,
+            scan=partial(
+                _scan_fact_breakdown_chunk,
+                adapter,
+                fact_table,
+                scans.interval_code,
+                chunk,
+                column,
+                values_limit,
+                ranking_filter,
+            ),
+        )
+
+
+def _write_fact_metrics(
+    session: Session,
+    scans: _GroupScans,
+    plans: Sequence[_MetricPlan],
+    totals: dict[str, int],
+    *,
+    completion_metric_id: uuid.UUID | None,
+    prior_errors: int,
+) -> None:
+    """Store, stamp and score each planned metric, the completion metric last."""
+    for plan in sorted(
+        plans,
+        key=lambda plan: (plan.definition.id == completion_metric_id, str(plan.definition.id)),
+    ):
+        try:
+            error = scans.error_for(plan)
+            if error is not None:
+                raise error
+            values_written, breakdown_written = _assemble_metric(session, scans, plan)
+            _stamp_metric_success(session, plan.definition, window_to=plan.window[1])
+            totals["collected"] += 1
+            totals["values"] += values_written
+            totals["breakdown_values"] += breakdown_written
+            # The clicked metric carries the batch's outcome to the UI, but its
+            # own rows are already committed above and stay that way: a sibling
+            # metric failing is not a reason to discard data this metric
+            # collected correctly.
+            if plan.definition.id == completion_metric_id and prior_errors + totals["errors"] > 0:
+                _stamp_batch_dependency_error(session, plan.definition)
+            _score_collected_metric(session, plan.definition)
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception as exc:
+            logger.exception("Batch assembly failed for metric %s", plan.definition.id)
+            _stamp_metric_error(session, plan.definition, exc)
+            totals["errors"] += 1
+
+
+def _run_fact_interval_group(
     session: Session,
     *,
     definitions: list[MetricDefinition],
@@ -2166,242 +1626,59 @@ def _run_fact_interval_group(  # noqa: C901
 ) -> dict[str, int]:
     """Collect every fact metric of one interval group in shared warehouse scans.
 
-    Builds dedup'd ``AggregateSpec`` lists per fact table (and per breakdown
-    dimension), runs ONE multi-aggregate scan per fact table plus one per
-    breakdown scan over a covering window, then assembles each metric over its
-    OWN window with isolated per-metric error capture. A scan that one metric's
-    SQL breaks is rerun per aggregate, so the metrics sharing it still collect.
-    ``window_override`` replaces each metric's resume window when set; with ``manual_backfill`` it
-    only widens it (see ``_effective_value_window``), so a swept-in metric that
-    is further behind than the manual window keeps its backlog.
+    Plans dedup'd aggregates per fact table (and per breakdown dimension), runs ONE
+    multi-aggregate scan per fact table plus one per breakdown scan over a covering
+    window, then writes each metric over its OWN window with isolated per-metric
+    error capture. A scan that one metric's SQL breaks is rerun per aggregate, so
+    the metrics sharing it still collect. ``window_override`` replaces each metric's
+    resume window when set; with ``manual_backfill`` it only widens it (see
+    ``_effective_value_window``), so a swept-in metric that is further behind than
+    the manual window keeps its backlog.
     """
-    delta = interval_spec.delta
-    interval_code = interval_spec.code
     context = _FactBatchContext(session=session)
-
-    totals = {"metrics": 0, "collected": 0, "errors": 0, "values": 0, "breakdown_values": 0}
+    scans = _GroupScans(interval_code=interval_spec.code)
+    totals = {
+        "metrics": len(definitions),
+        "collected": 0,
+        "errors": 0,
+        "values": 0,
+        "breakdown_values": 0,
+    }
     try:
-        ft_registries: dict[uuid.UUID, _SpecRegistry] = {}
-        bd_registries: dict[_BreakdownScanKey, _SpecRegistry] = {}
-        single_plans: list[_SingleMetricPlan] = []
-        ratio_plans: list[_RatioMetricPlan] = []
-        completion_planning_error: tuple[MetricDefinition, Exception] | None = None
-
-        for definition in definitions:
-            totals["metrics"] += 1
-            try:
-                window = _effective_value_window(
-                    session,
-                    metric_definition_id=definition.id,
-                    interval_code=interval_code,
-                    window_override=window_override,
-                    manual_backfill=manual_backfill,
-                )
-                if _resolve_fact_composition(definition) is MetricComposition.ratio:
-                    ratio_plans.append(
-                        _plan_ratio_metric(
-                            context,
-                            definition=definition,
-                            window=window,
-                            ft_registries=ft_registries,
-                            bd_registries=bd_registries,
-                        )
-                    )
-                else:
-                    single_plans.append(
-                        _plan_single_metric(
-                            context,
-                            definition=definition,
-                            window=window,
-                            ft_registries=ft_registries,
-                            bd_registries=bd_registries,
-                        )
-                    )
-            except SoftTimeLimitExceeded:
-                raise
-            except Exception as exc:
-                logger.exception("Batch planning failed for metric %s", definition.id)
-                if definition.id == completion_metric_id:
-                    completion_planning_error = (definition, exc)
-                else:
-                    _stamp_metric_error(session, definition, exc)
-                totals["errors"] += 1
-
-        windows = [plan.window for plan in single_plans] + [plan.window for plan in ratio_plans]
-        if not windows:
-            if completion_planning_error is not None:
-                _stamp_metric_error(session, *completion_planning_error)
-            return totals
-        covering_from = min(window[0] for window in windows)
-        covering_to = max(window[1] for window in windows)
-
-        results: dict[uuid.UUID, dict[str, dict[datetime, float]]] = {}
-        # By fact table (or breakdown scan), then by spec key.
-        fact_errors: defaultdict[uuid.UUID, dict[str, Exception]] = defaultdict(dict)
-        breakdown_results: dict[
-            _BreakdownScanKey, tuple[dict[str, int], list[tuple[object, ...]]]
-        ] = {}
-        breakdown_errors: defaultdict[_BreakdownScanKey, dict[str, Exception]] = defaultdict(dict)
-
-        # Bound each warehouse scan's time range the way the per-metric path does:
-        # split the covering window into interval-aligned chunks (smallest
-        # replay_chunk_interval among the group's metrics) so no bucketed scan
-        # spans the whole window, which on fine-grained intervals could exceed the
-        # task soft_time_limit. Merging the per-chunk results reproduces the same
-        # per-bucket series a single covering scan would (value-identity holds).
-        # The one exception is a limited breakdown's top-N ranking pre-query: it
-        # runs once over its metric's whole window by design,
-        # an un-bucketed GROUP BY over the breakdown column rather than a scan of
-        # every bucket's aggregates.
-        chunks = _iter_window_chunks(
-            covering_from,
-            covering_to,
-            interval_delta=delta,
-            chunk_interval_code=_batch_chunk_interval_code(definitions),
+        plans, completion_error = _plan_fact_metrics(
+            context,
+            scans,
+            totals,
+            definitions=definitions,
+            window_override=window_override,
+            manual_backfill=manual_backfill,
+            completion_metric_id=completion_metric_id,
         )
-        # One ranking block per adapter spans the whole chunk loop, so each top-N
-        # pre-query runs once rather than once per chunk. The window it ranks over
-        # is set per limited breakdown scan below — the scan's metric window, not
-        # this covering one; the outer window only owns the cache.
-        with ExitStack() as ranking:
-            for group_adapter in context.adapters.values():
-                ranking.enter_context(rank_top_n_once(group_adapter, covering_from, covering_to))
-            for chunk_from, chunk_to in chunks:
-                chunk = (chunk_from, chunk_to)
-                for fact_table_id, registry in ft_registries.items():
-                    fact_table = context.fact_tables[fact_table_id]
-                    adapter = context.adapter_for(fact_table)
-                    rows = _scan_isolating_bad_specs(
-                        adapter,
-                        fact_table=fact_table,
-                        specs=registry.specs,
-                        errors=fact_errors[fact_table_id],
-                        group_columns=1,
-                        scan=partial(_scan_fact_chunk, adapter, fact_table, interval_code, chunk),
-                    )
-                    _merge_multi_aggregate(
-                        results.setdefault(fact_table_id, {}),
-                        _index_multi_aggregate(
-                            ["bucket", *(spec.key for spec in registry.specs)], rows, interval_code
-                        ),
-                    )
-
-                for scan_key, registry in bd_registries.items():
-                    fact_table_id, column, values_limit, rank_window, ranking_filter = scan_key
-                    # A limited scan serves only metrics sharing ``rank_window``,
-                    # so chunks outside it would be read only to be clipped away.
-                    if rank_window is not None and not (
-                        chunk_from < rank_window[1] and rank_window[0] < chunk_to
-                    ):
-                        continue
-                    scan_errors = breakdown_errors[scan_key]
-                    # A metric whose main series failed never reads its breakdown,
-                    # so its aggregates stay out of the breakdown scan too.
-                    for spec in registry.specs:
-                        main_key = ft_registries[fact_table_id].key_of(spec)
-                        main_error = fact_errors[fact_table_id].get(main_key or "")
-                        if main_error is not None:
-                            scan_errors.setdefault(spec.key, main_error)
-                    fact_table = context.fact_tables[fact_table_id]
-                    adapter = context.adapter_for(fact_table)
-                    with (
-                        rank_top_n_once(adapter, *rank_window)
-                        if rank_window is not None
-                        else nullcontext()
-                    ):
-                        rows = _scan_isolating_bad_specs(
-                            adapter,
-                            fact_table=fact_table,
-                            specs=registry.specs,
-                            errors=scan_errors,
-                            group_columns=3,
-                            scan=partial(
-                                _scan_fact_breakdown_chunk,
-                                adapter,
-                                fact_table,
-                                interval_code,
-                                chunk,
-                                column,
-                                values_limit,
-                                ranking_filter,
-                            ),
-                        )
-                    index_by_key = {
-                        spec.key: position for position, spec in enumerate(registry.specs, start=3)
-                    }
-                    breakdown_results.setdefault(scan_key, (index_by_key, []))[1].extend(rows)
-
-        plans: list[_SingleMetricPlan | _RatioMetricPlan] = [*single_plans, *ratio_plans]
-        plans.sort(
-            key=lambda plan: (
-                plan.definition.id == completion_metric_id,
-                str(plan.definition.id),
+        if plans:
+            covering = (
+                min(plan.window[0] for plan in plans),
+                max(plan.window[1] for plan in plans),
             )
-        )
-        for plan in plans:
-            try:
-                if isinstance(plan, _SingleMetricPlan):
-                    fact_error = fact_errors[plan.fact_table_id].get(plan.spec_key)
-                    if fact_error is not None:
-                        raise fact_error
-                    for breakdown in plan.breakdowns:
-                        bd_error = breakdown_errors[breakdown.scan_key].get(breakdown.spec_key)
-                        if bd_error is not None:
-                            raise bd_error
-                    values_written, breakdown_written = _assemble_single_metric(
-                        session,
-                        plan=plan,
-                        results=results,
-                        breakdown_results=breakdown_results,
-                        interval_code=interval_code,
-                    )
-                else:
-                    for fact_table_id, spec_key in (
-                        (plan.numerator_fact_table_id, plan.numerator_key),
-                        (plan.denominator_fact_table_id, plan.denominator_key),
-                    ):
-                        fact_error = fact_errors[fact_table_id].get(spec_key)
-                        if fact_error is not None:
-                            raise fact_error
-                    for ratio_breakdown in plan.breakdowns:
-                        ratio_errors = breakdown_errors[ratio_breakdown.scan_key]
-                        for spec_key in (
-                            ratio_breakdown.numerator_key,
-                            ratio_breakdown.denominator_key,
-                        ):
-                            if spec_key in ratio_errors:
-                                raise ratio_errors[spec_key]
-                    values_written, breakdown_written = _assemble_ratio_metric(
-                        session,
-                        plan=plan,
-                        results=results,
-                        breakdown_results=breakdown_results,
-                        interval_code=interval_code,
-                    )
-
-                _stamp_metric_success(session, plan.definition, window_to=plan.window[1])
-                totals["collected"] += 1
-                totals["values"] += values_written
-                totals["breakdown_values"] += breakdown_written
-                # The clicked metric carries the batch's outcome to the UI, but its
-                # own rows are already committed above and stay that way: a sibling
-                # metric failing is not a reason to discard data this metric
-                # collected correctly.
-                if plan.definition.id == completion_metric_id and (
-                    prior_errors + totals["errors"] > 0
-                ):
-                    _stamp_batch_dependency_error(session, plan.definition)
-                _score_collected_metric(session, plan.definition)
-            except SoftTimeLimitExceeded:
-                raise
-            except Exception as exc:
-                logger.exception("Batch assembly failed for metric %s", plan.definition.id)
-                _stamp_metric_error(session, plan.definition, exc)
-                totals["errors"] += 1
-
-        if completion_planning_error is not None:
-            _stamp_metric_error(session, *completion_planning_error)
-
+            # Chunked by the smallest ``replay_chunk_interval`` of the group: on a
+            # fine interval one bucketed scan of the whole window could outlast the
+            # soft time limit. Only a limited breakdown's top-N ranking pre-query,
+            # an un-bucketed GROUP BY, spans its metric's whole window.
+            chunks = _iter_window_chunks(
+                *covering,
+                interval_delta=interval_spec.delta,
+                chunk_interval_code=_batch_chunk_interval_code(definitions),
+            )
+            _run_shared_scans(context, scans, covering=covering, chunks=chunks)
+            _write_fact_metrics(
+                session,
+                scans,
+                plans,
+                totals,
+                completion_metric_id=completion_metric_id,
+                prior_errors=prior_errors,
+            )
+        if completion_error is not None:
+            _stamp_metric_error(session, *completion_error)
         return totals
     finally:
         context.close()
@@ -2476,7 +1753,7 @@ def _collect_sql(
     ``validate_select_sql``). Each returned row is floored to the interval;
     later rows for the same bucket overwrite earlier ones. A ``NULL`` value
     cell records that bucket as ABSENT — a gap, the same reading
-    ``_index_multi_aggregate`` gives a NULL aggregate on the fact path — rather
+    ``_GroupScans.series`` gives a NULL aggregate on the fact path — rather
     than failing the whole collection; a non-numeric cell is still an error.
     ``window`` overrides the resume window for a manual backfill; with
     ``manual_backfill`` that window may only reach FURTHER BACK than the
@@ -2563,11 +1840,12 @@ def _collect_sql(
                 scan_config_id=None,
                 values=values,
             )
-            _delete_metric_values_window(
+            delete_window(
                 session,
-                metric_definition_id=definition.id,
-                time_from=chunk_from,
-                time_to=chunk_to,
+                MetricValue,
+                chunk_from,
+                chunk_to,
+                MetricValue.metric_definition_id == definition.id,
             )
             total_values += _upsert_metric_values_rows(session, rows=value_rows)
             session.commit()
@@ -2655,15 +1933,11 @@ def _collect_distinct_user_series(
                 "to one of the columns that scan selects."
             )
             raise ScanError(msg)
-        _cols, _json_value_names, rows = adapter.get_time_bucketed_aggregate(
+        _cols, rows = adapter.get_time_bucketed_multi_aggregate(
             scan_config.base_query,
             scan_config.time_column,
             interval_spec.code,
-            MetricAggregation.count_distinct,
-            user_id_column,
-            [],
-            [],
-            None,
+            [AggregateSpec("_value", MetricAggregation.count_distinct, user_id_column)],
             time_from,
             time_to,
             limit=metric_query_fetch_limit(),
@@ -2677,7 +1951,7 @@ def _collect_distinct_user_series(
         chunk_to=time_to,
     )
     # Launder the bucket cell exactly like every sibling collection path does
-    # (_aggregate_fact_window, _index_multi_aggregate). A bare cast() was a lie: the
+    # (_aggregate_fact_window, _scan_fact_chunk). A bare cast() was a lie: the
     # adapters disagree on tz-awareness — ClickHouse hands back a NAIVE datetime while
     # PostgreSQL returns the same instant as aware — so the naive key met the aware
     # bucket read back from event_metrics, and every per_distinct_user metric on a
@@ -2751,12 +2025,13 @@ def _compose_grid_region(
         scan_config_id=scan_config.id,
         values=values,
     )
-    _delete_metric_values_window(
+    delete_window(
         session,
-        metric_definition_id=definition.id,
-        time_from=window_from,
-        time_to=window_to,
-        scan_config_id=scan_config.id,
+        MetricValue,
+        window_from,
+        window_to,
+        MetricValue.metric_definition_id == definition.id,
+        MetricValue.scan_config_id == scan_config.id,
     )
     # ``True`` regardless: the window was processed and its watermark must move
     # even if every bucket the warehouse answered was non-finite and dropped.
@@ -2911,7 +2186,6 @@ def _collect_event_composition(
 
 
 _COLLECTORS = {
-    MetricKind.fact: _collect_fact,
     MetricKind.sql: _collect_sql,
     MetricKind.event_composition: _collect_event_composition,
 }
@@ -2933,9 +2207,9 @@ def collect_metric_definitions(
     force: bool = False,
     manual_backfill: bool = False,
 ) -> dict[str, object]:
-    """Collect one catalog metric's per-bucket values into ``metric_values``.
+    """Collect one ``sql`` / ``event_composition`` metric into ``metric_values``.
 
-    Dispatches by ``kind`` and stamps ``last_collected_at`` /
+    Fact metrics go to ``collect_fact_metrics_batch``. Stamps ``last_collected_at`` /
     ``last_collection_status`` / ``last_collection_error`` inline (success or a
     sanitized error). The full exception is logged; only a safe summary is
     persisted. An optional ``window_from`` / ``window_to`` pair (ISO strings)
@@ -3005,9 +2279,7 @@ def execute_collect_metric_definition(
         )
         collector = _COLLECTORS.get(kind)
         if collector is None:
-            # Every supported kind is registered above; a missing collector means
-            # an unsupported kind was dispatched directly. Fail with a clear
-            # message rather than a cryptic KeyError.
+            # A fact metric dispatched here instead of to ``collect_fact_metrics_batch``.
             msg = f"Metric collection is not implemented for kind {kind.value!r}"
             raise NotImplementedError(msg)
         summary = collector(

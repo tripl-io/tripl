@@ -673,7 +673,7 @@ async def test_bulk_update_audit_counts_events_changed_not_ids_sent(client: Asyn
     404 against that same set, so a request repeating an id is legal and changes
     fewer events than it listed. Auditing the raw request list filed
     ``count: 3`` for a 2-event change, which is the one thing
-    ``bulk_event_audit_payload`` promises it never does. ``bulk-delete`` 404s
+    ``audit_service.bulk_payload`` promises it never does. ``bulk-delete`` 404s
     this body, deliberately (event_service.bulk_delete_events), so bulk-update is
     the only route that can see a duplicate at all.
     """

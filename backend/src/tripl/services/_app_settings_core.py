@@ -24,13 +24,10 @@ from tripl.models.organization import DEFAULT_ORG_ID
 from tripl.services._app_settings_fields import (
     EDITABLE_FIELDS,
     ORG_FIELDS,
+    PROMPT_DEFAULTS,
+    REPORTED_FIELDS,
     SECRET_FIELDS,
     STARTUP_APPLIED_FIELDS,
-)
-from tripl.services.ai_defaults import (
-    DEFAULT_ALERT_EXPLANATION_SYSTEM_PROMPT,
-    DEFAULT_ASK_SYSTEM_PROMPT,
-    DEFAULT_DESCRIBE_SYSTEM_PROMPT,
 )
 from tripl.services.secret_origin import normalize_host, require_secret_for_new_origin, url_origin
 
@@ -56,62 +53,19 @@ def env_service_values() -> dict[str, Any]:
     "Env", crediting a variable that may not exist.
     """
     values: dict[str, Any] = {
-        "app_base_url": settings.app_base_url,
-        "scan_row_limit_default": settings.scan_row_limit_default,
-        "metrics_row_limit_default": settings.metrics_row_limit_default,
-        "cors_allow_origins": settings.cors_allow_origins,
-        "session_cookie_name": settings.session_cookie_name,
-        "session_ttl_hours": settings.session_ttl_hours,
-        "session_cookie_secure": settings.session_cookie_secure,
-        "security_headers_enabled": settings.security_headers_enabled,
-        "hsts_enabled": settings.hsts_enabled,
-        "hsts_max_age_seconds": settings.hsts_max_age_seconds,
-        "content_security_policy": settings.content_security_policy,
-        "rate_limit_enabled": settings.rate_limit_enabled,
-        "rate_limit_login_per_minute": settings.rate_limit_login_per_minute,
-        "rate_limit_register_per_hour": settings.rate_limit_register_per_hour,
-        "rate_limit_trust_forwarded_for": settings.rate_limit_trust_forwarded_for,
-        "registration_mode": settings.registration_mode,
-        "photo_storage_backend": settings.photo_storage_backend,
-        "photo_local_dir": settings.photo_local_dir,
-        "photo_max_size_mb": settings.photo_max_size_mb,
-        "photo_allowed_mime": settings.photo_allowed_mime,
-        "gcs_photo_bucket": settings.gcs_photo_bucket,
-        "gcs_photo_credentials_path": settings.gcs_photo_credentials_path,
-        "gcs_photo_public": settings.gcs_photo_public,
-        "gcs_photo_signed_url_ttl_seconds": settings.gcs_photo_signed_url_ttl_seconds,
-        "request_id_header": settings.request_id_header,
-        "log_level": settings.log_level,
-        "log_json": settings.log_json,
-        "prometheus_metrics_enabled": settings.prometheus_metrics_enabled,
-        "otel_exporter_otlp_endpoint": settings.otel_exporter_otlp_endpoint,
-        "otel_service_name": settings.otel_service_name,
-        "smtp_host": settings.smtp_host,
-        "smtp_port": settings.smtp_port,
-        "smtp_username": settings.smtp_username,
-        "smtp_password": settings.smtp_password,
-        "smtp_security": settings.resolved_smtp_security(),
-        "smtp_from_address": settings.smtp_from_address,
-        "ai_enabled": settings.ai_enabled,
-        "ai_base_url": settings.ai_base_url,
-        "ai_model": settings.ai_model,
-        "ai_api_key": settings.resolved_ai_api_key(),
-        "ai_timeout_seconds": settings.ai_timeout_seconds,
-        "ai_max_output_tokens": settings.ai_max_output_tokens,
-        "describe_system_prompt": DEFAULT_DESCRIBE_SYSTEM_PROMPT,
-        "ask_system_prompt": DEFAULT_ASK_SYSTEM_PROMPT,
-        "alert_explanation_system_prompt": DEFAULT_ALERT_EXPLANATION_SYSTEM_PROMPT,
-        "search_embeddings_enabled": settings.search_embeddings_enabled,
-        "search_embedding_provider": settings.search_embedding_provider,
-        "search_embedding_model": settings.search_embedding_model,
-        "search_embedding_api_key": settings.resolved_search_embedding_api_key(),
-        # Env-only for the operator (READ_ONLY_ENV_FIELDS), an organization field
-        # all the same: its value here is what an organization inherits.
-        "search_embedding_base_url": settings.search_embedding_base_url,
+        field: getattr(settings, field)
+        for field in REPORTED_FIELDS
+        if field in Settings.model_fields
+    }
+    values.update(
+        PROMPT_DEFAULTS,
+        smtp_security=settings.resolved_smtp_security(),
+        ai_api_key=settings.resolved_ai_api_key(),
+        search_embedding_api_key=settings.resolved_search_embedding_api_key(),
         # Organization-only (F20 PR11): the operator's GCS credentials are
         # GCS_PHOTO_CREDENTIALS_PATH or the server's ambient identity.
-        "gcs_photo_credentials_json": "",
-    }
+        gcs_photo_credentials_json="",
+    )
     # Last, and unconditionally: a startup-applied override is still an override,
     # and ``build_service_values`` writes it back over this a moment later. What
     # this restores is the answer for a field whose override was CLEARED.
@@ -151,14 +105,7 @@ def _operator_setting(key: str) -> Select[AppSetting]:
     return select(AppSetting).where(AppSetting.key == key, AppSetting.organization_id.is_(None))
 
 
-async def _get_overrides_for_key(session: AsyncSession, key: str) -> dict[str, Any]:
-    row = await session.scalar(_operator_setting(key))
-    if row is None or not isinstance(row.value, dict):
-        return {}
-    return dict(row.value)
-
-
-def _get_overrides_for_key_sync(session: Session, key: str) -> dict[str, Any]:
+def _get_overrides_for_key(session: Session, key: str) -> dict[str, Any]:
     row = session.scalar(_operator_setting(key))
     if row is None or not isinstance(row.value, dict):
         return {}
@@ -166,16 +113,14 @@ def _get_overrides_for_key_sync(session: Session, key: str) -> dict[str, Any]:
 
 
 async def get_service_overrides(session: AsyncSession) -> dict[str, Any]:
-    # ``ai`` is a legacy read path from the initial AI-only version. The
-    # canonical ``service`` document wins when both contain a field.
-    legacy_ai = await _get_overrides_for_key(session, AI_SETTINGS_KEY)
-    service = await _get_overrides_for_key(session, SERVICE_SETTINGS_KEY)
-    return {**legacy_ai, **service}
+    return await session.run_sync(get_service_overrides_sync)
 
 
 def get_service_overrides_sync(session: Session) -> dict[str, Any]:
-    legacy_ai = _get_overrides_for_key_sync(session, AI_SETTINGS_KEY)
-    service = _get_overrides_for_key_sync(session, SERVICE_SETTINGS_KEY)
+    # ``ai`` is a legacy read path from the initial AI-only version. The
+    # canonical ``service`` document wins when both contain a field.
+    legacy_ai = _get_overrides_for_key(session, AI_SETTINGS_KEY)
+    service = _get_overrides_for_key(session, SERVICE_SETTINGS_KEY)
     return {**legacy_ai, **service}
 
 
@@ -203,14 +148,11 @@ def _org_setting(key: str, org_id: uuid.UUID) -> Select[AppSetting]:
 
 
 async def get_org_overrides(session: AsyncSession, org_id: uuid.UUID) -> dict[str, Any]:
-    """The organization's own stored overrides (raw: secrets still encrypted)."""
-    row = await session.scalar(_org_setting(SERVICE_SETTINGS_KEY, org_id))
-    if row is None or not isinstance(row.value, dict):
-        return {}
-    return {key: value for key, value in row.value.items() if key in ORG_FIELDS}
+    return await session.run_sync(get_org_overrides_sync, org_id)
 
 
 def get_org_overrides_sync(session: Session, org_id: uuid.UUID) -> dict[str, Any]:
+    """The organization's own stored overrides (raw: secrets still encrypted)."""
     row = session.scalar(_org_setting(SERVICE_SETTINGS_KEY, org_id))
     if row is None or not isinstance(row.value, dict):
         return {}

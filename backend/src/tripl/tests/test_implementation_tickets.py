@@ -35,10 +35,10 @@ def _no_existing_issue(monkeypatch: pytest.MonkeyPatch) -> None:
     pass — slowly, and for the wrong reason.
     """
 
-    def nothing(get_json, *, base_url, auth_email, api_token, label):
+    def nothing(*, base_url, auth_email, api_token, label):
         return (None, None)
 
-    monkeypatch.setattr(impl_tasks, "_find_jira_issue_by_label", nothing)
+    monkeypatch.setattr("tripl.outbound.trackers.find_jira_issue_by_label", nothing)
 
 
 def _tracker_config(project_id: uuid.UUID) -> ProjectTrackerConfig:
@@ -123,7 +123,7 @@ async def test_create_implementation_ticket_creates_row_and_is_idempotent(
         calls["body"] = body
         return {"id": "10001", "key": "ENG-1"}
 
-    monkeypatch.setattr(impl_tasks, "_post_json", fake_post_json)
+    monkeypatch.setattr("tripl.outbound.http.post_json", fake_post_json)
 
     async with TestSessionLocal() as session:
         await impl_tasks._create_ticket(
@@ -220,7 +220,7 @@ async def test_create_implementation_ticket_skips_when_disabled(
     def fake_post_json(url, body, headers=None):
         raise AssertionError("must not call the tracker when disabled")
 
-    monkeypatch.setattr(impl_tasks, "_post_json", fake_post_json)
+    monkeypatch.setattr("tripl.outbound.http.post_json", fake_post_json)
 
     async with TestSessionLocal() as session:
         await impl_tasks._create_ticket(
@@ -263,10 +263,10 @@ async def test_sync_implementation_tickets_closes_and_marks_implemented(
         )
         await session.commit()
 
-    def fake_status(get_json, *, base_url, auth_email, api_token, issue_key):
+    def fake_status(*, base_url, auth_email, api_token, issue_key):
         return "done"
 
-    monkeypatch.setattr(impl_tasks, "_get_jira_issue_status", fake_status)
+    monkeypatch.setattr("tripl.outbound.trackers.get_jira_issue_status", fake_status)
 
     async with TestSessionLocal() as session:
         await impl_tasks._sync_tickets(session)
@@ -311,15 +311,15 @@ async def test_a_redelivered_create_adopts_the_issue_it_already_opened(
 
     searched: dict[str, str] = {}
 
-    def found(get_json, *, base_url, auth_email, api_token, label):
+    def found(*, base_url, auth_email, api_token, label):
         searched["label"] = label
         return ("10001", "ENG-1")
 
     def must_not_post(url, body, headers=None):
         raise AssertionError("a second issue must not be created for this branch")
 
-    monkeypatch.setattr(impl_tasks, "_find_jira_issue_by_label", found)
-    monkeypatch.setattr(impl_tasks, "_post_json", must_not_post)
+    monkeypatch.setattr("tripl.outbound.trackers.find_jira_issue_by_label", found)
+    monkeypatch.setattr("tripl.outbound.http.post_json", must_not_post)
 
     async with TestSessionLocal() as session:
         await impl_tasks._create_ticket(
@@ -356,7 +356,7 @@ async def test_a_created_issue_carries_the_label_that_makes_it_findable(
         sent["body"] = body
         return {"id": "10002", "key": "ENG-2"}
 
-    monkeypatch.setattr(impl_tasks, "_post_json", fake_post_json)
+    monkeypatch.setattr("tripl.outbound.http.post_json", fake_post_json)
 
     async with TestSessionLocal() as session:
         await impl_tasks._create_ticket(
@@ -411,12 +411,12 @@ async def test_one_failing_ticket_does_not_strand_the_rest_of_the_sweep(
             )
         await session.commit()
 
-    def flaky_status(get_json, *, base_url, auth_email, api_token, issue_key):
+    def flaky_status(*, base_url, auth_email, api_token, issue_key):
         if issue_key == "ENG-1":
             raise RuntimeError("Jira returned 500")
         return "done"
 
-    monkeypatch.setattr(impl_tasks, "_get_jira_issue_status", flaky_status)
+    monkeypatch.setattr("tripl.outbound.trackers.get_jira_issue_status", flaky_status)
 
     async with TestSessionLocal() as session:
         # Must not raise: the failure belongs to one ticket.
@@ -463,10 +463,10 @@ async def test_sync_implementation_tickets_leaves_open_when_not_done(
         )
         await session.commit()
 
-    def fake_status(get_json, *, base_url, auth_email, api_token, issue_key):
+    def fake_status(*, base_url, auth_email, api_token, issue_key):
         return "indeterminate"
 
-    monkeypatch.setattr(impl_tasks, "_get_jira_issue_status", fake_status)
+    monkeypatch.setattr("tripl.outbound.trackers.get_jira_issue_status", fake_status)
 
     async with TestSessionLocal() as session:
         await impl_tasks._sync_tickets(session)

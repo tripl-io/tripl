@@ -32,7 +32,7 @@ from tripl.models.project_member import ProjectMember
 from tripl.models.user import User
 from tripl.models.user_notification_prefs import UserNotificationPrefs
 from tripl.services import alert_owner_routing, app_settings_service, notification_service
-from tripl.worker.tasks import alerts, notification_email
+from tripl.worker.tasks import notification_email
 
 BASE_URL = "https://tripl.example.com"
 
@@ -220,7 +220,7 @@ def outbox(monkeypatch: pytest.MonkeyPatch, sync_session_factory: sessionmaker[S
     def _send(**kwargs: object) -> None:
         box.recipients.append(str(list(kwargs["recipients"])[0]))  # type: ignore[call-overload]
 
-    monkeypatch.setattr(alerts, "_send_email_message", _send)
+    monkeypatch.setattr("tripl.outbound.smtp.send", _send)
     monkeypatch.setattr(
         app_settings_service,
         "get_email_config_sync",

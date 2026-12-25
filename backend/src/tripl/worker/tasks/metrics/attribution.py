@@ -36,14 +36,11 @@ from __future__ import annotations
 import logging
 import uuid
 from collections import defaultdict
-from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import Select, delete, select
 from sqlalchemy import func as sa_func
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from tripl.core.analyzers.anomaly_detector import (
@@ -61,6 +58,7 @@ from tripl.core.analyzers.attribution import (
     release_context_at,
 )
 from tripl.core.bucketing import to_utc
+from tripl.core.bulk_rows import upsert
 from tripl.core.intervals import get_interval
 from tripl.models.event import Event
 from tripl.models.event_metric import EventMetric
@@ -71,7 +69,10 @@ from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
 from tripl.services.anomaly_attribution_service import has_breakdown_columns
 from tripl.services.version_activation import compile_prerelease_pattern, resolve_share_min
-from tripl.worker.tasks.metrics.release_annotations import RELEASE_ANNOTATION_LOOKBACK
+from tripl.worker.tasks.metrics.release_annotations import (
+    RELEASE_ANNOTATION_LOOKBACK,
+    load_version_series,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -328,67 +329,6 @@ def _attribute_columns(
     return rank_columns(contributions)
 
 
-def _load_version_traffic(
-    session: Session,
-    config: ScanConfig,
-    *,
-    time_from: datetime,
-    time_to: datetime,
-) -> tuple[dict[str, dict[datetime, float]], dict[datetime, float]]:
-    """Per-version and total event-level traffic — the release markers' series."""
-    rows = session.execute(
-        select(
-            EventMetricBreakdown.breakdown_value,
-            EventMetricBreakdown.is_other,
-            EventMetricBreakdown.bucket,
-            sa_func.sum(EventMetricBreakdown.count),
-        )
-        .where(
-            EventMetricBreakdown.scan_config_id == config.id,
-            EventMetricBreakdown.breakdown_column == config.app_version_column,
-            EventMetricBreakdown.event_id.is_not(None),
-            EventMetricBreakdown.bucket >= time_from,
-            EventMetricBreakdown.bucket < time_to,
-        )
-        .group_by(
-            EventMetricBreakdown.breakdown_value,
-            EventMetricBreakdown.is_other,
-            EventMetricBreakdown.bucket,
-        )
-    ).all()
-    by_version: dict[str, dict[datetime, float]] = {}
-    traffic: dict[datetime, float] = {}
-    for version, is_other, bucket, count in rows:
-        bucket = to_utc(bucket)
-        amount = float(count or 0)
-        traffic[bucket] = traffic.get(bucket, 0.0) + amount
-        if is_other or not version:
-            continue
-        series = by_version.setdefault(version, {})
-        series[bucket] = series.get(bucket, 0.0) + amount
-    return by_version, traffic
-
-
-def _upsert_attributions(session: Session, rows: Sequence[dict[str, Any]]) -> None:
-    if not rows:
-        return
-    updatable = ["delta", "columns", "release", "computed_at"]
-    if session.bind is not None and session.bind.dialect.name == "sqlite":
-        sqlite_stmt = sqlite_insert(MetricAnomalyAttribution).values(list(rows))
-        sqlite_stmt = sqlite_stmt.on_conflict_do_update(
-            index_elements=["anomaly_id"],
-            set_={column: getattr(sqlite_stmt.excluded, column) for column in updatable},
-        )
-        session.execute(sqlite_stmt)
-        return
-    pg_stmt = pg_insert(MetricAnomalyAttribution).values(list(rows))
-    pg_stmt = pg_stmt.on_conflict_do_update(
-        constraint="uq_metric_anomaly_attribution_anomaly",
-        set_={column: getattr(pg_stmt.excluded, column) for column in updatable},
-    )
-    session.execute(pg_stmt)
-
-
 def recompute_anomaly_attributions(
     session: Session,
     config: ScanConfig,
@@ -439,11 +379,11 @@ def recompute_anomaly_attributions(
 
     # Release context is scan-wide: the activations are computed once per run
     # over the whole slice, then read per flagged bucket.
-    by_version: dict[str, dict[datetime, float]] = {}
-    version_traffic: dict[datetime, float] = {}
+    by_version: dict[str, dict[datetime, int]] = {}
+    version_traffic: dict[datetime, int] = {}
     prerelease_pattern = compile_prerelease_pattern(config.app_version_prerelease_pattern)
     if config.app_version_column:
-        by_version, version_traffic = _load_version_traffic(
+        by_version, version_traffic = load_version_series(
             session,
             config,
             time_from=first_bucket - RELEASE_ANNOTATION_LOOKBACK,
@@ -547,5 +487,11 @@ def recompute_anomaly_attributions(
         session.execute(
             delete(MetricAnomalyAttribution).where(MetricAnomalyAttribution.anomaly_id.in_(stale))
         )
-    _upsert_attributions(session, rows)
+    upsert(
+        session,
+        MetricAnomalyAttribution,
+        rows,
+        keys=["anomaly_id"],
+        update=["delta", "columns", "release", "computed_at"],
+    )
     return len(rows)

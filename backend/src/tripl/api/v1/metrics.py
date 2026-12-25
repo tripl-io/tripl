@@ -5,11 +5,11 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tripl.api.audit import Audit, AuditDep
 from tripl.api.deps import BranchIdDep, EditorUserDep, SessionDep
 from tripl.api.v1.alerting import incident_audit_name
 from tripl.models.domain_enums import MetricScopeType, SignalVerdict
 from tripl.models.event import EventStatus
-from tripl.models.user import User
 from tripl.schemas.alert_owner import NotifyOwnersResponse
 from tripl.schemas.event_metric import (
     ActiveSignalsQuery,
@@ -44,7 +44,6 @@ from tripl.services import (
     alert_owner_notify_service,
     alerting_service,
     anomaly_attribution_service,
-    audit_service,
     metrics_insights_service,
     metrics_service,
     signal_triage_service,
@@ -317,16 +316,14 @@ async def acknowledge_signal(
     slug: str,
     data: SignalTriageScope,
     current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> SignalTriageState:
     target = await signal_triage_service.resolve_target(session, slug, data)
     row, created = await signal_triage_service.acknowledge(session, target, user_id=current_user.id)
     # A repeat POST (retry, double click) changes nothing, so it is not audited.
     if created and row is not None:
-        await audit_service.record(
-            session,
-            user=current_user,
-            action="signal.acknowledge",
-            target_type="signal",
+        await audit(
+            "signal.acknowledge",
             target_id=row.id,
             target_name=_signal_audit_name(data.scope_type, data.scope_ref),
             project=target.project,
@@ -339,7 +336,8 @@ async def acknowledge_signal(
 async def unacknowledge_signal(
     session: SessionDep,
     slug: str,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
     scope_type: MetricScopeType,
     scope_ref: ScopeRefParam,
     bucket: datetime,
@@ -355,11 +353,8 @@ async def unacknowledge_signal(
     )
     if row is None:
         return
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="signal.unacknowledge",
-        target_type="signal",
+    await audit(
+        "signal.unacknowledge",
         target_id=row.id,
         target_name=_signal_audit_name(scope_type, scope_ref),
         project=project,
@@ -376,15 +371,13 @@ async def mute_signal_scope(
     slug: str,
     data: SignalMuteRequest,
     current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> SignalTriageState:
     """Hide every signal on the scope for 24 h, 7 d or until unmuted."""
     target = await signal_triage_service.resolve_target(session, slug, data)
     row = await signal_triage_service.mute(session, target, data.duration, user_id=current_user.id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="signal.mute",
-        target_type="signal",
+    await audit(
+        "signal.mute",
         target_id=row.id,
         target_name=_signal_audit_name(data.scope_type, data.scope_ref),
         project=target.project,
@@ -400,7 +393,8 @@ async def mute_signal_scope(
 async def unmute_signal_scope(
     session: SessionDep,
     slug: str,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
     scope_type: MetricScopeType,
     scope_ref: ScopeRefParam,
     scan_config_id: ScanConfigParam = None,
@@ -414,11 +408,8 @@ async def unmute_signal_scope(
     )
     if row is None:
         return
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="signal.unmute",
-        target_type="signal",
+    await audit(
+        "signal.unmute",
         target_id=row.id,
         target_name=_signal_audit_name(scope_type, scope_ref),
         project=project,
@@ -434,8 +425,8 @@ async def unmute_signal_scope(
 
 async def _record_incident_move(
     session: AsyncSession,
+    audit: Audit,
     *,
-    user: User,
     slug: str,
     correlation_group_id: uuid.UUID,
     action: str,
@@ -454,14 +445,11 @@ async def _record_incident_move(
     except HTTPException:
         # The incident's deliveries are gone; name it by id, as the inbox does.
         group = None
-    await audit_service.record(
-        session,
-        user=user,
-        action=f"alert_inbox.{action}",
+    await audit(
+        f"alert_inbox.{action}",
         target_type="alert_correlation_group",
         target_id=correlation_group_id,
         target_name=incident_audit_name(group, correlation_group_id),
-        project_slug=slug,
         payload={
             "action": action,
             "note": note,
@@ -479,6 +467,7 @@ async def notify_signal_owners(
     slug: str,
     data: SignalTriageScope,
     current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> NotifyOwnersResponse:
     """Email the owners of a signal's event type / metric once, now (F07, #260).
 
@@ -490,12 +479,8 @@ async def notify_signal_owners(
     result = await alert_owner_notify_service.notify_signal_owners(
         session, slug, data, current_user
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="signal.notify_owners",
-        target_type="signal",
-        target_id=None,
+    await audit(
+        "signal.notify_owners",
         target_name=_signal_audit_name(data.scope_type, data.scope_ref),
         project=result.project,
         payload={
@@ -516,16 +501,14 @@ async def set_signal_verdict(
     slug: str,
     data: SignalVerdictRequest,
     current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> SignalVerdictResponse:
     user_id = current_user.id
     result = await signal_verdict_service.set_verdict(session, slug, data, user_id=user_id)
     # A repeat of the verdict on record changes nothing, so it is not audited.
     if result.changed:
-        await audit_service.record(
-            session,
-            user=current_user,
-            action="signal.verdict",
-            target_type="signal",
+        await audit(
+            "signal.verdict",
             target_id=result.row_id,
             target_name=_signal_audit_name(data.scope_type, data.scope_ref),
             project=result.project,
@@ -544,7 +527,7 @@ async def set_signal_verdict(
         if result.incident_id is not None and result.incident_action is not None:
             await _record_incident_move(
                 session,
-                user=current_user,
+                audit,
                 slug=slug,
                 correlation_group_id=result.incident_id,
                 action=result.incident_action,
@@ -558,6 +541,7 @@ async def clear_signal_verdict(
     session: SessionDep,
     slug: str,
     current_user: EditorUserDep,
+    audit: AuditDep,
     scope_type: MetricScopeType,
     scope_ref: ScopeRefParam,
     bucket: datetime,
@@ -574,11 +558,8 @@ async def clear_signal_verdict(
     )
     if not result.changed:
         return
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="signal.clear_verdict",
-        target_type="signal",
+    await audit(
+        "signal.clear_verdict",
         target_id=result.row_id,
         target_name=_signal_audit_name(scope_type, scope_ref),
         project=result.project,
@@ -594,7 +575,7 @@ async def clear_signal_verdict(
     if result.reopened_incident_id is not None:
         await _record_incident_move(
             session,
-            user=current_user,
+            audit,
             slug=slug,
             correlation_group_id=result.reopened_incident_id,
             action="reopen",

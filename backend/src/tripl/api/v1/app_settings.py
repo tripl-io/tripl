@@ -62,4 +62,4 @@ async def get_row_limit_defaults(
 @router.get("/ai/defaults", response_model=AiPromptDefaultsResponse)
 async def get_ai_prompt_defaults(_current_user: SettingsAdminUserDep) -> AiPromptDefaultsResponse:
     """The built-in AI system prompts, for each prompt's "Restore default"."""
-    return AiPromptDefaultsResponse(**app_settings_service.ai_prompt_defaults())
+    return AiPromptDefaultsResponse(**app_settings_service.PROMPT_DEFAULTS)

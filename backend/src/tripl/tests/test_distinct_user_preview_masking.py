@@ -49,12 +49,12 @@ class _Adapter:
     def get_columns(self, base_query: str) -> list[ColumnInfo]:
         return [ColumnInfo(name=name, type_name="String") for name in ("ts", "user_id")]
 
-    def get_time_bucketed_aggregate(self, *args: object, **kwargs: object) -> tuple:
+    def get_time_bucketed_multi_aggregate(self, *args: object, **kwargs: object) -> tuple:
         self.queried = True
         if self.query_error is not None:
             raise self.query_error
         hour = datetime(2026, 9, 1, 9, tzinfo=UTC)
-        return ["bucket", "value"], [], [(hour, 2)]
+        return ["bucket", "_value"], [(hour, 2)]
 
     def close(self) -> None:
         self.closed = True

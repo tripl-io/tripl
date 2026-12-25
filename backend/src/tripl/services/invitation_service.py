@@ -26,6 +26,7 @@ from tripl.services import (
     email_verification_service,
     invitation_project,
 )
+from tripl.services.domain_errors import DomainError
 from tripl.services.org_resolution import ORG_IS_ACTIVE
 
 # Long enough that an owner can hand the link over out of band (SMTP is
@@ -485,16 +486,28 @@ async def redeem_invitation(
     return user, session_token, invitation
 
 
-class InvitationEmailMismatchError(Exception):
+class InvitationEmailMismatchError(DomainError):
     """The signed-in account is not the one the invitation was sent to."""
 
+    status_code = 403
+    detail = (
+        "This invitation was sent to a different email address. Sign in "
+        "with that address to accept it."
+    )
 
-class AlreadyMemberError(Exception):
+
+class AlreadyMemberError(DomainError):
     """The signed-in account already belongs to the invitation's organization."""
 
+    status_code = 409
+    detail = "You are already a member of this organization."
 
-class EmailNotVerifiedError(Exception):
+
+class EmailNotVerifiedError(DomainError):
     """A hosted instance's signed-in account has not verified its address yet."""
+
+    status_code = 403
+    detail = "Verify your email address before accepting an invitation."
 
 
 async def accept_as_signed_in(session: AsyncSession, *, raw_token: str, user: User) -> Invitation:

@@ -521,17 +521,20 @@ async def get_dry_run_job(
     return job
 
 
-async def delete_scan_config(session: AsyncSession, slug: str, scan_id: uuid.UUID) -> None:
+async def delete_scan_config(session: AsyncSession, slug: str, scan_id: uuid.UUID) -> str:
+    """Returns the deleted row's name, for the audit trail."""
     from tripl.services._alerting_destinations import disable_rules_bound_to_scan
 
     config = await get_scan_config(session, slug, scan_id)
     project_id = config.project_id
     await disable_rules_bound_to_scan(session, scan_id)
+    name = config.name
     await session.delete(config)
     await session.commit()
     # Covers both document kinds this delete moved: the scan_config row is gone,
     # and every alert_rule that was narrowed to it lost its subtitle above.
     await _refresh_after_config_write(session, project_id, slug)
+    return name
 
 
 async def _reject_if_already_running(session: AsyncSession, scan_config_id: uuid.UUID) -> None:

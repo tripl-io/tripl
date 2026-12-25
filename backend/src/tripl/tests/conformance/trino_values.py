@@ -104,15 +104,11 @@ def test_windows_are_half_open_for_every_time_type(engine: TrinoAdapter, time_co
 
 @pytest.mark.parametrize("time_column", TIME_INTERVALS)
 def test_bucketed_sums_match_the_reference(engine: TrinoAdapter, time_column: str) -> None:
-    _, _, rows = engine.get_time_bucketed_aggregate(
+    _, rows = engine.get_time_bucketed_multi_aggregate(
         BASE,
         time_column,
         "1d",
-        MetricAggregation.sum,
-        "amount",
-        [],
-        [],
-        None,
+        [AggregateSpec("_value", MetricAggregation.sum, "amount")],
         FROM_TIME,
         TO_TIME,
     )
@@ -187,23 +183,17 @@ def test_breakdowns_and_multi_aggregates_match_the_reference(engine: TrinoAdapte
 
 
 def test_aggregate_breakdown_folds_into_other(engine: TrinoAdapter) -> None:
-    _, _, rows = engine.get_time_bucketed_aggregate_breakdown(
+    _, rows = engine.get_time_bucketed_multi_aggregate_breakdown(
         BASE,
         "naive",
         "1w",
-        MetricAggregation.count,
-        None,
         "event_name",
-        ["event_name"],
-        [],
-        None,
+        [AggregateSpec("_value", MetricAggregation.count)],
         FROM_TIME,
         TO_TIME,
         values_limit=2,
     )
-    # (bucket, breakdown_value, is_other, event_name, value)
     assert {str(row[1]) for row in rows} == {"click", "Other"}
-    assert all(row[3] == row[1] for row in rows)
     assert {int(str(row[2])) for row in rows if row[1] == "Other"} == {1}
     assert sum(int(str(row[-1])) for row in rows) == len(IN_WINDOW_IDS)
 

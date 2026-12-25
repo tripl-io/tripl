@@ -20,7 +20,7 @@ One set of cases at the end is about the row's SETTINGS rather than the row:
 which From: addresses the send path will accept, against which ones the two
 diagnostics and the settings form accept. Those reach past
 ``alerts.py`` on purpose — the same question is answered in
-``alerts_channels._send_digest_to_destination`` for the weekly plan digest and
+``alerts_digest._send_digest_to_destination`` for the weekly plan digest and
 in ``EmailSettingsUpdate`` for the form that stores the value — because a
 single-file test of the answer is exactly what let the four sites disagree.
 """
@@ -46,14 +46,17 @@ from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
 from tripl.schemas.app_settings import EmailSettingsUpdate
 from tripl.services import app_settings_service
-from tripl.tests._alert_digests import _add_rule, _digest_member, _run_digest, _seed
+from tripl.tests._alert_digests import _add_rule, _digest_member, _run_digest, _seed, slack_post
 from tripl.tests._alert_world import _retry_from_inbox, _seed_telegram_length_case, _telegram_units
 from tripl.worker.tasks import alerts
 from tripl.worker.tasks.alerts import TELEGRAM_DELIVERED_ITEM_IDS_KEY, _claim_delivery
-from tripl.worker.tasks.alerts_channels import _send_digest_to_destination
+from tripl.worker.tasks.alerts_digest import (
+    DIGEST_SUBJECT_TITLE,
+    _send_digest_to_destination,
+)
 from tripl.worker.tasks.maintenance import STRANDED_DELIVERY_MINUTES
 
-# Telegram's over-4096 rejection in the exact shape ``_post_json`` raises it,
+# Telegram's over-4096 rejection in the exact shape ``http.post_json`` raises it,
 # because that string is what ``_is_telegram_message_too_long_error`` matches on.
 _TOO_LONG_ERROR = (
     "HTTP 400 from https://api.telegram.org/bot***/sendMessage: Bad Request: message is too long"
@@ -111,7 +114,7 @@ def test_a_refused_telegram_message_counts_each_delivered_item_once(
             raise ValueError(_TOO_LONG_ERROR)
         accepted.append(text)
 
-    monkeypatch.setattr(alerts, "_post_json", telegram_post_json)
+    monkeypatch.setattr("tripl.outbound.http.post_json", telegram_post_json)
 
     result = alerts.send_alert_delivery.run(delivery_id)
 
@@ -185,7 +188,7 @@ def test_a_refused_retry_still_counts_what_the_earlier_attempt_sent(
             raise ValueError(_TOO_LONG_ERROR)
         accepted.append(text)
 
-    monkeypatch.setattr(alerts, "_post_json", telegram_post_json)
+    monkeypatch.setattr("tripl.outbound.http.post_json", telegram_post_json)
 
     first = alerts.send_alert_delivery.run(delivery_id)
     assert first["status"] == "failed"
@@ -260,7 +263,7 @@ def test_a_second_worker_handed_a_claimed_delivery_sends_nothing(
         claimed_at = held.claimed_at
         assert claimed_at is not None, "the first worker did not get the claim"
 
-    monkeypatch.setattr(alerts, "_post_json", telegram_post_json)
+    monkeypatch.setattr("tripl.outbound.http.post_json", telegram_post_json)
 
     # Worker two: the reaper's redispatch of a row it believes stranded.
     result = alerts.send_alert_delivery.run(delivery_id)
@@ -317,7 +320,7 @@ def test_a_failed_attempt_releases_the_claim_so_a_retry_is_not_swallowed(
             raise RuntimeError("telegram said no")
         posts.append(str(body["text"]))
 
-    monkeypatch.setattr(alerts, "_post_json", telegram_post_json)
+    monkeypatch.setattr("tripl.outbound.http.post_json", telegram_post_json)
 
     first = alerts.send_alert_delivery.run(delivery_id)
 
@@ -381,7 +384,7 @@ def test_a_claim_a_dead_worker_left_behind_expires_on_the_reapers_horizon(
     ) -> None:
         posts.append(str(body["text"]))
 
-    monkeypatch.setattr(alerts, "_post_json", telegram_post_json)
+    monkeypatch.setattr("tripl.outbound.http.post_json", telegram_post_json)
 
     def leave_a_claim(age_minutes: float) -> None:
         """What a worker that claimed ``age_minutes`` ago and then died leaves."""
@@ -441,7 +444,7 @@ def test_a_delivery_is_not_sent_to_a_destination_switched_off_since_it_was_minte
     filed case — minted 09:00, destination disabled 09:05, posted 09:15 —
     reached the chat of a destination the UI shows as off.
 
-    Delete ``_assert_destination_enabled(destination)`` from
+    Delete ``assert_destination_enabled(destination)`` from
     ``send_alert_delivery`` and the first run below comes back "sent" with the
     message sitting in ``posts``: exactly that defect.
 
@@ -466,7 +469,7 @@ def test_a_delivery_is_not_sent_to_a_destination_switched_off_since_it_was_minte
     ) -> None:
         posts.append(str(body["text"]))
 
-    monkeypatch.setattr(alerts, "_post_json", telegram_post_json)
+    monkeypatch.setattr("tripl.outbound.http.post_json", telegram_post_json)
 
     # The operator switches the destination off while the delivery is still
     # queued — the only way this row can exist at all.
@@ -514,7 +517,7 @@ def test_a_digest_member_whose_destination_went_off_fails_without_a_message(
     hands the batch to this task over the broker and the toggle can move in the
     meantime — and if the batch is lost, the stranded-delivery reaper re-offers
     each member fifteen minutes later. So "the flush already filtered" is not a
-    guard, and before ``_assert_destination_enabled`` reached the prepare loop
+    guard, and before ``assert_destination_enabled`` reached the prepare loop
     the digest posted to a destination reading "disabled" in the UI.
 
     Remove that call from ``alert_digest_send`` and the first run below reports
@@ -709,7 +712,7 @@ def test_a_resumed_telegram_digest_still_summarises_the_whole_digest(
             raise ValueError(_TOO_LONG_ERROR)
         posts.append(text)
 
-    monkeypatch.setattr(alerts, "_post_json", telegram_post_json)
+    monkeypatch.setattr("tripl.outbound.http.post_json", telegram_post_json)
 
     result = alerts.send_alert_delivery.run(delivery_id)
 
@@ -790,7 +793,7 @@ def test_a_resumed_telegram_digest_does_not_regenerate_its_ai_note(
         asked.append(str(delivery.id))
         return _AI_NOTE
 
-    monkeypatch.setattr(alerts, "_post_json", telegram_post_json)
+    monkeypatch.setattr("tripl.outbound.http.post_json", telegram_post_json)
     monkeypatch.setattr(alerts, "_build_ai_explanation", build_ai_explanation)
 
     fresh_id, _fresh_names = _seed_telegram_length_case(
@@ -856,13 +859,14 @@ def _run_digest_refusing_one_format(
     attempted: list[str] = []
     posts: list[tuple[str, str]] = []
 
-    def fake_slack(webhook_url: str, text: str, *, message_format: str) -> None:
+    def fake_post(url: str, body: dict[str, object]) -> None:
+        text, message_format = slack_post(body)
         attempted.append(message_format)
         if message_format == refused_format:
             raise RuntimeError("slack said no")
         posts.append((text, message_format))
 
-    monkeypatch.setattr(alerts_module, "_send_slack_message", fake_slack)
+    monkeypatch.setattr("tripl.outbound.http.post_json", fake_post)
     monkeypatch.setattr(
         alerts_module, "_resolve_slack_webhook", lambda destination: "https://hooks.slack.com/x"
     )
@@ -1203,7 +1207,7 @@ def _email_send_harness(
     """One pending email delivery with the send task wired to it and no socket.
 
     Returns the delivery id and the list that
-    collects every kwarg set ``_send_email_message`` is called with — empty is
+    collects every kwarg set ``smtp.send`` is called with — empty is
     the assertion that nothing was handed to SMTP at all.
     """
     delivery_id, _scope_names = _seed_telegram_length_case(
@@ -1222,7 +1226,7 @@ def _email_send_harness(
         "get_email_config_sync",
         lambda *_args, **_kwargs: _email_config(default_from),
     )
-    monkeypatch.setattr(alerts, "_send_email_message", lambda **kwargs: sent.append(kwargs))
+    monkeypatch.setattr("tripl.outbound.smtp.send", lambda **kwargs: sent.append(kwargs))
     return delivery_id, sent
 
 
@@ -1335,10 +1339,12 @@ def _digest_email_destination() -> AlertDestination:
     )
 
 
-def test_the_weekly_digest_sends_from_a_display_name_default_from() -> None:
+def test_the_weekly_digest_sends_from_a_display_name_default_from(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """The second real send path, and the one where the failure was invisible.
 
-    ``alerts_channels._send_digest_to_destination`` carried its own copy of the
+    ``alerts_digest._send_digest_to_destination`` carried its own copy of the
     strict check, and it serves the weekly plan digest and the sunset alert.
     Both callers wrap it in ``except Exception`` -> ``logger.warning``
     (alerts_digest.py), so a display-name Default From did not surface as a
@@ -1354,6 +1360,7 @@ def test_the_weekly_digest_sends_from_a_display_name_default_from() -> None:
     them out of a SELECT this test does not need.
     """
     sent: list[dict[str, object]] = []
+    monkeypatch.setattr("tripl.outbound.smtp.send", lambda **kwargs: sent.append(kwargs))
     project = Project(id=uuid.uuid4(), name="Checkout", slug="checkout", description="")
 
     _send_digest_to_destination(
@@ -1361,8 +1368,7 @@ def test_the_weekly_digest_sends_from_a_display_name_default_from() -> None:
         message="Weekly tripl digest for Checkout",
         project=project,
         email_config=_email_config(_DISPLAY_NAME_FROM),
-        send_slack_message=lambda *_args, **_kwargs: None,
-        send_email_message=lambda **kwargs: sent.append(kwargs),
+        subject_title=DIGEST_SUBJECT_TITLE,
     )
 
     assert len(sent) == 1, "the weekly digest never reached the transport"
@@ -1371,18 +1377,16 @@ def test_the_weekly_digest_sends_from_a_display_name_default_from() -> None:
 
     # ...and the same value with the @-sign taken away is still refused, before
     # anything is handed to SMTP.
-    refused: list[dict[str, object]] = []
     with pytest.raises(ValueError, match="@-sign"):
         _send_digest_to_destination(
             destination=_digest_email_destination(),
             message="Weekly tripl digest for Checkout",
             project=project,
             email_config=_email_config("not-an-address"),
-            send_slack_message=lambda *_args, **_kwargs: None,
-            send_email_message=lambda **kwargs: refused.append(kwargs),
+            subject_title=DIGEST_SUBJECT_TITLE,
         )
 
-    assert refused == [], "a From: address with no @-sign was handed to SMTP"
+    assert len(sent) == 1, "a From: address with no @-sign was handed to SMTP"
 
 
 def test_the_settings_form_accepts_exactly_the_senders_the_send_path_accepts() -> None:
@@ -1489,8 +1493,8 @@ def test_a_worker_killed_after_creating_a_ticket_does_not_create_a_second_one(
     def killed(*_args: object, **_kwargs: object) -> None:
         raise SystemExit
 
-    monkeypatch.setattr(alerts, "_post_json", create_ticket)
-    monkeypatch.setattr(alerts, "_reject_private_target", lambda url, *, field: None)
+    monkeypatch.setattr("tripl.outbound.http.post_json", create_ticket)
+    monkeypatch.setattr("tripl.outbound.http.reject_private_target", lambda url, *, field: None)
     with monkeypatch.context() as crash:
         crash.setattr(alerts, "_finish_sent", killed)
         with pytest.raises(SystemExit):

@@ -173,55 +173,41 @@ def _bq(time_type: str = "TIMESTAMP") -> tuple[BigQueryAdapter, _BQClient]:
 @pytest.mark.parametrize(
     ("agg", "measure", "expected"),
     [
-        (MetricAggregation.count, None, "count(*) AS _value"),
-        (MetricAggregation.sum, "amount", "sum(`amount`) AS _value"),
-        (MetricAggregation.avg, "amount", "avg(`amount`) AS _value"),
-        (MetricAggregation.min, "amount", "min(`amount`) AS _value"),
-        (MetricAggregation.max, "amount", "max(`amount`) AS _value"),
-        (MetricAggregation.count_distinct, "user_id", "count(DISTINCT `user_id`) AS _value"),
+        (MetricAggregation.count, None, "count(*) AS `_value`"),
+        (MetricAggregation.sum, "amount", "sum(`amount`) AS `_value`"),
+        (MetricAggregation.avg, "amount", "avg(`amount`) AS `_value`"),
+        (MetricAggregation.min, "amount", "min(`amount`) AS `_value`"),
+        (MetricAggregation.max, "amount", "max(`amount`) AS `_value`"),
+        (MetricAggregation.count_distinct, "user_id", "count(DISTINCT `user_id`) AS `_value`"),
     ],
 )
 def test_clickhouse_aggregate_sql(
     agg: MetricAggregation, measure: str | None, expected: str
 ) -> None:
     adapter, client = _ch()
-    adapter.get_time_bucketed_aggregate(
-        _BASE,
-        "time",
-        "1h",
-        agg,
-        measure,
-        regular_columns=["event_name"],
-        json_columns=[],
-        json_value_paths=None,
-        time_from=_FROM,
-        time_to=_TO,
+    adapter.get_time_bucketed_multi_aggregate(
+        _BASE, "time", "1h", [AggregateSpec("_value", agg, measure)], _FROM, _TO
     )
     sql = client.sql[0]
     assert expected in sql
     assert _CH_BUCKET_1H in sql
-    assert "`event_name`" in sql
-    assert "GROUP BY ALL" in sql
+    assert "GROUP BY _bucket " in sql
     assert _CH_WINDOW in sql
 
 
 def test_clickhouse_aggregate_breakdown_sql() -> None:
     adapter, client = _ch()
-    adapter.get_time_bucketed_aggregate_breakdown(
+    adapter.get_time_bucketed_multi_aggregate_breakdown(
         _BASE,
         "time",
         "1d",
-        MetricAggregation.sum,
-        "amount",
-        breakdown_column="event_name",
-        regular_columns=["event_name"],
-        json_columns=[],
-        json_value_paths=None,
-        time_from=_FROM,
-        time_to=_TO,
+        "event_name",
+        [AggregateSpec("_value", MetricAggregation.sum, "amount")],
+        _FROM,
+        _TO,
     )
     sql = client.sql[0]
-    assert "sum(`amount`) AS _value" in sql
+    assert "sum(`amount`) AS `_value`" in sql
     assert _CH_BUCKET_1D in sql
     assert "ifNull(toString(`event_name`), '') AS _breakdown_value" in sql
     assert "0 AS _is_other" in sql
@@ -230,18 +216,14 @@ def test_clickhouse_aggregate_breakdown_sql() -> None:
 
 def test_clickhouse_aggregate_breakdown_folds_other_with_limit() -> None:
     adapter, client = _ch()
-    adapter.get_time_bucketed_aggregate_breakdown(
+    adapter.get_time_bucketed_multi_aggregate_breakdown(
         _BASE,
         "time",
         "1d",
-        MetricAggregation.sum,
-        "amount",
-        breakdown_column="event_name",
-        regular_columns=["event_name"],
-        json_columns=[],
-        json_value_paths=None,
-        time_from=_FROM,
-        time_to=_TO,
+        "event_name",
+        [AggregateSpec("_value", MetricAggregation.sum, "amount")],
+        _FROM,
+        _TO,
         values_limit=1,
     )
     # values_limit=1 -> top_count=0 -> no top values -> everything is 'Other'.
@@ -253,17 +235,13 @@ def test_clickhouse_aggregate_breakdown_folds_other_with_limit() -> None:
 def test_clickhouse_aggregate_rejects_unknown_measure() -> None:
     adapter, _ = _ch()
     with pytest.raises(ValueError, match="not found in query result"):
-        adapter.get_time_bucketed_aggregate(
+        adapter.get_time_bucketed_multi_aggregate(
             _BASE,
             "time",
             "1h",
-            MetricAggregation.sum,
-            "revenue",
-            regular_columns=["event_name"],
-            json_columns=[],
-            json_value_paths=None,
-            time_from=_FROM,
-            time_to=_TO,
+            [AggregateSpec("_value", MetricAggregation.sum, "revenue")],
+            _FROM,
+            _TO,
         )
 
 
@@ -273,53 +251,39 @@ def test_clickhouse_aggregate_rejects_unknown_measure() -> None:
 @pytest.mark.parametrize(
     ("agg", "measure", "expected"),
     [
-        (MetricAggregation.count, None, "count(*) AS _value"),
-        (MetricAggregation.sum, "amount", 'sum("amount") AS _value'),
-        (MetricAggregation.avg, "amount", 'avg("amount") AS _value'),
-        (MetricAggregation.min, "amount", 'min("amount") AS _value'),
-        (MetricAggregation.max, "amount", 'max("amount") AS _value'),
-        (MetricAggregation.count_distinct, "user_id", 'count(DISTINCT "user_id") AS _value'),
+        (MetricAggregation.count, None, 'count(*) AS "_value"'),
+        (MetricAggregation.sum, "amount", 'sum("amount") AS "_value"'),
+        (MetricAggregation.avg, "amount", 'avg("amount") AS "_value"'),
+        (MetricAggregation.min, "amount", 'min("amount") AS "_value"'),
+        (MetricAggregation.max, "amount", 'max("amount") AS "_value"'),
+        (MetricAggregation.count_distinct, "user_id", 'count(DISTINCT "user_id") AS "_value"'),
     ],
 )
 def test_postgres_aggregate_sql(agg: MetricAggregation, measure: str | None, expected: str) -> None:
     adapter, conn = _pg()
-    adapter.get_time_bucketed_aggregate(
-        _BASE,
-        "time",
-        "1h",
-        agg,
-        measure,
-        regular_columns=["event_name"],
-        json_columns=[],
-        json_value_paths=None,
-        time_from=_FROM,
-        time_to=_TO,
+    adapter.get_time_bucketed_multi_aggregate(
+        _BASE, "time", "1h", [AggregateSpec("_value", agg, measure)], _FROM, _TO
     )
     sql = conn.sql[0]
     assert expected in sql
     assert _PG_BUCKET_1H in sql
-    assert '"event_name"' in sql
     assert "GROUP BY _bucket" in sql
     assert _PG_WINDOW in sql
 
 
 def test_postgres_aggregate_breakdown_sql() -> None:
     adapter, conn = _pg()
-    adapter.get_time_bucketed_aggregate_breakdown(
+    adapter.get_time_bucketed_multi_aggregate_breakdown(
         _BASE,
         "time",
         "1d",
-        MetricAggregation.count_distinct,
-        "user_id",
-        breakdown_column="event_name",
-        regular_columns=["event_name"],
-        json_columns=[],
-        json_value_paths=None,
-        time_from=_FROM,
-        time_to=_TO,
+        "event_name",
+        [AggregateSpec("_value", MetricAggregation.count_distinct, "user_id")],
+        _FROM,
+        _TO,
     )
     sql = conn.sql[0]
-    assert 'count(DISTINCT "user_id") AS _value' in sql
+    assert 'count(DISTINCT "user_id") AS "_value"' in sql
     assert "COALESCE(\"event_name\"::text, '') AS _breakdown_value" in sql
     assert "0 AS _is_other" in sql
     assert "GROUP BY _bucket, _breakdown_value, _is_other" in sql
@@ -400,7 +364,7 @@ def test_postgres_multi_aggregate_count_filter() -> None:
     )
     sql = conn.sql[0]
     # count FILTER returns 0 (not NULL) for an empty group, so it is NULLIF-wrapped
-    # to read as absent — matching the per-metric path's filtered scan.
+    # to read as absent — matching the metric preview's filtered scan.
     assert 'NULLIF(count(*) FILTER (WHERE amount > 0), 0) AS "hits"' in sql
 
 
@@ -469,27 +433,18 @@ def test_postgres_multi_aggregate_rejects_unknown_measure() -> None:
 @pytest.mark.parametrize(
     ("agg", "measure", "expected"),
     [
-        (MetricAggregation.count, None, "count(*) AS _value"),
-        (MetricAggregation.sum, "amount", "sum(`amount`) AS _value"),
-        (MetricAggregation.avg, "amount", "avg(`amount`) AS _value"),
-        (MetricAggregation.min, "amount", "min(`amount`) AS _value"),
-        (MetricAggregation.max, "amount", "max(`amount`) AS _value"),
-        (MetricAggregation.count_distinct, "user_id", "count(DISTINCT `user_id`) AS _value"),
+        (MetricAggregation.count, None, "count(*) AS `_value`"),
+        (MetricAggregation.sum, "amount", "sum(`amount`) AS `_value`"),
+        (MetricAggregation.avg, "amount", "avg(`amount`) AS `_value`"),
+        (MetricAggregation.min, "amount", "min(`amount`) AS `_value`"),
+        (MetricAggregation.max, "amount", "max(`amount`) AS `_value`"),
+        (MetricAggregation.count_distinct, "user_id", "count(DISTINCT `user_id`) AS `_value`"),
     ],
 )
 def test_bigquery_aggregate_sql(agg: MetricAggregation, measure: str | None, expected: str) -> None:
     adapter, client = _bq()
-    adapter.get_time_bucketed_aggregate(
-        _BASE,
-        "time",
-        "1h",
-        agg,
-        measure,
-        regular_columns=["event_name"],
-        json_columns=[],
-        json_value_paths=None,
-        time_from=_FROM,
-        time_to=_TO,
+    adapter.get_time_bucketed_multi_aggregate(
+        _BASE, "time", "1h", [AggregateSpec("_value", agg, measure)], _FROM, _TO
     )
     sql = client.sql[0]
     assert expected in sql
@@ -498,28 +453,23 @@ def test_bigquery_aggregate_sql(agg: MetricAggregation, measure: str | None, exp
     # error. The origin is the Unix epoch, stated rather than defaulted.
     assert _BQ_BUCKET_1H in sql
     assert "TIMESTAMP_BIN" not in sql
-    assert "`event_name`" in sql
     assert "GROUP BY _bucket" in sql
     assert _BQ_WINDOW_LOWER in sql
 
 
 def test_bigquery_aggregate_breakdown_sql() -> None:
     adapter, client = _bq()
-    adapter.get_time_bucketed_aggregate_breakdown(
+    adapter.get_time_bucketed_multi_aggregate_breakdown(
         _BASE,
         "time",
         "1d",
-        MetricAggregation.max,
-        "amount",
-        breakdown_column="event_name",
-        regular_columns=["event_name"],
-        json_columns=[],
-        json_value_paths=None,
-        time_from=_FROM,
-        time_to=_TO,
+        "event_name",
+        [AggregateSpec("_value", MetricAggregation.max, "amount")],
+        _FROM,
+        _TO,
     )
     sql = client.sql[0]
-    assert "max(`amount`) AS _value" in sql
+    assert "max(`amount`) AS `_value`" in sql
     assert "IFNULL(CAST(`event_name` AS STRING), '') AS _breakdown_value" in sql
     assert "0 AS _is_other" in sql
     assert "GROUP BY _bucket, _breakdown_value, _is_other" in sql
@@ -538,17 +488,13 @@ def test_bigquery_aggregate_breakdown_sql() -> None:
 def test_clickhouse_aggregate_rejects_bad_interval(bad: str) -> None:
     adapter, _ = _ch()
     with pytest.raises(ValueError, match="Unknown interval code"):
-        adapter.get_time_bucketed_aggregate(
+        adapter.get_time_bucketed_multi_aggregate(
             _BASE,
             "time",
             bad,
-            MetricAggregation.sum,
-            "amount",
-            regular_columns=["event_name"],
-            json_columns=[],
-            json_value_paths=None,
-            time_from=_FROM,
-            time_to=_TO,
+            [AggregateSpec("_value", MetricAggregation.sum, "amount")],
+            _FROM,
+            _TO,
         )
 
 
@@ -556,64 +502,32 @@ def test_clickhouse_aggregate_rejects_bad_interval(bad: str) -> None:
 def test_clickhouse_aggregate_breakdown_rejects_bad_interval(bad: str) -> None:
     adapter, _ = _ch()
     with pytest.raises(ValueError, match="Unknown interval code"):
-        adapter.get_time_bucketed_aggregate_breakdown(
+        adapter.get_time_bucketed_multi_aggregate_breakdown(
             _BASE,
             "time",
             bad,
-            MetricAggregation.sum,
-            "amount",
-            breakdown_column="event_name",
-            regular_columns=["event_name"],
-            json_columns=[],
-            json_value_paths=None,
-            time_from=_FROM,
-            time_to=_TO,
+            "event_name",
+            [AggregateSpec("_value", MetricAggregation.sum, "amount")],
+            _FROM,
+            _TO,
         )
 
 
 # --- PG / BQ Other-folding (IN (...) branch) --------------------------------
 
 
-def test_postgres_aggregate_breakdown_folds_other_with_limit() -> None:
-    adapter, conn = _pg()
-    # Seed the top-values scan so Other-folding takes the IN (...) branch.
-    conn.rows = [("event_name", "click"), ("event_name", "view")]
-    adapter.get_time_bucketed_aggregate_breakdown(
-        _BASE,
-        "time",
-        "1d",
-        MetricAggregation.sum,
-        "amount",
-        breakdown_column="event_name",
-        regular_columns=["event_name"],
-        json_columns=[],
-        json_value_paths=None,
-        time_from=_FROM,
-        time_to=_TO,
-        values_limit=3,
-    )
-    sql = conn.sql[-1]
-    assert "CASE WHEN" in sql
-    assert "IN (" in sql
-    assert "ELSE 'Other'" in sql
-
-
 def test_bigquery_aggregate_breakdown_folds_other_with_limit() -> None:
     adapter, client = _bq()
     # Seed the top-values scan so Other-folding takes the IN (...) branch.
     client.rows = [("event_name", "click"), ("event_name", "view")]
-    adapter.get_time_bucketed_aggregate_breakdown(
+    adapter.get_time_bucketed_multi_aggregate_breakdown(
         _BASE,
         "time",
         "1d",
-        MetricAggregation.max,
-        "amount",
-        breakdown_column="event_name",
-        regular_columns=["event_name"],
-        json_columns=[],
-        json_value_paths=None,
-        time_from=_FROM,
-        time_to=_TO,
+        "event_name",
+        [AggregateSpec("_value", MetricAggregation.max, "amount")],
+        _FROM,
+        _TO,
         values_limit=3,
     )
     sql = client.sql[-1]

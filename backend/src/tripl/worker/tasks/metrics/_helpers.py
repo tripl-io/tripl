@@ -15,14 +15,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tripl.core.bucketing import EPOCH, WEEK_ORIGIN, to_utc
-from tripl.models.domain_enums import MetricScopeType
 from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.worker.db import _build_adapter, _get_sync_session
 
 __all__ = [
     "ACTIVE_SCAN_JOB_STATUSES",
     "MAX_BREAKDOWN_VALUE_LENGTH",
-    "SCOPE_SCHEMA_DRIFT",
     "STALE_ACTIVE_SCAN_JOB_TIMEOUT",
     "_build_adapter",
     "_ceil_to_interval",
@@ -48,7 +46,6 @@ ACTIVE_SCAN_JOB_STATUSES = (
 # (worker OOM/redeploy, no heartbeat) is still cleaned up after this window.
 STALE_ACTIVE_SCAN_JOB_TIMEOUT = timedelta(minutes=75)
 MAX_BREAKDOWN_VALUE_LENGTH = 500
-SCOPE_SCHEMA_DRIFT = MetricScopeType.schema.value
 
 
 #: A week, as ``get_interval("1w").delta``. Only the weekly grid has an origin of
@@ -68,9 +65,7 @@ def _floor_to_interval(dt: datetime, delta: timedelta) -> datetime:
     bins from ``EPOCH``. The anchor this replaces was 2000-01-01, a *Saturday*,
     so weekly windows opened and closed five days off the buckets they covered.
 
-    Kept on a ``(dt, delta)`` signature rather than an interval code because
-    ``_resolve_collection_window`` lives where it does precisely so tests can
-    monkey-patch this name; the delta is all its callers hold.
+    Takes a delta rather than an interval code: it is all its callers hold.
     """
     origin = WEEK_ORIGIN if delta % _WEEK == timedelta(0) else EPOCH
     if dt.tzinfo is None:

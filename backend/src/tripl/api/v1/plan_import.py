@@ -9,9 +9,10 @@ into a plan branch instead of main.
 
 from fastapi import APIRouter
 
+from tripl.api.audit import AuditDep
 from tripl.api.deps import BranchIdDep, EditorUserDep, SessionDep
 from tripl.schemas.plan_import import PlanCsvImportRequest, PlanCsvPreview
-from tripl.services import audit_service, plan_import_service
+from tripl.services import plan_import_service
 
 router = APIRouter(prefix="/projects/{slug}/plan/import-csv", tags=["plan-import"])
 
@@ -34,17 +35,14 @@ async def apply_plan_csv(
     data: PlanCsvImportRequest,
     branch_id: BranchIdDep,
     current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> PlanCsvPreview:
     result = await plan_import_service.apply_plan_csv(
         session, slug, data.csv, branch_id, user_id=current_user.id
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="plan.csv_import",
+    await audit(
+        "plan.csv_import",
         target_type="project",
-        target_id=None,
-        project_slug=slug,
         payload={
             "rows": result.rows,
             "created": result.counts.create,

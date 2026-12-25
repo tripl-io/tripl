@@ -53,12 +53,13 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.subscription import Subscription
 from tripl.models.user import User
 from tripl.models.variable import Variable
+from tripl.services.alerting.candidates import load_property_drift_candidates
 from tripl.services.health_score import EventHealthFacts, score_event
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks import alerts as alerts_task
 from tripl.worker.tasks import notification_producers
 from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
-from tripl.worker.tasks.metrics.signals import _get_active_property_drift_candidates
+from tripl.worker.tasks.metrics.signals import live_candidate_rows
 
 # --- the mapping ------------------------------------------------------------------
 
@@ -445,10 +446,15 @@ def test_candidates_are_the_active_rows_of_this_scan(
 ) -> None:
     with sync_session_factory() as session:
         world = _seed(session)
-        candidates = _get_active_property_drift_candidates(session, world["config"])
-        assert list(candidates) == [(SCOPE_PROPERTY_DRIFT, str(world["missing"].id))]
-        other = _get_active_property_drift_candidates(session, world["other_config"])
-        (type_change,) = other.values()
+        candidates = load_property_drift_candidates(
+            session, live_candidate_rows(session, world["config"])
+        )
+        assert [(c.scope_type, c.scope_ref) for c in candidates] == [
+            (SCOPE_PROPERTY_DRIFT, str(world["missing"].id))
+        ]
+        (type_change,) = load_property_drift_candidates(
+            session, live_candidate_rows(session, world["other_config"])
+        )
         assert type_change.drift_type == "type_change"
         assert type_change.event_id is None
 

@@ -11,7 +11,6 @@ Posted = list[tuple[str, dict[str, object], dict[str, str] | None]]
 
 
 def _capture_posts(monkeypatch: pytest.MonkeyPatch) -> Posted:
-    from tripl.worker.tasks import alerts
 
     posted: Posted = []
 
@@ -23,7 +22,7 @@ def _capture_posts(monkeypatch: pytest.MonkeyPatch) -> Posted:
         posted.append((url, body, headers))
         return None
 
-    monkeypatch.setattr(alerts, "_post_json", capture_post_json)
+    monkeypatch.setattr("tripl.outbound.http.post_json", capture_post_json)
     return posted
 
 

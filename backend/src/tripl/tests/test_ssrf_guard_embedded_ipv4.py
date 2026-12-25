@@ -16,7 +16,7 @@ import socket
 import pytest
 
 from tripl.alerting_validation import _embedded_ipv4, _is_blocked_ip, reject_private_host
-from tripl.services import safe_http
+from tripl.outbound import safe_http
 
 NON_GLOBAL_IPV4 = [
     "0.0.0.1",  # "this network"

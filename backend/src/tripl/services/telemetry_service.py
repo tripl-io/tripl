@@ -41,7 +41,7 @@ from tripl.models.event_type import EventType
 from tripl.models.project import Project
 from tripl.models.scan_job import ScanJob
 from tripl.models.user import User
-from tripl.services import safe_http
+from tripl.outbound import safe_http
 
 logger = logging.getLogger(__name__)
 

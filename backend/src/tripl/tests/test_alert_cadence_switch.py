@@ -226,7 +226,7 @@ async def test_a_held_scope_is_delivered_exactly_once_after_the_switch(
         items = session.execute(select(AlertDeliveryItem)).scalars().all()
         assert len(items) == 1
         assert items[0].scope_ref == str(event_type.id)
-        # Minted by the immediate path, not by a digest: `_create_deliveries`
+        # Minted by the immediate path, not by a digest: `_create_delivery`
         # stamps `digest` into the snapshot only when the flush calls it.
         snapshot = deliveries[0].payload_snapshot
         assert isinstance(snapshot, dict)
@@ -485,7 +485,7 @@ def test_the_drain_arm_honours_a_rule_mute(
     """The backstop is a delivery path, so a muted monitor silences it too.
 
     The drain arm mints its digest through ``_build_digest`` rather than
-    shortcutting to ``_create_deliveries``, and that function re-reads
+    shortcutting to ``_create_delivery``, and that function re-reads
     ``AlertRule.muted_until`` for every group it assembles. Take the check out
     (or let the drain arm skip the function) and muting a monitor, then
     switching its destination back to "Immediately", ships the whole held

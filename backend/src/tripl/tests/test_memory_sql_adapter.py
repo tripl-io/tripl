@@ -204,8 +204,13 @@ def _orders_in(adapter: RowsAdapter, tf: datetime, tt: datetime) -> list[dict]:
 def test_bucketed_aggregate_sum_matches_manual() -> None:
     adapter = _adapter()
     tf, tt = ANCHOR - timedelta(days=6), ANCHOR
-    _cols, _json, rows = adapter.get_time_bucketed_aggregate(
-        "SELECT * FROM orders", "created_at", "1d", MA.sum, "amount", [], [], None, tf, tt
+    _cols, rows = adapter.get_time_bucketed_multi_aggregate(
+        "SELECT * FROM orders",
+        "created_at",
+        "1d",
+        [AggregateSpec("_value", MA.sum, "amount")],
+        tf,
+        tt,
     )
     got = {bucket: value for bucket, value in rows}
     manual: dict[datetime, float] = {}
@@ -221,27 +226,28 @@ def test_bucketed_aggregate_count_avg_and_count_distinct() -> None:
     tf, tt = ANCHOR - timedelta(days=4), ANCHOR
     orders = _orders_in(adapter, tf, tt)
 
-    _c, _j, count_rows = adapter.get_time_bucketed_aggregate(
-        "SELECT * FROM orders", "created_at", "1d", MA.count, None, [], [], None, tf, tt
+    _c, count_rows = adapter.get_time_bucketed_multi_aggregate(
+        "SELECT * FROM orders", "created_at", "1d", [AggregateSpec("_value", MA.count)], tf, tt
     )
     assert sum(r[-1] for r in count_rows) == len(orders)
 
-    _c, _j, avg_rows = adapter.get_time_bucketed_aggregate(
-        "SELECT * FROM orders", "created_at", "1d", MA.avg, "amount", [], [], None, tf, tt
+    _c, avg_rows = adapter.get_time_bucketed_multi_aggregate(
+        "SELECT * FROM orders",
+        "created_at",
+        "1d",
+        [AggregateSpec("_value", MA.avg, "amount")],
+        tf,
+        tt,
     )
     for bucket, value in avg_rows:
         day_orders = [r["amount"] for r in orders if _day(r["created_at"]) == bucket]
         assert value == pytest.approx(sum(day_orders) / len(day_orders))
 
-    _c, _j, distinct_rows = adapter.get_time_bucketed_aggregate(
+    _c, distinct_rows = adapter.get_time_bucketed_multi_aggregate(
         "SELECT * FROM orders",
         "created_at",
         "1d",
-        MA.count_distinct,
-        "user_id",
-        [],
-        [],
-        None,
+        [AggregateSpec("_value", MA.count_distinct, "user_id")],
         tf,
         tt,
     )
@@ -253,16 +259,12 @@ def test_bucketed_aggregate_count_avg_and_count_distinct() -> None:
 def test_aggregate_breakdown_folds_other_and_sums() -> None:
     adapter = _adapter()
     tf, tt = ANCHOR - timedelta(days=8), ANCHOR
-    _c, _j, rows = adapter.get_time_bucketed_aggregate_breakdown(
+    _c, rows = adapter.get_time_bucketed_multi_aggregate_breakdown(
         "SELECT * FROM orders",
         "created_at",
         "1d",
-        MA.sum,
-        "amount",
         "country",
-        [],
-        [],
-        None,
+        [AggregateSpec("_value", MA.sum, "amount")],
         tf,
         tt,
         values_limit=3,

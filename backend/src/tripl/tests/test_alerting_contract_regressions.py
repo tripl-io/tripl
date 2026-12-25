@@ -17,7 +17,6 @@ from tripl.models.base import UtcDateTime
 from tripl.models.domain_enums import AnomalyDirection, MetricScopeType
 from tripl.schemas.alerting import AlertDestinationCreate, SimulatedRuleFiring
 from tripl.services import _alerting_deliveries, _alerting_test_send
-from tripl.worker.tasks import alerts
 
 
 @pytest.mark.parametrize(
@@ -123,7 +122,7 @@ async def test_test_send_uses_canonical_egress_guard(monkeypatch: pytest.MonkeyP
     def refuse(_destination: object, _project: object) -> None:
         raise ValueError("policy says no egress")
 
-    monkeypatch.setattr(alerts, "_assert_egress_allowed", refuse)
+    monkeypatch.setattr(_alerting_test_send, "assert_egress_allowed", refuse)
     outcome = await _alerting_test_send.send_destination_test(
         SimpleNamespace(),
         "demo",

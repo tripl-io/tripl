@@ -138,7 +138,7 @@ def test_multi_aggregate_conditional_filter_folds_into_case() -> None:
     assert "FILTER (WHERE" not in sql
     # count / count_distinct return 0 (not NULL) for an empty group, so a bucket
     # nothing matched has to be turned into a gap explicitly — matching the
-    # per-metric path. sum (and avg/min/max) over CASE WHEN already return NULL,
+    # metric preview. sum (and avg/min/max) over CASE WHEN already return NULL,
     # so they stay unwrapped.
     assert "NULLIF(count(CASE WHEN `amount` > 10 THEN 1 END), 0) AS `k_cnt_f`" in sql
     assert "sum(CASE WHEN `event_name` = 'buy' THEN `amount` END) AS `k_sum_f`" in sql

@@ -39,7 +39,7 @@ Queries are batched: one for the anomalies, one for the metric buckets, one for
 scan liveness (skipped on the unrestricted three-scope badge path, where the
 metric-bucket rows already cover it), one for the recent-signal windows and the
 triage lookups, whatever the number of projects. An event restriction is split into bounded
-``IN`` chunks (``_id_chunks.chunked``), one anomaly and one bucket query per
+``IN`` chunks (``id_chunks.chunked``), one anomaly and one bucket query per
 chunk.
 """
 
@@ -61,13 +61,13 @@ from tripl.core.analyzers.anomaly_detector import (
     SCOPE_PROJECT_TOTAL,
 )
 from tripl.core.drift_activity import retention_cutoff
+from tripl.core.id_chunks import chunked
 from tripl.models.event_metric import EventMetric
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.property_drift import PropertyDrift
 from tripl.models.scan_config import ScanConfig
 from tripl.models.variable import Variable
 from tripl.services import signal_triage_service
-from tripl.services._id_chunks import chunked
 from tripl.services.metrics_insights_service import is_significant_signal
 from tripl.services.metrics_service import _get_project_recent_signal_windows
 from tripl.services.monitoring_utils import (

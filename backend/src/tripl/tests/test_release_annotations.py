@@ -43,6 +43,7 @@ from tripl.services.release_annotations import (
 from tripl.tests._catalog_seed import add_event
 from tripl.tests._metrics_world import _create_scan_config
 from tripl.tests._pg_url import _engine_or_skip
+from tripl.worker.tasks.metrics import catalog_sync as metrics_catalog_sync
 from tripl.worker.tasks.metrics import tasks as metrics
 from tripl.worker.tasks.metrics.release_annotations import (
     RELEASE_LABEL_MAX_LENGTH,
@@ -455,7 +456,9 @@ def test_collect_metrics_runs_the_release_annotation_pass(
         "_resolve_collection_window",
         lambda *args, **kwargs: (window_from, window_to, False),
     )
-    monkeypatch.setattr(metrics, "analyze_cardinality", lambda *args, **kwargs: object())
+    monkeypatch.setattr(
+        metrics_catalog_sync, "analyze_cardinality", lambda *args, **kwargs: object()
+    )
 
     def fake_generate_events(*args: object, **kwargs: object) -> GenerationResult:
         with sync_session_factory() as session:
@@ -467,7 +470,7 @@ def test_collect_metrics_runs_the_release_annotation_pass(
                 events_by_name={"event_name=Login": persisted_event},
             )
 
-    monkeypatch.setattr(metrics, "generate_events", fake_generate_events)
+    monkeypatch.setattr(metrics_catalog_sync, "generate_events", fake_generate_events)
 
     result = metrics.collect_metrics.run(config_id)
 

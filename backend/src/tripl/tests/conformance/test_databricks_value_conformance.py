@@ -128,15 +128,11 @@ def test_windows_are_half_open_for_every_time_type(
 
 @pytest.mark.parametrize("time_column", _TIME_INTERVALS)
 def test_bucketed_sums_match_the_reference(dbx_real: DatabricksAdapter, time_column: str) -> None:
-    _, _, rows = dbx_real.get_time_bucketed_aggregate(
+    _, rows = dbx_real.get_time_bucketed_multi_aggregate(
         BASE,
         time_column,
         "1d",
-        MetricAggregation.sum,
-        "amount",
-        [],
-        [],
-        None,
+        [AggregateSpec("_value", MetricAggregation.sum, "amount")],
         FROM_TIME,
         TO_TIME,
     )

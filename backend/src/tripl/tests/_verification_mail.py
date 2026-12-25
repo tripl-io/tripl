@@ -22,7 +22,6 @@ PASSWORD = "Password123!"
 
 def install_mail_sink(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, str]]:
     from tripl.api.v1 import auth as auth_api
-    from tripl.worker.tasks import alerts_channels
 
     monkeypatch.setattr(settings, "smtp_host", "smtp.example.com")
     monkeypatch.setattr(settings, "smtp_from_address", "noreply@example.com")
@@ -34,7 +33,7 @@ def install_mail_sink(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, str]]:
         sent.append({"recipient": recipient, "verify_link": verify_link})
 
     monkeypatch.setattr(auth_api, "_send_verification_email", _capture)
-    monkeypatch.setattr(alerts_channels, "_send_email_message", lambda **_kwargs: None)
+    monkeypatch.setattr("tripl.outbound.smtp.send", lambda **_kwargs: None)
     return sent
 
 

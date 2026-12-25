@@ -41,6 +41,7 @@ from sqlalchemy.orm import Session
 from tripl.config import settings
 from tripl.core.bucketing import optional_to_utc, to_utc
 from tripl.core.drift_activity import retention_cutoff
+from tripl.core.id_chunks import chunked
 from tripl.models.alert_correlation_state import AlertCorrelationState
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
 from tripl.models.alert_delivery_item import AlertDeliveryItem
@@ -55,7 +56,6 @@ from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.models.scan_preview_job import ScanPreviewJob
 from tripl.models.schema_drift import SchemaDrift
 from tripl.services import check_run_service
-from tripl.services._id_chunks import chunked
 from tripl.services.active_org_scope import in_active_org
 from tripl.services.event_photo_service import PHOTO_KEY_PREFIX
 from tripl.services.photo_storage_service import (
@@ -396,7 +396,7 @@ def requeue_stranded_alert_deliveries() -> dict[str, object]:
         # asymmetry with the failed arm below is load-bearing rather than an
         # oversight to tidy up. A disabled destination must not be sent to
         # — but that is enforced in the send task, by
-        # ``alerts._assert_destination_enabled``, which turns this redispatch
+        # ``guards.assert_destination_enabled``, which turns this redispatch
         # into a `failed` row naming the toggle: visible in the Inbox, where an
         # alert that did not go out belongs. Filtering it out HERE instead
         # would leave such a row selected by nothing at all — never

@@ -11,7 +11,6 @@ Nothing here commits.
 
 from __future__ import annotations
 
-import copy
 import uuid
 
 from sqlalchemy import delete, select
@@ -25,6 +24,7 @@ from tripl.models.variable_event_value_override import (
 from tripl.services._plan_branch_merge_state import MergeContext, MergedEvents, MergedVariables
 from tripl.services._plan_branch_renames import pair_renames, rekey_in_place
 from tripl.services.plan_branch_service import _load_for_branch
+from tripl.services.plan_entity_columns import columns_from_row, columns_to_merge, copied
 
 # A name parked here exists only between the two flushes in
 # ``rename_variables_with_parking``, inside the merge's own transaction. The prefix is
@@ -132,15 +132,6 @@ async def apply_variables(ctx: MergeContext) -> MergedVariables:
         # entry is missing, so a base left under the old name would silently
         # overwrite main-only edits on the row that was renamed.
         rekey_in_place(base_var_by_name, var_renames)
-    variable_attrs = (
-        "source_name",
-        "variable_type",
-        "description",
-        "allowed_values",
-        "bindings",
-        "excluded_from_scans",
-        "json_schema",
-    )
     for name, b_v in branch_var_by_name.items():
         m_v = main_var_by_name.get(name)
         if m_v is not None:
@@ -149,14 +140,10 @@ async def apply_variables(ctx: MergeContext) -> MergedVariables:
             # attribute like the rest; they cannot come from different sides,
             # because the conflict check compares them as one value and refuses
             # the merge when both sides changed it (``comparable_field``).
-            for attr in variable_attrs:
-                branch_value = getattr(b_v, attr)
-                if base_var is None or branch_value != base_var.get(attr):
-                    if attr in ("allowed_values", "bindings"):
-                        branch_value = list(branch_value or [])
-                    elif attr == "json_schema":
-                        branch_value = copy.deepcopy(branch_value)
-                    setattr(m_v, attr, branch_value)
+            for column in columns_to_merge("variable"):
+                branch_value = getattr(b_v, column.name)
+                if base_var is None or branch_value != base_var.get(column.name):
+                    setattr(m_v, column.name, copied(column, branch_value))
         else:
             if name in base_var_by_name:
                 continue
@@ -165,14 +152,7 @@ async def apply_variables(ctx: MergeContext) -> MergedVariables:
                     id=uuid.uuid4(),
                     project_id=project_id,
                     branch_id=main_branch_id,
-                    name=b_v.name,
-                    source_name=b_v.source_name,
-                    variable_type=b_v.variable_type,
-                    description=b_v.description,
-                    allowed_values=list(b_v.allowed_values or []),
-                    bindings=list(b_v.bindings or []),
-                    json_schema=copy.deepcopy(b_v.json_schema),
-                    excluded_from_scans=b_v.excluded_from_scans,
+                    **columns_from_row("variable", b_v),
                 )
             )
 

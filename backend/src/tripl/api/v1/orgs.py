@@ -33,6 +33,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
+from tripl.api.audit import AuditDep
 from tripl.api.deps import (
     CurrentUserDep,
     ManagedOrgDep,
@@ -43,12 +44,7 @@ from tripl.api.deps import (
     refuse_on_public_demo,
     require_org_creator,
 )
-from tripl.api.v1._members import (
-    LAST_OWNER,
-    MEMBER_NOT_FOUND,
-    OWNER_MANAGEMENT_REQUIRED,
-    change_member_role,
-)
+from tripl.api.v1._members import change_member_role
 from tripl.models.domain_enums import OrganizationRole, OrganizationStatus
 from tripl.models.user import User
 from tripl.schemas.auth import MemberPasswordResetLink, UserListItem, UserRoleUpdate
@@ -62,7 +58,6 @@ from tripl.schemas.organization import (
 )
 from tripl.schemas.pagination import Offset
 from tripl.services import (
-    audit_service,
     org_deletion_service,
     org_service,
     password_reset_links,
@@ -107,22 +102,14 @@ OrgCreatorDep = Annotated[User, Depends(require_org_creator)]
     dependencies=[Depends(refuse_on_public_demo("create more organizations"))],
 )
 async def create_org(
-    session: SessionDep, data: OrgCreate, current_user: OrgCreatorDep
+    session: SessionDep, data: OrgCreate, current_user: OrgCreatorDep, audit: AuditDep
 ) -> OrgResponse:
     """Create an organization; its creator becomes its owner."""
-    try:
-        org = await org_service.create_org(
-            session, creator=current_user, slug=data.slug, name=data.name
-        )
-    except org_service.OrgSlugTakenError:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"An organization with slug '{data.slug}' already exists",
-        ) from None
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="org.create",
+    org = await org_service.create_org(
+        session, creator=current_user, slug=data.slug, name=data.name
+    )
+    await audit(
+        "org.create",
         target_type="organization",
         target_id=org.id,
         target_name=org.slug,
@@ -142,7 +129,8 @@ async def get_org(current_user: PathOrgMemberUserDep, org: ManagedOrgDep) -> Org
 async def update_org(
     session: SessionDep,
     data: OrgUpdate,
-    current_user: PathOrgAdminUserDep,
+    _current_user: PathOrgAdminUserDep,
+    audit: AuditDep,
     org: ManagedOrgDep,
 ) -> OrgResponse:
     """Rename the organization and/or set its default project role.
@@ -161,10 +149,8 @@ async def update_org(
         if old != new:
             before[field], after[field] = old, new
     if after:
-        await audit_service.record(
-            session,
-            user=current_user,
-            action="org.update",
+        await audit(
+            "org.update",
             target_type="organization",
             target_id=org.id,
             target_name=org.slug,
@@ -180,6 +166,7 @@ async def delete_org(
     session: SessionDep,
     data: OrgDeleteRequest,
     current_user: PathOrgOwnerUserDep,
+    audit: AuditDep,
     org: ManagedOrgDep,
 ) -> OrgResponse:
     """Start deleting the organization: 202, then a background job purges it.
@@ -192,25 +179,13 @@ async def delete_org(
         await org_deletion_service.request_deletion(
             session, org_id=org.id, slug=org.slug, confirm_slug=data.confirm_slug
         )
-    except org_deletion_service.DefaultOrgUndeletableError:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="The default organization cannot be deleted",
-        ) from None
-    except org_deletion_service.ConfirmationMismatchError:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Type the organization's slug exactly to confirm the deletion",
-        ) from None
     except org_deletion_service.OrgNotActiveError as exc:
         # Suspended (or deleted) after the gate admitted the request.
         if exc.suspended:
             raise suspended_error() from None
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ORG_NOT_FOUND) from None
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="org.delete_request",
+    await audit(
+        "org.delete_request",
         target_type="organization",
         target_id=org.id,
         target_name=org.slug,
@@ -260,6 +235,7 @@ async def update_member_role(
     user_id: uuid.UUID,
     data: UserRoleUpdate,
     current_user: PathOrgAdminUserDep,
+    audit: AuditDep,
     org: ManagedOrgDep,
 ) -> UserListItem:
     """Change a member's organization role (owner | admin | member).
@@ -270,7 +246,7 @@ async def update_member_role(
     ``PATCH /users/{id}``, for the organization the path names.
     """
     return await change_member_role(
-        session, org_id=org.id, user_id=user_id, role=data.role, actor=current_user
+        session, audit, org_id=org.id, user_id=user_id, role=data.role, actor=current_user
     )
 
 
@@ -279,27 +255,13 @@ async def remove_member(
     session: SessionDep,
     user_id: uuid.UUID,
     current_user: PathOrgAdminUserDep,
+    audit: AuditDep,
     org: ManagedOrgDep,
 ) -> OrgMemberRemoved:
     """Remove a member: their membership, project rows, keys and pending invitations here."""
-    try:
-        removed = await org_service.remove_member(
-            session, org.id, user_id, actor_id=current_user.id
-        )
-    except org_service.MemberNotFoundError:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail=MEMBER_NOT_FOUND
-        ) from None
-    except user_service.LastOwnerError:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=LAST_OWNER) from None
-    except user_service.OwnerManagementError:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail=OWNER_MANAGEMENT_REQUIRED
-        ) from None
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="org.member_remove",
+    removed = await org_service.remove_member(session, org.id, user_id, actor_id=current_user.id)
+    await audit(
+        "org.member_remove",
         target_type="user",
         target_id=removed.user.id,
         target_name=removed.user.email,
@@ -349,22 +311,9 @@ async def create_member_password_reset_link(
     409 when the account has not verified its address. The rules are
     ``password_reset_links``'s.
     """
-    try:
-        issued = await password_reset_links.issue_for_member(
-            session, org.id, user_id, actor=current_user
-        )
-    except LookupError:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail=MEMBER_NOT_FOUND
-        ) from None
-    except user_service.OwnerManagementError:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail=OWNER_MANAGEMENT_REQUIRED
-        ) from None
-    except password_reset_links.ResetLinkForbiddenError as exc:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from None
-    except password_reset_links.UnverifiedAccountError as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
+    issued = await password_reset_links.issue_for_member(
+        session, org.id, user_id, actor=current_user
+    )
     return MemberPasswordResetLink(
         user_id=issued.user.id,
         email=issued.user.email,
@@ -378,30 +327,15 @@ async def transfer_ownership(
     session: SessionDep,
     data: OrgTransferOwnership,
     current_user: PathOrgOwnerUserDep,
+    audit: AuditDep,
     org: ManagedOrgDep,
 ) -> UserListItem:
     """Make another member an owner and step the caller down to admin."""
-    try:
-        target, old_role = await org_service.transfer_ownership(
-            session, org.id, actor_id=current_user.id, target_id=data.user_id
-        )
-    except org_service.SelfTransferError:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="You already own this organization; pick another member",
-        ) from None
-    except org_service.MemberNotFoundError:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail=MEMBER_NOT_FOUND
-        ) from None
-    except user_service.OwnerManagementError:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail=OWNER_MANAGEMENT_REQUIRED
-        ) from None
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="org.transfer_ownership",
+    target, old_role = await org_service.transfer_ownership(
+        session, org.id, actor_id=current_user.id, target_id=data.user_id
+    )
+    await audit(
+        "org.transfer_ownership",
         target_type="user",
         target_id=target.id,
         target_name=target.email,

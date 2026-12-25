@@ -511,10 +511,9 @@ def ch_pipeline() -> Iterator[PipelineWarehouse]:
 #:   then compare naive to aware, match nothing, and report a silent zero — a
 #:   failure invented entirely by the fixture. On real PostgreSQL both sides are
 #:   aware and the comparison is the one production makes.
-#: * The UPSERTs are dialect-branched (``_upsert_metric_values_rows`` and friends
-#:   pick ``sqlite_insert`` or ``pg_insert`` off ``session.bind``). Every existing
-#:   test drives the SQLite branch; production runs the PostgreSQL one. This gate
-#:   executes the branch that ships, named constraints and all.
+#: * The UPSERTs (``tripl.core.bulk_rows.upsert``) pick the dialect's own insert
+#:   off ``session.bind``. Most tests run them on SQLite; production runs
+#:   PostgreSQL, which has to infer each unique key from the conflict columns.
 _APP_DB_URL = f"postgresql+psycopg://{_PG_USER}:{_PG_PASSWORD}@{_PG_HOST}:{_PG_PORT}/{_PG_DB}"
 
 

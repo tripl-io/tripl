@@ -49,11 +49,7 @@ generated-SQL surface.
 A note on the fixture's NULL measures
 -------------------------------------
 Every ``view`` row carries ``amount = NULL``, so SUM/AVG must skip it while COUNT(*)
-must not. An all-NULL breakdown GROUP is now safe to construct: both the per-metric
-pass (``_collect_fact_breakdown_rows``) and the batched one (``_assemble_single_metric``)
-skip a NULL aggregate cell and record the group as ABSENT, where the per-metric pass
-used to do ``float(row[-1])`` unguarded and raise ``TypeError`` inside the collector.
-The fixture may therefore grow one; it no longer has to be kept out by hand.
+must not. An all-NULL breakdown GROUP records no row, so the fixture may grow one.
 """
 
 from __future__ import annotations
@@ -126,12 +122,23 @@ FACT_SUM = "fact_sum"
 FACT_COUNT = "fact_count"
 FACT_DISTINCT = "fact_distinct"
 FACT_RATIO = "fact_ratio"
+FACT_LIMITED = "fact_limited"
 COMP_SINGLE = "comp_single"
 COMP_RATIO = "comp_ratio"
 COMP_PER_USER = "comp_per_user"
 
-#: The fact metrics the batched collector must reproduce exactly.
-BATCHED_METRICS = (FACT_SUM, FACT_COUNT, FACT_DISTINCT, FACT_RATIO)
+FACT_METRICS = (FACT_SUM, FACT_COUNT, FACT_DISTINCT, FACT_RATIO)
+
+#: What every warehouse must answer per bucket, first to spike bucket: written out by
+#: hand from ``_build_pipeline_rows`` (12 clicks of 1.0 and a NULL view per bucket, one
+#: 10.0 buy from the second on, 120 clicks and a 100.0 buy in the last), so the check
+#: shares no code with the collector. ``None`` is an absent bucket: no buy, no ratio.
+FACT_EXPECTED: dict[str, list[float | None]] = {
+    FACT_SUM: [12.0, *[22.0] * 8, 220.0],
+    FACT_COUNT: [13.0, *[14.0] * 8, 122.0],
+    FACT_DISTINCT: [3.0] * 10,
+    FACT_RATIO: [None, *[14.0] * 8, 122.0],
+}
 
 
 # ── the run ───────────────────────────────────────────────────────────────────
@@ -149,10 +156,8 @@ class PipelineRun:
     event_series: dict[str, dict[datetime, float]]
     #: The same, after a second identical replay — idempotency, not a fresh number.
     event_series_rerun: dict[str, dict[datetime, float]]
-    #: ``{metric key: {bucket: value}}`` from the PER-METRIC collector.
+    #: ``{metric key: {bucket: value}}`` as stored in ``metric_values``.
     metric_series: dict[str, dict[datetime, float]]
-    #: The same fact metrics, recollected by the BATCHED collector.
-    batched_series: dict[str, dict[datetime, float]]
     batch_totals: dict[str, int]
     #: ``{(bucket, platform): value}`` from ``metric_value_breakdowns``.
     breakdowns: dict[tuple[datetime, str], float]
@@ -489,7 +494,7 @@ def _run_pipeline(
         with session_factory() as session:
             event_series_rerun = _event_series(session, seeded.scan_config_id)
 
-        # ── 4. catalog metrics, collected one at a time ──
+        # ── 4. catalog metrics: the facts in one batch, the compositions one by one ──
         with session_factory() as session:
             definitions = {
                 FACT_SUM: _fact_metric(
@@ -544,10 +549,13 @@ def _run_pipeline(
             session.commit()
             ids = {key: definition.id for key, definition in definitions.items()}
 
-        for definition_id in ids.values():
-            # event_composition ignores the window (it re-derives from the stored
-            # event-metric series); fact honours it as a manual backfill.
-            metric_collect.collect_metric_definitions.run(str(definition_id), *window)
+        batch_totals = metric_collect.collect_fact_metrics_batch.run(
+            [str(ids[key]) for key in FACT_METRICS], *window
+        )
+        for key in (COMP_SINGLE, COMP_RATIO, COMP_PER_USER):
+            # event_composition takes no window: it re-derives from the stored
+            # event-metric series.
+            metric_collect.collect_metric_definitions.run(str(ids[key]))
 
         with session_factory() as session:
             metric_series = {key: _value_series(session, ids[key]) for key in ids}
@@ -573,13 +581,6 @@ def _run_pipeline(
                 names=names,
             )
 
-        # ── 6. the batched fact collector: one shared scan, identical values ──
-        batch_totals = metric_collect.collect_fact_metrics_batch.run(
-            [str(ids[key]) for key in BATCHED_METRICS], *window
-        )
-        with session_factory() as session:
-            batched_series = {key: _value_series(session, ids[key]) for key in BATCHED_METRICS}
-
     return PipelineRun(
         db_type=warehouse.db_type,
         scan_summary=scan_summary,
@@ -588,7 +589,6 @@ def _run_pipeline(
         event_series=event_series,
         event_series_rerun=event_series_rerun,
         metric_series=metric_series,
-        batched_series=batched_series,
         batch_totals=dict(batch_totals),
         breakdowns=breakdowns,
         anomalies=anomalies,
@@ -689,23 +689,17 @@ def test_fact_breakdown_rows_match_the_reference(run: PipelineRun) -> None:
     assert run.breakdowns == pipeline_platform_sums()
 
 
-# ── fact metrics: the batched collector ───────────────────────────────────────
-
-
-def test_batched_fact_collection_reproduces_the_per_metric_values(run: PipelineRun) -> None:
-    """One shared multi-aggregate scan must compute exactly what N scans computed.
-
-    This is the assertion the batched path's whole design rests on: a conditional
-    aggregate (``countIf`` / ``FILTER (WHERE ...)``) has to equal the same aggregate
-    over a row-filtered subquery. Only a real warehouse can settle that.
-    """
-    for key in BATCHED_METRICS:
-        assert run.batched_series[key] == run.metric_series[key], key
+@pytest.mark.parametrize("metric", FACT_METRICS)
+def test_fact_metrics_match_the_hand_written_values(run: PipelineRun, metric: str) -> None:
+    expected = zip(pipeline_buckets(), FACT_EXPECTED[metric], strict=True)
+    assert run.metric_series[metric] == {
+        bucket: value for bucket, value in expected if value is not None
+    }
 
 
 def test_the_batch_actually_collected_every_metric(run: PipelineRun) -> None:
-    assert run.batch_totals["metrics"] == len(BATCHED_METRICS)
-    assert run.batch_totals["collected"] == len(BATCHED_METRICS)
+    assert run.batch_totals["metrics"] == len(FACT_METRICS)
+    assert run.batch_totals["collected"] == len(FACT_METRICS)
     assert run.batch_totals["errors"] == 0
 
 
@@ -812,11 +806,9 @@ class _BigQueryCapture:
         adapter._dataset_allowlist = None
         # The rest of ``__init__``'s state, EMPTY — exactly as a freshly built adapter
         # has it. It matters that these start empty rather than pre-seeded: the first
-        # thing the worker does with a fresh adapter is the schema probe
-        # (``_collect_fact_single`` / ``_collect_fact_ratio`` call ``get_columns`` once
-        # per metric/operand, whatever the aggregation needs), so that probe and the
-        # adapter's own lazy ``_ensure_column_types`` are part of what this gate is
-        # here to analyze. Hand-seeding them would skip it.
+        # thing the worker does with a fresh adapter is the schema probe, so that probe
+        # and the adapter's own lazy ``_ensure_column_types`` are part of what this gate
+        # is here to analyze. Hand-seeding them would skip it.
         adapter._allowed_columns = set()
         adapter._column_types = {}
         adapter._struct_paths = {}
@@ -962,6 +954,16 @@ def bq_pipeline_sql(app_db: sessionmaker[Session]) -> list[str]:
                     select(Event).where(Event.project_id == seeded.project_id)
                 ).scalars()
             }
+            # A limited breakdown of a filtered metric ranks over the filtered rows:
+            # the one collection query that wraps the source in a ``WHERE`` subquery.
+            limited = _fact_metric(
+                seeded,
+                name="Purchases",
+                aggregation=MetricAggregation.count,
+                config={"conditions": [{"column": "event_name", "operator": "eq", "value": "buy"}]},
+                breakdown_columns=["platform"],
+            )
+            limited.breakdown_values_limit = 1
             definitions = {
                 FACT_SUM: _fact_metric(
                     seeded,
@@ -980,6 +982,7 @@ def bq_pipeline_sql(app_db: sessionmaker[Session]) -> list[str]:
                     config={"distinct_column": "user_id"},
                 ),
                 FACT_RATIO: _ratio_fact_metric(seeded),
+                FACT_LIMITED: limited,
                 COMP_PER_USER: _composition_metric(
                     seeded,
                     name="Clicks per user",
@@ -991,11 +994,11 @@ def bq_pipeline_sql(app_db: sessionmaker[Session]) -> list[str]:
             session.commit()
             ids = {key: definition.id for key, definition in definitions.items()}
 
-        for bq_definition_id in ids.values():
-            metric_collect.collect_metric_definitions.run(str(bq_definition_id), *window)
-        metric_collect.collect_fact_metrics_batch.run(
-            [str(ids[key]) for key in BATCHED_METRICS], *window
+        totals = metric_collect.collect_fact_metrics_batch.run(
+            [str(ids[key]) for key in (*FACT_METRICS, FACT_LIMITED)], *window
         )
+        assert totals["errors"] == 0, totals
+        metric_collect.collect_metric_definitions.run(str(ids[COMP_PER_USER]))
 
     return capture.sql
 
@@ -1009,12 +1012,14 @@ def test_the_bigquery_pipeline_generated_the_sql_it_is_meant_to(
     is empty or shallow — and the capturing client returns no rows, so a pipeline that
     bailed out early would still look green. Pin the statements that must be in there:
     the type-directed bucket function (this is where ``TIMESTAMP_BIN`` lived), the
-    row-filtered subquery a ratio operand's condition compiles to, and a distinct count.
+    row-filtered subquery a limited breakdown ranks over, the conditional aggregate a
+    ratio operand's condition compiles to, and a distinct count.
     """
     joined = "\n\n".join(bq_pipeline_sql)
     assert len(bq_pipeline_sql) >= 10, joined
     assert "TIMESTAMP_" in joined, joined
     assert "_filtered" in joined, joined
+    assert "count(CASE WHEN" in joined, joined
     assert "DISTINCT" in joined.upper(), joined
 
 
@@ -1044,7 +1049,6 @@ def test_postgres_and_clickhouse_agree(pg_run: PipelineRun, ch_run: PipelineRun)
     """
     assert pg_run.event_series == ch_run.event_series
     assert pg_run.metric_series == ch_run.metric_series
-    assert pg_run.batched_series == ch_run.batched_series
     assert pg_run.breakdowns == ch_run.breakdowns
     assert pg_run.event_names == ch_run.event_names
     # Anomalies carry per-run uuids in their scope_ref, so compare the resolved

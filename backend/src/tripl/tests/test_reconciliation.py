@@ -19,6 +19,7 @@ from tripl.models.shadow_event_candidate import (
     ShadowEventCandidate,
 )
 from tripl.tests.conftest import TestSessionLocal
+from tripl.worker.tasks.metrics import catalog_sync as metrics_catalog_sync
 
 NOW = datetime(2026, 6, 10, 12, 0, tzinfo=UTC)
 
@@ -225,7 +226,7 @@ async def test_accept_shadow_event_works_when_a_scan_rule_names_the_event_type(
     drop ``scan_identity=candidate.event_name`` from the ``create_event`` call
     in ``reconciliation_service.accept_shadow_event`` (restoring the post-hoc
     ``event.source_name = candidate.event_name``) and the accept routes through
-    ``_generate_scan_template_name``, which resolves ``{action}`` against a
+    ``apply_scan_name_format``, which resolves ``{action}`` against a
     candidate that has no field values and raises 422 "fill field values for:
     action".
     """
@@ -751,7 +752,9 @@ def test_collect_metrics_records_coverage_and_shadow_candidates(
         "_resolve_collection_window",
         lambda *args, **kwargs: (datetime(2026, 1, 1, 10), datetime(2026, 1, 1, 11), False),
     )
-    monkeypatch.setattr(metrics, "analyze_cardinality", lambda *args, **kwargs: object())
+    monkeypatch.setattr(
+        metrics_catalog_sync, "analyze_cardinality", lambda *args, **kwargs: object()
+    )
 
     def fake_generate_events(*args: object, **kwargs: object) -> GenerationResult:
         with sync_session_factory() as session:
@@ -763,7 +766,7 @@ def test_collect_metrics_records_coverage_and_shadow_candidates(
                 events_by_name={"event_name=Login": persisted_event},
             )
 
-    monkeypatch.setattr(metrics, "generate_events", fake_generate_events)
+    monkeypatch.setattr(metrics_catalog_sync, "generate_events", fake_generate_events)
 
     metrics.collect_metrics.run(config_id)
 

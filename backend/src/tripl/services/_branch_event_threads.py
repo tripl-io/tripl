@@ -23,11 +23,11 @@ from collections.abc import Collection, Mapping
 from sqlalchemy import exists, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tripl.core.id_chunks import chunked
 from tripl.models.event import Event
 from tripl.models.event_photo_comment import EventPhotoComment
 from tripl.services import subscription_service
 from tripl.services._branch_counterparts import main_counterparts
-from tripl.services._id_chunks import chunked
 
 __all__ = ["move_event_threads", "rescue_branch_event_threads"]
 

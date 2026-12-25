@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from tripl.alerting_validation import reject_private_host
 from tripl.config import settings
+from tripl.outbound.smtp import EmailConfig
 from tripl.services._app_settings_core import build_service_values
+from tripl.services._app_settings_fields import EMAIL_FIELDS
 
 if TYPE_CHECKING:
     from tripl.services._app_settings_sources import ResolvedSettings
@@ -21,31 +23,6 @@ if TYPE_CHECKING:
 # Records keep the facade's logger name, so log filters and captures that
 # match ``tripl.services.app_settings_service`` still see them.
 logger = logging.getLogger("tripl.services.app_settings_service")
-
-
-@dataclass(frozen=True)
-class EmailConfig:
-    smtp_host: str
-    smtp_port: int
-    smtp_username: str
-    smtp_password: str
-    # One of config.SMTP_SECURITY_MODES. A string rather than a bool because
-    # the three transports are not orderable: implicit TLS is not "more" than
-    # STARTTLS, it is a different conversation from the first byte.
-    smtp_security: str
-    smtp_from_address: str
-    #: Whether a per-destination From: override may replace ``smtp_from_address``
-    #: (critique #16). True for the operator scope — which, on a self-hosted
-    #: instance, includes the default organization — and for an organization
-    #: that supplies its OWN relay. False when an organization's mail goes out
-    #: through the operator's relay: the operator's server must not send under
-    #: a sender the organization picked, so the configured sender is used.
-    from_override_allowed: bool = True
-    #: Whether ``smtp_host`` is an organization's own host that passed the
-    #: private-address guard (``_guard_smtp_host``). Such a relay is connected
-    #: to through ``services.safe_smtp``: the name is resolved and vetted again
-    #: right before the connection, which goes to the vetted address.
-    smtp_host_guarded: bool = False
 
 
 def env_email_config() -> EmailConfig:
@@ -60,26 +37,9 @@ def _email_config_from(
     values: Mapping[str, Any], *, from_override_allowed: bool = True
 ) -> EmailConfig:
     return EmailConfig(
-        smtp_host=str(values["smtp_host"]),
-        smtp_port=int(values["smtp_port"]),
-        smtp_username=str(values["smtp_username"]),
-        smtp_password=str(values["smtp_password"]),
-        smtp_security=str(values["smtp_security"]),
-        smtp_from_address=str(values["smtp_from_address"]),
+        **{field: values[field] for field in EMAIL_FIELDS},
         from_override_allowed=from_override_allowed,
     )
-
-
-def email_sender_for(override: str | None, email_config: EmailConfig) -> str:
-    """The From: address an alert email goes out under (critique #16).
-
-    A destination's ``email_from_address`` is honoured only when the relay
-    belongs to the scope that set it (``from_override_allowed``); otherwise the
-    relay's configured sender is used and the override is silently ignored.
-    """
-    if override and email_config.from_override_allowed:
-        return override
-    return email_config.smtp_from_address
 
 
 def disabled_email_config() -> EmailConfig:

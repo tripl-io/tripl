@@ -42,7 +42,6 @@ from tripl.services._plan_branch_sides import require_complete_base
 from tripl.services.event_photo_service import BlobRef, delete_unreferenced_blobs
 from tripl.services.event_type_owner_service import load_owner_user_ids
 from tripl.services.plan_branch_conflicts import (
-    _ET_CHANGE_KEYS,
     _entity_changed,
     _field_conflicts_event_type,
     load_current_choices,
@@ -54,6 +53,7 @@ from tripl.services.plan_branch_service import (
     _to_detail,
     ensure_main_branch_id,
 )
+from tripl.services.plan_entity_columns import CONFLICT_KEYS
 from tripl.services.plan_revision_service import (
     build_plan_snapshot,
     plan_snapshot_hash,
@@ -335,7 +335,7 @@ def _touched_event_type_names(
     """Event-type names whose metadata differs between base and branch.
 
     Used to decide which event types' owners must approve the merge. Picks up
-    additions, removals, and metadata changes (``_ET_CHANGE_KEYS``). Pure
+    additions, removals, and metadata changes (``CONFLICT_KEYS``). Pure
     add/remove of children under an unchanged type does not count for v1 —
     owner gating triggers on type-level edits only.
     """
@@ -345,7 +345,7 @@ def _touched_event_type_names(
     for name in set(base_by_name) | set(branch_by_name):
         b = base_by_name.get(name)
         n = branch_by_name.get(name)
-        if b is None or n is None or _entity_changed(b, n, _ET_CHANGE_KEYS):
+        if b is None or n is None or _entity_changed(b, n, CONFLICT_KEYS["event_type"]):
             touched.add(name)
     return touched
 

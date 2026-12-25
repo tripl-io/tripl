@@ -1,25 +1,20 @@
-"""Replay deletes: scope, double counting and the bind-parameter cap.
+"""Replay deletes: scope and double counting.
 
-Three defects in the replay-only per-key deletes of the metrics worker:
+Two defects in the replay-only per-key deletes of the metrics worker:
 
 * the scan-wide distribution drift row (``event_type_id IS NULL``) was folded
   into a row-value ``IN``, which never matches a NULL component, so every
   replay of an already-collected window appended another duplicate;
 * the breakdown delete keyed on ``breakdown_value``/``is_other``, so a value
   that crossed the top-N / "Other" boundary between two runs survived under its
-  old label next to the new one and was counted twice at read time;
-* all four per-key deletes emitted one statement with one bind parameter per
-  key element, which crosses PostgreSQL's 65535-parameter protocol ceiling on a
-  large replay chunk.
+  old label next to the new one and was counted twice at read time.
 """
 
 import uuid
 from datetime import datetime
 
-import pytest
 from _pytest.monkeypatch import MonkeyPatch
 from sqlalchemy import select
-from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.adapters.base import ColumnInfo
@@ -33,15 +28,9 @@ from tripl.models.event_type import EventType
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
-from tripl.tests._catalog_seed import add_event
 from tripl.worker.tasks.metrics import tasks as metrics
 from tripl.worker.tasks.metrics.metric_rows import (
-    _MAX_BIND_PARAMS,
-    _chunk_keys,
     _delete_distribution_drifts_rows,
-    _delete_event_metric_breakdown_rows,
-    _delete_event_metrics_rows,
-    _delete_event_type_metrics_rows,
 )
 
 _BUCKET = datetime(2026, 1, 1, 10)
@@ -99,149 +88,6 @@ def _create_scan_config(session: Session) -> ScanConfig:
     session.add_all([project, data_source, event_type, config, event_name_field])
     session.commit()
     return config
-
-
-# --------------------------------------------------------------------------
-# bind-parameter cap on the per-key deletes
-# --------------------------------------------------------------------------
-
-
-class _Result:
-    rowcount = 7
-
-
-class _RecordingSession:
-    """Stands in for the worker Session; the deletes only ever call execute()."""
-
-    def __init__(self) -> None:
-        self.statements: list[object] = []
-
-    def execute(self, stmt: object) -> _Result:
-        self.statements.append(stmt)
-        return _Result()
-
-
-def _param_count(stmt: object) -> int:
-    compiled = stmt.compile(  # type: ignore[attr-defined]
-        dialect=postgresql.dialect(paramstyle="pyformat"),
-        compile_kwargs={"render_postcompile": True},
-    )
-    return len(compiled.params)
-
-
-def _assert_under_ceiling(session: _RecordingSession) -> None:
-    for stmt in session.statements:
-        assert _param_count(stmt) <= _MAX_BIND_PARAMS
-
-
-class TestChunkKeys:
-    def test_batch_size_follows_the_key_width(self) -> None:
-        keys = [(uuid.uuid4(), _BUCKET, "country") for _ in range(40_000)]
-
-        batches = list(_chunk_keys(keys))
-
-        assert len(batches) > 1
-        assert len(batches[0]) == (_MAX_BIND_PARAMS - 1) // 3
-        assert [key for batch in batches for key in batch] == keys
-
-    def test_empty_input_yields_nothing(self) -> None:
-        assert list(_chunk_keys([])) == []
-
-    def test_small_key_set_is_a_single_batch(self) -> None:
-        keys = [(uuid.uuid4(), _BUCKET) for _ in range(5)]
-
-        assert list(_chunk_keys(keys)) == [keys]
-
-
-def test_event_metric_deletes_stay_under_the_bind_ceiling() -> None:
-    scan_config_id = uuid.uuid4()
-    keys = [(uuid.uuid4(), _BUCKET) for _ in range(40_000)]
-
-    for helper in (_delete_event_metrics_rows, _delete_event_type_metrics_rows):
-        session = _RecordingSession()
-
-        deleted = helper(session, scan_config_id=scan_config_id, keys=keys)  # type: ignore[arg-type]
-
-        assert len(session.statements) > 1
-        _assert_under_ceiling(session)
-        # One bind per key element plus the scan_config_id bind per statement:
-        # nothing dropped and nothing sent twice.
-        assert sum(_param_count(stmt) for stmt in session.statements) == (
-            2 * len(keys) + len(session.statements)
-        )
-        assert deleted == _Result.rowcount * len(session.statements)
-
-
-@pytest.mark.parametrize("constraint", ["event", "type"])
-def test_breakdown_delete_stays_under_the_bind_ceiling(constraint: str) -> None:
-    scan_config_id = uuid.uuid4()
-    keys = [(uuid.uuid4(), _BUCKET, "country") for _ in range(40_000)]
-    session = _RecordingSession()
-
-    deleted = _delete_event_metric_breakdown_rows(
-        session,  # type: ignore[arg-type]
-        scan_config_id=scan_config_id,
-        keys=keys,
-        constraint=constraint,
-    )
-
-    assert len(session.statements) > 1
-    _assert_under_ceiling(session)
-    assert sum(_param_count(stmt) for stmt in session.statements) == (
-        3 * len(keys) + len(session.statements)
-    )
-    assert deleted == _Result.rowcount * len(session.statements)
-
-
-def test_distribution_drift_delete_stays_under_the_bind_ceiling() -> None:
-    scan_config_id = uuid.uuid4()
-    # Every fifth key is the scan-wide (NULL event_type_id) row the producer
-    # emits for each (field, bucket); it is deleted by a two-element key.
-    keys: list[tuple[uuid.UUID | None, datetime, str]] = [
-        (None if index % 5 == 0 else uuid.uuid4(), _BUCKET, "platform") for index in range(25_000)
-    ]
-    scan_wide = sum(1 for key in keys if key[0] is None)
-    session = _RecordingSession()
-
-    deleted = _delete_distribution_drifts_rows(
-        session,  # type: ignore[arg-type]
-        scan_config_id=scan_config_id,
-        keys=keys,
-    )
-
-    assert len(session.statements) > 1
-    _assert_under_ceiling(session)
-    assert sum(_param_count(stmt) for stmt in session.statements) == (
-        3 * (len(keys) - scan_wide) + 2 * scan_wide + len(session.statements)
-    )
-    assert deleted == _Result.rowcount * len(session.statements)
-
-
-def test_small_key_sets_stay_a_single_statement() -> None:
-    scan_config_id = uuid.uuid4()
-    session = _RecordingSession()
-
-    deleted = _delete_event_metric_breakdown_rows(
-        session,  # type: ignore[arg-type]
-        scan_config_id=scan_config_id,
-        keys=[(uuid.uuid4(), _BUCKET, "country") for _ in range(5)],
-        constraint="event",
-    )
-
-    assert len(session.statements) == 1
-    assert deleted == _Result.rowcount
-
-    empty = _RecordingSession()
-    assert (
-        _delete_event_metric_breakdown_rows(
-            empty,  # type: ignore[arg-type]
-            scan_config_id=scan_config_id,
-            keys=[],
-            constraint="event",
-        )
-        == 0
-    )
-    assert empty.statements == []
 
 
 # --------------------------------------------------------------------------
@@ -402,94 +248,6 @@ def test_replay_does_not_duplicate_scan_wide_distribution_drifts(
 # --------------------------------------------------------------------------
 # a breakdown value that crossed the "Other" boundary
 # --------------------------------------------------------------------------
-
-
-def test_delete_event_metric_breakdown_rows_clears_every_value_of_the_column(
-    sync_session_factory: sessionmaker[Session],
-) -> None:
-    with sync_session_factory() as session:
-        config = _create_scan_config(session)
-        event_id = add_event(session, config.project_id).id
-        other_event_id = add_event(session, config.project_id).id
-
-        def _row(
-            *,
-            scope_event_id: uuid.UUID | None,
-            scope_event_type_id: uuid.UUID | None,
-            column: str,
-            value: str,
-            is_other: bool,
-        ) -> EventMetricBreakdown:
-            return EventMetricBreakdown(
-                id=uuid.uuid4(),
-                scan_config_id=config.id,
-                event_id=scope_event_id,
-                event_type_id=scope_event_type_id,
-                bucket=_BUCKET,
-                breakdown_column=column,
-                breakdown_value=value,
-                is_other=is_other,
-                count=1,
-            )
-
-        session.add_all(
-            [
-                _row(
-                    scope_event_id=event_id,
-                    scope_event_type_id=None,
-                    column="country",
-                    value="NL",
-                    is_other=False,
-                ),
-                _row(
-                    scope_event_id=event_id,
-                    scope_event_type_id=None,
-                    column="country",
-                    value="Other",
-                    is_other=True,
-                ),
-                _row(
-                    scope_event_id=event_id,
-                    scope_event_type_id=None,
-                    column="device",
-                    value="ios",
-                    is_other=False,
-                ),
-                _row(
-                    scope_event_id=other_event_id,
-                    scope_event_type_id=None,
-                    column="country",
-                    value="NL",
-                    is_other=False,
-                ),
-                _row(
-                    scope_event_id=None,
-                    scope_event_type_id=config.event_type_id,
-                    column="country",
-                    value="NL",
-                    is_other=False,
-                ),
-            ]
-        )
-        session.commit()
-
-        deleted = _delete_event_metric_breakdown_rows(
-            session,
-            scan_config_id=config.id,
-            keys=[(event_id, _BUCKET, "country")],
-            constraint="event",
-        )
-        session.commit()
-
-        # Both labels of the re-derived (event, bucket, column) go, including
-        # the "Other" bucket the new run may no longer produce.
-        assert deleted == 2
-        remaining = session.execute(select(EventMetricBreakdown)).scalars().all()
-        assert {(row.event_id, row.event_type_id, row.breakdown_column) for row in remaining} == {
-            (event_id, None, "device"),
-            (other_event_id, None, "country"),
-            (None, config.event_type_id, "country"),
-        }
 
 
 def test_replay_rewrites_a_breakdown_value_that_crossed_the_other_boundary(

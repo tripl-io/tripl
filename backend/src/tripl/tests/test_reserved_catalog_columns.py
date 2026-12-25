@@ -172,7 +172,7 @@ def test_ensure_event_type_skips_reserved_columns(
 ) -> None:
     """Reserved columns (app_version/platform/time) must not become catalog
     fields; ordinary columns still do."""
-    from tripl.worker.tasks.metrics.generation import _ensure_event_type_with_fields
+    from tripl.worker.utils.event_types import ensure_event_type_with_fields
 
     with sync_session_factory() as session:
         config = _create_scan_config(session)
@@ -182,7 +182,7 @@ def test_ensure_event_type_skips_reserved_columns(
             ColumnInfo(name="platform", type_name="String"),
             ColumnInfo(name="screen", type_name="String"),
         ]
-        et = _ensure_event_type_with_fields(
+        et = ensure_event_type_with_fields(
             session,
             config.project_id,
             "ReservedSkipPanel",

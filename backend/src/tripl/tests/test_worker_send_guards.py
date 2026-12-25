@@ -12,7 +12,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from tripl.worker.tasks.alerts import _assert_rule_active, _telegram_too_long_error
+from tripl.services.alerting.guards import assert_rule_active
+from tripl.worker.tasks.alerts import _telegram_too_long_error
 from tripl.worker.tasks.implementation_tickets import _is_transient_tracker_error
 
 
@@ -43,15 +44,15 @@ def test_send_guard_refuses_disabled_or_muted_rule() -> None:
     now = datetime(2026, 9, 23, tzinfo=UTC)
     rule = SimpleNamespace(name="High volume", enabled=False, muted_until=None)
     with pytest.raises(ValueError, match="disabled"):
-        _assert_rule_active(rule, now=now)  # type: ignore[arg-type]
+        assert_rule_active(rule, now=now)  # type: ignore[arg-type]
 
     rule.enabled = True
     rule.muted_until = now + timedelta(hours=1)
     with pytest.raises(ValueError, match="muted"):
-        _assert_rule_active(rule, now=now)  # type: ignore[arg-type]
+        assert_rule_active(rule, now=now)  # type: ignore[arg-type]
 
     rule.muted_until = now - timedelta(minutes=1)
-    _assert_rule_active(rule, now=now)  # type: ignore[arg-type]
+    assert_rule_active(rule, now=now)  # type: ignore[arg-type]
 
 
 def test_telegram_too_long_error_retains_sent_progress() -> None:

@@ -45,6 +45,7 @@ from typing import Any
 
 from fastapi import APIRouter
 
+from tripl.api.audit import AuditDep
 from tripl.api.deps import (
     ManagedOrgDep,
     PathOrgAdminUserDep,
@@ -65,7 +66,6 @@ from tripl.schemas.event_photo import PhotoLimitsResponse
 from tripl.services import (
     _settings_probe,
     app_settings_service,
-    audit_service,
     org_settings_service,
     org_tracker_defaults_service,
     photo_storage_service,
@@ -94,6 +94,7 @@ async def get_org_settings(
 async def patch_org_settings(
     session: SessionDep,
     current_user: PathOrgAdminUserDep,
+    audit: AuditDep,
     org: ManagedOrgDep,
     payload: OrgSettingsUpdate,
 ) -> OrgSettingsResponse:
@@ -101,12 +102,8 @@ async def patch_org_settings(
     scope = await org_settings_service.write_org_changes(
         session, org.id, changes, is_platform_admin=current_user.is_platform_admin
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="settings.update",
-        target_type="settings",
-        target_id=None,
+    await audit(
+        "settings.update",
         target_name=org.slug,
         payload=org_settings_service.audit_scope_payload(sorted(changes), scope),
         # The organization's audit feed either way: on a self-hosted default
@@ -121,11 +118,12 @@ async def patch_org_settings(
 async def put_org_settings(
     session: SessionDep,
     current_user: PathOrgAdminUserDep,
+    audit: AuditDep,
     org: ManagedOrgDep,
     payload: OrgSettingsUpdate,
 ) -> OrgSettingsResponse:
     """Identical to PATCH: a sparse override map, unset fields left untouched."""
-    return await patch_org_settings(session, current_user, org, payload)
+    return await patch_org_settings(session, current_user, audit, org, payload)
 
 
 @router.get("/row-limits", response_model=RowLimitDefaultsResponse)
@@ -199,7 +197,8 @@ async def get_org_tracker_defaults(
 @router.patch("/trackers", response_model=OrgTrackerDefaultsResponse)
 async def patch_org_tracker_defaults(
     session: SessionDep,
-    current_user: PathOrgAdminUserDep,
+    _current_user: PathOrgAdminUserDep,
+    audit: AuditDep,
     org: ManagedOrgDep,
     payload: OrgTrackerDefaultsUpdate,
 ) -> OrgTrackerDefaultsResponse:
@@ -213,12 +212,8 @@ async def patch_org_tracker_defaults(
     changed = await org_tracker_defaults_service.update_org_tracker_defaults(
         session, org.id, changes
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="settings.update",
-        target_type="settings",
-        target_id=None,
+    await audit(
+        "settings.update",
         target_name=org.slug,
         # Field names only: never a token.
         payload={

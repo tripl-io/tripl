@@ -496,22 +496,18 @@ def test_disclosed_batch_sql_is_the_executed_statement() -> None:
 def test_aggregate_breakdown_groups_by_the_folded_value_only() -> None:
     adapter, conn = make_adapter()
     conn.answers = [([], [])]
-    adapter.get_time_bucketed_aggregate_breakdown(
+    adapter.get_time_bucketed_multi_aggregate_breakdown(
         _BASE,
         "TIME",
         "1h",
-        MetricAggregation.sum,
-        "AMOUNT",
         "EVENT_NAME",
-        ["EVENT_NAME"],
-        [],
-        None,
+        [AggregateSpec("_value", MetricAggregation.sum, "AMOUNT")],
         _FROM,
         _TO,
     )
     sql = conn.sql[0]
     assert "GROUP BY _bucket, _breakdown_value, _is_other ORDER BY" in sql
-    assert 'COALESCE("EVENT_NAME"::STRING, \'\') AS "EVENT_NAME"' in sql
+    assert "COALESCE(\"EVENT_NAME\"::STRING, '') AS _breakdown_value" in sql
 
 
 # --------------------------------------------------------------------------- #
@@ -691,7 +687,7 @@ def test_public_hosts_only_refuses_a_private_address(monkeypatch: pytest.MonkeyP
         resolved.append(host)
         return [(None, None, None, None, ("10.0.0.5", 443))]
 
-    monkeypatch.setattr("tripl.services.safe_http._resolve", fake_resolve)
+    monkeypatch.setattr("tripl.outbound.safe_http._resolve", fake_resolve)
     source = _source()
     source.host = "acct.privatelink"
     with pytest.raises(WarehouseCapabilityError, match="private or internal address"):

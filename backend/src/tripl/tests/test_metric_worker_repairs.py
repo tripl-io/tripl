@@ -28,7 +28,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.adapters.registry import set_adapter_factory
-from tripl.core.intervals import get_interval
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import (
     MetricAggregation,
@@ -46,11 +45,11 @@ from tripl.models.plan_branch import BranchKind, BranchStatus, PlanBranch
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.services import metrics_service
+from tripl.tests._fake_warehouse import FakeWarehouse
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks._errors import ScanError, user_facing_error
 from tripl.worker.tasks.metrics import metric_collect, metric_rows
 
-_HOUR = get_interval("1h")
 _BUCKET = datetime(2026, 1, 1, 10, tzinfo=UTC)
 _NEXT_BUCKET = datetime(2026, 1, 1, 11, tzinfo=UTC)
 _WINDOW_END = datetime(2026, 1, 1, 12, tzinfo=UTC)
@@ -250,73 +249,56 @@ class TestCollectionRefusesAForeignWarehouse:
             with pytest.raises(ScanError, match="belongs to another project"):
                 metric_collect._collect_sql(session, definition=definition)
 
-    def test_a_single_operand_fact_metric_is_held_to_the_same_rule(
-        self, sync_session_factory: sessionmaker[Session]
+    @pytest.mark.parametrize(
+        ("operands", "foreign"),
+        [(1, 0), (2, 0), (2, 1)],
+        ids=["single", "ratio-numerator", "ratio-denominator"],
+    )
+    def test_a_fact_metric_is_refused_on_any_operands_foreign_source(
+        self, sync_session_factory: sessionmaker[Session], operands: int, foreign: int
     ) -> None:
         """The fact half reaches its warehouse through ``fact_tables``.
 
-        ``_load_fact_table`` scopes the fact TABLE to the metric's project, which
-        this seeding satisfies — the fact table IS the project's. What is foreign
-        is the credential behind it, which nothing on this path checked.
-
-        Reverting: delete the ``_reject_foreign_data_source`` call in
-        ``_collect_fact_single`` and this raises ``_CredentialOpened``.
+        The fact table IS the project's; what is foreign is the credential behind
+        it. Each operand may sit on its own warehouse, so each is its own door, and
+        a foreign one must be refused before its credential is opened.
         """
         with sync_session_factory() as session:
             project = _seed_project(session, "owner")
             other = _seed_project(session, "intruder")
             foreign_ds = _seed_data_source(session, owner=other)
-            fact_table = _seed_fact_table(session, project, foreign_ds)
-            definition = _seed_fact_metric(session, project, fact_table)
-
-            _forbid_adapters()
-
-            with pytest.raises(ScanError, match="belongs to another project"):
-                metric_collect._collect_fact_single(
+            tables = [
+                _seed_fact_table(
                     session,
-                    definition=definition,
-                    interval_spec=_HOUR,
-                    delta=_HOUR.delta,
-                    time_from=_BUCKET,
-                    time_to=_NEXT_BUCKET,
+                    project,
+                    foreign_ds if index == foreign else _seed_data_source(session),
                 )
+                for index in range(operands)
+            ]
+            definition = _seed_fact_metric(session, project, tables[0])
+            if operands == 2:
+                definition.composition = MetricComposition.ratio
+                definition.config = {
+                    name: {"fact_table_id": str(table.id), "aggregation": "count"}
+                    for name, table in zip(("numerator", "denominator"), tables, strict=True)
+                }
+                session.commit()
+            metric_id, foreign_id = definition.id, foreign_ds.id
 
-    def test_a_ratio_is_refused_on_its_denominator_operand_alone(
-        self, sync_session_factory: sessionmaker[Session]
-    ) -> None:
-        """Each operand may sit on its own warehouse, so each is its own door.
+        def _build(ds: DataSource) -> object:
+            if ds.id == foreign_id:
+                raise _CredentialOpened(f"opened data source {ds.id}")
+            return FakeWarehouse(columns={"ts": "DateTime"})
 
-        The numerator here is legitimate; only the denominator's fact table
-        points at another project's source. Reverting: drop the denominator's
-        ``_reject_foreign_data_source`` call (keeping the numerator's) and this
-        raises ``_CredentialOpened``.
-        """
+        set_adapter_factory(_build)
+
+        totals = metric_collect.collect_fact_metrics_batch.run([str(metric_id)])
+
+        assert totals["errors"] == 1
         with sync_session_factory() as session:
-            project = _seed_project(session, "owner")
-            other = _seed_project(session, "intruder")
-            local_ds = _seed_data_source(session)
-            foreign_ds = _seed_data_source(session, owner=other)
-            numerator_ft = _seed_fact_table(session, project, local_ds)
-            denominator_ft = _seed_fact_table(session, project, foreign_ds)
-            definition = _seed_fact_metric(session, project, numerator_ft)
-            definition.composition = MetricComposition.ratio
-            definition.config = {
-                "numerator": {"fact_table_id": str(numerator_ft.id), "aggregation": "count"},
-                "denominator": {"fact_table_id": str(denominator_ft.id), "aggregation": "count"},
-            }
-            session.commit()
-
-            _forbid_adapters()
-
-            with pytest.raises(ScanError, match="belongs to another project"):
-                metric_collect._collect_fact_ratio(
-                    session,
-                    definition=definition,
-                    interval_spec=_HOUR,
-                    delta=_HOUR.delta,
-                    time_from=_BUCKET,
-                    time_to=_NEXT_BUCKET,
-                )
+            stored = session.get(MetricDefinition, metric_id)
+            assert stored is not None
+            assert "belongs to another project" in str(stored.last_collection_error)
 
     def test_the_batch_adapter_cache_never_lends_one_project_anothers_verdict(
         self, sync_session_factory: sessionmaker[Session]

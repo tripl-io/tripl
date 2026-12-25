@@ -28,7 +28,6 @@ from tripl.models.organization import Organization, OrganizationMember
 from tripl.services import invitation_email
 from tripl.tests._tenancy import use_multi_org
 from tripl.tests.conftest import TestSessionLocal
-from tripl.worker.tasks import alerts_channels
 
 
 @pytest.fixture(autouse=True)
@@ -210,13 +209,13 @@ async def test_the_link_is_mailed_through_the_operator_smtp(
     monkeypatch.setattr(settings, "smtp_from_address", "tripl@operator.example.com")
     monkeypatch.setattr(settings, "app_base_url", "https://tripl.example.com")
     sent: list[dict[str, Any]] = []
-    monkeypatch.setattr(alerts_channels, "_send_email_message", lambda **kw: sent.append(kw))
+    monkeypatch.setattr("tripl.outbound.smtp.send", lambda **kw: sent.append(kw))
 
     created = await _invite(world.root, "mailed@example.com")
     assert created.status_code == 201, created.text
 
     [mail] = sent
-    assert mail["smtp_host"] == "smtp.operator.example.com"
+    assert mail["relay"].smtp_host == "smtp.operator.example.com"
     assert mail["from_address"] == "tripl@operator.example.com"
     assert mail["recipients"] == ["mailed@example.com"]
     assert mail["subject"] == "root invited you to Acme on tripl"
@@ -239,7 +238,7 @@ async def test_no_smtp_means_no_mail_and_the_link_still_works(
 ) -> None:
     monkeypatch.setattr(settings, "smtp_host", "")
     sent: list[dict[str, Any]] = []
-    monkeypatch.setattr(alerts_channels, "_send_email_message", lambda **kw: sent.append(kw))
+    monkeypatch.setattr("tripl.outbound.smtp.send", lambda **kw: sent.append(kw))
     created = await _invite(world.root, "quiet@example.com")
     assert created.status_code == 201, created.text
     assert created.json()["accept_path"].startswith("/invite/")

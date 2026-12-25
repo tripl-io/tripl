@@ -42,6 +42,15 @@ from tripl.models.shadow_event_candidate import (
 )
 
 
+def scan_identity_column(event: type[Event] = Event) -> ColumnElement[str]:
+    """The identity a scan matches an event by: ``source_name``, else ``name``.
+
+    ``nullif`` makes an empty ``source_name`` fall through to the name, as the
+    ``event.source_name or event.name`` the Python readers use does.
+    """
+    return func.coalesce(func.nullif(event.source_name, ""), event.name)
+
+
 def _holding_event_condition() -> ColumnElement[bool]:
     """The held-by rule over ``Event`` joined to its ``PlanBranch``."""
     return and_(
@@ -52,7 +61,7 @@ def _holding_event_condition() -> ColumnElement[bool]:
             ShadowEventCandidate.event_type_id.is_(None),
             Event.event_type_id == ShadowEventCandidate.event_type_id,
         ),
-        func.coalesce(Event.source_name, Event.name) == ShadowEventCandidate.event_name,
+        scan_identity_column() == ShadowEventCandidate.event_name,
     )
 
 

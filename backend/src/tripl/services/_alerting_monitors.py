@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import uuid
 from collections import defaultdict
+from collections.abc import Iterable
 from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.core.bucketing import to_utc
@@ -26,7 +29,11 @@ from tripl.schemas.alerting import (
 )
 from tripl.services._alerting_scope_readiness import load_scope_readiness
 from tripl.services._monitor_state_intervals import load_monitor_state_intervals
-from tripl.services.monitoring_utils import firing_monitor_states, summarize_monitor_states
+from tripl.services.monitoring_utils import (
+    MonitorRollup,
+    firing_monitor_states,
+    summarize_monitor_states,
+)
 from tripl.services.project_lookup import resolve_project as _get_project
 
 
@@ -44,6 +51,35 @@ def is_rule_muted(rule: AlertRule, now: datetime) -> bool:
         return False
     # AlertRule.muted_until uses UtcDateTime, which restores UTC on SQLite too.
     return muted_until > now
+
+
+def rule_columns(rule: AlertRule, names: Iterable[str]) -> dict[str, Any]:
+    """The ``rule`` columns among ``names``, the fields of a response about it.
+
+    A name that is not a column is a computed field: the caller passes it.
+    """
+    columns = sa_inspect(AlertRule).column_attrs
+    return {name: getattr(rule, name) for name in names if name in columns}
+
+
+def _summary_fields(
+    rule: AlertRule, destination: AlertDestination, rollup: MonitorRollup, now: datetime
+) -> dict[str, Any]:
+    """Every ``MonitorSummaryItem`` field, for the list and for the detail."""
+    return {
+        **rule_columns(rule, MonitorSummaryItem.model_fields),
+        "rule_id": rule.id,
+        "rule_name": rule.name,
+        "destination_name": destination.name,
+        "destination_type": destination.type,
+        "enabled": rule.enabled and destination.enabled,
+        "status": rollup.status,
+        "active_scope_count": rollup.active_scope_count,
+        "firing_scope_count": rollup.firing_scope_count,
+        "last_anomaly_at": rollup.last_anomaly_at,
+        "last_notified_at": rollup.last_notified_at,
+        "muted": is_rule_muted(rule, now),
+    }
 
 
 async def _get_rule_with_destination(
@@ -112,29 +148,7 @@ async def get_monitors_summary(session: AsyncSession, slug: str) -> MonitorsSumm
         rollup = summarize_monitor_states(
             states_by_rule.get(rule.id, []), now=now, interval_of=interval_of
         )
-        monitors.append(
-            MonitorSummaryItem(
-                rule_id=rule.id,
-                rule_name=rule.name,
-                destination_id=destination.id,
-                destination_name=destination.name,
-                destination_type=destination.type,
-                enabled=rule.enabled and destination.enabled,
-                status=rollup.status,
-                active_scope_count=rollup.active_scope_count,
-                firing_scope_count=rollup.firing_scope_count,
-                last_anomaly_at=rollup.last_anomaly_at,
-                last_notified_at=rollup.last_notified_at,
-                confirm_hourly_anomalies=rule.confirm_hourly_anomalies,
-                notify_on_spike=rule.notify_on_spike,
-                notify_on_drop=rule.notify_on_drop,
-                min_percent_delta=rule.min_percent_delta,
-                min_expected_count=rule.min_expected_count,
-                cooldown_minutes=rule.cooldown_minutes,
-                muted=is_rule_muted(rule, now),
-                muted_until=rule.muted_until,
-            )
-        )
+        monitors.append(MonitorSummaryItem(**_summary_fields(rule, destination, rollup, now)))
 
     return MonitorsSummaryResponse(
         monitors=monitors,
@@ -233,43 +247,16 @@ async def _build_monitor_detail(
     ).first()
 
     return MonitorDetailResponse(
-        rule_id=rule.id,
-        rule_name=rule.name,
-        destination_id=destination.id,
-        destination_name=destination.name,
-        destination_type=destination.type,
-        enabled=rule.enabled and destination.enabled,
-        status=rollup.status,
-        active_scope_count=rollup.active_scope_count,
-        firing_scope_count=rollup.firing_scope_count,
-        last_anomaly_at=rollup.last_anomaly_at,
-        last_notified_at=rollup.last_notified_at,
-        confirm_hourly_anomalies=rule.confirm_hourly_anomalies,
-        notify_on_spike=rule.notify_on_spike,
-        notify_on_drop=rule.notify_on_drop,
-        min_percent_delta=rule.min_percent_delta,
-        min_expected_count=rule.min_expected_count,
-        cooldown_minutes=rule.cooldown_minutes,
-        muted=is_rule_muted(rule, now),
-        muted_until=rule.muted_until,
+        **{
+            **rule_columns(rule, MonitorDetailResponse.model_fields),
+            **_summary_fields(rule, destination, rollup, now),
+        },
         rule_enabled=rule.enabled,
         destination_enabled=destination.enabled,
-        # Which scan this rule can see at all, named so the detail screen can say
-        # so — it holds no scans list to resolve the id against. NOT an input to
-        # ``scope_readiness`` below, which stays project-level.
-        scan_config_id=rule.scan_config_id,
+        # The name of the scan ``scan_config_id`` narrows this rule to: the detail
+        # screen holds no scans list. NOT an input to ``scope_readiness`` below,
+        # which stays project-level.
         scan_name=scan_name,
-        include_project_total=rule.include_project_total,
-        include_event_types=rule.include_event_types,
-        include_events=rule.include_events,
-        include_schema_drifts=rule.include_schema_drifts,
-        include_distribution_drifts=rule.include_distribution_drifts,
-        include_release_regressions=rule.include_release_regressions,
-        include_variable_value_drifts=rule.include_variable_value_drifts,
-        include_metrics=rule.include_metrics,
-        include_source_freshness=rule.include_source_freshness,
-        include_lifecycle=rule.include_lifecycle,
-        include_property_drifts=rule.include_property_drifts,
         total_deliveries=total_deliveries,
         last_delivery_at=last_delivery[0] if last_delivery else None,
         # Coerced at the boundary rather than left to Pydantic, matching

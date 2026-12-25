@@ -27,7 +27,6 @@ from tripl.core.adapters.bigquery import BigQueryAdapter
 from tripl.core.adapters.clickhouse import ClickHouseAdapter
 from tripl.core.adapters.databricks import DatabricksAdapter
 from tripl.core.adapters.deadline import StatementDeadline
-from tripl.core.adapters.demo_memory import DemoMemoryAdapter
 from tripl.core.adapters.dialect_sql_adapter import DialectSqlAdapter
 from tripl.core.adapters.postgres import PostgresAdapter
 from tripl.core.adapters.snowflake import SnowflakeAdapter
@@ -43,7 +42,6 @@ from tripl.core.adapters.sql_common import (
 )
 from tripl.core.adapters.trino import TrinoAdapter
 from tripl.core.adapters.trino_expr import TrinoExpressions
-from tripl.models.domain_enums import MetricAggregation
 
 _FROM = datetime(2026, 4, 1, tzinfo=UTC)
 _TO = datetime(2026, 4, 2, tzinfo=UTC)
@@ -257,8 +255,6 @@ _SHARED_ON_DIALECT_BASE = (
     "get_preview_rows",
     "get_full_breakdown",
     "get_time_bucketed_counts",
-    "get_time_bucketed_aggregate",
-    "get_time_bucketed_aggregate_breakdown",
     "build_time_bucketed_multi_aggregate_sql",
     "get_time_bucketed_multi_aggregate",
     "get_time_bucketed_multi_aggregate_breakdown",
@@ -277,7 +273,6 @@ _SHARED_ON_DIALECT_BASE = (
 _SHARED_ON_BASE = (
     "_query_deadline",
     "_validate_column",
-    "_aggregate_value_sql",
 )
 
 _DIALECT_ENGINE_CLASSES = (
@@ -363,35 +358,6 @@ def test_a_breakdown_row_names_its_column_and_carries_a_utc_bucket() -> None:
     assert (names, json_value_names) == (["country"], [])
     assert rows == [(bucket.replace(tzinfo=UTC), "country", "US", 0, "US", 3)]
     assert "GROUP BY GROUPING SETS" in cursor.statements[0]
-
-
-@pytest.mark.parametrize(
-    ("cls", "quoted"),
-    [
-        (PostgresAdapter, '"amount"'),
-        (BigQueryAdapter, "`amount`"),
-        (ClickHouseAdapter, "`amount`"),
-        (TrinoAdapter, '"amount"'),
-        (SnowflakeAdapter, '"amount"'),
-        (DatabricksAdapter, "`amount`"),
-    ],
-    ids=lambda value: value.__name__ if isinstance(value, type) else value,
-)
-def test_one_aggregate_builder_quotes_the_measure_per_dialect(
-    cls: type[BaseAdapter], quoted: str
-) -> None:
-    adapter = object.__new__(cls)
-    adapter._allowed_columns = {"amount"}
-    assert adapter._aggregate_value_sql(MetricAggregation.sum, "amount") == f"sum({quoted})"
-    assert adapter._aggregate_value_sql(MetricAggregation.count, None) == "count(*)"
-    with pytest.raises(ValueError, match="not found in query result"):
-        adapter._aggregate_value_sql(MetricAggregation.max, "price")
-
-
-def test_the_in_memory_adapter_builds_no_sql_to_quote() -> None:
-    adapter = object.__new__(DemoMemoryAdapter)
-    with pytest.raises(NotImplementedError):
-        adapter._quote_ident("amount")
 
 
 def test_databricks_sends_the_shared_shape_for_a_breakdown_without_keys() -> None:

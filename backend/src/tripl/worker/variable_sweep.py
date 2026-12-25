@@ -79,6 +79,7 @@ import uuid
 from sqlalchemy import Select, delete, select
 from sqlalchemy.orm import InstrumentedAttribute, Session
 
+from tripl.core.id_chunks import chunked
 from tripl.core.variable_retirement import is_json_derived, plan_retirement, referenced_tokens
 from tripl.models.domain_enums import FieldDefinitionType
 from tripl.models.event import Event
@@ -91,7 +92,6 @@ from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
 from tripl.models.variable_value import VariableValue
 from tripl.models.variable_value_drift import VariableValueDrift
-from tripl.services._id_chunks import chunked
 
 logger = logging.getLogger(__name__)
 
@@ -148,7 +148,7 @@ def _json_column_names(
     Reads the stored type rather than the warehouse's because the sweep has no
     adapter — and does not want one: the catalog sync wrote this type from the
     warehouse's own when it created the row
-    (``generation._ensure_event_type_with_fields``). It never revisits it, and
+    (``worker.utils.event_types.ensure_event_type_with_fields``). It never revisits it, and
     a field can also be authored through the API, so this is that decision as
     last recorded rather than as the warehouse would answer it today. The drift
     errs toward deferring — a column recorded ``string`` keeps its variables

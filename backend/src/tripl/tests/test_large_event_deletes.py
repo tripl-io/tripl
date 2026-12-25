@@ -11,9 +11,9 @@ from httpx import AsyncClient
 from sqlalchemy import event as sa_event
 from sqlalchemy import select
 
+from tripl.core.id_chunks import IN_CHUNK_SIZE
 from tripl.models.event import Event
 from tripl.models.metric_anomaly import MetricAnomaly
-from tripl.services._id_chunks import IN_CHUNK_SIZE
 from tripl.tests._event_deletes import _anomaly, _branch, _Fixture, _seed_project
 from tripl.tests.conftest import TestSessionLocal, engine
 

@@ -14,12 +14,12 @@ must not tell, and it would also stamp ``AlertRuleState.last_notified_at`` and
 silence the next genuine alert through that rule's cooldown. The operator action
 is recorded where operator actions belong, in the audit log, by the route.
 
-The actual sending is ``worker.tasks.alerts_plain.send_plain_message``, which
-goes through ``worker.tasks.alerts``' channel wrappers — the same functions
-``send_alert_delivery`` calls — so a destination that passes here passes for the
-same reasons a real delivery would, and there is only one place where a
-channel's request shape is defined. This module owns what is the test's own:
-the draft's settings merged with the stored secrets, and the message itself.
+The actual sending is ``outbound.plain.send_plain_message``, which goes through
+the same ``outbound`` functions ``send_alert_delivery`` calls, so a destination
+that passes here passes for the same reasons a real delivery would, and there is
+only one place where a channel's request shape is defined. This module owns what
+is the test's own: the draft's settings merged with the stored secrets, and the
+message itself.
 """
 
 from __future__ import annotations
@@ -38,18 +38,28 @@ from datetime import UTC, datetime
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tripl.crypto import InvalidToken, decrypt_value
+from tripl.alert_channel_fields import CHANNEL_FIELD_BY_NAME, CHANNEL_FIELDS, ChannelField
+from tripl.crypto import InvalidToken
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.project import Project
+from tripl.outbound.pagerduty import PAGERDUTY_SOURCE, build_test_trigger_and_resolve
+from tripl.outbound.plain import (
+    ChannelTarget,
+    PlainMessage,
+    send_plain_message,
+    stored_channel_value,
+)
+from tripl.outbound.teams import build_teams_test_message
 from tripl.schemas.alerting import (
     AlertDestinationDraftTestRequest,
     AlertDestinationTestResponse,
     DestinationTestErrorKind,
 )
+from tripl.services import app_settings_service
 from tripl.services._alerting_destinations import _decrypt_or_none, get_destination
+from tripl.services.alerting.guards import assert_egress_allowed
 from tripl.services.project_lookup import resolve_project as _get_project
 from tripl.services.secret_origin import secret_would_move, url_origin
-from tripl.worker.tasks.alerts_plain import ChannelTarget, PlainMessage, send_plain_message
 
 logger = logging.getLogger(__name__)
 
@@ -63,12 +73,6 @@ def _test_message(*, project_name: str, destination_name: str) -> PlainMessage:
     own line that nothing is wrong — an operator paging on a message that merely
     LOOKS like an alert is a worse outcome than never testing.
     """
-    from tripl.worker.tasks.alerts_pagerduty import (
-        PAGERDUTY_SOURCE,
-        build_test_trigger_and_resolve,
-    )
-    from tripl.worker.tasks.alerts_teams import build_teams_test_message
-
     text = (
         f"{TEST_MESSAGE_SUBJECT}\n"
         f"Project: {project_name}\n"
@@ -124,12 +128,6 @@ class DestinationTestOutcome:
     target_origin: str | None = None
 
 
-def _decrypt(encrypted: str | None) -> str | None:
-    if not encrypted:
-        return None
-    return decrypt_value(encrypted)
-
-
 class _SecretBorrowRefused(ValueError):
     """A draft would carry a stored secret to a host it was never saved for."""
 
@@ -164,7 +162,9 @@ def _check_secret_stays_home(
         and secret_would_move(
             secret_stored=bool(stored.webhook_header_value_encrypted),
             secret_given=draft.webhook_header_value is not None,
-            stored_origin=url_origin(_decrypt(stored.target_url_encrypted)),
+            stored_origin=url_origin(
+                stored_channel_value(stored, CHANNEL_FIELD_BY_NAME["target_url"])
+            ),
             new_origin=url_origin(draft.target_url),
         )
     ):
@@ -180,18 +180,13 @@ def _draft_target_origin(
     draft: AlertDestinationDraftTestRequest, stored: AlertDestination | None
 ) -> str | None:
     """Where a draft's free-form URL points, scheme and host only (for audit)."""
-    if draft.type == AlertDestinationType.jira:
-        return url_origin(draft.jira_base_url)
-    if draft.type == AlertDestinationType.webhook:
-        if draft.target_url is not None:
-            return url_origin(draft.target_url)
-        if stored is not None:
-            return url_origin(_decrypt_or_none(stored.target_url_encrypted))
-    if draft.type == AlertDestinationType.teams:
-        if draft.teams_webhook_url is not None:
-            return url_origin(draft.teams_webhook_url)
-        if stored is not None:
-            return url_origin(_decrypt_or_none(stored.teams_webhook_url_encrypted))
+    for field in CHANNEL_FIELDS[draft.type]:
+        if field.url_label is None:
+            continue
+        value = getattr(draft, field.name)
+        if value is None and field.secret and stored is not None:
+            value = _decrypt_or_none(getattr(stored, field.column))
+        return url_origin(value)
     return None
 
 
@@ -200,7 +195,6 @@ def _build_draft_target(
     stored: AlertDestination | None,
     *,
     destination_name: str,
-    organization_id: uuid.UUID | None,
 ) -> ChannelTarget:
     """A test target from the dialog's settings, secrets filled from ``stored``.
 
@@ -219,60 +213,15 @@ def _build_draft_target(
     if stored is not None:
         _check_secret_stays_home(draft, stored)
 
-    def secret(value: str | None, encrypted: str | None) -> str | None:
-        if value is not None:
-            return value
-        return _decrypt(encrypted) if stored is not None else None
+    def value_of(field: ChannelField) -> str | None:
+        if field.name == "webhook_header_value" and draft.webhook_header_name is None:
+            return None
+        value: str | None = getattr(draft, field.name)
+        if value is None and field.secret and stored is not None:
+            return stored_channel_value(stored, field)
+        return value
 
-    header_value = (
-        secret(
-            draft.webhook_header_value,
-            stored.webhook_header_value_encrypted if stored is not None else None,
-        )
-        if draft.webhook_header_name is not None
-        else None
-    )
-    return ChannelTarget(
-        destination_type=draft.type,
-        destination_name=destination_name,
-        webhook_url=secret(
-            draft.webhook_url, stored.webhook_url_encrypted if stored is not None else None
-        ),
-        bot_token=secret(
-            draft.bot_token, stored.bot_token_encrypted if stored is not None else None
-        ),
-        chat_id=draft.chat_id,
-        target_url=secret(
-            draft.target_url, stored.target_url_encrypted if stored is not None else None
-        ),
-        webhook_header_name=draft.webhook_header_name,
-        webhook_header_value=header_value,
-        email_recipients=draft.email_recipients,
-        email_from_address=draft.email_from_address,
-        jira_base_url=draft.jira_base_url,
-        jira_auth_email=draft.jira_auth_email,
-        jira_api_token=secret(
-            draft.jira_api_token, stored.jira_api_token_encrypted if stored is not None else None
-        ),
-        jira_project_key=draft.jira_project_key,
-        jira_issue_type=draft.jira_issue_type,
-        linear_api_key=secret(
-            draft.linear_api_key, stored.linear_api_key_encrypted if stored is not None else None
-        ),
-        linear_team_id=draft.linear_team_id,
-        linear_state_id=draft.linear_state_id,
-        linear_label_ids=draft.linear_label_ids,
-        pagerduty_routing_key=secret(
-            draft.pagerduty_routing_key,
-            stored.pagerduty_routing_key_encrypted if stored is not None else None,
-        ),
-        pagerduty_severity=draft.pagerduty_severity,
-        teams_webhook_url=secret(
-            draft.teams_webhook_url,
-            stored.teams_webhook_url_encrypted if stored is not None else None,
-        ),
-        organization_id=organization_id,
-    )
+    return ChannelTarget.build(draft.type, destination_name, value_of)
 
 
 def _exception_chain(exc: BaseException) -> list[BaseException]:
@@ -347,9 +296,7 @@ async def send_destination_test(
     response = await _run_test_send(
         project=project,
         policy_subject=destination,
-        build_target=lambda: ChannelTarget.from_destination(
-            destination, organization_id=project.organization_id
-        ),
+        build_target=lambda: ChannelTarget.from_destination(destination),
         log_ref=destination_id,
     )
     return DestinationTestOutcome(response=response, destination_name=destination_name)
@@ -409,7 +356,6 @@ async def send_draft_destination_test(
             draft,
             stored,
             destination_name=destination_name,
-            organization_id=project.organization_id,
         ),
         log_ref=draft.destination_id or "draft",
     )
@@ -418,6 +364,19 @@ async def send_draft_destination_test(
         destination_name=destination_name,
         target_origin=_draft_target_origin(draft, stored),
     )
+
+
+def _send_blocking(
+    target: ChannelTarget, message: PlainMessage, organization_id: uuid.UUID | None
+) -> None:
+    """Send through the relay of the project's organization, read only for an email.
+
+    The relay lookup blocks too (DNS for the private-host check).
+    """
+    relay = None
+    if target.destination_type == AlertDestinationType.email and organization_id is not None:
+        relay = app_settings_service.get_email_config_sync(None, org_id=organization_id)
+    send_plain_message(target, message, relay=relay)
 
 
 async def _run_test_send(
@@ -439,11 +398,9 @@ async def _run_test_send(
 
     # A test send is still egress. Derive its readable refusal from the same
     # predicate used by actual delivery tasks, keeping this answer aligned when
-    # the zero-egress policy changes. Import here to avoid worker/service cycles.
-    from tripl.worker.tasks.alerts import _assert_egress_allowed
-
+    # the zero-egress policy changes.
     try:
-        _assert_egress_allowed(policy_subject, project)
+        assert_egress_allowed(policy_subject, project)
     except ValueError as exc:
         return AlertDestinationTestResponse(
             ok=False,
@@ -475,7 +432,7 @@ async def _run_test_send(
     try:
         # Every channel client blocks (urllib, smtplib), so it must not run on the
         # request's event loop.
-        await asyncio.to_thread(send_plain_message, target, message)
+        await asyncio.to_thread(_send_blocking, target, message, project.organization_id)
     except Exception as exc:
         # Deliberately broad, and deliberately not a 5xx. What comes back from a
         # channel is a ValueError from our own validators, a urllib/socket error,

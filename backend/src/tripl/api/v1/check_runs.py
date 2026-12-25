@@ -24,6 +24,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query
 
+from tripl.api.audit import AuditDep
 from tripl.api.deps import CheckUploadUserDep, EditorUserDep, SessionDep
 from tripl.schemas.check_run import (
     CheckRootFilter,
@@ -37,7 +38,7 @@ from tripl.schemas.check_run import (
 )
 from tripl.schemas.pagination import Offset
 from tripl.schemas.text_filters import FreeTextFilter
-from tripl.services import audit_service, check_run_service
+from tripl.services import check_run_service
 from tripl.services.project_lookup import resolve_project_id
 
 router = APIRouter(prefix="/projects/{slug}", tags=["check-runs"])
@@ -132,7 +133,11 @@ async def get_check_run_settings(session: SessionDep, slug: str) -> CheckRunSett
 
 @router.patch("/check-run-settings", response_model=CheckRunSettings)
 async def update_check_run_settings(
-    session: SessionDep, slug: str, data: CheckRunSettingsUpdate, user: EditorUserDep
+    session: SessionDep,
+    slug: str,
+    data: CheckRunSettingsUpdate,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> CheckRunSettings:
     """Set or clear the link template; an editor's change (``settings.manage``).
 
@@ -141,14 +146,10 @@ async def update_check_run_settings(
     """
     project_id = await resolve_project_id(session, slug)
     settings = await check_run_service.update_settings(session, project_id, data)
-    await audit_service.record(
-        session,
-        user=user,
-        action="check_run_settings.update",
-        target_type="check_run_settings",
+    await audit(
+        "check_run_settings.update",
         target_id=project_id,
         target_name=slug,
-        project_slug=slug,
         payload=data.model_dump(exclude_unset=True),
     )
     return settings

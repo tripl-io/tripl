@@ -3,6 +3,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 
+from tripl.api.audit import AuditDep
 from tripl.api.deps import EditorUserDep, SessionDep, get_editor_user
 from tripl.models.domain_enums import MetricScopeType
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
@@ -20,7 +21,6 @@ from tripl.schemas.project_anomaly_settings import (
 )
 from tripl.services import (
     anomaly_settings_dry_run_service,
-    audit_service,
     project_anomaly_settings_service,
 )
 from tripl.services.holiday_calendar import supported_countries
@@ -54,22 +54,15 @@ async def update_project_anomaly_settings(
     session: SessionDep,
     slug: str,
     data: ProjectAnomalySettingsUpdate,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> ProjectAnomalySettings:
     updated = await project_anomaly_settings_service.update_project_anomaly_settings(
         session,
         slug,
         data,
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="anomaly_settings.update",
-        target_type="anomaly_settings",
-        target_id=None,
-        project_slug=slug,
-        payload=data.model_dump(exclude_unset=True),
-    )
+    await audit("anomaly_settings.update", payload=data.model_dump(exclude_unset=True))
     return updated
 
 
@@ -86,7 +79,8 @@ async def delete_anomaly_scope_override(
     session: SessionDep,
     slug: str,
     override_id: uuid.UUID,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> None:
     """Undo one false-positive ratchet: the scope returns to the project setting."""
     existing = await project_anomaly_settings_service.get_anomaly_scope_override(
@@ -94,15 +88,7 @@ async def delete_anomaly_scope_override(
     )
     scope_name = existing.scope_name or existing.scope_ref
     await project_anomaly_settings_service.delete_anomaly_scope_override(session, slug, override_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="anomaly_scope_override.delete",
-        target_type="anomaly_scope_override",
-        target_id=override_id,
-        target_name=scope_name,
-        project_slug=slug,
-    )
+    await audit("anomaly_scope_override.delete", target_id=override_id, target_name=scope_name)
 
 
 @router.post(
@@ -116,6 +102,7 @@ async def start_anomaly_settings_dry_run(
     slug: str,
     data: AnomalySettingsDryRunRequest,
     current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> AnomalySettingsDryRunJobResponse:
     """Score the last 1, 2 or 4 weeks under the saved and a draft setting; saves nothing.
 
@@ -127,13 +114,9 @@ async def start_anomaly_settings_dry_run(
     job = await anomaly_settings_dry_run_service.start_dry_run(
         session, slug, data, requested_by=current_user.id
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="anomaly_settings.dry_run",
-        target_type="anomaly_settings",
+    await audit(
+        "anomaly_settings.dry_run",
         target_id=job.id,
-        project_slug=slug,
         payload={
             "weeks": data.weeks,
             "ignore_overrides": data.ignore_overrides,

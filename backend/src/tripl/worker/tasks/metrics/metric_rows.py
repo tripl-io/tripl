@@ -3,17 +3,13 @@ from __future__ import annotations
 import logging
 import math
 import uuid
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime, timedelta
-from typing import Any, cast
+from functools import partial
+from typing import Any, Literal, cast
 
-from sqlalchemy import and_, case, delete, tuple_
-from sqlalchemy import func as sa_func
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy import ColumnElement, and_, case
 from sqlalchemy.orm import Session
-from sqlalchemy.sql.base import ReadOnlyColumnCollection
-from sqlalchemy.sql.elements import ColumnElement, KeyedColumnElement
 
 from tripl.core import safe_regex
 from tripl.core.adapters.base import BaseAdapter
@@ -31,6 +27,7 @@ from tripl.core.analyzers.event_generator import (
     truncate_event_name,
 )
 from tripl.core.bucketing import stored_bucket, to_utc
+from tripl.core.bulk_rows import Excluded, delete_keys, upsert
 from tripl.core.json_string_columns import scan_source_query
 from tripl.json_paths import (
     MAX_PROPERTY_FIELDS,
@@ -41,7 +38,6 @@ from tripl.json_paths import (
     is_property_field,
     split_property_field,
 )
-from tripl.models.coverage_metric import CoverageMetric
 from tripl.models.distribution_drift import DistributionDrift
 from tripl.models.domain_enums import DistributionDriftBand
 from tripl.models.event import Event
@@ -52,11 +48,13 @@ from tripl.models.metric_value import MetricValue
 from tripl.models.metric_value_breakdown import MetricValueBreakdown
 from tripl.models.scan_config import ScanConfig
 from tripl.models.shadow_event_candidate import SHADOW_STATUS_NEW, ShadowEventCandidate
-from tripl.services._id_chunks import chunked
 from tripl.worker.tasks.metrics._helpers import MAX_BREAKDOWN_VALUE_LENGTH
 from tripl.worker.utils.scan_naming import group_column_index
 
 logger = logging.getLogger(__name__)
+
+# The column that scopes an event-metric row: one event, or its type's rollup.
+type ScopeColumn = Literal["event_id", "event_type_id"]
 
 
 class _EventNameMemo:
@@ -363,162 +361,37 @@ def _get_scan_json_value_path_map(config: ScanConfig) -> dict[str, list[str]]:
     return group_json_value_paths(config.json_value_paths)
 
 
-# PostgreSQL/psycopg caps a single statement at 65535 bind parameters, and
-# SQLite (the dev and test database) at 32766. A multi-row INSERT contributes
-# one parameter per column per row, so large upserts must be split into
-# batches that stay under the lower ceiling, with a margin across drivers.
-_MAX_BIND_PARAMS = 32000
-
-
-def _chunk_rows(rows: list[dict[str, object]]) -> Iterator[list[dict[str, object]]]:
-    """Yield row batches sized so ``rows_per_batch * columns <= _MAX_BIND_PARAMS``."""
-    columns = max(1, len(rows[0]))
-    yield from chunked(rows, max(1, _MAX_BIND_PARAMS // columns))
-
-
-def _chunk_keys[KeyT: tuple[object, ...]](keys: Sequence[KeyT]) -> Iterator[list[KeyT]]:
-    """Yield key batches sized so ``keys_per_batch * width + 1 <= _MAX_BIND_PARAMS``.
-
-    Same ceiling and same reason as ``_chunk_rows``: an expanded tuple ``IN``
-    contributes one bind parameter per element per key, and a replay chunk can
-    carry up to ``metrics_row_limit`` keys. The ``+ 1`` is the ``scan_config_id``
-    bind every one of these deletes carries alongside the ``IN``. Empty input
-    yields nothing, so callers that split their key list by scope can hand each
-    half over unguarded.
-    """
-    if not keys:
-        return
-    width = max(1, len(keys[0]))
-    for batch in chunked(keys, max(1, (_MAX_BIND_PARAMS - 1) // width)):
-        yield list(batch)
-
-
 def _upsert_event_metrics_rows(
-    session: Session,
-    *,
-    rows: list[dict[str, object]],
-    constraint: str,
+    session: Session, *, rows: list[dict[str, object]], scope_column: ScopeColumn
 ) -> None:
-    if not rows:
-        return
-
-    # One statement executed over each batch (``executemany``), not one
-    # multi-row VALUES per batch: the statement compiles once instead of
-    # building a bind parameter per cell, which on a replay's breakdown rows
-    # cost several times the database's own work. Each row is still one upsert.
-    is_sqlite = session.bind is not None and session.bind.dialect.name == "sqlite"
-    for chunk in _chunk_rows(rows):
-        if is_sqlite:
-            sqlite_stmt = sqlite_insert(EventMetric)
-            sqlite_stmt = sqlite_stmt.on_conflict_do_update(
-                index_elements=["scan_config_id", "event_id", "bucket"]
-                if constraint == "uq_event_metric_config_event_bucket"
-                else ["scan_config_id", "event_type_id", "bucket"],
-                set_={"count": sqlite_stmt.excluded.count},
-            )
-            session.execute(sqlite_stmt, chunk)
-            continue
-
-        pg_stmt = pg_insert(EventMetric)
-        pg_stmt = pg_stmt.on_conflict_do_update(
-            constraint=constraint,
-            set_={"count": pg_stmt.excluded.count},
-        )
-        session.execute(pg_stmt, chunk)
+    upsert(
+        session,
+        EventMetric,
+        rows,
+        keys=["scan_config_id", scope_column, "bucket"],
+        update=["count"],
+        executemany=True,
+    )
 
 
 def _upsert_event_metric_breakdown_rows(
-    session: Session,
-    *,
-    rows: list[dict[str, object]],
-    constraint: str,
+    session: Session, *, rows: list[dict[str, object]], scope_column: ScopeColumn
 ) -> None:
-    if not rows:
-        return
-
-    is_sqlite = session.bind is not None and session.bind.dialect.name == "sqlite"
-    pg_constraint = (
-        "uq_event_metric_breakdown_config_event_bucket_value"
-        if constraint == "event"
-        else "uq_event_metric_breakdown_config_type_bucket_value"
+    upsert(
+        session,
+        EventMetricBreakdown,
+        rows,
+        keys=[
+            "scan_config_id",
+            scope_column,
+            "bucket",
+            "breakdown_column",
+            "breakdown_value",
+            "is_other",
+        ],
+        update=["count"],
+        executemany=True,
     )
-    for chunk in _chunk_rows(rows):
-        if is_sqlite:
-            sqlite_stmt = sqlite_insert(EventMetricBreakdown)
-            sqlite_stmt = sqlite_stmt.on_conflict_do_update(
-                index_elements=[
-                    "scan_config_id",
-                    "event_id" if constraint == "event" else "event_type_id",
-                    "bucket",
-                    "breakdown_column",
-                    "breakdown_value",
-                    "is_other",
-                ],
-                set_={
-                    "count": sqlite_stmt.excluded.count,
-                    "is_other": sqlite_stmt.excluded.is_other,
-                },
-            )
-            session.execute(sqlite_stmt, chunk)
-            continue
-
-        pg_stmt = pg_insert(EventMetricBreakdown)
-        pg_stmt = pg_stmt.on_conflict_do_update(
-            constraint=pg_constraint,
-            set_={"count": pg_stmt.excluded.count, "is_other": pg_stmt.excluded.is_other},
-        )
-        session.execute(pg_stmt, chunk)
-
-
-def _upsert_coverage_rows(
-    session: Session,
-    *,
-    rows: list[dict[str, object]],
-) -> None:
-    if not rows:
-        return
-
-    is_sqlite = session.bind is not None and session.bind.dialect.name == "sqlite"
-    for chunk in _chunk_rows(rows):
-        if is_sqlite:
-            sqlite_stmt = sqlite_insert(CoverageMetric).values(chunk)
-            sqlite_stmt = sqlite_stmt.on_conflict_do_update(
-                index_elements=["scan_config_id", "bucket"],
-                set_={
-                    "total_count": sqlite_stmt.excluded.total_count,
-                    "matched_count": sqlite_stmt.excluded.matched_count,
-                },
-            )
-            session.execute(sqlite_stmt)
-            continue
-
-        pg_stmt = pg_insert(CoverageMetric).values(chunk)
-        pg_stmt = pg_stmt.on_conflict_do_update(
-            constraint="uq_coverage_metric_config_bucket",
-            set_={
-                "total_count": pg_stmt.excluded.total_count,
-                "matched_count": pg_stmt.excluded.matched_count,
-            },
-        )
-        session.execute(pg_stmt)
-
-
-def _delete_coverage_metrics_window(
-    session: Session,
-    *,
-    scan_config_id: uuid.UUID,
-    time_from: datetime,
-    time_to: datetime,
-) -> int:
-    result = session.execute(
-        delete(CoverageMetric).where(
-            CoverageMetric.scan_config_id == scan_config_id,
-            CoverageMetric.bucket >= time_from,
-            CoverageMetric.bucket < time_to,
-        )
-    )
-    rowcount = getattr(result, "rowcount", 0)
-    return int(rowcount or 0)
 
 
 def _upsert_shadow_event_candidates(
@@ -558,53 +431,24 @@ def _upsert_shadow_event_candidates(
     row is never older than it, while a chunk of an older window must not add
     onto a newer window's count its first chunk already left in place.
     """
-    if not rows:
-        return
-
-    is_sqlite = session.bind is not None and session.bind.dialect.name == "sqlite"
     batches = (
         ([row for row in rows if row["event_name"] not in accumulate_names], False),
         ([row for row in rows if row["event_name"] in accumulate_names], True),
     )
     for batch, accumulate in batches:
-        if not batch:
-            continue
-        for chunk in _chunk_rows(batch):
-            if is_sqlite:
-                sqlite_stmt = sqlite_insert(ShadowEventCandidate).values(chunk)
-                sqlite_stmt = sqlite_stmt.on_conflict_do_update(
-                    index_elements=["scan_config_id", "event_name"],
-                    set_=_shadow_conflict_set(
-                        sqlite_stmt.excluded,
-                        accumulate=accumulate,
-                        # SQLite's two-argument ``max``/``min`` are its scalar
-                        # greatest/least.
-                        latest=sa_func.max,
-                        earliest=sa_func.min,
-                    ),
-                )
-                session.execute(sqlite_stmt)
-                continue
-
-            pg_stmt = pg_insert(ShadowEventCandidate).values(chunk)
-            pg_stmt = pg_stmt.on_conflict_do_update(
-                constraint="uq_shadow_candidate_config_name",
-                set_=_shadow_conflict_set(
-                    pg_stmt.excluded,
-                    accumulate=accumulate,
-                    latest=sa_func.greatest,
-                    earliest=sa_func.least,
-                ),
-            )
-            session.execute(pg_stmt)
+        upsert(
+            session,
+            ShadowEventCandidate,
+            batch,
+            keys=["scan_config_id", "event_name"],
+            update=partial(_shadow_conflict_set, accumulate=accumulate),
+        )
 
 
 def _shadow_conflict_set(
-    excluded: ReadOnlyColumnCollection[str, KeyedColumnElement[Any]],
+    excluded: Excluded,
     *,
     accumulate: bool,
-    latest: Callable[..., ColumnElement[Any]],
-    earliest: Callable[..., ColumnElement[Any]],
 ) -> dict[str, ColumnElement[Any]]:
     """The ON CONFLICT assignments ``_upsert_shadow_event_candidates`` documents."""
     candidate = ShadowEventCandidate
@@ -628,184 +472,12 @@ def _shadow_conflict_set(
             (newer, excluded.sample_properties),
             else_=candidate.sample_properties,
         ),
-        "first_seen_at": earliest(candidate.first_seen_at, excluded.first_seen_at),
-        "last_seen_at": latest(candidate.last_seen_at, excluded.last_seen_at),
+        "first_seen_at": case(
+            (excluded.first_seen_at < candidate.first_seen_at, excluded.first_seen_at),
+            else_=candidate.first_seen_at,
+        ),
+        "last_seen_at": case((newer, excluded.last_seen_at), else_=candidate.last_seen_at),
     }
-
-
-def _delete_event_metrics_window(
-    session: Session,
-    *,
-    scan_config_id: uuid.UUID,
-    time_from: datetime,
-    time_to: datetime,
-) -> int:
-    result = session.execute(
-        delete(EventMetric).where(
-            EventMetric.scan_config_id == scan_config_id,
-            EventMetric.bucket >= time_from,
-            EventMetric.bucket < time_to,
-        )
-    )
-    rowcount = getattr(result, "rowcount", 0)
-    return int(rowcount or 0)
-
-
-def _delete_event_metrics_rows(
-    session: Session,
-    *,
-    scan_config_id: uuid.UUID,
-    keys: Sequence[tuple[uuid.UUID, datetime]],
-) -> int:
-    if not keys:
-        return 0
-
-    deleted = 0
-    for batch in _chunk_keys(keys):
-        result = session.execute(
-            delete(EventMetric).where(
-                EventMetric.scan_config_id == scan_config_id,
-                tuple_(EventMetric.event_id, EventMetric.bucket).in_(batch),
-            )
-        )
-        rowcount = getattr(result, "rowcount", 0)
-        deleted += int(rowcount or 0)
-    return deleted
-
-
-def _delete_event_type_metrics_rows(
-    session: Session,
-    *,
-    scan_config_id: uuid.UUID,
-    keys: Sequence[tuple[uuid.UUID, datetime]],
-) -> int:
-    if not keys:
-        return 0
-
-    deleted = 0
-    for batch in _chunk_keys(keys):
-        result = session.execute(
-            delete(EventMetric).where(
-                EventMetric.scan_config_id == scan_config_id,
-                tuple_(EventMetric.event_type_id, EventMetric.bucket).in_(batch),
-            )
-        )
-        rowcount = getattr(result, "rowcount", 0)
-        deleted += int(rowcount or 0)
-    return deleted
-
-
-def _delete_event_metric_breakdowns_window(
-    session: Session,
-    *,
-    scan_config_id: uuid.UUID,
-    time_from: datetime,
-    time_to: datetime,
-) -> int:
-    result = session.execute(
-        delete(EventMetricBreakdown).where(
-            EventMetricBreakdown.scan_config_id == scan_config_id,
-            EventMetricBreakdown.bucket >= time_from,
-            EventMetricBreakdown.bucket < time_to,
-        )
-    )
-    rowcount = getattr(result, "rowcount", 0)
-    return int(rowcount or 0)
-
-
-def _delete_event_metric_breakdowns_column_window(
-    session: Session,
-    *,
-    scan_config_id: uuid.UUID,
-    breakdown_column: str,
-    time_from: datetime,
-    time_to: datetime,
-) -> int:
-    """Delete every breakdown row for one column within a window.
-
-    Used by replay to clear app-version rows before re-inserting the complete
-    per-version set for the chunk. App-version breakdowns store every version
-    verbatim (retention / "Other" rollup is a read-time concern), so a
-    column-scoped window delete is the correct idempotent replacement for the
-    per-key delete — it also sweeps obsolete ``is_other=True`` rows left behind
-    by the old per-chunk retention path.
-    """
-    result = session.execute(
-        delete(EventMetricBreakdown).where(
-            EventMetricBreakdown.scan_config_id == scan_config_id,
-            EventMetricBreakdown.breakdown_column == breakdown_column,
-            EventMetricBreakdown.bucket >= time_from,
-            EventMetricBreakdown.bucket < time_to,
-        )
-    )
-    rowcount = getattr(result, "rowcount", 0)
-    return int(rowcount or 0)
-
-
-def _delete_event_metric_breakdown_rows(
-    session: Session,
-    *,
-    scan_config_id: uuid.UUID,
-    keys: Sequence[tuple[uuid.UUID, datetime, str]],
-    constraint: str,
-) -> int:
-    """Delete the produced breakdown rows for a replayed chunk, per (scope, bucket, column).
-
-    The key deliberately stops at the column. Whether a value is stored under
-    its own label or folded into ``("Other", is_other=True)`` is a property of
-    the query window the top-N was ranked over, not of the data, and a replay
-    chunk is generally wider than the chunk that first collected the window. A
-    value-scoped key therefore left the previous label behind next to the new
-    one and the read side summed both, so the breakdown total exceeded the
-    event's own metric. Clearing every row of a (scope, bucket, column) the
-    chunk re-derived makes the fold idempotent while still keeping rows for
-    scopes the chunk produced nothing for.
-    """
-    if not keys:
-        return 0
-
-    metric_key = (
-        tuple_(
-            EventMetricBreakdown.event_id,
-            EventMetricBreakdown.bucket,
-            EventMetricBreakdown.breakdown_column,
-        )
-        if constraint == "event"
-        else tuple_(
-            EventMetricBreakdown.event_type_id,
-            EventMetricBreakdown.bucket,
-            EventMetricBreakdown.breakdown_column,
-        )
-    )
-    deleted = 0
-    for batch in _chunk_keys(keys):
-        result = session.execute(
-            delete(EventMetricBreakdown).where(
-                EventMetricBreakdown.scan_config_id == scan_config_id,
-                metric_key.in_(batch),
-            )
-        )
-        rowcount = getattr(result, "rowcount", 0)
-        deleted += int(rowcount or 0)
-    return deleted
-
-
-def _delete_distribution_drifts_window(
-    session: Session,
-    *,
-    scan_config_id: uuid.UUID,
-    time_from: datetime,
-    time_to: datetime,
-) -> int:
-    result = session.execute(
-        delete(DistributionDrift).where(
-            DistributionDrift.scan_config_id == scan_config_id,
-            DistributionDrift.bucket >= time_from,
-            DistributionDrift.bucket < time_to,
-        )
-    )
-    rowcount = getattr(result, "rowcount", 0)
-    return int(rowcount or 0)
 
 
 def _delete_distribution_drifts_rows(
@@ -823,9 +495,6 @@ def _delete_distribution_drifts_rows(
     scan-wide keys therefore need an explicit ``IS NULL`` predicate instead of
     being folded into the tuple.
     """
-    if not keys:
-        return 0
-
     scoped_keys = [key for key in keys if key[0] is not None]
     scan_wide_keys = [
         (bucket, field_name)
@@ -833,34 +502,21 @@ def _delete_distribution_drifts_rows(
         if event_type_id is None
     ]
 
-    deleted = 0
-    for batch in _chunk_keys(scoped_keys):
-        result = session.execute(
-            delete(DistributionDrift).where(
-                DistributionDrift.scan_config_id == scan_config_id,
-                tuple_(
-                    DistributionDrift.event_type_id,
-                    DistributionDrift.bucket,
-                    DistributionDrift.field_name,
-                ).in_(batch),
-            )
-        )
-        rowcount = getattr(result, "rowcount", 0)
-        deleted += int(rowcount or 0)
-    for scan_wide_batch in _chunk_keys(scan_wide_keys):
-        result = session.execute(
-            delete(DistributionDrift).where(
-                DistributionDrift.scan_config_id == scan_config_id,
-                DistributionDrift.event_type_id.is_(None),
-                tuple_(
-                    DistributionDrift.bucket,
-                    DistributionDrift.field_name,
-                ).in_(scan_wide_batch),
-            )
-        )
-        rowcount = getattr(result, "rowcount", 0)
-        deleted += int(rowcount or 0)
-    return deleted
+    in_config = DistributionDrift.scan_config_id == scan_config_id
+    return delete_keys(
+        session,
+        DistributionDrift,
+        [DistributionDrift.event_type_id, DistributionDrift.bucket, DistributionDrift.field_name],
+        scoped_keys,
+        in_config,
+    ) + delete_keys(
+        session,
+        DistributionDrift,
+        [DistributionDrift.bucket, DistributionDrift.field_name],
+        scan_wide_keys,
+        in_config,
+        DistributionDrift.event_type_id.is_(None),
+    )
 
 
 def _collect_metric_breakdown_rows(  # noqa: C901
@@ -1470,11 +1126,9 @@ def _upsert_metric_values_rows(
 ) -> int:
     """Insert-or-refresh MetricValue rows keyed by (definition, config, bucket).
 
-    Uses the same dialect-aware ON CONFLICT DO UPDATE pattern as the event
-    helpers, but generalized over the Float ``value`` column. On conflict only
-    ``value`` moves so re-collecting a window overwrites stale values without
-    creating duplicates. Non-finite values are dropped first — see
-    :func:`_drop_non_finite_values`.
+    On conflict only ``value`` moves, so re-collecting a window overwrites stale
+    values without creating duplicates. Non-finite values are dropped first —
+    see :func:`_drop_non_finite_values`.
 
     Returns how many rows were actually written, which is ``len(rows)`` MINUS
     whatever that filter removed. Callers accumulate this instead of the length
@@ -1482,52 +1136,23 @@ def _upsert_metric_values_rows(
     with ``0.0/0.0`` would otherwise report a value it did not store.
     """
     rows = _drop_non_finite_values(rows, kind="metric value")
-    if not rows:
-        return 0
-
-    is_sqlite = session.bind is not None and session.bind.dialect.name == "sqlite"
-    for chunk in _chunk_rows(rows):
-        # Catalog rows use NULL scan_config_id. PostgreSQL (and SQLite) UNIQUE
-        # constraints treat NULLs as distinct, so they target the dedicated
-        # partial unique index; event-composition rows keep the original full
-        # constraint. Splitting also handles a defensive mixed input batch.
-        groups = (
-            [row for row in chunk if row.get("scan_config_id") is None],
-            [row for row in chunk if row.get("scan_config_id") is not None],
-        )
-        for group in groups:
-            if not group:
-                continue
-            is_catalog = group[0].get("scan_config_id") is None
-            if is_sqlite:
-                sqlite_stmt = sqlite_insert(MetricValue).values(group)
-                if is_catalog:
-                    sqlite_stmt = sqlite_stmt.on_conflict_do_update(
-                        index_elements=["metric_definition_id", "bucket"],
-                        index_where=MetricValue.scan_config_id.is_(None),
-                        set_={"value": sqlite_stmt.excluded.value},
-                    )
-                else:
-                    sqlite_stmt = sqlite_stmt.on_conflict_do_update(
-                        index_elements=["metric_definition_id", "scan_config_id", "bucket"],
-                        set_={"value": sqlite_stmt.excluded.value},
-                    )
-                session.execute(sqlite_stmt)
-                continue
-
-            pg_stmt = pg_insert(MetricValue).values(group)
-            if is_catalog:
-                pg_stmt = pg_stmt.on_conflict_do_update(
-                    index_elements=["metric_definition_id", "bucket"],
-                    index_where=MetricValue.scan_config_id.is_(None),
-                    set_={"value": pg_stmt.excluded.value},
-                )
-            else:
-                pg_stmt = pg_stmt.on_conflict_do_update(
-                    constraint="uq_metric_value_def_config_bucket",
-                    set_={"value": pg_stmt.excluded.value},
-                )
-            session.execute(pg_stmt)
+    # Catalog rows carry a NULL scan_config_id, which a UNIQUE constraint treats
+    # as distinct, so they conflict on their own partial unique index.
+    upsert(
+        session,
+        MetricValue,
+        [row for row in rows if row["scan_config_id"] is None],
+        keys=["metric_definition_id", "bucket"],
+        update=["value"],
+        index_where=MetricValue.scan_config_id.is_(None),
+    )
+    upsert(
+        session,
+        MetricValue,
+        [row for row in rows if row["scan_config_id"] is not None],
+        keys=["metric_definition_id", "scan_config_id", "bucket"],
+        update=["value"],
+    )
     return len(rows)
 
 
@@ -1536,135 +1161,28 @@ def _upsert_metric_value_breakdown_rows(
     *,
     rows: list[dict[str, object]],
 ) -> int:
-    """Insert-or-refresh MetricValueBreakdown rows.
+    """Insert-or-refresh catalog (NULL ``scan_config_id``) MetricValueBreakdown rows.
 
-    Keyed by (definition, config, bucket, breakdown_column, breakdown_value,
-    is_other). On conflict ``value`` and ``is_other`` move, mirroring the
-    event-breakdown upsert generalized over the Float ``value`` column.
-    Non-finite values are dropped first — see :func:`_drop_non_finite_values`.
+    Keyed by (definition, bucket, breakdown_column, breakdown_value, is_other); on
+    conflict only ``value`` moves. Non-finite values are dropped first — see
+    :func:`_drop_non_finite_values`.
 
     Returns the number of rows actually written, for the same reason as
     :func:`_upsert_metric_values_rows`.
     """
     rows = _drop_non_finite_values(rows, kind="metric breakdown")
-    if not rows:
-        return 0
-
-    is_sqlite = session.bind is not None and session.bind.dialect.name == "sqlite"
-    for chunk in _chunk_rows(rows):
-        groups = (
-            [row for row in chunk if row.get("scan_config_id") is None],
-            [row for row in chunk if row.get("scan_config_id") is not None],
-        )
-        for group in groups:
-            if not group:
-                continue
-            is_catalog = group[0].get("scan_config_id") is None
-            if is_sqlite:
-                sqlite_stmt = sqlite_insert(MetricValueBreakdown).values(group)
-                if is_catalog:
-                    sqlite_stmt = sqlite_stmt.on_conflict_do_update(
-                        index_elements=[
-                            "metric_definition_id",
-                            "bucket",
-                            "breakdown_column",
-                            "breakdown_value",
-                            "is_other",
-                        ],
-                        index_where=MetricValueBreakdown.scan_config_id.is_(None),
-                        set_={
-                            "value": sqlite_stmt.excluded.value,
-                            "is_other": sqlite_stmt.excluded.is_other,
-                        },
-                    )
-                else:
-                    sqlite_stmt = sqlite_stmt.on_conflict_do_update(
-                        index_elements=[
-                            "metric_definition_id",
-                            "scan_config_id",
-                            "bucket",
-                            "breakdown_column",
-                            "breakdown_value",
-                            "is_other",
-                        ],
-                        set_={
-                            "value": sqlite_stmt.excluded.value,
-                            "is_other": sqlite_stmt.excluded.is_other,
-                        },
-                    )
-                session.execute(sqlite_stmt)
-                continue
-
-            pg_stmt = pg_insert(MetricValueBreakdown).values(group)
-            if is_catalog:
-                pg_stmt = pg_stmt.on_conflict_do_update(
-                    index_elements=[
-                        "metric_definition_id",
-                        "bucket",
-                        "breakdown_column",
-                        "breakdown_value",
-                        "is_other",
-                    ],
-                    index_where=MetricValueBreakdown.scan_config_id.is_(None),
-                    set_={
-                        "value": pg_stmt.excluded.value,
-                        "is_other": pg_stmt.excluded.is_other,
-                    },
-                )
-            else:
-                pg_stmt = pg_stmt.on_conflict_do_update(
-                    constraint="uq_metric_value_breakdown_def_config_bucket_value",
-                    set_={
-                        "value": pg_stmt.excluded.value,
-                        "is_other": pg_stmt.excluded.is_other,
-                    },
-                )
-            session.execute(pg_stmt)
+    upsert(
+        session,
+        MetricValueBreakdown,
+        rows,
+        keys=[
+            "metric_definition_id",
+            "bucket",
+            "breakdown_column",
+            "breakdown_value",
+            "is_other",
+        ],
+        update=["value"],
+        index_where=MetricValueBreakdown.scan_config_id.is_(None),
+    )
     return len(rows)
-
-
-def _delete_metric_values_window(
-    session: Session,
-    *,
-    metric_definition_id: uuid.UUID,
-    time_from: datetime,
-    time_to: datetime,
-    scan_config_id: uuid.UUID | None = None,
-) -> int:
-    """Delete MetricValue rows for one definition within a half-open window.
-
-    When ``scan_config_id`` is provided the delete is further scoped to that
-    source grid (used by ``event_composition`` recollection); otherwise every
-    matching definition row in the window is removed.
-    """
-    stmt = delete(MetricValue).where(
-        MetricValue.metric_definition_id == metric_definition_id,
-        MetricValue.bucket >= time_from,
-        MetricValue.bucket < time_to,
-    )
-    if scan_config_id is not None:
-        stmt = stmt.where(MetricValue.scan_config_id == scan_config_id)
-    result = session.execute(stmt)
-    rowcount = getattr(result, "rowcount", 0)
-    return int(rowcount or 0)
-
-
-def _delete_metric_value_breakdowns_window(
-    session: Session,
-    *,
-    metric_definition_id: uuid.UUID,
-    time_from: datetime,
-    time_to: datetime,
-    scan_config_id: uuid.UUID | None = None,
-) -> int:
-    """Delete MetricValueBreakdown rows for one definition within a window."""
-    stmt = delete(MetricValueBreakdown).where(
-        MetricValueBreakdown.metric_definition_id == metric_definition_id,
-        MetricValueBreakdown.bucket >= time_from,
-        MetricValueBreakdown.bucket < time_to,
-    )
-    if scan_config_id is not None:
-        stmt = stmt.where(MetricValueBreakdown.scan_config_id == scan_config_id)
-    result = session.execute(stmt)
-    rowcount = getattr(result, "rowcount", 0)
-    return int(rowcount or 0)

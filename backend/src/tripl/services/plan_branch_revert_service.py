@@ -30,10 +30,8 @@ says so instead of guessing.
 
 from __future__ import annotations
 
-import copy
 import logging
 import uuid
-from datetime import datetime
 from typing import Any
 
 from fastapi import HTTPException
@@ -42,7 +40,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from tripl.models.event import Event, EventStatus
+from tripl.models.event import Event
 from tripl.models.event_field_value import EventFieldValue
 from tripl.models.event_meta_value import EventMetaValue
 from tripl.models.event_tag import EventTag
@@ -67,83 +65,22 @@ from tripl.services._event_reference_cleanup import (
     drop_dangling_event_type_references,
 )
 from tripl.services._plan_branch_locks import hold_branch_for_plan_write
+from tripl.services.plan_entity_columns import (
+    COLUMNS,
+    columns_from_snapshot,
+    required_key,
+    value_from_snapshot,
+)
 from tripl.services.plan_revision_service import with_snapshot_defaults
 from tripl.services.project_lookup import resolve_project
 from tripl.services.variable_service import rewrite_variable_token_references
 
 logger = logging.getLogger(__name__)
 
-# Fields whose base value is a plain column write. Everything else on an entity
-# either needs coercion (ids, timestamps) or lives in a child table.
-_PLAIN_ATTRS: dict[str, tuple[str, ...]] = {
-    "event_type": ("display_name", "description", "color"),
-    "field_definition": (
-        "display_name",
-        "field_type",
-        "is_required",
-        "enum_options",
-        "description",
-        "sensitivity",
-        "contract_required_max_null_rate",
-        "contract_regex",
-        "contract_min_value",
-        "contract_max_value",
-        "contract_max_bad_rate",
-    ),
-    "event": (
-        "source_name",
-        "title",
-        "description",
-        "status",
-        "reviewed",
-        "metric_breakdown_columns",
-        "required_presence_threshold",
-    ),
-    "variable": (
-        "variable_type",
-        "source_name",
-        "description",
-        "allowed_values",
-        "bindings",
-        "excluded_from_scans",
-        "json_schema",
-    ),
-    "meta_field": (
-        "display_name",
-        "field_type",
-        "is_required",
-        "allow_multiple",
-        "enum_options",
-        "default_value",
-        "link_template",
-        "sensitivity",
-    ),
-    "relation": ("relation_type", "description"),
-}
-
 
 def _relation_name(source_et: str, source_field: str, target_et: str, target_field: str) -> str:
     """The diff's name for a relation — mirrors compute_plan_diff_entries."""
     return f"{source_et}.{source_field} → {target_et}.{target_field}"
-
-
-def _required(base_item: dict[str, Any], key: str) -> Any:
-    """A value the entity cannot be rebuilt without.
-
-    Snapshots gain fields over time, and a branch opened before a field existed
-    has a base payload without it. For a value with no sensible default (a name,
-    a type) the honest answer is to refuse: guessing would rebuild the entity as
-    something the base never described.
-    """
-    if key not in base_item:
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f"This branch's base snapshot predates '{key}', so the entity cannot be "
-                "rebuilt from it. Recreate it by hand, or open a fresh branch from main."
-            ),
-        )
-    return base_item[key]
 
 
 def _one(rows: list[Any], data: BranchRevertRequest) -> Any:
@@ -1012,7 +949,7 @@ async def _recreate_entity(
     diff keeps showing the photos as missing afterwards rather than pretending
     the restore was complete.
 
-    Identity fields (a name, a type) come through ``_required``: an old base
+    Identity fields (a name, a type) come through ``required_key``: an old base
     snapshot that predates one of them can't describe the entity, and refusing
     beats rebuilding it as something the base never said. Everything with a
     column default falls back to that default, which is also what the diff
@@ -1023,11 +960,7 @@ async def _recreate_entity(
             id=uuid.uuid4(),
             project_id=project_id,
             branch_id=branch_id,
-            name=_required(base_item, "name"),
-            display_name=_required(base_item, "display_name"),
-            description=base_item.get("description"),
-            color=base_item.get("color"),
-            order=base_item.get("order", 0),
+            **columns_from_snapshot("event_type", base_item),
         )
         session.add(event_type_row)
         return event_type_row
@@ -1037,48 +970,21 @@ async def _recreate_entity(
         field_row = FieldDefinition(
             id=uuid.uuid4(),
             event_type_id=event_type.id,
-            name=_required(base_item, "name"),
-            display_name=_required(base_item, "display_name"),
-            field_type=_required(base_item, "field_type"),
-            is_required=base_item.get("is_required", False),
-            enum_options=list(base_item["enum_options"]) if base_item.get("enum_options") else None,
-            description=base_item.get("description"),
-            order=base_item.get("order", 0),
-            sensitivity=_required(base_item, "sensitivity"),
-            contract_required_max_null_rate=base_item.get("contract_required_max_null_rate"),
-            contract_regex=base_item.get("contract_regex"),
-            contract_min_value=base_item.get("contract_min_value"),
-            contract_max_value=base_item.get("contract_max_value"),
-            contract_max_bad_rate=base_item.get("contract_max_bad_rate") or 0.0,
+            **columns_from_snapshot("field_definition", base_item),
         )
         session.add(field_row)
         return field_row
 
     if data.entity_type == "event":
         event_type = await _event_type_by_name(
-            session, project_id, branch_id, _required(base_item, "event_type_name")
+            session, project_id, branch_id, required_key(base_item, "event_type_name")
         )
-        sunset_at = base_item.get("sunset_at")
-        owner_id = base_item.get("owner_id")
         event = Event(
             id=uuid.uuid4(),
             project_id=project_id,
             branch_id=branch_id,
             event_type_id=event_type.id,
-            name=_required(base_item, "name"),
-            title=base_item.get("title") or "",
-            source_name=base_item.get("source_name"),
-            description=base_item.get("description") or "",
-            order=base_item.get("order", 0),
-            # A base snapshot older than the status field describes an event with
-            # no status; the column's own default is the same answer the diff
-            # gives for that older base, so it stays consistent either way.
-            status=base_item.get("status") or EventStatus.draft,
-            sunset_at=datetime.fromisoformat(sunset_at) if sunset_at else None,
-            owner_id=uuid.UUID(owner_id) if owner_id else None,
-            reviewed=base_item.get("reviewed", False),
-            metric_breakdown_columns=list(base_item.get("metric_breakdown_columns") or []),
-            required_presence_threshold=base_item.get("required_presence_threshold"),
+            **columns_from_snapshot("event", base_item),
             # Linked back to the main row it stands for, so the diff and the
             # merge pair the rebuilt row with that row again rather than with
             # whichever namesake the key finds.
@@ -1105,14 +1011,7 @@ async def _recreate_entity(
             id=uuid.uuid4(),
             project_id=project_id,
             branch_id=branch_id,
-            name=_required(base_item, "name"),
-            source_name=base_item.get("source_name"),
-            variable_type=_required(base_item, "variable_type"),
-            description=base_item.get("description") or "",
-            allowed_values=list(base_item.get("allowed_values") or []),
-            bindings=list(base_item.get("bindings") or []),
-            json_schema=copy.deepcopy(base_item.get("json_schema")),
-            excluded_from_scans=base_item.get("excluded_from_scans", False),
+            **columns_from_snapshot("variable", base_item),
         )
         session.add(variable)
         await session.flush()
@@ -1126,28 +1025,16 @@ async def _recreate_entity(
             id=uuid.uuid4(),
             project_id=project_id,
             branch_id=branch_id,
-            name=_required(base_item, "name"),
-            display_name=_required(base_item, "display_name"),
-            field_type=_required(base_item, "field_type"),
-            is_required=base_item.get("is_required", False),
-            # An older snapshot predates the key. ``base_payload_for`` fills it
-            # in through with_snapshot_defaults; the
-            # fallback only restates the column default.
-            allow_multiple=base_item.get("allow_multiple", False),
-            enum_options=list(base_item["enum_options"]) if base_item.get("enum_options") else None,
-            default_value=base_item.get("default_value"),
-            link_template=base_item.get("link_template"),
-            order=base_item.get("order", 0),
-            sensitivity=_required(base_item, "sensitivity"),
+            **columns_from_snapshot("meta_field", base_item),
         )
         session.add(meta_row)
         return meta_row
 
     source_et = await _event_type_by_name(
-        session, project_id, branch_id, _required(base_item, "source_event_type_name")
+        session, project_id, branch_id, required_key(base_item, "source_event_type_name")
     )
     target_et = await _event_type_by_name(
-        session, project_id, branch_id, _required(base_item, "target_event_type_name")
+        session, project_id, branch_id, required_key(base_item, "target_event_type_name")
     )
     fields = (
         (
@@ -1161,8 +1048,8 @@ async def _recreate_entity(
         .all()
     )
     field_by_key = {(fd.event_type_id, fd.name): fd for fd in fields}
-    source_field = field_by_key.get((source_et.id, _required(base_item, "source_field_name")))
-    target_field = field_by_key.get((target_et.id, _required(base_item, "target_field_name")))
+    source_field = field_by_key.get((source_et.id, required_key(base_item, "source_field_name")))
+    target_field = field_by_key.get((target_et.id, required_key(base_item, "target_field_name")))
     if source_field is None or target_field is None:
         raise HTTPException(
             status_code=409,
@@ -1178,8 +1065,7 @@ async def _recreate_entity(
         target_event_type_id=target_et.id,
         source_field_id=source_field.id,
         target_field_id=target_field.id,
-        relation_type=_required(base_item, "relation_type"),
-        description=base_item.get("description") or "",
+        **columns_from_snapshot("relation", base_item),
         origin_id=_origin_of(base_item),
     )
     session.add(relation)
@@ -1196,18 +1082,17 @@ async def _restore_field(
     data: BranchRevertRequest,
     field: str,
 ) -> None:
+    columns = COLUMNS[data.entity_type]
     if data.entity_type == "variable" and field in ("variable_type", "json_schema"):
         # One type in two columns: writing either half writes both, since the
         # snapshot's pair agreed and a mixed pair need not. "Update from main"
         # reaches this through ``variable_type``, the key its three-way
         # comparison folds the schema into.
-        entity.variable_type = _required(base_item, "variable_type")
-        entity.json_schema = copy.deepcopy(base_item.get("json_schema"))
+        for name in ("variable_type", "json_schema"):
+            setattr(entity, name, value_from_snapshot(columns[name], base_item))
         return
-    if field in _PLAIN_ATTRS[data.entity_type]:
-        value = base_item.get(field)
-        # Copy JSON list columns so the entity never aliases the snapshot payload.
-        setattr(entity, field, list(value) if isinstance(value, list) else value)
+    if field in columns:
+        setattr(entity, field, value_from_snapshot(columns[field], base_item))
         return
 
     if data.entity_type == "event":
@@ -1216,14 +1101,6 @@ async def _restore_field(
         # removal plus an addition and never a changed field. Nothing moves an
         # event between types either. The arm that used to sit here could not
         # be reached.
-        if field == "sunset_at":
-            raw = base_item.get("sunset_at")
-            entity.sunset_at = datetime.fromisoformat(raw) if raw else None
-            return
-        if field == "owner_id":
-            raw = base_item.get("owner_id")
-            entity.owner_id = uuid.UUID(raw) if raw else None
-            return
         if field == "superseded_by":
             await _restore_successor(
                 session,
@@ -1573,15 +1450,6 @@ async def _event_id_by_dotted_key(
 # for. These wrappers expose that machinery without the diff-entry addressing
 # the revert endpoint needs; they change nothing about how the revert behaves.
 
-# Fields that are not a plain column copy: coerced, or child rows.
-_SNAPSHOT_WRITE_ARMS: dict[str, frozenset[str]] = {
-    "event": frozenset(
-        {"sunset_at", "owner_id", "superseded_by", "field_values", "meta_values", "tags"}
-    ),
-    # ``variable_type`` carries ``json_schema`` with it (``_restore_field``).
-    "variable": frozenset({"event_value_overrides", "variable_type"}),
-}
-
 
 def _request_for(entity_type: str, item: dict[str, Any], parent: str | None) -> BranchRevertRequest:
     return BranchRevertRequest(
@@ -1612,14 +1480,9 @@ async def write_snapshot_fields(
     """
     data = _request_for(entity_type, item, parent)
     for field in fields:
-        if field in _SNAPSHOT_WRITE_ARMS.get(entity_type, frozenset()):
-            await _restore_field(session, project_id, branch_id, entity, item, payload, data, field)
-            continue
         if field == "photos":
             raise ValueError("photos are copied row by row, not written from a snapshot")
-        value = item.get(field)
-        # Copy JSON list columns so the entity never aliases the snapshot payload.
-        setattr(entity, field, list(value) if isinstance(value, list) else value)
+        await _restore_field(session, project_id, branch_id, entity, item, payload, data, field)
 
 
 async def recreate_from_snapshot(

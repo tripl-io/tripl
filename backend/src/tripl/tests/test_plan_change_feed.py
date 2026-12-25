@@ -352,8 +352,8 @@ class _Posts:
 @pytest.fixture
 def posts(monkeypatch: pytest.MonkeyPatch) -> _Posts:
     recorded = _Posts()
-    monkeypatch.setattr("tripl.worker.tasks.alerts._post_json", recorded)
-    monkeypatch.setattr(feed, "_reject_private_target", lambda url, *, field: None)
+    monkeypatch.setattr("tripl.outbound.http.post_json", recorded)
+    monkeypatch.setattr("tripl.outbound.http.reject_private_target", lambda url, *, field: None)
     return recorded
 
 
@@ -463,7 +463,7 @@ def test_a_private_target_is_refused_and_nothing_is_sent(
     feed_db: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     recorded = _Posts()
-    monkeypatch.setattr("tripl.worker.tasks.alerts._post_json", recorded)
+    monkeypatch.setattr("tripl.outbound.http.post_json", recorded)
     row_id = _delivery(feed_db, target_url="https://169.254.169.254/latest")
 
     result = send_plan_change_delivery.run(str(row_id))

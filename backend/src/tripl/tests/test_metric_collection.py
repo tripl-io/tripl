@@ -82,22 +82,19 @@ def _seed_scan_config(session: Session, project: Project, data_source: DataSourc
 
 
 _FACT_COLUMNS = {"ts": "DateTime", "amount": "Float64", "user_id": "String"}
+_FACT_WINDOW = (datetime(2026, 1, 1, 10, tzinfo=UTC), datetime(2026, 1, 1, 12, tzinfo=UTC))
 
 
 class _FactRatioWarehouse(FakeWarehouse):
-    """Returns a queued rowset per ``get_time_bucketed_aggregate`` call.
+    """Returns a queued rowset per fact table scan: the numerator's, then the denominator's."""
 
-    A fact ratio collect drives the adapter once for the numerator and once for
-    the denominator (in that order), so the two rowsets are taken in turn.
-    """
-
-    def __init__(self, rowsets: list[list[tuple[object, ...]]], **warehouse: Any) -> None:
-        super().__init__(**{"columns": _FACT_COLUMNS, **warehouse})
+    def __init__(self, rowsets: list[list[tuple[object, ...]]]) -> None:
+        super().__init__(columns=_FACT_COLUMNS)
         self._rowsets = iter(rowsets)
 
-    def get_time_bucketed_aggregate(self, *args: Any, **kwargs: Any) -> Any:
-        self.aggregate_rows = next(self._rowsets)
-        return super().get_time_bucketed_aggregate(*args, **kwargs)
+    def get_time_bucketed_multi_aggregate(self, *args: Any, **kwargs: Any) -> Any:
+        self.multi_aggregate_rows = next(self._rowsets)
+        return super().get_time_bucketed_multi_aggregate(*args, **kwargs)
 
 
 def _seed_fact_table(
@@ -159,16 +156,16 @@ def test_collect_fact_writes_metric_values(
 
     adapter = FakeWarehouse(
         columns=_FACT_COLUMNS,
-        aggregate_rows=[(datetime(2026, 1, 1, 10), 12.5), (datetime(2026, 1, 1, 11), 7.0)],
+        multi_aggregate_rows=[(datetime(2026, 1, 1, 10), 12.5), (datetime(2026, 1, 1, 11), 7.0)],
     )
     set_adapter_factory(lambda ds: adapter)
     monkeypatch.setattr(
         metric_collect,
         "_resolve_value_window",
-        lambda *a, **k: (datetime(2026, 1, 1, 10), datetime(2026, 1, 1, 12)),
+        lambda *a, **k: _FACT_WINDOW,
     )
 
-    result = metric_collect.collect_metric_definitions.run(def_id)
+    result = metric_collect.collect_fact_metrics_batch.run([def_id])
 
     assert result["values"] == 2
     with sync_session_factory() as session:
@@ -202,17 +199,17 @@ def test_collect_fact_is_idempotent_on_rerun(
 
     adapter = FakeWarehouse(
         columns=_FACT_COLUMNS,
-        aggregate_rows=[(datetime(2026, 1, 1, 10), 5.0), (datetime(2026, 1, 1, 11), 6.0)],
+        multi_aggregate_rows=[(datetime(2026, 1, 1, 10), 5.0), (datetime(2026, 1, 1, 11), 6.0)],
     )
     set_adapter_factory(lambda ds: adapter)
     monkeypatch.setattr(
         metric_collect,
         "_resolve_value_window",
-        lambda *a, **k: (datetime(2026, 1, 1, 10), datetime(2026, 1, 1, 12)),
+        lambda *a, **k: _FACT_WINDOW,
     )
 
-    metric_collect.collect_metric_definitions.run(def_id)
-    metric_collect.collect_metric_definitions.run(def_id)
+    metric_collect.collect_fact_metrics_batch.run([def_id])
+    metric_collect.collect_fact_metrics_batch.run([def_id])
 
     with sync_session_factory() as session:
         rows = (
@@ -251,7 +248,7 @@ def test_collect_fact_floors_naive_bucket_to_utc(
 
     # 10:37:12 (naive) must floor to the 10:00 bucket of the 1h interval.
     adapter = FakeWarehouse(
-        columns=_FACT_COLUMNS, aggregate_rows=[(datetime(2026, 1, 1, 10, 37, 12), 12.5)]
+        columns=_FACT_COLUMNS, multi_aggregate_rows=[(datetime(2026, 1, 1, 10, 37, 12), 12.5)]
     )
     set_adapter_factory(lambda ds: adapter)
     monkeypatch.setattr(
@@ -263,7 +260,7 @@ def test_collect_fact_floors_naive_bucket_to_utc(
         ),
     )
 
-    metric_collect.collect_metric_definitions.run(def_id)
+    metric_collect.collect_fact_metrics_batch.run([def_id])
 
     with sync_session_factory() as session:
         rows = (
@@ -333,10 +330,10 @@ def test_collect_fact_ratio_handles_divide_by_zero(
     monkeypatch.setattr(
         metric_collect,
         "_resolve_value_window",
-        lambda *a, **k: (datetime(2026, 1, 1, 10), datetime(2026, 1, 1, 12)),
+        lambda *a, **k: _FACT_WINDOW,
     )
 
-    result = metric_collect.collect_metric_definitions.run(def_id)
+    result = metric_collect.collect_fact_metrics_batch.run([def_id])
 
     # Only the finite-ratio bucket is stored; the divide-by-zero bucket is absent.
     assert result["values"] == 1
@@ -389,10 +386,11 @@ def test_collect_fact_ratio_writes_breakdown_values(
         session.commit()
         def_id = str(definition.id)
 
-    adapter = _FactRatioWarehouse(
-        [
-            [(datetime(2026, 1, 1, 10), 10.0), (datetime(2026, 1, 1, 11), 20.0)],
-            [(datetime(2026, 1, 1, 10), 2.0), (datetime(2026, 1, 1, 11), 0.0)],
+    adapter = FakeWarehouse(
+        # Both operands read one fact table, so they share one scan.
+        multi_aggregate_rows=[
+            (datetime(2026, 1, 1, 10), 10.0, 2.0),
+            (datetime(2026, 1, 1, 11), 20.0, 0.0),
         ],
         columns={**_FACT_COLUMNS, "subscription": "String"},
         multi_aggregate_breakdown_rows=[
@@ -405,10 +403,10 @@ def test_collect_fact_ratio_writes_breakdown_values(
     monkeypatch.setattr(
         metric_collect,
         "_resolve_value_window",
-        lambda *a, **k: (datetime(2026, 1, 1, 10), datetime(2026, 1, 1, 12)),
+        lambda *a, **k: _FACT_WINDOW,
     )
 
-    result = metric_collect.collect_metric_definitions.run(def_id)
+    result = metric_collect.collect_fact_metrics_batch.run([def_id])
 
     assert result["values"] == 1
     assert result["breakdown_values"] == 2
@@ -437,11 +435,10 @@ def _fact_breakdown_warehouse() -> FakeWarehouse:
     return FakeWarehouse(
         # The collector rejects a breakdown dimension the fact table does not project.
         columns={**_FACT_COLUMNS, "country": "String"},
-        aggregate_rows=[(datetime(2026, 1, 1, 10), 12.0)],
-        # Row layout: (_bucket, _breakdown_value, _is_other, col_val, aggregate).
-        aggregate_breakdown_rows=[
-            (datetime(2026, 1, 1, 10), "US", False, "US", 8.0),
-            (datetime(2026, 1, 1, 10), "Other", True, "FR", 4.0),
+        multi_aggregate_rows=[(datetime(2026, 1, 1, 10), 12.0)],
+        multi_aggregate_breakdown_rows=[
+            (datetime(2026, 1, 1, 10), "US", False, 8.0),
+            (datetime(2026, 1, 1, 10), "Other", True, 4.0),
         ],
     )
 
@@ -467,10 +464,10 @@ def test_collect_fact_writes_breakdown_values(
     monkeypatch.setattr(
         metric_collect,
         "_resolve_value_window",
-        lambda *a, **k: (datetime(2026, 1, 1, 10), datetime(2026, 1, 1, 11)),
+        lambda *a, **k: _FACT_WINDOW,
     )
 
-    result = metric_collect.collect_metric_definitions.run(def_id)
+    result = metric_collect.collect_fact_metrics_batch.run([def_id])
 
     assert result["breakdown_values"] == 2
     with sync_session_factory() as session:
@@ -518,23 +515,24 @@ def test_truncated_breakdown_query_fails_instead_of_erasing_the_window(
     monkeypatch.setattr(
         metric_collect,
         "_resolve_value_window",
-        lambda *a, **k: (datetime(2026, 1, 1, 10), datetime(2026, 1, 1, 11)),
+        lambda *a, **k: _FACT_WINDOW,
     )
 
     # A good run first, so there is a populated window to lose.
-    assert metric_collect.collect_metric_definitions.run(def_id)["breakdown_values"] == 2
+    assert metric_collect.collect_fact_metrics_batch.run([def_id])["breakdown_values"] == 2
 
     # Now the same two rows come back over a ceiling of one: the probe row makes
     # that detectable, where asking for exactly the limit could not tell a full
     # window from a cut-off one.
     monkeypatch.setattr(metric_collect, "METRIC_QUERY_ROW_LIMIT", 1)
 
-    # ScanError, not ValueError: a hit row limit is user-actionable, so its
-    # message has to survive user_facing_error verbatim.
-    with pytest.raises(ScanError, match="reached the metric query row limit"):
-        metric_collect.collect_metric_definitions.run(def_id)
+    assert metric_collect.collect_fact_metrics_batch.run([def_id])["errors"] == 1
 
     with sync_session_factory() as session:
+        definition = session.get(MetricDefinition, uuid.UUID(def_id))
+        assert definition is not None
+        # A hit row limit is user-actionable, so its message is stored verbatim.
+        assert "reached the metric query row limit" in str(definition.last_collection_error)
         rows = (
             session.execute(
                 select(MetricValueBreakdown).where(
@@ -1019,15 +1017,16 @@ def test_collect_event_composition_per_distinct_user(
     distinct_adapter = FakeWarehouse(
         # The collector introspects these before it aggregates the user column.
         columns={"ts": "DateTime", "user_id": "String"},
-        aggregate_rows=[(datetime(2026, 1, 1, 10), 20), (datetime(2026, 1, 1, 11), 0)],
+        multi_aggregate_rows=[(datetime(2026, 1, 1, 10), 20), (datetime(2026, 1, 1, 11), 0)],
     )
     set_adapter_factory(lambda ds: distinct_adapter)
 
     result = metric_collect.collect_metric_definitions.run(def_id)
 
-    [distinct_call] = distinct_adapter.calls_to("get_time_bucketed_aggregate")
-    assert distinct_call["agg_fn"] is MetricAggregation.count_distinct
-    assert distinct_call["measure_column"] == "user_id"
+    [distinct_call] = distinct_adapter.calls_to("get_time_bucketed_multi_aggregate")
+    [distinct_spec] = distinct_call["specs"]
+    assert distinct_spec.aggregation is MetricAggregation.count_distinct
+    assert distinct_spec.column == "user_id"
     # b10: 100 / 20 = 5.0; b11: distinct 0 -> None (not stored).
     assert result["values"] == 1
     with sync_session_factory() as session:
@@ -1629,7 +1628,7 @@ def test_combined_filter_unknown_name_raises() -> None:
         )
 
 
-def test_per_metric_query_wraps_with_combined_filter() -> None:
+def test_fact_operand_query_wraps_with_combined_filter() -> None:
     fact_table = _filter_fact_table()
     operand = _filter_operand(
         row_filters=("positive", "big"),
@@ -1643,7 +1642,7 @@ def test_per_metric_query_wraps_with_combined_filter() -> None:
     )
 
 
-def test_per_metric_query_unfiltered_returns_source() -> None:
+def test_fact_operand_query_unfiltered_returns_source() -> None:
     fact_table = _filter_fact_table()
     operand = _filter_operand()
     assert (
@@ -1653,8 +1652,8 @@ def test_per_metric_query_unfiltered_returns_source() -> None:
 
 
 @pytest.mark.parametrize("dialect", list(SqlDialect))
-def test_per_metric_and_batch_filter_are_value_identical(dialect: SqlDialect) -> None:
-    """The WHERE the per-metric path embeds == the conditional the batch injects."""
+def test_the_preview_and_the_batch_filter_are_the_same_expression(dialect: SqlDialect) -> None:
+    """The WHERE the previews embed == the conditional the batch injects."""
     fact_table = _filter_fact_table()
     operand = _filter_operand(
         row_filters=("positive", "big"),
@@ -1662,13 +1661,12 @@ def test_per_metric_and_batch_filter_are_value_identical(dialect: SqlDialect) ->
         conditions=(_fact_conditions._FactCondition("amount", "lte", "100"),),
     )
 
-    batch_filter = _fact_conditions._resolve_fact_operand_filter(
-        operand, fact_table=fact_table, dialect=dialect
+    _measure, batch_filter = _fact_conditions._resolve_batch_operand(
+        operand, fact_table=fact_table, allowed_columns={"ts", "amount"}, dialect=dialect
     )
-    per_metric_query = _fact_conditions._resolve_fact_operand_query(
+    preview_query = _fact_conditions._resolve_fact_operand_query(
         fact_table, operand, dialect=dialect
     )
 
     assert batch_filter is not None
-    # The exact boolean expression used in both paths must be identical.
-    assert per_metric_query.endswith(f"WHERE {batch_filter}")
+    assert preview_query.endswith(f"WHERE {batch_filter}")

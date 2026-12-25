@@ -90,14 +90,10 @@ def _insert_ignoring_duplicate(
         "muted": muted,
     }
     keys = ["user_id", "entity_type", "entity_id"]
-    if session.get_bind().dialect.name == "sqlite":
-        session.execute(
-            sqlite_insert(Subscription).values(**values).on_conflict_do_nothing(index_elements=keys)
-        )
-    else:
-        session.execute(
-            pg_insert(Subscription).values(**values).on_conflict_do_nothing(index_elements=keys)
-        )
+    insert = sqlite_insert if session.get_bind().dialect.name == "sqlite" else pg_insert
+    session.execute(
+        insert(Subscription).values(**values).on_conflict_do_nothing(index_elements=keys)
+    )
 
 
 def subscribe_sync(

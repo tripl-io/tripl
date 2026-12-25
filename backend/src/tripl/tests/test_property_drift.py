@@ -557,7 +557,7 @@ def test_scans_type_findings_does_not_judge_are_not_agreement(
     """End to end: a scan that cannot judge ``seats`` neither counts nor clears its row."""
     from tripl.core.analyzers._event_generator_variables import SCAN_PROVENANCE_DESCRIPTION
     from tripl.core.property_schema import infer_property_type
-    from tripl.worker.tasks.metrics.catalog_sync import _detect_type_drifts
+    from tripl.worker.tasks.metrics.catalog_sync import _branch_variables, _detect_type_drifts
 
     _plan(sync_session, seats)  # checked and agreeing, so the scan does reach the rows
     # Past the grace by the wall clock, which ``_detect_type_drifts`` reads.
@@ -579,8 +579,8 @@ def test_scans_type_findings_does_not_judge_are_not_agreement(
     inferred = {path: infer_property_type(values) for path, values in samples.items()}
     _detect_type_drifts(
         sync_session,
+        _branch_variables(sync_session, project_id=seats.project_id, branch_id=None),
         project_id=seats.project_id,
-        branch_id=None,
         scan_config_id=uuid.uuid4(),
         types={"payload": {path: pair for path, pair in inferred.items() if pair is not None}},
     )

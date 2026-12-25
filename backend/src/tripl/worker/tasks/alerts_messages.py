@@ -24,17 +24,10 @@ from tripl.alert_templates import (
     ALERT_MESSAGE_FORMAT_TELEGRAM_HTML,
     ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2,
     AlertTemplateContext,
-    DriftLineFacts,
-    SummaryFacts,
-    alert_direction_arrow,
-    alert_direction_label,
-    alert_scope_label,
-    build_drift_line,
     escape_alert_value,
     footer_suffix,
     format_alert_bold,
     format_alert_link,
-    format_metric_alert_value,
     format_percent_delta,
     get_default_items_template,
     get_default_message_template,
@@ -51,7 +44,6 @@ from tripl.alert_templates import (
     render_footer_line,
     scope_has_direction,
     source_freshness_line,
-    summary_sentence,
 )
 from tripl.alert_timeline import (
     BucketClock,
@@ -100,12 +92,15 @@ from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.models.schema_drift import SchemaDrift
 from tripl.models.user import User
+from tripl.outbound.smtp import single_line
 from tripl.services import app_settings_service, llm_service
 from tripl.services.alert_owner_routing import (
     display_name,
     owned_scope_of,
     resolve_owners_sync,
 )
+from tripl.services.alerting.candidates import build_alert_scope_names, load_metric_units
+from tripl.services.alerting_rendering import drift_facts, item_template_variables
 from tripl.services.attribution_text import attribution_line_for_scope
 from tripl.services.project_access import project_member_clause
 from tripl.services.project_links import project_org_slugs_sync, project_url
@@ -136,7 +131,7 @@ DIGEST_WINDOW_DAYS = 7
 # "failed" tally — so the alert would stop arriving and say so nowhere its
 # reader looks. The Slack sender escapes ``&``, ``<`` and ``>`` after this
 # message is built, which can grow it, so it shortens an escaped message that
-# still exceeds the limit (``alerts_channels._fit_slack_text``).
+# still exceeds the limit (``outbound.channels._fit_slack_text``).
 _SUNSET_ALERT_MAX_EVENTS = 50
 
 _AI_EXPLANATION_MAX_ITEMS = 10
@@ -246,19 +241,7 @@ def _resolve_metric_units(
     }
     if not missing:
         return units
-    metric_ids: list[uuid.UUID] = []
-    for scope_ref in missing:
-        try:
-            metric_ids.append(uuid.UUID(scope_ref))
-        except ValueError:
-            units[scope_ref] = None
-    if metric_ids:
-        for metric_id, unit in session.execute(
-            select(MetricDefinition.id, MetricDefinition.unit).where(
-                MetricDefinition.id.in_(metric_ids)
-            )
-        ).all():
-            units[str(metric_id)] = unit
+    units.update(load_metric_units(session, missing))
     for scope_ref in missing:
         units.setdefault(scope_ref, None)
     return units
@@ -302,39 +285,6 @@ def resolve_bucket_intervals(
         )
         for item in items
     }
-
-
-# The parenthetical that rides on ${expected_count} for the one scope whose
-# expectation is not a plain baseline. See DEFAULT_ALERT_ITEMS_TEMPLATES.
-_ADOPTION_ADJUSTED_LABEL = " (adoption-adjusted)"
-
-
-def _drift_facts(item: AlertDeliveryItem) -> DriftLineFacts:
-    """The delivered item's half of the ``${drift_line}`` contract.
-
-    The wording itself lives in ``alert_templates.build_drift_line``, because
-    the rule simulator renders the same firing from a ``SimulatedRuleFiring``
-    and the two builders had drifted apart. This adapter and
-    its twin in ``services.alerting_rendering`` are the only production
-    constructors of the facts, which is what keeps the wording from splitting
-    again: a field one side forgets is a field neither side can render.
-
-    Used by both readers of the line — the rendered message and the AI-note
-    prompt — so the note cannot quote a different basis from the line it
-    annotates.
-    """
-    return DriftLineFacts(
-        scope_type=item.scope_type,
-        drift_type=item.drift_type,
-        drift_field=item.drift_field,
-        sample_value=item.sample_value,
-        expected_count=item.expected_count,
-        percent_delta=item.percent_delta,
-        bucket=item.bucket,
-        window_from=item.window_from,
-        event_id=item.event_id,
-        event_type_id=item.event_type_id,
-    )
 
 
 # Only the volume scopes get a stored attribution (GH #255): the worker computes
@@ -496,41 +446,7 @@ def _build_item_template_context(
     is already-escaped markup (see :func:`_scope_timeline`), empty outside a
     digest.
     """
-    scope_label = alert_scope_label(item.scope_type)
     item_clock = clock or bucket_clock([item], None)
-    bucket_label = item_clock.item_label(item)
-    # A digest line covers a run of buckets, not one: its numbers and
-    # ``bucket_label`` are the PEAK bucket's, the span is the latest run's and
-    # the episode count says the scope fired in separate runs inside the window
-    # (``alert_flush._rehydrate``). All three collapse to ``bucket_label`` and
-    # two empty strings for a single-bucket line, so a one-hour incident reads
-    # exactly as it did before spans existed.
-    span_label = item_clock.run_label(item, bucket_interval)
-    peak_label = item_clock.peak_label(item)
-    episodes = getattr(item, "episodes", None) or 1
-    episodes_label = f" · {episodes} episodes" if episodes > 1 else ""
-    recurrence = recurrence_text(item, item_clock.zone)
-    # An event's catalog entry and its charts are one page: `/events/detail/<id>`
-    # redirects to `/monitoring/event/<id>`, and that view carries the field
-    # values, meta fields AND the charts. So for event-scoped rows both builders
-    # produce the same URL, and printing it twice under two labels made every
-    # item look like it offered a choice it did not. The two still differ for
-    # event-type and project-total scopes — monitoring points at the scope's own
-    # page, details at the underlying event — so the lines collapse only when
-    # they genuinely coincide. Both template variables stay populated either way,
-    # so custom templates referencing ${monitoring_url} are unaffected.
-    details_line = f"\n  details: {item.details_path}" if item.details_path else ""
-    monitoring_line = (
-        f"\n  monitoring: {item.monitoring_path}"
-        if item.monitoring_path and item.monitoring_path != item.details_path
-        else ""
-    )
-    # Release regressions and value drifts reuse the same three drift columns to
-    # say different things (version/kind/previous release, variable/observed
-    # values), so the per-scope wording lives in one shared builder that the
-    # rule simulator's preview calls too.
-    drift_line = build_drift_line(_drift_facts(item))
-
     # Explainability context — sparkline + top movers. The (sparkline,
     # top_movers) pair is format-independent and the only DB-touching part of
     # the render, so we cache it per item: a re-render in a different format
@@ -561,101 +477,30 @@ def _build_item_template_context(
                 attribution,
                 _OWNER_SEPARATOR.join(owners),
             )
-    sparkline_line = f"\n  trend: {sparkline}" if sparkline else ""
-    top_movers_line = f"\n  movers: {top_movers}" if top_movers else ""
-    attribution_line = f"\n  why: {attribution}" if attribution else ""
 
-    sentence = summary_sentence(
-        SummaryFacts(
-            drift=_drift_facts(item),
-            scope_name=item.scope_name,
-            direction=item.direction,
-            actual_count=item.actual_count,
-            metric_unit=metric_unit,
-            when=item_clock.span_label(item.bucket, bucket_interval),
-            owners=owners,
-        )
+    # A digest line covers a run of buckets, not one: its numbers and
+    # ``bucket_label`` are the PEAK bucket's, the span is the latest run's and
+    # the episode count says the scope fired in separate runs inside the window
+    # (``alert_flush._rehydrate``). A single-bucket line has none of the three.
+    episodes = getattr(item, "episodes", None) or 1
+    variables = item_template_variables(
+        item,
+        message_format=message_format,
+        bucket_label=item_clock.item_label(item),
+        span_label=item_clock.run_label(item, bucket_interval),
+        when=item_clock.span_label(item.bucket, bucket_interval),
+        metric_unit=metric_unit,
+        owners=owners,
+        peak_label=item_clock.peak_label(item),
+        episodes_label=f" · {episodes} episodes" if episodes > 1 else "",
+        scope_timeline=scope_timeline,
+        recurrence=recurrence_text(item, item_clock.zone),
+        details_path=item.details_path or "",
+        monitoring_path=item.monitoring_path or "",
+        sparkline=sparkline,
+        top_movers=top_movers,
+        attribution=attribution,
     )
-
-    variables = {
-        "scope_name": escape_alert_value(item.scope_name, message_format),
-        "scope_type": escape_alert_value(item.scope_type, message_format),
-        "summary_sentence": escape_alert_value(sentence, message_format),
-        "scope_label": escape_alert_value(scope_label, message_format),
-        "direction": escape_alert_value(item.direction, message_format),
-        "direction_label": escape_alert_value(
-            alert_direction_label(item.scope_type, item.direction), message_format
-        ),
-        # Percent-unit catalog metrics render stored fractions ×100 with a "%"
-        # suffix; every other unit/scope passes the raw float through to the
-        # shared stringifier unchanged. percent_delta stays a relative change.
-        "actual_count": escape_alert_value(
-            format_metric_alert_value(item.actual_count, metric_unit), message_format
-        ),
-        "expected_count": escape_alert_value(
-            format_metric_alert_value(item.expected_count, metric_unit), message_format
-        ),
-        # Sits ON the number a reader would otherwise take for a raw count, so
-        # the qualification arrives before the misreading rather than a line
-        # after it. Empty for every scope whose expectation IS a baseline.
-        "expected_basis": escape_alert_value(
-            _ADOPTION_ADJUSTED_LABEL
-            if item.scope_type == SCOPE_RELEASE_REGRESSION and has_baseline(item.expected_count)
-            else "",
-            message_format,
-        ),
-        "absolute_delta": escape_alert_value(
-            format_metric_alert_value(item.absolute_delta, metric_unit), message_format
-        ),
-        # ${percent_delta} stays a BARE NUMBER on purpose, including the "0.0"
-        # placeholder at a zero baseline. Its documented contract is a number the
-        # operator composes with their own units and separators, so emitting
-        # prose here would break arithmetic-shaped custom templates mid-string.
-        # The default templates therefore use ${percent_delta_label} instead,
-        # which is the variable that names the undefined ratio. A rule whose
-        # operator SAVED a custom items_template before that switch still prints
-        # "0.0%" and no code may rewrite their string — that is documented for
-        # operators in website/docs/use/alerting.md ("Message templates").
-        "percent_delta": escape_alert_value(f"{item.percent_delta:.1f}", message_format),
-        "percent_delta_label": escape_alert_value(
-            format_percent_delta(item.percent_delta, item.expected_count), message_format
-        ),
-        "bucket": escape_alert_value(item.bucket, message_format),
-        "bucket_label": escape_alert_value(bucket_label, message_format),
-        "span_label": escape_alert_value(span_label, message_format),
-        "peak_label": escape_alert_value(peak_label, message_format),
-        "episodes_label": escape_alert_value(episodes_label, message_format),
-        # Already-escaped markup carrying its own links, like ``scope_link``.
-        "scope_timeline": scope_timeline,
-        # The separator rides inside the variable, so a first delivery leaves
-        # no dangling " · " at the end of the line.
-        "recurrence": escape_alert_value(f" · {recurrence}" if recurrence else "", message_format),
-        "details_url": escape_alert_value(item.details_path or "", message_format),
-        "monitoring_url": escape_alert_value(item.monitoring_path or "", message_format),
-        "details_line": escape_alert_value(details_line, message_format),
-        "monitoring_line": escape_alert_value(monitoring_line, message_format),
-        "drift_field": escape_alert_value(item.drift_field or "", message_format),
-        "drift_type": escape_alert_value(item.drift_type or "", message_format),
-        "sample_value": escape_alert_value(item.sample_value or "", message_format),
-        "drift_line": escape_alert_value(drift_line, message_format),
-        "sparkline": escape_alert_value(sparkline, message_format),
-        "top_movers": escape_alert_value(top_movers, message_format),
-        "sparkline_line": escape_alert_value(sparkline_line, message_format),
-        "top_movers_line": escape_alert_value(top_movers_line, message_format),
-        "attribution": escape_alert_value(attribution, message_format),
-        "attribution_line": escape_alert_value(attribution_line, message_format),
-        # A digest groups by direction, so a reader who has scrolled past the
-        # heading has nothing else telling them which way the number moved —
-        # the sign alone does not, because format_percent_delta prints an
-        # unsigned magnitude for a spike. A drift gets a diamond: it went
-        # neither way.
-        "direction_arrow": alert_direction_arrow(item.scope_type, item.direction),
-        # Already-escaped markup: NOT passed through escape_alert_value, which
-        # would turn the tags into literal text. format_alert_link escapes the
-        # label and the URL separately, because the two slots have different
-        # rules — a backslash-escaped URL inside MarkdownV2 parentheses 404s.
-        "scope_link": format_alert_link(item.scope_name, item.details_path or "", message_format),
-    }
     return AlertTemplateContext(variables=variables, message_format=message_format)
 
 
@@ -1048,8 +893,7 @@ def _build_template_context(
     # ``items`` is one message's share of a delivery split across several (see
     # split_telegram_messages). Its count, not the delivery's, is what the
     # header may claim: a reader looking at message 2 of 2 counts what is in
-    # front of them, and the dispatch-side chunking already gives each of its
-    # chunks its own matched_count for the same reason.
+    # front of them.
     rendered_items = delivery.items if items is None else items
     rendered_count = delivery.matched_count if items is None else len(items)
     # ...but the SUMMARY is the other half of that split, and it does not follow
@@ -1589,7 +1433,7 @@ def _build_ai_explanation(
             # re-teaches the raw-count reading the message line just removed.
             lines.append(
                 f"- [release regression] {item.scope_name}: "
-                f"{release_regression_basis(_drift_facts(item))}; observed "
+                f"{release_regression_basis(drift_facts(item))}; observed "
                 f"{plain_alert_number(item.actual_count)} vs adoption-adjusted "
                 f"expected {plain_alert_number(item.expected_count)}{prior}"
             )
@@ -1598,19 +1442,19 @@ def _build_ai_explanation(
             # A delay, not a volume move: quoting "actual 7 vs expected 3" as
             # counts would have the model explain a traffic drop that is really
             # a late warehouse load.
-            lines.append(f"- [source freshness] {source_freshness_line(_drift_facts(item))}{prior}")
+            lines.append(f"- [source freshness] {source_freshness_line(drift_facts(item))}{prior}")
             continue
         if item.scope_type == SCOPE_LIFECYCLE:
             # A catalog-lifecycle fact (GH #258), not a volume move against a
             # baseline: "actual 1240 vs expected 0" would read as a spike.
-            lines.append(f"- [event lifecycle] {lifecycle_line(_drift_facts(item))}{prior}")
+            lines.append(f"- [event lifecycle] {lifecycle_line(drift_facts(item))}{prior}")
             continue
         if item.scope_type == SCOPE_PROPERTY_DRIFT:
             # A plan-versus-data fact (F23), not a volume move: the presence
             # rates ride actual/expected only for the audit row.
             lines.append(
                 f"- [property drift] {item.scope_name}: "
-                f"{property_drift_line(_drift_facts(item))}{prior}"
+                f"{property_drift_line(drift_facts(item))}{prior}"
             )
             continue
         if item.scope_type in {"schema", "distribution"}:
@@ -1759,40 +1603,6 @@ def _build_email_subject(
     return rendered.replace("\r", " ").replace("\n", " ") or single_line(name)
 
 
-def _build_jira_adf_body(text: str) -> dict[str, object]:
-    """Render plain text as Atlassian Document Format (ADF).
-
-    One paragraph per non-empty line is enough for the alert message — we don't
-    need the full rich tree, just a structure Jira will accept and display as a
-    multi-line ticket body.
-    """
-    paragraphs: list[dict[str, object]] = []
-    for line in text.splitlines():
-        if not line:
-            paragraphs.append({"type": "paragraph", "content": []})
-            continue
-        paragraphs.append(
-            {
-                "type": "paragraph",
-                "content": [{"type": "text", "text": line}],
-            }
-        )
-    if not paragraphs:
-        paragraphs.append({"type": "paragraph", "content": []})
-    return {"type": "doc", "version": 1, "content": paragraphs}
-
-
-def single_line(value: str) -> str:
-    """Fold any line break (and runs of whitespace) into single spaces.
-
-    Rule and project names are validated with ``strip()`` only, so an inner
-    newline is legal — and an email ``Subject`` or a Jira summary carrying one is
-    refused outright (``EmailMessage`` raises), failing every delivery of that
-    rule on every retry.
-    """
-    return " ".join(value.split())
-
-
 def _build_ticket_subject(
     *,
     rule: AlertRule,
@@ -1813,7 +1623,7 @@ def _is_telegram_markdown_parse_error(error: Exception) -> bool:
 def _is_telegram_message_too_long_error(error: Exception) -> bool:
     """True for Telegram's over-4096 rejection.
 
-    ``_post_json`` turns the HTTPError into ValueError("HTTP 400 from <url>:
+    ``http.post_json`` turns the HTTPError into ValueError("HTTP 400 from <url>:
     Bad Request: message is too long"), which
     :func:`_is_telegram_markdown_parse_error` correctly does not match — it is
     not a parse failure, and re-rendering as plain text makes a long message
@@ -1943,7 +1753,7 @@ def _build_plan_digest_message(
     # here, outside both statements below, and reuse the result for the count, the
     # top-5 filter and the top-5 labels. ``display_name`` rather than ``name``
     # because that is what alerting already calls a metric everywhere else
-    # (worker/tasks/metrics/alert_payload._build_alert_scope_names).
+    # (services/alerting/candidates.build_alert_scope_names).
     metric_display_names = {
         str(metric_id): display_name
         for metric_id, display_name in session.execute(
@@ -2021,10 +1831,7 @@ def _build_plan_digest_message(
         .order_by(MetricAnomaly.bucket.desc(), func.abs(MetricAnomaly.z_score).desc())
         .limit(5)
     ).all()
-    # Deferred: the metrics package imports the alert tasks, which import this.
-    from tripl.worker.tasks.metrics.alert_payload import _build_alert_scope_names
-
-    scope_names = _build_alert_scope_names(session, [anomaly for anomaly, _ in top_rows])
+    scope_names = build_alert_scope_names(session, [anomaly for anomaly, _ in top_rows])
     top_lines = []
     for anomaly, scan_name in top_rows:
         # A catalog-metric row has no scan to open the line with.

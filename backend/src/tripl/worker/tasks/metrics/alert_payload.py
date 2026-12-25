@@ -1,4 +1,4 @@
-"""Alert payload helpers: scope-name lookup, destination loader, snapshot.
+"""Alert payload helpers: attribution lines, destination loader, snapshot.
 
 The live alert dispatch loop lives in `dispatch.py`; these small builders stay
 separate because they are also useful to inspect and test independently.
@@ -14,219 +14,24 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tripl.alert_templates import percent_delta_of, percent_delta_or_none
-from tripl.alerting_matching import (
-    SCOPE_DISTRIBUTION_DRIFT,
-    SCOPE_LIFECYCLE,
-    SCOPE_METRIC,
-    SCOPE_PROPERTY_DRIFT,
-    SCOPE_RELEASE_REGRESSION,
-    SCOPE_SOURCE_FRESHNESS,
-    SCOPE_VARIABLE_VALUE_DRIFT,
-    AlertMatchCandidate,
-)
-from tripl.alerting_property_drift import property_drift_scope_name
+from tripl.alerting_matching import AlertMatchCandidate
 from tripl.core.analyzers.anomaly_detector import (
     SCOPE_EVENT,
     SCOPE_EVENT_TYPE,
     SCOPE_PROJECT_TOTAL,
 )
-from tripl.models.alert_delivery_item import trim_scope_name
 from tripl.models.alert_destination import AlertDestination
 from tripl.models.alert_rule import AlertRule
-from tripl.models.event import Event
-from tripl.models.event_type import EventType
-from tripl.models.metric_definition import MetricDefinition
 from tripl.models.scan_config import ScanConfig
 from tripl.services.attribution_text import (
     format_attribution_line,
     load_attributions_for_scopes,
 )
 
-from ._helpers import SCOPE_SCHEMA_DRIFT
-
 logger = logging.getLogger(__name__)
 
 # The scopes the metrics worker stores an attribution for (GH #255).
 _ATTRIBUTION_SCOPES = frozenset({SCOPE_PROJECT_TOTAL, SCOPE_EVENT_TYPE, SCOPE_EVENT})
-
-
-def _build_alert_scope_names(  # noqa: C901
-    session: Session,
-    anomalies: list[AlertMatchCandidate],
-) -> dict[tuple[str, str], str]:
-    """``(scope_type, scope_ref)`` -> the label an alert shows for that scope.
-
-    Every candidate gets an entry, and every value fits the ``scope_name``
-    column — see ``trim_scope_name`` and the trim at the bottom of this
-    function.
-    """
-    scope_names: dict[tuple[str, str], str] = {
-        (SCOPE_PROJECT_TOTAL, anomaly.scope_ref): "All events"
-        for anomaly in anomalies
-        if anomaly.scope_type == SCOPE_PROJECT_TOTAL
-    }
-
-    event_type_ids = {
-        anomaly.event_type_id for anomaly in anomalies if anomaly.event_type_id is not None
-    }
-    if event_type_ids:
-        event_type_names: dict[uuid.UUID, str] = {}
-        for event_type_id, display_name, name in session.execute(
-            select(EventType.id, EventType.display_name, EventType.name).where(
-                EventType.id.in_(event_type_ids)
-            )
-        ).all():
-            event_type_name = display_name or name
-            event_type_names[event_type_id] = event_type_name
-            scope_names[(SCOPE_EVENT_TYPE, str(event_type_id))] = event_type_name
-        for anomaly in anomalies:
-            if anomaly.event_type_id is None:
-                continue
-            event_type_name = event_type_names.get(anomaly.event_type_id, "Event type")
-            drift_field = getattr(anomaly, "drift_field", None) or anomaly.scope_ref
-            if anomaly.scope_type == SCOPE_SCHEMA_DRIFT:
-                scope_names[(SCOPE_SCHEMA_DRIFT, anomaly.scope_ref)] = (
-                    f"{event_type_name}.{drift_field}"
-                )
-            elif anomaly.scope_type == SCOPE_DISTRIBUTION_DRIFT:
-                scope_names[(SCOPE_DISTRIBUTION_DRIFT, anomaly.scope_ref)] = (
-                    f"{event_type_name}.{drift_field}"
-                )
-
-    for anomaly in anomalies:
-        if anomaly.scope_type != SCOPE_DISTRIBUTION_DRIFT or anomaly.event_type_id is not None:
-            continue
-        drift_field = getattr(anomaly, "drift_field", None) or anomaly.scope_ref
-        scope_names[(SCOPE_DISTRIBUTION_DRIFT, anomaly.scope_ref)] = f"All events.{drift_field}"
-
-    event_ids = {anomaly.event_id for anomaly in anomalies if anomaly.event_id is not None}
-    if event_ids:
-        event_names_by_id: dict[uuid.UUID, str] = {}
-        for event_id, name in session.execute(
-            select(Event.id, Event.name).where(Event.id.in_(event_ids))
-        ).all():
-            event_names_by_id[event_id] = name
-            scope_names[(SCOPE_EVENT, str(event_id))] = name
-        for anomaly in anomalies:
-            if anomaly.scope_type != SCOPE_VARIABLE_VALUE_DRIFT or anomaly.event_id is None:
-                continue
-            event_name = event_names_by_id.get(anomaly.event_id, "Event")
-            drift_field = getattr(anomaly, "drift_field", None) or anomaly.scope_ref
-            scope_names[(SCOPE_VARIABLE_VALUE_DRIFT, anomaly.scope_ref)] = (
-                f"{event_name}.{drift_field}"
-            )
-
-    # A property drift (F23) reads "<event>.<property>", or "All events.<property>"
-    # for a type change, which is per property. Same rule as the replay's
-    # (``alerting_property_drift.property_drift_scope_name``).
-    for anomaly in anomalies:
-        if anomaly.scope_type != SCOPE_PROPERTY_DRIFT:
-            continue
-        event_label = (
-            scope_names.get((SCOPE_EVENT, str(anomaly.event_id)))
-            if anomaly.event_id is not None
-            else None
-        )
-        scope_names[(SCOPE_PROPERTY_DRIFT, anomaly.scope_ref)] = property_drift_scope_name(
-            event_label, getattr(anomaly, "drift_field", None) or anomaly.scope_ref
-        )
-
-    # Catalog metric anomalies resolve to the metric's display name (scope_ref is
-    # the metric definition id).
-    metric_scope_refs = {
-        anomaly.scope_ref for anomaly in anomalies if anomaly.scope_type == SCOPE_METRIC
-    }
-    if metric_scope_refs:
-        metric_ids = {uuid.UUID(ref) for ref in metric_scope_refs}
-        for metric_id, display_name in session.execute(
-            select(MetricDefinition.id, MetricDefinition.display_name).where(
-                MetricDefinition.id.in_(metric_ids)
-            )
-        ).all():
-            scope_names[(SCOPE_METRIC, str(metric_id))] = display_name
-
-    # Release regressions borrow the name of their underlying event / event type
-    # (already resolved above) so the message shows "Login", not a raw UUID.
-    for anomaly in anomalies:
-        if anomaly.scope_type != SCOPE_RELEASE_REGRESSION:
-            continue
-        if anomaly.event_id is not None:
-            underlying = scope_names.get((SCOPE_EVENT, str(anomaly.event_id)))
-        elif anomaly.event_type_id is not None:
-            underlying = scope_names.get((SCOPE_EVENT_TYPE, str(anomaly.event_type_id)))
-        else:
-            underlying = None
-        if underlying is not None:
-            scope_names[(anomaly.scope_type, anomaly.scope_ref)] = underlying
-
-    # A lifecycle finding (GH #258) is named after the DEPRECATED event it
-    # hangs on — resolved above through its ``event_id`` — so the message shows
-    # "signup", not "sunset_overdue:<hex>". A silent successor is named by the
-    # drift line (``drift_field`` / ``sample_value``), not by the scope.
-    for anomaly in anomalies:
-        if anomaly.scope_type != SCOPE_LIFECYCLE or anomaly.event_id is None:
-            continue
-        lifecycle_name = scope_names.get((SCOPE_EVENT, str(anomaly.event_id)))
-        if lifecycle_name is not None:
-            scope_names[(anomaly.scope_type, anomaly.scope_ref)] = lifecycle_name
-
-    # A source-freshness scope is a whole scan config (scope_ref is its id);
-    # the candidate already carries the scan's name on ``drift_field``.
-    for anomaly in anomalies:
-        if anomaly.scope_type != SCOPE_SOURCE_FRESHNESS:
-            continue
-        scan_name = getattr(anomaly, "drift_field", None)
-        if scan_name:
-            scope_names[(anomaly.scope_type, anomaly.scope_ref)] = scan_name
-
-    for anomaly in anomalies:
-        key = (anomaly.scope_type, anomaly.scope_ref)
-        scope_names.setdefault(key, anomaly.scope_ref)
-    # Trimmed here, on the way out, rather than at each of the eight
-    # assignments above: this is the one loop every key already passes through,
-    # so a scope family added above it cannot reach a writer untrimmed. Both
-    # persisted writers of the label are downstream of this return — the typed
-    # ``AlertDeliveryItem`` rows and the ``AlertPendingItem`` digest buffer,
-    # whose ON CONFLICT arm rewrites ``scope_name`` on every collection — as is
-    # the frozen ``payload_snapshot`` that quotes the same dict. That is why
-    # ``dispatch.py`` needs no guard of its own.
-    #
-    # The ``setdefault`` fallback needs no trim of its own but gets one anyway,
-    # for free: ``scope_ref`` is String(64) on the same rows.
-    return {key: trim_scope_name(name) for key, name in scope_names.items()}
-
-
-def _build_event_type_by_event_id(
-    session: Session,
-    anomalies: list[AlertMatchCandidate],
-) -> dict[uuid.UUID, uuid.UUID]:
-    """Event -> event type, for the candidates that carry an event but no type.
-
-    Event-scope anomalies, variable-value drifts and event-scope release
-    regressions are all anchored to a real ``event_id`` and deliberately store
-    ``event_type_id = NULL`` (stamping it would leak them into the event-TYPE
-    series that ``metrics_service`` / ``project_service`` / ``activity_service``
-    select by that column alone). ``alerting_matching.filter_matches_anomaly``
-    resolves the type through this map instead, so an ``event_type`` filter
-    narrows them the same way ``rule_covers_event`` already does for the
-    catalog's Monitor column.
-
-    One query per dispatch run, covering all three candidate families at once,
-    and none at all when no such candidate is present.
-    """
-    event_ids = {
-        anomaly.event_id
-        for anomaly in anomalies
-        if anomaly.event_id is not None and anomaly.event_type_id is None
-    }
-    if not event_ids:
-        return {}
-    return {
-        event_id: event_type_id
-        for event_id, event_type_id in session.execute(
-            select(Event.id, Event.event_type_id).where(Event.id.in_(event_ids))
-        ).all()
-    }
 
 
 def _build_attribution_lines(
@@ -341,7 +146,7 @@ def _build_delivery_snapshot(
                 # historical deliveries disambiguates on ``expected_count == 0``.
                 #
                 # The RATIO comes from ``alert_templates.percent_delta_of`` —
-                # the same definition ``dispatch._create_deliveries`` stores and
+                # the same definition ``dispatch._create_delivery`` stores and
                 # the simulator replays — rather than a local copy. A local copy
                 # is what let this line keep an ``expected > 0`` divisor after
                 # the outer encoding had already moved to ``!= 0``

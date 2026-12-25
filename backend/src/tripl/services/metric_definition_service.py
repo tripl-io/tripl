@@ -1560,8 +1560,8 @@ async def update_metric_definition(
     return metric
 
 
-async def delete_metric_definition(session: AsyncSession, slug: str, metric_id: uuid.UUID) -> None:
-    """Delete a metric definition and everything it owns.
+async def delete_metric_definition(session: AsyncSession, slug: str, metric_id: uuid.UUID) -> str:
+    """Delete a metric definition and everything it owns. Returns its name.
 
     ``MetricValue`` / ``MetricValueBreakdown`` go with it through their FK
     cascade; its catalog-scope anomalies do not (see
@@ -1577,9 +1577,11 @@ async def delete_metric_definition(session: AsyncSession, slug: str, metric_id: 
     # Its id would otherwise outlive it in alert rules' ``metric`` filters, and
     # every later save of such a rule would 404 on the dangling id.
     await drop_deleted_metric_from_rule_filters(session, project_id=project_id, metric_id=metric_id)
+    name = metric.name
     await session.delete(metric)
     await session.commit()
     await reindex_main_branch(session, project_id, slug=slug)
+    return name
 
 
 async def _dispatch_metric_collection(

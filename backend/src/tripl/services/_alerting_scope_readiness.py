@@ -108,8 +108,8 @@ async def load_scope_readiness(
     )
     # Rows on their own are enough here too, and for the SAME reason the
     # distribution scope needs its collected disjunct below: the candidate
-    # builder (``_get_active_variable_value_drift_candidates`` in
-    # worker/tasks/metrics/signals.py) selects VariableValueDrift ROWS and never
+    # loader (``load_variable_value_drift_candidates`` in
+    # services/alerting/candidates.py) selects VariableValueDrift ROWS and never
     # consults ``allowed_values`` or an override. Emptying a documented list
     # stops NEW rows but closes none of the old ones, so a project that emptied
     # its lists to quiet the noise keeps producing candidates from the survivors
@@ -156,8 +156,8 @@ async def load_scope_readiness(
         .exists()
     )
     # Rows on their own are enough, and this disjunct is NOT redundant: the
-    # candidate builder (``_get_active_distribution_drift_candidates`` in
-    # worker/tasks/metrics/signals.py) reads DistributionDrift ROWS, not the
+    # candidate loader (``load_distribution_drift_candidates`` in
+    # services/alerting/candidates.py) reads DistributionDrift ROWS, not the
     # scan's configured field list. The seeded demo is exactly that shape — drift
     # rows collected against a config whose ``distribution_drift_fields`` is
     # empty (services/demo/builders/warehouse.py) — so dropping this would paint

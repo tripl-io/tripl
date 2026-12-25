@@ -1,6 +1,6 @@
 """The disabled-destination window, measured where it actually is.
 
-The ``_assert_destination_enabled`` check went into the two send tasks and
+The ``assert_destination_enabled`` check went into the two send tasks and
 that closed the case it was filed for: a delivery minted at 09:00 against an
 enabled destination, switched off at 09:05, redispatched by the reaper at 09:15.
 ``test_alert_send_path.py`` pins that case, and it flips the toggle BEFORE the task
@@ -35,7 +35,7 @@ issued on the TASK'S OWN session, as a Core UPDATE with
   behind — worker sessions are ``expire_on_commit=False`` (worker/db.py), so
   nothing in these tasks would notice on its own. That staleness is the whole
   reason the second check has to RE-READ; re-calling
-  ``_assert_destination_enabled`` on the instance already in hand would return
+  ``assert_destination_enabled`` on the instance already in hand would return
   the answer the first call got and could never disagree with it.
 """
 
@@ -53,11 +53,12 @@ from sqlalchemy.orm import Session, sessionmaker
 # what pulls the worker task modules in an order they all survive, and entering
 # the package at ``alerts`` or ``alerts_digest`` instead raises ImportError.
 import tripl.worker.app  # noqa: F401
+from tripl.crypto import encrypt_value
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.project import Project
-from tripl.tests._alert_digests import _run_digest, _seed
+from tripl.tests._alert_digests import _run_digest, _seed, slack_post
 from tripl.tests._alert_world import _retry_from_inbox, _seed_telegram_length_case
 from tripl.tests._sqlite import add_parents_first
 from tripl.worker.tasks import alerts as alerts_module
@@ -69,6 +70,7 @@ from tripl.worker.tasks.alerts import (
 )
 
 _DIGEST = "tripl.worker.tasks.alerts_digest"
+_SLACK_WEBHOOK = "https://hooks.slack.com/services/T00000000/B00000000/abcdefghijklmnop"
 
 _TEMPLATE = "[tripl] ${matched_count} alerts\n${items_text}"
 
@@ -119,11 +121,11 @@ def test_a_destination_switched_off_during_the_render_is_not_posted_to(
     stretch — the storm is what makes the render slow and what makes them want
     the channel off — and the top-of-task check has already passed.
 
-    The line under test is ``_assert_destination_still_enabled(destination)``,
+    The line under test is ``assert_destination_still_enabled(destination)``,
     immediately above the branch dispatch in ``worker/tasks/alerts.py``. Delete
     it and this run comes back ``sent`` with the message sitting in ``posts``.
     Keep the call but drop the ``session.refresh`` inside
-    ``_assert_destination_still_enabled`` and it comes back ``sent`` just the
+    ``assert_destination_still_enabled`` and it comes back ``sent`` just the
     same, because the instance in hand still says enabled: the re-read is the
     fix, not the second call.
 
@@ -158,7 +160,7 @@ def test_a_destination_switched_off_during_the_render_is_not_posted_to(
             flipped.append(True)
         return original_render(delivery, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(alerts_module, "_post_json", telegram_post_json)
+    monkeypatch.setattr("tripl.outbound.http.post_json", telegram_post_json)
     monkeypatch.setattr(alerts_module, "_render_delivery_message", render_and_switch_off)
 
     result = send_alert_delivery.run(delivery_id)
@@ -258,7 +260,7 @@ def test_a_digest_group_whose_destination_went_off_mid_batch_is_not_posted_to(
     destination carrying four rules therefore waits out four renders between its
     check and its message.
 
-    The line under test is ``_assert_destination_still_enabled(destination)`` at
+    The line under test is ``assert_destination_still_enabled(destination)`` at
     the top of the group loop's ``try`` in ``worker/tasks/alert_digest_send.py``.
     Delete it and this run reports one message sent with the digest body in
     ``posts``. Drop the ``session.refresh`` behind it and the same thing happens
@@ -341,7 +343,7 @@ def _seed_scheduled_digest_project(session: Session) -> tuple[uuid.UUID, str]:
         type=AlertDestinationType.slack.value,
         name="Checkout Slack",
         enabled=True,
-        webhook_url_encrypted="fake-secret",
+        webhook_url_encrypted=encrypt_value(_SLACK_WEBHOOK),
     )
     add_parents_first(session, [project, destination])
     session.commit()
@@ -358,19 +360,11 @@ def _capture_scheduled_sends(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """
     messages: list[str] = []
 
-    def fake_transport(
-        *,
-        destination: AlertDestination,
-        message: str,
-        project: Project,
-        email_config: object,
-        send_slack_message: object,
-        send_email_message: object,
-        subject_title: str = "Weekly tripl digest",
-    ) -> None:
-        messages.append(message)
+    def fake_post(url: str, body: dict[str, object]) -> None:
+        messages.append(slack_post(body)[0])
 
-    monkeypatch.setattr(f"{_DIGEST}._channel_send_digest_to_destination", fake_transport)
+    monkeypatch.setattr("tripl.outbound.http.reject_private_target", lambda _url, *, field: None)
+    monkeypatch.setattr("tripl.outbound.http.post_json", fake_post)
     return messages
 
 
@@ -389,7 +383,7 @@ def test_the_weekly_plan_digest_re_reads_the_toggle_after_building_its_message(
     all, only the demo-egress backstop, so nothing between the two ever looked
     again.
 
-    The line under test is ``_assert_destination_still_enabled(destination)`` in
+    The line under test is ``assert_destination_still_enabled(destination)`` in
     ``alerts_digest._send_digest_to_destination``. Delete it and this run reports
     one sent with the digest in ``sends``. Drop the ``session.refresh`` behind it
     and the same, because the destination instance came out of that opening
@@ -456,7 +450,7 @@ def test_the_daily_sunset_alert_re_reads_the_toggle_after_building_its_message(
     off is a channel that would otherwise be posted to again tomorrow.
 
     Same revert, same two halves: delete
-    ``_assert_destination_still_enabled(destination)`` from the helper, or drop
+    ``assert_destination_still_enabled(destination)`` from the helper, or drop
     the refresh behind it, and this reports one sent with the alert in ``sends``.
     """
     with sync_session_factory() as session:

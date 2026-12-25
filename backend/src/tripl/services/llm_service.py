@@ -5,11 +5,11 @@ import json
 import logging
 import urllib.error
 import urllib.request
-from email.message import Message
-from typing import IO, Any
+from typing import Any
 from urllib.parse import urlparse
 
 from tripl.config import settings
+from tripl.outbound import safe_http
 from tripl.services.app_settings_service import AiConfig
 
 logger = logging.getLogger(__name__)
@@ -52,31 +52,8 @@ def _host_allowed(cfg: AiConfig) -> bool:
     return True
 
 
-class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
-    """Never follow a redirect from a chat-completions endpoint.
-
-    urllib's default handler turns a 301/302/303 answer to our POST into a GET
-    to any host, carrying the ``Authorization`` header along — so a public
-    ``ai_base_url`` answering ``302 -> 169.254.169.254`` would send tripl into
-    the internal network past :func:`_host_allowed`, which only checks the
-    configured host. A chat-completions POST has no legitimate reason to move,
-    so the 3xx surfaces as an ``HTTPError`` (the provider-error branch below).
-    """
-
-    def redirect_request(
-        self,
-        req: urllib.request.Request,
-        fp: IO[bytes],
-        code: int,
-        msg: str,
-        headers: Message,
-        newurl: str,
-    ) -> urllib.request.Request | None:
-        return None
-
-
 # Not installed with install_opener: other urllib callers keep their policy.
-_NO_REDIRECT_OPENER = urllib.request.build_opener(_RefuseRedirects)
+_NO_REDIRECT_OPENER = urllib.request.build_opener(safe_http.RefuseRedirects)
 #: The same opener, for the search-embedding client (F20 PR10).
 NO_REDIRECT_OPENER = _NO_REDIRECT_OPENER
 
@@ -175,9 +152,6 @@ def _post_pinned_chat_completions(
     short-TTL name cannot answer publicly for the check and privately for the
     connection. A redirect is never followed; it comes back as an error status.
     """
-    # Imported here because ``safe_http`` imports this module at its top.
-    from tripl.services import safe_http
-
     try:
         answer = safe_http.send_pinned(
             "POST",

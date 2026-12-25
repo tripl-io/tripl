@@ -12,6 +12,7 @@ import uuid
 
 from fastapi import APIRouter, Request
 
+from tripl.api.audit import AuditDep
 from tripl.api.deps import (
     CurrentUserDep,
     EditorUserDep,
@@ -24,7 +25,7 @@ from tripl.schemas.project_member import (
     ProjectMemberResponse,
     ProjectMemberUpdate,
 )
-from tripl.services import audit_service, project_member_service
+from tripl.services import project_member_service
 from tripl.services.project_lookup import resolve_project
 
 router = APIRouter(prefix="/projects/{slug}/members", tags=["project-members"])
@@ -45,6 +46,7 @@ async def add_member(
     request: Request,
     session: SessionDep,
     current_user: EditorUserDep,
+    audit: AuditDep,
     project_role: ProjectRoleDep,
     slug: str,
     data: ProjectMemberCreate,
@@ -60,10 +62,8 @@ async def add_member(
         added_by=current_user.id,
         subscribe_event_type_ids=data.subscribe_event_type_ids,
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="project.member_add",
+    await audit(
+        "project.member_add",
         target_type="project_member",
         target_id=member.user_id,
         target_name=member.email,
@@ -86,6 +86,7 @@ async def update_member(
     request: Request,
     session: SessionDep,
     current_user: EditorUserDep,
+    audit: AuditDep,
     project_role: ProjectRoleDep,
     slug: str,
     user_id: uuid.UUID,
@@ -97,10 +98,8 @@ async def update_member(
     member, previous = await project_member_service.update_member(
         session, project, user_id=user_id, role=data.role
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="project.member_update",
+    await audit(
+        "project.member_update",
         target_type="project_member",
         target_id=member.user_id,
         target_name=member.email,
@@ -119,6 +118,7 @@ async def remove_member(
     request: Request,
     session: SessionDep,
     current_user: EditorUserDep,
+    audit: AuditDep,
     project_role: ProjectRoleDep,
     slug: str,
     user_id: uuid.UUID,
@@ -127,10 +127,8 @@ async def remove_member(
     project = await resolve_project(session, slug)
     project_member_service.require_member_manager(project_role, current_user, project)
     removed = await project_member_service.remove_member(session, project, user_id=user_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="project.member_remove",
+    await audit(
+        "project.member_remove",
         target_type="project_member",
         target_id=removed.user_id,
         target_name=removed.email,

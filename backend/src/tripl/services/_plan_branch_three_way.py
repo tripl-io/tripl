@@ -32,7 +32,6 @@ from typing import Any
 from tripl.services._plan_branch_three_way_model import (
     _RENAMEABLE,
     _VALUE_FIELDS,
-    CHANGE_KEYS,
     ENTITY_TYPES,
     Choice,
     Op,
@@ -66,6 +65,7 @@ from tripl.services._plan_branch_update_checks import (
     identity_clashes,
 )
 from tripl.services.plan_branch_conflicts import MAIN_WINS_FIELDS, conflicting_fields
+from tripl.services.plan_entity_columns import CONFLICT_KEYS
 
 
 class _Planner:
@@ -440,7 +440,7 @@ class _Planner:
         elif b is not None and m is not None:
             if slot.entity_type in _RENAMEABLE and b.get("name") != m.get("name"):
                 counts["renamed"] += 1
-            if any(_value(b, f) != _value(m, f) for f in CHANGE_KEYS[slot.entity_type]):
+            if any(_value(b, f) != _value(m, f) for f in CONFLICT_KEYS[slot.entity_type]):
                 counts["changed"] += 1
 
     def _note_merge_only_overlap(self, slot: Slot) -> None:
@@ -507,7 +507,7 @@ class _Planner:
     def _both_added(self, slot: Slot) -> None:
         m, t = slot.main, slot.branch
         assert m is not None and t is not None
-        self._evaluate(slot, CHANGE_KEYS[slot.entity_type], with_base=False)
+        self._evaluate(slot, CONFLICT_KEYS[slot.entity_type], with_base=False)
         self._note_merge_only_overlap(slot)
         if slot.entity_type in ("event", "relation") and t.get("origin_id") != m.get("id"):
             # One row now, on both sides: the next merge pairs it by id.

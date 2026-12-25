@@ -669,7 +669,7 @@ def has_baseline(expected_count: float) -> bool:
 def percent_delta_of(actual_count: float, expected_count: float) -> float:
     """The ``percent_delta`` stored for one signal: the SIZE of the move.
 
-    THE definition, and the only one. ``dispatch._create_deliveries`` writes
+    THE definition, and the only one. ``dispatch._create_delivery`` writes
     ``AlertDeliveryItem.percent_delta`` from it, ``alert_payload`` freezes the
     same number into ``AlertDelivery.payload_snapshot``, the simulator's
     ``SimulatedRuleFiring`` (``alerting_service.simulate_rule``) replays it, and
@@ -731,27 +731,12 @@ def percent_delta_or_none(percent_delta: float, expected_count: float) -> float 
     return None
 
 
-# ── ${scope_label} and ${drift_line}: one wording, two renderers ───────────
+# ── ${scope_label} and ${drift_line} ───────────────────────────────────────
 #
-# Two code paths render an alert item and they must word it identically. The
-# worker renders a DELIVERED ``AlertDeliveryItem``
-# (``alerts_messages._build_item_template_context``); the rule simulator
-# renders a SIMULATED ``SimulatedRuleFiring``
-# (``alerting_rendering.render_firing_item``), and the simulator exists so an
-# operator can read what a rule WOULD send before pointing it at a live
-# channel. Each used to build these two strings itself and the copies drifted:
-# for one schema drift the worker wrote "drift: type_changed amount
-# sample=9.99" where the preview wrote "drift: type_changed: amount — e.g.
-# 9.99", so a rule tested in the simulator and then sent for real described the
-# same firing two different ways. The label map had split the
-# same way — only the worker's knew about release regressions.
-#
-# The WORKER's wording is the one kept in both cases. It is the text an
-# operator actually receives, it is what website/docs/use/alerting.md
-# ("Release-regression items") quotes, and adopting it moves only future
-# previews; adopting the preview's would have rewritten production message text
-# on every channel and every already-stored payload snapshot would disagree
-# with the next send.
+# Worded once for a delivered ``AlertDeliveryItem`` and for the simulator's
+# ``SimulatedRuleFiring``: ``alerting_rendering.drift_facts`` reads either one.
+# The wording is quoted in website/docs/use/alerting.md ("Release-regression
+# items").
 #
 # The scope constants below come from ``MetricScopeType`` rather than from
 # ``tripl.alerting_matching``: this module is the leaf that both the worker and
@@ -825,21 +810,12 @@ def alert_direction_arrow(scope_type: str, direction: str) -> str:
 class DriftLineFacts:
     """Every fact ``${drift_line}`` is built from, named once.
 
-    This field list IS the contract between the two renderers: a delivered
-    ``AlertDeliveryItem`` and a simulated ``SimulatedRuleFiring`` each carry all
-    of them, so neither side can render a line the other cannot. Adapters on
-    both sides fill every field; the defaults exist so a test can state only the
-    facts its case is about.
+    ``alerting_rendering.drift_facts`` fills every field from a delivered or a
+    simulated line; the defaults let a test state only the facts it is about.
 
-    ``window_from`` is filled by both adapters too, but only one family HAS
-    one: a release regression is measured over the activation-anchored rollout
-    overlap, so ``ReleaseRegression.window_from`` is NOT NULL, the send
-    snapshots it onto ``AlertDeliveryItem.window_from`` and — since
-    the replay learned to load those rows — the preview carries
-    it through ``DriftAlertCandidate`` and ``SimulatedRuleFiring``. Every other
-    scope's window IS its bucket and leaves it None, as does any item delivered
-    before the column existed; that is what its only consumer, the
-    rollout-overlap clause, drops out on.
+    ``window_from`` is set for a release regression only: it is measured over the
+    activation-anchored rollout overlap. Every other scope's window is its bucket,
+    so the rollout-overlap clause drops out on None.
     """
 
     scope_type: str
@@ -920,7 +896,7 @@ def release_regression_basis(facts: DriftLineFacts) -> str:
     So the line states that the expectation was built FROM the new release's
     own volume. That single fact is what kills the misreading; the window is
     corroboration. Costs ~117 UTF-16 units over the old line, well inside the
-    per-item budget that keeps a full 8-item Telegram delivery in one message.
+    per-item budget that keeps an 8-item Telegram delivery to two messages.
 
     Public because the AI-explanation prompt quotes the same clause it renders
     (``alerts_messages._append_ai_explanation``): without it the model writes

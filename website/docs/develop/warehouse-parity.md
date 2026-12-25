@@ -305,7 +305,7 @@ only with metrics that have the same window and the same row filter, and ranks
 over the filtered rows of that window. A ratio ranks over the rows its numerator
 or its denominator reads. The set a metric keeps therefore does not depend on
 which other metrics in its group happen to be behind or on rows the metric never
-reads, and it matches the per-metric collectors. The price is one extra breakdown
+reads. The price is one extra breakdown
 scan for each distinct filter among the limited breakdowns of a group; unlimited
 breakdowns still share one scan whatever their filters.
 
@@ -373,10 +373,8 @@ Greenplum, Amazon Redshift, Snowflake, Trino and Amazon Athena.
 | SQL metrics (free-text) | `get_preview_rows` | full [9] | full [9] | full [9] | full [9] | bounded [10] |
 | SQL metric starter templates | frontend `metricTemplates.ts` | full | full | full | full | n/a |
 | Dialect pre-flight lint (metric preview and metric save [9]) | `lint_dialect_sql` | full | full | full | full | full |
-| Fact metrics (aggregate) | `get_time_bucketed_aggregate` | full | full | full | full | full |
-| Fact metric breakdowns | `get_time_bucketed_aggregate_breakdown` | full | full | full | full | full |
-| Fact ratio metrics (one scan) | `get_time_bucketed_multi_aggregate` | full | full | full | full | full |
-| Fact ratio breakdowns | `…_multi_aggregate_breakdown` | full | full | full | full | full |
+| Fact metrics and ratios (one scan) | `get_time_bucketed_multi_aggregate` | full | full | full | full | full |
+| Fact metric and ratio breakdowns | `get_time_bucketed_multi_aggregate_breakdown` | full | full | full | full | full |
 | Structured fact filters | `AggregateSpec.filter_sql` | full | full | full | full | bounded [10] |
 | Schema drift | derived from scan output | full | full | full | full | full |
 | Value / distribution drift | derived from scan output | full | full | full | full | full |
@@ -610,8 +608,8 @@ than a guess:
   the new query's name.
 - **A row filter is read, not ignored.** Both ways a fact filter arrives are
   honoured: `AggregateSpec.filter_sql` on the batched path, and the top-level
-  `WHERE` of a `SELECT * FROM (<source>) AS _filtered WHERE …` wrapper on the
-  per-metric path. The fact table's *own* `WHERE` is honoured on both paths
+  `WHERE` of a `SELECT * FROM (<source>) AS _filtered WHERE …` wrapper in the
+  metric preview. The fact table's *own* `WHERE` is honoured on both paths
   too, so the two paths agree. That includes a `WHERE` inside the wrapped source
   and a `WHERE` inside a single CTE (`WITH x AS (… WHERE …) SELECT * FROM x`).
   A `WHERE` nested anywhere else, such as a subquery in the projection or a

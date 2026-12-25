@@ -35,6 +35,7 @@ from tripl.models.data_source import DataSource
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
+from tripl.outbound import pagerduty
 from tripl.services.demo_service import create_demo_project
 from tripl.tests._alert_digests import _fire_anomaly, _seed
 from tripl.tests._pagerduty_teams import (
@@ -62,7 +63,7 @@ def _capture_post_json(monkeypatch: pytest.MonkeyPatch) -> Posted:
     def fake(url: str, body: dict[str, Any], headers: dict[str, str] | None = None) -> None:
         posted.append((url, body))
 
-    monkeypatch.setattr(alerts, "_post_json", fake)
+    monkeypatch.setattr("tripl.outbound.http.post_json", fake)
     return posted
 
 
@@ -271,7 +272,7 @@ def test_pagerduty_delivery_triggers_one_event_per_incident(
     result = alerts.send_alert_delivery.run(delivery_id)
 
     assert result["status"] == "sent", result
-    assert [url for url, _ in posted] == [alerts_pagerduty.PAGERDUTY_EVENTS_URL] * 2
+    assert [url for url, _ in posted] == [pagerduty.PAGERDUTY_EVENTS_URL] * 2
     by_key = {body["dedup_key"]: body for _, body in posted}
     assert set(by_key) == {f"tripl-{group_a}", f"tripl-{group_b}"}
     first = by_key[f"tripl-{group_a}"]
@@ -325,7 +326,7 @@ def test_a_rerun_after_a_partial_send_pages_only_what_is_missing(
             raise ValueError("HTTP 500 from https://events.pagerduty.com")
         return 202, None
 
-    monkeypatch.setattr(alerts, "_post_json_with_status", second_event_fails)
+    monkeypatch.setattr("tripl.outbound.http.post_json_with_status", second_event_fails)
     assert alerts.send_alert_delivery.run(delivery_id)["status"] == "failed"
     first_key = posted[0][1]["dedup_key"]
 
@@ -354,9 +355,7 @@ def test_a_drift_s_summary_names_its_kind_not_a_spike() -> None:
             direction=direction,
             drift_field=drift_field,
         )
-        return alerts_pagerduty._group_summary(
-            project=project, rule=rule, items=[item], matched_count=1
-        )
+        return pagerduty._group_summary(project=project, rule=rule, items=[item], matched_count=1)
 
     assert (
         summary("distribution", "Screen View.platform", "spike", "platform")
@@ -382,7 +381,7 @@ def test_a_refused_event_fails_without_echoing_the_routing_key(
         def refuse(url: str, body: dict[str, Any], headers: Any = None) -> Any:
             raise ValueError(f"HTTP 400 from https://events.pagerduty.com: bad key {ROUTING_KEY}")
 
-        monkeypatch.setattr(alerts, "_post_json_with_status", refuse)
+        monkeypatch.setattr("tripl.outbound.http.post_json_with_status", refuse)
 
     result = alerts.send_alert_delivery.run(delivery_id)
 
@@ -534,7 +533,7 @@ def test_an_incident_that_stops_firing_is_resolved_once(
     posted = _run_resolve(sync_session_factory, monkeypatch, queued)
     assert posted == [
         (
-            alerts_pagerduty.PAGERDUTY_EVENTS_URL,
+            pagerduty.PAGERDUTY_EVENTS_URL,
             {
                 "routing_key": ROUTING_KEY,
                 "event_action": "resolve",

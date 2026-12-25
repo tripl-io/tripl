@@ -36,10 +36,9 @@ from decimal import Context, Decimal, InvalidOperation
 from typing import Any
 
 from sqlalchemy import func, select, update
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
+from tripl.core.bulk_rows import Excluded, upsert
 from tripl.models.schema_drift import SCHEMA_DRIFT_STATUS_ACCEPTED, SCHEMA_DRIFT_STATUS_OPEN
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
@@ -252,39 +251,19 @@ def detect_variable_value_drifts(
     if not rows:
         return 0
 
-    refresh_columns = ("observed_values", "detected_at")
-
-    def _refresh(stmt: Any) -> dict[str, Any]:
-        # The incoming ``scan_config_id`` wins, falling back to the stored one
-        # only when this caller has none. Detection and dispatch run in the same
-        # collect_metrics task for the same config, so the run that just saw the
-        # drift must be the one the alert query (which filters on this column)
-        # then matches — freezing the first writer would strand the row on a
-        # config that may never dispatch again. COALESCE rather than a plain
-        # refresh so a caller without a scan config still cannot blank an
-        # attribution, and so a row an older build left NULL heals.
-        assignments: dict[str, Any] = {
-            column: getattr(stmt.excluded, column) for column in refresh_columns
+    def _refresh(excluded: Excluded) -> dict[str, Any]:
+        # The incoming ``scan_config_id`` wins: detection and dispatch run in the
+        # same task for the same config, and the alert query filters on this
+        # column. COALESCE so a caller without a config cannot blank it.
+        return {
+            "observed_values": excluded["observed_values"],
+            "detected_at": excluded["detected_at"],
+            "scan_config_id": func.coalesce(
+                excluded["scan_config_id"], VariableValueDrift.scan_config_id
+            ),
         }
-        assignments["scan_config_id"] = func.coalesce(
-            stmt.excluded.scan_config_id, VariableValueDrift.scan_config_id
-        )
-        return assignments
 
-    if session.bind is not None and session.bind.dialect.name == "sqlite":
-        sqlite_stmt = sqlite_insert(VariableValueDrift).values(rows)
-        sqlite_stmt = sqlite_stmt.on_conflict_do_update(
-            index_elements=["variable_id", "event_id"],
-            set_=_refresh(sqlite_stmt),
-        )
-        session.execute(sqlite_stmt)
-    else:
-        pg_stmt = pg_insert(VariableValueDrift).values(rows)
-        pg_stmt = pg_stmt.on_conflict_do_update(
-            constraint="uq_variable_value_drift_context",
-            set_=_refresh(pg_stmt),
-        )
-        session.execute(pg_stmt)
+    upsert(session, VariableValueDrift, rows, keys=["variable_id", "event_id"], update=_refresh)
 
     if reopen_ids:
         # The upsert just replaced the evidence with values the acceptance does

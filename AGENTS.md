@@ -183,6 +183,7 @@ Backend layers:
 - `backend/src/tripl/crypto.py`: at-rest encryption of stored secrets (one source of truth for all callers): Fernet under `ENCRYPTION_KEY`, or an extension's cipher (`Extension.secret_cipher`). Every stored secret is listed in `services/stored_secrets.py`; a new `*_encrypted` column or `encrypt_value` caller must be added there.
 - `backend/src/tripl/logging_config.py`: log handler/formatter wiring.
 - `backend/src/tripl/worker/tasks`: async task entrypoints.
+- `backend/src/tripl/outbound`: HTTP, SMTP, chat-channel and tracker clients, below `services`.
 - `backend/src/tripl/core/analyzers`: scan/anomaly analysis logic.
 - `backend/src/tripl/core/adapters`: analytics DB (warehouse) adapters — ClickHouse, BigQuery, Databricks, Snowflake, PostgreSQL (with its Greenplum and Redshift dialect subclasses in `greenplum.py` / `redshift.py`), Trino (`trino*.py`) and Athena (`athena*.py`, a subclass of the Trino adapter).
 - `backend/src/tripl/tests`: backend tests. `test_architecture.py` enforces which layer may import which; `_architecture_allowlist.py` next to it only shrinks.
@@ -480,7 +481,7 @@ Current alert channel support:
 - Linear issue
 - PagerDuty Events API v2 (trigger per incident; resolve when tripl closes it —
   `worker/tasks/alerts_pagerduty.py`)
-- Microsoft Teams Adaptive Card (`worker/tasks/alerts_teams.py`)
+- Microsoft Teams Adaptive Card (`outbound/teams.py`)
 
 Current message formats exposed in frontend/backend types:
 - `plain`
@@ -570,6 +571,7 @@ If the task is about alerting:
 - `backend/src/tripl/schemas/alerting.py`
 - `backend/src/tripl/worker/tasks/alerts*.py`
 - `backend/src/tripl/worker/tasks/alerts_*.py`
+- `backend/src/tripl/alert_channel_fields.py` (one row per destination field; schemas, writes and sends read it)
 - `backend/src/tripl/alert_templates.py`
 - `backend/src/tripl/alerting_validation.py`
 - `backend/src/tripl/models/alert_*.py`

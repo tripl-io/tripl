@@ -1,8 +1,8 @@
 """Outbound transport guards for alert/webhook/tracker deliveries.
 
 The SSRF check on a destination only covers the URL an operator saved. urllib's
-default opener then follows a 3xx to any host, so these tests drive ``_post_json``
-/ ``_get_json`` through a stub transport and assert that a redirect to an
+default opener then follows a 3xx to any host, so these tests drive ``http.post_json``
+/ ``http.get_json`` through a stub transport and assert that a redirect to an
 internal address is refused *before* the second hop is issued, and that a hop to
 a *public* host that changes origin does not carry the request's credentials.
 """
@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import pytest
 
+from tripl.outbound import http
 from tripl.tests._smtp_stub import _install_stub_transport
-from tripl.worker.tasks import alerts_channels
 
 _HOOK_URL = "https://webhook.example.test/hook"
 _JIRA_URL = "https://jira.example.test/rest/api/3/issue/AB-1?fields=status"
@@ -42,7 +42,7 @@ def test_post_json_rejects_redirect_to_link_local(monkeypatch: pytest.MonkeyPatc
     )
 
     with pytest.raises(ValueError, match="private or internal address"):
-        alerts_channels._post_json(_HOOK_URL, {"text": "hi"})
+        http.post_json(_HOOK_URL, {"text": "hi"})
 
     assert handler.requested == [_HOOK_URL]
 
@@ -57,7 +57,7 @@ def test_get_json_rejects_redirect_to_private_host(monkeypatch: pytest.MonkeyPat
     )
 
     with pytest.raises(ValueError, match="private or internal address"):
-        alerts_channels._get_json(_JIRA_URL)
+        http.get_json(_JIRA_URL)
 
     assert handler.requested == [_JIRA_URL]
 
@@ -70,7 +70,7 @@ def test_post_json_rejects_non_http_redirect_scheme(monkeypatch: pytest.MonkeyPa
     )
 
     with pytest.raises(ValueError, match="must be an https URL"):
-        alerts_channels._post_json(_HOOK_URL, {"text": "hi"})
+        http.post_json(_HOOK_URL, {"text": "hi"})
 
     assert handler.requested == [_HOOK_URL]
 
@@ -84,7 +84,7 @@ def test_post_json_follows_redirect_to_public_host(monkeypatch: pytest.MonkeyPat
         },
     )
 
-    assert alerts_channels._post_json(_HOOK_URL, {"text": "hi"}) == {"ok": True}
+    assert http.post_json(_HOOK_URL, {"text": "hi"}) == {"ok": True}
     assert handler.requested == [_HOOK_URL, _PUBLIC_URL]
 
 
@@ -101,7 +101,7 @@ def test_post_json_strips_credentials_on_cross_origin_redirect(
         },
     )
 
-    assert alerts_channels._post_json(_HOOK_URL, {"text": "hi"}, _SECRET_HEADERS) == {"ok": True}
+    assert http.post_json(_HOOK_URL, {"text": "hi"}, _SECRET_HEADERS) == {"ok": True}
 
     assert handler.requested == [_HOOK_URL, _PUBLIC_URL]
     first, second = handler.sent_headers
@@ -128,7 +128,7 @@ def test_get_json_refuses_a_scheme_downgrade(
     )
 
     with pytest.raises(ValueError, match="must be an https URL"):
-        alerts_channels._get_json(_PUBLIC_URL, _SECRET_HEADERS)
+        http.get_json(_PUBLIC_URL, _SECRET_HEADERS)
 
     assert handler.requested == [_PUBLIC_URL]
 
@@ -144,7 +144,7 @@ def test_get_json_keeps_credentials_on_same_origin_redirect(
         },
     )
 
-    assert alerts_channels._get_json(_PUBLIC_URL, _SECRET_HEADERS) == {"fields": {}}
+    assert http.get_json(_PUBLIC_URL, _SECRET_HEADERS) == {"fields": {}}
 
     assert handler.requested == [_PUBLIC_URL, _PUBLIC_MOVED_URL]
     assert handler.sent_headers[1]["authorization"] == _SECRET_HEADERS["Authorization"]
@@ -164,7 +164,7 @@ def test_get_json_refuses_an_http_url_before_sending(
     )
 
     with pytest.raises(ValueError, match="must be an https URL"):
-        alerts_channels._get_json(_PUBLIC_HTTP_URL, _SECRET_HEADERS)
+        http.get_json(_PUBLIC_HTTP_URL, _SECRET_HEADERS)
 
     assert handler.requested == []
 
@@ -181,7 +181,7 @@ def test_post_json_strips_credentials_on_port_change(
         },
     )
 
-    assert alerts_channels._post_json(_PUBLIC_URL, {"text": "hi"}, _SECRET_HEADERS) == {"ok": True}
+    assert http.post_json(_PUBLIC_URL, {"text": "hi"}, _SECRET_HEADERS) == {"ok": True}
 
     assert handler.requested == [_PUBLIC_URL, _PUBLIC_ALT_PORT_URL]
     assert "authorization" not in handler.sent_headers[1]

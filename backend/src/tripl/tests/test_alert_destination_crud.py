@@ -508,7 +508,6 @@ async def test_destination_test_send_reaches_the_channel_and_logs_no_delivery(
 ) -> None:
     """'webhook set' says a value is STORED, not that it arrives."""
     from tripl.models.audit_log import AuditLog
-    from tripl.worker.tasks import alerts
 
     posted: list[tuple[str, dict[str, object]]] = []
 
@@ -520,7 +519,7 @@ async def test_destination_test_send_reaches_the_channel_and_logs_no_delivery(
         posted.append((url, body))
         return None
 
-    monkeypatch.setattr(alerts, "_post_json", capture_post_json)
+    monkeypatch.setattr("tripl.outbound.http.post_json", capture_post_json)
     await client.post(
         "/api/v1/projects",
         json={"name": "Test Send", "slug": "test-send", "description": ""},
@@ -564,7 +563,6 @@ async def test_destination_test_send_reports_a_channel_refusal_as_an_answer(
 ) -> None:
     """A revoked token is the thing the probe exists to find, so it comes back as
     ok=false with the channel's own words — not as a 500 reading "Tripl broke"."""
-    from tripl.worker.tasks import alerts
 
     def refuse(
         url: str,
@@ -573,7 +571,7 @@ async def test_destination_test_send_reports_a_channel_refusal_as_an_answer(
     ) -> dict[str, object] | None:
         raise ValueError("HTTP 401 from https://hooks.slack.com: invalid_token")
 
-    monkeypatch.setattr(alerts, "_post_json", refuse)
+    monkeypatch.setattr("tripl.outbound.http.post_json", refuse)
     await client.post(
         "/api/v1/projects",
         json={"name": "Test Refused", "slug": "test-refused", "description": ""},
@@ -597,7 +595,6 @@ async def test_destination_test_send_on_a_demo_project_never_leaves_the_box(
 ) -> None:
     """A demo is zero-egress: its local sink tests ok with no
     network, and its disabled Slack example is refused rather than sent."""
-    from tripl.worker.tasks import alerts
 
     def explode(
         url: str,
@@ -627,7 +624,7 @@ async def test_destination_test_send_on_a_demo_project_never_leaves_the_box(
     assert sink_resp.status_code == 201
     sink_id = sink_resp.json()["id"]
 
-    monkeypatch.setattr(alerts, "_post_json", explode)
+    monkeypatch.setattr("tripl.outbound.http.post_json", explode)
 
     sink_test = await client.post(
         f"/api/v1/projects/demo-test-send/alert-destinations/{sink_id}/test"
@@ -755,7 +752,6 @@ async def test_naming_a_destination_for_the_audit_log_costs_no_rollup_queries(
     # Shared with test_project_lookup_perf rather than copied: there is one right
     # way to count what the test engine executed.
     from tripl.tests._sql_capture import captured_sql
-    from tripl.worker.tasks import alerts
 
     project_resp = await client.post(
         "/api/v1/projects",
@@ -781,12 +777,11 @@ async def test_naming_a_destination_for_the_audit_log_costs_no_rollup_queries(
 
     sent: list[str] = []
 
-    def _fake_slack(webhook_url: str, message: str, **_kwargs: object) -> None:
-        sent.append(message)
+    def _fake_post(url: str, body: dict[str, object]) -> None:
+        sent.append(str(body["text"]))
 
-    monkeypatched = alerts._send_slack_message
-    alerts._send_slack_message = _fake_slack  # type: ignore[assignment]
-    try:
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("tripl.outbound.http.post_json", _fake_post)
         test_target = await _make_destination("Test Me")
         with captured_sql() as statements:
             test_resp = await client.post(
@@ -796,8 +791,6 @@ async def test_naming_a_destination_for_the_audit_log_costs_no_rollup_queries(
         assert test_resp.json()["ok"] is True
         assert sent
         assert _aggregate_statements(statements) == []
-    finally:
-        alerts._send_slack_message = monkeypatched  # type: ignore[assignment]
 
     delete_target = await _make_destination("Delete Me")
     with captured_sql() as statements:

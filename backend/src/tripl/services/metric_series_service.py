@@ -627,7 +627,7 @@ async def get_metric_breakdowns(
     # ``count_shaped``, like the series and version reads: a fractional metric's
     # missing breakdown bucket means "no data", not zero. The ratio collector
     # skips zero-denominator buckets outright
-    # (``metric_collect._append_ratio_breakdown_rows``), so zero-filling them
+    # (``metric_collect._combine_cells``), so zero-filling them
     # here plotted a conversion rate as a hard drop to 0% wherever a segment
     # simply had no traffic.
     count_shaped = is_count_shaped(metric)

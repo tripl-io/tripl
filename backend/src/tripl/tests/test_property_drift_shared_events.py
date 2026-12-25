@@ -29,7 +29,8 @@ from tripl.models.property_drift import PropertyDrift
 from tripl.models.scan_config import ScanConfig
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
-from tripl.worker.tasks.metrics.signals import _get_active_property_drift_candidates
+from tripl.services.alerting.candidates import load_property_drift_candidates
+from tripl.worker.tasks.metrics.signals import live_candidate_rows
 from tripl.worker.tasks.notification_producers import _property_drift_drafts
 
 T0 = datetime(2026, 12, 1, tzinfo=UTC)
@@ -170,8 +171,10 @@ def test_each_scan_that_finds_it_can_alert_on_the_same_row(world: _World, kind: 
         world.run(scan, kind, found=True, at=datetime.now(UTC))
         [row] = world.rows()
         ids.add(row.id)
-        candidates = _get_active_property_drift_candidates(world.session, scan)
-        assert [candidate.id for candidate in candidates.values()] == [row.id]
+        candidates = load_property_drift_candidates(
+            world.session, live_candidate_rows(world.session, scan)
+        )
+        assert [candidate.id for candidate in candidates] == [row.id]
         # A type change names no event, so it has no watchers to notify.
         drafts = _property_drift_drafts(world.session, scan)
         assert [draft.entity_id for draft in drafts] == (

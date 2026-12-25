@@ -21,6 +21,7 @@ from fastapi import HTTPException
 from sqlalchemy import ColumnElement, delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tripl.core.id_chunks import chunked
 from tripl.models.doc_file import DocFile, DocLink, DocRevision
 from tripl.models.plan_branch import BranchKind, PlanBranch
 from tripl.models.project import Project
@@ -34,7 +35,6 @@ from tripl.schemas.docs import (
     DocSummary,
 )
 from tripl.services import docs_links
-from tripl.services._id_chunks import chunked
 from tripl.services.docs_access import DOC_NOT_FOUND, DocAccess, DocPermission, scope_filter
 from tripl.services.docs_frontmatter import DocContentError, ParsedDoc, parse_frontmatter
 from tripl.services.docs_paths import (

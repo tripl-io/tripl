@@ -16,8 +16,8 @@ import the async request-path services layer"; that was never true of
 already imports ``tripl.services`` from a dozen sibling task modules.
 
 What stays local is what is session- and model-bound and therefore cannot live
-in a pure leaf: ``_scan_config_freshness_inputs``, ``_ingestion_settling_delay``
-and ``_emission_lag``, which resolve this path's INPUTS to that shared rule.
+in a pure leaf: ``_scan_config_freshness_inputs`` and ``_emission_lag``, which
+resolve this path's INPUTS to that shared rule.
 """
 
 from __future__ import annotations
@@ -32,18 +32,8 @@ from sqlalchemy.orm import Session
 
 from tripl.alert_confirmation import notification_bucket
 from tripl.alerting_matching import (
-    SCOPE_DISTRIBUTION_DRIFT,
-    SCOPE_RELEASE_REGRESSION,
     SCOPE_SOURCE_FRESHNESS,
-    SCOPE_VARIABLE_VALUE_DRIFT,
-    DistributionDriftAlertCandidate,
     DriftAlertCandidate,
-    SchemaDriftAlertCandidate,
-    distribution_drift_scope_ref,
-)
-from tripl.alerting_property_drift import (
-    active_property_drift_filters,
-    property_drift_candidate,
 )
 from tripl.core.analyzers.anomaly_detector import (
     SCOPE_EVENT,
@@ -53,11 +43,10 @@ from tripl.core.analyzers.anomaly_detector import (
     settling_buckets_for,
 )
 from tripl.core.bucketing import to_utc
-from tripl.core.drift_activity import active_drift_clauses, retention_cutoff
 from tripl.metric_grid import metric_grid_stmt, metric_grids
 from tripl.metric_monitoring import monitored_metric_criteria
 from tripl.models.distribution_drift import DistributionDrift
-from tripl.models.domain_enums import AlertDriftType, DistributionDriftBand
+from tripl.models.domain_enums import AlertDriftType
 from tripl.models.event import Event
 from tripl.models.event_metric import EventMetric
 from tripl.models.event_type import EventType
@@ -65,17 +54,10 @@ from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.metric_value import MetricValue
 from tripl.models.project import Project
-from tripl.models.project_anomaly_settings import (
-    DEFAULT_ANOMALY_INGESTION_SETTLING_MINUTES,
-    ProjectAnomalySettings,
-)
-from tripl.models.property_drift import PropertyDrift
-from tripl.models.release_regression import ReleaseRegression
+from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
-from tripl.models.schema_drift import SchemaDrift
-from tripl.models.variable import Variable
-from tripl.models.variable_value_drift import VariableValueDrift
-from tripl.services.alerting_rendering import format_distribution_drift_sample, trim_alert_text
+from tripl.services.alerting.candidates import LiveRows
+from tripl.services.alerting_rendering import trim_alert_text
 from tripl.services.monitoring_utils import (
     RECENT_SIGNAL_WINDOW,
     classify_signal_state,
@@ -93,8 +75,6 @@ from tripl.services.source_freshness import (
     load_settling_delay,
     overdue_threshold,
 )
-
-from ._helpers import SCOPE_SCHEMA_DRIFT
 
 
 def _scan_config_freshness_inputs(
@@ -153,29 +133,12 @@ def _alert_recent_window(session: Session, project_id: uuid.UUID) -> timedelta |
     return configured
 
 
-def _ingestion_settling_delay(session: Session, project_id: uuid.UUID) -> timedelta:
-    """The project's configured ingestion-settling allowance.
-
-    Same value and same fallback as ``tasks._ingestion_settling_delay``, which is
-    what the detection run reads. Duplicated rather than imported because
-    ``tasks`` imports this module, so the dependency only goes one way.
-    """
-    minutes = session.execute(
-        select(ProjectAnomalySettings.anomaly_ingestion_settling_minutes).where(
-            ProjectAnomalySettings.project_id == project_id
-        )
-    ).scalar()
-    if minutes is None:
-        return timedelta(minutes=DEFAULT_ANOMALY_INGESTION_SETTLING_MINUTES)
-    return timedelta(minutes=int(minutes))
-
-
 def _emission_lag(interval: timedelta | None, settling_delay: timedelta) -> timedelta:
     """How far behind the metric head the newest EMITTABLE anomaly can sit.
 
     ``detect_anomalies`` withholds the newest ``settling_buckets`` of the series
     from emission (``anomaly_detector._emission_end``, wired at
-    ``tasks.py`` via ``_ingestion_settling_delay``), so a scope that is still
+    ``tasks.py`` via ``load_settling_delay``), so a scope that is still
     emitting into the freshest bucket carries its newest possible anomaly exactly
     ``settling_buckets × interval`` behind that bucket. Comparing an anomaly
     against the RAW metric head therefore asks for something the detector is
@@ -432,7 +395,7 @@ def _get_latest_active_anomalies(
     latest_metrics = _get_latest_metric_buckets(session, config.id, latest_anomalies.keys())
 
     interval = scan_interval_to_timedelta(config.interval)
-    emission_lag = _emission_lag(interval, _ingestion_settling_delay(session, config.project_id))
+    emission_lag = _emission_lag(interval, load_settling_delay(session, config.project_id))
     recent_window = _alert_recent_window(session, config.project_id)
     # The scan's liveness probe, for the outage re-check below. The newest bucket
     # ANY scope of this config has stored — the same quantity
@@ -449,7 +412,7 @@ def _get_latest_active_anomalies(
     # running. The Anomalies page, the badge, the list and the drilldown all kept
     # rendering it open (they have run this re-check now), so at
     # ``max(24h, 3 x interval)`` into a live outage the monitor read healthy while
-    # the page read down, and ``_reopen_closed_incidents`` cleared the operator's
+    # the page read down, and ``_release_incident_decisions`` cleared the operator's
     # inbox acknowledgement mid-incident.
     #
     # In STEADY STATE this sends strictly fewer messages, not more: a collapsed
@@ -559,7 +522,7 @@ def _get_active_metric_anomaly_candidates(
     ).scalars():
         latest_anomalies.setdefault(anomaly.scope_ref, anomaly)
 
-    settling_delay = _ingestion_settling_delay(session, config.project_id)
+    settling_delay = load_settling_delay(session, config.project_id)
     recent_window = _alert_recent_window(session, config.project_id)
     intervals = {
         scope_ref: scan_interval_to_timedelta(grid.interval)
@@ -586,273 +549,31 @@ def _get_active_metric_anomaly_candidates(
     }
 
 
-def _get_active_schema_drift_candidates(
-    session: Session,
-    config: ScanConfig,
-) -> dict[tuple[str, str], SchemaDriftAlertCandidate]:
-    now = datetime.now(UTC)
-    candidates: dict[tuple[str, str], SchemaDriftAlertCandidate] = {}
-    for drift in session.execute(
-        select(SchemaDrift)
-        .join(EventType, EventType.id == SchemaDrift.event_type_id)
-        .where(
-            EventType.project_id == config.project_id,
-            SchemaDrift.scan_config_id == config.id,
-            SchemaDrift.detected_at >= retention_cutoff(now),
-            *active_drift_clauses(SchemaDrift, now),
-        )
-        .order_by(SchemaDrift.detected_at.desc())
-    ).scalars():
-        scope_ref = str(drift.id)
-        candidate = SchemaDriftAlertCandidate(
-            id=drift.id,
-            scan_config_id=config.id,
-            scope_type=SCOPE_SCHEMA_DRIFT,
-            scope_ref=scope_ref,
-            event_id=None,
-            event_type_id=drift.event_type_id,
-            bucket=drift.detected_at,
-            direction="spike",
-            actual_count=1,
-            expected_count=0.0,
-            drift_field=drift.field_name,
-            drift_type=drift.drift_type,
-            sample_value=trim_alert_text(drift.sample_value),
-        )
-        candidates[(candidate.scope_type, candidate.scope_ref)] = candidate
-    return candidates
+def live_candidate_rows(session: Session, config: ScanConfig) -> LiveRows:
+    """Which drift and regression rows ``config``'s dispatch may alert on now.
 
-
-def _get_active_variable_value_drift_candidates(
-    session: Session,
-    config: ScanConfig,
-) -> dict[tuple[str, str], DriftAlertCandidate]:
-    """Turn open/snooze-expired variable value drifts into alert candidates.
-
-    Rides the shared drift fields: variable display name -> drift_field,
-    "value_drift" -> drift_type, sampled novel values -> sample_value. The
-    per-event anchor flows through ``event_id`` so event filters apply.
-
-    The join to Variable is not only for the name: excluding a variable from
-    scans stops new drift being detected, but the rows it already had outlive
-    the exclusion, so the flag has to be asked here too or the operator keeps
-    being paged about a variable they took out of scanning. This used to be
-    covered by the exclude ENDPOINT deleting those rows, which fixed one caller
-    and left the branch-merge and branch-revert paths — both of which carry
-    ``excluded_from_scans`` across without a purge — still alerting.
-
-    The in-UI replay reads the same rows through the async twin
-    ``services.alerting_service._load_variable_value_drift_candidates``, which
-    trades the retention cutoff for the replay window and this one
-    ``scan_config_id`` for the project; both trades are argued there. The FIELD
-    MAPPING above is not a trade — change it here and it has to change there, or
-    the simulator starts describing a firing differently from the send.
+    Distribution drift is judged on one bucket: without that every bucket ever
+    collected would re-enter the candidates on each dispatch. It is the newest
+    SETTLED one, not the newest collected: the head the warehouse is still filling
+    has a partial mix that can read "significant" and page on data the next run
+    corrects. Held back exactly as the volume detector holds its head.
     """
-    now = datetime.now(UTC)
-    candidates: dict[tuple[str, str], DriftAlertCandidate] = {}
-    for drift, variable_name in session.execute(
-        select(VariableValueDrift, Variable.name)
-        .join(Variable, Variable.id == VariableValueDrift.variable_id)
-        .where(
-            VariableValueDrift.project_id == config.project_id,
-            VariableValueDrift.scan_config_id == config.id,
-            Variable.excluded_from_scans.is_(False),
-            VariableValueDrift.detected_at >= retention_cutoff(now),
-            *active_drift_clauses(VariableValueDrift, now),
-        )
-        .order_by(VariableValueDrift.detected_at.desc())
-    ).all():
-        scope_ref = str(drift.id)
-        candidate = DriftAlertCandidate(
-            id=drift.id,
-            scan_config_id=config.id,
-            scope_type=SCOPE_VARIABLE_VALUE_DRIFT,
-            scope_ref=scope_ref,
-            event_id=drift.event_id,
-            event_type_id=None,
-            bucket=drift.detected_at,
-            direction="spike",
-            actual_count=float(len(drift.observed_values or [])),
-            expected_count=0.0,
-            drift_field=variable_name,
-            drift_type="value_drift",
-            sample_value=trim_alert_text(", ".join(drift.observed_values or [])),
-        )
-        candidates[(candidate.scope_type, candidate.scope_ref)] = candidate
-    return candidates
-
-
-def _get_active_property_drift_candidates(
-    session: Session,
-    config: ScanConfig,
-) -> dict[tuple[str, str], DriftAlertCandidate]:
-    """Turn the scan's active property drifts (F23, #306) into alert candidates.
-
-    Chooses rows exactly like value drift above — this config's, inside the
-    30-day retention, active, on a property still scanned — and leaves the
-    field mapping to ``alerting_property_drift.property_drift_candidate``,
-    which the in-UI replay (``services.alerting_service``) calls too.
-    """
-    now = datetime.now(UTC)
-    candidates: dict[tuple[str, str], DriftAlertCandidate] = {}
-    for drift, variable_name in session.execute(
-        select(PropertyDrift, Variable.name)
-        .join(Variable, Variable.id == PropertyDrift.variable_id)
-        .where(
-            PropertyDrift.project_id == config.project_id,
-            PropertyDrift.scan_config_id == config.id,
-            PropertyDrift.detected_at >= retention_cutoff(now),
-            *active_property_drift_filters(now),
-        )
-        .order_by(PropertyDrift.detected_at.desc())
-    ).all():
-        candidate = property_drift_candidate(
-            drift, variable_name=variable_name, scan_config_id=config.id
-        )
-        candidates[(candidate.scope_type, candidate.scope_ref)] = candidate
-    return candidates
-
-
-def _get_active_release_regression_candidates(
-    session: Session,
-    config: ScanConfig,
-) -> dict[tuple[str, str], DriftAlertCandidate]:
-    """Turn the scan's current ReleaseRegression rows into alert candidates.
-
-    The recalculation step keeps only the current comparison's regressions, so
-    every row here is current. That comparison is the latest release's, except
-    during a hand-over: while the newest release ramps with nothing found, the
-    rows are its predecessor's (``ReleaseComparability.handed_over``), and they
-    alert as such, attributed to the predecessor by ``version``. That is
-    intended — the regression the bulk of users still run is live, and the
-    newest release has not been seen to fix it — and a row carries the release
-    it measured, so the message never blames the newest one. Version context
-    rides on the shared drift fields
-    (version -> drift_field, kind -> drift_type, previous release -> sample_value)
-    so it flows through the existing delivery-item and message machinery.
-    Naturally inert: no rows exist when the scan has no version column.
-
-    The in-UI replay has an async twin,
-    ``services.alerting_service._load_release_regression_candidates``. It cannot
-    copy the "no time filter" above — that only works because this function runs
-    per collection, right after the pass that rewrote the rows — so it bounds
-    ``window_to`` by the replay window and therefore reports a standing
-    regression at most once, where a live rule re-sends it every cooldown.
-    The ``app_version_column`` short-circuit it DOES copy,
-    because rows outlive the setting.
-    """
-    if not config.app_version_column:
-        return {}
-    candidates: dict[tuple[str, str], DriftAlertCandidate] = {}
-    for regression in session.execute(
-        select(ReleaseRegression)
-        .where(ReleaseRegression.scan_config_id == config.id)
-        .order_by(ReleaseRegression.scope_ref)
-    ).scalars():
-        candidate = DriftAlertCandidate(
-            id=regression.id,
-            scan_config_id=regression.scan_config_id,
-            scope_type=SCOPE_RELEASE_REGRESSION,
-            scope_ref=regression.scope_ref,
-            event_id=regression.event_id,
-            event_type_id=regression.event_type_id,
-            bucket=regression.window_to,
-            direction="drop",
-            actual_count=regression.observed_count,
-            expected_count=regression.expected_count,
-            drift_field=regression.version,
-            drift_type=regression.kind,
-            sample_value=regression.previous_version,
-            # ``bucket`` above is window_to. Carrying the other end too is what
-            # lets the alert name the rollout-overlap window it measured, so
-            # ``expected`` cannot be read as a raw count over the chart's range.
-            window_from=regression.window_from,
-        )
-        candidates[(candidate.scope_type, candidate.scope_ref)] = candidate
-    return candidates
-
-
-def _get_active_distribution_drift_candidates(
-    session: Session,
-    config: ScanConfig,
-) -> dict[tuple[str, str], DistributionDriftAlertCandidate]:
-    """This scan's newest settled distribution drifts, significant band only.
-
-    Both filters are load-bearing and neither is a tidy-up. Every scored bucket
-    is persisted, not just the alarming ones (``metric_rows`` bands each PSI and
-    writes the stable and minor rows too), so without the band clause a field
-    that has never actually shifted would alert; and without the latest-bucket
-    clause every bucket ever collected would re-enter the candidate set on each
-    dispatch, re-firing history.
-
-    ``services/_alerting_scope_readiness.load_scope_readiness`` mirrors the band
-    clause — it answers "can this scope ever fire anywhere in this project", so
-    a row this function could never select must not count as readiness.
-    It deliberately does not mirror the latest-bucket clause,
-    because its question is per project and "ever" rather than per config and
-    "now". Widen what counts here and that probe starts warning about projects
-    that do alert; narrow it and the probe starts promising a scope nothing will
-    feed.
-    """
-    newest_collected = session.execute(
-        select(sa_func.max(DistributionDrift.bucket)).where(
-            DistributionDrift.scan_config_id == config.id,
-        )
-    ).scalar_one_or_none()
-    if newest_collected is None:
-        return {}
-    # The newest SETTLED bucket, not the newest collected one. The collector
-    # scores every bucket of the window, including the head the warehouse is
-    # still filling, and late rows rarely arrive evenly across values (mobile
-    # batches trail web traffic), so a partial bucket's mix can read
-    # "significant" and page on data the next run corrects. Held back exactly
-    # as the volume detector holds its head (``_emission_lag``); with no
-    # allowance this is the newest bucket, as before.
-    settled_until = newest_collected - _emission_lag(
-        scan_interval_to_timedelta(config.interval),
-        _ingestion_settling_delay(session, config.project_id),
+    newest = select(sa_func.max(DistributionDrift.bucket)).where(
+        DistributionDrift.scan_config_id == config.id
     )
-    latest_bucket = session.execute(
-        select(sa_func.max(DistributionDrift.bucket)).where(
-            DistributionDrift.scan_config_id == config.id,
-            DistributionDrift.bucket <= settled_until,
+    settled = newest_collected = session.scalar(newest)
+    if newest_collected is not None:
+        settled_until = newest_collected - _emission_lag(
+            scan_interval_to_timedelta(config.interval),
+            load_settling_delay(session, config.project_id),
         )
-    ).scalar_one_or_none()
-    if latest_bucket is None:
-        return {}
-
-    candidates: dict[tuple[str, str], DistributionDriftAlertCandidate] = {}
-    for drift in session.execute(
-        select(DistributionDrift)
-        .where(
-            DistributionDrift.scan_config_id == config.id,
-            DistributionDrift.bucket == latest_bucket,
-            # Spelled through the enum, not a bare "significant", so the
-            # readiness probe that has to mirror this predicate is greppable
-            # from here. Same value, same SQL.
-            DistributionDrift.band == DistributionDriftBand.significant.value,
-        )
-        .order_by(DistributionDrift.field_name)
-    ).scalars():
-        owner_id = drift.event_type_id or drift.scan_config_id
-        scope_ref = distribution_drift_scope_ref(owner_id, drift.field_name)
-        candidate = DistributionDriftAlertCandidate(
-            id=drift.id,
-            scan_config_id=drift.scan_config_id,
-            scope_type=SCOPE_DISTRIBUTION_DRIFT,
-            scope_ref=scope_ref,
-            event_id=None,
-            event_type_id=drift.event_type_id,
-            bucket=drift.bucket,
-            direction="spike",
-            actual_count=drift.current_total,
-            expected_count=float(drift.baseline_total),
-            drift_field=drift.field_name,
-            drift_type="distribution_shift",
-            sample_value=format_distribution_drift_sample(drift),
-        )
-        candidates[(candidate.scope_type, candidate.scope_ref)] = candidate
-    return candidates
+        settled = session.scalar(newest.where(DistributionDrift.bucket <= settled_until))
+    return LiveRows(
+        project_id=config.project_id,
+        scan_config_id=config.id,
+        now=datetime.now(UTC),
+        settled_drift_bucket=settled,
+    )
 
 
 def _hours(delta: timedelta) -> float:

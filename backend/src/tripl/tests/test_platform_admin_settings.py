@@ -25,7 +25,7 @@ from tripl.api import deps
 from tripl.main import app
 from tripl.models.organization import OrganizationMember
 from tripl.models.project_member import ProjectMember
-from tripl.services import _app_settings_fields, app_settings_service
+from tripl.services import _app_settings_fields
 from tripl.tests._members import add_org_member
 from tripl.tests.conftest import TestSessionLocal
 
@@ -108,19 +108,19 @@ _ORG_FIELDS = {
 
 
 def test_every_editable_field_is_classified_exactly_once() -> None:
-    operator = app_settings_service.OPERATOR_FIELDS
+    operator = _app_settings_fields.OPERATOR_FIELDS
     assert operator.isdisjoint(_ORG_FIELDS)
-    assert operator | _ORG_FIELDS == app_settings_service.EDITABLE_FIELDS
+    assert operator | _ORG_FIELDS == _app_settings_fields.EDITABLE_FIELDS
     # The org-only fields: an organization's own embedding endpoint (PR10) and
     # the service-account JSON of its own bucket (PR11).
     org_only = {"search_embedding_base_url", "gcs_photo_credentials_json"}
-    assert _ORG_FIELDS | org_only == app_settings_service.ORG_FIELDS
-    assert org_only.isdisjoint(app_settings_service.EDITABLE_FIELDS)
+    assert _ORG_FIELDS | org_only == _app_settings_fields.ORG_FIELDS
+    assert org_only.isdisjoint(_app_settings_fields.EDITABLE_FIELDS)
     assert set(_app_settings_fields.SECURITY_FIELDS) <= operator
     assert set(_app_settings_fields.OBSERVABILITY_FIELDS) <= operator
     # The storage server paths stay the operator's (critique #12): an
     # organization naming a file on the server could read the operator's key.
-    assert set(app_settings_service.STORAGE_FIELDS) & app_settings_service.ORG_FIELDS == {
+    assert set(_app_settings_fields.STORAGE_FIELDS) & _app_settings_fields.ORG_FIELDS == {
         "photo_storage_backend",
         "photo_max_size_mb",
         "photo_allowed_mime",

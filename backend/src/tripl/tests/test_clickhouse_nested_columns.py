@@ -98,11 +98,11 @@ def _adapter(*, column_types: dict[str, str] | None = None) -> tuple[ClickHouseA
 
 
 def _nested_read(adapter: ClickHouseAdapter, method: str, json_columns: list[str]) -> None:
-    """Invoke one of the five emitters that renders a nested column's shape.
+    """Invoke one of the three emitters that renders a nested column's shape.
 
     Every one of them is a separate hand-written loop over ``json_columns`` in
     the adapter, which is exactly why the tests below are parametrized over all
-    five: a partial fix that patches one loop and misses another is the likely
+    three: a partial fix that patches one loop and misses another is the likely
     failure, and a single-method test would wave it through.
     """
     if method == "get_full_breakdown":
@@ -118,35 +118,6 @@ def _nested_read(adapter: ClickHouseAdapter, method: str, json_columns: list[str
     elif method == "get_time_bucketed_counts":
         adapter.get_time_bucketed_counts(
             _BASE, "time", "1h", ["event_name"], json_columns, None, _FROM, _TO
-        )
-    elif method == "get_time_bucketed_aggregate":
-        adapter.get_time_bucketed_aggregate(
-            _BASE,
-            "time",
-            "1h",
-            MetricAggregation.count,
-            None,
-            ["event_name"],
-            json_columns,
-            None,
-            _FROM,
-            _TO,
-        )
-    elif method == "get_time_bucketed_aggregate_breakdown":
-        adapter.get_time_bucketed_aggregate_breakdown(
-            _BASE,
-            "time",
-            "1h",
-            MetricAggregation.count,
-            None,
-            "event_name",
-            ["event_name"],
-            json_columns,
-            None,
-            _FROM,
-            _TO,
-            # None: no top-values pre-query, so the emitted statement is the only one.
-            values_limit=None,
         )
     elif method == "get_time_bucketed_breakdown_counts_multi":
         adapter.get_time_bucketed_breakdown_counts_multi(
@@ -169,17 +140,15 @@ def _nested_read(adapter: ClickHouseAdapter, method: str, json_columns: list[str
 _EMITTERS = [
     "get_full_breakdown",
     "get_time_bucketed_counts",
-    "get_time_bucketed_aggregate",
-    "get_time_bucketed_aggregate_breakdown",
     "get_time_bucketed_breakdown_counts_multi",
 ]
 
 
 @pytest.mark.parametrize("method", _EMITTERS)
 def test_map_and_tuple_columns_never_reach_jsonallpaths(method: str) -> None:
-    """The defect itself, on all five emitters at once.
+    """The defect itself, on all three emitters at once.
 
-    Reverting the fix at any ONE of the five call sites turns exactly that
+    Reverting the fix at any ONE of the three call sites turns exactly that
     parameter red, which is the whole reason this is parametrized.
     """
     adapter, client = _adapter(column_types=dict(_COLUMN_TYPES))

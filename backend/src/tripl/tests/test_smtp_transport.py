@@ -30,9 +30,9 @@ from tripl.config import (
     settings,
 )
 from tripl.models.organization import DEFAULT_ORG_ID
+from tripl.outbound import smtp
 from tripl.schemas.app_settings import SmtpSecurity
 from tripl.services.app_settings_service import EmailConfig
-from tripl.worker.tasks.alerts_channels import _send_email_message
 
 
 def _fake_smtplib() -> tuple[Any, list[str]]:
@@ -69,15 +69,18 @@ def _fake_smtplib() -> tuple[Any, list[str]]:
     return _Module, events
 
 
-def _send(mode: str, port: int) -> list[str]:
+def _send(monkeypatch: pytest.MonkeyPatch, mode: str, port: int) -> list[str]:
     module, events = _fake_smtplib()
-    _send_email_message(
-        smtp_module=module,
-        smtp_host="relay.example.com",
-        smtp_port=port,
-        smtp_username="apikey",
-        smtp_password="secret",
-        smtp_security=mode,
+    monkeypatch.setattr(smtp, "smtplib", module)
+    smtp.send(
+        relay=EmailConfig(
+            smtp_host="relay.example.com",
+            smtp_port=port,
+            smtp_username="apikey",
+            smtp_password="secret",
+            smtp_security=mode,
+            smtp_from_address="",
+        ),
         from_address="alerts@example.com",
         recipients=["alice@example.com"],
         subject="Subject",
@@ -86,8 +89,8 @@ def _send(mode: str, port: int) -> list[str]:
     return events
 
 
-def test_starttls_connects_in_the_clear_and_then_upgrades() -> None:
-    assert _send(SMTP_SECURITY_STARTTLS, 587) == [
+def test_starttls_connects_in_the_clear_and_then_upgrades(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _send(monkeypatch, SMTP_SECURITY_STARTTLS, 587) == [
         "SMTP(relay.example.com:587)",
         "starttls",
         "login",
@@ -95,15 +98,17 @@ def test_starttls_connects_in_the_clear_and_then_upgrades() -> None:
     ]
 
 
-def test_plaintext_never_upgrades() -> None:
-    assert _send(SMTP_SECURITY_NONE, 25) == [
+def test_plaintext_never_upgrades(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _send(monkeypatch, SMTP_SECURITY_NONE, 25) == [
         "SMTP(relay.example.com:25)",
         "login",
         "send",
     ]
 
 
-def test_implicit_tls_uses_the_ssl_client_and_never_asks_for_starttls() -> None:
+def test_implicit_tls_uses_the_ssl_client_and_never_asks_for_starttls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """The whole bug, in one assertion.
 
     Before the fix this produced ``SMTP(...)`` followed by ``starttls`` — the
@@ -111,7 +116,7 @@ def test_implicit_tls_uses_the_ssl_client_and_never_asks_for_starttls() -> None:
     ``starttls`` at all because the constructor was still blocked reading a
     greeting that arrives encrypted.
     """
-    events = _send(SMTP_SECURITY_IMPLICIT_TLS, 465)
+    events = _send(monkeypatch, SMTP_SECURITY_IMPLICIT_TLS, 465)
 
     assert events == ["SMTP_SSL(relay.example.com:465)", "login", "send"]
     assert "starttls" not in events
@@ -121,7 +126,7 @@ def test_implicit_tls_uses_the_ssl_client_and_never_asks_for_starttls() -> None:
 def test_the_schema_literal_names_exactly_the_modes_the_transport_dispatches_on() -> None:
     """A value the API accepts but the sender cannot act on would be stored happily.
 
-    ``_send_email_message`` treats anything that is not ``implicit_tls`` as
+    ``smtp.send`` treats anything that is not ``implicit_tls`` as
     "plain client" and anything that is not ``starttls`` as "do not upgrade", so
     an unknown fourth mode would silently degrade to an unencrypted session
     rather than fail. The two lists have to stay equal.
@@ -218,9 +223,9 @@ def test_a_display_name_sender_is_accepted_because_real_delivery_accepts_it() ->
     alert-destination test hit that first; the alert and digest SEND
     paths carried the same strictness until it was fixed, which is the defect that
     mattered — a diagnostic reporting success and the real send then failing.
-    Five callers now share this one helper, which checks only the address part:
-    the two send paths (worker/tasks/alerts.py, worker/tasks/alerts_channels.py),
-    the destination test's plain send (worker/tasks/alerts_plain.py), the email
+    Its callers share this one helper, which checks only the address part:
+    the alert send path (worker/tasks/alerts.py), the plain send of the digests and
+    the destination test (outbound/plain.py), the owner emails, the email
     test send (services/_email_test_send.py) and the settings schema that saves
     the value (schemas/app_settings.py).
 
@@ -254,15 +259,8 @@ def test_the_alert_destination_test_send_accepts_a_display_name_sender(
     used the strict helper, so a test asserting only ``validate_sender_address``
     would stay green if someone put ``validate_email_address`` back here.
     """
-    # celery_app FIRST, deliberately: ``alerts`` and ``celery_app`` import each
-    # other (alerts -> celery_app -> metrics -> alerts), and the cycle only
-    # resolves when celery_app is the module that starts loading — which is what
-    # the worker itself does. Entering from ``alerts`` raises ImportError on a
-    # partially initialized module.
-    import tripl.worker.app  # noqa: F401
+    from tripl.outbound.plain import ChannelTarget
     from tripl.services import _alerting_test_send, app_settings_service
-    from tripl.worker.tasks import alerts
-    from tripl.worker.tasks.alerts_plain import ChannelTarget, send_plain_message
 
     sent: dict[str, object] = {}
     monkeypatch.setattr(
@@ -277,18 +275,19 @@ def test_the_alert_destination_test_send_accepts_a_display_name_sender(
             smtp_from_address="",
         ),
     )
-    monkeypatch.setattr(alerts, "_send_email_message", lambda **kw: sent.update(kw))
+    monkeypatch.setattr("tripl.outbound.smtp.send", lambda **kw: sent.update(kw))
 
     target = ChannelTarget(
         destination_type="email",
         destination_name="Ops",
         email_recipients="ops@example.com",
         email_from_address="Tripl Alerts <no-reply@example.com>",
-        organization_id=DEFAULT_ORG_ID,
     )
 
-    send_plain_message(
-        target, _alerting_test_send._test_message(project_name="Shop", destination_name="Ops")
+    _alerting_test_send._send_blocking(
+        target,
+        _alerting_test_send._test_message(project_name="Shop", destination_name="Ops"),
+        DEFAULT_ORG_ID,
     )
 
     assert sent["from_address"] == "Tripl Alerts <no-reply@example.com>"

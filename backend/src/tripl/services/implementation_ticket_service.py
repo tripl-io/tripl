@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from tripl.models.implementation_ticket import ImplementationTicket
 from tripl.models.project_tracker_config import ProjectTrackerConfig
+from tripl.outbound import http, trackers
 from tripl.schemas.implementation_ticket import ImplementationTicketResponse
 from tripl.services._branch_counterparts import main_counterparts
 from tripl.services.event_service import get_event
@@ -168,9 +169,8 @@ def _post_ticket_comment(
     to Linear holds a Linear key, and sending it to Jira (or a Jira token to
     Linear) would hand one vendor the other's credential.
 
-    The worker helpers are imported here rather than at module level: this
-    module is on the request path, and ``tripl.worker.tasks`` pulls in the
-    whole alert-rendering stack.
+    The worker's config helpers are imported here: ``implementation_tickets``
+    imports services at its top.
     """
     try:
         if config is None or not config.enabled:
@@ -180,12 +180,10 @@ def _post_ticket_comment(
         if not text.strip():
             return False
 
-        from tripl.worker.tasks.alerts_channels import _post_json, _reject_private_target
         from tripl.worker.tasks.implementation_tickets import (
             _resolve_jira_config,
             _resolve_linear_config,
         )
-        from tripl.worker.tasks.tracker_clients import add_jira_comment, add_linear_comment
 
         if ticket.tracker_type == TRACKER_LINEAR:
             linear = _resolve_linear_config(config, defaults)
@@ -193,16 +191,15 @@ def _post_ticket_comment(
             if linear is None or not issue_ref:
                 return False
             api_key, _team_id = linear
-            return add_linear_comment(_post_json, api_key=api_key, issue_id=issue_ref, body=text)
+            return trackers.add_linear_comment(api_key=api_key, issue_id=issue_ref, body=text)
 
         jira = _resolve_jira_config(config, defaults)
         if jira is None or not ticket.external_key:
             return False
         base_url, auth_email, api_token, _project_key, _issue_type = jira
         # DNS-rebinding defense, as on every other outbound Jira call.
-        _reject_private_target(base_url, field="Jira base_url")
-        return add_jira_comment(
-            _post_json,
+        http.reject_private_target(base_url, field="Jira base_url")
+        return trackers.add_jira_comment(
             base_url=base_url,
             auth_email=auth_email,
             api_token=api_token,

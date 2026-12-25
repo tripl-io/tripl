@@ -230,7 +230,8 @@ async def delete_field(
     event_type_id: uuid.UUID,
     field_id: uuid.UUID,
     branch_id: uuid.UUID | None = None,
-) -> None:
+) -> str:
+    """Returns the deleted row's name, for the audit trail."""
     et = await get_event_type(session, slug, event_type_id, branch_id)
     is_main = await _on_main(session, et)
     result = await session.execute(
@@ -250,6 +251,7 @@ async def delete_field(
     # — the third door.
     if is_main:
         await _reject_if_a_scan_names_events_by(session, event_type=et, field_name=field.name)
+    name = field.name
     await session.delete(field)
     await session.commit()
     await reindex_project_branch(
@@ -260,6 +262,7 @@ async def delete_field(
     )
     if is_main:
         await cache.delete_prefix(cache.prefix_event_types(et.project_id))
+    return name
 
 
 async def reorder_fields(

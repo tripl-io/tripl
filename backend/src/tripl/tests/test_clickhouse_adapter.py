@@ -180,7 +180,7 @@ def test_multi_aggregate_conditional_filter_uses_if_variants() -> None:
 
     sql = client.sql[0]
     # Conditional aggregates are NULL-guarded: a bucket with rows but none
-    # matching the filter reads as NULL (absent), matching the per-metric path
+    # matching the filter reads as NULL (absent), matching the metric preview
     # rather than ClickHouse's -If numeric default (0) or type extreme / NaN.
     assert (
         "if(countIf(event_name = 'signup') = 0, NULL, countIf(event_name = 'signup')) AS `k_cf`"

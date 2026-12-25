@@ -30,18 +30,19 @@ LAYER_UNITS = {
         "middleware observability realtime storage tenancy"
     ),
     "domain": (
-        "alert_confirmation alert_templates alert_timeline alerting_matching "
+        "alert_channel_fields alert_confirmation alert_templates alert_timeline alerting_matching "
         "alerting_property_drift anomaly_context event_monitoring metric_grid "
         "metric_monitoring"
     ),
     "schemas": "schemas",
+    "outbound": "outbound",
     "services": "services",
     "api": "api",
     "worker": "worker",
     "entrypoint": "admin_cli main migrate",
 }
 
-_SHARED = "base models core infra domain schemas"
+_SHARED = "base models core infra domain schemas outbound"
 ALLOWED = {
     "base": "base",
     "models": "base models",
@@ -49,6 +50,7 @@ ALLOWED = {
     "infra": "base models core infra",
     "domain": "base models core domain",
     "schemas": "base models core domain schemas",
+    "outbound": "base models core infra domain outbound",
     "services": f"{_SHARED} services",
     "api": f"{_SHARED} services api",
     "worker": f"{_SHARED} services worker",

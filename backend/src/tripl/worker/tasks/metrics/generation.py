@@ -43,7 +43,6 @@ from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.models.variable import Variable
 from tripl.models.variable_value import VariableValue, VariableValueKind
 from tripl.worker.tasks.metrics.metric_rows import _get_scan_json_value_path_map
-from tripl.worker.utils.event_types import ensure_event_type_with_fields
 from tripl.worker.utils.scan_naming import scan_group_column
 
 logger = logging.getLogger(__name__)
@@ -95,14 +94,6 @@ def _iter_window_chunks(
         chunks.append((cursor, chunk_to))
         cursor = chunk_to
     return chunks
-
-
-# The body moved to ``worker.utils.event_types`` so the scan
-# task can create the same rows without importing this package (that import
-# would pull the whole ``collect_metrics`` task graph into ``worker.tasks.scan``).
-# The private name stays bound here because ``catalog_sync`` and the metrics
-# tests reach for it by this path, and moving them is churn for no benefit.
-_ensure_event_type_with_fields = ensure_event_type_with_fields
 
 
 def _field_template(values: list[str]) -> str | None:

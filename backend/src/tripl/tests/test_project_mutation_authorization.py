@@ -26,6 +26,7 @@ from tripl.main import app
 from tripl.models.project import Project
 from tripl.tests._members import add_member_by_slug
 from tripl.tests._rbac_accounts import READ_LIKE_MUTATING_PATHS
+from tripl.tests._route_gates import gate_calls
 from tripl.tests.conftest import TestSessionLocal
 from tripl.tests.test_rbac import iter_api_routes
 
@@ -167,8 +168,7 @@ def test_every_project_scoped_mutation_carries_a_project_gate() -> None:
             continue
         if path in READ_LIKE_MUTATING_PATHS or path in MEMBER_PERSONAL_WRITE_PATHS:
             continue
-        calls = {dependency.call for dependency in route.dependant.dependencies}
-        if calls.isdisjoint(project_gates):
+        if gate_calls(route).isdisjoint(project_gates):
             offenders.append(f"{','.join(sorted(methods))} {path}")
 
     assert offenders == []

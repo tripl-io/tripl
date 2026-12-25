@@ -3,6 +3,7 @@ from __future__ import annotations
 import enum
 import json
 import uuid
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, Final, Literal, cast
 
@@ -58,7 +59,7 @@ _REDACTED_KEYS = frozenset(
 _TARGET_NAME_MAX = 255
 
 
-class _BoundOrg(enum.Enum):
+class BoundOrg(enum.Enum):
     """Sentinel type of :data:`BOUND_ORG`."""
 
     token = 0
@@ -67,7 +68,7 @@ class _BoundOrg(enum.Enum):
 #: ``record(organization_id=...)``'s default: the project's organization, else
 #: the bound one. Pass an id to file the row elsewhere (a new organization's
 #: ``org.create``), or ``None`` for a platform-scope row (``org.delete_complete``).
-BOUND_ORG: Final = _BoundOrg.token
+BOUND_ORG: Final = BoundOrg.token
 
 
 def _jsonable(payload: dict[str, Any]) -> dict[str, Any]:
@@ -77,6 +78,33 @@ def _jsonable(payload: dict[str, Any]) -> dict[str, Any]:
 
 def _redact(payload: dict[str, Any]) -> dict[str, Any]:
     return {k: ("***" if k in _REDACTED_KEYS else v) for k, v in payload.items()}
+
+
+#: How many ids and names one bulk row carries: the payload is an uncapped JSON
+#: column, and a bulk request may list any number of targets.
+_BULK_SAMPLE = 200
+
+
+def bulk_payload(
+    noun: str,
+    ids: Sequence[uuid.UUID],
+    names: Sequence[str] | None = None,
+    extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """The payload of the ONE row a bulk request files.
+
+    ``count`` is the true number of targets; ``<noun>_ids`` and ``<noun>_names``
+    are samples of it. Pass the ids actually touched, without duplicates, not
+    the request's list. A delete passes ``names`` too: afterwards nothing else
+    says what the ids were. The fixed keys win over ``extra``.
+    """
+    return {
+        **(extra or {}),
+        "count": len(ids),
+        f"{noun}_ids": [str(target_id) for target_id in ids[:_BULK_SAMPLE]],
+        "truncated": len(ids) > _BULK_SAMPLE,
+        **({} if names is None else {f"{noun}_names": list(names[:_BULK_SAMPLE])}),
+    }
 
 
 async def record(
@@ -91,7 +119,7 @@ async def record(
     project_slug: str | None = None,
     payload: dict[str, Any] | None = None,
     commit: bool = True,
-    organization_id: uuid.UUID | None | Literal[_BoundOrg.token] = BOUND_ORG,
+    organization_id: uuid.UUID | None | Literal[BoundOrg.token] = BOUND_ORG,
 ) -> AuditLog:
     """Write one audit row.
 

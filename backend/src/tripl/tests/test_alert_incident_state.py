@@ -61,7 +61,7 @@ def test_correlation_group_id_separates_scopes() -> None:
     """One inbox action must not silence every other scope of the rule.
 
     Keyed on scan_config:rule:direction alone, ``_SUPPRESSING_INBOX_STATUSES``
-    gated all of them together and ``_reopen_closed_incidents`` could not release
+    gated all of them together and ``_release_incident_decisions`` could not release
     them, because it waited for a scope that suppression was keeping alive. On
     prod one operator note covered 7 unrelated scopes under group bd6c96f5.
     """
@@ -125,7 +125,7 @@ def test_acknowledged_groups_are_suppressed(
     assert still_open not in suppressed
 
 
-def test_closing_an_incident_reopens_its_inbox_decision(
+def test_a_new_firing_reopens_its_inbox_decision(
     sync_session_factory: sessionmaker[Session],
 ) -> None:
     """Suppression must not outlive the incident, or it would be permanent.
@@ -137,7 +137,7 @@ def test_closing_an_incident_reopens_its_inbox_decision(
     from tripl.models.alert_correlation_state import AlertCorrelationState
     from tripl.worker.tasks.metrics.dispatch import (
         _correlation_group_id,
-        _reopen_closed_incidents,
+        _release_incident_decisions,
     )
 
     with sync_session_factory() as session:
@@ -184,12 +184,10 @@ def test_closing_an_incident_reopens_its_inbox_decision(
         )
         session.flush()
 
-        _reopen_closed_incidents(
+        _release_incident_decisions(
             session,
             project_id=project.id,
-            scan_config_id=scan_config_id,
-            rule_id=rule_id,
-            scope_keys=[closed_scope],
+            fired_at_by_group={group_id: datetime.now(UTC)},
         )
         session.flush()
 
@@ -205,7 +203,7 @@ def test_closing_an_incident_reopens_its_inbox_decision(
     assert states[unrelated] == "acknowledged"
 
 
-def test_closing_an_incident_does_not_cancel_a_timed_mute(
+def test_a_new_firing_does_not_cancel_a_timed_mute(
     sync_session_factory: sessionmaker[Session],
 ) -> None:
     """ "Muted until T" outlives the incident; "acknowledged" does not.
@@ -218,7 +216,7 @@ def test_closing_an_incident_does_not_cancel_a_timed_mute(
     from tripl.models.alert_correlation_state import AlertCorrelationState
     from tripl.worker.tasks.metrics.dispatch import (
         _correlation_group_id,
-        _reopen_closed_incidents,
+        _release_incident_decisions,
     )
 
     with sync_session_factory() as session:
@@ -261,12 +259,10 @@ def test_closing_an_incident_does_not_cancel_a_timed_mute(
         )
         session.flush()
 
-        _reopen_closed_incidents(
+        _release_incident_decisions(
             session,
             project_id=project.id,
-            scan_config_id=scan_config_id,
-            rule_id=rule_id,
-            scope_keys=[scope],
+            fired_at_by_group=dict.fromkeys((group_id, lapsed_id), now),
         )
         session.flush()
 
@@ -280,7 +276,7 @@ def test_closing_an_incident_does_not_cancel_a_timed_mute(
     assert states[lapsed_id] == ("open", None)
 
 
-def test_closing_an_incident_does_not_cancel_an_indefinite_mute(
+def test_a_new_firing_does_not_cancel_an_indefinite_mute(
     sync_session_factory: sessionmaker[Session],
 ) -> None:
     """A NULL ``muted_until`` is "muted until I unmute", not "expired long ago".
@@ -299,7 +295,7 @@ def test_closing_an_incident_does_not_cancel_an_indefinite_mute(
     from tripl.models.alert_correlation_state import AlertCorrelationState
     from tripl.worker.tasks.metrics.dispatch import (
         _correlation_group_id,
-        _reopen_closed_incidents,
+        _release_incident_decisions,
     )
 
     with sync_session_factory() as session:
@@ -320,9 +316,6 @@ def test_closing_an_incident_does_not_cancel_an_indefinite_mute(
                 direction=direction,
             )
 
-        # AnomalyDirection is spike|drop, so one scope carries exactly two
-        # groups — enough to sit the indefinite and the lapsed mute side by side
-        # under a single set of scope_keys.
         indefinite_id = group(scope, "drop")
         lapsed_id = group(scope, "spike")
         acknowledged_id = group(other_scope, "drop")
@@ -350,12 +343,10 @@ def test_closing_an_incident_does_not_cancel_an_indefinite_mute(
         )
         session.flush()
 
-        _reopen_closed_incidents(
+        _release_incident_decisions(
             session,
             project_id=project.id,
-            scan_config_id=scan_config_id,
-            rule_id=rule_id,
-            scope_keys=[scope, other_scope],
+            fired_at_by_group=dict.fromkeys((indefinite_id, lapsed_id, acknowledged_id), now),
         )
         session.flush()
 
@@ -377,7 +368,7 @@ def test_indefinitely_muted_groups_stay_suppressed_and_are_never_lapsed(
     ``_suppressed_correlation_group_ids`` is the one place that expires a mute,
     and it is ALREADY null-correct — so this test passes on the code it was
     written against. It is a regression lock, not a reproduction: the instinct
-    when fixing the sibling check in ``_reopen_closed_incidents`` is to make this
+    when fixing the sibling check in ``_release_incident_decisions`` is to make this
     one "symmetric" by writing ``muted_until is None or muted_until <= now``,
     which would expire every indefinite mute on the very next collection while
     every other test still passed and the API still reported the mute as taken.
@@ -431,7 +422,7 @@ def test_indefinitely_muted_groups_stay_suppressed_and_are_never_lapsed(
     assert indefinite in suppressed
     assert states[indefinite] == ("muted", None)
     # A mute with an expiry still runs out here, and reopening it is this
-    # function's job — not _reopen_closed_incidents'.
+    # function's job — not _release_incident_decisions'.
     assert lapsed not in suppressed
     assert states[lapsed] == ("open", None)
     assert still_open not in suppressed

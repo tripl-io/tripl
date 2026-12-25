@@ -377,7 +377,7 @@ export function AlertDeliveryRow({
   const anchoredItemKey = isFocused ? focusItemKey : undefined
   const anchoredItemFound = !!anchoredItemKey
     && !!detail?.items.some(item => alertItemKey(item) === anchoredItemKey)
-  // A delivery carries up to 8 items, so landing on the delivery is not landing
+  // A delivery carries many items, so landing on the delivery is not landing
   // on the row. Scroll to the row when we can find it, and fall back to the
   // delivery when the anchor is stale (an item can be gone, or the link may
   // predate anchors entirely) rather than leaving the reader wherever they were.

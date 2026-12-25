@@ -2,6 +2,7 @@ import uuid
 
 from fastapi import APIRouter, HTTPException
 
+from tripl.api.audit import AuditDep
 from tripl.api.deps import EditorUserDep, SessionDep
 from tripl.schemas.plan_branch import (
     BranchCommentCreate,
@@ -31,7 +32,6 @@ from tripl.schemas.plan_branch import (
 from tripl.schemas.release import BranchTargetVersionResponse, BranchTargetVersionUpdate
 from tripl.schemas.text_filters import FreeTextFilter
 from tripl.services import (
-    audit_service,
     plan_branch_conflicts,
     plan_branch_merge_preview_service,
     plan_branch_merge_service,
@@ -69,20 +69,12 @@ async def list_branches(
 async def create_branch(
     session: SessionDep,
     current_user: EditorUserDep,
+    audit: AuditDep,
     slug: str,
     data: PlanBranchCreate,
 ) -> PlanBranchResponse:
     branch = await plan_branch_service.create_branch(session, slug, data, user_id=current_user.id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="plan_branch.create",
-        target_type="plan_branch",
-        target_id=branch.id,
-        target_name=branch.name,
-        project_slug=slug,
-        payload={"name": branch.name},
-    )
+    await audit("plan_branch.create", branch, payload={"name": branch.name})
     return branch
 
 
@@ -96,27 +88,20 @@ async def get_branch(
 @router.delete("/{branch_id}", status_code=204)
 async def delete_branch(
     session: SessionDep,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
     slug: str,
     branch_id: uuid.UUID,
 ) -> None:
-    existing = await plan_branch_service.get_branch(session, slug, branch_id)
-    await plan_branch_service.delete_branch(session, slug, branch_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="plan_branch.delete",
-        target_type="plan_branch",
-        target_id=branch_id,
-        target_name=existing.name,
-        project_slug=slug,
-    )
+    name = await plan_branch_service.delete_branch(session, slug, branch_id)
+    await audit("plan_branch.delete", target_id=branch_id, target_name=name)
 
 
 @router.post("/{branch_id}/transition", response_model=PlanBranchDetailResponse)
 async def transition_branch(
     session: SessionDep,
     current_user: EditorUserDep,
+    audit: AuditDep,
     slug: str,
     branch_id: uuid.UUID,
     data: BranchTransitionRequest,
@@ -124,14 +109,10 @@ async def transition_branch(
     detail = await plan_branch_service.transition_branch(
         session, slug, branch_id, data.action, user_id=current_user.id
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action=f"plan_branch.{data.action}",
-        target_type="plan_branch",
+    await audit(
+        f"plan_branch.{data.action}",
         target_id=branch_id,
         target_name=detail.name,
-        project_slug=slug,
         payload={"status": detail.status},
     )
     return detail
@@ -140,7 +121,8 @@ async def transition_branch(
 @router.put("/{branch_id}/target-version", response_model=BranchTargetVersionResponse)
 async def set_target_version(
     session: SessionDep,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
     slug: str,
     branch_id: uuid.UUID,
     data: BranchTargetVersionUpdate,
@@ -150,14 +132,10 @@ async def set_target_version(
         session, slug, branch_id, data.target_version
     )
     if change.changed:
-        await audit_service.record(
-            session,
-            user=current_user,
-            action="plan_branch.set_target_version",
-            target_type="plan_branch",
+        await audit(
+            "plan_branch.set_target_version",
             target_id=branch_id,
             target_name=change.branch_name,
-            project_slug=slug,
             payload={
                 "from": change.previous,
                 "to": change.target_version,
@@ -171,6 +149,7 @@ async def set_target_version(
 async def add_reviewer(
     session: SessionDep,
     current_user: EditorUserDep,
+    audit: AuditDep,
     slug: str,
     branch_id: uuid.UUID,
     data: BranchReviewerCreate,
@@ -178,15 +157,8 @@ async def add_reviewer(
     reviewer = await plan_branch_service.add_reviewer(
         session, slug, branch_id, data, actor_user_id=current_user.id
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="plan_branch.add_reviewer",
-        target_type="plan_branch",
-        target_id=branch_id,
-        target_name="",
-        project_slug=slug,
-        payload={"user_id": str(data.user_id)},
+    await audit(
+        "plan_branch.add_reviewer", target_id=branch_id, payload={"user_id": str(data.user_id)}
     )
     return reviewer
 
@@ -194,21 +166,15 @@ async def add_reviewer(
 @router.delete("/{branch_id}/reviewers/{user_id}", status_code=204)
 async def remove_reviewer(
     session: SessionDep,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
     slug: str,
     branch_id: uuid.UUID,
     user_id: uuid.UUID,
 ) -> None:
     await plan_branch_service.remove_reviewer(session, slug, branch_id, user_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="plan_branch.remove_reviewer",
-        target_type="plan_branch",
-        target_id=branch_id,
-        target_name="",
-        project_slug=slug,
-        payload={"user_id": str(user_id)},
+    await audit(
+        "plan_branch.remove_reviewer", target_id=branch_id, payload={"user_id": str(user_id)}
     )
 
 
@@ -223,6 +189,7 @@ async def list_comments(
 async def create_comment(
     session: SessionDep,
     current_user: EditorUserDep,
+    audit: AuditDep,
     slug: str,
     branch_id: uuid.UUID,
     data: BranchCommentCreate,
@@ -230,14 +197,8 @@ async def create_comment(
     comment = await plan_branch_service.create_comment(
         session, slug, branch_id, data, user_id=current_user.id
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="plan_branch.comment_create",
-        target_type="plan_branch",
-        target_id=branch_id,
-        project_slug=slug,
-        payload={"comment_id": str(comment.id)},
+    await audit(
+        "plan_branch.comment_create", target_id=branch_id, payload={"comment_id": str(comment.id)}
     )
     return comment
 
@@ -246,19 +207,14 @@ async def create_comment(
 async def delete_comment(
     session: SessionDep,
     current_user: EditorUserDep,
+    audit: AuditDep,
     slug: str,
     branch_id: uuid.UUID,
     comment_id: uuid.UUID,
 ) -> None:
     await plan_branch_service.delete_comment(session, slug, branch_id, comment_id, current_user)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="plan_branch.comment_delete",
-        target_type="plan_branch",
-        target_id=branch_id,
-        project_slug=slug,
-        payload={"comment_id": str(comment_id)},
+    await audit(
+        "plan_branch.comment_delete", target_id=branch_id, payload={"comment_id": str(comment_id)}
     )
 
 
@@ -302,20 +258,17 @@ async def merge_preview_event(
 @router.post("/{branch_id}/revert", response_model=PlanBranchDiff)
 async def revert_branch_change(
     session: SessionDep,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
     slug: str,
     branch_id: uuid.UUID,
     data: BranchRevertRequest,
 ) -> PlanBranchDiff:
     diff = await plan_branch_revert_service.revert_change(session, slug, branch_id, data)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="plan_branch.revert",
-        target_type="plan_branch",
+    await audit(
+        "plan_branch.revert",
         target_id=branch_id,
         target_name=data.name,
-        project_slug=slug,
         payload={
             "entity_type": data.entity_type,
             "name": data.name,
@@ -330,6 +283,7 @@ async def revert_branch_change(
 async def transfer_branch_changes(
     session: SessionDep,
     current_user: EditorUserDep,
+    audit: AuditDep,
     slug: str,
     branch_id: uuid.UUID,
     data: BranchTransferRequest,
@@ -365,25 +319,17 @@ async def transfer_branch_changes(
             "skipped": [_audit_item(item) for item in result.skipped],
         }
         # Both rows in one commit: the first is left pending, the second lands it.
-        await audit_service.record(
-            session,
-            user=current_user,
-            action="plan_branch.transfer_out",
-            target_type="plan_branch",
+        await audit(
+            "plan_branch.transfer_out",
             target_id=branch_id,
             target_name=outcome.source_name,
-            project_slug=slug,
             payload={**payload, "other_branch_name": result.target_branch_name},
             commit=False,
         )
-        await audit_service.record(
-            session,
-            user=current_user,
-            action="plan_branch.transfer_in",
-            target_type="plan_branch",
+        await audit(
+            "plan_branch.transfer_in",
             target_id=result.target_branch_id,
             target_name=result.target_branch_name or "",
-            project_slug=slug,
             payload={**payload, "other_branch_name": outcome.source_name},
         )
     return result
@@ -422,6 +368,7 @@ async def preview_update_from_main(
 async def update_from_main(
     session: SessionDep,
     current_user: EditorUserDep,
+    audit: AuditDep,
     slug: str,
     branch_id: uuid.UUID,
     data: UpdateFromMainRequest,
@@ -443,14 +390,10 @@ async def update_from_main(
     )
     result = outcome.result
     if result.updated:
-        await audit_service.record(
-            session,
-            user=current_user,
-            action="plan_branch.update_from_main",
-            target_type="plan_branch",
+        await audit(
+            "plan_branch.update_from_main",
             target_id=branch_id,
             target_name=result.branch.name,
-            project_slug=slug,
             payload={
                 "previous_base_revision_id": (
                     str(result.previous_base_revision_id)
@@ -473,6 +416,7 @@ async def update_from_main(
 async def save_branch_resolutions(
     session: SessionDep,
     current_user: EditorUserDep,
+    audit: AuditDep,
     slug: str,
     branch_id: uuid.UUID,
     data: ResolutionBatchCreate,
@@ -481,13 +425,9 @@ async def save_branch_resolutions(
     resolutions = await plan_branch_conflicts.save_resolutions(
         session, slug, branch_id, data.resolutions, user_id=current_user.id
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="plan_branch.resolution_batch_save",
-        target_type="plan_branch",
+    await audit(
+        "plan_branch.resolution_batch_save",
         target_id=branch_id,
-        project_slug=slug,
         payload={
             "count": len(resolutions),
             "entity_count": len({(r.entity_type, r.entity_name) for r in resolutions}),
@@ -500,6 +440,7 @@ async def save_branch_resolutions(
 async def save_branch_resolution(
     session: SessionDep,
     current_user: EditorUserDep,
+    audit: AuditDep,
     slug: str,
     branch_id: uuid.UUID,
     data: ResolutionCreate,
@@ -507,13 +448,9 @@ async def save_branch_resolution(
     resolution = await plan_branch_conflicts.save_resolution(
         session, slug, branch_id, data, user_id=current_user.id
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="plan_branch.resolution_save",
-        target_type="plan_branch",
+    await audit(
+        "plan_branch.resolution_save",
         target_id=branch_id,
-        project_slug=slug,
         payload={"resolution_id": str(resolution.id)},
     )
     return resolution
@@ -522,19 +459,16 @@ async def save_branch_resolution(
 @router.delete("/{branch_id}/resolutions/{resolution_id}", status_code=204)
 async def delete_branch_resolution(
     session: SessionDep,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
     slug: str,
     branch_id: uuid.UUID,
     resolution_id: uuid.UUID,
 ) -> None:
     await plan_branch_conflicts.delete_resolution(session, slug, branch_id, resolution_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="plan_branch.resolution_delete",
-        target_type="plan_branch",
+    await audit(
+        "plan_branch.resolution_delete",
         target_id=branch_id,
-        project_slug=slug,
         payload={"resolution_id": str(resolution_id)},
     )
 
@@ -543,20 +477,17 @@ async def delete_branch_resolution(
 async def merge_branch(
     session: SessionDep,
     current_user: EditorUserDep,
+    audit: AuditDep,
     slug: str,
     branch_id: uuid.UUID,
 ) -> PlanBranchDetailResponse:
     detail = await plan_branch_merge_service.merge_branch(
         session, slug, branch_id, user_id=current_user.id
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="plan_branch.merge",
-        target_type="plan_branch",
+    await audit(
+        "plan_branch.merge",
         target_id=branch_id,
         target_name=detail.name,
-        project_slug=slug,
         payload={"status": detail.status},
     )
     return detail

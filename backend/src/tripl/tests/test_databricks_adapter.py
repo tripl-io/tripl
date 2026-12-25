@@ -58,13 +58,13 @@ from tripl.core.warehouse_types import ComplexKind, TimeKind, classify_complex, 
 from tripl.crypto import encrypt_value
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import MetricAggregation
+from tripl.outbound.safe_http import HttpResponse
 from tripl.schemas.data_source import (
     ConnectionSettingsError,
     DatabricksSettings,
     parse_connection_settings,
 )
 from tripl.services.fact_table_introspection_service import bucket_warehouse_type
-from tripl.services.safe_http import HttpResponse
 from tripl.tests._databricks_fake import _TYPES, FakeConnection, make_adapter
 
 _FROM = datetime(2026, 4, 1, tzinfo=UTC)
@@ -458,23 +458,19 @@ def test_disclosed_batch_sql_is_the_executed_statement() -> None:
 def test_aggregate_breakdown_groups_by_the_folded_value_only() -> None:
     adapter, conn = make_adapter()
     conn.answers = [([], [("event_name", "click")]), ([], [])]
-    adapter.get_time_bucketed_aggregate_breakdown(
+    adapter.get_time_bucketed_multi_aggregate_breakdown(
         _BASE,
         "time",
         "1d",
-        MetricAggregation.sum,
-        "amount",
         "event_name",
-        ["event_name"],
-        [],
-        None,
+        [AggregateSpec("_value", MetricAggregation.sum, "amount")],
         _FROM,
         _TO,
         values_limit=3,
     )
     sql = conn.sql[-1]
     assert "GROUP BY _bucket, _breakdown_value, _is_other ORDER BY" in sql
-    assert "ELSE 'Other' END AS `event_name`" in sql
+    assert "ELSE 'Other' END AS _breakdown_value" in sql
 
 
 # --------------------------------------------------------------------------- #
@@ -588,7 +584,7 @@ def test_oauth_m2m_exchanges_client_credentials_through_safe_http(
         sent.append((method, url, headers, body))
         return HttpResponse(200, json.dumps({"access_token": "tok", "expires_in": 3600}).encode())
 
-    from tripl.services import safe_http
+    from tripl.outbound import safe_http
 
     monkeypatch.setattr(safe_http, "send", fake_send)
     source = _source(auth_type="oauth_m2m")
@@ -609,7 +605,7 @@ def test_oauth_m2m_exchanges_client_credentials_through_safe_http(
 
 
 def test_a_refused_token_request_is_an_actionable_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    from tripl.services import safe_http
+    from tripl.outbound import safe_http
 
     monkeypatch.setattr(safe_http, "send", lambda *_a, **_k: HttpResponse(401, b"{}"))
     provider = databricks_auth.ServicePrincipalCredentials("h", "id", "secret", timeout=5)
@@ -660,7 +656,7 @@ def test_public_hosts_only_refuses_a_private_address(monkeypatch: pytest.MonkeyP
     source = _source()
     source.host = "10.0.0.5.cloud.databricks.com"
     monkeypatch.setattr(
-        "tripl.services.safe_http._resolve",
+        "tripl.outbound.safe_http._resolve",
         lambda *_a, **_k: [(None, None, None, None, ("10.0.0.5", 443))],
     )
     with pytest.raises(WarehouseCapabilityError, match="private or internal address"):

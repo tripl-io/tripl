@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Iterable
 from datetime import datetime, timedelta
 
 from sqlalchemy import String, select, text
@@ -37,6 +38,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from tripl.core.analyzers.release_regression import DEFAULT_WINDOW_DAYS
+from tripl.core.bucketing import to_utc
 from tripl.models.chart_annotation import RELEASE_ANNOTATION_UNIQUE_WHERE, ChartAnnotation
 from tripl.models.domain_enums import ChartAnnotationSource
 from tripl.models.event_metric_breakdown import EventMetricBreakdown
@@ -59,49 +61,71 @@ RELEASE_LABEL_MAX_LENGTH: int = (
 )
 
 
-def _load_version_series(
-    session: Session, config: ScanConfig
-) -> tuple[dict[str, dict[datetime, int]], dict[datetime, int]]:
-    """Per-version and total event-level traffic by bucket, for the loaded slice."""
-    latest_bucket = session.execute(
+def newest_version_bucket(session: Session, config: ScanConfig) -> datetime | None:
+    """The newest bucket the scan has stored for its app-version column."""
+    return session.execute(
         select(sa_func.max(EventMetricBreakdown.bucket)).where(
             EventMetricBreakdown.scan_config_id == config.id,
             EventMetricBreakdown.breakdown_column == config.app_version_column,
         )
     ).scalar()
-    if latest_bucket is None:
-        return {}, {}
+
+
+def is_release(version: str, is_other: bool) -> bool:
+    """Whether a stored version value names a release.
+
+    "Other" and the blank version (a NULL in the version column, stored as
+    ``''``: web, server-side, old SDKs) are traffic, never a release.
+    """
+    return bool(version) and not is_other
+
+
+def fold_version_traffic(
+    rows: Iterable[tuple[str, bool, datetime, int]],
+) -> tuple[dict[str, dict[datetime, int]], dict[datetime, int]]:
+    """Per-release and total traffic by bucket, from event-level rows."""
+    by_version: dict[str, dict[datetime, int]] = {}
+    traffic: dict[datetime, int] = {}
+    for version, is_other, bucket, count in rows:
+        traffic[bucket] = traffic.get(bucket, 0) + count
+        if is_release(version, is_other):
+            series = by_version.setdefault(version, {})
+            series[bucket] = series.get(bucket, 0) + count
+    return by_version, traffic
+
+
+def load_version_series(
+    session: Session,
+    config: ScanConfig,
+    *,
+    time_from: datetime,
+    time_to: datetime | None = None,
+) -> tuple[dict[str, dict[datetime, int]], dict[datetime, int]]:
+    """Per-release and total event-level traffic over ``[time_from, time_to)``."""
+    query = select(
+        EventMetricBreakdown.breakdown_value,
+        EventMetricBreakdown.is_other,
+        EventMetricBreakdown.bucket,
+        sa_func.sum(EventMetricBreakdown.count),
+    ).where(
+        EventMetricBreakdown.scan_config_id == config.id,
+        EventMetricBreakdown.breakdown_column == config.app_version_column,
+        # Event-level rows only: the per-type rows re-count the same events.
+        EventMetricBreakdown.event_id.is_not(None),
+        EventMetricBreakdown.bucket >= time_from,
+    )
+    if time_to is not None:
+        query = query.where(EventMetricBreakdown.bucket < time_to)
     rows = session.execute(
-        select(
-            EventMetricBreakdown.breakdown_value,
-            EventMetricBreakdown.is_other,
-            EventMetricBreakdown.bucket,
-            sa_func.sum(EventMetricBreakdown.count),
-        )
-        .where(
-            EventMetricBreakdown.scan_config_id == config.id,
-            EventMetricBreakdown.breakdown_column == config.app_version_column,
-            # Event-level rows only: the per-type rows re-count the same events.
-            EventMetricBreakdown.event_id.is_not(None),
-            EventMetricBreakdown.bucket >= latest_bucket - RELEASE_ANNOTATION_LOOKBACK,
-        )
-        .group_by(
+        query.group_by(
             EventMetricBreakdown.breakdown_value,
             EventMetricBreakdown.is_other,
             EventMetricBreakdown.bucket,
         )
     ).all()
-
-    by_version: dict[str, dict[datetime, int]] = {}
-    all_traffic: dict[datetime, int] = {}
-    for version, is_other, bucket, count in rows:
-        count = int(count or 0)
-        all_traffic[bucket] = all_traffic.get(bucket, 0) + count
-        if is_other or not version:
-            continue
-        version_buckets = by_version.setdefault(version, {})
-        version_buckets[bucket] = version_buckets.get(bucket, 0) + count
-    return by_version, all_traffic
+    return fold_version_traffic(
+        (version, is_other, to_utc(bucket), int(count)) for version, is_other, bucket, count in rows
+    )
 
 
 def _sync_release_annotations(session: Session, config: ScanConfig) -> int:
@@ -112,7 +136,12 @@ def _sync_release_annotations(session: Session, config: ScanConfig) -> int:
     """
     if not config.app_version_column:
         return 0
-    by_version, all_traffic = _load_version_series(session, config)
+    latest_bucket = newest_version_bucket(session, config)
+    if latest_bucket is None:
+        return 0
+    by_version, all_traffic = load_version_series(
+        session, config, time_from=latest_bucket - RELEASE_ANNOTATION_LOOKBACK
+    )
     if not by_version:
         return 0
 

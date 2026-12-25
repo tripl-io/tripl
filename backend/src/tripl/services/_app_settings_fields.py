@@ -10,6 +10,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Literal
 
+from tripl.services.ai_defaults import (
+    DEFAULT_ALERT_EXPLANATION_SYSTEM_PROMPT,
+    DEFAULT_ASK_SYSTEM_PROMPT,
+    DEFAULT_DESCRIBE_SYSTEM_PROMPT,
+)
+
 # Where the value an owner is looking at actually came from. "default" exists
 # because the badge used to assert "env" for every field with no DB override,
 # which made it useless as evidence: search_embedding_provider read "Env" on an
@@ -101,6 +107,15 @@ AI_FIELDS = (
 )
 
 
+#: The built-in system prompts. Not ``Settings`` fields: no environment variable
+#: delivers them, so these are both their env value and their default.
+PROMPT_DEFAULTS: dict[str, str] = {
+    "describe_system_prompt": DEFAULT_DESCRIBE_SYSTEM_PROMPT,
+    "ask_system_prompt": DEFAULT_ASK_SYSTEM_PROMPT,
+    "alert_explanation_system_prompt": DEFAULT_ALERT_EXPLANATION_SYSTEM_PROMPT,
+}
+
+
 FIELD_SECTIONS: dict[str, tuple[str, ...]] = {
     "runtime": RUNTIME_FIELDS,
     "security": SECURITY_FIELDS,
@@ -144,6 +159,18 @@ REPORTED_FIELDS = EDITABLE_FIELDS | {"search_embedding_base_url", "gcs_photo_cre
 SECRET_FIELDS = frozenset(
     {"ai_api_key", "search_embedding_api_key", "smtp_password", "gcs_photo_credentials_json"}
 )
+
+
+def section_payload(fields: tuple[str, ...], values: Mapping[str, Any]) -> dict[str, Any]:
+    """``fields`` as a settings response shows them: a secret only as ``*_configured``."""
+    return {
+        **{field: values[field] for field in fields if field not in SECRET_FIELDS},
+        **{
+            f"{field.removesuffix('_json')}_configured": bool(values[field])
+            for field in fields
+            if field in SECRET_FIELDS
+        },
+    }
 
 
 # The chat half of the AI section.

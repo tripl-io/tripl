@@ -1,7 +1,7 @@
 """Regression tests for the warehouse adapter layer.
 
 * The in-memory warehouse read only a depth-0
-  ``WHERE``, so the per-metric fact path (which wraps the fact SQL one paren
+  ``WHERE``, so the fact preview path (which wraps the fact SQL one paren
   level down) dropped the fact table's own predicate and disagreed with the
   batched path; a CTE-backed fact source lost its predicate on both.
 * a trailing ``ORDER BY`` / ``LIMIT`` after a top-level
@@ -60,7 +60,7 @@ from tripl.worker.tasks.metrics import schema_drift as metrics_schema_drift
 from tripl.worker.tasks.metrics._fact_conditions import (
     _FactCondition,
     _FactOperand,
-    _resolve_fact_operand_filter,
+    _resolve_batch_operand,
     _resolve_fact_operand_query,
 )
 
@@ -109,8 +109,8 @@ def _completed_operand(fact_table: FactTable) -> _FactOperand:
 
 def _daily_sums(adapter: RowsAdapter, query: str) -> dict[datetime, object]:
     time_from, time_to = ANCHOR - timedelta(days=10), ANCHOR
-    _cols, _json, rows = adapter.get_time_bucketed_aggregate(
-        query, "created_at", "1d", MA.sum, "amount", [], [], None, time_from, time_to
+    _cols, rows = adapter.get_time_bucketed_multi_aggregate(
+        query, "created_at", "1d", [AggregateSpec("_value", MA.sum, "amount")], time_from, time_to
     )
     return {bucket: value for bucket, value in rows}
 
@@ -147,26 +147,28 @@ def _ground_truth(adapter: RowsAdapter, keep: object) -> dict[datetime, float]:
 # --------------------------------------------------------------------------- #
 
 
-def test_per_metric_path_keeps_the_fact_tables_own_where() -> None:
+def test_preview_path_keeps_the_fact_tables_own_where() -> None:
     """The wrapped fact SQL's inner ``WHERE`` is applied, so both paths agree."""
     fact_table = _fact_table(f"{_ORDERS_SQL} WHERE currency = 'USD'")
     operand = _completed_operand(fact_table)
-    per_metric_query = _resolve_fact_operand_query(fact_table, operand, dialect=_DIALECT)
-    batched_filter = _resolve_fact_operand_filter(operand, fact_table=fact_table, dialect=_DIALECT)
-    assert per_metric_query.startswith("SELECT * FROM (")
+    preview_query = _resolve_fact_operand_query(fact_table, operand, dialect=_DIALECT)
+    _measure, batched_filter = _resolve_batch_operand(
+        operand, fact_table=fact_table, allowed_columns={"amount", "status"}, dialect=_DIALECT
+    )
+    assert preview_query.startswith("SELECT * FROM (")
     assert batched_filter is not None
 
     adapter = _adapter()
-    per_metric = _daily_sums(adapter, per_metric_query)
+    preview = _daily_sums(adapter, preview_query)
     batched = _daily_spec_sums(adapter, fact_table.sql, batched_filter)
     truth = _ground_truth(
         adapter, lambda row: row["currency"] == "USD" and row["status"] == "completed"
     )
 
     assert truth, "the fixture holds no completed USD orders in the window"
-    assert set(per_metric) == set(truth) == set(batched)
+    assert set(preview) == set(truth) == set(batched)
     for bucket, value in truth.items():
-        assert per_metric[bucket] == pytest.approx(value), bucket
+        assert preview[bucket] == pytest.approx(value), bucket
         assert batched[bucket] == pytest.approx(value), bucket
 
 
@@ -268,15 +270,11 @@ def test_sum_over_rows_whose_measure_is_all_null_is_a_gap() -> None:
     adapter._events = [dict(template), dict(template)]
     time_from, time_to = ANCHOR - timedelta(days=2), ANCHOR
 
-    _cols, _json, rows = adapter.get_time_bucketed_aggregate(
+    _cols, rows = adapter.get_time_bucketed_multi_aggregate(
         "SELECT * FROM events",
         "event_time",
         "1d",
-        MA.sum,
-        "amount",
-        [],
-        [],
-        None,
+        [AggregateSpec("_value", MA.sum, "amount")],
         time_from,
         time_to,
     )

@@ -13,7 +13,6 @@ import regex
 
 from tripl.core import safe_regex
 from tripl.core.adapters.errors import WarehouseCapabilityError
-from tripl.core.adapters.measure_validator import build_aggregate_sql, validate_measure_column
 from tripl.core.adapters.sql_common import validate_identifier_column
 from tripl.core.json_string_columns import JSON_STRING_UNSUPPORTED
 from tripl.json_paths import extract_json_path, json_scalar_text, split_property_field
@@ -310,8 +309,7 @@ class BaseAdapter(abc.ABC):
       written, never a batch of them. The batched fact path shares one
       breakdown scan between metrics, but it keys that scan on each limited
       metric's own window and ranks over that window, so the set a metric keeps
-      does not depend on which group-mates happen to lag, and it matches the
-      per-metric collectors that stay as its conformance oracle.
+      does not depend on which group-mates happen to lag.
     * The ranking pre-query is the one statement of a chunked collection that
       spans the whole window: chunking bounds the bucketed scans, not the
       ranking. That is the price of one consistent set per collection; it is a
@@ -324,12 +322,12 @@ class BaseAdapter(abc.ABC):
     -----------------------------------------------------
     Every method below that takes ``specs`` returns one cell per spec per
     bucket, and the engines must agree on when that cell is NULL, because NULL
-    is not a value on this path: ``_index_multi_aggregate``
+    is not a value on this path: the fact collector
     (``worker/tasks/metrics/metric_collect.py``) skips NULL cells, so a NULL
     leaves a GAP in the stored series rather than a zero.
 
     * A bucket with NO row matching ``filter_sql`` is that gap. This is what
-      makes the batched path agree with the per-metric path, whose separately
+      makes collection agree with the metric preview, whose separately
       filtered scan returns no row at all for such a bucket.
     * A bucket that HAS matching rows is a data point, even when the aggregate
       over them computes to 0. The presence test is therefore a count of
@@ -527,26 +525,6 @@ class BaseAdapter(abc.ABC):
     def _validate_column(self, column: str) -> str:
         """``column``, if it is a plain identifier the introspected result holds."""
         return validate_identifier_column(column, self._allowed_columns)
-
-    def _quote_ident(self, name: str) -> str:
-        """``name``, already validated, as the dialect's quoted identifier.
-
-        The SQL adapters' shared seam, like ``_query_top_breakdown_values_multi``:
-        every SQL adapter spells it, and the in-memory adapter builds no SQL.
-        """
-        raise NotImplementedError
-
-    def _aggregate_value_sql(self, agg_fn: MetricAggregation, measure_column: str | None) -> str:
-        """The aggregate over the measure column, held to the introspected columns and quoted.
-
-        ``count`` ignores the measure; every other aggregation requires one.
-        """
-        measure_sql: str | None = None
-        if measure_column is not None:
-            measure_sql = self._quote_ident(
-                validate_measure_column(measure_column, self._allowed_columns)
-            )
-        return build_aggregate_sql(agg_fn, measure_sql)
 
     @contextmanager
     def top_n_ranking_window(self, time_from: datetime, time_to: datetime) -> Iterator[None]:
@@ -1194,103 +1172,6 @@ class BaseAdapter(abc.ABC):
         ...
 
     @abc.abstractmethod
-    def get_time_bucketed_aggregate(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        agg_fn: MetricAggregation,
-        measure_column: str | None,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
-        time_from: datetime,
-        time_to: datetime,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        """Time-bucketed AGGREGATE, mirroring get_time_bucketed_counts.
-
-        Computes ``agg_fn`` over ``measure_column`` per time bucket instead of a
-        plain ``count()``. ``count`` ignores ``measure_column`` and aggregates
-        rows; ``count_distinct``/``sum``/``avg``/``min``/``max`` require it. The
-        measure column is validated against the ``get_columns`` allowlist and
-        escaped with the same identifier helper as the count path; literals are
-        escaped identically and there are NO bound parameters.
-
-        Returns (column_names, json_value_names, rows) — the SAME bucketed shape
-        the count methods return, so downstream parsing stays uniform.
-        Row layout: (
-            _bucket, col1_val, ..., json_paths1, ..., keep_json_value1, ...,
-            aggregate_value
-        ), where the final positional column is the aggregate value (the slot
-        the count methods fill with ``count``). The ``keep_json_value`` block is
-        one column per entry of the returned ``json_value_names``, in that
-        order, exactly as on get_time_bucketed_counts.
-        """
-        ...
-
-    @abc.abstractmethod
-    def get_time_bucketed_aggregate_breakdown(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        agg_fn: MetricAggregation,
-        measure_column: str | None,
-        breakdown_column: str,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
-        time_from: datetime,
-        time_to: datetime,
-        values_limit: int | None = None,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        """Time-bucketed aggregate grouped by one breakdown column.
-
-        Mirrors get_time_bucketed_breakdown_counts_multi for a single column,
-        without its ``_breakdown_column`` cell, and emits ``agg_fn`` over
-        ``measure_column`` instead of ``count()``. ``values_limit`` folds the
-        tail into an ``'Other'`` bucket under the top-N contract on
-        :class:`BaseAdapter`, exactly like the count path.
-
-        The breakdown column is grouped by its FOLDED value ONLY. It also
-        occupies its own slot in the regular-column block — ClickHouse,
-        PostgreSQL and BigQuery all reject a ``breakdown_column`` that is not
-        also in ``regular_columns``, and the in-memory adapter accepts either —
-        and that slot repeats the folded value rather than the raw one. Grouping
-        by the raw column as well would give one ``'Other'`` row per raw value
-        that fell into it, which is the one thing the rollup exists to prevent,
-        and would likewise split a nullable column's NULL and ``''`` rows even
-        though both render to ``''``. The sibling
-        get_time_bucketed_multi_aggregate_breakdown never had the problem
-        because it carries no regular columns at all.
-
-        This is therefore the ONE place the "mirrors the count path" sentence
-        above stops holding: get_time_bucketed_breakdown_counts_multi still
-        groups every regular column raw, breakdown included, in all four
-        implementations. That is a different situation rather than the same
-        defect left unfixed — the count path's consumer in
-        ``worker/tasks/metrics/`` re-aggregates its rows in Python under a key
-        that never carries the raw value, so a fan-out there costs rows fetched
-        and nothing else, while THIS method's rows go straight into an upsert
-        whose conflict target is the folded key.
-
-        Repeating the folded value was chosen over dropping the breakdown
-        column from the projection: dropping it would shorten every row and
-        shift the JSON blocks left, and callers read this layout positionally.
-
-        Returns (column_names, json_value_names, rows).
-        Row layout: (
-            _bucket, _breakdown_value, _is_other,
-            col1_val, ..., json_paths1, ..., keep_json_value1, ...,
-            aggregate_value
-        ), where the ``col_val`` for ``breakdown_column`` equals
-        ``_breakdown_value``.
-        """
-        ...
-
-    @abc.abstractmethod
     def get_time_bucketed_multi_aggregate(
         self,
         base_query: str,
@@ -1313,14 +1194,17 @@ class BaseAdapter(abc.ABC):
         Each spec becomes one conditional/plain aggregate column aliased by its
         ``key``. The measure/distinct column is validated against the
         ``get_columns`` allowlist and escaped with the same identifier helper as
-        the single-aggregate path; ``filter_sql`` is a pre-validated boolean
+        the count path; ``filter_sql`` is a pre-validated boolean
         fragment injected as-is to form a conditional aggregate. There are NO
         bound parameters.
 
         Returns (column_names, rows) where ``column_names`` is
         ``["bucket", spec1.key, spec2.key, ...]`` and each row is
-        ``(bucket, k1_value, k2_value, ...)``. Unlike the single-aggregate
-        method, this does NOT return a json_value_names element.
+        ``(bucket, k1_value, k2_value, ...)``.
+
+        A ``key`` becomes the SQL output alias. ClickHouse resolves an alias inside
+        the aggregate it names, so a key equal to a source column would nest the
+        aggregate in itself; callers use a ``_``-prefixed key no measure carries.
         """
         ...
 
@@ -1364,18 +1248,15 @@ class BaseAdapter(abc.ABC):
         Like get_time_bucketed_multi_aggregate but additionally groups by
         ``breakdown_column``. ``values_limit`` folds the tail into an ``'Other'``
         rollup row (``is_other = 1``) under the top-N contract on
-        :class:`BaseAdapter`, identically to the single breakdown method
-        get_time_bucketed_aggregate_breakdown. This docstring used to restate
-        that cut and restated it wrongly — it promised the top ``values_limit``
-        while every implementation kept one fewer — which is why the number now
-        lives in exactly one place and each method only points at it.
+        :class:`BaseAdapter`, exactly like the count path. The FOLDED value is the
+        grouping key and the raw column never is: grouping by it as well would
+        give one ``'Other'`` row per raw value behind the rollup, and would split
+        a nullable column's NULL and ``''`` rows though both render to ``''``.
 
         Returns (column_names, rows) where ``column_names`` is
         ``["bucket", "breakdown_value", "is_other", spec1.key, spec2.key, ...]``
         and each row is
-        ``(bucket, breakdown_value, is_other, k1_value, k2_value, ...)``. Unlike
-        the single-aggregate method, this does NOT return a json_value_names
-        element.
+        ``(bucket, breakdown_value, is_other, k1_value, k2_value, ...)``.
         """
         ...
 

@@ -141,7 +141,7 @@ def _public_or_refuse(hostname: str, port: int) -> str | None:
     """
     from tripl.config import settings
     from tripl.core.adapters.errors import WarehouseCapabilityError
-    from tripl.services.safe_http import PrivateHostError, public_address
+    from tripl.outbound.safe_http import PrivateHostError, public_address
 
     if not settings.public_hosts_only:
         return None

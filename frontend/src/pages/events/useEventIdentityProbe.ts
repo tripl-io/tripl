@@ -12,7 +12,7 @@ export interface IdentityHolder {
 }
 
 /** An event this form created, with the type it was created under: identities
- *  are unique per event type (`_event_holding_scan_identity` keys on both), so
+ *  are unique per event type (`_identities_already_held` keys on both), so
  *  a name taken under one type is still free under another. */
 export interface CreatedIdentity extends IdentityHolder {
   eventTypeId: string
@@ -64,7 +64,7 @@ export function useEventIdentityProbe({
     )
     if (mine) return mine
     if (probedName !== completedName || !identityProbe) return null
-    // The server applied the two arms of `_event_holding_scan_identity`: an
+    // The server applied the two arms of `_identities_already_held`: an
     // event answering to this identity, or one with no identity yet whose name
     // the next scan will adopt as one.
     const holder = identityProbe.items.find(item => item.identity === probedName)

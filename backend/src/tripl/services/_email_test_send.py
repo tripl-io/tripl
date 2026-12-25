@@ -14,6 +14,7 @@ to ``asyncio.to_thread``.
 from __future__ import annotations
 
 from tripl.alerting_validation import validate_email_address, validate_sender_address
+from tripl.outbound import smtp
 from tripl.services.app_settings_service import EmailConfig
 
 TEST_SUBJECT = "tripl SMTP test"
@@ -48,9 +49,12 @@ def send_test_email(*, email_config: EmailConfig, recipient: str) -> None:
     validate_sender_address(email_config.smtp_from_address)
     address = validate_email_address(recipient)
 
-    # Lazy: keeps the worker's email module off the API's import path. The same
-    # transport account mail uses (``account_mail.send``), but a failure raises
-    # here: reporting it is the point of the test.
-    from tripl.worker.tasks.alerts_channels import send_with_config
-
-    send_with_config(email_config, recipients=[address], subject=TEST_SUBJECT, body=TEST_BODY)
+    # The transport account mail uses (``account_mail.send``), but a failure
+    # raises here: reporting it is the point of the test.
+    smtp.send(
+        relay=email_config,
+        from_address=email_config.smtp_from_address,
+        recipients=[address],
+        subject=TEST_SUBJECT,
+        body=TEST_BODY,
+    )

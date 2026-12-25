@@ -1,10 +1,5 @@
 """Phase 1 of metrics collection: catalog sync via the scan pipeline.
 
-Extracted verbatim from ``collect_metrics`` in ``tasks.py``.  The cardinality
-analyzers and ``generate_events`` are passed in as callables so that tests
-monkey-patching them on the ``tasks`` module keep taking effect (``tasks``
-forwards its module globals at call time).
-
 Phase 1 also samples the observed values of JSON-path variables, which is not
 the scan pipeline's own work but has to happen here: it is the one point in a
 collection job that runs ONCE, before the per-chunk metric loop, so a replay's
@@ -20,11 +15,10 @@ import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import ColumnElement, Text, exists, or_, select
-from sqlalchemy import cast as sa_cast
 from sqlalchemy import func as sa_func
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tripl.core.adapters.base import BaseAdapter, ColumnInfo
@@ -34,8 +28,13 @@ from tripl.core.analyzers._event_generator_variables import (
     VariableIndex,
 )
 from tripl.core.analyzers._json_object_properties import is_object_property
-from tripl.core.analyzers.cardinality import BreakdownAnalysis, _is_json_type
-from tripl.core.analyzers.event_generator import GenerationResult
+from tripl.core.analyzers.cardinality import (
+    BreakdownAnalysis,
+    _is_json_type,
+    analyze_cardinality,
+    analyze_cardinality_grouped,
+)
+from tripl.core.analyzers.event_generator import GenerationResult, generate_events
 from tripl.core.analyzers.event_plan import OBJECT_PROPERTY_SCHEMA
 from tripl.core.intervals import INTERVALS
 from tripl.core.json_string_columns import scan_source_query
@@ -51,14 +50,12 @@ from tripl.core.scan_setup_preset import is_event_properties_preset
 from tripl.json_paths import decode_json_path_value, format_json_path_value
 from tripl.models.event import Event
 from tripl.models.event_type import EventType
-from tripl.models.field_definition import FieldDefinition
 from tripl.models.scan_config import ScanConfig
 from tripl.models.variable import Variable
 from tripl.models.variable_value import VariableValue
 from tripl.worker.tasks._errors import NO_EVENT_NAMING_MSG, ScanError
 from tripl.worker.tasks.metrics.generation import (
     _build_variable_lookup,
-    _ensure_event_type_with_fields,
     _load_existing_generation_results,
     groups_in_scan,
 )
@@ -66,6 +63,7 @@ from tripl.worker.tasks.metrics.schema_drift import (
     _detect_event_type_drift,
     _detect_field_contract_violations,
 )
+from tripl.worker.utils.event_types import ensure_event_type_with_fields
 from tripl.worker.utils.scan_naming import scan_group_column
 from tripl.worker.utils.scan_preset import ensure_preset_event_type
 
@@ -109,61 +107,6 @@ _TYPE_BACKFILL_PER_RUN = 50
 # Matches the replay sampler's limit in ``tasks``; both are a guard against a
 # pathological document, not a tuning knob.
 _PATH_DISCOVERY_LIMIT = 2000
-
-
-class _AnalyzeCardinalityFn(Protocol):
-    def __call__(
-        self,
-        adapter: BaseAdapter,
-        base_query: str,
-        columns: list[ColumnInfo],
-        threshold: int = 100,
-        json_value_paths: dict[str, list[str]] | None = None,
-        time_column: str | None = None,
-        time_from: datetime | None = None,
-        time_to: datetime | None = None,
-        row_limit: int = 50000,
-        **kwargs: object,
-    ) -> BreakdownAnalysis: ...
-
-
-class _AnalyzeCardinalityGroupedFn(Protocol):
-    def __call__(
-        self,
-        adapter: BaseAdapter,
-        base_query: str,
-        columns: list[ColumnInfo],
-        group_column: str,
-        threshold: int = 100,
-        json_value_paths: dict[str, list[str]] | None = None,
-        time_column: str | None = None,
-        time_from: datetime | None = None,
-        time_to: datetime | None = None,
-        row_limit: int = 50000,
-        **kwargs: object,
-    ) -> tuple[list[str], dict[str, BreakdownAnalysis]]: ...
-
-
-class _GenerateEventsFn(Protocol):
-    def __call__(
-        self,
-        session: Session,
-        project_id: uuid.UUID,
-        event_type_id: uuid.UUID,
-        analysis: BreakdownAnalysis,
-        field_definitions: dict[str, FieldDefinition],
-        cardinality_threshold: int = 100,
-        event_type_column: str | None = None,
-        time_column: str | None = None,
-        event_name_format: str | None = None,
-        event_group_rules: Sequence[Mapping[str, object]] | None = None,
-        reserved_columns: Collection[str] | None = None,
-        max_events: int = 10000,
-        scan_config_id: uuid.UUID | None = None,
-        json_path_samples: Mapping[str, Mapping[str, Sequence[str]]] | None = None,
-        record_observations: bool = True,
-        create_events: bool = True,
-    ) -> GenerationResult: ...
 
 
 @dataclass(frozen=True)
@@ -239,11 +182,86 @@ class CatalogSyncResult:
     replay_events: list[Event] = field(default_factory=list)
 
 
+def _branch_variables(
+    session: Session, *, project_id: uuid.UUID, branch_id: uuid.UUID | None
+) -> list[Variable]:
+    """The branch's variables in a stable order, as the database holds them now.
+
+    ``populate_existing``: a run reads them once to choose what to sample and
+    again after the warehouse answered, and a type a person set in between must
+    be the one its helpers see.
+    """
+    query = select(Variable).where(Variable.project_id == project_id)
+    if branch_id is not None:
+        query = query.where(Variable.branch_id == branch_id)
+    return list(
+        session.execute(
+            query.order_by(Variable.source_name, Variable.id).execution_options(
+                populate_existing=True
+            )
+        ).scalars()
+    )
+
+
+@dataclass(frozen=True)
+class _ObservedRange:
+    """The smallest and largest ``observed_count`` over one variable's contexts."""
+
+    lowest: int
+    highest: int
+
+
+def _observed_ranges(
+    session: Session, *, project_id: uuid.UUID, branch_id: uuid.UUID | None
+) -> dict[uuid.UUID, _ObservedRange]:
+    """Per variable; one with no contexts at all is absent."""
+    query = (
+        select(
+            VariableValue.variable_id,
+            sa_func.min(VariableValue.observed_count),
+            sa_func.max(VariableValue.observed_count),
+        )
+        .where(VariableValue.project_id == project_id)
+        .group_by(VariableValue.variable_id)
+    )
+    if branch_id is not None:
+        query = query.where(VariableValue.branch_id == branch_id)
+    return {
+        variable_id: _ObservedRange(lowest, highest)
+        for variable_id, lowest, highest in session.execute(query)
+    }
+
+
+def _json_paths_of(variable: Variable, json_columns: Collection[str]) -> list[tuple[str, str]]:
+    """``(column, path)`` for each warehouse identity over one of ``json_columns``."""
+    split = (token.partition(".") for token in VariableIndex.source_tokens_of(variable))
+    return [(column, path) for column, _, path in split if path and column in json_columns]
+
+
+def _sampled_as[T](variable: Variable, by_token: Mapping[str, T]) -> T | None:
+    """The entry of the first warehouse identity of ``variable`` that has one."""
+    return next(
+        (
+            by_token[token]
+            for token in VariableIndex.source_tokens_of(variable)
+            if token in by_token
+        ),
+        None,
+    )
+
+
+def _by_token[T](by_column: Mapping[str, Mapping[str, T]]) -> dict[str, T]:
+    return {
+        f"{column}.{path}": value
+        for column, paths in by_column.items()
+        for path, value in paths.items()
+    }
+
+
 def _unfilled_json_path_candidates(
-    session: Session,
+    variables: Sequence[Variable],
+    observed: Mapping[uuid.UUID, _ObservedRange],
     *,
-    project_id: uuid.UUID,
-    branch_id: uuid.UUID | None,
     json_columns: Collection[str],
 ) -> list[tuple[str, str]]:
     """``(column, path)`` pairs whose variable still has a context to fill.
@@ -291,44 +309,18 @@ def _unfilled_json_path_candidates(
     The sampling stays self-extinguishing, one context later than it used to be:
     a variable enters the candidate set once its first (empty) context exists and
     leaves it once every context it has is observed, so a project that has
-    converged pays the two indexed queries below and issues no warehouse call at
+    converged pays the two indexed queries it is fed from and issues no warehouse call at
     all.
     """
-    variable_query = select(Variable).where(Variable.project_id == project_id)
-    if branch_id is not None:
-        variable_query = variable_query.where(Variable.branch_id == branch_id)
-    variables = list(session.execute(variable_query).scalars())
-    if not variables:
-        return []
-
-    # MIN over a variable's contexts: 0 means at least one of them is still
-    # unfilled. A variable with no contexts at all is absent from the map and is
-    # NOT a candidate — no event field references its token, so there is no row
-    # a sample could fill (the ring-bloat measurement in the docstring).
-    lowest_observed_query = (
-        select(VariableValue.variable_id, sa_func.min(VariableValue.observed_count))
-        .where(VariableValue.project_id == project_id)
-        .group_by(VariableValue.variable_id)
-    )
-    if branch_id is not None:
-        lowest_observed_query = lowest_observed_query.where(VariableValue.branch_id == branch_id)
-    lowest_observed: dict[uuid.UUID, int] = {
-        variable_id: lowest for variable_id, lowest in session.execute(lowest_observed_query)
-    }
-
     candidates: set[tuple[str, str]] = set()
     for variable in variables:
-        lowest = lowest_observed.get(variable.id)
-        if variable.excluded_from_scans or lowest is None or lowest > 0:
-            continue
-        for token in VariableIndex.source_tokens_of(variable):
-            column, _, path = token.partition(".")
-            if path and column in json_columns:
-                candidates.add((column, path))
+        contexts = observed.get(variable.id)
+        if not variable.excluded_from_scans and contexts is not None and contexts.lowest <= 0:
+            candidates.update(_json_paths_of(variable, json_columns))
     return sorted(candidates)
 
 
-def _untyped_scan_variable_filters() -> tuple[ColumnElement[bool], ...]:
+def _is_untyped_scan_variable(variable: Variable) -> bool:
     """A scan-minted variable nobody has typed yet (F23.4).
 
     Still the scan's own ``string`` with no schema and the scan's description,
@@ -336,23 +328,17 @@ def _untyped_scan_variable_filters() -> tuple[ColumnElement[bool], ...]:
     so the variables sampled for a type are exactly the ones a type may land on.
     """
     return (
-        Variable.variable_type == "string",
-        # SQL NULL, or the JSON ``null`` a row copied before the column
-        # stored None as NULL still holds.
-        or_(
-            Variable.json_schema.is_(None),
-            sa_cast(Variable.json_schema, Text) == "null",
-        ),
-        Variable.description == SCAN_PROVENANCE_DESCRIPTION,
-        Variable.excluded_from_scans.is_(False),
+        variable.variable_type == "string"
+        and variable.json_schema is None
+        and variable.description == SCAN_PROVENANCE_DESCRIPTION
+        and not variable.excluded_from_scans
     )
 
 
 def _type_backfill_candidates(
-    session: Session,
+    variables: Sequence[Variable],
+    observed: Mapping[uuid.UUID, _ObservedRange],
     *,
-    project_id: uuid.UUID,
-    branch_id: uuid.UUID | None,
     json_columns: Collection[str],
     limit: int = _TYPE_BACKFILL_PER_RUN,
 ) -> list[tuple[str, str]]:
@@ -363,7 +349,7 @@ def _type_backfill_candidates(
     contexts were all filled before scans inferred types is never asked about
     again and keeps the placeholder ``string``; this is the catch-up for it.
 
-    A candidate is untyped and scan-owned (``_untyped_scan_variable_filters``),
+    A candidate is untyped and scan-owned (``_is_untyped_scan_variable``),
     has a JSON-path identity over this query's columns, has at least one
     OBSERVED context — an unused variable has nothing to type, and unused ones
     are the 1545-of-1777 bulk ``_unfilled_json_path_candidates`` documents —
@@ -380,44 +366,24 @@ def _type_backfill_candidates(
     (``variable_service.update_variable``), and a person can always set the type
     by hand.
 
-    At most ``limit`` variables, in a stable order, so a capped batch never
-    skips anyone: the ones it takes are stamped and the next run takes the next.
+    At most ``limit`` variables, in the order of ``variables``, so a capped batch
+    never skips anyone: the ones it takes are stamped and the next run takes the
+    next.
     """
-    observed = exists().where(
-        VariableValue.variable_id == Variable.id,
-        VariableValue.observed_count > 0,
-    )
-    query = (
-        select(Variable)
-        .where(
-            Variable.project_id == project_id,
-            Variable.type_checked_at.is_(None),
-            *_untyped_scan_variable_filters(),
-            observed,
-        )
-        .order_by(Variable.source_name, Variable.id)
-    )
-    if branch_id is not None:
-        query = query.where(Variable.branch_id == branch_id)
-    candidates: list[tuple[str, str]] = []
-    taken = 0
-    for variable in session.execute(query).scalars():
-        paths = [
-            (column, path)
-            for column, _, path in (
-                token.partition(".") for token in VariableIndex.source_tokens_of(variable)
-            )
-            if path and column in json_columns
-        ]
-        if not paths:
-            # Not a path over this config's columns: the config that has the
-            # column checks it.
-            continue
-        candidates.extend(paths)
-        taken += 1
-        if taken >= limit:
+    batch: list[list[tuple[str, str]]] = []
+    for variable in variables:
+        if len(batch) >= limit:
             break
-    return candidates
+        contexts = observed.get(variable.id)
+        if contexts is None or contexts.highest <= 0:
+            continue
+        if variable.type_checked_at is not None or not _is_untyped_scan_variable(variable):
+            continue
+        # No path over this config's columns: the config that has the column
+        # checks it.
+        if paths := _json_paths_of(variable, json_columns):
+            batch.append(paths)
+    return [pair for paths in batch for pair in paths]
 
 
 def _scheduled_tick(config: ScanConfig, *, fallback: timedelta) -> timedelta:
@@ -541,19 +507,14 @@ def _collect_json_path_samples(
     if not json_columns:
         return JsonPathSampling()
 
-    branch_id = main_branch_id(session, config.project_id)
-    candidates = _unfilled_json_path_candidates(
-        session,
-        project_id=config.project_id,
-        branch_id=branch_id,
-        json_columns=json_columns,
+    project_id = config.project_id
+    branch_id = main_branch_id(session, project_id)
+    variables = _branch_variables(session, project_id=project_id, branch_id=branch_id)
+    observed = (
+        _observed_ranges(session, project_id=project_id, branch_id=branch_id) if variables else {}
     )
-    backfill = _type_backfill_candidates(
-        session,
-        project_id=config.project_id,
-        branch_id=branch_id,
-        json_columns=json_columns,
-    )
+    candidates = _unfilled_json_path_candidates(variables, observed, json_columns=json_columns)
+    backfill = _type_backfill_candidates(variables, observed, json_columns=json_columns)
     if not candidates and not backfill:
         return JsonPathSampling()
 
@@ -576,9 +537,12 @@ def _collect_json_path_samples(
     # Whole objects are asked for only when an object property is in this
     # run's slice: every path is a leaf otherwise, and so is every sampler that
     # predates object properties (F23.4e).
-    object_tokens = _object_property_tokens(
-        session, project_id=config.project_id, branch_id=branch_id
-    )
+    object_tokens = {
+        token
+        for variable in variables
+        if is_object_property(variable)
+        for token in VariableIndex.source_tokens_of(variable)
+    }
     wants_objects = any(
         f"{column}.{path}" in object_tokens for column, paths in wanted.items() for path in paths
     )
@@ -673,28 +637,8 @@ def _collect_json_path_samples(
     )
 
 
-def _object_property_tokens(
-    session: Session, *, project_id: uuid.UUID, branch_id: uuid.UUID | None
-) -> set[str]:
-    """Warehouse tokens of the object properties (``is_object_property``)."""
-    query = select(Variable).where(
-        Variable.project_id == project_id, Variable.variable_type == "json"
-    )
-    if branch_id is not None:
-        query = query.where(Variable.branch_id == branch_id)
-    return {
-        token
-        for variable in session.execute(query).scalars()
-        if is_object_property(variable)
-        for token in VariableIndex.source_tokens_of(variable)
-    }
-
-
 def _apply_inferred_types(
-    session: Session,
-    *,
-    project_id: uuid.UUID,
-    branch_id: uuid.UUID | None,
+    variables: Sequence[Variable],
     types: Mapping[str, Mapping[str, tuple[str, dict[str, Any] | None]]],
 ) -> int:
     """Give scan-minted JSON-path variables the type their samples show (F23.4).
@@ -714,30 +658,17 @@ def _apply_inferred_types(
     first sampled objects (F23.4e).
     """
     wanted = {
-        f"{column}.{path}": inferred
-        for column, paths in types.items()
-        for path, inferred in paths.items()
+        token: inferred
+        for token, inferred in _by_token(types).items()
         if inferred != ("string", None)
     }
     if not wanted:
         return 0
-    typed = _refine_object_properties(
-        session, project_id=project_id, branch_id=branch_id, wanted=wanted
-    )
-    query = select(Variable).where(
-        Variable.project_id == project_id, *_untyped_scan_variable_filters()
-    )
-    if branch_id is not None:
-        query = query.where(Variable.branch_id == branch_id)
-    for variable in session.execute(query).scalars():
-        inferred = next(
-            (
-                wanted[token]
-                for token in VariableIndex.source_tokens_of(variable)
-                if token in wanted
-            ),
-            None,
-        )
+    typed = _refine_object_properties(variables, wanted)
+    for variable in variables:
+        if not _is_untyped_scan_variable(variable):
+            continue
+        inferred = _sampled_as(variable, wanted)
         if inferred is None:
             continue
         variable.variable_type, variable.json_schema = inferred[0], copy.deepcopy(inferred[1])
@@ -745,13 +676,7 @@ def _apply_inferred_types(
     return typed
 
 
-def _mark_type_checked(
-    session: Session,
-    *,
-    project_id: uuid.UUID,
-    branch_id: uuid.UUID | None,
-    tokens: Collection[str],
-) -> int:
+def _mark_type_checked(variables: Sequence[Variable], tokens: Collection[str]) -> int:
     """Stamp the untyped variables on this run's sampled paths as checked.
 
     After ``_apply_inferred_types``, so a variable typed this run has already
@@ -759,18 +684,11 @@ def _mark_type_checked(
     mixed or empty leaves it here. Only the timestamp is written, never a type
     or a schema. Returns how many variables were stamped.
     """
-    if not tokens:
-        return 0
-    query = select(Variable).where(
-        Variable.project_id == project_id,
-        Variable.type_checked_at.is_(None),
-        *_untyped_scan_variable_filters(),
-    )
-    if branch_id is not None:
-        query = query.where(Variable.branch_id == branch_id)
     now = datetime.now(UTC)
     stamped = 0
-    for variable in session.execute(query).scalars():
+    for variable in variables:
+        if variable.type_checked_at is not None or not _is_untyped_scan_variable(variable):
+            continue
         if any(token in tokens for token in VariableIndex.source_tokens_of(variable)):
             variable.type_checked_at = now
             stamped += 1
@@ -778,10 +696,7 @@ def _mark_type_checked(
 
 
 def _refine_object_properties(
-    session: Session,
-    *,
-    project_id: uuid.UUID,
-    branch_id: uuid.UUID | None,
+    variables: Sequence[Variable],
     wanted: Mapping[str, tuple[str, dict[str, Any] | None]],
 ) -> int:
     """Give each untouched object property the sub-schema its samples show.
@@ -789,25 +704,17 @@ def _refine_object_properties(
     Untouched: ``json`` with exactly the bare object schema, the scan's
     description, not excluded. Once it holds a sub-schema this never runs for
     it again; later samples that disagree are key drift (``type_findings``).
-    The schema is compared in Python: ``json = json`` has no operator on
-    PostgreSQL's ``json`` type.
     """
-    query = select(Variable).where(
-        Variable.project_id == project_id,
-        Variable.variable_type == "json",
-        Variable.description == SCAN_PROVENANCE_DESCRIPTION,
-        Variable.excluded_from_scans.is_(False),
-    )
-    if branch_id is not None:
-        query = query.where(Variable.branch_id == branch_id)
     refined = 0
-    for variable in session.execute(query).scalars():
-        if variable.json_schema != OBJECT_PROPERTY_SCHEMA:
+    for variable in variables:
+        if (
+            variable.variable_type != "json"
+            or variable.json_schema != OBJECT_PROPERTY_SCHEMA
+            or variable.description != SCAN_PROVENANCE_DESCRIPTION
+            or variable.excluded_from_scans
+        ):
             continue
-        inferred = next(
-            (wanted[t] for t in VariableIndex.source_tokens_of(variable) if t in wanted),
-            None,
-        )
+        inferred = _sampled_as(variable, wanted)
         if inferred is None or inferred[1] is None or inferred[1].get("type") != "object":
             continue
         if inferred[1] == OBJECT_PROPERTY_SCHEMA:
@@ -819,9 +726,9 @@ def _refine_object_properties(
 
 def _detect_type_drifts(
     session: Session,
+    variables: Sequence[Variable],
     *,
     project_id: uuid.UUID,
-    branch_id: uuid.UUID | None,
     scan_config_id: uuid.UUID,
     types: Mapping[str, Mapping[str, tuple[str, dict[str, Any] | None]]],
     objects: Mapping[str, Mapping[str, Sequence[Mapping[str, Any]]]] | None = None,
@@ -834,30 +741,14 @@ def _detect_type_drifts(
     agrees with its samples and is not reported. ``objects`` are the sampled
     objects an object property's key drift is judged on.
     """
-    observed = {
-        f"{column}.{path}": inferred
-        for column, paths in types.items()
-        for path, inferred in paths.items()
-    }
-    mixed = {
-        f"{column}.{path}": inferred
-        for column, paths in (mixed_objects or {}).items()
-        for path, inferred in paths.items()
-    }
+    observed = _by_token(types)
+    mixed = _by_token(mixed_objects or {})
     if not observed and not mixed:
         return 0
-    query = select(Variable).where(Variable.project_id == project_id)
-    if branch_id is not None:
-        query = query.where(Variable.branch_id == branch_id)
-    variables = list(session.execute(query).scalars())
     findings = type_findings(
         variables,
         observed,
-        object_samples={
-            f"{column}.{path}": values
-            for column, paths in (objects or {}).items()
-            for path, values in paths.items()
-        },
+        object_samples=_by_token(objects or {}),
         mixed_objects=mixed,
     )
     # Only what ``type_findings`` judges: an agreeing scan counts toward
@@ -878,6 +769,114 @@ def _detect_type_drifts(
     )
 
 
+def _type_sampled_variables(
+    session: Session, config: ScanConfig, sampling: JsonPathSampling
+) -> JsonPathSampling:
+    """Type the sampled variables, stamp them checked, and report type drift.
+
+    In that order: the later steps judge the types the first one wrote.
+    """
+    if not sampling.type_checked_paths:
+        return sampling
+    variables = _branch_variables(
+        session,
+        project_id=config.project_id,
+        branch_id=main_branch_id(session, config.project_id),
+    )
+    return dataclasses.replace(
+        sampling,
+        variables_typed=_apply_inferred_types(variables, sampling.types),
+        variables_type_checked=_mark_type_checked(variables, sampling.type_checked_paths),
+        type_drifts_detected=_detect_type_drifts(
+            session,
+            variables,
+            project_id=config.project_id,
+            scan_config_id=config.id,
+            types=sampling.types,
+            objects=sampling.objects,
+            mixed_objects=sampling.mixed_objects,
+        ),
+    )
+
+
+def _analyses(
+    adapter: BaseAdapter,
+    config: ScanConfig,
+    columns: list[ColumnInfo],
+    *,
+    group_column: str | None,
+    json_value_path_map: dict[str, list[str]],
+    window: TimeWindow | None,
+    row_limit: int,
+) -> dict[str | None, BreakdownAnalysis]:
+    """The column analysis per event type name, or one under ``None`` when ungrouped."""
+    time_from, time_to = window or (None, None)
+    if group_column is None:
+        analysis = analyze_cardinality(
+            adapter,
+            scan_source_query(adapter, config),
+            columns,
+            threshold=config.cardinality_threshold,
+            json_value_paths=json_value_path_map,
+            time_column=config.time_column if window else None,
+            time_from=time_from,
+            time_to=time_to,
+            row_limit=row_limit,
+        )
+        analyses: dict[str | None, BreakdownAnalysis] = {None: analysis}
+        subject = "The scan query reached the"
+    else:
+        group_values, grouped = analyze_cardinality_grouped(
+            adapter,
+            scan_source_query(adapter, config),
+            columns,
+            group_column=group_column,
+            threshold=config.cardinality_threshold,
+            json_value_paths=json_value_path_map,
+            time_column=config.time_column if window else None,
+            time_from=time_from,
+            time_to=time_to,
+            row_limit=row_limit,
+        )
+        analyses = {name: grouped[name] for name in group_values}
+        subject = "Grouped scan query reached"
+        logger.info(f"Grouped scan: {len(group_values)} groups for {group_column!r}")
+    if any(getattr(analysis, "row_limit_reached", False) for analysis in analyses.values()):
+        # ScanError, not ValueError: the message names the setting to change,
+        # and user_facing_error only surfaces ScanError verbatim.
+        msg = (
+            f"{subject} configured row limit "
+            f"({row_limit}); increase scan_row_limit to avoid partial generation"
+        )
+        raise ScanError(msg)
+    return analyses
+
+
+def _planned_event_type(
+    session: Session, config: ScanConfig, name: str | None, *, branch_id: uuid.UUID | None
+) -> EventType | None:
+    """The event type as the plan has it before this sync touches it.
+
+    By ``name`` for a group, where ``None`` means the plan has no such type yet;
+    without one, the type the config chose, which must exist.
+    """
+    if name is None:
+        event_type = session.get(EventType, config.event_type_id)
+        if event_type is None:
+            msg = f"EventType {config.event_type_id} not found"
+            raise ValueError(msg)
+        return event_type
+    # Catalog sync targets the main plan; a working branch deep-copies
+    # event types under the same names, so the lookup is branch-scoped.
+    return session.execute(
+        select(EventType).where(
+            EventType.project_id == config.project_id,
+            EventType.branch_id == branch_id,
+            EventType.name == name,
+        )
+    ).scalar_one_or_none()
+
+
 def sync_catalog(
     session: Session,
     *,
@@ -892,9 +891,6 @@ def sync_catalog(
     time_to_dt: datetime,
     catalog_scan_window: TimeWindow | None,
     is_replay: bool,
-    analyze_cardinality_fn: _AnalyzeCardinalityFn,
-    analyze_cardinality_grouped_fn: _AnalyzeCardinalityGroupedFn,
-    generate_events_fn: _GenerateEventsFn,
     record_field_observations: bool = True,
 ) -> CatalogSyncResult:
     """Sync the catalog from one collection's scan, or load it on a replay.
@@ -943,32 +939,7 @@ def sync_catalog(
             time_from_dt=time_from_dt,
             time_to_dt=time_to_dt,
         )
-        sampling_branch_id = main_branch_id(session, config.project_id)
-        variables_typed = _apply_inferred_types(
-            session,
-            project_id=config.project_id,
-            branch_id=sampling_branch_id,
-            types=out.json_path_sampling.types,
-        )
-        out.json_path_sampling = dataclasses.replace(
-            out.json_path_sampling,
-            variables_typed=variables_typed,
-            variables_type_checked=_mark_type_checked(
-                session,
-                project_id=config.project_id,
-                branch_id=sampling_branch_id,
-                tokens=out.json_path_sampling.type_checked_paths,
-            ),
-            type_drifts_detected=_detect_type_drifts(
-                session,
-                project_id=config.project_id,
-                branch_id=sampling_branch_id,
-                scan_config_id=config.id,
-                types=out.json_path_sampling.types,
-                objects=out.json_path_sampling.objects,
-                mixed_objects=out.json_path_sampling.mixed_objects,
-            ),
-        )
+        out.json_path_sampling = _type_sampled_variables(session, config, out.json_path_sampling)
     json_path_samples: dict[str, dict[str, list[str]]] = out.json_path_sampling.samples
 
     if not is_replay and is_event_properties_preset(config.setup_preset):
@@ -994,56 +965,35 @@ def sync_catalog(
             "Metrics replay: skipped catalog sync and loaded %s existing event mapping(s)",
             replay_event_mappings,
         )
-    elif group_column is not None:
-        # Grouped scan: same as _scan_with_grouping in scan.py
-        group_values, grouped_analyses = analyze_cardinality_grouped_fn(
+    elif group_column is None and config.event_type_id is None:
+        # ScanError, like run_scan's: anything else reaches the run report as
+        # "Scan failed due to an internal error." instead of the setting to fix.
+        raise ScanError(NO_EVENT_NAMING_MSG)
+    else:
+        analyses = _analyses(
             adapter,
-            scan_source_query(adapter, config),
+            config,
             columns,
             group_column=group_column,
-            threshold=config.cardinality_threshold,
-            json_value_paths=json_value_path_map,
-            time_column=config.time_column if catalog_scan_window else None,
-            time_from=catalog_scan_window[0] if catalog_scan_window else None,
-            time_to=catalog_scan_window[1] if catalog_scan_window else None,
+            json_value_path_map=json_value_path_map,
+            window=catalog_scan_window,
             row_limit=scan_row_limit,
         )
-        if any(
-            getattr(analysis, "row_limit_reached", False) for analysis in grouped_analyses.values()
-        ):
-            msg = (
-                "Grouped scan query reached configured row limit "
-                f"({scan_row_limit}); increase scan_row_limit to avoid partial generation"
-            )
-            # ScanError, not ValueError: the message names the setting to change,
-            # and user_facing_error only surfaces ScanError verbatim — anything
-            # else is replaced by "Scan failed due to an internal error.".
-            raise ScanError(msg)
-        logger.info(f"Grouped scan: {len(group_values)} groups for {group_column!r}")
-
-        # Catalog sync targets the main plan; a working branch deep-copies
-        # event types under the same names, so lookups must be branch-scoped.
         plan_branch = main_branch_id(session, config.project_id)
-        for et_name in group_values:
-            existing_et = session.execute(
-                select(EventType).where(
-                    EventType.project_id == config.project_id,
-                    EventType.branch_id == plan_branch,
-                    EventType.name == et_name,
-                )
-            ).scalar_one_or_none()
+        for group_value, analysis in analyses.items():
+            event_type = _planned_event_type(session, config, group_value, branch_id=plan_branch)
             _detect_event_type_drift(
                 session,
-                existing_event_type=existing_et,
+                existing_event_type=event_type,
                 columns=columns,
                 skip_columns=skip_cols,
                 scan_config_id=config.id,
-                cardinality_results=getattr(grouped_analyses[et_name], "results", None),
+                cardinality_results=getattr(analysis, "results", None),
             )
             contracts = _detect_field_contract_violations(
                 session,
                 adapter=adapter,
-                event_type=existing_et,
+                event_type=event_type,
                 base_query=scan_source_query(adapter, config),
                 columns=columns,
                 skip_columns=skip_cols,
@@ -1052,26 +1002,24 @@ def sync_catalog(
                 time_from=time_from_dt,
                 time_to=time_to_dt,
                 group_column=group_column,
-                group_value=et_name,
+                group_value=group_value,
                 limit=metrics_row_limit,
             )
             out.contract_violations_detected += contracts.violations_detected
             out.contract_checks_failed += contracts.checks_failed
             out.contract_expectations_skipped += contracts.expectations_skipped
-            et = _ensure_event_type_with_fields(
+            if group_value is not None:
+                # After the drift check, which compares the plan as it was.
+                event_type = ensure_event_type_with_fields(
+                    session, config.project_id, group_value, columns, skip_cols
+                )
+            assert event_type is not None
+            result = generate_events(
                 session,
                 config.project_id,
-                et_name,
-                columns,
-                skip_cols,
-            )
-            field_defs = {fd.name: fd for fd in et.field_definitions}
-            result = generate_events_fn(
-                session,
-                config.project_id,
-                et.id,
-                grouped_analyses[et_name],
-                field_defs,
+                event_type.id,
+                analysis,
+                {fd.name: fd for fd in event_type.field_definitions},
                 cardinality_threshold=config.cardinality_threshold,
                 event_type_column=config.event_type_column,
                 time_column=config.time_column,
@@ -1090,86 +1038,14 @@ def sync_catalog(
                 # ``is not False``: an unflushed config still holds None.
                 create_events=config.auto_create_events is not False,
             )
-            out.gen_results[et_name] = result
+            if group_value is None:
+                out.single_result = result
+            else:
+                out.gen_results[group_value] = result
             logger.info(
-                f"  {et_name!r}: {result.events_created} created, {result.events_skipped} updated"
+                f"Catalog sync {group_value or 'single event type'!r}: "
+                f"{result.events_created} created, {result.events_skipped} updated"
             )
-
-    elif config.event_type_id is not None:
-        # Single event type: same as run_scan single-type path
-        analysis = analyze_cardinality_fn(
-            adapter,
-            scan_source_query(adapter, config),
-            columns,
-            threshold=config.cardinality_threshold,
-            json_value_paths=json_value_path_map,
-            time_column=config.time_column if catalog_scan_window else None,
-            time_from=catalog_scan_window[0] if catalog_scan_window else None,
-            time_to=catalog_scan_window[1] if catalog_scan_window else None,
-            row_limit=scan_row_limit,
-        )
-        if getattr(analysis, "row_limit_reached", False):
-            msg = (
-                "The scan query reached the configured row limit "
-                f"({scan_row_limit}); increase scan_row_limit to avoid partial generation"
-            )
-            raise ScanError(msg)  # curated wording, see the grouped guard above
-
-        event_type = session.get(EventType, config.event_type_id)
-        if event_type is None:
-            msg = f"EventType {config.event_type_id} not found"
-            raise ValueError(msg)
-
-        _detect_event_type_drift(
-            session,
-            existing_event_type=event_type,
-            columns=columns,
-            skip_columns=skip_cols,
-            scan_config_id=config.id,
-            cardinality_results=getattr(analysis, "results", None),
-        )
-        contracts = _detect_field_contract_violations(
-            session,
-            adapter=adapter,
-            event_type=event_type,
-            base_query=scan_source_query(adapter, config),
-            columns=columns,
-            skip_columns=skip_cols,
-            scan_config_id=config.id,
-            time_column=config.time_column,
-            time_from=time_from_dt,
-            time_to=time_to_dt,
-            limit=metrics_row_limit,
-        )
-        out.contract_violations_detected += contracts.violations_detected
-        out.contract_checks_failed += contracts.checks_failed
-        out.contract_expectations_skipped += contracts.expectations_skipped
-        field_defs = {fd.name: fd for fd in event_type.field_definitions}
-        out.single_result = generate_events_fn(
-            session,
-            config.project_id,
-            config.event_type_id,
-            analysis,
-            field_defs,
-            cardinality_threshold=config.cardinality_threshold,
-            event_type_column=config.event_type_column,
-            time_column=config.time_column,
-            event_name_format=config.event_name_format,
-            event_group_rules=config.event_group_rules,
-            reserved_columns=skip_cols,
-            scan_config_id=config.id,
-            json_path_samples=json_path_samples,
-            record_observations=record_field_observations,
-            create_events=config.auto_create_events is not False,
-        )
-        logger.info(
-            f"Single scan: {out.single_result.events_created} created, "
-            f"{out.single_result.events_skipped} updated"
-        )
-    else:
-        # ScanError, like run_scan's: anything else reaches the run report as
-        # "Scan failed due to an internal error." instead of the setting to fix.
-        raise ScanError(NO_EVENT_NAMING_MSG)
 
     if is_replay:
         out.replay_branch_id = main_branch_id(session, config.project_id)

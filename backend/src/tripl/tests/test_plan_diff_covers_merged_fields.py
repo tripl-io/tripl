@@ -5,41 +5,29 @@ from __future__ import annotations
 import pytest
 from httpx import AsyncClient
 
-from tripl.services import plan_revision_service as revisions
-from tripl.services._plan_branch_three_way_model import CHANGE_KEYS
 from tripl.services.plan_branch_conflicts import MAIN_WINS_FIELDS
-from tripl.services.plan_branch_revert_service import _PLAIN_ATTRS
+from tripl.services.plan_entity_columns import (
+    COLUMNS,
+    CONFLICT_KEYS,
+    DIFF_KEYS,
+    PLAN_ENTITY_FIELDS,
+)
 from tripl.tests._branch_revert import _branch, _diff, _revert, _seed
 
-_DIFF_KEYS: dict[str, tuple[str, ...]] = {
-    "event_type": revisions._EVENT_TYPE_CHANGE_KEYS,
-    "field_definition": revisions._FIELD_DEFINITION_CHANGE_KEYS,
-    "event": revisions._EVENT_CHANGE_KEYS,
-    "variable": revisions._VARIABLE_CHANGE_KEYS,
-    "meta_field": revisions._META_FIELD_CHANGE_KEYS,
-    "relation": revisions._RELATION_CHANGE_KEYS,
-}
-# Diffed fields a revert puts back in a branch of its own, or refuses by name (photos).
-_NOT_A_PLAIN_WRITE: dict[str, set[str]] = {
-    "event": {
-        "sunset_at",
-        "superseded_by",
-        "owner_id",
-        "field_values",
-        "meta_values",
-        "tags",
-        "photos",
-    },
+# Diffed keys that are not columns: a revert puts each back in an arm of its
+# own, or refuses it by name (photos).
+_OWN_REVERT_ARM: dict[str, set[str]] = {
+    "event": {"superseded_by", "field_values", "meta_values", "tags", "photos"},
     "variable": {"event_value_overrides"},
 }
 
 
-@pytest.mark.parametrize("entity_type", sorted(CHANGE_KEYS))
+@pytest.mark.parametrize("entity_type", sorted(PLAN_ENTITY_FIELDS))
 def test_every_merged_field_is_diffed_and_every_diffed_field_reverts(entity_type: str) -> None:
-    diffed = set(_DIFF_KEYS[entity_type])
+    diffed = set(DIFF_KEYS[entity_type])
     # Catalog position is the one thing a merge moves without a diff row.
-    assert set(CHANGE_KEYS[entity_type]) - MAIN_WINS_FIELDS <= diffed
-    assert diffed == set(_PLAIN_ATTRS[entity_type]) | _NOT_A_PLAIN_WRITE.get(entity_type, set())
+    assert set(CONFLICT_KEYS[entity_type]) - MAIN_WINS_FIELDS == diffed - {"json_schema"}
+    assert diffed - set(COLUMNS[entity_type]) == _OWN_REVERT_ARM.get(entity_type, set())
 
 
 @pytest.mark.asyncio

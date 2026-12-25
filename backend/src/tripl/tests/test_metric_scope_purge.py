@@ -977,7 +977,7 @@ def test_alert_renderers_report_a_measured_negative_baseline() -> None:
 
 # ── Every READER of a baseline, not just the writers ─────────────────────────
 #
-# The writers moved first (``dispatch._create_deliveries``, the matcher, the
+# The writers moved first (``dispatch._create_delivery``, the matcher, the
 # detector) because the column is frozen history and a row stored as 0.0 can
 # never be recovered. The readers each carried their OWN copy of the test, and a
 # half-applied semantic change is worse than an unapplied one: the same anomaly
@@ -1150,6 +1150,7 @@ _BASELINE_MODULES = (
     "tripl.alert_templates",
     "tripl.schemas.alerting",
     "tripl.services._alerting_deliveries",
+    "tripl.services.alerting_rendering",
     "tripl.services.demo.builders.alerts",
     "tripl.worker.tasks.alerts_messages",
     "tripl.worker.tasks.metrics.alert_payload",
@@ -1743,7 +1744,7 @@ async def test_simulator_reports_the_percent_delta_live_dispatch_would_store(
     assert firing["expected_count"] == pytest.approx(-3.0)
     assert firing["actual_count"] == pytest.approx(-9.0)
     assert firing["absolute_delta"] == pytest.approx(6.0)
-    # The exact number ``dispatch._create_deliveries`` stores for this anomaly.
+    # The exact number ``dispatch._create_delivery`` stores for this anomaly.
     assert firing["percent_delta"] == pytest.approx(200.0)
     # ...and the rendered preview quotes it rather than the no-baseline label,
     # which is the half of the divergence an operator actually reads.

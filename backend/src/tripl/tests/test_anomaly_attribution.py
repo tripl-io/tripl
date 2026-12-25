@@ -42,6 +42,7 @@ from tripl.tests._members import PASSWORD_HASH_PLACEHOLDER
 from tripl.tests._metrics_world import _ANOMALY_BASE, _seed_alert_rule, _seed_anomaly_scan_state
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks.alerts import send_alert_delivery
+from tripl.worker.tasks.metrics import catalog_sync as metrics_catalog_sync
 from tripl.worker.tasks.metrics import tasks as metrics_tasks
 from tripl.worker.tasks.metrics.attribution import (
     recompute_anomaly_attributions,
@@ -452,10 +453,14 @@ def test_collect_metrics_stores_the_attribution_before_the_alert_snapshot(
     monkeypatch.setattr(metrics_tasks, "is_holding", lambda freshness: False)
     set_adapter_factory(lambda ds: FakeAdapter())
     monkeypatch.setattr(
-        metrics_tasks, "_floor_to_interval", lambda dt, delta: _ANOMALY_BASE + timedelta(hours=13)
+        metrics_tasks,
+        "_latest_complete_boundary",
+        lambda delta: _ANOMALY_BASE + timedelta(hours=13),
     )
-    monkeypatch.setattr(metrics_tasks, "analyze_cardinality", lambda *args, **kwargs: object())
-    monkeypatch.setattr(metrics_tasks, "generate_events", fake_generate_events)
+    monkeypatch.setattr(
+        metrics_catalog_sync, "analyze_cardinality", lambda *args, **kwargs: object()
+    )
+    monkeypatch.setattr(metrics_catalog_sync, "generate_events", fake_generate_events)
     monkeypatch.setattr(metrics_tasks, "_recalculate_metric_anomalies", with_platform_split)
     monkeypatch.setattr(metrics_tasks, "_prepare_alert_deliveries", prepare_spy)
     monkeypatch.setattr(

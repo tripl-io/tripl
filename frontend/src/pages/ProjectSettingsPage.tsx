@@ -102,7 +102,7 @@ export default function ProjectSettingsPage({
   const { slug, tab: urlTab, itemId } = useParams<{ slug: string; tab?: string; itemId?: string }>()
   const location = useLocation()
   // `?item=<scope_type>:<scope_ref>` names ONE row inside the delivery `itemId`
-  // points at. A delivery carries up to 8 items, so the path segment alone
+  // points at. A delivery carries many items, so the path segment alone
   // identifies the page but not the line the alert message quoted.
   const [searchParams] = useSearchParams()
   const focusItemKey = searchParams.get('item') ?? undefined

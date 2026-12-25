@@ -344,28 +344,9 @@ async def accept_invitation(
     cookie = request.cookies.get(settings.session_cookie_name)
     signed_in = await auth_service.get_user_by_session_token(session, cookie) if cookie else None
     if signed_in is not None:
-        try:
-            invitation = await invitation_service.accept_as_signed_in(
-                session, raw_token=token, user=signed_in
-            )
-        except invitation_service.InvitationEmailMismatchError:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=(
-                    "This invitation was sent to a different email address. Sign in "
-                    "with that address to accept it."
-                ),
-            ) from None
-        except invitation_service.EmailNotVerifiedError:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Verify your email address before accepting an invitation.",
-            ) from None
-        except invitation_service.AlreadyMemberError:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="You are already a member of this organization.",
-            ) from None
+        invitation = await invitation_service.accept_as_signed_in(
+            session, raw_token=token, user=signed_in
+        )
         await _record_acceptance(session, signed_in, invitation, existing_account=True)
         response.status_code = status.HTTP_200_OK
         return await _accept_response(session, signed_in, invitation)

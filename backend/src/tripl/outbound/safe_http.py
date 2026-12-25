@@ -1,6 +1,6 @@
 """Outbound HTTPS to an address an organization typed (F20: SSO, audit webhook).
 
-Alert channels and issue trackers (``worker.tasks.alerts_channels``) send through
+Alert channels and issue trackers (``outbound.http``) send through
 :func:`send_pinned` when outbound hosts must be public, and keep their own
 redirect-following urllib opener otherwise. An organization's own AI and
 embedding endpoints (``llm_service``, ``embedding_service``) always send
@@ -50,16 +50,37 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from typing import Any
+from email.message import Message
+from typing import IO, Any
 from urllib.parse import urlparse
 
 from tripl.alerting_validation import reject_private_host
 from tripl.config import settings
-from tripl.services.llm_service import _RefuseRedirects
 
 #: Name lookups run here so a slow resolver cannot outlive the deadline (the
 #: lookup itself cannot be interrupted; its thread is freed when it returns).
 _RESOLVER = concurrent.futures.ThreadPoolExecutor(max_workers=8, thread_name_prefix="safe-http-dns")
+
+
+class RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect: the 3xx surfaces as an ``HTTPError``.
+
+    urllib's default handler turns a 301/302/303 answer to a POST into a GET to
+    any host, carrying the ``Authorization`` header along, so a public address
+    answering ``302 -> 169.254.169.254`` would reach the internal network past a
+    check of the configured host.
+    """
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: Message,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        return None
 
 
 class PrivateHostError(ValueError):
@@ -334,7 +355,7 @@ def send(
     budget = Deadline(timeout if deadline is None else deadline)
     watchdog = _Watchdog(budget)
     # Per request: the handler carries this request's watchdog.
-    opener = urllib.request.build_opener(_RefuseRedirects, _WatchedHTTPSHandler(watchdog))
+    opener = urllib.request.build_opener(RefuseRedirects, _WatchedHTTPSHandler(watchdog))
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
         with opener.open(req, timeout=timeout) as response:

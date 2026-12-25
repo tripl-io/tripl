@@ -49,7 +49,7 @@ def test_send_alert_delivery_splits_a_long_telegram_delivery_across_messages(
                 "Bad Request: message is too long"
             )
 
-    monkeypatch.setattr(alerts_task, "_post_json", telegram_post_json)
+    monkeypatch.setattr("tripl.outbound.http.post_json", telegram_post_json)
 
     result = alerts_task.send_alert_delivery.run(delivery_id)
 
@@ -117,7 +117,7 @@ def test_send_alert_delivery_never_re_renders_telegram_at_a_bigger_budget(
                 "Bad Request: message is too long"
             )
 
-    monkeypatch.setattr(alerts_task, "_post_json", telegram_post_json)
+    monkeypatch.setattr("tripl.outbound.http.post_json", telegram_post_json)
     # AI is enabled on the rule but the provider returns nothing — the exact
     # asymmetry the old retry arithmetic keyed on.
     monkeypatch.setattr(alerts_task, "_build_ai_explanation", lambda *args, **kwargs: None)
@@ -181,7 +181,7 @@ def test_send_alert_delivery_resumes_a_partly_sent_telegram_split(
             )
         accepted.append(text)
 
-    monkeypatch.setattr(alerts_task, "_post_json", telegram_post_json)
+    monkeypatch.setattr("tripl.outbound.http.post_json", telegram_post_json)
 
     attempts.append([])
     first = alerts_task.send_alert_delivery.run(delivery_id)
@@ -246,7 +246,7 @@ def test_send_alert_delivery_retry_of_a_fully_sent_telegram_split_sends_nothing(
     ) -> None:
         attempts[-1].append(str(body["text"]))
 
-    monkeypatch.setattr(alerts_task, "_post_json", telegram_post_json)
+    monkeypatch.setattr("tripl.outbound.http.post_json", telegram_post_json)
 
     def stamp_rule_state(*args: object, **kwargs: object) -> None:
         # Stands in for a worker death between the last accepted message and

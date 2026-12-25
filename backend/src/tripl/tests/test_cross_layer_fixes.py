@@ -239,7 +239,7 @@ def test_a_destination_can_save_the_from_address_its_own_send_path_delivers() ->
 
     Both places that resolve a From: at send time read this exact column —
     ``alerts._resolve_email_context`` for the immediate alert and the combined
-    digest, ``alerts_channels._send_digest_to_destination`` for the weekly plan
+    digest, ``outbound.plain.send_plain_message`` for the weekly plan
     digest and the sunset alert — and both run it through
     ``validate_sender_address`` and hand the ORIGINAL string to ``msg["From"]``.
     The destination's own Test button reads the same column into ``ChannelTarget``
@@ -253,7 +253,7 @@ def test_a_destination_can_save_the_from_address_its_own_send_path_delivers() ->
     the per-destination override — use the send path's own helper.
 
     Put ``validate_email_from_address`` back into
-    ``schemas/alerting._validate_email_from_override`` and every assertion in
+    ``alert_channel_fields._validate_from_override`` and every assertion in
     this test but the last two reddens with "A display name and angle brackets
     around the email address are not permitted here".
 

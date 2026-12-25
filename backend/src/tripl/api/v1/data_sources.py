@@ -2,6 +2,7 @@ import uuid
 
 from fastapi import APIRouter, Depends
 
+from tripl.api.audit import AuditDep
 from tripl.api.deps import (
     CurrentUserDep,
     OrgMemberUserDep,
@@ -22,7 +23,6 @@ from tripl.schemas.data_source import (
 )
 from tripl.schemas.data_source_schema import DataSourceSchemaResponse
 from tripl.services import (
-    audit_service,
     datasource_schema_service,
     datasource_service,
     project_access,
@@ -128,18 +128,11 @@ async def list_data_sources(
 async def create_data_source(
     session: SessionDep,
     data: DataSourceCreate,
-    current_user: OwnerUserDep,
+    _current_user: OwnerUserDep,
+    audit: AuditDep,
 ) -> DataSourceResponse:
     ds = await datasource_service.create_data_source(session, data)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="data_source.create",
-        target_type="data_source",
-        target_id=ds.id,
-        target_name=ds.name,
-        payload=data.model_dump(),
-    )
+    await audit("data_source.create", ds, payload=data)
     return ds
 
 
@@ -192,18 +185,11 @@ async def update_data_source(
     session: SessionDep,
     ds_id: uuid.UUID,
     data: DataSourceUpdate,
-    current_user: OwnerUserDep,
+    _current_user: OwnerUserDep,
+    audit: AuditDep,
 ) -> DataSourceResponse:
     ds = await datasource_service.update_data_source(session, ds_id, data)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="data_source.update",
-        target_type="data_source",
-        target_id=ds.id,
-        target_name=ds.name,
-        payload=data.model_dump(exclude_unset=True),
-    )
+    await audit("data_source.update", ds, payload=data.model_dump(exclude_unset=True))
     return ds
 
 
@@ -211,20 +197,11 @@ async def update_data_source(
 async def delete_data_source(
     session: SessionDep,
     ds_id: uuid.UUID,
-    current_user: OwnerUserDep,
+    _current_user: OwnerUserDep,
+    audit: AuditDep,
 ) -> None:
-    # Org owner/admin-only route: the admin sees every source.
-    existing = await datasource_service.get_data_source(session, ds_id, visible_project_ids=None)
-    name = existing.name
-    await datasource_service.delete_data_source(session, ds_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="data_source.delete",
-        target_type="data_source",
-        target_id=ds_id,
-        target_name=name,
-    )
+    name = await datasource_service.delete_data_source(session, ds_id)
+    await audit("data_source.delete", target_id=ds_id, target_name=name)
 
 
 @router.post(

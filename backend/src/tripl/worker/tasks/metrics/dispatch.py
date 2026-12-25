@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -21,6 +21,7 @@ from tripl.alerting_matching import (
 )
 from tripl.core.analyzers.anomaly_detector import SCOPE_METRIC
 from tripl.core.bucketing import optional_to_utc, to_utc
+from tripl.core.id_chunks import chunked
 from tripl.core.intervals import INTERVALS
 from tripl.models.alert_correlation_state import (
     REOPEN_REASON_MUTE_EXPIRED,
@@ -29,7 +30,7 @@ from tripl.models.alert_correlation_state import (
 )
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
 from tripl.models.alert_delivery_item import AlertDeliveryItem
-from tripl.models.alert_destination import AlertDestination, AlertDestinationType
+from tripl.models.alert_destination import AlertDestination
 from tripl.models.alert_pending_item import AlertPendingItem
 from tripl.models.alert_rule import AlertRule
 from tripl.models.alert_rule_state import AlertRuleState
@@ -37,25 +38,23 @@ from tripl.models.domain_enums import AnomalyDirection
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.scan_config import ScanConfig
 from tripl.services import app_settings_service
-from tripl.services._id_chunks import chunked
+from tripl.services.alerting.candidates import (
+    build_alert_scope_names,
+    build_event_type_by_event_id,
+    load_drift_candidates,
+)
 from tripl.worker.tasks.alerts_pagerduty import queue_pagerduty_resolves
 from tripl.worker.tasks.metrics.alert_payload import (
-    _build_alert_scope_names,
     _build_attribution_lines,
     _build_delivery_snapshot,
-    _build_event_type_by_event_id,
     _load_enabled_alert_destinations,
 )
 from tripl.worker.tasks.metrics.lifecycle_alerts import _get_lifecycle_candidates
 from tripl.worker.tasks.metrics.signals import (
-    _get_active_distribution_drift_candidates,
     _get_active_metric_anomaly_candidates,
-    _get_active_property_drift_candidates,
-    _get_active_release_regression_candidates,
-    _get_active_schema_drift_candidates,
-    _get_active_variable_value_drift_candidates,
     _get_latest_active_anomalies,
     _get_source_freshness_candidates,
+    live_candidate_rows,
 )
 from tripl.worker.tasks.metrics.urls import (
     _build_alert_audit_url,
@@ -177,16 +176,11 @@ def _correlation_group_id(
     long as the incident does, and it must stay out.
 
     The SCOPE is present because ``_SUPPRESSING_INBOX_STATUSES`` gates the whole
-    group. Keyed on scan_config:rule:direction alone, one inbox action silenced
-    every other scope the rule watched, and the sole release path
-    (``_reopen_closed_incidents``) waited for every scope of the rule to close —
-    which the suppressed scope, still firing and now unseen, prevented. On
-    production one 2026-07-30 operator note ("these screens are switched off")
-    on group bd6c96f5 covered 7 unrelated iOS scopes of a single "drop" rule.
+    group. Keyed on scan_config:rule:direction alone, one inbox action would silence
+    every other scope the rule watches.
 
-    ``_reopen_closed_incidents`` now resets a scope's groups as soon as THAT
-    scope's alert state is closed, so a genuinely new incident is never silenced
-    by an old decision.
+    ``_release_incident_decisions`` releases the handle when the scope fires a new
+    incident, so an old decision never silences it.
 
     ``scan_config_id`` is the scope's PARTITION, not "the config collecting right
     now": a NULL is the project-global one, which is what a ``metric`` scope
@@ -271,8 +265,7 @@ def _unsent_incident_should_resend(
     news and always goes; the same reading does not while a delivery for this
     very incident is still queued (a worker backlog, or the reaper's retry of a
     transient failure): that one will land, and a sibling minted beside it
-    doubled the alert. Shared by the per-run dispatch and the overdue sweep so
-    the two paths cannot disagree about a send.
+    doubled the alert.
     """
     return _bucket_is_newer(bucket, last_anomaly_bucket) or not _incident_delivery_pending(
         session,
@@ -295,97 +288,25 @@ def _incident_fired_at(state: AlertRuleState, anomaly: AlertMatchCandidate) -> d
     return min(opened_at, to_utc(anomaly.bucket))
 
 
-def _reopen_closed_incidents(
-    session: Session,
-    *,
-    project_id: uuid.UUID,
-    scan_config_id: uuid.UUID | None,
-    rule_id: uuid.UUID,
-    scope_keys: Iterable[tuple[str, str]],
-) -> set[uuid.UUID]:
-    """Clear an incident-scoped inbox decision because its scope FIRED AGAIN.
-
-    Without this, suppression would be permanent: acknowledging a drop would
-    silence that scope's drops forever. Called for the scopes that just OPENED a
-    new incident (a first state, or a closed state reactivated by a new
-    anomaly), so the new firing is not swallowed by the old decision.
-
-    It must NOT be called merely because a scope went quiet: that flipped a
-    resolved incident back to ``open`` with no new firing and no record, and the
-    inbox then read "closed, firing again" with no later delivery. The reset is
-    recorded (``reopened_at`` / ``reopen_reason``) and returns the released
-    group ids so the caller stops suppressing them in the same run.
-
-    Per SCOPE, matching ``_correlation_group_id``. The old rule-wide reset needed
-    every scope of the rule to be quiet at once, which a suppressed scope could
-    never be — it kept firing, unseen, holding its own release hostage.
-
-    ONE PARTITION PER CALL. ``scan_config_id`` is the partition the ids being
-    released were minted under — ``None`` for the project-global (``metric``,
-    ``lifecycle``)
-    scopes, the firing config for every other scope — so a caller whose closed
-    keys span both makes two calls (``_prepare_alert_deliveries`` does). Ids
-    rebuilt under the wrong partition match no stored row, and a release that
-    matches nothing is a suppression that never ends: the incident stays
-    acknowledged forever and its scope can never alert again.
-
-    A mute is deliberately excluded, timed or indefinite. "Acknowledged" means
-    "I am on this incident" and dies with it; "muted until T" means "do not tell
-    me before T" regardless of what the signal does in between. Resetting it here
-    killed a seven-day mute on the first quiet collection and paged the user
-    again hours later.
-
-    An INDEFINITE mute (``muted_until`` NULL — "muted until I unmute") is the
-    same promise with no T at all, and is the one a fall-through hurts most: its
-    release is a deliberate human act, so nothing downstream would ever restore
-    the row. The check below is therefore ``muted_until is None or muted_until >
-    now`` and NOT ``is not None and > now``, which read a NULL as an expiry
-    infinitely far in the past and silently released the strongest mute in the
-    product on the first quiet scan. Unreachable until the inbox
-    validator started accepting a mute with no expiry, which is precisely why it
-    had to be fixed in the same change.
-
-    Note the OPPOSITE shape at the rule-mute check in
-    ``_prepare_alert_deliveries``: on an ``AlertRule`` a NULL ``muted_until``
-    means NOT MUTED, because a rule carries no status column to tell "never
-    muted" from "muted forever" and NULL is the default on every rule ever
-    created. The two lines look alike and must not be made to agree — see
-    ``AlertInboxActionRequest.validate_action``.
-
-    A LAPSED mute is still reopened, by ``_suppressed_correlation_group_ids``, so
-    mutes have their own lifecycle and this function does not run it.
-    """
-    return _release_incident_decisions(
-        session,
-        project_id=project_id,
-        fired_at_by_group={
-            _correlation_group_id(
-                scan_config_id=scan_config_id,
-                rule_id=rule_id,
-                scope_type=scope_type,
-                scope_ref=scope_ref,
-                direction=direction.value,
-            ): None
-            for scope_type, scope_ref in scope_keys
-            for direction in AnomalyDirection
-        },
-    )
-
-
 def _release_incident_decisions(
     session: Session,
     *,
     project_id: uuid.UUID,
-    fired_at_by_group: Mapping[uuid.UUID, datetime | None],
+    fired_at_by_group: Mapping[uuid.UUID, datetime],
 ) -> set[uuid.UUID]:
     """Release the inbox decision on exactly these handles (never a mute in force).
 
     ``fired_at_by_group`` maps each handle to when the firing that releases it
-    began, or ``None`` to release unconditionally. A decision taken AT OR AFTER
-    that instant belongs to the incident that is still firing, and stays: a
+    began. A decision taken AT OR AFTER that instant belongs to the incident
+    that is still firing, and stays: a
     person acknowledging an incident that keeps firing is not undone by the
     next collection. Handles are per direction, so the opposite direction of a
     scope is never released by this one's firing.
+
+    A mute in force stays, timed or indefinite: "muted until T" means "do not
+    tell me before T" whatever the signal does, and a NULL ``muted_until`` is
+    "muted until I unmute", not an expiry in the past. A lapsed mute is also
+    reopened by ``_suppressed_correlation_group_ids``.
     """
     released: set[uuid.UUID] = set()
     if not fired_at_by_group:
@@ -398,9 +319,9 @@ def _release_incident_decisions(
             AlertCorrelationState.status != "open",
         )
     ).scalars():
-        fired_at = fired_at_by_group.get(state.correlation_group_id)
+        fired_at = fired_at_by_group[state.correlation_group_id]
         acted_at = optional_to_utc(state.acted_at)
-        if fired_at is not None and acted_at is not None and acted_at >= fired_at:
+        if acted_at is not None and acted_at >= fired_at:
             continue
         muted_until = optional_to_utc(state.muted_until)
         if state.status == "muted" and (muted_until is None or muted_until > now):
@@ -553,74 +474,6 @@ def _touch_correlation_state(
         state.last_seen_at = seen_at
 
 
-# Telegram rejects a sendMessage body over 4096 characters with a 400, and
-# ``last_notified_at`` is stamped only on a SUCCESSFUL send (alerts.py), while
-# the re-send gate below treats a NULL ``last_notified_at`` as "never told
-# them" — so one oversized delivery is rebuilt and re-rejected on every
-# collection, forever.
-#
-# Sized off the 29 Telegram deliveries acme-ios has ever sent ("TG dev",
-# default templates, AI note attached): least squares over their
-# (matched_count, rendered chars) gave 400 chars per item on a 516-char base,
-# which crosses 4096 just under 9 items — and on the widest base observed (682,
-# the AI note varies) exactly at 8.
-#
-# Those renders PREDATE aafa632, which collapsed the duplicate
-# details/monitoring line when both resolve to the same page — worth about 90
-# characters per item on an event scope, so the honest present-day crossover is
-# nearer 13 than 9. Keeping 8 anyway: the per-item cost varies fourfold with
-# which optional lines an item carries (97-389 chars across those same
-# deliveries), the item template is user-editable, and being early with a second
-# message costs nothing while being late costs the whole delivery.
-#
-# No delivery that large exists yet: the biggest real one is 5 items / 2420
-# chars, because volume scopes could not alert at all (see
-# ``signals._emission_lag``). The replay that unblocks them rendered 14 items /
-# 4154 chars, which is when this ceiling starts to matter.
-#
-# This bounds the ITEM COUNT, not characters: the item template is user-editable
-# and the AI explanation is generated after dispatch, so a chunk this size can
-# still overshoot. The hard 4096 ceiling is enforced where the finished message
-# exists — ``alerts_messages.split_telegram_messages`` measures each one
-# assembled, in Telegram's UTF-16 units, and sends a chunk as several messages
-# when it has to. This estimate stays anyway: it costs nothing and keeps the
-# common case to one message per delivery. Only Telegram is capped — Slack,
-# email and webhook have no comparable limit, and chunking jira/linear would file
-# duplicate issues.
-_MAX_ITEMS_PER_DELIVERY: dict[str, int] = {AlertDestinationType.telegram.value: 8}
-
-
-def _delivery_chunks(
-    anomalies: list[AlertMatchCandidate],
-    *,
-    channel: str,
-    chunk_items: bool = True,
-) -> list[list[AlertMatchCandidate]]:
-    """Split one rule's matches into deliveries the channel can actually carry.
-
-    Chunking rather than truncating: every chunk is its own AlertDelivery with
-    its own items, so no scope is silently dropped and each chunk stamps
-    ``last_notified_at`` on the states it covers once it lands.
-
-    ``chunk_items=False`` for a DIGEST. The item cap is a character-ceiling
-    estimate, and a digest's compact line is roughly a seventh of a verbose
-    one — so the estimate that was right for the immediate path splits a
-    perfectly deliverable digest into three messages. ``split_telegram_messages``
-    still enforces the real 4096 ceiling at send time, measured after entity
-    parsing, and it drops nothing.
-
-    Passed by the CALLER rather than read off ``destination.delivery_schedule_cron``
-    on purpose: the flush's drain arm ships a genuine digest from a destination
-    whose cadence has already been cleared, so the column would misclassify it.
-    """
-    if not chunk_items:
-        return [anomalies]
-    limit = _MAX_ITEMS_PER_DELIVERY.get(str(channel))
-    if limit is None or len(anomalies) <= limit:
-        return [anomalies]
-    return list(chunked(anomalies, limit))
-
-
 # The four columns of ``uq_alert_rule_state_scope``, and the same key MINUS the
 # config for the partial ``uq_alert_rule_state_metric_scope``. Spelled out
 # because the claim below names them as conflict targets while the model names
@@ -749,7 +602,287 @@ def _claim_rule_state(
     return state, created
 
 
-def _prepare_alert_deliveries(  # noqa: C901
+def _incident_fired_if_sending(
+    session: Session,
+    config: ScanConfig,
+    rule: AlertRule,
+    anomaly: AlertMatchCandidate,
+    state: AlertRuleState | None,
+    *,
+    correlation_group_id: uuid.UUID,
+    cooldown_applies: bool,
+    now: datetime,
+) -> datetime | None:
+    """Advance one scope's rule state; when it is to be sent, say when its incident began.
+
+    ``None`` means "do not send". The state is opened, reopened and moved to the
+    newest bucket either way, so the scope reads as firing while a cooldown
+    swallows the notification.
+    """
+    if state is None:
+        # The INSERT is the send claim, not the caller's lookup: a worker on a
+        # sibling config can open the same project-global state in between. The
+        # loser converges on that row and stays quiet, which swallows nothing: a
+        # peer whose delivery never lands leaves the NULL ``last_notified_at``
+        # that re-sends below. No row at all: the rule is being deleted.
+        state, created = _claim_rule_state(
+            session,
+            rule_id=rule.id,
+            scan_config_id=_scope_partition_id(anomaly.scope_type, config_id=config.id),
+            scope_type=anomaly.scope_type,
+            scope_ref=anomaly.scope_ref,
+            now=now,
+            bucket=anomaly.bucket,
+        )
+        if state is None:
+            return None
+        should_send = created
+    elif not state.is_active:
+        state.is_active = True
+        state.opened_at = now
+        state.closed_at = None
+        # The cooldown gates a reopening too: a volume scope closes and re-enters
+        # here on almost every anomaly, so this is the normal path to a send, and
+        # an ungated one would make ``cooldown_minutes`` inert.
+        should_send = not cooldown_applies or _cooldown_elapsed(
+            state.last_notified_at, now=now, cooldown_minutes=rule.cooldown_minutes
+        )
+    elif state.last_notified_at is None:
+        should_send = _unsent_incident_should_resend(
+            session,
+            project_id=config.project_id,
+            bucket=anomaly.bucket,
+            last_anomaly_bucket=state.last_anomaly_bucket,
+            correlation_group_id=correlation_group_id,
+        )
+    else:
+        should_send = _bucket_is_newer(anomaly.bucket, state.last_anomaly_bucket) and (
+            not cooldown_applies
+            or _cooldown_elapsed(
+                state.last_notified_at, now=now, cooldown_minutes=rule.cooldown_minutes
+            )
+        )
+    state.last_anomaly_bucket = _latest_bucket(anomaly.bucket, state.last_anomaly_bucket)
+    return _incident_fired_at(state, anomaly) if should_send else None
+
+
+def dispatch_candidates_for_rule(
+    session: Session,
+    config: ScanConfig,
+    *,
+    destination: AlertDestination,
+    rule: AlertRule,
+    matched: Iterable[AlertMatchCandidate],
+    load_state: Callable[[tuple[str, str]], AlertRuleState | None],
+    suppressed_group_ids: set[uuid.UUID],
+    project_slug: str,
+    scope_names: dict[tuple[str, str], str],
+    scan_job_id: uuid.UUID | None,
+    now: datetime,
+) -> tuple[list[uuid.UUID], int]:
+    """The send gate: deliver or buffer ``matched`` for one rule; ``(ids, buffered)``.
+
+    Every path that raises an alert goes through here, so cooldown, mute, reopen
+    and inbox suppression are decided once. It never closes a state: only a
+    caller that saw every candidate of the rule can tell which scopes went quiet.
+
+    ``load_state`` answers for a ``(scope_type, scope_ref)`` of this rule.
+    ``suppressed_group_ids`` is shared by a run's rules and shrinks in place as
+    new firings release older inbox decisions.
+    """
+    # A destination on a cadence holds its alerts in ``alert_pending_items`` until
+    # the digest is minted, and the cadence is its rate limiter. Applying the
+    # rule's cooldown as well would put two limiters of the same period in series:
+    # the clock starts when a digest is SENT, just after the fire instant, so the
+    # next day's collections fall seconds short and every other digest is empty.
+    cooldown_applies = destination.delivery_schedule_cron is None
+
+    to_send: list[AlertMatchCandidate] = []
+    correlation_by_anomaly: dict[int, uuid.UUID] = {}
+    fired_at_by_group: dict[uuid.UUID, datetime] = {}
+    for anomaly in matched:
+        # Every item gets a handle, a solitary one too: the inbox lists only items
+        # that have one. It hashes the PARTITION the scope's rows store, not the
+        # config collecting now, or each scan of a project would mint its own
+        # handle for one project-global scope and an inbox ack would miss the rest.
+        group_id = _correlation_group_id(
+            scan_config_id=_scope_partition_id(anomaly.scope_type, config_id=config.id),
+            rule_id=rule.id,
+            scope_type=anomaly.scope_type,
+            scope_ref=anomaly.scope_ref,
+            direction=anomaly.direction,
+        )
+        fired_at = _incident_fired_if_sending(
+            session,
+            config,
+            rule,
+            anomaly,
+            load_state((anomaly.scope_type, anomaly.scope_ref)),
+            correlation_group_id=group_id,
+            cooldown_applies=cooldown_applies,
+            now=now,
+        )
+        if fired_at is not None:
+            to_send.append(anomaly)
+            correlation_by_anomaly[id(anomaly)] = group_id
+            fired_at_by_group[group_id] = fired_at
+
+    # A muted monitor delivers nothing, but the states above are updated first, so
+    # it is not stuck "firing" on a stale scope once the mute lapses. NULL on an
+    # AlertRule means NOT MUTED; ``_release_incident_decisions`` reads a NULL the
+    # opposite way (the indefinite inbox mute), so do not unify the two checks.
+    rule_muted_until = optional_to_utc(rule.muted_until)
+    if not to_send or (rule_muted_until is not None and rule_muted_until > now):
+        return [], 0
+
+    # Past the mute, the firing is certain to be delivered or buffered, so only now
+    # does it release an older inbox decision on its own handle. A flush that later
+    # drops a buffered item leaves the reopen without a delivery; that is accepted.
+    suppressed_group_ids -= _release_incident_decisions(
+        session, project_id=config.project_id, fired_at_by_group=fired_at_by_group
+    )
+    to_send = [
+        anomaly
+        for anomaly in to_send
+        if correlation_by_anomaly[id(anomaly)] not in suppressed_group_ids
+    ]
+    if not to_send:
+        return [], 0
+
+    if destination.delivery_schedule_cron is None:
+        return (
+            [
+                _create_delivery(
+                    session,
+                    config,
+                    project_slug=project_slug,
+                    rule=rule,
+                    destination=destination,
+                    anomalies=to_send,
+                    scope_names=scope_names,
+                    correlation_by_anomaly=correlation_by_anomaly,
+                    scan_job_id=scan_job_id,
+                )
+            ],
+            0,
+        )
+    # Held for the next digest window. When the destination goes back to
+    # "Immediately", ``_alerting_destinations.update_destination`` splits these
+    # rows by this gate: a scope with a NULL ``last_notified_at`` is re-sent by
+    # the next collection, so its row is discarded; the others would not be, so
+    # theirs stay for the flusher to drain.
+    return [], _buffer_pending_items(
+        session,
+        config,
+        rule=rule,
+        destination=destination,
+        anomalies=to_send,
+        scope_names=scope_names,
+        correlation_by_anomaly=correlation_by_anomaly,
+        scan_job_id=scan_job_id,
+        now=now,
+    )
+
+
+def _load_active_candidates(
+    session: Session,
+    config: ScanConfig,
+    *,
+    freshness_as_of: datetime | None,
+) -> tuple[dict[tuple[str, str], AlertMatchCandidate], set[uuid.UUID]]:
+    """Every scope firing for this config, and the ids only a confirming rule may see."""
+    confirmation_only: set[uuid.UUID] = set()
+    candidates: dict[tuple[str, str], AlertMatchCandidate] = {}
+    candidates.update(
+        _get_latest_active_anomalies(session, config, confirmation_only=confirmation_only)
+    )
+    candidates.update(
+        _get_active_metric_anomaly_candidates(session, config, confirmation_only=confirmation_only)
+    )
+    candidates.update(
+        ((candidate.scope_type, candidate.scope_ref), candidate)
+        for candidate in load_drift_candidates(session, live_candidate_rows(session, config))
+    )
+    # "Data is late" (issue #269): at most one candidate per scan config, gated
+    # by ``include_source_freshness`` in ``rule_matches_anomaly``.
+    candidates.update(_get_source_freshness_candidates(session, config, freshness_as_of))
+    # Event lifecycle findings (GH #258): one candidate per open finding, gated
+    # by ``include_lifecycle``. Every config emits them; their states live in
+    # the project-global partition, so a multi-scan project alerts once.
+    candidates.update(_get_lifecycle_candidates(session, config))
+    return candidates, confirmation_only
+
+
+def _lock_project_global_states(
+    session: Session, destinations: list[AlertDestination]
+) -> defaultdict[uuid.UUID, list[AlertRuleState]]:
+    """The enabled rules' project-global states by rule id, locked until commit.
+
+    They are shared by every config's collection, and the send gate decides from
+    what is read here: the lock makes a parallel run re-read what this one wrote.
+    One statement in one order for all rules, so two runs cannot take these locks
+    crosswise.
+    """
+    states: defaultdict[uuid.UUID, list[AlertRuleState]] = defaultdict(list)
+    for state in session.execute(
+        select(AlertRuleState)
+        .where(
+            AlertRuleState.rule_id.in_(
+                [rule.id for dest in destinations for rule in dest.rules if rule.enabled]
+            ),
+            AlertRuleState.scan_config_id.is_(None),
+            AlertRuleState.scope_type.in_(PROJECT_GLOBAL_SCOPE_TYPES),
+        )
+        .order_by(AlertRuleState.rule_id, AlertRuleState.scope_type, AlertRuleState.scope_ref)
+        .with_for_update()
+    ).scalars():
+        states[state.rule_id].append(state)
+    return states
+
+
+def _close_quiet_states(
+    session: Session,
+    config: ScanConfig,
+    rule: AlertRule,
+    states: Mapping[tuple[str, str], AlertRuleState],
+    *,
+    matched_keys: set[tuple[str, str]],
+    now: datetime,
+) -> None:
+    """Close the rule's active states whose scope no longer matches.
+
+    PagerDuty resolves are queued for the transition only, so a scope that stays
+    quiet is resolved once. A state carries no direction, so both directions'
+    handles are offered; only the ones that paged are acted on.
+
+    A scope going quiet does NOT release its inbox decision: a resolved incident
+    stays resolved until the scope fires again (``dispatch_candidates_for_rule``).
+    """
+    just_closed: list[tuple[str, str]] = []
+    for key, state in states.items():
+        if state.is_active and key not in matched_keys:
+            state.is_active = False
+            state.closed_at = now
+            just_closed.append(key)
+    if just_closed:
+        queue_pagerduty_resolves(
+            session,
+            config.project_id,
+            [
+                _correlation_group_id(
+                    scan_config_id=_scope_partition_id(scope_type, config_id=config.id),
+                    rule_id=rule.id,
+                    scope_type=scope_type,
+                    scope_ref=scope_ref,
+                    direction=direction.value,
+                )
+                for scope_type, scope_ref in just_closed
+                for direction in AnomalyDirection
+            ],
+        )
+
+
+def _prepare_alert_deliveries(
     session: Session,
     config: ScanConfig,
     *,
@@ -774,108 +907,28 @@ def _prepare_alert_deliveries(  # noqa: C901
     if not destinations:
         return []
 
-    active_candidates: dict[tuple[str, str], AlertMatchCandidate] = {}
-    confirmation_only: set[uuid.UUID] = set()
-    active_candidates.update(
-        _get_latest_active_anomalies(session, config, confirmation_only=confirmation_only)
+    active_candidates, confirmation_only = _load_active_candidates(
+        session, config, freshness_as_of=freshness_as_of
     )
-    active_candidates.update(
-        _get_active_metric_anomaly_candidates(session, config, confirmation_only=confirmation_only)
-    )
-    active_candidates.update(_get_active_schema_drift_candidates(session, config))
-    active_candidates.update(_get_active_distribution_drift_candidates(session, config))
-    active_candidates.update(_get_active_release_regression_candidates(session, config))
-    active_candidates.update(_get_active_variable_value_drift_candidates(session, config))
-    # Property drift (F23, #306): one candidate per active row this config
-    # detected, gated by ``include_property_drifts``.
-    active_candidates.update(_get_active_property_drift_candidates(session, config))
-    # "Data is late" (issue #269): at most one candidate per scan config, gated
-    # by ``include_source_freshness`` in ``rule_matches_anomaly``.
-    active_candidates.update(_get_source_freshness_candidates(session, config, freshness_as_of))
-    # Event lifecycle findings (GH #258): one candidate per open finding, gated
-    # by ``include_lifecycle``. Every config emits them; their states live in
-    # the project-global partition, so a multi-scan project alerts once.
-    active_candidates.update(_get_lifecycle_candidates(session, config))
-
     now = datetime.now(UTC)
     project_slug = _get_project_slug(session, config.project_id)
-    scope_names = _build_alert_scope_names(session, list(active_candidates.values()))
+    scope_names = build_alert_scope_names(session, list(active_candidates.values()))
     # Event-anchored candidates store a NULL event_type_id on purpose; without
     # this map an ``event_type`` filter is silently inert for every one of them.
-    event_type_by_event_id = _build_event_type_by_event_id(
-        session, list(active_candidates.values())
-    )
+    event_type_by_event_id = build_event_type_by_event_id(session, active_candidates.values())
     delivery_ids: list[uuid.UUID] = []
     buffered_count = 0
     suppressed_group_ids = _suppressed_correlation_group_ids(
         session,
         project_id=config.project_id,
     )
-
-    # Project-global states are shared by every config's collection, and the send
-    # gate decides from what is read here: lock them until commit so a parallel
-    # run re-reads what this one wrote. One statement in one order for all rules,
-    # so two runs cannot take these locks crosswise.
-    project_global_states: defaultdict[uuid.UUID, list[AlertRuleState]] = defaultdict(list)
-    for state in session.execute(
-        select(AlertRuleState)
-        .where(
-            AlertRuleState.rule_id.in_(
-                [rule.id for dest in destinations for rule in dest.rules if rule.enabled]
-            ),
-            AlertRuleState.scan_config_id.is_(None),
-            AlertRuleState.scope_type.in_(PROJECT_GLOBAL_SCOPE_TYPES),
-        )
-        .order_by(AlertRuleState.rule_id, AlertRuleState.scope_type, AlertRuleState.scope_ref)
-        .with_for_update()
-    ).scalars():
-        project_global_states[state.rule_id].append(state)
+    project_global_states = _lock_project_global_states(session, destinations)
 
     for destination in destinations:
-        enabled_rules = [rule for rule in destination.rules if rule.enabled]
-        if not enabled_rules:
-            continue
-
-        # A destination on a delivery cadence holds its alerts in
-        # ``alert_pending_items`` until ``flush_due_alert_digests`` mints the
-        # digest, and the cadence IS that destination's rate limiter. The
-        # rule's ``cooldown_minutes`` is therefore NOT applied a second time
-        # here.
-        #
-        # Applying both puts two limiters of comparable period in series, and
-        # the default makes them the SAME period: ``cooldown_minutes`` defaults
-        # to 1440 and "daily at 09:00" is the cadence people ask for. The
-        # cooldown clock starts when the digest is SENT, a hair after the fire
-        # instant, so the next day's collections are all a few seconds short of
-        # elapsed and buffer nothing — every other digest arrives empty and the
-        # real delivery rate halves. Letting the cadence own the rate is both
-        # simpler and what a digest means: here is what is wrong right now.
-        #
-        # The freshness half of the gate is untouched, so a scope that produced
-        # no new bucket is still not re-reported, and the buffer's unique key
-        # collapses a scope that re-fires all day into ONE digest line per
-        # DIRECTION — a scope that flips ships one line per incident, which is
-        # what ``_buffer_pending_items`` explains at length.
-        cooldown_applies = destination.delivery_schedule_cron is None
-
-        for rule in enabled_rules:
-            # Two loads (one above) because there are two partitions. Most scopes are
-            # config-partitioned, so this run sees only its own config's states;
-            # ``metric`` and ``lifecycle`` scopes are project-global
-            # (``PROJECT_GLOBAL_SCOPE_TYPES``) and carry NO scan config at all,
-            # so every config's run converges on the one row below and shares
-            # its cooldown clock.
-            #
-            # The scope guard on the first load is what keeps the two disjoint,
-            # and the ``== config.id`` equality would exclude a NULL anyway —
-            # both belts stay on purpose.
-            #
-            # What these two loads are NOT is a race-safe existence check. A
-            # miss here only decides which branch the send gate takes; the row
-            # is created by a converging INSERT further down
-            # (``_claim_rule_state``), because a sibling config's worker can
-            # open the same project-global metric state between this load and
-            # that insert.
+        for rule in (rule for rule in destination.rules if rule.enabled):
+            # Two disjoint partitions: this config's own states, and the
+            # project-global ones every config's run shares. A miss is not a
+            # race-safe existence check; ``_claim_rule_state`` settles that.
             existing_states = {
                 (state.scope_type, state.scope_ref): state
                 for state in session.execute(
@@ -889,7 +942,7 @@ def _prepare_alert_deliveries(  # noqa: C901
             for state in project_global_states[rule.id]:
                 existing_states[(state.scope_type, state.scope_ref)] = state
 
-            matched_anomalies = [
+            matched = [
                 candidate
                 for candidate in active_candidates.values()
                 if (rule.confirm_hourly_anomalies or candidate.id not in confirmation_only)
@@ -897,283 +950,35 @@ def _prepare_alert_deliveries(  # noqa: C901
                     rule, candidate, event_type_by_event_id=event_type_by_event_id
                 )
             ]
-            matched_keys = {
-                (anomaly.scope_type, anomaly.scope_ref) for anomaly in matched_anomalies
-            }
-
-            just_closed: list[tuple[str, str]] = []
-            for key, existing_state in existing_states.items():
-                if existing_state.is_active and key not in matched_keys:
-                    existing_state.is_active = False
-                    existing_state.closed_at = now
-                    just_closed.append(key)
-            # The incidents this run ENDED — the transition, not every closed
-            # state, so a scope that stays quiet is resolved once and not on
-            # every collection after. A state carries no direction, so both
-            # directions' handles are offered; only the ones that actually
-            # paged PagerDuty are acted on, after this run commits.
-            if just_closed:
-                queue_pagerduty_resolves(
-                    session,
-                    config.project_id,
-                    [
-                        _correlation_group_id(
-                            scan_config_id=_scope_partition_id(scope_type, config_id=config.id),
-                            rule_id=rule.id,
-                            scope_type=scope_type,
-                            scope_ref=scope_ref,
-                            direction=direction.value,
-                        )
-                        for scope_type, scope_ref in just_closed
-                        for direction in AnomalyDirection
-                    ],
-                )
-            # NOTE: a scope going quiet does NOT release its inbox decision. A
-            # resolved incident stays resolved until the scope fires AGAIN; that
-            # release is made below, where a scope opens a new incident, and is
-            # recorded on the state row.
-            # When each delivered firing's incident began, per anomaly (see
-            # ``_incident_fired_at``). A decision older than that is about a
-            # previous incident.
-            fired_at_by_anomaly: dict[int, datetime] = {}
-
-            anomalies_to_send: list[AlertMatchCandidate] = []
-            for anomaly in matched_anomalies:
-                # Keep an open incident alive, but do not claim a send or start cooldown.
-                if rule.confirm_hourly_anomalies and awaiting_confirmation(anomaly):
-                    continue
-                key = (anomaly.scope_type, anomaly.scope_ref)
-                current_state = existing_states.get(key)
-                should_send = False
-                if current_state is None:
-                    # Store what the row IS: a metric scope belongs to the
-                    # project, not to the config that happened to observe it.
-                    # Through the shared helper, so what this row STORES and what
-                    # the incident handle below HASHES cannot drift apart.
-                    state_config_id = _scope_partition_id(anomaly.scope_type, config_id=config.id)
-                    # The INSERT is the send claim, not this branch. "The load
-                    # found nothing" is only true as of the load: a parallel
-                    # worker collecting a SIBLING config of this project shares
-                    # the state row of a metric scope, and it can open the
-                    # incident between that load and this line
-                    # (``_claim_rule_state``). Whoever's INSERT actually lands
-                    # notifies; the other converges on that row and stays quiet
-                    # here, which is not a swallowed alert — ``last_notified_at``
-                    # is stamped only on a SUCCESSFUL send, so a peer whose
-                    # delivery never lands leaves the NULL that makes the next
-                    # collection deliver through the branch below.
-                    current_state, created = _claim_rule_state(
-                        session,
-                        rule_id=rule.id,
-                        scan_config_id=state_config_id,
-                        scope_type=anomaly.scope_type,
-                        scope_ref=anomaly.scope_ref,
-                        now=now,
-                        bucket=anomaly.bucket,
-                    )
-                    if current_state is None:
-                        # Lost the race to a holder that was deleted before we
-                        # could read it — the rule or its destination is being
-                        # disabled underneath this run. Leave the key out of
-                        # ``existing_states`` so a later anomaly on this scope
-                        # tries again.
-                        continue
-                    existing_states[key] = current_state
-                    if created:
-                        should_send = True
-                    else:
-                        # Converged. Advance the bucket anyway so this run's
-                        # observation is not lost, through the same ``max`` the
-                        # gate below uses — the re-read saw the winner's
-                        # committed row, so this can only move forwards.
-                        current_state.last_anomaly_bucket = _latest_bucket(
-                            anomaly.bucket, current_state.last_anomaly_bucket
-                        )
-                else:
-                    if not current_state.is_active:
-                        # Reopen the state either way: open/close tracking has to
-                        # stay accurate even when the cooldown swallows the
-                        # notification, or the scope reads as quiet on the UI.
-                        current_state.is_active = True
-                        current_state.opened_at = now
-                        current_state.closed_at = None
-                        # Gated on elapsed time, not on the flag alone. A volume
-                        # scope is a candidate for a bounded run of collections
-                        # per anomaly bucket, then closes, and its next anomaly
-                        # re-enters here — so an ungated reactivation IS the
-                        # normal path, not the rare one: over a 24h replay of
-                        # live data 406 of 436 sends (93%) came through here, 30
-                        # were first-ever scope state and ZERO reached the
-                        # cooldown branch below. Raising cooldown_minutes from
-                        # 360 to 1440 moved zero deliveries and zero items,
-                        # because nothing consulted it. Elapsed time still lets
-                        # the case this branch exists for through: a scope that
-                        # closed and reopens long after keeps alerting.
-                        should_send = not cooldown_applies or _cooldown_elapsed(
-                            current_state.last_notified_at,
-                            now=now,
-                            cooldown_minutes=rule.cooldown_minutes,
-                        )
-                    elif current_state.last_notified_at is None:
-                        should_send = _unsent_incident_should_resend(
-                            session,
-                            project_id=config.project_id,
-                            bucket=anomaly.bucket,
-                            last_anomaly_bucket=current_state.last_anomaly_bucket,
-                            correlation_group_id=_correlation_group_id(
-                                scan_config_id=_scope_partition_id(
-                                    anomaly.scope_type, config_id=config.id
-                                ),
-                                rule_id=rule.id,
-                                scope_type=anomaly.scope_type,
-                                scope_ref=anomaly.scope_ref,
-                                direction=anomaly.direction,
-                            ),
-                        )
-                    elif (_bucket_is_newer(anomaly.bucket, current_state.last_anomaly_bucket)) and (
-                        not cooldown_applies
-                        or _cooldown_elapsed(
-                            current_state.last_notified_at,
-                            now=now,
-                            cooldown_minutes=rule.cooldown_minutes,
-                        )
-                    ):
-                        should_send = True
-                    current_state.last_anomaly_bucket = _latest_bucket(
-                        anomaly.bucket, current_state.last_anomaly_bucket
-                    )
-                if should_send:
-                    anomalies_to_send.append(anomaly)
-                    fired_at_by_anomaly[id(anomaly)] = _incident_fired_at(current_state, anomaly)
-
-            if not anomalies_to_send:
-                continue
-
-            # A muted monitor delivers nothing. The rule states above are still
-            # updated first, deliberately: open/close tracking has to stay
-            # accurate through the mute so the monitor is not stuck "firing" on
-            # a stale scope once the mute lapses.
-            #
-            # HISTORY, not a description of the tree as it stands: the model
-            # comment on ``AlertRule.muted_until`` USED TO call worker-side
-            # suppression "a separate follow-up", so the Monitors UI shipped a
-            # Mute button that wrote a column no worker read and changed
-            # nothing. That comment has since been corrected to
-            # name the column's only two worker readers — this line and
-            # ``alert_flush._build_digest``. A third delivery
-            # path added without a mute check of its own would be that bug
-            # again.
-            #
-            # ``is not None and > now`` is correct HERE and must stay: a NULL on
-            # an AlertRule means NOT MUTED (it is the default on every rule ever
-            # created, and the rule has no status column to say otherwise). The
-            # near-identical line in ``_reopen_closed_incidents`` reads a NULL
-            # the OPPOSITE way — there it is the indefinite inbox mute — so do
-            # not unify them. A rule's permanent lever is
-            # ``enabled``.
-            rule_muted_until = optional_to_utc(rule.muted_until)
-            if rule_muted_until is not None and rule_muted_until > now:
-                continue
-
-            # EVERY item gets a correlation_group_id, not just co-fired ones.
-            # The id doubles as the inbox handle, and the inbox only lists items
-            # that have one — so while it was reserved for 2+ peers, a solitary
-            # alert never reached the inbox and no action could reach it either.
-            # That is the common case, and it was unactionable.
-            #
-            # The id is per SCOPE now (see ``_correlation_group_id``), so peers
-            # inside one group are the same scope over time, not the scopes that
-            # fired together. Anything asking "did this co-fire?" has to count the
-            # DELIVERY's items — ``alerts_messages._build_ai_explanation`` still
-            # counts group members and now always sees one.
-            #
-            # It hashes the PARTITION the scope's rows store, not the config
-            # collecting right now (``_scope_partition_id``), so a project-global
-            # metric scope lands on the one handle its state row and its buffered
-            # row already use. While it hashed the firing config, each scan of a
-            # multi-scan project minted its own handle for one project-wide
-            # scope: the suppression check below — the whole mechanism behind an
-            # Inbox ack or mute — then missed every handle but the one belonging
-            # to the scan that happened to collect next, so the silenced incident
-            # paged anyway and the Inbox listed it N times.
-            correlation_by_anomaly: dict[int, uuid.UUID] = {}
-            for anomaly in anomalies_to_send:
-                correlation_by_anomaly[id(anomaly)] = _correlation_group_id(
-                    scan_config_id=_scope_partition_id(anomaly.scope_type, config_id=config.id),
-                    rule_id=rule.id,
-                    scope_type=anomaly.scope_type,
-                    scope_ref=anomaly.scope_ref,
-                    direction=anomaly.direction,
-                )
-
-            # Only now is the firing certain to be delivered or buffered (not
-            # swallowed by a muted rule), so only now does it release an older
-            # inbox decision on its own handle (recorded as a new-firing
-            # reopen). For a cadence destination the release is made when the
-            # item is buffered; a flush that later drops it leaves the reopen
-            # without a delivery behind it, which is accepted.
-            suppressed_group_ids = suppressed_group_ids - _release_incident_decisions(
+            _close_quiet_states(
                 session,
-                project_id=config.project_id,
-                fired_at_by_group={
-                    correlation_by_anomaly[id(anomaly)]: fired_at_by_anomaly[id(anomaly)]
-                    for anomaly in anomalies_to_send
-                },
+                config,
+                rule,
+                existing_states,
+                matched_keys={(anomaly.scope_type, anomaly.scope_ref) for anomaly in matched},
+                now=now,
             )
-
-            if suppressed_group_ids:
-                anomalies_to_send = [
+            ids, held = dispatch_candidates_for_rule(
+                session,
+                config,
+                destination=destination,
+                rule=rule,
+                # An unconfirmed hour keeps an open incident alive (it is in
+                # ``matched_keys``) but claims no send and starts no cooldown.
+                matched=[
                     anomaly
-                    for anomaly in anomalies_to_send
-                    if correlation_by_anomaly.get(id(anomaly)) not in suppressed_group_ids
-                ]
-            if not anomalies_to_send:
-                continue
-
-            if destination.delivery_schedule_cron is None:
-                delivery_ids.extend(
-                    _create_deliveries(
-                        session,
-                        config,
-                        project_slug=project_slug,
-                        rule=rule,
-                        destination=destination,
-                        anomalies=anomalies_to_send,
-                        scope_names=scope_names,
-                        correlation_by_anomaly=correlation_by_anomaly,
-                        scan_job_id=scan_job_id,
-                    )
-                )
-            else:
-                # Held for this destination's next digest window. Nothing is
-                # dispatched now and no AlertDelivery exists yet, so the
-                # stranded-delivery reaper has nothing to sweep and the Inbox,
-                # the delivery history and their created_at orderings are
-                # untouched until the digest is actually minted.
-                #
-                # Held against a window that may never come. If the operator
-                # switches this destination back to "Immediately", the service
-                # SPLITS these rows rather than leaving all of them for the
-                # flusher (``_alerting_destinations.update_destination``). One
-                # whose scope has a NULL ``last_notified_at`` is DISCARDED,
-                # because the branch above then delivers that scope on the next
-                # collection — the gate fires on the NULL — and being the only
-                # path that delivers it is what keeps the operator from
-                # receiving it twice. One whose scope a digest already stamped
-                # is KEPT for the flusher's drain arm, because the gate above
-                # needs a newer bucket AND an elapsed cooldown for that scope
-                # and would deliver nothing at all.
-                buffered_count += _buffer_pending_items(
-                    session,
-                    config,
-                    rule=rule,
-                    destination=destination,
-                    anomalies=anomalies_to_send,
-                    scope_names=scope_names,
-                    correlation_by_anomaly=correlation_by_anomaly,
-                    scan_job_id=scan_job_id,
-                    now=now,
-                )
+                    for anomaly in matched
+                    if not (rule.confirm_hourly_anomalies and awaiting_confirmation(anomaly))
+                ],
+                load_state=existing_states.get,
+                suppressed_group_ids=suppressed_group_ids,
+                project_slug=project_slug,
+                scope_names=scope_names,
+                scan_job_id=scan_job_id,
+                now=now,
+            )
+            delivery_ids.extend(ids)
+            buffered_count += held
 
     if buffered is not None:
         buffered.append(buffered_count)
@@ -1217,7 +1022,7 @@ def _incident_history(
     return history
 
 
-def _create_deliveries(
+def _create_delivery(
     session: Session,
     config: ScanConfig,
     *,
@@ -1228,22 +1033,30 @@ def _create_deliveries(
     scope_names: dict[tuple[str, str], str],
     correlation_by_anomaly: dict[int, uuid.UUID],
     scan_job_id: uuid.UUID | None,
-    chunk_items: bool = True,
+    digest: bool = False,
     detected_at_by_anomaly: dict[int, datetime] | None = None,
-) -> list[uuid.UUID]:
-    """Mint the AlertDelivery + AlertDeliveryItem rows for one (rule, destination).
+) -> uuid.UUID:
+    """Mint the one AlertDelivery and its AlertDeliveryItem rows for a (rule, destination).
+
+    One delivery whatever the item count and the channel. Telegram's per-message
+    ceiling is met at send time, where ``alerts_messages.split_telegram_messages``
+    measures the finished text and sends as many messages as it takes.
+
+    ``digest`` marks the delivery for the digest layout. The caller passes it
+    because the destination's cadence column cannot answer it: the flush's drain
+    arm ships a real digest from a destination whose cadence is already gone.
 
     ``detected_at_by_anomaly`` says when each candidate's numbers were scored,
     keyed like ``correlation_by_anomaly``. The immediate path leaves it out:
     it delivers what this collection just scored, so the moment is now. The
     digest flush passes the time each buffered line was last updated.
 
-    Extracted verbatim from ``_prepare_alert_deliveries`` so the immediate path
-    and the scheduled flush (``worker/tasks/alert_flush.py``) mint deliveries
+    The immediate path (``dispatch_candidates_for_rule``) and the scheduled
+    flush (``worker/tasks/alert_flush.py``) mint deliveries
     through ONE code path. That matters more than it looks: this is where the
     three machine-readable encodings of a delivery are born together — the
-    ``payload_snapshot`` JSON, the ``AlertDeliveryItem`` rows, and the chunking
-    that keeps a Telegram message under its item cap. A second implementation
+    ``payload_snapshot`` JSON, the ``AlertDeliveryItem`` rows, and the counts on
+    the delivery itself. A second implementation
     for digests would be a second chance for them to disagree.
     """
     # Once per call and on the caller's session: this read has no cache, and the
@@ -1254,155 +1067,147 @@ def _create_deliveries(
     # The organization every link of this delivery names (F20 PR8): a project
     # slug alone is unique only inside its organization. Once, like the base.
     org_slug = _get_org_slug(session, config.project_id)
-    # One read for every chunk, before any delivery row is added (GH #255).
+    # Read before the delivery row is added (GH #255).
     attribution_lines = _build_attribution_lines(session, config, list(anomalies))
-    # Read before any delivery of this call is added, so a delivery minted here
-    # never counts itself (and none is ``sent`` yet anyway).
+    # Read before the delivery is added, so it never counts itself.
     group_history = _incident_history(session, set(correlation_by_anomaly.values()))
     minted_at = datetime.now(UTC)
     detected_at_of = detected_at_by_anomaly or {}
-    delivery_ids: list[uuid.UUID] = []
-    for chunk in _delivery_chunks(anomalies, channel=destination.type, chunk_items=chunk_items):
-        snapshot = _build_delivery_snapshot(
-            config,
-            project_slug=project_slug,
-            org_slug=org_slug,
-            rule=rule,
-            destination=destination,
-            anomalies=chunk,
-            scope_names=scope_names,
-            attribution_lines=attribution_lines,
-        )
-        if not chunk_items:
-            # The send path has no other way to tell a digest from an immediate
-            # alert: the destination's cadence column cannot answer it (the
-            # flush's drain arm ships a real digest from a destination whose
-            # cadence is already gone), and by send time the buffer rows are
-            # gone. Recorded at creation, where the caller's intent is known.
-            snapshot["digest"] = True
-        delivery = AlertDelivery(
-            project_id=config.project_id,
-            scan_config_id=config.id,
-            scan_job_id=scan_job_id,
-            destination_id=destination.id,
-            rule_id=rule.id,
-            status=AlertDeliveryStatus.pending.value,
-            channel=destination.type,
-            matched_count=len(chunk),
-            payload_snapshot=snapshot,
-        )
-        session.add(delivery)
-        session.flush()
+    snapshot = _build_delivery_snapshot(
+        config,
+        project_slug=project_slug,
+        org_slug=org_slug,
+        rule=rule,
+        destination=destination,
+        anomalies=anomalies,
+        scope_names=scope_names,
+        attribution_lines=attribution_lines,
+    )
+    if digest:
+        # The send path has no other way to tell a digest from an immediate
+        # alert: by then the buffer rows are gone.
+        snapshot["digest"] = True
+    delivery = AlertDelivery(
+        project_id=config.project_id,
+        scan_config_id=config.id,
+        scan_job_id=scan_job_id,
+        destination_id=destination.id,
+        rule_id=rule.id,
+        status=AlertDeliveryStatus.pending.value,
+        channel=destination.type,
+        matched_count=len(anomalies),
+        payload_snapshot=snapshot,
+    )
+    session.add(delivery)
+    session.flush()
 
-        for anomaly in chunk:
-            absolute_delta = abs(anomaly.actual_count - anomaly.expected_count)
-            # 0.0 at a zero baseline is a PLACEHOLDER, not a measurement:
-            # the ratio is undefined and the column is NOT NULL. Nothing
-            # may emit it as it stands. Readers go through one of two
-            # encodings of the same gate: humans get the words via
-            # ``alert_templates.format_percent_delta`` (the message's
-            # ${percent_delta_label}, the AI prompt) or the frontend's
-            # ``lib/percentDelta`` mirror; machines get JSON ``null`` via
-            # ``alert_templates.percent_delta_or_none`` (the generic
-            # webhook body, ``payload_snapshot``). The percent gate admits
-            # the class on purpose; printing the
-            # placeholder reported the largest possible relative move as
-            # the smallest.
-            # The one deliberate exception is the raw ${percent_delta}
-            # template variable, whose documented contract is a bare
-            # number; see ``alerts_messages._build_item_template_context``.
-            #
-            # ZERO is the placeholder condition, not "not positive". A
-            # signed catalog metric has a real baseline at -100 and a real
-            # 200% move to -300, and the matcher already reads it that way
-            # (``alerting_matching.rule_matches_anomaly``: ``abs(expected)``
-            # against min_expected_count, ``absolute_delta / abs(expected)``
-            # against min_percent_delta) — so a rule fires
-            # BECAUSE the move is 200% and storing 0.0 for it reproduced
-            # exactly the earlier misreport against a real baseline.
-            # The divisor is the MAGNITUDE so the ratio stays a size rather
-            # than flipping sign with the level; direction is carried by
-            # ``direction``/``actual_count`` and never by this field.
-            #
-            # Writing the measured number here is what made the readers
-            # fixable at all: the column is frozen history and every surface
-            # renders it back at read time, so a row stored as 0.0 could never
-            # be recovered, while a row stored as 200.0 renders correctly.
-            #
-            # There is no per-reader copy of this test left to enumerate. The
-            # definition is ``alert_templates.has_baseline`` /
-            # ``percent_delta_of`` — a leaf module importing only
-            # ``tripl.models.*``, so every backend surface can and does route
-            # through it: this writer, the audit snapshot
-            # (``alert_payload._build_delivery_snapshot``), the message and
-            # digest renderers in ``worker/tasks/alerts_messages``,
-            # ``services._alerting_deliveries``, ``schemas/alerting``'s response
-            # validators, ``services.alerting_service.simulate_rule`` and the
-            # demo builder. Only the frontend restates it, in
-            # ``lib/percentDelta.hasBaseline``, because it cannot import Python;
-            # both sides are pinned against the same grid of baselines
-            # (``tests/test_metric_scope_purge.py``, ``lib/percentDelta.test.ts``).
-            #
-            # Add a reader, route it through the helper — do not re-derive the
-            # ratio here or anywhere else.
-            percent_delta = percent_delta_of(anomaly.actual_count, anomaly.expected_count)
-            item_group_id = correlation_by_anomaly[id(anomaly)]
-            prior_deliveries, first_delivered_at = group_history.get(item_group_id, (0, None))
-            session.add(
-                AlertDeliveryItem(
-                    delivery_id=delivery.id,
+    for anomaly in anomalies:
+        absolute_delta = abs(anomaly.actual_count - anomaly.expected_count)
+        # 0.0 at a zero baseline is a PLACEHOLDER, not a measurement:
+        # the ratio is undefined and the column is NOT NULL. Nothing
+        # may emit it as it stands. Readers go through one of two
+        # encodings of the same gate: humans get the words via
+        # ``alert_templates.format_percent_delta`` (the message's
+        # ${percent_delta_label}, the AI prompt) or the frontend's
+        # ``lib/percentDelta`` mirror; machines get JSON ``null`` via
+        # ``alert_templates.percent_delta_or_none`` (the generic
+        # webhook body, ``payload_snapshot``). The percent gate admits
+        # the class on purpose; printing the
+        # placeholder reported the largest possible relative move as
+        # the smallest.
+        # The one deliberate exception is the raw ${percent_delta}
+        # template variable, whose documented contract is a bare
+        # number; see ``alerts_messages._build_item_template_context``.
+        #
+        # ZERO is the placeholder condition, not "not positive". A
+        # signed catalog metric has a real baseline at -100 and a real
+        # 200% move to -300, and the matcher already reads it that way
+        # (``alerting_matching.rule_matches_anomaly``: ``abs(expected)``
+        # against min_expected_count, ``absolute_delta / abs(expected)``
+        # against min_percent_delta) — so a rule fires
+        # BECAUSE the move is 200% and storing 0.0 for it reproduced
+        # exactly the earlier misreport against a real baseline.
+        # The divisor is the MAGNITUDE so the ratio stays a size rather
+        # than flipping sign with the level; direction is carried by
+        # ``direction``/``actual_count`` and never by this field.
+        #
+        # Writing the measured number here is what made the readers
+        # fixable at all: the column is frozen history and every surface
+        # renders it back at read time, so a row stored as 0.0 could never
+        # be recovered, while a row stored as 200.0 renders correctly.
+        #
+        # There is no per-reader copy of this test left to enumerate. The
+        # definition is ``alert_templates.has_baseline`` /
+        # ``percent_delta_of`` — a leaf module importing only
+        # ``tripl.models.*``, so every backend surface can and does route
+        # through it: this writer, the audit snapshot
+        # (``alert_payload._build_delivery_snapshot``), the message and
+        # digest renderers in ``worker/tasks/alerts_messages``,
+        # ``services._alerting_deliveries``, ``schemas/alerting``'s response
+        # validators, ``services.alerting_service.simulate_rule`` and the
+        # demo builder. Only the frontend restates it, in
+        # ``lib/percentDelta.hasBaseline``, because it cannot import Python;
+        # both sides are pinned against the same grid of baselines
+        # (``tests/test_metric_scope_purge.py``, ``lib/percentDelta.test.ts``).
+        #
+        # Add a reader, route it through the helper — do not re-derive the
+        # ratio here or anywhere else.
+        percent_delta = percent_delta_of(anomaly.actual_count, anomaly.expected_count)
+        item_group_id = correlation_by_anomaly[id(anomaly)]
+        prior_deliveries, first_delivered_at = group_history.get(item_group_id, (0, None))
+        session.add(
+            AlertDeliveryItem(
+                delivery_id=delivery.id,
+                scope_type=anomaly.scope_type,
+                scope_ref=anomaly.scope_ref,
+                scope_name=scope_names[(anomaly.scope_type, anomaly.scope_ref)],
+                event_type_id=anomaly.event_type_id,
+                event_id=anomaly.event_id,
+                bucket=anomaly.bucket,
+                direction=anomaly.direction,
+                actual_count=anomaly.actual_count,
+                expected_count=anomaly.expected_count,
+                absolute_delta=absolute_delta,
+                percent_delta=percent_delta,
+                details_path=_build_alert_audit_url(
+                    project_slug,
+                    delivery.id,
+                    org_slug=org_slug,
+                    app_base_url=app_base_url,
                     scope_type=anomaly.scope_type,
                     scope_ref=anomaly.scope_ref,
-                    scope_name=scope_names[(anomaly.scope_type, anomaly.scope_ref)],
-                    event_type_id=anomaly.event_type_id,
-                    event_id=anomaly.event_id,
-                    bucket=anomaly.bucket,
-                    direction=anomaly.direction,
-                    actual_count=anomaly.actual_count,
-                    expected_count=anomaly.expected_count,
-                    absolute_delta=absolute_delta,
-                    percent_delta=percent_delta,
-                    details_path=_build_alert_audit_url(
-                        project_slug,
-                        delivery.id,
-                        org_slug=org_slug,
-                        app_base_url=app_base_url,
-                        scope_type=anomaly.scope_type,
-                        scope_ref=anomaly.scope_ref,
-                        correlation_group_id=item_group_id,
-                    ),
-                    drift_field=getattr(anomaly, "drift_field", None),
-                    drift_type=getattr(anomaly, "drift_type", None),
-                    sample_value=getattr(anomaly, "sample_value", None),
-                    # Only release regressions carry one (see
-                    # signals.py). It is snapshotted here rather than
-                    # read back at render time because the source rows
-                    # are deleted on every recalculation, so an Inbox
-                    # retry would otherwise render an unqualified line.
-                    window_from=getattr(anomaly, "window_from", None),
                     correlation_group_id=item_group_id,
-                    detected_at=detected_at_of.get(id(anomaly), minted_at),
-                    group_prior_deliveries=prior_deliveries,
-                    group_first_delivered_at=first_delivered_at,
-                    # A digest line's span (``alert_flush._rehydrate``); None
-                    # on the immediate path, whose candidates are one bucket.
-                    span_from=getattr(anomaly, "span_from", None),
-                    span_to=getattr(anomaly, "span_to", None),
-                    anomalous_buckets=getattr(anomaly, "anomalous_buckets", None),
-                    episodes=getattr(anomaly, "episodes", None),
-                )
-            )
-            _touch_correlation_state(
-                session,
-                project_id=config.project_id,
+                ),
+                drift_field=getattr(anomaly, "drift_field", None),
+                drift_type=getattr(anomaly, "drift_type", None),
+                sample_value=getattr(anomaly, "sample_value", None),
+                # Only release regressions carry one (see
+                # signals.py). It is snapshotted here rather than
+                # read back at render time because the source rows
+                # are deleted on every recalculation, so an Inbox
+                # retry would otherwise render an unqualified line.
+                window_from=getattr(anomaly, "window_from", None),
                 correlation_group_id=item_group_id,
-                # A digest line's ``bucket`` is its PEAK; the incident was
-                # last seen at the end of its span.
-                seen_at=getattr(anomaly, "span_to", None) or anomaly.bucket,
+                detected_at=detected_at_of.get(id(anomaly), minted_at),
+                group_prior_deliveries=prior_deliveries,
+                group_first_delivered_at=first_delivered_at,
+                # A digest line's span (``alert_flush._rehydrate``); None
+                # on the immediate path, whose candidates are one bucket.
+                span_from=getattr(anomaly, "span_from", None),
+                span_to=getattr(anomaly, "span_to", None),
+                anomalous_buckets=getattr(anomaly, "anomalous_buckets", None),
+                episodes=getattr(anomaly, "episodes", None),
             )
-        delivery_ids.append(delivery.id)
-
-    return delivery_ids
+        )
+        _touch_correlation_state(
+            session,
+            project_id=config.project_id,
+            correlation_group_id=item_group_id,
+            # A digest line's ``bucket`` is its PEAK; the incident was
+            # last seen at the end of its span.
+            seen_at=getattr(anomaly, "span_to", None) or anomaly.bucket,
+        )
+    return delivery.id
 
 
 # The six columns of ``uq_alert_pending_item_scope``. Spelled out because the

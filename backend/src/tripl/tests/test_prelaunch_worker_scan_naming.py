@@ -31,7 +31,7 @@ from tripl.models.field_definition import FieldDefinition
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.worker.tasks._errors import NO_EVENT_NAMING_MSG, ScanError, user_facing_error
-from tripl.worker.tasks.metrics.catalog_sync import sync_catalog
+from tripl.worker.tasks.metrics import catalog_sync as metrics_catalog_sync
 from tripl.worker.tasks.metrics.generation import _load_existing_generation_results
 from tripl.worker.tasks.metrics.metric_rows import (
     _collect_app_version_breakdown_rows,
@@ -155,23 +155,24 @@ def _sync(
         generate_calls.append((args, kwargs))
         return GenerationResult()
 
-    sync_catalog(
-        session,
-        adapter=_Adapter(),  # type: ignore[arg-type]
-        config=config,
-        columns=[ColumnInfo("screen", "String"), ColumnInfo("action", "String")],
-        skip_cols={"screen"},
-        json_value_path_map={},
-        scan_row_limit=1000,
-        metrics_row_limit=1000,
-        time_from_dt=_WINDOW[0],
-        time_to_dt=_WINDOW[1],
-        catalog_scan_window=_WINDOW,
-        is_replay=False,
-        analyze_cardinality_fn=lambda *a, **k: _analysis(),
-        analyze_cardinality_grouped_fn=_grouped,
-        generate_events_fn=_generate,
-    )
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(metrics_catalog_sync, "analyze_cardinality", lambda *a, **k: _analysis())
+        patch.setattr(metrics_catalog_sync, "analyze_cardinality_grouped", _grouped)
+        patch.setattr(metrics_catalog_sync, "generate_events", _generate)
+        metrics_catalog_sync.sync_catalog(
+            session,
+            adapter=_Adapter(),  # type: ignore[arg-type]
+            config=config,
+            columns=[ColumnInfo("screen", "String"), ColumnInfo("action", "String")],
+            skip_cols={"screen"},
+            json_value_path_map={},
+            scan_row_limit=1000,
+            metrics_row_limit=1000,
+            time_from_dt=_WINDOW[0],
+            time_to_dt=_WINDOW[1],
+            catalog_scan_window=_WINDOW,
+            is_replay=False,
+        )
 
 
 def test_the_scheduled_sync_files_rows_under_the_chosen_event_type(sync_session: Session) -> None:

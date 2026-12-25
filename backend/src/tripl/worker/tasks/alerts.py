@@ -1,11 +1,9 @@
 import logging
-import smtplib
 import uuid
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import or_, select, update
-from sqlalchemy.orm import Session, object_session, selectinload
-from sqlalchemy.orm.attributes import set_committed_value
+from sqlalchemy.orm import Session, selectinload
 
 from tripl import realtime
 from tripl.alert_templates import (
@@ -40,38 +38,25 @@ from tripl.models.alert_rule_state import AlertRuleState
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.observability.metrics import alert_deliveries_total, alert_delivery_missing_items_total
+from tripl.outbound import channels, http, smtp, trackers
+from tripl.outbound.pagerduty import (
+    DEDUP_KEYS_SNAPSHOT_KEY,
+    RESOLVED_KEYS_SNAPSHOT_KEY,
+    build_trigger_events,
+    recorded_keys,
+    send_pagerduty_event,
+)
+from tripl.outbound.teams import build_teams_card_message, send_teams_message
 from tripl.services import app_settings_service
+from tripl.services.alerting.guards import (
+    assert_destination_enabled,
+    assert_destination_still_enabled,
+    assert_egress_allowed,
+    assert_rule_active,
+    assert_rule_still_active,
+)
 from tripl.worker.db import _get_sync_session
 from tripl.worker.registry import worker_task
-from tripl.worker.tasks.alerts_channels import (
-    _decrypt_secret,
-    _parse_email_recipients,
-    _reject_private_target,
-)
-from tripl.worker.tasks.alerts_channels import (
-    _post_json as _channel_post_json,
-)
-from tripl.worker.tasks.alerts_channels import (
-    _post_json_with_status as _channel_post_json_with_status,
-)
-from tripl.worker.tasks.alerts_channels import (
-    _send_email_message as _channel_send_email_message,
-)
-from tripl.worker.tasks.alerts_channels import (
-    _send_jira_issue as _channel_send_jira_issue,
-)
-from tripl.worker.tasks.alerts_channels import (
-    _send_linear_issue as _channel_send_linear_issue,
-)
-from tripl.worker.tasks.alerts_channels import (
-    _send_slack_message as _channel_send_slack_message,
-)
-from tripl.worker.tasks.alerts_channels import (
-    _send_telegram_message as _channel_send_telegram_message,
-)
-from tripl.worker.tasks.alerts_channels import (
-    _send_webhook_message as _channel_send_webhook_message,
-)
 from tripl.worker.tasks.alerts_digest import (
     check_deprecated_sunset_events,
     send_weekly_plan_digest,
@@ -89,15 +74,7 @@ from tripl.worker.tasks.alerts_messages import (
     resolve_bucket_intervals,
     split_telegram_messages,
 )
-from tripl.worker.tasks.alerts_pagerduty import (
-    DEDUP_KEYS_SNAPSHOT_KEY,
-    RESOLVED_KEYS_SNAPSHOT_KEY,
-    build_trigger_events,
-    recorded_keys,
-    resolve_incidents,
-    send_pagerduty_event,
-)
-from tripl.worker.tasks.alerts_teams import build_teams_card_message
+from tripl.worker.tasks.alerts_pagerduty import resolve_incidents
 
 logger = logging.getLogger(__name__)
 
@@ -381,171 +358,11 @@ class SimulatedDemoSinkFailure(RuntimeError):
     """The deliberate first-attempt failure of a demo sink that simulates one."""
 
 
-def _assert_egress_allowed(destination: AlertDestination, project: Project | None) -> None:
-    """Refuse an outbound send from a demo project.
-
-    A demo project is strictly zero-egress: the only sendable destination it may
-    have is the local ``demo_sink``. The API refuses to create or enable an
-    external destination on one, so what this guard covers is a row that exists
-    anyway — written before that API guard, or by hand against the database.
-
-    Every path that MINTS a delivery (scan dispatch, manual retry, stale-pending
-    re-dispatch, the flushed digest) funnels through a send task, which is why
-    the guard that actually stops the send lives here. "The flushed digest"
-    means ``alert_digest_send.send_alert_digest``, which mints deliveries and
-    calls this; it is NOT the weekly plan digest, which the older wording "the
-    scheduled digest" read as.
-
-    Two worker senders mint nothing and resolve a destination themselves: the
-    weekly plan digest and the sunset alert. They are not outside the guard —
-    ``alerts_digest._send_digest_to_destination`` calls it directly — but there
-    it is a backstop, because both tasks already exclude demo projects in their
-    SELECT. The one destination send genuinely outside it is the
-    **Test** button, which calls this predicate from
-    ``services/_alerting_test_send.send_destination_test``.
-
-    The send tasks run it BEFORE rendering, so a refusal costs no AI round-trip;
-    the digest sender runs it after building its message and says why there.
-    """
-    if (
-        project is not None
-        and project.is_demo
-        and destination.type != AlertDestinationType.demo_sink
-    ):
-        raise ValueError(
-            "External alert delivery is disabled for demo projects: destination "
-            f"{destination.name!r} ({destination.type}) is not a local demo sink. "
-            "Nothing was sent."
-        )
-
-
-def _assert_destination_enabled(destination: AlertDestination) -> None:
-    """Refuse a send through a destination the operator switched off.
-
-    Every path that MINTS a delivery already filters on ``enabled`` — the
-    dispatcher's ``_load_enabled_alert_destinations``, both of the flusher's
-    destination selects — so a row exists at all only because the toggle was on
-    when the signal fired. What none of them can cover is the interval between
-    minting and sending, and that interval is not the millisecond it sounds
-    like: a ``.delay()`` that failed, the stranded-delivery
-    reaper's fifteen-minute redispatch, and the Inbox Retry button each hand an
-    OLD row to a send task, and the toggle can have moved since. So the check
-    belongs beside :func:`_assert_egress_allowed`, for the same reason that one
-    does — the send task is the chokepoint every dispatcher funnels through —
-    and it reads the toggle at the moment of SENDING rather than the moment of
-    deciding, which is what "route no alerts here"
-    (website/docs/use/alerting.md) has to mean to be worth anything.
-
-    Called where the send tasks call it — at the top, before the render — this
-    is the CHEAP half of that and NOT yet the moment of sending: the render in
-    between is an AI round-trip and a set of sparkline/top-mover warehouse
-    reads, which on a 24-item digest is where the seconds are. The moment of
-    sending is :func:`_assert_destination_still_enabled` below, which both send
-    tasks run again immediately before their outbound call and which
-    ``alerts_digest._send_digest_to_destination`` — having no render of its own
-    to protect — runs instead of this one.
-
-    It raises rather than returning quietly so the Inbox carries a failed
-    delivery naming the cause, instead of an alert that simply never arrived.
-    Nothing resurrects that row behind the operator's back either: the reaper's
-    failed arm excludes disabled destinations by design, and a hand-pressed
-    Retry meets this same guard while the toggle is still off.
-
-    The **Test** button is deliberately NOT subject to this. It is a separate
-    endpoint that writes no delivery, and checking credentials before switching
-    a destination back on is the commonest reason to press it
-    (``services/_alerting_test_send.py``); disabled stops alerts, not answers.
-    """
-    if not destination.enabled:
-        raise ValueError(
-            f"Alert destination {destination.name!r} is disabled: alerts are not "
-            "routed here. Nothing was sent."
-        )
-
-
-def _assert_destination_still_enabled(destination: AlertDestination) -> None:
-    """:func:`_assert_destination_enabled`, re-READ, for the line before an egress.
-
-    The check above is placed where a refusal is cheapest; this one is placed
-    where a refusal is TRUE. Between them sits everything the send task does
-    before it touches the network — the AI round-trip, the sparkline and
-    top-mover warehouse reads, the template render, and in the digest sender an
-    entire batch of other members rendered and committed. That is the window an
-    operator actually flips a toggle in: the alert storm they are switching the
-    channel off because of is the same storm that made the render slow.
-
-    Re-READ rather than re-checked, and that is the whole of this function.
-    Worker sessions are built ``expire_on_commit=False`` (worker/db.py) and
-    nothing between the two calls expires the row, so calling
-    :func:`_assert_destination_enabled` a second time on the same instance
-    would hand back the value the first call already saw and could never
-    disagree with it — a guard that cannot fail. So this reads the column
-    itself: one primary-key SELECT of one column per delivery (or per digest
-    group), not one per item, and not a second load of the destination's
-    secrets.
-
-    NOT ``session.refresh``, and not an ordinary ``session.execute`` either.
-    Both FLUSH first, and a flush in the middle of the send is not harmless
-    here: it freezes ``delivery.payload_snapshot``'s committed state on the very
-    dict the branches below go on to mutate in place, after which re-assigning
-    that same object is no longer a change the unit of work can see — and
-    ``delivery_mode`` for a demo sink, or ``external_issue_key`` for a ticket,
-    never reaches the row. Hence ``no_autoflush`` around the read, and
-    ``set_committed_value`` to land the answer on the instance without marking
-    it dirty (the idiom ``services/_branch_counterparts.py`` uses for the same
-    reason: a read that must not become a write).
-
-    A destination with no session — one a caller built or detached itself —
-    keeps the value it was loaded with rather than raising, because the only
-    honest answer available is the one already in hand.
-
-    A destination DELETED mid-flight reads back as no row at all. That is
-    refused too, by the same ``ValueError`` and into the same ``failed`` row: a
-    delivery pointing at a destination that no longer exists is not one to send
-    to either, and saying so in the error the operator reads beats an
-    ``ObjectDeletedError`` from the ORM.
-    """
-    session = object_session(destination)
-    if session is not None:
-        with session.no_autoflush:
-            still_enabled = session.execute(
-                select(AlertDestination.enabled).where(AlertDestination.id == destination.id)
-            ).scalar_one_or_none()
-        if still_enabled is None:
-            raise ValueError(
-                f"Alert destination {destination.name!r} no longer exists; nothing was sent."
-            )
-        set_committed_value(destination, "enabled", still_enabled)
-    _assert_destination_enabled(destination)
-
-
-def _assert_rule_active(rule: AlertRule, *, now: datetime | None = None) -> None:
-    """Refuse queued alerts after an operator disables or mutes their monitor."""
-    if not rule.enabled:
-        raise ValueError(f"Alert rule {rule.name!r} is disabled; nothing was sent.")
-    muted_until = rule.muted_until
-    if muted_until is not None and muted_until > (now or datetime.now(UTC)):
-        raise ValueError(f"Alert rule {rule.name!r} is muted; nothing was sent.")
-
-
-def _assert_rule_still_active(rule: AlertRule) -> None:
-    """Read the rule switches immediately before outbound delivery."""
-    session = object_session(rule)
-    if session is not None:
-        with session.no_autoflush:
-            state = session.execute(
-                select(AlertRule.enabled, AlertRule.muted_until).where(AlertRule.id == rule.id)
-            ).one_or_none()
-        if state is None:
-            raise ValueError(f"Alert rule {rule.name!r} no longer exists; nothing was sent.")
-        set_committed_value(rule, "enabled", state.enabled)
-        set_committed_value(rule, "muted_until", state.muted_until)
-    _assert_rule_active(rule)
-
-
 def _resolve_slack_webhook(destination: AlertDestination) -> str:
     try:
-        return validate_slack_webhook_url(_decrypt_secret(destination.webhook_url_encrypted))
+        return validate_slack_webhook_url(
+            channels.decrypt_secret(destination.webhook_url_encrypted)
+        )
     except ValueError as exc:
         raise ValueError(
             "Slack destination configuration is invalid. Update the webhook URL."
@@ -574,7 +391,7 @@ def _resolve_email_context(
         raise ValueError(
             "Email destination configuration is invalid. Update the recipients list."
         ) from exc
-    recipients = _parse_email_recipients(recipients_csv)
+    recipients = smtp.parse_email_recipients(recipients_csv)
     # The override only on the organization's own relay (critique #16): through
     # the operator's relay the organization's mail goes out under its sender.
     from_address = app_settings_service.email_sender_for(
@@ -692,138 +509,6 @@ def _report_finished(session: Session, delivery: AlertDelivery) -> None:
         )
 
 
-def _post_json(
-    url: str,
-    body: dict[str, object],
-    headers: dict[str, str] | None = None,
-) -> dict[str, object] | None:
-    return _channel_post_json(url, body, headers)
-
-
-def _post_json_with_status(
-    url: str,
-    body: dict[str, object],
-    headers: dict[str, str] | None = None,
-) -> tuple[int, dict[str, object] | None]:
-    return _channel_post_json_with_status(url, body, headers)
-
-
-def _send_pagerduty_event(body: dict[str, object], *, routing_key: str) -> None:
-    send_pagerduty_event(_post_json_with_status, body, routing_key=routing_key)
-
-
-def _send_teams_message(webhook_url: str, payload: dict[str, object]) -> None:
-    # Any 2xx is success: the Office 365 connector answers 200 with "1" and a
-    # Workflows trigger 202 with nothing; ``_post_json`` raises on the rest.
-    _post_json(webhook_url, payload)
-
-
-def _send_slack_message(webhook_url: str, text: str, *, message_format: str) -> None:
-    _channel_send_slack_message(_post_json, webhook_url, text, message_format=message_format)
-
-
-def _send_telegram_message(
-    bot_token: str,
-    chat_id: str,
-    text: str,
-    *,
-    message_format: str,
-) -> None:
-    _channel_send_telegram_message(
-        _post_json,
-        bot_token,
-        chat_id,
-        text,
-        message_format=message_format,
-    )
-
-
-def _send_webhook_message(
-    target_url: str,
-    payload: dict[str, object],
-    *,
-    header_name: str | None = None,
-    header_value: str | None = None,
-) -> None:
-    _channel_send_webhook_message(
-        _post_json,
-        target_url,
-        payload,
-        header_name=header_name,
-        header_value=header_value,
-    )
-
-
-def _send_email_message(
-    *,
-    smtp_host: str,
-    smtp_port: int,
-    smtp_username: str,
-    smtp_password: str,
-    smtp_security: str,
-    from_address: str,
-    recipients: list[str],
-    subject: str,
-    body: str,
-    smtp_host_guarded: bool = False,
-) -> None:
-    _channel_send_email_message(
-        smtp_module=smtplib,
-        smtp_host=smtp_host,
-        smtp_port=smtp_port,
-        smtp_username=smtp_username,
-        smtp_password=smtp_password,
-        smtp_security=smtp_security,
-        from_address=from_address,
-        recipients=recipients,
-        subject=subject,
-        body=body,
-        smtp_host_guarded=smtp_host_guarded,
-    )
-
-
-def _send_jira_issue(
-    *,
-    base_url: str,
-    auth_email: str,
-    api_token: str,
-    project_key: str,
-    issue_type: str,
-    summary: str,
-    body_text: str,
-) -> tuple[str | None, str | None]:
-    return _channel_send_jira_issue(
-        _post_json,
-        base_url=base_url,
-        auth_email=auth_email,
-        api_token=api_token,
-        project_key=project_key,
-        issue_type=issue_type,
-        summary=summary,
-        body_text=body_text,
-    )
-
-
-def _send_linear_issue(
-    *,
-    api_key: str,
-    team_id: str,
-    title: str,
-    body_text: str,
-    state_id: str | None = None,
-    label_ids: list[str] | None = None,
-) -> tuple[str | None, str | None]:
-    return _channel_send_linear_issue(
-        _post_json,
-        api_key=api_key,
-        team_id=team_id,
-        title=title,
-        body_text=body_text,
-        state_id=state_id,
-        label_ids=label_ids,
-    )
-
-
 def _enqueue_owner_followup(session: Session, delivery: AlertDelivery) -> None:
     """Queue the owner follow-up (F07, #260) for a delivery committed as sent; never raises.
 
@@ -900,7 +585,7 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
             raise ValueError(f"AlertDelivery {delivery_id} is missing related objects")
 
         is_demo_project = project is not None and project.is_demo
-        _assert_egress_allowed(destination, project)
+        assert_egress_allowed(destination, project)
         # Read here, not at dispatch: this row may have been minted before the
         # operator flipped the toggle. Like the guard above it
         # runs BEFORE the render, so a destination that is off costs no AI
@@ -910,8 +595,8 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
         # destination is not sent to" true, because the send is still an AI
         # round-trip and a set of warehouse reads away; the re-read immediately
         # before the branch dispatch below is.
-        _assert_destination_enabled(destination)
-        _assert_rule_active(rule)
+        assert_destination_enabled(destination)
+        assert_rule_active(rule)
 
         if delivery.matched_count and not delivery.items:
             logger.warning(
@@ -979,8 +664,8 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
         # For a digest the note is part of the LAYOUT, not a tail — it sits
         # above the list so the reader meets the summary first — so it has to
         # exist before the render rather than be appended after it. It is also
-        # computed over EVERY item, which is the whole point of one digest
-        # instead of three chunks, so the immediate path's 10-item prompt cap
+        # computed over EVERY item, which is the whole point of one digest,
+        # so the immediate path's 10-item prompt cap
         # would silently describe less than half a 24-item morning.
         #
         # Off on a resume for the reason the appended note below is off on one:
@@ -1076,17 +761,17 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
         # ``message_format`` are already set, so the failure arm stamps the
         # body this delivery would have carried onto the `failed` row and the
         # Inbox can show the operator exactly what their toggle stopped.
-        _assert_destination_still_enabled(destination)
-        _assert_rule_still_active(rule)
+        assert_destination_still_enabled(destination)
+        assert_rule_still_active(rule)
 
         if destination.type == AlertDestinationType.slack:
-            _send_slack_message(
+            channels.send_slack_message(
                 _resolve_slack_webhook(destination), text, message_format=message_format
             )
         elif destination.type == AlertDestinationType.telegram:
             try:
                 bot_token = validate_telegram_bot_token(
-                    _decrypt_secret(destination.bot_token_encrypted)
+                    channels.decrypt_secret(destination.bot_token_encrypted)
                 )
                 chat_id = validate_telegram_chat_id(destination.chat_id)
             except ValueError as exc:
@@ -1098,10 +783,7 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
             # the one channel whose delivery may need more than one message.
             # Nothing is dropped to fit it (website/docs/use/alerting.md): the
             # items are packed into as many messages as they take, each measured
-            # assembled and in Telegram's own UTF-16 units. The dispatcher's
-            # 8-item chunking is an upstream estimate of the same ceiling and
-            # cannot see the rule's template or the AI note, so this is where
-            # the promise is actually kept.
+            # assembled and in Telegram's own UTF-16 units.
             send_items = list(delivery.items) if pending_items is None else pending_items
             parts = (
                 []
@@ -1152,7 +834,7 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
             parts_sent = 0
             try:
                 for part_text, part_items in parts:
-                    _send_telegram_message(
+                    channels.send_telegram_message(
                         bot_token,
                         chat_id,
                         part_text,
@@ -1248,7 +930,7 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
                             bucket_intervals=bucket_intervals,
                         )
                         for part_text, part_items in fallback_parts:
-                            _send_telegram_message(
+                            channels.send_telegram_message(
                                 bot_token,
                                 chat_id,
                                 part_text,
@@ -1312,19 +994,19 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
         elif destination.type == AlertDestinationType.webhook:
             try:
                 target_url = validate_webhook_target_url(
-                    _decrypt_secret(destination.target_url_encrypted)
+                    channels.decrypt_secret(destination.target_url_encrypted)
                 )
             except ValueError as exc:
                 raise ValueError(
                     "Webhook destination configuration is invalid. Update the target URL."
                 ) from exc
             header_value = (
-                _decrypt_secret(destination.webhook_header_value_encrypted)
+                channels.decrypt_secret(destination.webhook_header_value_encrypted)
                 if destination.webhook_header_value_encrypted
                 else None
             )
             # SSRF re-check at send time (DNS-rebinding defense).
-            _reject_private_target(target_url, field="Webhook target_url")
+            http.reject_private_target(target_url, field="Webhook target_url")
             webhook_payload = _build_webhook_payload(
                 delivery,
                 destination=destination,
@@ -1333,7 +1015,7 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
                 project=project,
                 message=text,
             )
-            _send_webhook_message(
+            channels.send_webhook_message(
                 target_url,
                 webhook_payload,
                 header_name=destination.webhook_header_name,
@@ -1349,24 +1031,19 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
                 destination=destination,
                 message_format=message_format,
             )
-            _send_email_message(
-                smtp_host=email_config.smtp_host,
-                smtp_port=email_config.smtp_port,
-                smtp_username=email_config.smtp_username,
-                smtp_password=email_config.smtp_password,
-                smtp_security=email_config.smtp_security,
+            smtp.send(
+                relay=email_config,
                 from_address=from_address,
                 recipients=recipients,
                 subject=subject,
                 body=text,
-                smtp_host_guarded=email_config.smtp_host_guarded,
             )
         elif destination.type == AlertDestinationType.jira:
             try:
                 base_url = validate_jira_base_url(destination.jira_base_url)
                 auth_email = validate_jira_auth_email(destination.jira_auth_email)
                 api_token = validate_jira_api_token(
-                    _decrypt_secret(destination.jira_api_token_encrypted)
+                    channels.decrypt_secret(destination.jira_api_token_encrypted)
                 )
                 project_key = validate_jira_project_key(destination.jira_project_key)
                 issue_type = validate_jira_issue_type(destination.jira_issue_type or "Task")
@@ -1376,7 +1053,7 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
                     "credentials, project key, or issue type."
                 ) from exc
             # SSRF re-check at send time (DNS-rebinding defense).
-            _reject_private_target(base_url, field="Jira base_url")
+            http.reject_private_target(base_url, field="Jira base_url")
             # Idempotency: if a previous attempt already created the ticket but
             # crashed before committing status=sent, the external id is recorded
             # in the snapshot — skip creation to avoid a duplicate ticket.
@@ -1394,7 +1071,7 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
                     project=project,
                     matched_count=delivery.matched_count,
                 )
-                issue_id, issue_key = _send_jira_issue(
+                issue_id, issue_key = trackers.send_jira_issue(
                     base_url=base_url,
                     auth_email=auth_email,
                     api_token=api_token,
@@ -1416,7 +1093,7 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
         elif destination.type == AlertDestinationType.linear:
             try:
                 api_key = validate_linear_api_key(
-                    _decrypt_secret(destination.linear_api_key_encrypted)
+                    channels.decrypt_secret(destination.linear_api_key_encrypted)
                 )
                 team_id = validate_linear_team_id(destination.linear_team_id)
             except ValueError as exc:
@@ -1444,7 +1121,7 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
                     project=project,
                     matched_count=delivery.matched_count,
                 )
-                issue_id, identifier = _send_linear_issue(
+                issue_id, identifier = trackers.send_linear_issue(
                     api_key=api_key,
                     team_id=team_id,
                     title=title,
@@ -1464,7 +1141,7 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
         elif destination.type == AlertDestinationType.pagerduty:
             try:
                 routing_key = validate_pagerduty_routing_key(
-                    _decrypt_secret(destination.pagerduty_routing_key_encrypted)
+                    channels.decrypt_secret(destination.pagerduty_routing_key_encrypted)
                 )
             except ValueError as exc:
                 raise ValueError(
@@ -1498,7 +1175,7 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
                         delivery_id,
                     )
                     continue
-                _send_pagerduty_event(event_body, routing_key=routing_key)
+                send_pagerduty_event(event_body, routing_key=routing_key)
                 already_sent = [*already_sent, dedup_key]
                 # The resolve task may have written this row since it was read:
                 # keep what it recorded. No autoflush, which would overwrite it.
@@ -1516,7 +1193,7 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
         elif destination.type == AlertDestinationType.teams:
             try:
                 teams_url = validate_teams_webhook_url(
-                    _decrypt_secret(destination.teams_webhook_url_encrypted)
+                    channels.decrypt_secret(destination.teams_webhook_url_encrypted)
                 )
             except ValueError as exc:
                 raise ValueError(
@@ -1524,8 +1201,8 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
                 ) from exc
             # SSRF re-check at send time (DNS-rebinding defense), as for the
             # generic webhook: the URL is free-form and operator-supplied.
-            _reject_private_target(teams_url, field="Teams webhook_url")
-            _send_teams_message(
+            http.reject_private_target(teams_url, field="Teams webhook_url")
+            send_teams_message(
                 teams_url,
                 build_teams_card_message(
                     delivery,
@@ -1623,9 +1300,6 @@ def resolve_pagerduty_incidents(
             session,
             project_id=uuid.UUID(project_id),
             group_ids=[uuid.UUID(group_id) for group_id in correlation_group_ids],
-            post_json_with_status=_post_json_with_status,
-            decrypt=_decrypt_secret,
-            assert_egress_allowed=_assert_egress_allowed,
         )
         return {"status": "done", **counts}
     except Exception as exc:  # the close is committed; this is a courtesy

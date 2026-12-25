@@ -3,6 +3,7 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from _pytest.monkeypatch import MonkeyPatch
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
@@ -31,6 +32,7 @@ from tripl.tests._metrics_world import (
 )
 from tripl.tests._metrics_world import source_never_late as source_never_late
 from tripl.worker.tasks.alerts import send_alert_delivery
+from tripl.worker.tasks.metrics import catalog_sync as metrics_catalog_sync
 from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
 from tripl.worker.tasks.metrics import signals as metrics_signals
 from tripl.worker.tasks.metrics import tasks as metrics
@@ -87,9 +89,11 @@ def _arrange_alerting_collection(
     # Two buckets of head-room for the ingestion-settling allowance; see
     # test_collect_metrics_recalculates_and_clears_metric_anomalies.
     monkeypatch.setattr(
-        metrics, "_floor_to_interval", lambda dt, delta: _ANOMALY_BASE + timedelta(hours=13)
+        metrics, "_latest_complete_boundary", lambda delta: _ANOMALY_BASE + timedelta(hours=13)
     )
-    monkeypatch.setattr(metrics, "analyze_cardinality", lambda *args, **kwargs: object())
+    monkeypatch.setattr(
+        metrics_catalog_sync, "analyze_cardinality", lambda *args, **kwargs: object()
+    )
     monkeypatch.setattr(
         send_alert_delivery,
         "delay",
@@ -105,7 +109,7 @@ def _arrange_alerting_collection(
                 events_by_name={"event_name=Login": persisted_event},
             )
 
-    monkeypatch.setattr(metrics, "generate_events", fake_generate_events)
+    monkeypatch.setattr(metrics_catalog_sync, "generate_events", fake_generate_events)
 
     return config_id, queued_delivery_ids
 
@@ -283,7 +287,7 @@ def test_an_outage_that_is_still_running_keeps_its_alert_state_open(
     Anomalies page, the sidebar badge, the metrics list and the drilldown all kept
     rendering it open, because they re-check the anchor against the series
     (``monitoring_utils._outage_is_still_running``). The monitor therefore read
-    healthy during a live outage and ``_reopen_closed_incidents`` cleared the
+    healthy during a live outage and ``_release_incident_decisions`` cleared the
     operator's inbox acknowledgement mid-incident.
 
     The worker never carried that re-check. It was an unported gap, not a
@@ -407,60 +411,21 @@ def test_an_aged_ongoing_outage_leaves_the_run_delta_but_not_alerting(
         assert key not in metrics_signals._get_visible_signal_scope_keys(session, config.id)
 
 
-def test_telegram_deliveries_are_chunked_below_the_message_ceiling(
+@pytest.mark.parametrize("destination_type", ["telegram", "slack"])
+def test_a_rule_mints_one_delivery_whatever_the_channel(
     sync_session_factory: sessionmaker[Session],
+    destination_type: str,
 ) -> None:
-    """Telegram 400s on a body over 4096 chars, and a failed send is retried forever.
+    """Telegram's message ceiling is met at send time, not by minting more deliveries.
 
-    ``last_notified_at`` is stamped only on success while the re-send gate treats
-    NULL as "never told them", so the 14-item / 4154-char delivery that surfaced
-    this was rebuilt on every collection. Chunking keeps every item — a truncated
-    delivery would drop scopes the operator never hears about.
-    """
-    item_count = 14
-    with sync_session_factory() as session:
-        config, event_type, _event = _seed_anomaly_scan_state(session)
-        _seed_alert_rule(session, config, destination_type="telegram", include_schema_drifts=True)
-        for index in range(item_count):
-            session.add(
-                SchemaDrift(
-                    id=uuid.uuid4(),
-                    event_type_id=event_type.id,
-                    scan_config_id=config.id,
-                    field_name=f"payload.f{index}",
-                    drift_type="new_field",
-                    observed_type="String",
-                    declared_type=None,
-                    sample_value="x",
-                    detected_at=datetime.now(UTC),
-                )
-            )
-        session.commit()
-
-        delivery_ids = metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
-
-        deliveries = session.execute(select(AlertDelivery)).scalars().all()
-        items = session.execute(select(AlertDeliveryItem)).scalars().all()
-
-    assert len(delivery_ids) == 2
-    assert sorted(delivery.matched_count for delivery in deliveries) == [6, 8]
-    # Nothing is dropped: every drift still reaches the operator, and each chunk
-    # stamps last_notified_at for its own items when it lands.
-    assert len(items) == item_count
-    assert len({item.scope_ref for item in items}) == item_count
-
-
-def test_non_telegram_channels_keep_one_delivery_per_rule(
-    sync_session_factory: sessionmaker[Session],
-) -> None:
-    """Only Telegram has the 4096-char ceiling.
-
-    Chunking jira/linear would file duplicate issues, and Slack/email/webhook
-    have no comparable limit, so the ceiling is keyed on the channel.
+    Chunking jira/linear would file duplicate issues, and every item must still
+    reach the operator.
     """
     with sync_session_factory() as session:
         config, event_type, _event = _seed_anomaly_scan_state(session)
-        _seed_alert_rule(session, config, destination_type="slack", include_schema_drifts=True)
+        _seed_alert_rule(
+            session, config, destination_type=destination_type, include_schema_drifts=True
+        )
         for index in range(14):
             session.add(
                 SchemaDrift(
@@ -479,9 +444,11 @@ def test_non_telegram_channels_keep_one_delivery_per_rule(
 
         delivery_ids = metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
         delivery = session.execute(select(AlertDelivery)).scalar_one()
+        items = session.execute(select(AlertDeliveryItem)).scalars().all()
 
     assert len(delivery_ids) == 1
     assert delivery.matched_count == 14
+    assert len({item.scope_ref for item in items}) == 14
 
 
 def test_breakdown_anomalies_do_not_queue_alert_deliveries(
@@ -749,7 +716,8 @@ def test_release_regressions_queue_alert_deliveries(
 def test_release_regression_candidates_inert_without_version_column(
     sync_session_factory: sessionmaker[Session],
 ) -> None:
-    from tripl.worker.tasks.metrics.signals import _get_active_release_regression_candidates
+    from tripl.services.alerting.candidates import load_release_regression_candidates
+    from tripl.worker.tasks.metrics.signals import live_candidate_rows
 
     with sync_session_factory() as session:
         config, _event_type, event = _seed_anomaly_scan_state(session)
@@ -777,4 +745,5 @@ def test_release_regression_candidates_inert_without_version_column(
             )
         )
         session.commit()
-        assert _get_active_release_regression_candidates(session, config) == {}
+        rows = live_candidate_rows(session, config)
+        assert load_release_regression_candidates(session, rows) == []

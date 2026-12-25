@@ -134,33 +134,6 @@ def _call(adapter: BigQueryAdapter, method: str) -> None:
         )
     elif method == "get_time_bucketed_counts":
         adapter.get_time_bucketed_counts(_BASE, "time", "1h", reg, nested, paths, _FROM, _TO)
-    elif method == "get_time_bucketed_aggregate":
-        adapter.get_time_bucketed_aggregate(
-            _BASE,
-            "time",
-            "1h",
-            MetricAggregation.sum,
-            "amount",
-            reg,
-            nested,
-            paths,
-            _FROM,
-            _TO,
-        )
-    elif method == "get_time_bucketed_aggregate_breakdown":
-        adapter.get_time_bucketed_aggregate_breakdown(
-            _BASE,
-            "time",
-            "1d",
-            MetricAggregation.sum,
-            "amount",
-            "event_name",
-            reg,
-            nested,
-            paths,
-            _FROM,
-            _TO,
-        )
     elif method == "get_time_bucketed_breakdown_counts_multi":
         adapter.get_time_bucketed_breakdown_counts_multi(
             _BASE, "time", "1d", ["event_name"], reg, nested, paths, _FROM, _TO
@@ -172,8 +145,6 @@ def _call(adapter: BigQueryAdapter, method: str) -> None:
 _NESTED_METHODS = [
     "get_full_breakdown",
     "get_time_bucketed_counts",
-    "get_time_bucketed_aggregate",
-    "get_time_bucketed_aggregate_breakdown",
     "get_time_bucketed_breakdown_counts_multi",
 ]
 
@@ -307,8 +278,6 @@ def test_bigquery_value_fixture_escapes_control_characters() -> None:
     ("method", "offset"),
     [
         ("get_time_bucketed_counts", 1),
-        ("get_time_bucketed_aggregate", 1),
-        ("get_time_bucketed_aggregate_breakdown", 3),
         ("get_time_bucketed_breakdown_counts_multi", 4),
     ],
 )
@@ -322,33 +291,6 @@ def test_bucketed_methods_decode_paths_back_into_lists(method: str, offset: int)
             _BASE,
             "time",
             "1h",
-            ["event_name", "tags"],
-            ["props", "usr"],
-            {"props": ["a"]},
-            _FROM,
-            _TO,
-        )
-    elif method == "get_time_bucketed_aggregate":
-        _c, _v, rows = adapter.get_time_bucketed_aggregate(
-            _BASE,
-            "time",
-            "1h",
-            MetricAggregation.sum,
-            "amount",
-            ["event_name", "tags"],
-            ["props", "usr"],
-            {"props": ["a"]},
-            _FROM,
-            _TO,
-        )
-    elif method == "get_time_bucketed_aggregate_breakdown":
-        _c, _v, rows = adapter.get_time_bucketed_aggregate_breakdown(
-            _BASE,
-            "time",
-            "1d",
-            MetricAggregation.sum,
-            "amount",
-            "event_name",
             ["event_name", "tags"],
             ["props", "usr"],
             {"props": ["a"]},
@@ -411,7 +353,6 @@ def test_cardinality_is_not_corrupted_by_the_grouped_json_string() -> None:
 @pytest.mark.parametrize(
     "method",
     [
-        "get_time_bucketed_aggregate_breakdown",
         "get_time_bucketed_breakdown_counts_multi",
         "get_time_bucketed_multi_aggregate_breakdown",
     ],
@@ -425,21 +366,7 @@ def test_breakdown_on_repeated_column_is_rejected(method: str) -> None:
     """
     adapter, _ = _bq()
     with pytest.raises(ValueError, match="REPEATED"):
-        if method == "get_time_bucketed_aggregate_breakdown":
-            adapter.get_time_bucketed_aggregate_breakdown(
-                _BASE,
-                "time",
-                "1d",
-                MetricAggregation.count,
-                None,
-                "tags",
-                ["event_name", "tags"],
-                [],
-                None,
-                _FROM,
-                _TO,
-            )
-        elif method == "get_time_bucketed_breakdown_counts_multi":
+        if method == "get_time_bucketed_breakdown_counts_multi":
             adapter.get_time_bucketed_breakdown_counts_multi(
                 _BASE, "time", "1d", ["tags"], ["event_name", "tags"], [], None, _FROM, _TO
             )

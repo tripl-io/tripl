@@ -38,10 +38,10 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tripl.core.id_chunks import chunked
 from tripl.core.plan_validation import STATUS_ARCHIVED
 from tripl.models.event import Event
 from tripl.models.event_type import EventType
-from tripl.services._id_chunks import chunked
 from tripl.services._plan_export_model import ExportPlan, FieldMeta, TypeMeta, VariableInfo
 from tripl.services.plan_branch_service import ensure_main_branch_id
 from tripl.services.plan_validation_service import (

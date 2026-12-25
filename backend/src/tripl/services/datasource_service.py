@@ -669,7 +669,8 @@ async def _reject_delete_that_strands_a_metric(session: AsyncSession, ds_id: uui
     )
 
 
-async def delete_data_source(session: AsyncSession, ds_id: uuid.UUID) -> None:
+async def delete_data_source(session: AsyncSession, ds_id: uuid.UUID) -> str:
+    """Returns the deleted row's name, for the audit trail."""
     from tripl.services._alerting_destinations import disable_rules_bound_to_scan
 
     ds = await _fetch_data_source(session, ds_id, with_scan_configs=True)
@@ -691,6 +692,7 @@ async def delete_data_source(session: AsyncSession, ds_id: uuid.UUID) -> None:
     # loaded ``__dict__``, exactly as ``event_service`` spells out one door over.
     # The ordering is the discipline, and it survives a flip of that flag.
     affected_projects = list(dict.fromkeys(config.project_id for config in doomed_configs))
+    name = ds.name
     await session.delete(ds)
     await session.commit()
     await cache.delete_prefix(cache.prefix_data_sources())
@@ -704,6 +706,7 @@ async def delete_data_source(session: AsyncSession, ds_id: uuid.UUID) -> None:
     # documents are gone, and the alert rules just unbound above are rebuilt
     # without the scan name their subtitle used to carry.
     await _refresh_main_search_indexes(session, affected_projects)
+    return name
 
 
 async def _fetch_data_source(

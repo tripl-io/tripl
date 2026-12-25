@@ -447,7 +447,7 @@ def simulate_rule_firings(
 
     THE COOLDOWN IS THE IMMEDIATE PATH'S LIMITER AND THIS FUNCTION APPLIES IT TO
     EVERY REPLAY, INCLUDING ONES LIVE DOES NOT APPLY IT TO.
-    ``dispatch._prepare_alert_deliveries`` computes ``cooldown_applies =
+    ``dispatch.dispatch_candidates_for_rule`` computes ``cooldown_applies =
     destination.delivery_schedule_cron is None`` and both of its send gates read
     ``not cooldown_applies or _cooldown_elapsed(...)``, so a destination holding
     its alerts for a digest never consults ``cooldown_minutes`` at all. The clock

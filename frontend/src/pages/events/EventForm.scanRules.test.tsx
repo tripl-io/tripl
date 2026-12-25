@@ -322,7 +322,7 @@ describe('EventForm — authoring an event the scan will recognise', () => {
     vi.mocked(eventsApi.byNames).mockResolvedValue({
       // Authored before any rule governed this type: the next scan adopts its
       // name as the identity, so the name is not free. Same second arm the
-      // server tests in `_event_holding_scan_identity`.
+      // server tests in `_identities_already_held`.
       items: [{ identity: 'pv:b2', event_id: 'ev-early', name: 'pv:b2', source_name: null }],
     })
     renderForm(null, { eventTypes: [RULED_TYPE] })

@@ -91,21 +91,19 @@ async def _scan(
 
 
 def _capture_jira(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, object]]:
-    from tripl.worker.tasks import alerts
 
     sent: list[dict[str, object]] = []
 
     def capture(**kwargs: object) -> None:
         sent.append(kwargs)
 
-    monkeypatch.setattr(alerts, "_send_jira_issue", capture)
+    monkeypatch.setattr("tripl.outbound.trackers.send_jira_issue", capture)
     return sent
 
 
 def _capture_posts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> list[tuple[str, dict[str, str] | None]]:
-    from tripl.worker.tasks import alerts
 
     posted: list[tuple[str, dict[str, str] | None]] = []
 
@@ -117,7 +115,7 @@ def _capture_posts(
         posted.append((url, headers))
         return None
 
-    monkeypatch.setattr(alerts, "_post_json", capture_post_json)
+    monkeypatch.setattr("tripl.outbound.http.post_json", capture_post_json)
     return posted
 
 

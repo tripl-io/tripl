@@ -20,13 +20,29 @@ from __future__ import annotations
 import uuid
 from collections.abc import Sequence
 
-from sqlalchemy import or_, select
+from sqlalchemy import ColumnElement, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 from sqlalchemy.orm.attributes import set_committed_value
 
 from tripl.models.event import Event
 from tripl.models.event_type import EventType
 from tripl.services.plan_branch_service import ensure_main_branch_id
+
+
+def has_live_origin(main_branch_id: uuid.UUID) -> ColumnElement[bool]:
+    """Correlated EXISTS: the main row this ``Event`` was copied from is still there.
+
+    Such a row is paired by ``origin_id`` alone; only one without it is paired by
+    event type name and scan identity, the rule ``main_counterparts`` applies.
+    """
+    origin = aliased(Event)
+    return (
+        select(origin.id)
+        .where(origin.id == Event.origin_id, origin.branch_id == main_branch_id)
+        .correlate(Event)
+        .exists()
+    )
 
 
 def _identity(event: Event) -> str:

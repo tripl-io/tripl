@@ -19,7 +19,6 @@ from tripl.core.adapters.base import (
     FieldContractViolation,
     SchemaTable,
 )
-from tripl.models.domain_enums import MetricAggregation
 
 type Row = tuple[object, ...]
 
@@ -39,8 +38,6 @@ class FakeWarehouse(BaseAdapter):
         columns: Mapping[str, str] | None = None,
         count_rows: Sequence[Row] | None = None,
         breakdown_count_rows: Sequence[Row] | None = None,
-        aggregate_rows: Sequence[Row] | None = None,
-        aggregate_breakdown_rows: Sequence[Row] | None = None,
         multi_aggregate_rows: Sequence[Row] | None = None,
         multi_aggregate_breakdown_rows: Sequence[Row] | None = None,
         full_breakdown_rows: Sequence[Row] | None = None,
@@ -52,8 +49,6 @@ class FakeWarehouse(BaseAdapter):
         self.columns = columns
         self.count_rows = count_rows
         self.breakdown_count_rows = breakdown_count_rows
-        self.aggregate_rows = aggregate_rows
-        self.aggregate_breakdown_rows = aggregate_breakdown_rows
         self.multi_aggregate_rows = multi_aggregate_rows
         self.multi_aggregate_breakdown_rows = multi_aggregate_breakdown_rows
         self.full_breakdown_rows = full_breakdown_rows
@@ -208,52 +203,6 @@ class FakeWarehouse(BaseAdapter):
             [*regular_columns, *json_columns],
             _json_value_names(json_columns, json_value_paths),
             self._window("breakdown_count_rows", time_from, time_to),
-        )
-
-    @override
-    def get_time_bucketed_aggregate(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        agg_fn: MetricAggregation,
-        measure_column: str | None,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
-        time_from: datetime,
-        time_to: datetime,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[Row]]:
-        self._record("get_time_bucketed_aggregate", locals())
-        return (
-            [*regular_columns, *json_columns],
-            _json_value_names(json_columns, json_value_paths),
-            self._window("aggregate_rows", time_from, time_to),
-        )
-
-    @override
-    def get_time_bucketed_aggregate_breakdown(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        agg_fn: MetricAggregation,
-        measure_column: str | None,
-        breakdown_column: str,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
-        time_from: datetime,
-        time_to: datetime,
-        values_limit: int | None = None,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[Row]]:
-        self._record("get_time_bucketed_aggregate_breakdown", locals())
-        return (
-            [*regular_columns, *json_columns],
-            _json_value_names(json_columns, json_value_paths),
-            self._window("aggregate_breakdown_rows", time_from, time_to),
         )
 
     @override

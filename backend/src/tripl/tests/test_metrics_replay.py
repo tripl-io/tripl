@@ -17,9 +17,11 @@ from tripl.models.event_metric import EventMetric
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_job import ScanJob, ScanJobStatus
+from tripl.services.source_freshness import load_settling_delay
 from tripl.tests._fake_warehouse import FakeWarehouse
 from tripl.tests._metrics_world import _create_scan_config
 from tripl.tests._metrics_world import source_never_late as source_never_late
+from tripl.worker.tasks.metrics import catalog_sync as metrics_catalog_sync
 from tripl.worker.tasks.metrics import tasks as metrics
 
 
@@ -155,12 +157,12 @@ def test_collect_metrics_splits_replay_into_interval_chunks(
         lambda *args, **kwargs: (datetime(2026, 1, 1, 8), datetime(2026, 1, 1, 11), True),
     )
     monkeypatch.setattr(
-        metrics,
+        metrics_catalog_sync,
         "analyze_cardinality",
         lambda *args, **kwargs: pytest.fail("replay must not run cardinality analysis"),
     )
     monkeypatch.setattr(
-        metrics,
+        metrics_catalog_sync,
         "generate_events",
         lambda *args, **kwargs: pytest.fail("replay must not sync catalog events"),
     )
@@ -317,12 +319,12 @@ def test_collect_metrics_resumes_running_replay_from_completed_chunks(
         lambda *args, **kwargs: (time_from, time_to, True),
     )
     monkeypatch.setattr(
-        metrics,
+        metrics_catalog_sync,
         "analyze_cardinality",
         lambda *args, **kwargs: pytest.fail("replay must not run cardinality analysis"),
     )
     monkeypatch.setattr(
-        metrics,
+        metrics_catalog_sync,
         "generate_events",
         lambda *args, **kwargs: pytest.fail("replay must not sync catalog events"),
     )
@@ -437,7 +439,9 @@ def test_replay_does_not_drop_unmatched_metric_rows(
         "_resolve_collection_window",
         lambda *args, **kwargs: (datetime(2026, 1, 1, 8), datetime(2026, 1, 1, 9), True),
     )
-    monkeypatch.setattr(metrics, "analyze_cardinality", lambda *args, **kwargs: object())
+    monkeypatch.setattr(
+        metrics_catalog_sync, "analyze_cardinality", lambda *args, **kwargs: object()
+    )
 
     def fake_generate_events(*args: object, **kwargs: object) -> GenerationResult:
         with sync_session_factory() as session:
@@ -449,7 +453,7 @@ def test_replay_does_not_drop_unmatched_metric_rows(
                 events_by_name={"event_name=Login": persisted_event},
             )
 
-    monkeypatch.setattr(metrics, "generate_events", fake_generate_events)
+    monkeypatch.setattr(metrics_catalog_sync, "generate_events", fake_generate_events)
 
     result = metrics.collect_metrics.run(config_id)
 
@@ -646,7 +650,9 @@ def test_replay_clears_empty_chunk(
         "_resolve_collection_window",
         lambda *args, **kwargs: (datetime(2026, 1, 1, 8), datetime(2026, 1, 1, 9), True),
     )
-    monkeypatch.setattr(metrics, "analyze_cardinality", lambda *args, **kwargs: object())
+    monkeypatch.setattr(
+        metrics_catalog_sync, "analyze_cardinality", lambda *args, **kwargs: object()
+    )
 
     def fake_generate_events(*args: object, **kwargs: object) -> GenerationResult:
         return GenerationResult(
@@ -655,7 +661,7 @@ def test_replay_clears_empty_chunk(
             events_by_name={},
         )
 
-    monkeypatch.setattr(metrics, "generate_events", fake_generate_events)
+    monkeypatch.setattr(metrics_catalog_sync, "generate_events", fake_generate_events)
 
     result = metrics.collect_metrics.run(config_id)
 
@@ -707,12 +713,12 @@ def test_metrics_replay_scores_its_window_without_the_settling_allowance(
         lambda *args, **kwargs: (datetime(2026, 8, 1, 10), datetime(2026, 8, 1, 18), True),
     )
     monkeypatch.setattr(
-        metrics,
+        metrics_catalog_sync,
         "analyze_cardinality",
         lambda *args, **kwargs: pytest.fail("replay must not run cardinality analysis"),
     )
     monkeypatch.setattr(
-        metrics,
+        metrics_catalog_sync,
         "generate_events",
         lambda *args, **kwargs: pytest.fail("replay must not sync catalog events"),
     )
@@ -734,6 +740,6 @@ def test_metrics_replay_scores_its_window_without_the_settling_allowance(
     with sync_session_factory() as session:
         # The project's own allowance is non-zero, so nothing but the replay
         # branch can produce the zero below.
-        assert metrics._ingestion_settling_delay(session, project_id) == timedelta(minutes=15)
+        assert load_settling_delay(session, project_id) == timedelta(minutes=15)
     assert seen == {"anomalies": timedelta(0), "breakdown": timedelta(0)}
     assert seen["anomalies"] == metrics.NO_INGESTION_SETTLING

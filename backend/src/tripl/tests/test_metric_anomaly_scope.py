@@ -606,12 +606,11 @@ def test_sending_stamps_the_project_global_metric_state(
         assert state.last_notified_at is None
         session.commit()
 
-    monkeypatch.setattr(alerts_task, "_post_json", lambda *args, **kwargs: None)
+    monkeypatch.setattr("tripl.outbound.http.post_json", lambda *args, **kwargs: None)
     # The shared fixture stores a placeholder secret; the send path validates the
     # decrypted value as a real Slack webhook before posting.
     monkeypatch.setattr(
-        alerts_task,
-        "_decrypt_secret",
+        "tripl.outbound.channels.decrypt_secret",
         lambda _value: "https://hooks.slack.com/services/T0/B0/xxxxxxxx",
     )
 

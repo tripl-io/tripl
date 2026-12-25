@@ -734,7 +734,11 @@ _API_AND_SERVICES = (
 
 
 def _recorded_actions() -> tuple[set[str], set[str]]:
-    """Every literal ``action="x.y"`` in a record call, split by whether it has a project."""
+    """Every literal action a router or a service records, split by whether it has a project.
+
+    A router whose paths carry ``{slug}`` files its rows in that project; any
+    other call names one or has none.
+    """
     import re
 
     scoped: set[str] = set()
@@ -744,14 +748,22 @@ def _recorded_actions() -> tuple[set[str], set[str]]:
             if "demo" in path.parts:
                 continue  # the demo seeder writes rows, it records no requests
             source = path.read_text(encoding="utf-8")
-            for match in re.finditer(r'action="([a-z_]+\.[a-z_.]+)"', source):
-                start = source.rfind("record(", 0, match.start())
+            for match in re.finditer(
+                r'action="([a-z_]+\.[a-z_.]+)"|\baudit\(\s*"([a-z_]+\.[a-z_.]+)"', source
+            ):
+                recorded, audited = match.groups()
+                start = source.rfind("record(", 0, match.start()) if recorded else match.start()
                 end = source.find("\n    )", match.end())
                 block = source[start : end if end > 0 else match.end() + 600]
                 # ``project_slug=""`` / ``project=None`` name no project: the
                 # platform-scope rows (F20 PR14) spell the column out empty.
-                has_project = re.search(r'project(?:_slug)?=(?!None\b|"")', block) is not None
-                (scoped if has_project else unscoped).add(match.group(1))
+                has_project = (
+                    root.name == "api"
+                    and "{slug}" in source
+                    or re.search(r'project(?:_slug)?=(?!None\b|"")', block) is not None
+                )
+                (scoped if has_project else unscoped).add(recorded or audited)
+    assert len(scoped) > 80
     return scoped, unscoped
 
 

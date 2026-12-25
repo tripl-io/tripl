@@ -294,7 +294,7 @@ def test_public_hosts_only_vets_the_athena_endpoint(monkeypatch: pytest.MonkeyPa
         resolved.append(host)
         return [(None, None, None, None, ("10.0.0.5", 443))]
 
-    monkeypatch.setattr("tripl.services.safe_http._resolve", fake_resolve)
+    monkeypatch.setattr("tripl.outbound.safe_http._resolve", fake_resolve)
     with pytest.raises(WarehouseCapabilityError, match="private or internal address"):
         build_adapter(_source())
     assert resolved == ["athena.eu-west-1.amazonaws.com"]

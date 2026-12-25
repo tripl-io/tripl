@@ -333,7 +333,7 @@ _METRIC_DEFINITION_DISPATCH_ADVISORY_LOCK_KEY = 4_021_968_018
 
 
 @worker_task(name="tripl.worker.tasks.metrics.check_metrics_due", lane="fast")
-def check_metrics_due() -> dict[str, int]:  # noqa: C901
+def check_metrics_due() -> dict[str, int]:
     """Check which scan configs are due for metrics collection and dispatch tasks."""
     session = _get_sync_session()
     lock_conn = None
@@ -347,16 +347,8 @@ def check_metrics_due() -> dict[str, int]:  # noqa: C901
             return {"checked": 0, "dispatched": 0}
 
         config_rows = session.execute(
-            select(
-                ScanConfig,
-                Project.is_demo,
-                Project.demo_seeded_at,
-                Project.demo_last_accessed_at,
-                DataSource.db_type,
-                Project.demo_history_status,
-            )
+            select(ScanConfig, Project.is_demo, Project.demo_seeded_at)
             .join(Project, Project.id == ScanConfig.project_id)
-            .join(DataSource, DataSource.id == ScanConfig.data_source_id)
             .where(
                 ScanConfig.interval.isnot(None),
                 ScanConfig.time_column.isnot(None),
@@ -365,25 +357,11 @@ def check_metrics_due() -> dict[str, int]:  # noqa: C901
             )
         ).all()
         configs = [row[0] for row in config_rows]
-        # Demo-only project state, keyed by config: PRESENCE in this map is
-        # ``is_demo`` and the value is what the demo gates read: the build's
-        # time and the last access (the pause gate), and the history fill's
-        # status.
-        # Deliberately one map rather than an ``is_demo`` map beside a parallel
-        # activity map — the demo gates below would then have two things to
-        # keep in agreement. Carried on the join the dispatcher already does
-        # rather than re-read per config: this loop runs over every scan config
-        # on every 300 s scheduler tick, and two more columns on one query is free
-        # where a per-config Project load is not.
-        demo_activity_by_config: dict[
-            uuid.UUID, tuple[datetime | None, datetime | None, str | None]
-        ] = {row[0].id: (row[2], row[3], row[5]) for row in config_rows if row[1]}
-        # A demo built by an older recipe has a ``synthetic`` source that nothing
-        # serves: it is frozen until someone resets it (the app says so), and
-        # every collection dispatched for it would fail.
-        legacy_demo_configs: set[uuid.UUID] = {
-            row[0].id for row in config_rows if row[1] and row[4] == DBType.synthetic
-        }
+        # Presence is ``is_demo``; the value is what the demo cooldown reads.
+        demo_seeded_at = {row[0].id: row[2] for row in config_rows if row[1]}
+        held_demos = _demo_projects_held(
+            session, {config.project_id for config in configs}, now=datetime.now(UTC)
+        )
 
         # One grouped aggregate instead of one max() per config per scheduler tick.
         # Safe to snapshot before the loop: collection is dispatched asynchronously
@@ -416,10 +394,9 @@ def check_metrics_due() -> dict[str, int]:  # noqa: C901
                     scan_name=config.name,
                 ):
                     has_live_job = True
-            # A frozen legacy demo still has its stale jobs reaped above (a
-            # job left running at the upgrade would otherwise read as live
-            # forever); it is never dispatched.
-            if config.id in legacy_demo_configs:
+            # After the reaping: a held demo's stuck job would otherwise read as
+            # live once the hold ends.
+            if config.project_id in held_demos:
                 continue
             if has_live_job:
                 logger.info(
@@ -460,54 +437,9 @@ def check_metrics_due() -> dict[str, int]:  # noqa: C901
                         )
                         should_run = False
 
-            demo_activity = demo_activity_by_config.get(config.id)
-
-            if should_run and demo_activity is not None and not settings.demo_runtime_enabled:
-                # DEMO_RUNTIME_ENABLED=false: demos keep what provisioning built.
-                should_run = False
-
-            if should_run and demo_activity is not None:
-                # A PAUSED demo is not collected: nobody is looking at it, and a
-                # demo's collection is the most expensive thing a deployment
-                # runs per project (see the cooldown above). Nothing is lost by
-                # skipping — the shared warehouse keeps every hour of its
-                # retention, so the first collection after an access catches
-                # the gap up from real rows (clamped to what the warehouse still
-                # holds, ``metrics.demo_window``). ``_demo_pause`` holds the rule
-                # the overdue sweep shares.
-                #
-                # Placed ahead of the cooldown so a demo that will be skipped
-                # anyway does not pay the cooldown's job-history read, matching
-                # how the failure backoff above is only measured once the cheap
-                # bucket check has said "due".
-                seeded_at, last_accessed, _ = demo_activity
-                if is_demo_paused(seeded_at, last_accessed, now):
-                    logger.info(
-                        f"Skipping collect_metrics for paused demo {config.name!r}: "
-                        "no activity within the demo idle window"
-                    )
-                    should_run = False
-
-            if should_run and demo_activity is not None and demo_activity[0] is None:
-                # Not built yet (still seeding, or a failed shell): the seed
-                # collects it, and a scheduled run between two of its jobs
-                # would interleave with the next one.
-                should_run = False
-
-            if (
-                should_run
-                and demo_activity is not None
-                and demo_activity[2] == DemoHistoryStatus.filling.value
-            ):
-                # The same while its history fill runs: the fill replays the
-                # older weeks and then runs the live collection itself. A fill
-                # whose worker died is re-queued or failed by the stall sweep
-                # below, so this never holds a demo for good.
-                should_run = False
-
-            if should_run and demo_activity is not None:
+            if should_run and config.id in demo_seeded_at:
                 age_hours = _hours_since_last_scheduled_collection(session, config.id, now=now)
-                seeded_at = demo_activity[0]
+                seeded_at = demo_seeded_at[config.id]
                 if seeded_at is not None:
                     # Provisioning ended with a replay up to the current hour.
                     seeded_age = (now - to_utc(seeded_at)).total_seconds() / 3600.0
@@ -830,12 +762,12 @@ def metric_definition_cooldown_until(
 def _demo_projects_held(
     session: Session, project_ids: set[uuid.UUID], *, now: datetime
 ) -> set[uuid.UUID]:
-    """Demo projects whose catalog metrics are not collected on this tick.
+    """Demo projects collected by neither dispatcher on this tick.
 
-    The gates ``check_metrics_due`` applies to a demo's scan, for its catalog
-    metrics: every demo while ``DEMO_RUNTIME_ENABLED`` is off (demos keep what
-    provisioning built), a demo still seeding or filling its history (the
-    build collects them itself), a paused one (nobody is looking), and a
+    Every demo while ``DEMO_RUNTIME_ENABLED`` is off (demos keep what
+    provisioning built), one still seeding or filling its history (the build
+    collects it itself), a paused one (nobody is looking, and the shared
+    warehouse keeps the gap for the first collection after an access), and a
     legacy demo, frozen until someone resets it (nothing serves its
     ``synthetic`` source).
     """

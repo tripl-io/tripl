@@ -41,6 +41,8 @@ from tripl.core.bucketing import to_utc
 from tripl.models.event import Event, EventStatus, event_status_rank
 from tripl.models.implementation_ticket import ImplementationTicket
 from tripl.models.project_tracker_config import ProjectTrackerConfig
+from tripl.outbound import http, trackers
+from tripl.outbound.trackers import LINEAR_COMPLETED_STATE_TYPE
 from tripl.services.active_org_scope import in_active_org
 from tripl.services.org_tracker_defaults_service import (
     NO_DEFAULTS,
@@ -51,20 +53,6 @@ from tripl.services.org_tracker_defaults_service import (
 )
 from tripl.worker.db import run_with_async_worker_session
 from tripl.worker.registry import worker_task
-from tripl.worker.tasks.alerts_channels import (
-    _find_jira_issue_by_label,
-    _get_jira_issue_status,
-    _get_json,
-    _post_json,
-    _reject_private_target,
-    _send_jira_issue,
-)
-from tripl.worker.tasks.tracker_clients import (
-    LINEAR_COMPLETED_STATE_TYPE,
-    create_linear_issue,
-    find_linear_issue_by_marker,
-    get_linear_issue_state_type,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -186,8 +174,7 @@ def _find_existing_issue(
     create — the behaviour that shipped before this check existed.
     """
     try:
-        return _find_jira_issue_by_label(
-            _get_json,
+        return trackers.find_jira_issue_by_label(
             base_url=base_url,
             auth_email=auth_email,
             api_token=api_token,
@@ -247,7 +234,7 @@ async def _create_ticket(
         base_url, auth_email, api_token, project_key, issue_type = resolved
 
         # SSRF re-check immediately before the outbound call (DNS-rebinding defense).
-        _reject_private_target(base_url, field="Jira base_url")
+        http.reject_private_target(base_url, field="Jira base_url")
     except HostResolutionError as exc:
         raise TransientTrackerError("Temporary Jira host resolution failure") from exc
 
@@ -271,8 +258,7 @@ async def _create_ticket(
     else:
         body_text = await _build_ticket_body(session, event_ids)
         try:
-            issue_id, issue_key = _send_jira_issue(
-                _post_json,
+            issue_id, issue_key = trackers.send_jira_issue(
                 base_url=base_url,
                 auth_email=auth_email,
                 api_token=api_token,
@@ -330,8 +316,8 @@ async def _create_linear_ticket(
 
     marker = _branch_marker(branch_uuid)
     try:
-        issue_id, identifier, url = find_linear_issue_by_marker(
-            _post_json, api_key=api_key, team_id=team_id, marker=marker
+        issue_id, identifier, url = trackers.find_linear_issue_by_marker(
+            api_key=api_key, team_id=team_id, marker=marker
         )
     except Exception:  # noqa: BLE001
         # Same trade as ``_find_existing_issue``: a failed lookup falls through
@@ -351,8 +337,7 @@ async def _create_linear_ticket(
         body_text = await _build_ticket_body(session, event_ids)
         description = f"{body_text}\n\n{marker}"
         try:
-            issue_id, identifier, url = create_linear_issue(
-                _post_json,
+            issue_id, identifier, url = trackers.create_linear_issue(
                 api_key=api_key,
                 team_id=team_id,
                 title=summary,
@@ -462,9 +447,8 @@ async def _sync_one(session: AsyncSession, ticket: ImplementationTicket) -> None
             return
         base_url, auth_email, api_token, _project_key, _issue_type = resolved
 
-        _reject_private_target(base_url, field="Jira base_url")
-        category = _get_jira_issue_status(
-            _get_json,
+        http.reject_private_target(base_url, field="Jira base_url")
+        category = trackers.get_jira_issue_status(
             base_url=base_url,
             auth_email=auth_email,
             api_token=api_token,
@@ -494,7 +478,7 @@ async def _linear_ticket_done(
     issue_ref = ticket.external_id or ticket.external_key
     if not issue_ref:
         return False
-    state_type = get_linear_issue_state_type(_post_json, api_key=api_key, issue_id=issue_ref)
+    state_type = trackers.get_linear_issue_state_type(api_key=api_key, issue_id=issue_ref)
     return state_type == LINEAR_COMPLETED_STATE_TYPE
 
 

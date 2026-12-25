@@ -16,8 +16,6 @@ _OVERRIDDEN = sorted(
 _BUCKETED = {
     "get_time_bucketed_counts": "count_rows",
     "get_time_bucketed_breakdown_counts_multi": "breakdown_count_rows",
-    "get_time_bucketed_aggregate": "aggregate_rows",
-    "get_time_bucketed_aggregate_breakdown": "aggregate_breakdown_rows",
     "get_time_bucketed_multi_aggregate": "multi_aggregate_rows",
     "get_time_bucketed_multi_aggregate_breakdown": "multi_aggregate_breakdown_rows",
 }

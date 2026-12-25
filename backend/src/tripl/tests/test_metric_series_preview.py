@@ -16,7 +16,7 @@ from httpx import AsyncClient
 from sqlalchemy import func, select
 
 import tripl.core.adapters.registry as adapter_registry
-from tripl.core.adapters.base import ColumnInfo
+from tripl.core.adapters.base import AggregateSpec, ColumnInfo
 from tripl.models.domain_enums import ScanInterval
 from tripl.models.event_metric import EventMetric
 from tripl.models.metric_value import MetricValue
@@ -125,33 +125,31 @@ class _SeriesStubAdapter:
     def get_columns(self, base_query: str) -> list[ColumnInfo]:
         return [ColumnInfo(name=name, type_name="String") for name in self.columns]
 
-    def get_time_bucketed_aggregate(
+    def get_time_bucketed_multi_aggregate(
         self,
         base_query: str,
         time_column: str,
         interval: str,
-        agg_fn: object,
-        measure_column: str | None,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: object,
+        specs: list[AggregateSpec],
         time_from: datetime,
         time_to: datetime,
+        *,
         limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
+    ) -> tuple[list[str], list[tuple[object, ...]]]:
+        [spec] = specs
         self.calls.append(
             {
                 "sql": base_query,
                 "time_column": time_column,
                 "interval": interval,
-                "measure": measure_column,
+                "measure": spec.column,
                 "time_from": time_from,
                 "time_to": time_to,
             }
         )
         if self.error is not None:
             raise self.error
-        return ["bucket", "value"], [], self.rows
+        return ["bucket", spec.key], self.rows
 
     def close(self) -> None:
         self.closed = True
