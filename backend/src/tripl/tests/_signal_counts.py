@@ -66,10 +66,9 @@ async def _create_scan(client: AsyncClient, slug: str, data_source_id: str, name
 # on the right grid keeps this signal open; every surface that falls back to 24h
 # closes it. Metric-scope scope_refs are built with ``str(uuid)`` on BOTH the page
 # and the badge path (no SQL cast is involved), so unlike the event scopes above a
-# single seeded project can be read by every surface at once.
-_DAILY_BUCKET = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(
-    hours=30
-)
+# single seeded project can be read by every surface at once. Counted from the
+# current hour, not from midnight: a day older must stay inside 72h at any time of day.
+_DAILY_BUCKET = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - timedelta(hours=30)
 
 
 def _metric_anomaly(metric_id: str, *, bucket: datetime = _DAILY_BUCKET) -> MetricAnomaly:
