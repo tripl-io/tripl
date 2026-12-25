@@ -409,7 +409,7 @@ def _write_request(slug: str) -> Request:
 
 def _any_user() -> User:
     # Only read to replay a route's gates, and a request with no route has none.
-    return cast(User, SimpleNamespace(role="editor"))
+    return cast(User, SimpleNamespace(id=uuid.uuid4(), role="editor"))
 
 
 async def _approved_branch(client: AsyncClient, slug: str, description: str) -> str:

@@ -87,10 +87,12 @@ def _seed(
         anomaly_detection_enabled=monitored,
         last_collection_window_to=collected_to,
     )
+    session.add(project)
+    session.flush()
+    session.add(metric)
+    session.flush()
     session.add_all(
         [
-            project,
-            metric,
             ProjectAnomalySettings(
                 project_id=project.id,
                 anomaly_detection_enabled=enabled,
