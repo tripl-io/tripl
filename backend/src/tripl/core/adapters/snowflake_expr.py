@@ -103,8 +103,7 @@ class SnowflakeExpressions(DialectSqlAdapter):
         ``TIMESTAMP_LTZ`` / ``TIMESTAMP_TZ`` (and a column of unknown type) get a
         ``TIMESTAMP_TZ`` at ``+00:00``, which names the same instant whatever zone
         the stored values carry; a DATE column compares against the bound's UTC
-        day (the 1d/1w windows a DATE supports are day-aligned, so that floor is
-        exact).
+        day.
         """
         kind = self._time_kind(time_column)
         if kind is TimeKind.date:

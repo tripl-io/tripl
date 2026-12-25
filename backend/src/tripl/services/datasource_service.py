@@ -17,6 +17,9 @@ from tripl.core.adapters.errors import WarehouseCapabilityError
 from tripl.crypto import encrypt_value
 from tripl.middleware.org_context import require_org_id
 from tripl.models.data_source import DEMO_DB_TYPES, DataSource, DBType, TestStatus
+from tripl.models.domain_enums import MetricKind
+from tripl.models.fact_table import FactTable
+from tripl.models.metric_definition import MetricDefinition
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob, ScanJobStatus
@@ -33,6 +36,10 @@ from tripl.schemas.data_source import (
     DataSourceUpdate,
     connection_settings_response,
     parse_connection_settings,
+)
+from tripl.services.fact_table_dependents import (
+    fact_table_conflict_detail,
+    metrics_depending_on,
 )
 from tripl.services.project_lookup import owning_org_id
 from tripl.services.search_service import reindex_main_branch
@@ -613,10 +620,60 @@ async def _refresh_main_search_indexes(session: AsyncSession, project_ids: list[
             )
 
 
+async def _reject_delete_that_strands_a_metric(session: AsyncSession, ds_id: uuid.UUID) -> None:
+    """409 when an SQL metric, or a fact table that metrics read, uses this source.
+
+    Both foreign keys are ON DELETE SET NULL, so the database would accept the
+    delete and every such metric would then fail at collection. The source is
+    organization-wide, so the check spans every project.
+    """
+    dependents = list(
+        (
+            await session.execute(
+                select(MetricDefinition)
+                .where(
+                    MetricDefinition.data_source_id == ds_id,
+                    MetricDefinition.kind == MetricKind.sql,
+                )
+                .order_by(MetricDefinition.name)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    fact_tables = await session.execute(
+        select(FactTable).where(FactTable.data_source_id == ds_id).order_by(FactTable.name)
+    )
+    read_tables: list[str] = []
+    for fact_table in fact_tables.scalars().all():
+        readers = await metrics_depending_on(
+            session, project_id=fact_table.project_id, fact_table_id=fact_table.id
+        )
+        if readers:
+            read_tables.append(fact_table.name)
+            dependents.extend(metric for metric in readers if metric not in dependents)
+    if not dependents:
+        return
+    lead = "Cannot delete this data source."
+    if read_tables:
+        named = ", ".join(repr(name) for name in read_tables)
+        lead = f"{lead} Metrics read it through these fact tables: {named}."
+    raise HTTPException(
+        status_code=409,
+        detail=fact_table_conflict_detail(
+            metrics=dependents,
+            lead=lead,
+            reason="This data source is used by",
+            then="delete the data source",
+        ),
+    )
+
+
 async def delete_data_source(session: AsyncSession, ds_id: uuid.UUID) -> None:
     from tripl.services._alerting_destinations import disable_rules_bound_to_scan
 
     ds = await _fetch_data_source(session, ds_id, with_scan_configs=True)
+    await _reject_delete_that_strands_a_metric(session, ds.id)
     # Deleting a source takes its scan configs with it (``DataSource.scan_configs``
     # is delete-orphan), which never passes through ``delete_scan_config`` and so
     # never reached the unbind step. The FK is ON DELETE SET NULL and NULL means
@@ -637,6 +694,9 @@ async def delete_data_source(session: AsyncSession, ds_id: uuid.UUID) -> None:
     await session.delete(ds)
     await session.commit()
     await cache.delete_prefix(cache.prefix_data_sources())
+    # The cached event type lists carry the deleted scans' ``event_name_format``.
+    for project_id in affected_projects:
+        await cache.delete(cache.key_event_types_list(project_id))
     # The same cascade that skipped the unbind above also skipped the index
     # refresh ``delete_scan_config`` does, so a deleted scan stayed findable in
     # the command palette and /search. One whole-branch reindex per

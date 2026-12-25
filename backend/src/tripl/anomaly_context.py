@@ -10,13 +10,15 @@ import uuid
 from collections.abc import Iterable
 from datetime import datetime
 
-from sqlalchemy import desc, func, select
+from sqlalchemy import ColumnElement, desc, func, select
 from sqlalchemy.orm import Session
 
+from tripl.core.bucketing import to_utc
 from tripl.models.domain_enums import MetricBreakdownAnomalyKind, MetricScopeType
 from tripl.models.event_metric import EventMetric
 from tripl.models.metric_breakdown_anomaly import MetricBreakdownAnomaly
 from tripl.models.scan_config import ScanConfig
+from tripl.services.source_freshness import interval_delta
 
 SCOPE_PROJECT_TOTAL = MetricScopeType.project_total.value
 SCOPE_EVENT_TYPE = MetricScopeType.event_type.value
@@ -110,54 +112,30 @@ def load_recent_metric_points(
     until: datetime,
     width: int = SPARKLINE_WIDTH,
 ) -> list[int]:
-    """Last `width` bucket counts for the scope, ending at `until`.
+    """Counts of the last `width` intervals for the scope, ending at `until`.
 
+    A bucket with no stored row counts as 0, from the scope's first stored bucket
+    on. A scan with no interval has no grid: the last `width` stored counts.
     Empty for any scope EventMetric is not keyed by — see the closing branch.
     """
+    scope_filters: list[ColumnElement[bool]]
     if scope_type == SCOPE_PROJECT_TOTAL:
-        query = (
-            select(EventMetric.bucket, func.sum(EventMetric.count))
-            .where(
-                EventMetric.scan_config_id == scan_config_id,
-                EventMetric.event_id.is_(None),
-                EventMetric.event_type_id.is_not(None),
-                EventMetric.bucket <= until,
-            )
-            .group_by(EventMetric.bucket)
-            .order_by(EventMetric.bucket.desc())
-            .limit(width)
-        )
+        scope_filters = [EventMetric.event_id.is_(None), EventMetric.event_type_id.is_not(None)]
     elif scope_type == SCOPE_EVENT_TYPE:
         try:
             event_type_id = uuid.UUID(scope_ref)
         except ValueError:
             return []
-        query = (
-            select(EventMetric.bucket, EventMetric.count)
-            .where(
-                EventMetric.scan_config_id == scan_config_id,
-                EventMetric.event_id.is_(None),
-                EventMetric.event_type_id == event_type_id,
-                EventMetric.bucket <= until,
-            )
-            .order_by(EventMetric.bucket.desc())
-            .limit(width)
-        )
+        scope_filters = [
+            EventMetric.event_id.is_(None),
+            EventMetric.event_type_id == event_type_id,
+        ]
     elif scope_type == SCOPE_EVENT:
         try:
             event_id = uuid.UUID(scope_ref)
         except ValueError:
             return []
-        query = (
-            select(EventMetric.bucket, EventMetric.count)
-            .where(
-                EventMetric.scan_config_id == scan_config_id,
-                EventMetric.event_id == event_id,
-                EventMetric.bucket <= until,
-            )
-            .order_by(EventMetric.bucket.desc())
-            .limit(width)
-        )
+        scope_filters = [EventMetric.event_id == event_id]
     else:
         # EventMetric is keyed only by the three scopes above, and this branch
         # used to fall through to the event query regardless of scope_type.
@@ -187,9 +165,34 @@ def load_recent_metric_points(
         # so this makes the human template agree with the model's view.
         return []
 
-    rows = session.execute(query).all()
-    # Restore chronological order (oldest → newest) for the sparkline.
-    return [int(count) for _bucket, count in reversed(rows)]
+    filters = [
+        EventMetric.scan_config_id == scan_config_id,
+        EventMetric.bucket <= until,
+        *scope_filters,
+    ]
+    query = (
+        select(EventMetric.bucket, func.sum(EventMetric.count))
+        .where(*filters)
+        .group_by(EventMetric.bucket)
+    )
+    interval = interval_delta(
+        session.scalar(select(ScanConfig.interval).where(ScanConfig.id == scan_config_id))
+    )
+    if interval is None:
+        rows = session.execute(query.order_by(EventMetric.bucket.desc()).limit(width)).all()
+        return [int(count) for _bucket, count in reversed(rows)]
+
+    first = session.scalar(select(func.min(EventMetric.bucket)).where(*filters))
+    if first is None:
+        return []
+    end = to_utc(until)
+    start = end - (width - 1) * interval
+    counts = {
+        to_utc(bucket): int(count)
+        for bucket, count in session.execute(query.where(EventMetric.bucket >= start))
+    }
+    grid = (end - step * interval for step in range(width - 1, -1, -1))
+    return [counts.get(bucket, 0) for bucket in grid if bucket >= to_utc(first)]
 
 
 def build_alert_item_context(

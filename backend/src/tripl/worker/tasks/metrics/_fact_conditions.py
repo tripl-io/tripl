@@ -591,9 +591,36 @@ def _resolve_fact_operand_query(
         filter_sql=operand.filter_sql,
         conditions=operand.conditions,
     )
-    if combined is None:
+    return _filtered_fact_query(source, combined)
+
+
+def _filtered_fact_query(source: str, row_filter: str | None) -> str:
+    """``source`` narrowed to the rows ``row_filter`` keeps; unchanged without one."""
+    if row_filter is None:
         return source
-    return f"SELECT * FROM ({source}) AS _filtered WHERE {combined}"
+    return f"SELECT * FROM ({source}) AS _filtered WHERE {row_filter}"
+
+
+def _breakdown_population_filter(
+    operand_filters: Sequence[str | None], *, values_limit: int | None
+) -> str | None:
+    """The rows a breakdown's top-N values are ranked over, as one filter.
+
+    These are the rows any operand of the metric reads: a ratio ranks over
+    numerator OR denominator. ``None`` means the whole fact table: an operand
+    without a filter reads all of it, and an unlimited breakdown ranks nothing.
+    """
+    if values_limit is None:
+        return None
+    distinct: list[str] = []
+    for row_filter in operand_filters:
+        if row_filter is None:
+            return None
+        if row_filter not in distinct:
+            distinct.append(row_filter)
+    if len(distinct) == 1:
+        return distinct[0]
+    return " OR ".join(f"({row_filter})" for row_filter in distinct)
 
 
 def _resolve_fact_operand_filter(

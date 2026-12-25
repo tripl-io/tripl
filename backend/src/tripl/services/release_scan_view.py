@@ -9,6 +9,8 @@ takes two small grouped queries; a version that was never seen costs no series.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
+from dataclasses import replace
 from datetime import datetime
 
 from sqlalchemy import ColumnElement, func, select
@@ -47,7 +49,7 @@ class ScanView:
         self._latest: datetime | None = None
         self._latest_loaded = False
         self._type_ids: set[uuid.UUID] | None = None
-        self._states: dict[str, tuple[ReleaseState, SeriesRows]] = {}
+        self._states: dict[str, ReleaseState] = {}
 
     async def versions(self) -> list[str]:
         """Distinct non-"Other" version values with traffic (small: one row per value)."""
@@ -90,41 +92,61 @@ class ScanView:
         return bool(await self.matched_versions(target))
 
     async def state(self, target: str) -> ReleaseState:
-        cached = self._states.get(target)
-        if cached is not None:
-            return cached[0]
-        matched = await self.matched_versions(target)
-        series: SeriesRows = {}
-        if matched:
-            first = await self._session.scalar(
-                select(func.min(EventMetricBreakdown.bucket)).where(
-                    *_type_level_rows(self.config),
-                    EventMetricBreakdown.is_other.is_(False),
-                    EventMetricBreakdown.breakdown_value.in_(matched),
-                    EventMetricBreakdown.count > 0,
-                )
+        return (await self.states([target]))[target]
+
+    async def states(self, targets: Sequence[str]) -> dict[str, ReleaseState]:
+        """The state of each target, from one series load shared by all of them."""
+        missing = [t for t in dict.fromkeys(targets) if t not in self._states]
+        if missing:
+            await self._load_states(missing)
+        return {t: self._states[t] for t in targets}
+
+    async def _first_buckets(self, targets: Sequence[str]) -> dict[str, datetime]:
+        """The first bucket with traffic of each target that has any."""
+        matched = {t: set(await self.matched_versions(t)) for t in targets}
+        if not any(matched.values()):
+            return {}
+        rows = await self._session.execute(
+            select(EventMetricBreakdown.breakdown_value, func.min(EventMetricBreakdown.bucket))
+            .where(
+                *_type_level_rows(self.config),
+                EventMetricBreakdown.is_other.is_(False),
+                EventMetricBreakdown.count > 0,
             )
+            .group_by(EventMetricBreakdown.breakdown_value)
+        )
+        by_version = {str(value): bucket for value, bucket in rows.all()}
+        return {t: min(by_version[v] for v in found) for t, found in matched.items() if found}
+
+    async def _load_states(self, targets: Sequence[str]) -> None:
+        firsts = await self._first_buckets(targets)
+        series: SeriesRows = {}
+        if firsts:
             series = await load_project_version_rows(
                 self._session,
                 project_id=self._project_id,
                 scan_config_id=self.config.id,
-                time_from=first,
+                time_from=min(firsts.values()),
                 time_to=None,
             )
+        for target in targets:
+            self._states[target] = await self._state_from(series, target, firsts.get(target))
+
+    async def _state_from(
+        self, series: SeriesRows, target: str, first: datetime | None
+    ) -> ReleaseState:
+        # Cut to the target's own first bucket: the bucket interval is the
+        # smallest gap in the slice, so a longer series changes the result.
+        own: SeriesRows = {}
+        if first is not None:
+            cut = {k: [p for p in points if p[0] >= first] for k, points in series.items()}
+            own = {k: points for k, points in cut.items() if points}
         state = release_state(
-            series,
+            own,
             target,
             share_min=self.config.app_version_active_share_min,
             prerelease_pattern=self.prerelease_pattern,
         )
         if state.latest_bucket is None:
-            state = ReleaseState(
-                state.status,
-                state.matched_versions,
-                state.first_seen_at,
-                state.live_since,
-                await self.latest_bucket(),
-                state.bucket_interval,
-            )
-        self._states[target] = (state, series)
+            state = replace(state, latest_bucket=await self.latest_bucket())
         return state

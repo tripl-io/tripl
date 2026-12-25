@@ -2,7 +2,7 @@ import uuid
 
 from fastapi import APIRouter
 
-from tripl.api.deps import BranchIdDep, EditorUserDep, SessionDep
+from tripl.api.deps import BranchIdDep, EditorUserDep, SessionDep, hold_main_for_a_write
 from tripl.models.event_type import EventType
 from tripl.schemas.event_type import EventTypeCreate, EventTypeResponse, EventTypeUpdate
 from tripl.schemas.schema_drift import (
@@ -114,6 +114,8 @@ async def apply_schema_drift_action(
     data: SchemaDriftActionRequest,
     current_user: EditorUserDep,
 ) -> SchemaDriftResponse:
+    if data.action == "accept":
+        await hold_main_for_a_write(session, slug, current_user)
     drift = await schema_drift_service.apply_drift_action(
         session,
         slug,

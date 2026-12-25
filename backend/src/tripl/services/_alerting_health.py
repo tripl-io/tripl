@@ -71,7 +71,6 @@ async def load_destination_health(
         destination_id: {} for destination_id in destination_ids
     }
     destination_deliveries: dict[uuid.UUID, int] = dict.fromkeys(destination_ids, 0)
-    rule_owner: dict[uuid.UUID, uuid.UUID] = {}
 
     def _rule(destination_id: uuid.UUID, rule_id: uuid.UUID) -> RuleHealth:
         return rules[destination_id].get(rule_id, RuleHealth())
@@ -88,12 +87,12 @@ async def load_destination_health(
         .group_by(AlertDelivery.destination_id, AlertDelivery.rule_id)
     )
     for destination_id, rule_id, delivery_count in delivery_rows.all():
-        rule_owner[rule_id] = destination_id
         destination_deliveries[destination_id] += int(delivery_count or 0)
         rules[destination_id][rule_id] = RuleHealth(delivery_count=int(delivery_count or 0))
 
     incident_by_rule = await session.execute(
         select(
+            AlertDelivery.destination_id,
             AlertDelivery.rule_id,
             func.count(func.distinct(AlertDeliveryItem.correlation_group_id)),
         )
@@ -103,10 +102,9 @@ async def load_destination_health(
             AlertDelivery.destination_id.in_(destination_ids),
             AlertDeliveryItem.correlation_group_id.is_not(None),
         )
-        .group_by(AlertDelivery.rule_id)
+        .group_by(AlertDelivery.destination_id, AlertDelivery.rule_id)
     )
-    for rule_id, incident_count in incident_by_rule.all():
-        destination_id = rule_owner[rule_id]
+    for destination_id, rule_id, incident_count in incident_by_rule.all():
         current = _rule(destination_id, rule_id)
         rules[destination_id][rule_id] = RuleHealth(
             delivery_count=current.delivery_count,

@@ -243,6 +243,11 @@ can use the events that a scan produces but cannot change the connection itself.
 are shared across the organization rather than scoped to a single project.
 :::
 
+Deleting a connection removes its scans with it. It is refused, with a conflict
+naming the metrics, while an SQL metric in any project uses the connection, or
+while metrics read a fact table bound to it. Move those metrics or fact tables to
+another source first. A fact table that no metric reads does not block the delete.
+
 ### Read the connection health
 
 Each connection card shows the result of its last test, led by its health word

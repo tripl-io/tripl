@@ -6,8 +6,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 from fastapi import HTTPException
-from sqlalchemy import ColumnElement, Select, and_, desc, func, or_, select
+from sqlalchemy import ColumnElement, Select, and_, desc, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from tripl.core.analyzers.anomaly_detector import (
     SCOPE_EVENT,
@@ -170,6 +171,19 @@ async def _anomaly_items(
     limit: int,
 ) -> list[ActivityItemResponse]:
     now = datetime.now(UTC)
+    # One incident is one rail item: a child event_type/event row is left out
+    # when a project_total row shares its scan, bucket and direction. This has
+    # to run before LIMIT, or the fan-out crowds out the parent.
+    parent = aliased(MetricAnomaly)
+    incident_child = and_(
+        MetricAnomaly.scope_type.in_([SCOPE_EVENT_TYPE, SCOPE_EVENT]),
+        exists().where(
+            parent.scope_type == SCOPE_PROJECT_TOTAL,
+            parent.scan_config_id == MetricAnomaly.scan_config_id,
+            parent.bucket == MetricAnomaly.bucket,
+            parent.direction == MetricAnomaly.direction,
+        ),
+    )
     stmt = (
         select(
             MetricAnomaly.id,
@@ -193,7 +207,7 @@ async def _anomaly_items(
         .join(Project, Project.id == ScanConfig.project_id)
         .outerjoin(Event, Event.id == MetricAnomaly.event_id)
         .outerjoin(EventType, EventType.id == MetricAnomaly.event_type_id)
-        .where(_scan_recency_clause(now))
+        .where(_scan_recency_clause(now), ~incident_child)
         .order_by(desc(MetricAnomaly.bucket), desc(MetricAnomaly.id))
         .limit(limit)
     )
@@ -201,24 +215,8 @@ async def _anomaly_items(
 
     rows = (await session.execute(stmt)).all()
 
-    # One incident is one rail item: a project-total spike/drop trips its child
-    # event_type/event scopes on the same scan, bucket and direction. Surface
-    # only the parent project_total row and suppress the co-firing children so a
-    # single incident does not stack into many rail entries. This is layered on
-    # top of Wave 1's wall-clock recency filter (kept above), not a replacement.
-    parent_incidents = {
-        (row.scan_config_id, row.bucket, str(row.direction))
-        for row in rows
-        if row.scope_type == SCOPE_PROJECT_TOTAL
-    }
-
     items: list[ActivityItemResponse] = []
     for row in rows:
-        if (
-            row.scope_type in (SCOPE_EVENT_TYPE, SCOPE_EVENT)
-            and (row.scan_config_id, row.bucket, str(row.direction)) in parent_incidents
-        ):
-            continue
         scope_name = _scope_name(
             row.scope_type,
             event_name=row.event_name,

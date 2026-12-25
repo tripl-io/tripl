@@ -23,8 +23,6 @@ def test_schema_indexes_match_migrated_contract() -> None:
             "ix_chart_annotation_project_bucket",
             "ix_chart_annotation_scope",
         },
-        "plan_branch_approvals": {"ix_plan_branch_approvals_branch_id"},
-        "plan_branch_reviewers": {"ix_plan_branch_reviewers_branch_id"},
     }
     for table_name, names in expected.items():
         actual = {index.name for index in Base.metadata.tables[table_name].indexes}
@@ -38,6 +36,12 @@ def test_schema_indexes_match_migrated_contract() -> None:
         "alert_pending_items": "ix_alert_pending_item_destination",
         "event_photo_comments": "ix_event_photo_comment_event",
         "variable_values": "ix_variable_values_variable",
+        "project_health_snapshots": "ix_project_health_snapshot_project_day",
+        "plan_branches": "ix_plan_branch_project",
+        "duplicate_dismissals": "ix_duplicate_dismissals_project_id",
+        "plan_branch_approvals": "ix_plan_branch_approvals_branch_id",
+        "plan_branch_merge_resolutions": "ix_plan_branch_merge_resolutions_branch_id",
+        "plan_branch_reviewers": "ix_plan_branch_reviewers_branch_id",
     }
     for table_name, name in removed.items():
         actual = {index.name for index in Base.metadata.tables[table_name].indexes}
@@ -49,6 +53,7 @@ def test_model_timestamps_match_migrated_timestamptz() -> None:
         "implementation_tickets",
         "project_branch_settings",
         "project_tracker_configs",
+        "project_anomaly_settings",
     ):
         for column_name in ("created_at", "updated_at"):
             column_type = Base.metadata.tables[table_name].c[column_name].type

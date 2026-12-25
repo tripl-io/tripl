@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 from tripl.core.bucketing import to_utc
@@ -41,6 +41,20 @@ _SQL_LOG_MAX_CHARS = 300
 
 def truncate_sql(sql: str) -> str:
     return sql[:_SQL_LOG_MAX_CHARS] + ("..." if len(sql) > _SQL_LOG_MAX_CHARS else "")
+
+
+def date_column_window(time_from: datetime, time_to: datetime) -> tuple[datetime, datetime]:
+    """``[time_from, time_to)`` widened to whole UTC days, for a DATE time column.
+
+    A DATE value stands for its whole day, so every day the window touches is read.
+    A day-aligned window is returned unchanged.
+    """
+    lower = to_utc(time_from).replace(hour=0, minute=0, second=0, microsecond=0)
+    end = to_utc(time_to)
+    upper = end.replace(hour=0, minute=0, second=0, microsecond=0)
+    if upper != end:
+        upper += timedelta(days=1)
+    return lower, upper
 
 
 def validate_identifier_column(column: str, allowed_columns: set[str]) -> str:

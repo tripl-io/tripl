@@ -301,9 +301,13 @@ of one collection**, not over each chunk of it, so a chunked replay keeps one
 set of explicit values from its first chunk to its last. "The window" is always
 the window of the metric (or scan config) being written. The batched fact path
 shares one breakdown scan between metrics, but a limited breakdown shares it
-only with metrics that have the same window, and ranks over that window. The set
-a metric keeps therefore does not depend on which other metrics in its group
-happen to be behind, and it matches the per-metric collectors.
+only with metrics that have the same window and the same row filter, and ranks
+over the filtered rows of that window. A ratio ranks over the rows its numerator
+or its denominator reads. The set a metric keeps therefore does not depend on
+which other metrics in its group happen to be behind or on rows the metric never
+reads, and it matches the per-metric collectors. The price is one extra breakdown
+scan for each distinct filter among the limited breakdowns of a group; unlimited
+breakdowns still share one scan whatever their filters.
 
 Chunking (`replay_chunk_interval`) bounds the bucketed scans, **not** this
 ranking. The ranking pre-query is the one statement of a chunked collection that

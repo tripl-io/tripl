@@ -32,6 +32,7 @@ from tripl.core.adapters.sql_common import (
     IDENTIFIER_PART_RE,
     SCHEMA_QUERY_TIMEOUT_SECONDS,
     SCHEMA_ROW_LIMIT,
+    date_column_window,
     truncate_sql,
 )
 from tripl.core.bucketing import EPOCH, format_utc_literal, to_utc
@@ -480,10 +481,8 @@ class BigQueryAdapter(BaseAdapter):
         non-UTC datetime silently drops the offset and writes the wrong wall clock,
         which is exactly how a window ends up shifted by hours without failing.
 
-        For a DATE column the window bound is floored to its UTC day. The window stays
-        half-open (``>= from_day``, ``< to_day``), so adjacent windows still tile; on
-        the 1d/1w intervals a DATE column supports, the bounds are day-aligned anyway
-        and the flooring is exact.
+        A DATE literal is the value's UTC day; ``_time_condition`` widens the window
+        to whole days first (``date_column_window``).
         """
         moment = to_utc(value)
         if kind is TimeKind.timestamp:
@@ -840,6 +839,8 @@ class BigQueryAdapter(BaseAdapter):
             return ""
         tc = self._validate_column(time_column)
         kind = self._time_kind(time_column)
+        if kind is TimeKind.date:
+            time_from, time_to = date_column_window(time_from, time_to)
         lower = self._time_literal(kind, time_from)
         upper = self._time_literal(kind, time_to)
         return f"`{tc}` >= {lower} AND `{tc}` < {upper}"

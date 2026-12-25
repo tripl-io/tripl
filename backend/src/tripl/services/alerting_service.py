@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tripl.alert_confirmation import HOUR, awaiting_confirmation, notification_bucket
 from tripl.alerting_matching import (
     SCOPE_DISTRIBUTION_DRIFT,
+    SCOPE_LIFECYCLE,
     SCOPE_METRIC,
     SCOPE_PROPERTY_DRIFT,
     SCOPE_RELEASE_REGRESSION,
@@ -37,6 +38,7 @@ from tripl.alerting_property_drift import (
 )
 from tripl.core.bucketing import to_utc
 from tripl.core.drift_activity import active_drift_clauses
+from tripl.metric_monitoring import monitored_metric_criteria
 from tripl.models.domain_enums import DistributionDriftBand, MetricScopeType
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.project_anomaly_settings import (
@@ -302,6 +304,15 @@ async def _build_scope_name_map(
             underlying = None
         if underlying is not None:
             names[(SCOPE_RELEASE_REGRESSION, anomaly.scope_ref)] = underlying
+
+    # A lifecycle finding is named after the deprecated event it hangs on, as in
+    # the live builder.
+    for anomaly in anomalies:
+        if anomaly.scope_type != SCOPE_LIFECYCLE or anomaly.event_id is None:
+            continue
+        lifecycle_name = event_names.get(anomaly.event_id)
+        if lifecycle_name is not None:
+            names[(SCOPE_LIFECYCLE, anomaly.scope_ref)] = lifecycle_name
 
     # Catalog metric anomalies resolve to the metric's display name (scope_ref is
     # the metric-definition id), mirroring the live worker's _build_alert_scope_names.
@@ -688,6 +699,32 @@ async def _load_release_regression_candidates(
     ]
 
 
+async def _load_lifecycle_replay_candidates(
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    window_from: datetime,
+    window_to: datetime,
+) -> list[DriftAlertCandidate]:
+    """The live lifecycle candidates whose ``first_seen_at`` is inside the window.
+
+    A finding is one row, so it is placed at most once: the replay is a lower
+    bound for this family. A project with no scan never dispatches.
+    """
+    from sqlalchemy import select
+
+    # Imported here: the metrics task package is heavy and registers tasks.
+    from tripl.worker.tasks.metrics.lifecycle_alerts import _load_lifecycle_candidates
+
+    config = await session.scalar(
+        select(ScanConfig).where(ScanConfig.project_id == project_id).limit(1)
+    )
+    if config is None:
+        return []
+    candidates = await session.run_sync(_load_lifecycle_candidates, config)
+    return [c for c in candidates.values() if window_from <= c.bucket < window_to]
+
+
 def _clears_sigma(anomaly: AlertMatchCandidate, sigma_threshold: float) -> bool:
     """Would the detector still have recorded this anomaly at ``sigma_threshold``?
 
@@ -827,7 +864,9 @@ async def simulate_rule(
         str(metric_id)
         for metric_id in (
             await session.execute(
-                select(MetricDefinition.id).where(MetricDefinition.project_id == project.id)
+                select(MetricDefinition.id).where(
+                    MetricDefinition.project_id == project.id, *monitored_metric_criteria()
+                )
             )
         ).scalars()
     ]
@@ -885,22 +924,19 @@ async def simulate_rule(
         window_from=window_from,
         window_to=window_to,
     )
-    # SIX sources, matching the ``dispatch._prepare_alert_deliveries`` merges
-    # (worker/tasks/metrics/dispatch.py); property drift (F23) is the sixth. It was three until
-    # variable-value drifts and release regressions were never
-    # loaded, so a rule with ``include_variable_value_drifts`` or
-    # ``include_release_regressions`` on replayed SILENT while the pipeline
-    # paged on every one of those rows — and silent in every field at once,
-    # because the whole response is derived from this list:
-    # ``anomalies_considered``, ``matched_before_cooldown``, ``firings``,
-    # ``noisy`` and ``rendered_message``. The operator read "quiet, not noisy"
-    # for a rule that pages thirty times a week, and troubleshooting.md's "if it
-    # doesn't match in the simulator it won't match live either" was false for
-    # precisely the two scopes nothing here could produce.
+    lifecycle_candidates = await _load_lifecycle_replay_candidates(
+        session,
+        project_id=project.id,
+        window_from=window_from,
+        window_to=window_to,
+    )
+    # SEVEN sources, matching the ``dispatch._prepare_alert_deliveries`` merges
+    # (worker/tasks/metrics/dispatch.py). The whole response is derived from this
+    # list, so a family left out replays as silent in every field.
     #
-    # Both toggles are gated inside ``rule_matches_anomaly``, so loading the
-    # rows here is all it takes to make the gate reachable; nothing about WHICH
-    # of them fires is decided in this module — that is the point of
+    # The per-family toggles are gated inside ``rule_matches_anomaly``, so
+    # loading the rows here is all it takes to make the gate reachable; nothing
+    # about WHICH of them fires is decided in this module — that is the point of
     # ``tripl.alerting_matching``.
     #
     # The one dispatch source deliberately NOT replayed is ``source_freshness``
@@ -924,6 +960,7 @@ async def simulate_rule(
         *variable_value_drift_candidates,
         *release_regression_candidates,
         *property_drift_candidates,
+        *lifecycle_candidates,
     ]
     # A sigma what-if is a question about DETECTION, not about the rule, so it is
     # applied to the candidate list itself: in the world being simulated those
@@ -934,9 +971,8 @@ async def simulate_rule(
     # threshold, so raising the bar re-reads rows that exist on disk, while
     # lowering it asks about rows nobody ever wrote and there is nothing to bring
     # back — see the docstring on ``AlertRuleSimulateResponse``. Candidates with
-    # no z-score — all four non-metric families: schema drift, distribution
-    # drift, variable-value drift and release regressions — pass through
-    # untouched, exactly as they bypass the rule's numeric thresholds.
+    # no z-score (every non-metric family) pass through untouched, exactly as
+    # they bypass the rule's numeric thresholds.
     if sigma_threshold_override is not None:
         anomalies = [
             anomaly for anomaly in anomalies if _clears_sigma(anomaly, sigma_threshold_override)

@@ -125,6 +125,9 @@ PROJECT_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "scan_config.update",
             "scan_config.delete",
             "scan_config.run",
+            # Both run an org admin's draft SQL against a warehouse credential.
+            "scan_config.preview",
+            "scan_config.dry_run",
             "scan_config.metrics_replay",
             "scan_config.event_groups.apply",
             "scan_job.cancel",

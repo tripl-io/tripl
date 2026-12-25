@@ -328,7 +328,7 @@ def _target_for(
     Events and relations by origin: the base row's id is main's, and every
     branch copy names it as ``origin_id``. By name only when either branch
     predates origin ids, and then among target rows no origin claims, the rule
-    ``_Applier.branch_event_for`` reads. Every other type by its key, which a
+    ``_Applier.branch_events_for`` reads. Every other type by its key, which a
     uniqueness constraint holds to one row per branch.
     """
     target_items = flat_items(sides.target, entity_type)
@@ -522,7 +522,7 @@ def _reverse(unit: Unit, index: _Index) -> list[Unit]:
     if item is None or key is None or unit.kind not in ("added", "changed"):
         return []
     out: list[Unit] = []
-    live = [other for other in index.units if other.kind in ("added", "changed") and other.item]
+    live = [other for other in index.units if other.item]
     if unit.entity_type == "event_type" and unit.kind == "added":
         name = key[0]
         for other in live:

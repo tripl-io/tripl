@@ -24,9 +24,7 @@ class DuplicateDismissal(UUIDMixin, Base):
         CheckConstraint("event_a_id < event_b_id", name="ck_duplicate_dismissal_ordered"),
     )
 
-    project_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("projects.id", ondelete="CASCADE"), index=True
-    )
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
     event_a_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("events.id", ondelete="CASCADE"), index=True
     )

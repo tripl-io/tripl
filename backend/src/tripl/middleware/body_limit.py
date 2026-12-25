@@ -9,6 +9,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from tripl import extensions
 from tripl.config import settings
+from tripl.middleware.app_path import app_path
 from tripl.services import event_photo_service
 
 _PHOTO_UPLOAD = re.compile(r"^/api/v1/projects/[^/]+/events/[^/]+/photos/?$")
@@ -24,7 +25,7 @@ class BodyLimitMiddleware:
             await self.app(scope, receive, send)
             return
 
-        photo_upload = scope["method"] == "POST" and _PHOTO_UPLOAD.fullmatch(scope["path"])
+        photo_upload = scope["method"] == "POST" and _PHOTO_UPLOAD.fullmatch(app_path(scope))
         # A photo upload is held to the operator's file limit plus multipart
         # framing (the route applies the organization's own, lower one).
         limit = (
@@ -75,7 +76,7 @@ class BodyLimitMiddleware:
     async def _reject(scope: Scope, receive: Receive, send: Send) -> None:
         detail = "Request body too large"
         # An extension may own the path's error format (SCIM: RFC 7644 §3.12).
-        own = extensions.error_response(str(scope["path"]), "too_large", 413, detail)
+        own = extensions.error_response(app_path(scope), "too_large", 413, detail)
         if own is not None:
             await own(scope, receive, send)
             return

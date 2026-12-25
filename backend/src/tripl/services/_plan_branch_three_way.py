@@ -40,6 +40,7 @@ from tripl.services._plan_branch_three_way_model import (
     ThreeWay,
     _canonical_list,
     _value,
+    conflict_name,
     entity_key,
     fields_of,
 )
@@ -64,7 +65,7 @@ from tripl.services._plan_branch_update_checks import (
     ambiguous_reference_writes,
     identity_clashes,
 )
-from tripl.services.plan_branch_conflicts import MAIN_WINS_FIELDS
+from tripl.services.plan_branch_conflicts import MAIN_WINS_FIELDS, conflicting_fields
 
 
 class _Planner:
@@ -444,9 +445,58 @@ class _Planner:
             if any(_value(b, f) != _value(m, f) for f in CHANGE_KEYS[slot.entity_type]):
                 counts["changed"] += 1
 
+    def _note_merge_only_overlap(self, slot: Slot) -> None:
+        """Record a row whose two sides' edits the merge's own writes cannot combine.
+
+        Compared raw: a rename that respells a reference on one side makes the
+        merge write that whole field from the branch, over main's edit of it.
+        """
+        b, m, t = slot.base, slot.main, slot.branch
+        assert m is not None and t is not None
+        if slot.entity_type not in _RENAMEABLE:
+            return
+        fields = fields_of(slot.entity_type)
+        differs = any(_value(m, f) != _value(t, f) for f in fields if f not in MAIN_WINS_FIELDS)
+        if b is None:
+            overlaps = differs
+        else:
+            main_renamed = slot.entity_type == "variable" and m["name"] != b["name"]
+            overlaps = bool(conflicting_fields(b, m, t, fields)) or (
+                main_renamed and differs and _side_changed(slot, t)
+            )
+        if overlaps:
+            self.result.merge_only_overlaps.append(
+                {"entity_type": slot.entity_type, "name": conflict_name(slot.entity_type, t)}
+            )
+
+    def note_shared_event_names(self) -> None:
+        """Record every event name main and the branch each gave a different event.
+
+        Only where a rename took it: the merge renames main's row in place, so
+        nothing would pair it with the other side's row of that name.
+        """
+        taken: dict[str, dict[tuple[str, ...], list[Slot]]] = {"main": {}, "branch": {}}
+        for slot in self.slots["event"]:
+            old = entity_key("event", slot.base) if slot.base is not None else None
+            for side, row in (("main", slot.main), ("branch", slot.branch)):
+                if row is not None and (key := entity_key("event", row)) != old:
+                    taken[side].setdefault(key, []).append(slot)
+        for key, slots in taken["branch"].items():
+            if any(
+                ours is not theirs and (ours.base is not None or theirs.base is not None)
+                for ours in taken["main"].get(key, [])
+                for theirs in slots
+            ):
+                item = slots[0].branch
+                assert item is not None
+                self.result.merge_only_overlaps.append(
+                    {"entity_type": "event", "name": conflict_name("event", item)}
+                )
+
     def _all_present(self, slot: Slot) -> None:
         assert slot.base is not None and slot.main is not None and slot.branch is not None
         self._evaluate(slot, fields_of(slot.entity_type), with_base=True)
+        self._note_merge_only_overlap(slot)
         m, t = slot.main, slot.branch
         if slot.entity_type in ("event", "relation") and str(t.get("origin_id") or "") != str(
             m.get("id")
@@ -460,6 +510,7 @@ class _Planner:
         m, t = slot.main, slot.branch
         assert m is not None and t is not None
         self._evaluate(slot, CHANGE_KEYS[slot.entity_type], with_base=False)
+        self._note_merge_only_overlap(slot)
         if slot.entity_type in ("event", "relation") and t.get("origin_id") != m.get("id"):
             # One row now, on both sides: the next merge pairs it by id.
             self._op(Op("origin", slot.entity_type, branch=t, main=m))
@@ -524,7 +575,7 @@ class _Planner:
             self.held_fields.add((b["_et"], b["name"]))
         choice: Choice | None = "ours"
         if branch_changed:
-            choice = self._conflict(_presence_row(slot, dependents=dependents))
+            choice = self._conflict(_presence_row(slot, self.main, dependents=dependents))
         self._set_fate(slot, "drop" if choice == "ours" else "branch")
         if choice == "ours":
             self._op(Op("delete", et, branch=t, cascade=et in ("event_type", "field_definition")))
@@ -561,7 +612,7 @@ class _Planner:
         main_changed = self._changed_on(slot, "main")
         if not main_changed:
             return
-        if self._conflict(_presence_row(slot)) != "ours":
+        if self._conflict(_presence_row(slot, self.main)) != "ours":
             return
         # Recreated from main, values included: every branch event of the type
         # (every event, for a meta field) takes main's values for it.
@@ -686,6 +737,7 @@ def plan_three_way(
     # one returned, uses them from the start.
     planner = run(run(None))
     planner.restore_references()
+    planner.note_shared_event_names()
     planner.result.blockers = blockers
     blockers.extend(identity_clashes(branch, planner.result.ops))
     if not origins_complete:

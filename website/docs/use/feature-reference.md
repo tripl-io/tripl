@@ -1347,7 +1347,9 @@ listed once the branch merges.
 
 **Contract notes.** An event can carry notes that its properties drifted, its
 schema drifted or the latest check run reported an error for it, labelled
-**open finding**. They are findings that are open now, not proof the release
+**open finding**. A drift counts here while the drift lists count it: open, or
+snoozed with the snooze over, detected in the last 30 days, and not on a property
+excluded from scans. They are findings that are open now, not proof the release
 caused them: tripl does not split drift by version, and a drift finding's
 timestamp is refreshed each time it is detected again, so a finding can predate
 the release. A schema drift applies to every event of its type, so one drifting
@@ -2012,7 +2014,9 @@ status, breakdown columns/limit, optional version/platform columns, and the
 anomaly-detection toggle. With a breakdown limit, the values that stay explicit
 are ranked once over each collection's whole window, so a long replay split into
 chunks keeps the same values in every chunk instead of demoting a value into
-**Other** part-way through the series. A metric is monitored only while it is **active** and
+**Other** part-way through the series. The ranking counts only the rows the
+metric's own filter keeps (either operand's, for a ratio), not the whole fact
+table. A metric is monitored only while it is **active** and
 its anomaly-detection toggle is on. Turning that toggle off — or moving the
 metric out of `active` — stops it being scored and closes its signal on every
 surface at once: the catalog row, the metric's own detail page, the Anomalies
@@ -2608,6 +2612,10 @@ scan files the whole family under one event. It also works backwards: **Apply
 event groups** on the scan folds catalog events that already exist into the
 survivor, carrying over everything listed below.
 
+Rules are tried in order and the first match wins, so put specific rules above a
+broad one such as `.*`. An event that already carries a rule's group name is
+never folded into another rule's group.
+
 **Apply event groups** acts on the **main plan only**. Events on an open working
 branch are left exactly as their author left them: the branch's own copies are
 not folded, and merging the branch does not apply the rule to what it brings in
@@ -2666,7 +2674,9 @@ Property data moves too — see
 delete does not, so the same references are removed instead. Deleting an event —
 on its own, in bulk, or by deleting its event type — clears its stored
 anomalies, its tuned detector sensitivity, and its event-scoped chart markers,
-and drops it from any open implementation ticket.
+and drops it from any open implementation ticket. Deleting an event type clears
+the same rows kept for the type itself: its anomalies, tuned sensitivity and
+chart markers, and the alert filters that name it.
 
 Two consequences are worth knowing before you delete rather than archive:
 

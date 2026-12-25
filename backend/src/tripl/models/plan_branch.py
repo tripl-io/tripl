@@ -69,7 +69,6 @@ class PlanBranch(UUIDMixin, TimestampMixin, Base):
     __tablename__ = "plan_branches"
     __table_args__ = (
         UniqueConstraint("project_id", "name", name="uq_plan_branch_project_name"),
-        Index("ix_plan_branch_project", "project_id"),
         Index("ix_plan_branch_project_target", "project_id", "target_version"),
     )
 

@@ -14,13 +14,14 @@ A change to what is written here must be made there too;
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
+from functools import partial
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import delete, or_, select
+from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import lazyload
+from sqlalchemy.orm import aliased, lazyload
 
 from tripl.models.event import Event
 from tripl.models.event_field_value import EventFieldValue
@@ -389,71 +390,99 @@ class _Applier:
     # here: main's row names its target by id, and the branch copy of that
     # target carries the id as ``origin_id``. So these read main's own rows.
 
-    async def branch_event_for(self, main_event_id: uuid.UUID) -> Event | None:
-        """The branch copy of main's event ``main_event_id``, or None when there is none.
+    async def branch_events_for(
+        self, main_event_ids: Iterable[uuid.UUID], *, skip_ambiguous: bool = False
+    ) -> dict[uuid.UUID, uuid.UUID]:
+        """Main's event ids to the branch copies' ids, leaving out those with none.
 
         By ``origin_id``; by name only on a branch opened before origin ids,
-        and then only among rows no origin claims. None means the branch no
-        longer holds the event (it deleted it and kept that): a reference into
-        it goes the way the branch's own deletion took its references.
+        and then only among rows no origin claims. An id left out means the
+        branch no longer holds the event (it deleted it and kept that): a
+        reference into it goes the way the branch's own deletion took its
+        references. Several namesakes are refused, or left out with
+        ``skip_ambiguous``.
         """
-        copies = list(
-            (
-                await self.session.execute(
-                    select(Event).where(
-                        Event.branch_id == self.branch_id, Event.origin_id == main_event_id
+        wanted = set(main_event_ids)
+        copies = await self.copies_by_origin(wanted)
+        found = {main_id: rows[0] for main_id, rows in copies.items() if len(rows) == 1}
+        if self.origins_complete:
+            return found
+        for main_id, rows in (await self.unclaimed_namesakes(wanted - copies.keys())).items():
+            if len(rows) == 1:
+                found[main_id] = rows[0]
+            elif not skip_ambiguous:
+                type_name, name = (
+                    await self.session.execute(
+                        select(EventType.name, Event.name)
+                        .join(EventType, EventType.id == Event.event_type_id)
+                        .where(Event.id == main_id)
                     )
+                ).one()
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"Main points at the event '{type_name}.{name}', which this "
+                        "branch holds more than once under that name. The branch predates origin "
+                        "tracking, so there is no telling which copy is meant. Rename one of them "
+                        "on the branch, then update from main again."
+                    ),
                 )
+        return found
+
+    async def copies_by_origin(
+        self, origin_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, list[uuid.UUID]]:
+        """The branch's events that name each of ``origin_ids`` as their origin."""
+        copies: dict[uuid.UUID, list[uuid.UUID]] = {}
+        if not origin_ids:
+            return copies
+        rows = await self.session.execute(
+            select(Event.origin_id, Event.id).where(
+                Event.branch_id == self.branch_id, Event.origin_id.in_(origin_ids)
             )
-            .scalars()
-            .all()
         )
-        if len(copies) == 1:
-            return copies[0]
-        if copies or self.origins_complete:
-            return None
-        main_event = await self.session.get(Event, main_event_id)
-        if main_event is None:
-            return None
-        type_name = await self.session.scalar(
-            select(EventType.name).where(EventType.id == main_event.event_type_id)
-        )
-        namesakes = list(
-            (
-                await self.session.execute(
-                    select(Event)
-                    .join(EventType, EventType.id == Event.event_type_id)
-                    .where(
-                        Event.branch_id == self.branch_id,
-                        Event.origin_id.is_(None),
-                        EventType.name == type_name,
-                        Event.name == main_event.name,
-                    )
-                )
+        for origin_id, event_id in rows.all():
+            if origin_id is not None:
+                copies.setdefault(origin_id, []).append(event_id)
+        return copies
+
+    async def unclaimed_namesakes(
+        self, event_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, list[uuid.UUID]]:
+        """The branch's events without an origin that share type and name with each event."""
+        namesakes: dict[uuid.UUID, list[uuid.UUID]] = {}
+        if not event_ids:
+            return namesakes
+        other, other_type = aliased(Event), aliased(EventType)
+        rows = await self.session.execute(
+            select(other.id, Event.id)
+            .select_from(other)
+            .join(other_type, other_type.id == other.event_type_id)
+            .join(Event, Event.name == other.name)
+            .join(
+                EventType,
+                and_(EventType.id == Event.event_type_id, EventType.name == other_type.name),
             )
-            .scalars()
-            .all()
-        )
-        if len(namesakes) > 1:
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    f"Main points at the event '{type_name}.{main_event.name}', which this "
-                    "branch holds more than once under that name. The branch predates origin "
-                    "tracking, so there is no telling which copy is meant. Rename one of them "
-                    "on the branch, then update from main again."
-                ),
+            .where(
+                other.id.in_(event_ids),
+                Event.branch_id == self.branch_id,
+                Event.origin_id.is_(None),
             )
-        return namesakes[0] if namesakes else None
+        )
+        for other_id, event_id in rows.all():
+            namesakes.setdefault(other_id, []).append(event_id)
+        return namesakes
 
     async def write_successor(self, event: Event, item: dict[str, Any]) -> None:
         """Point the branch ``event`` at the copy of main's successor for ``item``."""
         main_event = await self.session.get(Event, uuid.UUID(str(item["id"])))
         successor_id = main_event.superseded_by_event_id if main_event is not None else None
-        target = await self.branch_event_for(successor_id) if successor_id is not None else None
-        event.superseded_by_event_id = (
-            target.id if target is not None and target.id != event.id else None
+        target_id = (
+            (await self.branch_events_for([successor_id])).get(successor_id)
+            if successor_id is not None
+            else None
         )
+        event.superseded_by_event_id = target_id if target_id != event.id else None
 
     async def write_overrides(
         self,
@@ -471,19 +500,22 @@ class _Applier:
         longer holds is dropped, as ``fit_values`` drops a value whose
         definition the branch no longer holds.
         """
-        stmt = select(VariableEventValueOverride).where(
-            VariableEventValueOverride.variable_id == uuid.UUID(str(item["id"]))
+        stmt = (
+            select(VariableEventValueOverride)
+            .where(VariableEventValueOverride.variable_id == uuid.UUID(str(item["id"])))
+            .options(lazyload(VariableEventValueOverride.event))
         )
         if only is not None:
             stmt = stmt.where(
                 VariableEventValueOverride.event_id.in_([uuid.UUID(str(i)) for i in only])
             )
         main_overrides = list((await self.session.execute(stmt)).scalars().all())
-        placed: list[tuple[uuid.UUID, list[Any] | None, bool]] = []
-        for override in main_overrides:
-            target = await self.branch_event_for(override.event_id)
-            if target is not None:
-                placed.append((target.id, copy_override_values(override.values), override.required))
+        targets = await self.branch_events_for(override.event_id for override in main_overrides)
+        placed = [
+            (targets[override.event_id], copy_override_values(override.values), override.required)
+            for override in main_overrides
+            if override.event_id in targets
+        ]
         clear = delete(VariableEventValueOverride).where(
             VariableEventValueOverride.variable_id == variable.id,
             VariableEventValueOverride.branch_id == self.branch_id,
@@ -526,13 +558,6 @@ class _Applier:
             else:  # pragma: no cover - _DEFERRED_FIELDS names only these two
                 raise ValueError(f"{entity_type}.{field} is not a reference field")
 
-    async def quiet_branch_event_for(self, main_event_id: uuid.UUID) -> Event | None:
-        """``branch_event_for`` without its refusal: an unplaceable context is skipped."""
-        try:
-            return await self.branch_event_for(main_event_id)
-        except HTTPException:
-            return None
-
     # -- source names ----------------------------------------------------------
 
     async def park_source_names(self, ops: list[Op]) -> None:
@@ -564,9 +589,9 @@ class _Applier:
 
     async def rename_variables(self, renames: dict[str, str]) -> None:
         rows = await self.session.execute(
-            select(Variable)
-            .where(Variable.project_id == self.project_id, Variable.branch_id == self.branch_id)
-            .options(lazyload(Variable.value_contexts))
+            select(Variable).where(
+                Variable.project_id == self.project_id, Variable.branch_id == self.branch_id
+            )
         )
         by_name = {variable.name: variable for variable in rows.scalars().all()}
         renames = {old: new for old, new in renames.items() if old in by_name}
@@ -693,7 +718,11 @@ async def apply_update_plan(
                 deferred.append(("variable", row, item, ["event_value_overrides"], ()))
         await session.flush()
     await copy_value_contexts(
-        session, project_id, branch_id, created, applier.quiet_branch_event_for
+        session,
+        project_id,
+        branch_id,
+        created,
+        partial(applier.branch_events_for, skip_ambiguous=True),
     )
 
     # 4. Field writes on paired rows, and the origin links.

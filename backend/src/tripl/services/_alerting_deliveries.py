@@ -11,6 +11,8 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException
 from sqlalchemy import and_, func, or_, select
+from sqlalchemy.dialects.postgresql import insert as postgresql_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import noload
 
@@ -24,7 +26,7 @@ from tripl.models.alert_correlation_state import (
     AlertCorrelationState,
 )
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
-from tripl.models.alert_delivery_item import AlertDeliveryItem
+from tripl.models.alert_delivery_item import AlertDeliveryItem, trim_scope_name
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.alert_rule import AlertRule
 from tripl.models.anomaly_scope_override import (
@@ -1335,21 +1337,54 @@ async def _get_or_create_correlation_state(
     if exists is None:
         raise HTTPException(status_code=404, detail="Alert correlation group not found")
 
-    state = await session.scalar(
-        select(AlertCorrelationState).where(
-            AlertCorrelationState.project_id == project_id,
-            AlertCorrelationState.correlation_group_id == correlation_group_id,
-        )
+    states = await _ensure_correlation_states(
+        session, project_id=project_id, correlation_group_ids=[correlation_group_id]
     )
-    if state is None:
-        state = AlertCorrelationState(
-            project_id=project_id,
-            correlation_group_id=correlation_group_id,
-            status="open",
+    return states[correlation_group_id]
+
+
+async def _ensure_correlation_states(
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    correlation_group_ids: list[uuid.UUID],
+) -> dict[uuid.UUID, AlertCorrelationState]:
+    """The state row of every group, created where there is none.
+
+    The insert skips a row a concurrent request or collection has just written
+    (it waits for that commit on PostgreSQL), and the re-read then returns it.
+    """
+
+    async def load() -> dict[uuid.UUID, AlertCorrelationState]:
+        rows = await session.scalars(
+            select(AlertCorrelationState).where(
+                AlertCorrelationState.project_id == project_id,
+                AlertCorrelationState.correlation_group_id.in_(correlation_group_ids),
+            )
         )
-        session.add(state)
-        await session.flush()
-    return state
+        return {state.correlation_group_id: state for state in rows}
+
+    states = await load()
+    missing = [group_id for group_id in correlation_group_ids if group_id not in states]
+    if not missing:
+        return states
+    insert = sqlite_insert if session.get_bind().dialect.name == "sqlite" else postgresql_insert
+    await session.execute(
+        insert(AlertCorrelationState)
+        .values(
+            [
+                {
+                    "id": uuid.uuid4(),
+                    "project_id": project_id,
+                    "correlation_group_id": group_id,
+                    "status": AlertInboxStatus.open.value,
+                }
+                for group_id in missing
+            ]
+        )
+        .on_conflict_do_nothing(index_elements=["project_id", "correlation_group_id"])
+    )
+    return await load()
 
 
 async def _tune_false_positive_thresholds(
@@ -1460,7 +1495,7 @@ async def tune_false_positive_scopes(
         scan_config_id = scope.scan_config_id
         scope_type = str(scope.scope_type)
         scope_ref = scope.scope_ref
-        scope_name = scope.scope_name
+        scope_name = trim_scope_name(scope.scope_name) if scope.scope_name else None
         if scope_type not in RATCHETABLE_SCOPE_TYPES:
             # Schema/distribution/variable-value drift and release regressions
             # reach the inbox too, but nothing scores them with these two knobs,
@@ -1491,7 +1526,7 @@ async def tune_false_positive_scopes(
                 scan_config_id=config_id,
                 scope_type=scope_type,
                 scope_ref=scope_ref,
-                scope_name=scope_name or scope_ref,
+                scope_name=scope_name or trim_scope_name(scope_ref),
                 sigma_threshold=base_sigma,
                 min_expected_count=base_count,
                 false_positive_count=0,
@@ -1868,34 +1903,9 @@ async def _load_or_create_correlation_states(
             status_code=404, detail="One or more alert correlation groups were not found"
         )
 
-    states = {
-        state.correlation_group_id: state
-        for state in (
-            await session.execute(
-                select(AlertCorrelationState).where(
-                    AlertCorrelationState.project_id == project_id,
-                    AlertCorrelationState.correlation_group_id.in_(correlation_group_ids),
-                )
-            )
-        ).scalars()
-    }
-    # Created in ONE flush rather than one per group: the lazily-created rows are
-    # the majority of a real batch, so a flush each would be the dominant cost of
-    # the whole call.
-    missing = [
-        AlertCorrelationState(
-            project_id=project_id,
-            correlation_group_id=group_id,
-            status="open",
-        )
-        for group_id in correlation_group_ids
-        if group_id not in states
-    ]
-    if missing:
-        session.add_all(missing)
-        await session.flush()
-        states.update({state.correlation_group_id: state for state in missing})
-    return states
+    return await _ensure_correlation_states(
+        session, project_id=project_id, correlation_group_ids=correlation_group_ids
+    )
 
 
 async def _build_inbox_group_batch(

@@ -38,6 +38,7 @@ from tripl.middleware import (  # noqa: E402
     SecurityHeadersMiddleware,
     StaticCacheMiddleware,
 )
+from tripl.middleware.app_path import app_path  # noqa: E402
 from tripl.middleware.body_limit import BodyLimitMiddleware  # noqa: E402
 from tripl.middleware.nul_path import NulPathMiddleware  # noqa: E402
 from tripl.middleware.org_path_rewrite import OrgPathRewriteMiddleware  # noqa: E402
@@ -269,7 +270,8 @@ app.add_middleware(
     BrotliMiddleware,
     quality=4,
     minimum_size=1024,
-    excluded_handlers=[r"^/api/v1/projects/[^/]+/events/stream$"],
+    # Searched in the raw ASGI path, which may start with a ``root_path`` prefix.
+    excluded_handlers=[r"/api/v1/projects/[^/]+/events/stream$"],
 )
 app.add_middleware(BodyLimitMiddleware)
 app.add_middleware(OrgPathRewriteMiddleware)
@@ -331,7 +333,7 @@ async def http_error_handler(request: Request, exc: StarletteHTTPException) -> R
     ``HTTPException`` a shared dependency raises.
     """
     own = extensions.error_response(
-        request.url.path, "http", exc.status_code, str(exc.detail), dict(exc.headers or {})
+        app_path(request.scope), "http", exc.status_code, str(exc.detail), dict(exc.headers or {})
     )
     if own is not None:
         return own
@@ -341,7 +343,9 @@ async def http_error_handler(request: Request, exc: StarletteHTTPException) -> R
 @app.exception_handler(RequestValidationError)
 async def validation_error_handler(request: Request, exc: RequestValidationError) -> Response:
     """FastAPI's 422, unless an extension owns the path (SCIM: a 400 ``invalidSyntax``)."""
-    own = extensions.error_response(request.url.path, "validation", 400, "The request is not valid")
+    own = extensions.error_response(
+        app_path(request.scope), "validation", 400, "The request is not valid"
+    )
     if own is not None:
         return own
     return await request_validation_exception_handler(request, exc)
@@ -373,7 +377,7 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
             extra={"method": request.method, "path": request.url.path},
         )
     headers = build_security_headers()
-    if settings.security_headers_enabled and request.url.path.startswith("/api/"):
+    if settings.security_headers_enabled and app_path(request.scope).startswith("/api/"):
         # Same rule as SecurityHeadersMiddleware, which this 500 bypasses.
         headers["cache-control"] = "no-store"
     if request_id is not None:

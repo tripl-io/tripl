@@ -1,4 +1,4 @@
-"""Clear the references to an event that is being deleted outright.
+"""Clear the references to an event or event type that is being deleted outright.
 
 The sibling of ``core.analyzers._event_generator_merge_refs``. A group-rule
 MERGE has a survivor and re-points every reference onto it; a DELETE has none,
@@ -53,11 +53,16 @@ from tripl.models.metric_baseline import MetricBaseline
 from tripl.models.metric_breakdown_anomaly import MetricBreakdownAnomaly
 from tripl.models.release_regression import ReleaseRegression
 from tripl.services._alerting_destinations import clear_rule_states
+from tripl.services._id_chunks import chunked
 
-__all__ = ["DELETE_PATH_COLUMNS", "drop_dangling_event_references"]
+__all__ = [
+    "DELETE_PATH_COLUMNS",
+    "drop_dangling_event_references",
+    "drop_dangling_event_type_references",
+]
 
-# Exactly the (table, column) pairs this module touches. The FK ledger asserts
-# against it, so a reference that gains a delete-path policy here cannot keep a
+# Exactly the event-reference (table, column) pairs this module touches. The FK
+# ledger asserts against it, so a reference that gains a delete-path policy here cannot keep a
 # merge-only reason over there.
 DELETE_PATH_COLUMNS: frozenset[tuple[str, str]] = frozenset(
     {
@@ -93,20 +98,69 @@ async def drop_dangling_event_references(
     """
     if not event_ids:
         return
-    dead_ids = list(event_ids)
-    dead_refs = {str(event_id) for event_id in dead_ids}
+    await _drop_scoped_references(
+        session, project_id=project_id, scope=MetricScopeType.event, dead_ids=list(event_ids)
+    )
+    await _drop_ticket_event_ids(
+        session, project_id=project_id, dead_refs={str(event_id) for event_id in event_ids}
+    )
 
-    await _delete_orphan_detections(session, dead_ids=dead_ids, dead_refs=dead_refs)
-    await _delete_scope_overrides(session, project_id=project_id, dead_refs=dead_refs)
-    await _delete_chart_annotations(session, project_id=project_id, dead_refs=dead_refs)
-    await _apply_alert_filter_changes(session, project_id=project_id, dead_refs=dead_refs)
-    await _drop_ticket_event_ids(session, project_id=project_id, dead_refs=dead_refs)
+
+async def drop_dangling_event_type_references(
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    event_type_ids: Sequence[uuid.UUID],
+) -> None:
+    """Remove the references scoped to event types that are about to be deleted.
+
+    Covers the types only, not their events: a caller whose delete takes events
+    along also calls ``drop_dangling_event_references``. Call BEFORE the delete,
+    or the anomaly rows have already lost their ``event_type_id``.
+    """
+    if not event_type_ids:
+        return
+    await _drop_scoped_references(
+        session,
+        project_id=project_id,
+        scope=MetricScopeType.event_type,
+        dead_ids=list(event_type_ids),
+    )
+
+
+async def _drop_scoped_references(
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    scope: MetricScopeType,
+    dead_ids: list[uuid.UUID],
+) -> None:
+    for chunk in chunked(dead_ids):
+        refs = {str(dead_id) for dead_id in chunk}
+        await _delete_orphan_detections(session, scope=scope, dead_ids=chunk, dead_refs=refs)
+        await _delete_scope_overrides(session, project_id=project_id, scope=scope, dead_refs=refs)
+        await _delete_chart_annotations(
+            session,
+            project_id=project_id,
+            scope=ChartAnnotationScopeType(scope.value),
+            dead_refs=refs,
+        )
+    await _apply_alert_filter_changes(
+        session,
+        project_id=project_id,
+        field=AlertRuleFilterField(scope.value),
+        dead_refs={str(dead_id) for dead_id in dead_ids},
+    )
 
 
 async def _delete_orphan_detections(
-    session: AsyncSession, *, dead_ids: list[uuid.UUID], dead_refs: set[str]
+    session: AsyncSession,
+    *,
+    scope: MetricScopeType,
+    dead_ids: list[uuid.UUID],
+    dead_refs: set[str],
 ) -> None:
-    """Delete every detection row about a deleted event, by BOTH keys.
+    """Delete every detection row about a deleted entity, by BOTH keys.
 
     Two keys because there is no foreign key on ``scope_ref`` — it is a plain
     string — which is also why ``_delete_event_anomalies`` deletes twice on the
@@ -131,13 +185,14 @@ async def _delete_orphan_detections(
     key. An orphan there alerts nobody, but it is a band for a series that no
     longer exists and would be kept forever — nothing else ever deletes it.
     """
-    scope = MetricScopeType.event.value
+    # The FK column is ``event_id`` or ``event_type_id``, matching the scope.
+    fk = f"{scope.value}_id"
     await session.execute(
         delete(MetricAnomaly)
         .where(
             MetricAnomaly.scope_type == scope,
             or_(
-                MetricAnomaly.event_id.in_(dead_ids),
+                getattr(MetricAnomaly, fk).in_(dead_ids),
                 MetricAnomaly.scope_ref.in_(dead_refs),
             ),
         )
@@ -148,7 +203,7 @@ async def _delete_orphan_detections(
         .where(
             MetricBreakdownAnomaly.scope_type == scope,
             or_(
-                MetricBreakdownAnomaly.event_id.in_(dead_ids),
+                getattr(MetricBreakdownAnomaly, fk).in_(dead_ids),
                 MetricBreakdownAnomaly.scope_ref.in_(dead_refs),
             ),
         )
@@ -167,7 +222,7 @@ async def _delete_orphan_detections(
         .where(
             ReleaseRegression.scope_type == scope,
             or_(
-                ReleaseRegression.event_id.in_(dead_ids),
+                getattr(ReleaseRegression, fk).in_(dead_ids),
                 ReleaseRegression.scope_ref.in_(dead_refs),
             ),
         )
@@ -176,7 +231,11 @@ async def _delete_orphan_detections(
 
 
 async def _delete_scope_overrides(
-    session: AsyncSession, *, project_id: uuid.UUID, dead_refs: set[str]
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    scope: MetricScopeType,
+    dead_refs: set[str],
 ) -> None:
     """Drop the false-positive ratchet for a scope that no longer exists.
 
@@ -184,15 +243,15 @@ async def _delete_scope_overrides(
     explicit that deleting the row IS the undo. Leaving it would strand a tuned
     threshold in Detection settings, naming an event nobody can open.
 
-    Scoped to ``event`` because ``scope_ref`` is polymorphic across seven scope
-    types: a metric- or event-type-scoped row whose ref happened to collide must
-    never be touched.
+    Narrowed to one ``scope_type`` because ``scope_ref`` is polymorphic across seven scope
+    types: a row of another scope whose ref happened to collide must never be
+    touched.
     """
     await session.execute(
         delete(AnomalyScopeOverride)
         .where(
             AnomalyScopeOverride.project_id == project_id,
-            AnomalyScopeOverride.scope_type == MetricScopeType.event.value,
+            AnomalyScopeOverride.scope_type == scope,
             AnomalyScopeOverride.scope_ref.in_(dead_refs),
         )
         .execution_options(synchronize_session=False)
@@ -200,9 +259,13 @@ async def _delete_scope_overrides(
 
 
 async def _delete_chart_annotations(
-    session: AsyncSession, *, project_id: uuid.UUID, dead_refs: set[str]
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    scope: ChartAnnotationScopeType,
+    dead_refs: set[str],
 ) -> None:
-    """Drop event-scoped markers whose chart is gone.
+    """Drop scoped markers whose chart is gone.
 
     Promoting them to project-wide markers was rejected: that would paint a
     deleted event's annotation onto every chart in the project. With no event
@@ -212,7 +275,7 @@ async def _delete_chart_annotations(
         delete(ChartAnnotation)
         .where(
             ChartAnnotation.project_id == project_id,
-            ChartAnnotation.scope_type == ChartAnnotationScopeType.event.value,
+            ChartAnnotation.scope_type == scope,
             ChartAnnotation.scope_ref.in_(dead_refs),
         )
         .execution_options(synchronize_session=False)
@@ -220,9 +283,13 @@ async def _delete_chart_annotations(
 
 
 async def _apply_alert_filter_changes(
-    session: AsyncSession, *, project_id: uuid.UUID, dead_refs: set[str]
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    field: AlertRuleFilterField,
+    dead_refs: set[str],
 ) -> None:
-    """Rewrite, or retire, the alert filters that named a deleted event.
+    """Rewrite, or retire, the alert filters that named a deleted entity.
 
     The decision lives in ``core.event_references.plan_alert_filter_change``;
     this only carries it out. The emptied-inclusive case additionally disables
@@ -247,7 +314,7 @@ async def _apply_alert_filter_changes(
                 .join(AlertDestination, AlertRule.destination_id == AlertDestination.id)
                 .where(
                     AlertDestination.project_id == project_id,
-                    AlertRuleFilter.field == AlertRuleFilterField.event.value,
+                    AlertRuleFilter.field == field,
                 )
             )
         )

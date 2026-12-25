@@ -603,10 +603,13 @@ async def move(
             )
             await session.flush()
         pinned = await _keep_access(session, project, body, caller, plan, before)
-        if body.folder:
-            await docs_folders.drop_orphan_folder_settings(
-                session, project, body.scope, _prefix(body.from_path)
-            )
+        await docs_folders.drop_orphan_folder_settings(
+            session,
+            project,
+            body.scope,
+            [item.from_path for item in moved],
+            under=_prefix(body.from_path) if body.folder else None,
+        )
         await session.flush()
         await audit_service.record(
             session,
@@ -661,6 +664,7 @@ async def delete_file(
     doc_id = doc.id
     await session.delete(doc)
     await session.flush()
+    await docs_folders.drop_orphan_folder_settings(session, project, scope, [doc.path])
     await store.reindex_after_write(session, project, scope, [doc_id])
 
 
@@ -701,6 +705,6 @@ async def delete_folder(
     for doc in docs:
         await session.delete(doc)
     await session.flush()
-    await docs_folders.drop_orphan_folder_settings(session, project, scope, folder)
+    await docs_folders.drop_orphan_folder_settings(session, project, scope, deleted, under=folder)
     await store.reindex_after_write(session, project, scope, doc_ids)
     return deleted

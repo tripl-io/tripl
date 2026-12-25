@@ -535,7 +535,7 @@ three kinds of **property drift**:
   property, not one per scan. A scan that disagrees adds to it and the finding
   says how often (**3 of 7 scans**) and which other types it saw. A scan that
   agrees does not remove it straight away: a scan sees only a small sample, so
-  an open finding with no note clears at the first agreeing scan once 7 days
+  an open finding with no note clears when the scan that last reported it agrees and 7 days
   have passed since the last scan that disagreed. Snoozed, false-positive or
   annotated findings stay until someone resolves them. A property that
   genuinely carries two kinds of value across events keeps reporting. Mark it
@@ -566,9 +566,14 @@ reopen.
   number), **Accept** is disabled: dismiss the drift or exclude the property from
   scans.
 - An open `new_property` or `missing_required` drift with no note disappears
-  once a later scan no longer finds it, for example when the property is back
+  once a later run of the scan that last reported it no longer finds it, for example when the property is back
   above the threshold or you added it to the list yourself. A `type_change`
   waits for the 7 days described above.
+- When several scans feed one event, a drift belongs to the scan that last
+  reported it, and alerts go out through that scan. Another scan that sees the
+  same thing takes the drift over, and one that does not leaves it alone. If the
+  owning scan is deleted, any scan that checks the property and no longer sees
+  the drift clears it.
 - Archived events and properties excluded from scans are not checked.
 - Drift is kept for 30 days.
 
@@ -628,7 +633,7 @@ alerts like any other schema drift. The contract comes from the property:
 | Contract | Comes from | Allowed bad rows |
 |---|---|---|
 | Required (null rate) | The property is **required** on every non-archived event of the type. A row without the path counts as NULL. | `1 − presence threshold`, the lowest threshold among the type's events (5% by default) |
-| Enum | The documented values. An event's own override replaces the property's list for that event, and the type is checked against the union of its events' lists. | none |
+| Enum | The documented values. An event's own override replaces the property's list for that event, and the type is checked against the union of its events' lists. When some event of the type does not list the property, the property's own list joins the union; if that list is empty, there is no enum check. | none |
 | Regex | `pattern` in the property's JSON Schema | none |
 | Range | `minimum` / `maximum` in the property's JSON Schema | none |
 

@@ -265,7 +265,10 @@ collection is more than 2 hours old.
 
 **While a scan is `late` or `overdue`, the metrics worker does not emit new
 drop-direction volume anomalies for that scan's scopes.** This covers the
-project total, event types, events, and their breakdowns. Spikes are not held.
+project total, event types, events, and their breakdowns. It also covers catalog
+metrics composed from events: a metric's drops are held while any scan it takes
+values from is late or overdue. SQL and fact metrics read the warehouse on their
+own schedule and are not held. Spikes are not held.
 The held drops are delayed, not discarded:
 
 - **The series stays complete.** Collection and charting are unaffected, just
@@ -474,6 +477,11 @@ User-defined **metrics** are watched by the very same detector, at a dedicated *
   coverage to consult and its missing buckets are zero-filled unconditionally.
 - **Fractional** metrics drop the zero-fill: a gap means "no data for this bucket" rather than zero — a ratio whose denominator was zero produces *no value at all*, and so does a free-form SQL metric that returns NaN or infinity (say, its own `0/0`) — such a bucket is skipped, never scored as an anomaly. The minimum-count gate is not so much lifted as re-read, against the **size** of the expected value rather than its sign. A ratio that naturally sits below 1, or a sparse average, is neither silenced nor constantly flagged as "too low"; and a metric that legitimately sits below zero — a signed sum, an average over a signed column, a free-form SQL level — is watched exactly like the same shape above zero. Only an expectation sitting at zero is gated out. An alert rule's own `min_expected_count` and percentage thresholds read the same magnitude, so a signed metric can reach a rule rather than being filtered out for its sign.
 
+A fact or SQL metric is scored right after each of its own collections as well as
+during scans, so it gets signals in a project that has no scan. A metric built
+from events is scored by the scans. Metric **alerts** are sent only when a scan
+runs.
+
 Per project, **`detect_metrics`** turns the metric scope on or off (the
 **Metrics** box in Detection settings); per alert rule, **`include_metrics`**
 decides whether metric anomalies are actually delivered — the **Metrics** box in
@@ -558,8 +566,9 @@ does not live on a scan. The page fetches every row's sparkline in one request,
 `POST /projects/{slug}/anomalies/signals/series`, whose body lists up to 500
 `{scan_config_id, scope_type, scope_ref, bucket}` scopes. The *collapsed* view behind
 the sidebar and top-bar badge instead keeps the single project-total row and
-counts the incident once. Either way the underlying per-scope rows stay in the
-store for drilldown.
+counts the incident once. A project-total signal that is hidden (muted or marked
+expected) folds nothing there: the other rows stay listed on their own. Either way
+the underlying per-scope rows stay in the store for drilldown.
 
 The expanded view is requested with `expanded=true` on
 `GET /projects/{slug}/anomalies/signals`; each returned signal carries an

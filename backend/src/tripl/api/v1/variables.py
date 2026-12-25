@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Query
 from fastapi.routing import APIRoute
 
-from tripl.api.deps import BranchIdDep, EditorUserDep, SessionDep
+from tripl.api.deps import BranchIdDep, EditorUserDep, SessionDep, hold_main_for_a_write
 from tripl.api.v1.events import bulk_event_audit_payload
 from tripl.models.property_drift import PropertyDriftKind
 from tripl.models.variable import Variable
@@ -151,6 +151,8 @@ async def apply_property_drift_action(
     data: PropertyDriftActionRequest,
     current_user: EditorUserDep,
 ) -> PropertyDriftResponse:
+    if data.action == "accept":
+        await hold_main_for_a_write(session, slug, current_user)
     result = await property_drift_service.apply_property_drift_action(
         session, slug, drift_id, data, current_user
     )
@@ -193,6 +195,7 @@ async def list_value_drifts(
 # the dependency would bind the caller's branch and stamp the audit row with a
 # branch the write never touched, which is the misattribution the audit
 # chip exists to end. No chip is the correct rendering here: the write is on main.
+# So the accept takes main's lock and asks its policies itself.
 @router.post("/drifts/{drift_id}/action", response_model=VariableValueDriftResponse)
 async def apply_value_drift_action(
     session: SessionDep,
@@ -201,6 +204,8 @@ async def apply_value_drift_action(
     data: VariableValueDriftActionRequest,
     current_user: EditorUserDep,
 ) -> VariableValueDriftResponse:
+    if data.action == "accept":
+        await hold_main_for_a_write(session, slug, current_user)
     result = await variable_value_drift_service.apply_drift_action(
         session, slug, drift_id, data, current_user
     )

@@ -760,10 +760,12 @@ credential reaches.
 
 **What is recorded.** Authoring writes an audit row (`fact_table.create`,
 `metric_definition.create`, `scan_config.create`, and their update/delete
-counterparts), and so do the four preview routes (`fact_table.preview`,
-`metric.preview`, `metric.fact_preview`, `metric.series_preview`) — the only
-SQL-executing surfaces that leave no stored object behind. Each carries the SQL
-that was run, or for `metric.series_preview` the definition it was built from. The audit log
+counterparts), and so do the routes that run SQL without saving it: the four
+fact and metric previews (`fact_table.preview`, `metric.preview`,
+`metric.fact_preview`, `metric.series_preview`), the scan preview
+(`scan_config.preview`) and the scan dry run (`scan_config.dry_run`). Each
+carries the data source and the SQL that was run, or for `metric.series_preview`
+the definition it was built from. The audit log
 is org owner/admin-only, so they can answer "who ran what, against which data
 source, and when" without an editor being able to read those answers.
 
@@ -793,7 +795,8 @@ Organization owners and admins can read a note that is not shared with them,
 but only directly, by its path. This break-glass read exists for audit and
 incident response. Each such read is written to the audit log as
 `doc.break_glass_read`, naming the note and the reader; opening the note's
-sharing settings (who it is shared with) is audited the same way. The answer
+sharing settings (who it is shared with) is audited the same way, as is reading
+the sharing settings of a folder in which they can read no note. A note answer
 is flagged `break_glass: true`, so the app and MCP agents can tell the reader.
 The note never appears in their tree, search or counts, and they cannot edit
 it unless it is shared with them for editing.

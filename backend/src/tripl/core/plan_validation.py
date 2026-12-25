@@ -319,8 +319,54 @@ def _is_dynamic(key: str, values: Mapping[str, str | None]) -> bool:
     return False
 
 
-def _format_keys_base(name_format: str) -> set[str]:
-    return {key.split(".", 1)[0] for key in format_keys(name_format)}
+def _identity_values(
+    etype: PlanEventType, item: ValidationItem, values: Mapping[str, str | None]
+) -> dict[str, str | None]:
+    """``values`` plus the dotted name keys found in a literal payload object.
+
+    The content of a JSON field is read under the field's own key or, for a
+    ``json`` field the payload does not name, from the top-level properties
+    that are not fields (the two shapes ``_flat_payload`` accepts).
+    """
+    out = dict(values)
+    keys = format_keys(etype.name_format or "")
+    properties = item.properties or {}
+    for key in keys:
+        column, dot, path = key.partition(".")
+        if not dot or key in values or column in item.fields:
+            continue
+        fd = etype.fields.get(column)
+        node: object
+        if column in properties:
+            node = properties[column]
+            if not isinstance(node, dict):
+                continue
+            if column not in keys:
+                # Read, so a path it lacks is absent rather than unknown.
+                out[column] = "{}"
+        elif fd is not None and fd.field_type == "json":
+            node = {name: raw for name, raw in properties.items() if name not in etype.fields}
+        else:
+            continue
+        for segment in path.split("."):
+            if not isinstance(node, dict):
+                if node is None or (isinstance(node, str) and has_holes(node)):
+                    out[key] = None
+                break
+            if segment not in node:
+                break
+            node = node[segment]
+        else:
+            if node is None or isinstance(node, str):
+                out[key] = node
+            else:
+                out[key] = format_json_path_value(node)
+    return out
+
+
+def _names_format_key(name_format: str, values: Mapping[str, str | None]) -> bool:
+    """Whether ``values`` hold a key of the rule, or the object a dotted key is read from."""
+    return any(key in values or key.partition(".")[0] in values for key in format_keys(name_format))
 
 
 # ---------------------------------------------------------------------------
@@ -699,10 +745,8 @@ def resolve_item(item: ValidationItem, plan: PlanSnapshot) -> Resolution:
             return res
         res.event_type = etype
         index = plan.by_type[etype.id]
-        values = collect_values(item)
-        if etype.name_format and (
-            not item.name or _format_keys_base(etype.name_format) & values.keys()
-        ):
+        values = _identity_values(etype, item, collect_values(item))
+        if etype.name_format and (not item.name or _names_format_key(etype.name_format, values)):
             built = build_identity(
                 etype.name_format,
                 values,
@@ -830,6 +874,13 @@ def check_item(
                         f"'{key}' is not a field of event type '{etype.name}'",
                     )
                 )
+                continue
+            if (
+                fd.field_type == "json"
+                and key not in item.fields
+                and isinstance((item.properties or {}).get(key), dict | list)
+            ):
+                # A literal object: its content is checked as properties.
                 continue
             if has_holes(value):
                 if strict:

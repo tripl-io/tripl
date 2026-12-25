@@ -12,7 +12,7 @@ from typing import Any
 
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, lazyload
+from sqlalchemy.orm import Session
 
 from tripl.core.name_template import VARIABLE_TOKEN_PATTERN
 from tripl.models.domain_enums import FieldDefinitionType, Sensitivity
@@ -160,15 +160,7 @@ def build_variable_index(
     project_id: uuid.UUID,
     branch_id: uuid.UUID | None,
 ) -> VariableIndex:
-    # lazyload: the index reads names, bindings and flags only, and
-    # ``Variable.value_contexts`` is ``lazy="selectin"``, which would pull the
-    # project's whole context table (and its field definitions) into memory on
-    # every run (as it once did at the other selects).
-    query = (
-        select(Variable)
-        .where(Variable.project_id == project_id)
-        .options(lazyload(Variable.value_contexts))
-    )
+    query = select(Variable).where(Variable.project_id == project_id)
     if branch_id is not None:
         query = query.where(Variable.branch_id == branch_id)
     return VariableIndex(session.execute(query).scalars().all())

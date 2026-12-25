@@ -60,7 +60,7 @@ async def _reject_removals_a_scan_names_events_by(
       nowhere to report it: the merge returns ``PlanBranchDetailResponse``, so
       this needs a new response field and a new UI to read it, i.e. a fourth
       shape for one warning.
-    * *Surface it through the merge-conflict machinery.* ``_detect_merge_conflicts``
+    * *Surface it through the merge-conflict machinery.* ``plan_three_way``
       is a pure three-way payload diff and ``GET /branches/{id}/conflicts`` renders
       ``ConflictEntity{name, fields:[{field, base, ours, theirs}]}``. A scan-config
       dependency has no base/ours/theirs values and is not a divergence between two

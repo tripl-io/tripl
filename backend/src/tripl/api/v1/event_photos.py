@@ -125,7 +125,9 @@ async def reorder_event_photos(
     data: EventPhotoReorder,
     current_user: EditorUserDep,
 ) -> list[EventPhotoResponse]:
-    photos = await event_photo_service.reorder_photos(session, slug, event_id, data.photo_ids)
+    photos = await event_photo_service.reorder_photos(
+        session, slug, event_id, data.photo_ids, actor_id=current_user.id
+    )
     await audit_service.record(
         session,
         user=current_user,
@@ -146,7 +148,9 @@ async def delete_event_photo(
     photo_id: uuid.UUID,
     current_user: EditorUserDep,
 ) -> None:
-    await event_photo_service.delete_photo(session, slug, event_id, photo_id)
+    await event_photo_service.delete_photo(
+        session, slug, event_id, photo_id, actor_id=current_user.id
+    )
     await audit_service.record(
         session,
         user=current_user,

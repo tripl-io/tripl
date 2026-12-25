@@ -585,7 +585,8 @@ The demo offers two guides, and they do different jobs.
   added to your projects or left behind in the audit log. If the demo finished
   just before the cancel arrived, the dialog says it is in your list — delete it
   from its banner's **Manage demo** menu if you do not want it. If the server had nothing left to
-  cancel at all, the dialog says only that.
+  cancel at all, the dialog says only that. A cancel stops only the newest demo
+  you are creating that is not already cancelled, never one that is being reset.
 - **How many** — you can hold up to **three** demo projects at a time. At
   three, **Generate demo project** is disabled with the reason beside it: reset
   or delete one first from its banner's **Manage demo** menu. Beyond the first, generating another asks for

@@ -34,11 +34,11 @@ from tripl.services._plan_branch_three_way import plan_three_way
 from tripl.services._plan_branch_three_way_model import PRESENCE_FIELD, ThreeWay
 from tripl.services.plan_branch_conflicts import (
     MAIN_WINS_FIELDS,
-    _detect_merge_conflicts,
     conflicts_response,
     detect_field_conflicts,
     main_keeps,
     merge_blocked_by,
+    merge_blocking_conflicts,
 )
 from tripl.tests._members import persisted_member_user
 from tripl.tests.conftest import TestSessionLocal, engine
@@ -114,7 +114,7 @@ def test_both_sides_reordering_is_no_conflict_and_main_wins(entity_type: str) ->
 
     assert [row for row in rows if row["field"] == "order"] == []
     assert merge_blocked_by(base, main, branch, origins_complete=True) is False
-    assert _detect_merge_conflicts(base, main, branch, theirs_origins_complete=True) == []
+    assert merge_blocking_conflicts(base, main, branch, origins_complete=True) == []
     # "Update from main" copies main's position onto the branch.
     plan = plan_three_way(base, main, branch, origins_complete=True)
     assert plan.unresolved == []
@@ -223,7 +223,7 @@ def test_a_one_sided_move_still_lands() -> None:
     # has nothing to refuse.
     plan = plan_three_way(base, main, branch, origins_complete=True)
     assert _order_writes(plan, "event") == []
-    assert _detect_merge_conflicts(base, main, branch, theirs_origins_complete=True) == []
+    assert merge_blocking_conflicts(base, main, branch, origins_complete=True) == []
 
     # Main only: the update brings main's, and it counts as main's change.
     base, main, branch = _sides()

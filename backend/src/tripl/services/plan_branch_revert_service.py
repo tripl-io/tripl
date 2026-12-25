@@ -62,7 +62,10 @@ from tripl.schemas.plan_branch import BranchRevertRequest, PlanBranchDiff
 from tripl.schemas.plan_revision import PlanDiffEntry
 from tripl.services import plan_branch_service
 from tripl.services._branch_event_threads import rescue_branch_event_threads
-from tripl.services._event_reference_cleanup import drop_dangling_event_references
+from tripl.services._event_reference_cleanup import (
+    drop_dangling_event_references,
+    drop_dangling_event_type_references,
+)
 from tripl.services._plan_branch_locks import hold_branch_for_plan_write
 from tripl.services.plan_revision_service import with_snapshot_defaults
 from tripl.services.project_lookup import resolve_project
@@ -75,6 +78,7 @@ logger = logging.getLogger(__name__)
 _PLAIN_ATTRS: dict[str, tuple[str, ...]] = {
     "event_type": ("display_name", "description", "color"),
     "field_definition": (
+        "display_name",
         "field_type",
         "is_required",
         "enum_options",
@@ -105,6 +109,7 @@ _PLAIN_ATTRS: dict[str, tuple[str, ...]] = {
         "json_schema",
     ),
     "meta_field": (
+        "display_name",
         "field_type",
         "is_required",
         "allow_multiple",
@@ -1323,20 +1328,9 @@ async def _apply_revert(
                 ),
             )
         entity = await _find_entity(session, project_id, branch_id, data)
-        # Reverting an "added" entity deletes it outright — no survivor — so the
-        # references to it are DROPPED, the same rule the CRUD delete doors use.
-        # An event_type takes its events with it through the database cascade
-        # that no service can see, which is why it is expanded here.
-        doomed_event_ids = await _doomed_event_ids(session, data.entity_type, entity)
-        await drop_dangling_event_references(
-            session, project_id=project_id, event_ids=doomed_event_ids
+        await delete_branch_entity(
+            session, project_id=project_id, entity_type=data.entity_type, entity=entity
         )
-        # The discussion is not plan content, so reverting the row must not
-        # take the part its main twin shows as well.
-        await rescue_branch_event_threads(
-            session, project_id=project_id, event_ids=doomed_event_ids
-        )
-        await session.delete(entity)
         return
 
     changed_fields = [change.field for change in entry.field_changes]
@@ -1699,10 +1693,15 @@ async def delete_branch_entity(
 ) -> None:
     """Delete one branch row the way reverting its addition deletes it.
 
-    References to the events it takes are dropped and their discussion handed
-    to the main twin first.
+    No row survives to re-point at, so the references to it, and to the events
+    an event type takes through the database cascade, are dropped. The events'
+    discussion is not plan content: it is handed to the main twin first.
     """
     doomed_event_ids = await _doomed_event_ids(session, entity_type, entity)
     await drop_dangling_event_references(session, project_id=project_id, event_ids=doomed_event_ids)
+    if entity_type == "event_type":
+        await drop_dangling_event_type_references(
+            session, project_id=project_id, event_type_ids=[entity.id]
+        )
     await rescue_branch_event_threads(session, project_id=project_id, event_ids=doomed_event_ids)
     await session.delete(entity)

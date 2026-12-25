@@ -48,7 +48,7 @@ from tripl.schemas.docs import (
     DocImportSkipped,
 )
 from tripl.services import _docs_store as store
-from tripl.services import audit_service, docs_bundle_translations
+from tripl.services import audit_service, docs_bundle_translations, docs_folders
 from tripl.services.docs_access import (
     DocAccess,
     DocCaller,
@@ -116,12 +116,15 @@ async def export_zip(
 ) -> tuple[bytes, str]:
     """``(zip bytes, file name)``; the name is the project's or organization's slug."""
     bundle = await export_bundle(session, slug, scope, caller)
+    owner = bundle.project_slug if scope == "project" else (bundle.organization_slug or "org")
+    root = f"{owner}-docs"
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        # One wrapper folder, always: the importer strips the shared top folder,
+        # which would otherwise be a real folder of the notes.
         for item in sorted(bundle.files, key=lambda item: item.path):
-            archive.writestr(item.path, item.content.encode("utf-8"))
-    owner = bundle.project_slug if scope == "project" else (bundle.organization_slug or "org")
-    return buffer.getvalue(), f"{owner}-docs.zip"
+            archive.writestr(f"{root}/{item.path}", item.content.encode("utf-8"))
+    return buffer.getvalue(), f"{root}.zip"
 
 
 def _is_symlink(info: zipfile.ZipInfo) -> bool:
@@ -381,62 +384,65 @@ async def import_bundle(
     if not (plan or stale or translations or mode == "mirror"):
         return result
 
-    plan_docs: list[DocFile] = []
-    for path, item, parsed, found in plan:
-        doc = found if found is not None else store.new_doc(project, scope, path)
-        plan_docs.append(doc)
-        if found is not None and found.path != path:
-            doc.path = path
-        await store.apply_content(
-            session,
-            doc,
-            content=item.content,
-            parsed=parsed,
-            action="import",
-            user=user,
-            message="Imported",
-        )
-    written_ids = [doc.id for doc in plan_docs] + [doc.id for doc in stale]
-    deleted_records = [store.deleted_record(doc) for doc in stale]
-    for doc in stale:
-        await session.delete(doc)
-    await session.flush()
-    kept = {key: existing[key] for key in editable_keys if key in existing}
-    kept.update({doc.path_key: doc for doc in plan_docs})
-    result.translations, result.translations_deleted = await docs_bundle_translations.apply(
-        session, translations, kept, user_id=user.id, mirror=mode == "mirror"
-    )
-    if not (plan or stale or result.translations or result.translations_deleted):
-        await session.rollback()
-        return result
-    await session.flush()
-    await audit_service.record(
-        session,
-        user=user,
-        action="doc.import",
-        target_type="doc",
-        target_id=None,
-        target_name=f"{scope} notes",
-        project=project,
-        payload={
-            "scope": scope,
-            "mode": mode,
-            "counts": {
-                "created": len(result.created),
-                "updated": len(result.updated),
-                "unchanged": len(result.unchanged),
-                "deleted": len(result.deleted),
-                "skipped": len(result.skipped),
-                "translations": len(result.translations),
-                "translations_deleted": len(result.translations_deleted),
-            },
-            # Every note a mirror removed, with what it held: revisions go
-            # with the note, so this row is the record that it existed.
-            "deleted": deleted_records,
-        },
-        commit=False,
-    )
     try:
+        plan_docs: list[DocFile] = []
+        for path, item, parsed, found in plan:
+            doc = found if found is not None else store.new_doc(project, scope, path)
+            plan_docs.append(doc)
+            if found is not None and found.path != path:
+                doc.path = path
+            await store.apply_content(
+                session,
+                doc,
+                content=item.content,
+                parsed=parsed,
+                action="import",
+                user=user,
+                message="Imported",
+            )
+        written_ids = [doc.id for doc in plan_docs] + [doc.id for doc in stale]
+        deleted_records = [store.deleted_record(doc) for doc in stale]
+        for doc in stale:
+            await session.delete(doc)
+        await session.flush()
+        await docs_folders.drop_orphan_folder_settings(
+            session, project, scope, [doc.path for doc in stale]
+        )
+        kept = {key: existing[key] for key in editable_keys if key in existing}
+        kept.update({doc.path_key: doc for doc in plan_docs})
+        result.translations, result.translations_deleted = await docs_bundle_translations.apply(
+            session, translations, kept, user_id=user.id, mirror=mode == "mirror"
+        )
+        if not (plan or stale or result.translations or result.translations_deleted):
+            await session.rollback()
+            return result
+        await session.flush()
+        await audit_service.record(
+            session,
+            user=user,
+            action="doc.import",
+            target_type="doc",
+            target_id=None,
+            target_name=f"{scope} notes",
+            project=project,
+            payload={
+                "scope": scope,
+                "mode": mode,
+                "counts": {
+                    "created": len(result.created),
+                    "updated": len(result.updated),
+                    "unchanged": len(result.unchanged),
+                    "deleted": len(result.deleted),
+                    "skipped": len(result.skipped),
+                    "translations": len(result.translations),
+                    "translations_deleted": len(result.translations_deleted),
+                },
+                # Every note a mirror removed, with what it held: revisions go
+                # with the note, so this row is the record that it existed.
+                "deleted": deleted_records,
+            },
+            commit=False,
+        )
         await session.flush()
         await store.reindex_after_write(session, project, scope, written_ids)
     except IntegrityError as exc:

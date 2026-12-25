@@ -144,8 +144,8 @@ class ScanConfigCreate(BaseModel):
     event_type_id: uuid.UUID | None = None
     name: str = Field(min_length=1, max_length=255)
     base_query: str = Field(min_length=1)
-    event_type_column: str | None = None
-    time_column: str | None = None
+    event_type_column: str | None = Field(None, max_length=255)
+    time_column: str | None = Field(None, max_length=255)
     # Bounded to the width of ``scan_configs.event_name_format`` (String(500)).
     # A format is a short template like ``${action}_${object}``, but nothing was
     # enforcing that, so a long one passed validation here and failed in the
@@ -315,8 +315,8 @@ class ScanConfigUpdate(BaseModel):
     event_type_id: uuid.UUID | None = None
     name: str | None = Field(None, min_length=1, max_length=255)
     base_query: str | None = Field(None, min_length=1)
-    event_type_column: str | None = None
-    time_column: str | None = None
+    event_type_column: str | None = Field(None, max_length=255)
+    time_column: str | None = Field(None, max_length=255)
     # Same bound as on create: the PATCH writes the same column.
     event_name_format: str | None = Field(None, max_length=500)
     json_value_paths: list[str] | None = None
@@ -610,8 +610,8 @@ class ScanDryRunRequest(BaseModel):
     data_source_id: uuid.UUID | None = None
     base_query: str | None = Field(default=None, min_length=1)
     event_type_id: uuid.UUID | None = None
-    event_type_column: str | None = None
-    time_column: str | None = None
+    event_type_column: str | None = Field(None, max_length=255)
+    time_column: str | None = Field(None, max_length=255)
     # Same bound again: a dry run stores the draft it was asked about, and
     # ``scan_dry_run_jobs.event_name_format`` is String(500) like the real one.
     event_name_format: str | None = Field(None, max_length=500)

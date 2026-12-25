@@ -29879,6 +29879,7 @@
           "event_type_column": {
             "anyOf": [
               {
+                "maxLength": 255,
                 "type": "string"
               },
               {
@@ -30036,6 +30037,7 @@
           "time_column": {
             "anyOf": [
               {
+                "maxLength": 255,
                 "type": "string"
               },
               {
@@ -31008,6 +31010,7 @@
           "event_type_column": {
             "anyOf": [
               {
+                "maxLength": 255,
                 "type": "string"
               },
               {
@@ -31197,6 +31200,7 @@
           "time_column": {
             "anyOf": [
               {
+                "maxLength": 255,
                 "type": "string"
               },
               {
@@ -31604,6 +31608,7 @@
           "event_type_column": {
             "anyOf": [
               {
+                "maxLength": 255,
                 "type": "string"
               },
               {
@@ -31708,6 +31713,7 @@
           "time_column": {
             "anyOf": [
               {
+                "maxLength": 255,
                 "type": "string"
               },
               {

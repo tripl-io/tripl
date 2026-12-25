@@ -772,7 +772,8 @@ templates.
 - **Nested objects.** A nested object is matched by dotted path, so
   `{"cart": {"total": 1}}` checks `cart.total`.
 - **The JSON field's name.** The properties may be sent under the JSON field's
-  own name, as `{"properties": {...}}`, or at the top level.
+  own name, as `{"properties": {...}}`, or at the top level. Either shape also
+  fills the dotted keys of the event name rule (`{properties.screen}`).
 - **Allowed values.** A property's allowed values are checked the same way a
   field's are.
 

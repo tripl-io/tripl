@@ -43,6 +43,7 @@ from typing import Any, Literal
 from sqlalchemy import Engine, create_engine, delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.config import settings
@@ -294,6 +295,9 @@ def _execute_task(message: dict[str, Any]) -> dict[str, Any]:
 def _child_main(conn: Connection) -> None:
     """Long-lived child loop executing one task per message over IPC pipe."""
     signal.signal(signal.SIGINT, signal.SIG_IGN)
+    # The inherited handler only flags the supervisor's copy, so a child that keeps
+    # it survives the terminate() that multiprocessing joins on at interpreter exit.
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
     in_task = {"active": False}
 
     def _handle_soft_limit(_signum: int, _frame: Any) -> None:
@@ -552,9 +556,11 @@ def claim_next_job(
     dialect = session.get_bind().dialect.name
     lease_until = now + timedelta(seconds=lease_seconds)
 
-    # Loop skips expired queued jobs or warehouse jobs blocked by org cap.
+    # Every pass claims a job, cancels an expired one, or excludes a blocked org or
+    # a lost row, so the loop ends once nothing claimable is left.
     excluded_ids: list[uuid.UUID] = []
-    for _ in range(25):
+    blocked_org_ids: list[uuid.UUID] = []
+    while True:
         stmt = (
             select(WorkerJob)
             .where(
@@ -568,6 +574,12 @@ def claim_next_job(
         )
         if excluded_ids:
             stmt = stmt.where(WorkerJob.id.not_in(excluded_ids))
+        if blocked_org_ids:
+            # NULL NOT IN (...) is NULL, so jobs without an organization need their own arm.
+            stmt = stmt.where(
+                WorkerJob.organization_id.is_(None)
+                | WorkerJob.organization_id.not_in(blocked_org_ids)
+            )
         if dialect == "postgresql":
             stmt = stmt.with_for_update(skip_locked=True)
 
@@ -590,7 +602,7 @@ def claim_next_job(
                     {"key": f"tripl_wh_org:{row.organization_id}"},
                 )
                 if not locked:
-                    excluded_ids.append(row.id)
+                    blocked_org_ids.append(row.organization_id)
                     continue
             running_for_org = (
                 session.scalar(
@@ -605,7 +617,7 @@ def claim_next_job(
                 or 0
             )
             if running_for_org >= max_warehouse_per_org:
-                excluded_ids.append(row.id)
+                blocked_org_ids.append(row.organization_id)
                 continue
 
         if dialect == "postgresql":
@@ -646,9 +658,6 @@ def claim_next_job(
         session.refresh(row)
         session.expunge(row)
         return row
-
-    session.rollback()
-    return None
 
 
 class WorkerSupervisor:
@@ -1141,32 +1150,43 @@ class WorkerSupervisor:
         return dispatched
 
     def _shutdown(self) -> None:
+        """Stop every child, then release their jobs; an unreachable database is tolerated."""
         deadline = time.monotonic() + max(0.0, self.config.shutdown_grace_seconds)
-        with self._session_factory() as session:
+        unfinished: list[tuple[uuid.UUID, int]] = []
+        try:
             while any(slot.busy for slot in self._slots) and time.monotonic() < deadline:
-                self._poll_children(session)
+                try:
+                    with self._session_factory() as session:
+                        self._poll_children(session)
+                except SQLAlchemyError as exc:
+                    logger.warning("worker.shutdown.poll_failed err=%s", exc)
+                    time.sleep(0.5)
                 if any(slot.busy for slot in self._slots):
                     time.sleep(0.1)
-            now = datetime.now(UTC)
+        finally:
             for slot in self._slots:
-                if slot.busy and slot.job_id is not None:
+                if slot.job_id is not None:
+                    unfinished.append((slot.job_id, slot.lease_generation))
+                else:
+                    with contextlib.suppress(Exception):
+                        slot.conn.send({"cmd": "stop"})
+                    with contextlib.suppress(Exception):
+                        slot.proc.join(timeout=1.0)
+                self._kill_and_respawn(slot, respawn=False)
+        for job_id, lease_generation in unfinished:
+            try:
+                with self._session_factory() as session:
                     self._release_or_recover_crashed(
                         session,
-                        slot.job_id,
-                        slot.lease_generation,
-                        now=now,
+                        job_id,
+                        lease_generation,
+                        now=datetime.now(UTC),
                         graceful=True,
                         reason="Graceful worker shutdown",
                     )
-                with contextlib.suppress(Exception):
-                    slot.conn.send({"cmd": "stop"})
-                with contextlib.suppress(Exception):
-                    slot.proc.join(timeout=1.0)
-                if slot.proc.is_alive():
-                    self._kill_and_respawn(slot, respawn=False)
-                else:
-                    with contextlib.suppress(Exception):
-                        slot.conn.close()
+            except SQLAlchemyError as exc:
+                # The lease reaper requeues the job once its lease expires.
+                logger.warning("worker.shutdown.release_failed job_id=%s err=%s", job_id, exc)
         self._close_listen_connection()
         with contextlib.suppress(Exception):
             self._delete_heartbeat()

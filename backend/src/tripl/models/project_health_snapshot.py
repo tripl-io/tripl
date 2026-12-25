@@ -5,7 +5,7 @@ from datetime import date, datetime
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy import Date, DateTime, ForeignKey, Index, Integer, UniqueConstraint, func
+from sqlalchemy import Date, DateTime, ForeignKey, Integer, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from tripl.models.base import Base, UUIDMixin
@@ -24,10 +24,7 @@ class ProjectHealthSnapshot(UUIDMixin, Base):
     """
 
     __tablename__ = "project_health_snapshots"
-    __table_args__ = (
-        UniqueConstraint("project_id", "day", name="uq_project_health_snapshot_day"),
-        Index("ix_project_health_snapshot_project_day", "project_id", "day"),
-    )
+    __table_args__ = (UniqueConstraint("project_id", "day", name="uq_project_health_snapshot_day"),)
 
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
     day: Mapped[date] = mapped_column(Date)

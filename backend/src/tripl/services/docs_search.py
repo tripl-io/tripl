@@ -8,10 +8,14 @@ dropped rather than served.
 
 Notes hidden from the caller (F24) are filtered out INSIDE the ranking query
 (``search_project(viewer=...)``), before the candidate window and the page cut,
-so neither the hits nor ``total``/``truncated`` betray them.
+so neither the hits nor ``total``/``truncated`` betray them. A ``scope`` filter
+excludes the other scope's notes there too.
 """
 
 from __future__ import annotations
+
+import uuid
+from collections.abc import Sequence
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,7 +24,7 @@ from tripl.models.doc_file import DocFile
 from tripl.schemas.docs import DocSearchHit, DocSearchResponse
 from tripl.services import _docs_store as store
 from tripl.services import search_service
-from tripl.services.docs_access import DocCaller, visible_docs_clause
+from tripl.services.docs_access import DocCaller, scope_filter, visible_docs_clause
 from tripl.services.docs_paths import DocScope
 from tripl.services.docs_service import _resolve_project
 
@@ -35,14 +39,21 @@ async def search_docs(
     limit: int = 20,
 ) -> DocSearchResponse:
     project = await _resolve_project(session, slug)
+    other_scope_ids: Sequence[uuid.UUID] = ()
+    if scope is not None:
+        other: DocScope = "organization" if scope == "project" else "project"
+        other_scope_ids = (
+            await session.scalars(select(DocFile.id).where(scope_filter(project, other)))
+        ).all()
     found = await search_service.search_project(
         session,
         project.slug,
         q,
         entity_types=["doc"],
-        limit=limit * 2,
+        limit=limit,
         project_id=project.id,
         viewer=caller.user,
+        also_exclude_doc_ids=other_scope_ids,
     )
     ids = [item.entity_id for item in found.items]
     docs: dict[object, DocFile] = {}
@@ -62,12 +73,9 @@ async def search_docs(
         doc = docs.get(item.entity_id)
         if doc is None:
             continue
-        doc_scope = store.scope_of(doc)
-        if scope is not None and doc_scope != scope:
-            continue
         hits.append(
             DocSearchHit(
-                scope=doc_scope,
+                scope=store.scope_of(doc),
                 path=doc.path,
                 title=doc.title,
                 description=doc.description,
@@ -78,10 +86,9 @@ async def search_docs(
                 confidence=item.confidence,
             )
         )
-    page = hits[:limit]
     return DocSearchResponse(
-        items=page,
-        total=len(page),
-        truncated=found.truncated or len(hits) > limit,
+        items=hits,
+        total=len(hits),
+        truncated=found.truncated,
         semantic_used=found.semantic_used,
     )

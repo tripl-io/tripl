@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import uuid
-from collections.abc import Callable, Mapping
-from typing import Any
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tripl.models.plan_branch import PlanBranch
 from tripl.models.plan_branch_merge_resolution import PlanBranchMergeResolution
 from tripl.models.plan_revision import PlanRevision
 from tripl.schemas.plan_branch import (
@@ -17,7 +20,7 @@ from tripl.schemas.plan_branch import (
     ResolutionCreate,
     ResolutionResponse,
 )
-from tripl.services._origin_pairing import pair_rows, snapshot_id, snapshot_ref
+from tripl.services._plan_branch_sides import read_sides
 from tripl.services.plan_branch_service import (
     _get_branch,
     _reject_main,
@@ -31,6 +34,9 @@ from tripl.services.plan_revision_service import (
     photos_without_comments,
     with_snapshot_defaults,
 )
+
+if TYPE_CHECKING:
+    from tripl.services._plan_branch_three_way_model import ThreeWay
 
 # --- 3-way merge engine ---------------------------------------------------
 #
@@ -114,8 +120,8 @@ the change keys above all the same: "Update from main" writes main's reorders
 onto the branch only for fields it compares, a main-only reorder is still what
 makes a branch behind, and an event-type reorder on the branch still asks its
 owner. Every place that would otherwise turn a both-sides change of one of
-these into a conflict — the merge's detection, the three-way plan, the merge's
-apply — reads this set, so the conflicts list, the update and the merge agree.
+these into a conflict — the three-way plan, which the merge's gate reads too,
+and the merge's apply — reads this set, so the conflicts list, the update and the merge agree.
 """
 
 
@@ -180,18 +186,6 @@ def _entity_changed(
     return any(comparable_field(base_item, f) != comparable_field(new_item, f) for f in fields)
 
 
-def _entities_equal(
-    a: dict[str, Any] | None,
-    b: dict[str, Any] | None,
-    fields: tuple[str, ...] | list[str],
-) -> bool:
-    if (a is None) != (b is None):
-        return False
-    if a is None or b is None:
-        return True
-    return all(comparable_field(a, f) == comparable_field(b, f) for f in fields)
-
-
 def conflicting_fields(
     base_item: dict[str, Any],
     ours_item: dict[str, Any],
@@ -200,9 +194,9 @@ def conflicting_fields(
 ) -> list[str]:
     """The keys both sides moved off the base to two different values.
 
-    The same-field test of ``_conflict_set`` for a row all three sides hold,
-    key by key, so a caller can say WHICH keys of an entity clash (the merge
-    preview does). ``MAIN_WINS_FIELDS`` never clash: main's value stands.
+    For a row all three sides hold, key by key, so a caller can say WHICH keys
+    of an entity clash (the merge preview does). ``MAIN_WINS_FIELDS`` never
+    clash: main's value stands.
     """
     return [
         field
@@ -213,432 +207,43 @@ def conflicting_fields(
     ]
 
 
-def _conflict_set(
-    *,
-    entity_type: str,
-    base_items: list[dict[str, Any]],
-    ours_items: list[dict[str, Any]],
-    theirs_items: list[dict[str, Any]],
-    key_fn: Callable[[dict[str, Any]], Any],
-    name_fn: Callable[[dict[str, Any]], str],
-    change_keys: tuple[str, ...] | list[str],
-    anchored: bool = False,
-    theirs_origins_complete: bool = False,
-) -> list[dict[str, Any]]:
-    if anchored:
-        base_by, ours_by, theirs_by = _anchored_slots(
-            base_items,
-            ours_items,
-            theirs_items,
-            key_fn,
-            theirs_origins_complete=theirs_origins_complete,
-        )
-    else:
-        base_by = {key_fn(item): item for item in base_items}
-        ours_by = {key_fn(item): item for item in ours_items}
-        theirs_by = {key_fn(item): item for item in theirs_items}
+def _is_inline_choice(row: Mapping[str, Any]) -> bool:
+    """An event-type field both sides edited: the one overlap the merge applies a choice to."""
+    from tripl.services._plan_branch_three_way_model import PRESENCE_FIELD
 
-    conflicts: list[dict[str, Any]] = []
-    for key in set(ours_by) | set(theirs_by) | set(base_by):
-        b = base_by.get(key)
-        o = ours_by.get(key)
-        t = theirs_by.get(key)
-        if b is not None and o is not None and t is not None:
-            if conflicting_fields(b, o, t, change_keys):
-                display = name_fn(o)
-                conflicts.append({"entity_type": entity_type, "name": display})
-            continue
-        ours_changed = _entity_changed(b, o, change_keys)
-        theirs_changed = _entity_changed(b, t, change_keys)
-        # Added on both sides, the two copies need agree only where a choice
-        # would be asked; a deletion against an edit keeps every key.
-        compared = _decided_keys(change_keys) if b is None else change_keys
-        if ours_changed and theirs_changed and not _entities_equal(o, t, compared):
-            display = name_fn(o or t or b or {})
-            conflicts.append({"entity_type": entity_type, "name": display})
-    return conflicts
+    return (
+        row["entity_type"] == "event_type"
+        and row["field"] != PRESENCE_FIELD
+        and not row.get("added_on_both")
+    )
 
 
-def _anchored_slots(
-    base_items: list[dict[str, Any]],
-    ours_items: list[dict[str, Any]],
-    theirs_items: list[dict[str, Any]],
-    key_fn: Callable[[dict[str, Any]], Any],
-    *,
-    theirs_origins_complete: bool,
-) -> tuple[dict[Any, dict[str, Any]], dict[Any, dict[str, Any]], dict[Any, dict[str, Any]]]:
-    """The three sides keyed by (natural key, base row id), not by the key alone.
+def _blocking_entities(plan: ThreeWay) -> list[dict[str, Any]]:
+    """What the merge refuses outright in ``plan``, one ``{entity_type, name}`` per entity.
 
-    For entities whose natural key several rows may share (events, relations).
-    Keyed one row per key, two namesakes collapsed to whichever was listed last
-    on each side, so main's edit to one and the branch's edit to the other read
-    as a conflict, and two edits to the SAME one could compare two different
-    rows and pass — after which the merge, which pairs by origin id, wrote the
-    branch's value over main's. Each side is placed against
-    the base with ``pair_rows``: main's rows by their own ids, the branch's by
-    their origin ids. A key the branch's pairing leaves ambiguous (a branch
-    opened before origin ids) falls back to the old one-row-per-key slot on
-    all three sides; so does a row added on a side, so that two sides adding
-    one name still meet.
+    An ``identity_clash`` on a variable's NAME counts: the merge matches
+    variables by name, so main's row and the branch's would be written into
+    one. The other clashes are left to the uniqueness constraints.
     """
-    pairings = [
-        pair_rows(
-            base_items,
-            side,
-            key_of_old=key_fn,
-            key_of_new=key_fn,
-            id_of_old=snapshot_id,
-            ref_of_new=snapshot_ref,
-            unplaced_are_new=complete,
-        )
-        for side, complete in ((ours_items, True), (theirs_items, theirs_origins_complete))
+    found = [row for row in plan.rows if not _is_inline_choice(row)]
+    found += plan.merge_only_overlaps
+    found += [
+        blocker
+        for blocker in plan.blockers
+        if blocker["kind"] == "ambiguous"
+        or (blocker["entity_type"], blocker.get("field")) == ("variable", "name")
     ]
-    collapsed = {key for pairing in pairings for key in pairing.ambiguous}
-
-    def base_slot(item: dict[str, Any]) -> tuple[Any, Any]:
-        key = key_fn(item)
-        return (key, None) if key in collapsed else (key, snapshot_id(item))
-
-    base_by = {base_slot(item): item for item in base_items}
-    sides: list[dict[Any, dict[str, Any]]] = []
-    for pairing in pairings:
-        by_slot: dict[Any, dict[str, Any]] = {}
-        for base_item, item in pairing.pairs:
-            by_slot[base_slot(base_item)] = item
-        for item in [
-            *pairing.added,
-            *(item for _, item in pairing.renamed),
-            *(item for _, items in pairing.ambiguous.values() for item in items),
-        ]:
-            by_slot[(key_fn(item), None)] = item
-        sides.append(by_slot)
-    return base_by, sides[0], sides[1]
-
-
-def _event_type_add_remove_conflicts(
-    base: dict[str, Any], ours: dict[str, Any], theirs: dict[str, Any]
-) -> list[dict[str, Any]]:
-    """add/remove-class conflicts on event_type — modify-vs-modify is handled
-    at field level via _field_conflicts_event_type. Conflict only if BOTH
-    sides made a divergent change (one-sided edits auto-merge)."""
-    base_by = {e["name"]: e for e in base.get("event_types", [])}
-    ours_by = {e["name"]: e for e in ours.get("event_types", [])}
-    theirs_by = {e["name"]: e for e in theirs.get("event_types", [])}
-
-    conflicts: list[dict[str, Any]] = []
-    for name in set(base_by) | set(ours_by) | set(theirs_by):
-        b = base_by.get(name)
-        o = ours_by.get(name)
-        t = theirs_by.get(name)
-        # Modify-vs-modify path lives in _field_conflicts_event_type.
-        if b is not None and o is not None and t is not None:
-            continue
-        # A parent deletion races not only with parent metadata edits but also
-        # with additions/edits to dependent fields, events, and relations.
-        # Treat that dependency state as part of the parent for add/remove
-        # conflicts so deleting a type cannot silently discard a main-only
-        # child added after the branch was opened.
-        ours_changed = _entity_changed(b, o, _ET_CHANGE_KEYS)
-        theirs_changed = _entity_changed(b, t, _ET_CHANGE_KEYS)
-        if b is not None and (o is None or t is None):
-            base_deps = _event_type_dependency_state(base, name)
-            ours_changed = ours_changed or _event_type_dependency_state(ours, name) != base_deps
-            theirs_changed = (
-                theirs_changed or _event_type_dependency_state(theirs, name) != base_deps
-            )
-        compared = _decided_keys(_ET_CHANGE_KEYS) if b is None else _ET_CHANGE_KEYS
-        if ours_changed and theirs_changed and not _entities_equal(o, t, compared):
-            conflicts.append({"entity_type": "event_type", "name": name})
-    return conflicts
-
-
-def _event_type_dependency_state(payload: dict[str, Any], name: str) -> dict[str, Any]:
-    event_type = next(
-        (event_type for event_type in payload.get("event_types", []) if event_type["name"] == name),
-        None,
-    )
-    state = {
-        "fields": (event_type or {}).get("field_definitions", []),
-        "events": [
-            event for event in payload.get("events", []) if event.get("event_type_name") == name
-        ],
-        "relations": [
-            relation
-            for relation in payload.get("relations", [])
-            if relation.get("source_event_type_name") == name
-            or relation.get("target_event_type_name") == name
-        ],
-    }
-
-    def without_ids(value: Any) -> Any:
-        if isinstance(value, dict):
-            return {
-                key: without_ids(item)
-                for key, item in value.items()
-                if key
-                not in {
-                    "id",
-                    "event_type_id",
-                    "source_event_type_id",
-                    "target_event_type_id",
-                    "source_field_id",
-                    "target_field_id",
-                }
-            }
-        if isinstance(value, list):
-            return [without_ids(item) for item in value]
-        return value
-
-    cleaned = without_ids(state)
-    assert isinstance(cleaned, dict)
-    return cleaned
-
-
-def _field_definition_dependency_state(
-    payload: dict[str, Any], event_type_name: str, field_name: str
-) -> dict[str, Any]:
-    event_values = [
-        {
-            "event_type_name": event.get("event_type_name"),
-            "event_name": event.get("name"),
-            "value": value,
-        }
-        for event in payload.get("events", [])
-        if event.get("event_type_name") == event_type_name
-        for value in event.get("field_values", [])
-        if value.get("field_name") == field_name
-    ]
-    event_values.sort(
-        key=lambda item: (
-            str(item["event_type_name"]),
-            str(item["event_name"]),
-            str(item["value"]),
-        )
-    )
-    return {
-        "event_values": event_values,
-        "relations": [
-            relation
-            for relation in payload.get("relations", [])
-            if (
-                relation.get("source_event_type_name") == event_type_name
-                and relation.get("source_field_name") == field_name
-            )
-            or (
-                relation.get("target_event_type_name") == event_type_name
-                and relation.get("target_field_name") == field_name
-            )
-        ],
-    }
-
-
-def _meta_field_dependency_state(payload: dict[str, Any], field_name: str) -> list[dict[str, Any]]:
-    values = [
-        {
-            "event_type_name": event.get("event_type_name"),
-            "event_name": event.get("name"),
-            "value": value,
-        }
-        for event in payload.get("events", [])
-        for value in event.get("meta_values", [])
-        if value.get("meta_field_name") == field_name
-    ]
-    return sorted(
-        values,
-        key=lambda item: (
-            str(item["event_type_name"]),
-            str(item["event_name"]),
-            str(item["value"]),
-        ),
-    )
-
-
-def _definition_dependency_conflicts(
-    base: dict[str, Any], ours: dict[str, Any], theirs: dict[str, Any]
-) -> list[dict[str, Any]]:
-    conflicts: list[dict[str, Any]] = []
-    base_fields = {
-        (event_type["name"], field["name"])
-        for event_type in base.get("event_types", [])
-        for field in event_type.get("field_definitions", [])
-    }
-    ours_fields = {
-        (event_type["name"], field["name"])
-        for event_type in ours.get("event_types", [])
-        for field in event_type.get("field_definitions", [])
-    }
-    theirs_fields = {
-        (event_type["name"], field["name"])
-        for event_type in theirs.get("event_types", [])
-        for field in event_type.get("field_definitions", [])
-    }
-    for event_type_name, field_name in base_fields:
-        base_state = _field_definition_dependency_state(base, event_type_name, field_name)
-        if (event_type_name, field_name) not in theirs_fields and (
-            _field_definition_dependency_state(ours, event_type_name, field_name) != base_state
-        ):
-            conflicts.append(
-                {
-                    "entity_type": "field_definition",
-                    "name": f"{event_type_name}.{field_name}",
-                }
-            )
-        if (event_type_name, field_name) not in ours_fields and (
-            _field_definition_dependency_state(theirs, event_type_name, field_name) != base_state
-        ):
-            conflicts.append(
-                {
-                    "entity_type": "field_definition",
-                    "name": f"{event_type_name}.{field_name}",
-                }
-            )
-
-    base_meta = {field["name"] for field in base.get("meta_fields", [])}
-    ours_meta = {field["name"] for field in ours.get("meta_fields", [])}
-    theirs_meta = {field["name"] for field in theirs.get("meta_fields", [])}
-    for field_name in base_meta:
-        meta_base_state = _meta_field_dependency_state(base, field_name)
-        if (
-            field_name not in theirs_meta
-            and _meta_field_dependency_state(ours, field_name) != meta_base_state
-        ):
-            conflicts.append({"entity_type": "meta_field", "name": field_name})
-        if (
-            field_name not in ours_meta
-            and _meta_field_dependency_state(theirs, field_name) != meta_base_state
-        ):
-            conflicts.append({"entity_type": "meta_field", "name": field_name})
-    return conflicts
-
-
-def _detect_merge_conflicts(
-    base: dict[str, Any],
-    ours: dict[str, Any],
-    theirs: dict[str, Any],
-    *,
-    theirs_origins_complete: bool = False,
-) -> list[dict[str, Any]]:
-    conflicts: list[dict[str, Any]] = []
-    conflicts.extend(_event_type_add_remove_conflicts(base, ours, theirs))
-    conflicts.extend(
-        _conflict_set(
-            entity_type="field_definition",
-            base_items=_flatten_fields(base),
-            ours_items=_flatten_fields(ours),
-            theirs_items=_flatten_fields(theirs),
-            key_fn=lambda x: (x["_et"], x["name"]),
-            name_fn=lambda x: f"{x['_et']}.{x['name']}",
-            change_keys=_FD_CHANGE_KEYS,
-        )
-    )
-    conflicts.extend(
-        _conflict_set(
-            entity_type="event",
-            base_items=base.get("events", []),
-            ours_items=ours.get("events", []),
-            theirs_items=theirs.get("events", []),
-            key_fn=lambda x: (x["event_type_name"], x["name"]),
-            name_fn=lambda x: f"{x['event_type_name']}.{x['name']}",
-            change_keys=_EV_CHANGE_KEYS,
-            anchored=True,
-            theirs_origins_complete=theirs_origins_complete,
-        )
-    )
-    conflicts.extend(
-        _conflict_set(
-            entity_type="variable",
-            base_items=base.get("variables", []),
-            ours_items=ours.get("variables", []),
-            theirs_items=theirs.get("variables", []),
-            key_fn=lambda x: x["name"],
-            name_fn=lambda x: x["name"],
-            change_keys=_VAR_CHANGE_KEYS,
-        )
-    )
-    conflicts.extend(
-        _conflict_set(
-            entity_type="meta_field",
-            base_items=base.get("meta_fields", []),
-            ours_items=ours.get("meta_fields", []),
-            theirs_items=theirs.get("meta_fields", []),
-            key_fn=lambda x: x["name"],
-            name_fn=lambda x: x["name"],
-            change_keys=_MF_CHANGE_KEYS,
-        )
-    )
-    conflicts.extend(
-        _conflict_set(
-            entity_type="relation",
-            base_items=base.get("relations", []),
-            ours_items=ours.get("relations", []),
-            theirs_items=theirs.get("relations", []),
-            key_fn=lambda x: (
-                x["source_event_type_name"],
-                x["source_field_name"],
-                x["target_event_type_name"],
-                x["target_field_name"],
-            ),
-            name_fn=lambda x: (
-                f"{x['source_event_type_name']}.{x['source_field_name']}"
-                f"->{x['target_event_type_name']}.{x['target_field_name']}"
-            ),
-            change_keys=_REL_CHANGE_KEYS,
-            anchored=True,
-            theirs_origins_complete=theirs_origins_complete,
-        )
-    )
-    conflicts.extend(_definition_dependency_conflicts(base, ours, theirs))
-    unique: list[dict[str, Any]] = []
-    seen: set[tuple[str, str]] = set()
-    for conflict in conflicts:
-        key = (conflict["entity_type"], conflict["name"])
-        if key not in seen:
-            seen.add(key)
-            unique.append(conflict)
-    return unique
-
-
-# --- inline 3-way field conflicts (v1 covers event_type metadata only) -------
+    keys = dict.fromkeys((item["entity_type"], item["name"]) for item in found)
+    return [{"entity_type": entity_type, "name": name} for entity_type, name in keys]
 
 
 def _field_conflicts_event_type(
     base: dict[str, Any], ours: dict[str, Any], theirs: dict[str, Any]
 ) -> list[dict[str, Any]]:
-    """Per-field conflicts on event_type metadata.
-
-    Returns one dict per (entity_name, field) where main and the branch both
-    changed the value vs base and the two new values disagree. The shape feeds
-    the inline-resolution UI: name + field + base/ours/theirs values.
-    """
-    base_by = {e["name"]: e for e in base.get("event_types", [])}
-    ours_by = {e["name"]: e for e in ours.get("event_types", [])}
-    theirs_by = {e["name"]: e for e in theirs.get("event_types", [])}
-
-    rows: list[dict[str, Any]] = []
-    for name in set(base_by) | set(ours_by) | set(theirs_by):
-        b = base_by.get(name)
-        o = ours_by.get(name)
-        t = theirs_by.get(name)
-        # Adds and removes are not field-level — they bubble up to the
-        # entity-level _detect_merge_conflicts path. Skip here.
-        if b is None or o is None or t is None:
-            continue
-        for field in _decided_keys(_ET_CHANGE_KEYS):
-            bv = b.get(field)
-            ov = o.get(field)
-            tv = t.get(field)
-            if ov != bv and tv != bv and ov != tv:
-                rows.append(
-                    {
-                        "entity_type": "event_type",
-                        "name": name,
-                        "field": field,
-                        "base": bv,
-                        "ours": ov,
-                        "theirs": tv,
-                    }
-                )
-    return rows
+    """The overlaps an inline choice settles at merge: event-type metadata fields."""
+    # Event types pair by name alone, so the branch's origin ids do not matter.
+    rows = detect_field_conflicts(base, ours, theirs, origins_complete=True)
+    return [row for row in rows if _is_inline_choice(row)]
 
 
 async def _load_resolutions(
@@ -658,6 +263,36 @@ async def _load_resolutions(
     return {(r.entity_type, r.entity_name, r.field_name): r for r in rows}
 
 
+def main_value_hash(row: Mapping[str, Any]) -> str:
+    """Main's side of a conflict row, as a choice records the value it was made against.
+
+    A ``@presence`` row shows only that main holds the entity, so its content
+    is hashed instead (``main_state``).
+    """
+    value = json.dumps(
+        row.get("main_state", row["ours"]), sort_keys=True, separators=(",", ":"), default=str
+    )
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+async def load_current_choices(
+    session: AsyncSession, branch_id: uuid.UUID, rows: Sequence[Mapping[str, Any]]
+) -> dict[tuple[str, str, str], str]:
+    """The stored choice for each conflict row, unless main changed since it was made.
+
+    A choice names a side, not a value: made against main's X, neither side of
+    it answers for the Y main holds now, so the row reads as unresolved.
+    """
+    stored = await _load_resolutions(session, branch_id)
+    choices: dict[tuple[str, str, str], str] = {}
+    for row in rows:
+        key = (row["entity_type"], row["name"], row["field"])
+        resolution = stored.get(key)
+        if resolution is not None and resolution.main_value_hash == main_value_hash(row):
+            choices[key] = str(resolution.choice)
+    return choices
+
+
 def detect_field_conflicts(
     base: dict[str, Any],
     main: dict[str, Any],
@@ -675,9 +310,8 @@ def detect_field_conflicts(
     "Update from main" applies from, so what this lists is exactly what an
     update asks the user to choose.
 
-    ``_field_conflicts_event_type`` stays as the merge's own gate: its rows are
-    the event-type slice of these, without the presence rows the merge refuses
-    outright.
+    ``_field_conflicts_event_type`` is the slice of these an inline choice
+    settles at merge; ``merge_blocking_conflicts`` refuses on the rest.
     """
     # Local import: the three-way module reads this module's change keys.
     from tripl.services._plan_branch_three_way import plan_three_way
@@ -706,19 +340,13 @@ def merge_blocking_conflicts(
     """The conflicts ``merge_branch`` refuses with 409 ``{conflicts: ...}``.
 
     The merge's own gate, in one place for the merge, ``merge_blocked_by`` and
-    the merge preview: every entity-level conflict that is not an event-type
-    field conflict, which the inline resolutions settle instead.
+    the merge preview: every overlap of the three-way plan that is not an
+    event-type field conflict, which the inline resolutions settle instead.
     """
-    resolvable = {
-        (row["entity_type"], row["name"]) for row in _field_conflicts_event_type(base, main, branch)
-    }
-    return [
-        conflict
-        for conflict in _detect_merge_conflicts(
-            base, main, branch, theirs_origins_complete=origins_complete
-        )
-        if (conflict["entity_type"], conflict["name"]) not in resolvable
-    ]
+    # Local import: the three-way module reads this module's change keys.
+    from tripl.services._plan_branch_three_way import plan_three_way
+
+    return _blocking_entities(plan_three_way(base, main, branch, origins_complete=origins_complete))
 
 
 def conflicts_response(
@@ -814,21 +442,15 @@ async def get_branch_conflicts(
         branch_payload,
         origins_complete=branch.origin_ids_complete,
     )
-    resolutions = await _load_resolutions(session, branch.id)
     return conflicts_response(
         plan.rows,
-        {key: resolution.choice for key, resolution in resolutions.items()},
+        await load_current_choices(session, branch.id, plan.rows),
         # Any change of main's the update would bring, cosmetic ones included
         # (a display name, an order): the preview's and the POST's own test,
         # so a merge blocked by such an overlap still offers the update.
         behind=is_behind(base_payload, main_payload)
         or any(any(counts.values()) for counts in plan.main_changes.values()),
-        merge_blocked=merge_blocked_by(
-            base_payload,
-            main_payload,
-            branch_payload,
-            origins_complete=branch.origin_ids_complete,
-        ),
+        merge_blocked=bool(_blocking_entities(plan)),
         # A base older than complete merge baselines can never be updated.
         # Other blockers (``UpdateFromMainPreview.blockers``) are left to the
         # update dialog, which names them and what to do about each.
@@ -848,13 +470,34 @@ def validate_resolution(data: ResolutionCreate) -> None:
         )
 
 
+async def _main_value_hashes(
+    session: AsyncSession, project_id: uuid.UUID, branch: PlanBranch
+) -> dict[tuple[str, str, str], str]:
+    """``main_value_hash`` of every conflict the branch has with main right now."""
+    main_branch_id = await ensure_main_branch_id(session, project_id)
+    sides = await read_sides(session, project_id, branch, main_branch_id)
+    if not sides.base:
+        return {}
+    rows = detect_field_conflicts(
+        sides.base, sides.main, sides.branch, origins_complete=branch.origin_ids_complete
+    )
+    return {(row["entity_type"], row["name"], row["field"]): main_value_hash(row) for row in rows}
+
+
 async def upsert_resolution(
     session: AsyncSession,
     branch_id: uuid.UUID,
     data: ResolutionCreate,
     user_id: uuid.UUID | None,
+    *,
+    main_value_hash: str | None = None,
 ) -> PlanBranchMergeResolution:
-    """Insert or overwrite one stored choice, without committing."""
+    """Insert or overwrite one stored choice, without committing.
+
+    Without ``main_value_hash`` the choice never settles a merge
+    (``load_current_choices``): "Update from main" reads its own inside the
+    call that stores them.
+    """
     validate_resolution(data)
     existing = await session.scalar(
         select(PlanBranchMergeResolution).where(
@@ -867,6 +510,7 @@ async def upsert_resolution(
     if existing is not None:
         existing.choice = data.choice
         existing.resolved_by = user_id
+        existing.main_value_hash = main_value_hash
         return existing
     resolution = PlanBranchMergeResolution(
         branch_id=branch_id,
@@ -875,6 +519,7 @@ async def upsert_resolution(
         field_name=data.field_name,
         choice=data.choice,
         resolved_by=user_id,
+        main_value_hash=main_value_hash,
     )
     session.add(resolution)
     return resolution
@@ -890,7 +535,14 @@ async def save_resolution(
     project = await _resolve_project(session, slug)
     branch = await _get_branch(session, project.id, branch_id)
     _reject_main(branch)
-    resolution = await upsert_resolution(session, branch.id, data, user_id)
+    hashes = await _main_value_hashes(session, project.id, branch)
+    resolution = await upsert_resolution(
+        session,
+        branch.id,
+        data,
+        user_id,
+        main_value_hash=hashes.get((data.entity_type, data.entity_name, data.field_name)),
+    )
     await session.commit()
     await session.refresh(resolution)
     return ResolutionResponse.model_validate(resolution)
@@ -908,7 +560,8 @@ async def save_resolutions(
     Every item is validated before anything is written, so one bad field name
     saves nothing. A key named twice keeps its last choice, and one row per
     key is returned. The batch costs a fixed number of queries whatever its
-    size: one SELECT loads the stored rows the batch names, one flush writes
+    size: the plan snapshots are read once, for the main values the choices are
+    made against, one SELECT loads the stored rows the batch names, one flush writes
     the inserts and updates, and one SELECT after the commit reads the rows
     back with their timestamps.
     """
@@ -922,6 +575,7 @@ async def save_resolutions(
         picks[(data.entity_type, data.entity_name, data.field_name)] = data
     if not picks:
         return []
+    hashes = await _main_value_hashes(session, project.id, branch)
     names = {name for _, name, _ in picks}
     stored = await session.scalars(
         select(PlanBranchMergeResolution).where(
@@ -946,6 +600,7 @@ async def save_resolutions(
         else:
             row.choice = data.choice
             row.resolved_by = user_id
+        row.main_value_hash = hashes.get(key)
         saved[key] = row
     await session.flush()
     ids = [row.id for row in saved.values()]

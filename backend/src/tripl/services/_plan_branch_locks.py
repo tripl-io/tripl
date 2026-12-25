@@ -7,10 +7,10 @@ branch's plan.
 * A plan write takes its branch's row ``FOR SHARE`` in the request's own
   transaction and holds it until that transaction ends. Writes to one branch
   share the lock, so they never wait for each other.
-* A merge already takes the merged branch's row ``FOR UPDATE``
-  (``plan_branch_merge_service._lock_branch_for_merge``) and now also takes
-  MAIN's row ``FOR NO KEY UPDATE`` (:func:`lock_main_plan_for_merge`) before it
-  reads main for the conflict check, holding both to its commit.
+* A merge takes the merged branch's row ``FOR UPDATE``
+  (:func:`lock_branch_for_update`) and MAIN's row ``FOR NO KEY UPDATE``
+  (:func:`lock_main_plan_for_merge`) before it reads main for the conflict
+  check, holding both to its commit.
 
 ``FOR SHARE`` conflicts with both of the merge's locks, so every plan write is
 ordered wholly before or wholly after a merge of its branch or into main: a
@@ -32,9 +32,10 @@ UPDATE the same row deadlock. No write path that takes this lock updates the
 ``plan_branches`` row: the rows it is written from are the transition route
 (status), the merge (status, ``merged_*``) and branch deletion, and none of
 them resolves its branch through ``?branch=``, the comment path or the photo
-path. The merge, which does update the row, takes ``FOR UPDATE`` up front
-rather than ``FOR SHARE`` and upgrading. Anything new that wants to change a
-branch row inside a plan write must take ``FOR UPDATE`` there instead.
+path. The merge and the transition route take ``FOR UPDATE`` up front rather
+than ``FOR SHARE`` and upgrading, so a transition decides on the status a merge
+in flight leaves behind. Anything new that wants to change a branch row inside
+a plan write must take ``FOR UPDATE`` there instead.
 
 Lock order: a merge locks its branch, then main. A plan write takes exactly one
 of these rows. A write that held main's row and then needed a WORKING branch's
@@ -60,16 +61,17 @@ fixed order, and waits for nothing else while holding them. Anything new that
 takes a working branch's row while holding another one must take them in the
 same order.
 
-PostgreSQL only, like ``_lock_branch_for_merge`` and
-``demo_runtime._acquire_project_xact_lock``: SQLite (the unit suite) has one
-writer at a time and no row locks, so the lock clause is left off there. The
-row is still read afresh, so callers see the same row either way.
+PostgreSQL only, like ``demo_runtime._acquire_project_xact_lock``: SQLite (the
+unit suite) has one writer at a time and no row locks, so the lock clause is
+left off there. The row is still read afresh, so callers see the same row either
+way.
 """
 
 from __future__ import annotations
 
 import uuid
 
+from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -79,6 +81,7 @@ __all__ = [
     "hold_branch_for_plan_write",
     "hold_branches_for_transfer",
     "hold_main_plan_for_write",
+    "lock_branch_for_update",
     "lock_main_plan_for_merge",
     "locks_rows",
 ]
@@ -97,7 +100,7 @@ async def hold_branch_for_plan_write(
     Returns the row as it stands once the lock is granted — after any merge that
     held it has committed — so the caller decides on the current status, not on
     one read before the wait. ``populate_existing`` for the same reason
-    ``_lock_branch_for_merge`` uses it: an instance already in the identity map
+    ``lock_branch_for_update`` uses it: an instance already in the identity map
     would otherwise hand back the pre-wait status.
 
     ``working_only`` skips main (returns ``None`` for it, locking nothing): the
@@ -164,6 +167,29 @@ async def hold_main_plan_for_write(session: AsyncSession, project_id: uuid.UUID)
         .where(PlanBranch.project_id == project_id, PlanBranch.kind == BranchKind.main.value)
         .with_for_update(read=True, of=PlanBranch)
     )
+
+
+async def lock_branch_for_update(
+    session: AsyncSession, project_id: uuid.UUID, branch_id: uuid.UUID
+) -> PlanBranch:
+    """Load the branch row ``FOR UPDATE``, to the end of the transaction; 404 if absent.
+
+    For whoever decides on the branch's status and then writes the row: merge,
+    update from main, and status transition. A second one blocks until the first
+    commits and then reads the status it left, so its own status check refuses.
+
+    ``populate_existing`` because an instance already in the identity map would
+    otherwise hand back the status read before the wait.
+    """
+    branch: PlanBranch | None = await session.scalar(
+        select(PlanBranch)
+        .where(PlanBranch.id == branch_id, PlanBranch.project_id == project_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if branch is None:
+        raise HTTPException(status_code=404, detail="Branch not found")
+    return branch
 
 
 async def lock_main_plan_for_merge(session: AsyncSession, main_branch_id: uuid.UUID) -> None:

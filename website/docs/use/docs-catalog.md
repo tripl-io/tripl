@@ -234,7 +234,8 @@ something exists there, never what it is or who wrote it:
 menu in the tree. A note follows the setting of the nearest folder above it
 that has one, until you give the note its own setting by clearing **Follow
 the folder setting** in its Share dialog. The dialog names the folder a
-setting is inherited from.
+setting is inherited from. A folder's setting is removed when its last note is
+deleted or moved away, so a new folder with the same name starts without it.
 
 A folder has no single author, so its **Only each note's author** setting
 keeps every note in it to the person who wrote that note. It does not make the
@@ -270,7 +271,8 @@ before and after. The note's content is not recorded.
 with them, directly by its link or path. This is for audit and incident
 response. Each such read is recorded in the audit log as
 `doc.break_glass_read`; so is opening such a note's Share dialog, which shows
-who it is shared with. The note page tells them that the read was recorded.
+who it is shared with, and so is reading the sharing of a folder in which they
+can read no note. The note page tells them that the read was recorded.
 These notes still never appear in their tree, search
 or counts, and they cannot edit a note unless it is shared with them for
 editing.
@@ -381,8 +383,10 @@ A zip export is named `<project-slug>-docs.zip` for project notes and
 `<organization-slug>-docs.zip` for organization notes. Every note is one entry
 at its own path, with its content exactly as stored, and each translation is
 `<note>.<lang>.md` beside its note (left out if a note already has that path).
-The zip has no index file and no wrapper folder. `tripl docs pull` writes the same layout into a local
-folder.
+All entries sit in one top-level folder named like the zip without `.zip`, and
+importing the zip removes it again, so your own folders survive the round trip.
+There is no index file. `tripl docs pull` writes the notes into a local folder
+without that wrapper.
 
 ### Example: an agent skill
 

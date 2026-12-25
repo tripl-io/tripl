@@ -777,14 +777,13 @@ async def get_active_signals(
         )
     )
 
-    # One incident is one active signal. The collapsed list drops the child
-    # event_type/event rows a project-total spike/drop trips on the same bucket;
-    # the expanded list keeps them (tagged ``incident_child``) so the
-    # AnomaliesPage can show the full breakdown.
-    signals = _flag_incident_children(signals) if expanded else _deduplicate_into_incidents(signals)
+    # The expanded list keeps each incident's child rows, tagged
+    # ``incident_child``, so the AnomaliesPage can show the full breakdown. The
+    # collapsed list collapses them in ``_with_live_state``, after triage.
+    if expanded:
+        signals = _flag_incident_children(signals)
 
-    # After the collapse, so the name lookups only cover rows that will be
-    # returned, and before the cache write, so a cache hit is labelled too.
+    # Before the cache write, so a cache hit is labelled too.
     signals = await _attach_derived_fields(session, signals)
 
     signals.sort(key=lambda signal: signal.bucket, reverse=True)
@@ -862,8 +861,10 @@ async def _with_live_state(
     verdicts (F01, #254) on both lists: the collapsed list drops muted /
     expected signals outright, because the top bar, Overview and Events count
     what it returns; the expanded list keeps them flagged ``hidden`` so the
-    Anomalies page can offer "Show hidden (n)". ``incident_id`` /
-    ``incident_status`` stay an expanded-list field; ``incident`` is on both.
+    Anomalies page can offer "Show hidden (n)". The collapsed list then folds
+    incident children under the parents that survived, so a hidden parent takes
+    none of them with it. ``incident_id`` / ``incident_status`` stay
+    an expanded-list field; ``incident`` is on both.
     """
     if not signals:
         return signals
@@ -884,6 +885,8 @@ async def _with_live_state(
         drop_hidden=not expanded,
         refs=refs,
     )
+    if not expanded:
+        triaged = _deduplicate_into_incidents(triaged)
     # "Why did it change?" (F02, #255), after the drop so only returned rows
     # are looked up.
     attributed = await anomaly_attribution_service.attach_attributions(session, triaged)
@@ -1029,8 +1032,13 @@ async def get_seasonality_heatmap(
     # feeds it straight to ``uuid.UUID()``, and an unparseable one raised a bare
     # ValueError that the catch-all handler turned into a 500 — where the sibling
     # insight endpoints (breakdown-timeline, distribution drifts) answer 422.
+    # Any other scope has no ``event_metrics`` rows to aggregate.
     if scope_type in (SCOPE_EVENT, SCOPE_EVENT_TYPE):
         _parse_scope_uuid(scope_ref, label="scope_ref")
+    elif scope_type != SCOPE_PROJECT_TOTAL:
+        raise HTTPException(
+            status_code=422, detail="scope_type must be project_total, event_type or event"
+        )
 
     metric_rows = await _get_metric_rows(
         session,

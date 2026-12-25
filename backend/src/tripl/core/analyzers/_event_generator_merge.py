@@ -12,6 +12,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from tripl.core import safe_regex
+from tripl.core.analyzers._event_generator_lock import lock_project_catalog
 from tripl.core.analyzers._event_generator_merge_refs import move_dangling_event_references
 from tripl.core.analyzers._event_generator_variables import (
     PendingVariableContexts,
@@ -119,6 +120,12 @@ def group_rule_guard() -> safe_regex.PatternGuard:
     return safe_regex.PatternGuard(budget_seconds=math.inf)
 
 
+def _group_name(rule: Mapping[str, object]) -> str:
+    """The identity a rule gives the events it groups; empty for an unnamed rule."""
+    name = str(rule.get("name", "")).strip()
+    return name if len(name) <= 500 else name[:497] + "..."
+
+
 def apply_event_group_rules(
     event_name: str,
     values_by_field: Mapping[str, object],
@@ -136,7 +143,7 @@ def apply_event_group_rules(
         return EventGroupMatch(event_name=event_name)
 
     for rule in event_group_rules:
-        group_name = str(rule.get("name", "")).strip()
+        group_name = _group_name(rule)
         raw_conditions = rule.get("conditions")
         if not group_name or not isinstance(raw_conditions, list):
             continue
@@ -210,8 +217,6 @@ def apply_event_group_rules(
             for field_name, pattern, matched in condition_results
             if matched and field_name not in {"__event_name", "event_name"}
         }
-        if len(group_name) > 500:
-            group_name = group_name[:497] + "..."
         return EventGroupMatch(
             event_name=group_name,
             field_value_overrides=overrides,
@@ -237,6 +242,8 @@ def merge_existing_events_for_group_rules(
     """
     if not event_group_rules:
         return 0
+
+    lock_project_catalog(session, project_id)
 
     total_merged = 0
     next_event_order = session.execute(
@@ -326,10 +333,16 @@ def _merge_existing_grouped_events(
     json_field_names = {
         name for name, fd in field_definitions.items() if fd.field_type == FieldDefinitionType.json
     }
+    group_names = {name for rule in event_group_rules if (name := _group_name(rule))}
     merged = 0
     guard = group_rule_guard()
 
     for identity, source in list(existing_by_identity.items()):
+        if identity in group_names:
+            # Already a group. Its stored values are the group name and the
+            # ``/pattern/`` overrides, not warehouse values, so a broader rule
+            # further down would claim it.
+            continue
         if source.project_id != project_id or source.event_type_id != event_type_id:
             continue
         if _is_archived(source):
@@ -690,12 +703,10 @@ def _reconcile_pending_variable_contexts(
     ``variable_values_event_id_fkey`` and took the whole ``collect_metrics`` /
     ``run_scan`` job down with an opaque ``IntegrityError``.
 
-    A trailing catch-all rule is the natural way to provoke it: the planner
-    matches group rules against RAW warehouse values, this pass re-matches the
-    SAME rules against the STORED field values, and those by then hold the group
-    name and the ``/pattern/`` override literal the first match wrote — so a
-    broad ``^/`` or ``.*`` rule re-matches every group event the specific rules
-    just produced.
+    The two passes can disagree about an ungrouped event: the planner matches
+    group rules against RAW warehouse values, this pass matches the SAME rules
+    against the STORED field values, where a high-cardinality column holds its
+    ``${var}`` template and an authored value holds a person's text.
 
     Dropping the entries would stop the crash and silently lose the run's
     observations: the surviving event may have been minted by

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Protocol, cast
@@ -32,7 +32,9 @@ from tripl.models.shadow_event_candidate import SHADOW_SAMPLE_LIMIT, SHADOW_STAT
 from tripl.worker.tasks._errors import ScanError
 from tripl.worker.tasks.metrics.collect import _bump_event_last_seen
 from tripl.worker.tasks.metrics.generation import (
+    ReplayGenerationResult,
     _accumulate_replay_variable_samples,
+    groups_in_scan,
 )
 from tripl.worker.tasks.metrics.metric_rows import (
     _collect_app_version_breakdown_rows,
@@ -261,6 +263,53 @@ def _build_shadow_candidate_rows(
     ]
 
 
+class _CatalogEventNames(_EventNameMemo):
+    """Row names, retried under a replay result's other column metadata.
+
+    A name the catalog does not know is rebuilt with each fallback; when none is
+    known either, the primary name stands and is filed as unplanned.
+    """
+
+    def __init__(
+        self,
+        config: ScanConfig,
+        *,
+        results: Iterable[GenerationResult],
+        reg_index: dict[str, int],
+        json_index: dict[str, int],
+        n_reg: int,
+        json_value_names: list[str],
+    ) -> None:
+        super().__init__(
+            config,
+            reg_index=reg_index,
+            json_index=json_index,
+            n_reg=n_reg,
+            json_value_names=json_value_names,
+        )
+        self._fallbacks = {
+            id(result.col_meta): (
+                result.fallback_col_meta,
+                result.events_by_name.keys() | result.archived_identities,
+            )
+            for result in results
+            if isinstance(result, ReplayGenerationResult) and result.fallback_col_meta
+        }
+
+    def __call__(
+        self, data_row: Sequence[object], col_meta: dict[str, dict[str, object]]
+    ) -> str | None:
+        name = super().__call__(data_row, col_meta)
+        fallbacks, known = self._fallbacks.get(id(col_meta), ((), ()))
+        if name in known:
+            return name
+        for fallback in fallbacks:
+            other = super().__call__(data_row, fallback)
+            if other in known:
+                return other
+        return name
+
+
 def process_chunk(
     session: Session,
     *,
@@ -367,8 +416,10 @@ def process_chunk(
     shadow_agg: dict[tuple[uuid.UUID | None, str], list[object]] = {}
     # Set only for a grouped scan; a chosen Event type names every row.
     et_col_idx = group_column_index(config, reg_index)
-    event_name_of = _EventNameMemo(
+    seen_groups: set[str] = set()
+    event_name_of = _CatalogEventNames(
         config,
+        results=[*gen_results.values(), *([single_result] if single_result else [])],
         reg_index=reg_index,
         json_index=json_index,
         n_reg=n_reg,
@@ -393,6 +444,7 @@ def process_chunk(
         # Determine event type and get the matching gen result
         if et_col_idx is not None:
             et_name = str(data_row[et_col_idx])
+            seen_groups.add(et_name)
             event_type = et_by_name.get(et_name)
             if event_type is None:
                 continue
@@ -517,9 +569,10 @@ def process_chunk(
         reg_index=reg_index,
         json_index=json_index,
         n_reg=n_reg,
-        gen_results=gen_results,
+        gen_results=groups_in_scan(gen_results, seen=seen_groups),
         single_result=single_result,
         et_by_name=et_by_name,
+        event_names=event_name_of,
     )
     if breakdown_truncated:
         # ScanError so the "increase metrics_row_limit" instruction survives

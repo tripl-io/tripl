@@ -80,8 +80,9 @@ class Variable(UUIDMixin, Base):
     )
 
     project: Mapped[Project] = relationship(back_populates="variables")
+    # Never eager: contexts grow as events times variables, each with its value list.
     value_contexts: Mapped[list[VariableValue]] = relationship(
-        back_populates="variable", cascade="all, delete-orphan", lazy="selectin"
+        back_populates="variable", cascade="all, delete-orphan"
     )
     event_overrides: Mapped[list[VariableEventValueOverride]] = relationship(
         back_populates="variable", cascade="all, delete-orphan"

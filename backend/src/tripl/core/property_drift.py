@@ -17,6 +17,11 @@ The scan never writes the property list (a user-owned table): drift is how it
 reports disagreement. Rows are refreshed in place; ``status`` is never touched
 except that an ``accepted`` row reopens when the finding comes back, since
 accepting changes the plan so that the finding cannot recur on its own.
+
+Several scan configs can feed one event and disagree about it. A row belongs to
+the config that last found it, since alerts and notifications go out through the
+owner's collection. Another config that does not find it leaves the row alone;
+a row whose config was deleted is cleared by any scan that measured it.
 """
 
 from __future__ import annotations
@@ -27,7 +32,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -288,6 +293,7 @@ def detect_event_property_drifts(
     clear_stale_findings(
         session,
         project_id=project_id,
+        scan_config_id=scan_config_id,
         kinds=(PropertyDriftKind.new_property, PropertyDriftKind.missing_required),
         scope=PropertyDrift.event_id.in_(list(measured_events)),
         still_found={(f.variable_id, f.event_id, f.kind.value) for f in findings},
@@ -301,11 +307,12 @@ def clear_stale_findings(
     session: Session,
     *,
     project_id: uuid.UUID,
+    scan_config_id: uuid.UUID | None,
     kinds: Collection[PropertyDriftKind],
     scope: ColumnElement[bool],
     still_found: Collection[tuple[uuid.UUID, uuid.UUID | None, str]],
 ) -> int:
-    """Delete untriaged rows this run measured and no longer finds.
+    """Delete untriaged rows, this scan's or unowned, that it no longer finds.
 
     An ``open`` row with no note carries nothing a person wrote, so when its
     condition has gone — the property reached its threshold, or someone put
@@ -319,6 +326,10 @@ def clear_stale_findings(
         for row in session.execute(
             select(PropertyDrift).where(
                 PropertyDrift.project_id == project_id,
+                or_(
+                    PropertyDrift.scan_config_id == scan_config_id,
+                    PropertyDrift.scan_config_id.is_(None),
+                ),
                 PropertyDrift.kind.in_([kind.value for kind in kinds]),
                 PropertyDrift.status == SCHEMA_DRIFT_STATUS_OPEN,
                 PropertyDrift.resolution_note.is_(None),
@@ -401,8 +412,8 @@ def settle_type_findings(
     ``checked``: the variables this scan inferred a type for. Each keeps one
     row across scans: a disagreeing scan updates it (same id, so an alert's
     cooldown and incident follow it) and folds its evidence in; an agreeing
-    scan only counts itself. An open row nobody wrote a note on is deleted by
-    an agreeing scan once no scan has disagreed for
+    scan only counts itself. An open row nobody wrote a note on is deleted
+    when its owner (any scan, if it has none) agrees and no scan has disagreed for
     ``TYPE_CHANGE_CLEAR_GRACE``. Variables outside ``checked`` are left alone.
     Snoozed and false-positive rows are triage and stay; an accepted row
     freezes, and reopens with fresh evidence when its finding comes back.
@@ -451,7 +462,8 @@ def settle_type_findings(
         if row.status == SCHEMA_DRIFT_STATUS_ACCEPTED:
             continue
         if (
-            row.status == SCHEMA_DRIFT_STATUS_OPEN
+            row.scan_config_id in (None, scan_config_id)
+            and row.status == SCHEMA_DRIFT_STATUS_OPEN
             and row.resolution_note is None
             and row.detected_at is not None
             and now - to_utc(row.detected_at) > TYPE_CHANGE_CLEAR_GRACE

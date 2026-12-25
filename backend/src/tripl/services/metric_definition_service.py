@@ -9,7 +9,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import ColumnElement, func, or_, select, text
+from sqlalchemy import ColumnElement, and_, func, or_, select, text
 from sqlalchemy import delete as sql_delete
 from sqlalchemy import update as sql_update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,7 +23,7 @@ from tripl.core.adapters.measure_validator import (
 from tripl.core.bucketing import floor_to_bucket, to_utc
 from tripl.core.collection_progress import collection_progress_to
 from tripl.core.intervals import get_interval
-from tripl.metric_grid import metric_grid_stmt, metric_grids
+from tripl.metric_grid import MetricGrid, grid_population_filter, metric_grid_stmt, metric_grids
 from tripl.metric_monitoring import is_metric_monitored
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import MetricComposition, MetricKind, MetricScopeType, MetricStatus
@@ -773,38 +773,56 @@ class _MetricListEnrichment:
 
 async def _load_latest_values(
     session: AsyncSession,
-    metric_ids: list[uuid.UUID],
+    grids: Mapping[uuid.UUID, MetricGrid],
 ) -> dict[uuid.UUID, tuple[datetime, float, list[float]]]:
     """One batched, row-bounded query for the latest value + trailing spark.
 
-    A window function (``ROW_NUMBER() OVER (PARTITION BY metric_definition_id
-    ORDER BY bucket DESC)``) trims each metric to its trailing ``_SPARK_POINTS``
-    rows inside the database, so the transferred result set is bounded at
-    ``len(metric_ids) * _SPARK_POINTS`` no matter how much history a metric has
-    accumulated — the single-query batch property is kept, but the scan no longer
-    grows without limit as data ages. Folds in Python to the latest
-    (bucket, value) plus the trailing sparkline, both in ascending bucket order.
+    Each metric is reduced as its drilldown series is: SUM per bucket over its
+    grid population (:func:`tripl.metric_grid.grid_population_filter`). A window
+    function then trims each metric to its trailing ``_SPARK_POINTS`` buckets
+    inside the database, so the transferred result set is bounded at
+    ``len(grids) * _SPARK_POINTS``.
     """
-    if not metric_ids:
+    if not grids:
         return {}
-    row_number = (
-        func.row_number()
-        .over(
-            partition_by=MetricValue.metric_definition_id,
-            order_by=(MetricValue.bucket.desc(), MetricValue.id.desc()),
-        )
-        .label("rn")
-    )
-    ranked = (
+    # Metrics on the same grid share one predicate.
+    populations: dict[tuple[bool, str | None], list[MetricGrid]] = {}
+    for grid in grids.values():
+        own_rows = grid.scan_config_id is None
+        key = (own_rows, None if own_rows else grid.interval)
+        populations.setdefault(key, []).append(grid)
+    totals = (
         select(
             MetricValue.metric_definition_id.label("metric_definition_id"),
             MetricValue.bucket.label("bucket"),
-            MetricValue.value.label("value"),
-            row_number,
+            func.sum(MetricValue.value).label("value"),
         )
-        .where(MetricValue.metric_definition_id.in_(metric_ids))
+        .where(
+            or_(
+                *(
+                    and_(
+                        MetricValue.metric_definition_id.in_(
+                            [grid.metric_definition_id for grid in members]
+                        ),
+                        grid_population_filter(
+                            MetricValue.scan_config_id,
+                            interval=members[0].interval,
+                            scan_config_id=members[0].scan_config_id,
+                        ),
+                    )
+                    for members in populations.values()
+                )
+            )
+        )
+        .group_by(MetricValue.metric_definition_id, MetricValue.bucket)
         .subquery()
     )
+    ranked = select(
+        totals,
+        func.row_number()
+        .over(partition_by=totals.c.metric_definition_id, order_by=totals.c.bucket.desc())
+        .label("rn"),
+    ).subquery()
     rows = (
         await session.execute(
             select(ranked.c.metric_definition_id, ranked.c.bucket, ranked.c.value)
@@ -827,7 +845,7 @@ async def _load_latest_metric_anomalies(
     session: AsyncSession,
     metric_ids: list[uuid.UUID],
 ) -> dict[uuid.UUID, MetricAnomaly]:
-    """One batched query for the latest anomaly per metric.
+    """One batched query for the latest unplanned anomaly per metric.
 
     Catalog-metric anomalies live in ``MetricAnomaly`` under
     ``scope_type = 'metric'`` and ``scope_ref = str(metric_definition_id)``
@@ -838,22 +856,31 @@ async def _load_latest_metric_anomalies(
         return {}
     scope_refs = [str(metric_id) for metric_id in metric_ids]
     by_ref = {str(metric_id): metric_id for metric_id in metric_ids}
+    ranked = (
+        select(
+            MetricAnomaly.id.label("id"),
+            func.row_number()
+            .over(
+                partition_by=MetricAnomaly.scope_ref,
+                order_by=(MetricAnomaly.bucket.desc(), MetricAnomaly.id.desc()),
+            )
+            .label("rn"),
+        )
+        .where(
+            MetricAnomaly.scope_type == MetricScopeType.metric.value,
+            MetricAnomaly.scope_ref.in_(scope_refs),
+            MetricAnomaly.planned_event_id.is_(None),
+        )
+        .subquery()
+    )
     rows = (
         await session.execute(
-            select(MetricAnomaly)
-            .where(
-                MetricAnomaly.scope_type == MetricScopeType.metric.value,
-                MetricAnomaly.scope_ref.in_(scope_refs),
+            select(MetricAnomaly).join(
+                ranked, and_(ranked.c.id == MetricAnomaly.id, ranked.c.rn == 1)
             )
-            .order_by(MetricAnomaly.bucket)
         )
     ).scalars()
-    latest: dict[uuid.UUID, MetricAnomaly] = {}
-    for anomaly in rows:
-        metric_id = by_ref.get(anomaly.scope_ref)
-        if metric_id is not None:
-            latest[metric_id] = anomaly  # ascending bucket order → last write wins
-    return latest
+    return {by_ref[anomaly.scope_ref]: anomaly for anomaly in rows}
 
 
 async def _build_list_enrichment(
@@ -870,7 +897,17 @@ async def _build_list_enrichment(
     queries.
     """
     metric_ids = [metric.id for metric in metrics]
-    latest_values = await _load_latest_values(session, metric_ids)
+    # Each metric is read and scored on its OWN grid. Resolved HERE rather than
+    # taken from ``MetricDefinition.interval``, which is NULL for an
+    # ``event_composition`` metric whose grid comes from its source scan.
+    grids = (
+        metric_grids(
+            (await session.execute(metric_grid_stmt(MetricDefinition.id.in_(metric_ids)))).all()
+        )
+        if metric_ids
+        else {}
+    )
+    latest_values = await _load_latest_values(session, grids)
     # "Not monitored" is not monitored on EVERY surface. A metric stops being
     # scored either by its own detection switch or by leaving ``active``
     # (``tripl.metric_monitoring``), and both leave the already-stored rows in
@@ -880,18 +917,6 @@ async def _build_list_enrichment(
     latest_anomalies = await _load_latest_metric_anomalies(
         session,
         [metric.id for metric in metrics if is_metric_monitored(metric)],
-    )
-    # Each metric is scored on its OWN grid, so the freshness window has to be
-    # measured on that grid too — a daily metric judged against a bare 24h window
-    # closes on the day it fires. Resolved HERE rather than handed in by the
-    # caller: the caller only holds ``MetricDefinition.interval``, which is NULL
-    # for an ``event_composition`` metric whose grid comes from its source scan.
-    grids = (
-        metric_grids(
-            (await session.execute(metric_grid_stmt(MetricDefinition.id.in_(metric_ids)))).all()
-        )
-        if metric_ids
-        else {}
     )
     enrichment: dict[uuid.UUID, _MetricListEnrichment] = {}
     for metric_id in metric_ids:

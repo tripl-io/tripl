@@ -33,9 +33,15 @@ from tripl.core.adapters.measure_validator import (
     coerce_aggregation,
     validate_measure_column,
 )
-from tripl.core.adapters.sql_common import IDENTIFIER_PART_RE, SCHEMA_ROW_LIMIT, truncate_sql
+from tripl.core.adapters.sql_common import (
+    IDENTIFIER_PART_RE,
+    SCHEMA_ROW_LIMIT,
+    date_column_window,
+    truncate_sql,
+)
 from tripl.core.bucketing import EPOCH, WEEK_ORIGIN, format_utc_literal
 from tripl.core.intervals import IntervalUnit, get_interval
+from tripl.core.warehouse_types import TimeKind, classify_time
 from tripl.json_paths import split_property_field
 from tripl.models.domain_enums import MetricAggregation
 
@@ -740,6 +746,7 @@ class PostgresAdapter(BaseAdapter):
                 # conservative and assume nullable; the analyzer side rechecks.
                 columns.append(ColumnInfo(name=desc.name, type_name=type_name, is_nullable=True))
         self._allowed_columns = {c.name for c in columns}
+        self._column_types = {c.name: c.type_name for c in columns}
         return columns
 
     def get_schema_tables(self) -> list[SchemaTable]:
@@ -920,6 +927,8 @@ class PostgresAdapter(BaseAdapter):
         naive and aware columns agree.
         """
         quoted = _quote_ident(self._validate_column(time_column))
+        if classify_time(self._column_types.get(time_column, "")) is TimeKind.date:
+            time_from, time_to = date_column_window(time_from, time_to)
         return (
             f"{quoted} >= TIMESTAMPTZ '{format_utc_literal(time_from)}' "
             f"AND {quoted} < TIMESTAMPTZ '{format_utc_literal(time_to)}'"

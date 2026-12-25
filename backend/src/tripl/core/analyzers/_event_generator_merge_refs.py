@@ -79,15 +79,10 @@ def _move_metric_composition_operands(session: Session, *, source: Event, target
     """Carry an event_composition metric's operands onto the surviving event.
 
     ``numerator_event_id`` / ``denominator_event_id`` are real foreign keys with
-    ``ondelete="SET NULL"``, and the resulting failure is silent and permanent:
-    ``_read_event_metric_series`` returns ``{}`` when both the
-    event and event-type refs are NULL, ``_collect_event_composition`` then
-    reports ``{"values": 0, "grids": 0}`` — a SUCCESS — so
-    ``last_collection_status`` never goes red, and ``_event_composition_due``
-    returns ``False`` forever after, so the scheduler stops trying. The metric
-    flatlines with nothing anywhere saying why, while the series it wants sits
-    under the target: ``_merge_event_metric_rows`` has already summed both
-    events' counts onto it.
+    ``ondelete="SET NULL"``. With both the event and event-type refs NULL
+    ``event_composition_binding_error`` refuses every collection, so the metric
+    stops for good while the series it wants sits under the target:
+    ``_merge_event_metric_rows`` has already summed both events' counts onto it.
 
     Nothing constrains these columns (``metric_definitions`` is unique only on
     ``(project_id, name)``), so there is no fold and no target-wins rule — two

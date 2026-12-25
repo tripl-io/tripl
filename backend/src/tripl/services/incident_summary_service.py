@@ -115,10 +115,13 @@ async def _load_row(
     session: AsyncSession, project_id: uuid.UUID, correlation_group_id: uuid.UUID
 ) -> IncidentSummary | None:
     row: IncidentSummary | None = await session.scalar(
-        select(IncidentSummary).where(
+        select(IncidentSummary)
+        .where(
             IncidentSummary.project_id == project_id,
             IncidentSummary.correlation_group_id == correlation_group_id,
         )
+        # A request that waited on the model must see what others stored meanwhile.
+        .execution_options(populate_existing=True)
     )
     return row
 

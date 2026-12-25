@@ -4901,96 +4901,77 @@ def test_group_merge_repoints_an_open_ticket_and_leaves_a_closed_one(
 # --- contexts recorded before the merge that deletes their event ---
 
 
-_CATCH_ALL_AFTER_SPECIFIC_RULES = [
+# Matches the ``tap-${action_id}`` template the event stores and none of the raw
+# warehouse values, so the planner leaves the row ungrouped and the merge pass
+# claims it.
+_STORED_TEMPLATE_RULE = [
     {
-        "name": "Clicks",
+        "name": "Templated taps",
         "condition_logic": "all",
-        "conditions": [{"field": "action", "pattern": "^click$"}],
-    },
-    {
-        # The trailing catch-all every grouped config grows: specific rules
-        # first, then one broad rule for the rest. It matches NO raw warehouse
-        # value here — neither "click" nor "view" starts with "/" — so the
-        # planner never reaches it. What it does match is the "/^click$/"
-        # override literal the first rule wrote, which is what the merge pass
-        # re-reads, and that is the whole non-idempotence.
-        "name": "Everything",
-        "condition_logic": "all",
-        "conditions": [{"field": "action", "pattern": "^/"}],
+        "conditions": [{"field": "action", "pattern": r"\$\{"}],
     },
 ]
 
 
-def test_a_rule_matching_an_earlier_rules_output_keeps_this_runs_observations(
+def test_a_rule_matching_only_the_stored_template_keeps_this_runs_observations(
     sync_session: Session, project_and_type
 ):
     """A merge that deletes an event this run just recorded contexts for.
 
     ``generate_events`` records contexts into an in-memory map keyed on
     ``event.id`` and inserts them AFTER the merge pass, which can
-    ``session.delete`` one of those events. Unfixed, the insert writes the dead
-    id and the flush raises ``IntegrityError`` on
-    ``variable_values_event_id_fkey`` — the whole scan job, not one event.
-
-    Dropping the entry instead would be silent loss, which is why the assertion
-    below is about the group event's OBSERVATIONS and not about the absence of an
-    exception: "Everything" is minted inside the merge pass itself, appears in no
-    plan, and is therefore an event nothing else will ever record a context for.
+    ``session.delete`` one of those events. Inserting them under the dead id
+    raises ``IntegrityError`` on ``variable_values_event_id_fkey`` and fails the
+    whole scan job; dropping them loses the only observations the group event,
+    which is in no plan, will get.
     """
     project, et, fds = project_and_type
-    cardinality = {
-        "screen": CardinalityResult(
-            column=ColumnInfo("screen", "String"),
-            count=5000,
-            is_low=False,
-            sample_values=[f"/users/{i}/profile" for i in range(200)],
-        ),
-        "action": CardinalityResult(
-            column=ColumnInfo("action", "String"),
-            count=2,
-            is_low=True,
-            sample_values=["click", "view"],
-        ),
-    }
+    analysis = _make_analysis(
+        {
+            "screen": CardinalityResult(
+                column=ColumnInfo("screen", "String"),
+                count=5000,
+                is_low=False,
+                sample_values=[f"/users/{i}/profile" for i in range(200)],
+            ),
+            "action": CardinalityResult(
+                column=ColumnInfo("action", "String"),
+                count=5000,
+                is_low=False,
+                sample_values=[f"tap-{i}" for i in range(200)],
+            ),
+        }
+    )
+    # Every row plans the same event, so one stands for all 40 000.
+    analysis.rows = analysis.rows[:1]
     result = generate_events(
         sync_session,
         project.id,
         et.id,
-        _make_analysis(cardinality),
+        analysis,
         fds,
-        event_group_rules=_CATCH_ALL_AFTER_SPECIFIC_RULES,
+        event_group_rules=_STORED_TEMPLATE_RULE,
     )
     sync_session.commit()
 
-    # Pinned so the test cannot pass by the second rule quietly ceasing to match:
-    # two events planned, one of them merged away by the catch-all.
-    assert result.events_created == 2
+    # Pinned so the test cannot pass by the rule claiming the row in the planner
+    # or never matching at all.
+    assert result.events_grouped == 0
+    assert result.events_created == 1
     assert result.events_merged == 1
 
-    events = list(
-        sync_session.execute(select(Event).where(Event.project_id == project.id)).scalars()
-    )
-    identities = {event.source_name for event in events}
-    assert "Everything" in identities
-    assert "Clicks" not in identities, "the catch-all swallowed the specific group"
+    [group] = sync_session.execute(select(Event).where(Event.project_id == project.id)).scalars()
+    assert group.source_name == "Templated taps"
 
-    contexts = _contexts(sync_session, project.id)
-    live_event_ids = {event.id for event in events}
-    # THE disable-the-fix assertion. Unfixed this never runs — the flush above
-    # raises first — but it is what stays true if the engine ever stops enforcing
-    # the foreign key: a context naming the deleted "Clicks" row.
-    assert {context.event_id for context in contexts} <= live_event_ids
-
-    group = next(event for event in events if event.source_name == "Everything")
-    group_contexts = [context for context in contexts if context.event_id == group.id]
-    assert len(group_contexts) == 1, "the merged-away event's observation followed its volume"
-    assert group_contexts[0].field_definition_id == fds["screen"].id
-    assert group_contexts[0].value_kind == "high"
-    assert group_contexts[0].observed_count == 200
-    assert len(group_contexts[0].values) == VARIABLE_VALUE_SAMPLE_LIMIT
-    # Both surviving events report a written row; neither is the empty list a
-    # dropped entry would have left behind.
-    assert result.variable_values_written == 2
+    # ``action`` now shows the rule's pattern, so only ``screen`` still names a
+    # variable; its observation followed the event's volume.
+    [context] = _contexts(sync_session, project.id)
+    assert context.event_id == group.id
+    assert context.field_definition_id == fds["screen"].id
+    assert context.value_kind == "high"
+    assert context.observed_count == 200
+    assert len(context.values) == VARIABLE_VALUE_SAMPLE_LIMIT
+    assert result.variable_values_written == 1
 
 
 # --- folding two stored contexts decides every column from both sides ---

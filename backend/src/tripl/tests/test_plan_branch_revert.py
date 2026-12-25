@@ -338,9 +338,8 @@ async def test_revert_refuses_a_base_snapshot_that_predates_a_required_field(
     assert deleted.status_code == 204
 
     # Age the base snapshot: drop a field the serializer only started emitting
-    # after this branch would have been opened. (display_name is not part of the
-    # diff's key, so the diff still lists the deletion — only the rebuild is
-    # short of what it needs.)
+    # after this branch would have been opened. (A deletion is matched by name, so
+    # the diff still lists it — only the rebuild is short of what it needs.)
     async with TestSessionLocal() as session:
         branch = (
             await session.execute(select(PlanBranch).where(PlanBranch.id == uuid.UUID(branch_id)))

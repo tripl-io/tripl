@@ -19,7 +19,7 @@ References are held by event id while the ops run, the way the rows hold them:
 a snapshot names an override's event by ``(event type, event name)`` and a
 successor by ``"type.name"``, and names move. Main's references are placed the
 way the applier places them, through main's event id and the branch copy that
-carries it as ``origin_id`` (``branch_event_for``), so an override main added
+carries it as ``origin_id`` (``_Applier.branch_events_for``), so an override main added
 on an event the branch renamed still lands on that event. The names are
 written back from the ids at the end.
 
@@ -352,7 +352,7 @@ class _Merged:
         return self._origin_index
 
     def branch_event_for(self, main_event_id: str | None) -> str | None:
-        """``_Applier.branch_event_for``: the branch copy of main's event, by ``origin_id``.
+        """``_Applier.branch_events_for``, one id: the branch copy of main's event, by origin.
 
         By name only on a branch opened before origin ids, among rows no origin
         claims; where several share it the applier refuses the whole update,

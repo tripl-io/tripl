@@ -24,7 +24,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import cast
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl import extensions
@@ -379,25 +379,13 @@ async def _remove_member_locked(
         if not await _has_another_owner(session, org_id, user_id):
             raise user_service.LastOwnerError
 
-    project_ids = list(
-        (await session.scalars(select(Project.id).where(Project.organization_id == org_id))).all()
+    project_ids = select(Project.id).where(Project.organization_id == org_id)
+    removed = await session.execute(
+        delete(ProjectMember)
+        .where(ProjectMember.user_id == user_id, ProjectMember.project_id.in_(project_ids))
+        .execution_options(synchronize_session=False)
     )
-    removed = 0
-    if project_ids:
-        rows = list(
-            (
-                await session.scalars(
-                    select(ProjectMember).where(
-                        ProjectMember.user_id == user_id,
-                        ProjectMember.project_id.in_(project_ids),
-                    )
-                )
-            ).all()
-        )
-        for project_member in rows:
-            await session.delete(project_member)
-        removed = len(rows)
-        await project_member_service.drop_grants_in_projects(session, project_ids, user_id)
+    await project_member_service.drop_project_grants(session, project_ids, user_id)
 
     revoked = await _revoke_org_keys(session, org_id, user_id)
     invitations = await invitation_service.drop_pending_invitations(
@@ -417,7 +405,7 @@ async def _remove_member_locked(
     return RemovedMember(
         user=target,
         old_role=old_role,
-        project_memberships=removed,
+        project_memberships=int(getattr(removed, "rowcount", 0) or 0),
         api_keys=revoked,
         invitations=invitations,
         group_memberships=groups,

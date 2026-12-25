@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import smtplib
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 from sqlalchemy import select
@@ -171,13 +172,60 @@ class _OrgEmailConfigs:
         return self._by_org[org_id]
 
 
+def _send_per_project(
+    session: Session,
+    rows: list[tuple[Project, AlertDestination]],
+    build: Callable[..., str | None],
+    *,
+    now: datetime,
+    label: str,
+    subject_title: str,
+) -> tuple[int, int]:
+    """Build one message per project and send it to its destinations.
+
+    One project's failure is counted and rolled back, so the projects after it
+    still get theirs. Returns ``(sent, failed)`` counted in destinations.
+    """
+    by_project: dict[uuid.UUID, tuple[Project, list[tuple[uuid.UUID, AlertDestination]]]] = {}
+    for project, destination in rows:
+        entry = by_project.setdefault(project.id, (project, []))
+        entry[1].append((destination.id, destination))
+    email_configs = _OrgEmailConfigs(session)
+    sent = 0
+    failed = 0
+    for project_id, (project, destinations) in by_project.items():
+        try:
+            message = build(session, project=project, now=now)
+        except Exception:  # noqa: BLE001
+            session.rollback()
+            failed += len(destinations)
+            logger.warning("Failed to build %s for project %s", label, project_id, exc_info=True)
+            continue
+        if message is None:
+            continue
+        for destination_id, destination in destinations:
+            try:
+                _send_digest_to_destination(
+                    destination=destination,
+                    message=message,
+                    project=project,
+                    email_config=email_configs.for_project(project),
+                    subject_title=subject_title,
+                )
+                sent += 1
+            except Exception:  # noqa: BLE001
+                session.rollback()
+                failed += 1
+                logger.warning(
+                    "Failed to send %s to destination %s", label, destination_id, exc_info=True
+                )
+    return sent, failed
+
+
 @worker_task(name="tripl.worker.tasks.alerts.send_weekly_plan_digest", lane="fast")
 def send_weekly_plan_digest() -> dict[str, int]:
     session = _get_sync_session()
-    sent = 0
-    failed = 0
     try:
-        email_configs = _OrgEmailConfigs(session)
         rows = session.execute(
             select(Project, AlertDestination)
             .join(AlertDestination, AlertDestination.project_id == Project.id)
@@ -204,24 +252,14 @@ def send_weekly_plan_digest() -> dict[str, int]:
             )
             .order_by(Project.name, AlertDestination.name)
         ).all()
-        now = datetime.now(UTC)
-        for project, destination in rows:
-            message = _build_plan_digest_message(session, project=project, now=now)
-            try:
-                _send_digest_to_destination(
-                    destination=destination,
-                    message=message,
-                    project=project,
-                    email_config=email_configs.for_project(project),
-                )
-                sent += 1
-            except Exception:  # noqa: BLE001
-                failed += 1
-                logger.warning(
-                    "Failed to send weekly digest to destination %s",
-                    destination.id,
-                    exc_info=True,
-                )
+        sent, failed = _send_per_project(
+            session,
+            [(project, destination) for project, destination in rows],
+            _build_plan_digest_message,
+            now=datetime.now(UTC),
+            label="weekly digest",
+            subject_title=DIGEST_SUBJECT_TITLE,
+        )
         return {"destinations_checked": len(rows), "sent": sent, "failed": failed}
     finally:
         session.close()
@@ -252,11 +290,7 @@ def check_deprecated_sunset_events() -> dict[str, int]:
     a daily alert arrived titled "Weekly tripl digest".
     """
     session = _get_sync_session()
-    checked = 0
-    sent = 0
-    failed = 0
     try:
-        email_configs = _OrgEmailConfigs(session)
         rows = session.execute(
             select(Project, AlertDestination)
             .join(AlertDestination, AlertDestination.project_id == Project.id)
@@ -273,28 +307,14 @@ def check_deprecated_sunset_events() -> dict[str, int]:
             )
             .order_by(Project.name, AlertDestination.name)
         ).all()
-        now = datetime.now(UTC)
-        for project, destination in rows:
-            checked += 1
-            message = _build_sunset_alert_message(session, project=project, now=now)
-            if message is None:
-                continue
-            try:
-                _send_digest_to_destination(
-                    destination=destination,
-                    message=message,
-                    project=project,
-                    email_config=email_configs.for_project(project),
-                    subject_title=SUNSET_SUBJECT_TITLE,
-                )
-                sent += 1
-            except Exception:  # noqa: BLE001
-                failed += 1
-                logger.warning(
-                    "Failed to send sunset alert to destination %s",
-                    destination.id,
-                    exc_info=True,
-                )
-        return {"destinations_checked": checked, "sent": sent, "failed": failed}
+        sent, failed = _send_per_project(
+            session,
+            [(project, destination) for project, destination in rows],
+            _build_sunset_alert_message,
+            now=datetime.now(UTC),
+            label="sunset alert",
+            subject_title=SUNSET_SUBJECT_TITLE,
+        )
+        return {"destinations_checked": len(rows), "sent": sent, "failed": failed}
     finally:
         session.close()

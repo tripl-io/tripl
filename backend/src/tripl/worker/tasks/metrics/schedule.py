@@ -524,6 +524,16 @@ def check_metrics_due() -> dict[str, int]:
                     should_run = False
 
             if should_run:
+                # The manual trigger takes the same row lock before its own
+                # live-job check, so one of the two sees the other's job.
+                session.execute(
+                    select(ScanConfig.id)
+                    .where(ScanConfig.id == config.id)
+                    .with_for_update(key_share=True)
+                )
+                if _get_active_scan_jobs(session, config.id):
+                    session.commit()
+                    continue
                 job = ScanJob(
                     id=uuid.uuid4(),
                     scan_config_id=config.id,

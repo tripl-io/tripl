@@ -109,6 +109,10 @@ def _is_blocked_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     return not ip.is_global or ip.is_multicast or ip.is_reserved
 
 
+class HostResolutionError(ValueError):
+    """The host's name did not resolve: refused now, possibly fine on a retry."""
+
+
 def reject_private_host(hostname: str, *, field: str) -> None:
     """SSRF guard: reject a destination host that is — or resolves to — a
     private/internal address. Defends both validation time (config save) and
@@ -131,7 +135,7 @@ def reject_private_host(hostname: str, *, field: str) -> None:
     try:
         addrinfo = socket.getaddrinfo(hostname, None)
     except socket.gaierror as exc:
-        raise ValueError(f"{field} host could not be resolved") from exc
+        raise HostResolutionError(f"{field} host could not be resolved") from exc
     for entry in addrinfo:
         sockaddr = entry[4]
         try:

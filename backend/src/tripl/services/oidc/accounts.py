@@ -23,22 +23,11 @@ from tripl.models.user_session import UserSession
 from tripl.services.oidc.flow import unusable_password_hash
 
 
-def is_unclaimed(user: User) -> bool:
-    """An account nobody has proved the address of: a hosted sign-up still unverified.
-
-    Self-hosted accounts are verified at creation, and a platform admin is
-    never treated as unclaimed. The instance's own provider sign-in decides with
-    the stricter :func:`is_unproven`; this rule stays as it was for the other
-    callers (an extension's SSO link and SCIM).
-    """
-    return user.email_verified_at is None and not user.is_platform_admin
-
-
 def is_unproven(user: User) -> bool:
-    """For the instance's provider sign-in: an account nobody proved the address of.
+    """An account nobody proved the address of, whichever provider vouches for it now.
 
-    A platform admin never is. Hosted: the same as :func:`is_unclaimed`, since
-    only proof verifies an account there. Self-hosted every account is verified
+    A platform admin never is. Hosted: one still unverified, since only proof
+    verifies an account there. Self-hosted every account is verified
     at creation, so it is one whose address was never proven
     (``users.email_proven_at``): a password sign-up or an invitation redeemed
     into a new account, until a provider sign-in, a verification link or a
@@ -52,7 +41,7 @@ def is_unproven(user: User) -> bool:
 
 
 async def reclaim(session: AsyncSession, user: User, now: datetime) -> None:
-    """Take over an unclaimed account for the provider-verified person. No commit.
+    """Take over an unproven account for the provider-verified person. No commit.
 
     Whoever registered the address without proving it loses everything they
     held: the password becomes unusable, and every session, API key, password
@@ -80,17 +69,6 @@ async def reclaim(session: AsyncSession, user: User, now: datetime) -> None:
         .execution_options(synchronize_session=False)
     )
     await session.flush()
-
-
-async def reclaim_if_unclaimed(session: AsyncSession, user: User) -> bool:
-    """Take ``user`` over clean if nobody ever proved the address (:func:`is_unclaimed`).
-
-    Returns whether it did. No commit.
-    """
-    if not is_unclaimed(user):
-        return False
-    await reclaim(session, user, datetime.now(UTC))
-    return True
 
 
 async def reclaim_if_unproven(session: AsyncSession, user: User) -> bool:

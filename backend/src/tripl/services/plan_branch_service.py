@@ -60,7 +60,11 @@ from tripl.services import (
     notification_service,
     subscription_service,
 )
-from tripl.services._event_reference_cleanup import drop_dangling_event_references
+from tripl.services._event_reference_cleanup import (
+    drop_dangling_event_references,
+    drop_dangling_event_type_references,
+)
+from tripl.services._plan_branch_locks import lock_branch_for_update
 from tripl.services._plan_branch_renames import snapshot_rename_pairs
 from tripl.services._plan_diff_housekeeping import mark_housekeeping, reviewable
 from tripl.services._plan_diff_warnings import attach_identity_warnings
@@ -903,7 +907,7 @@ async def _begin_consistent_read(session: AsyncSession) -> None:
     level has to ride on the BEGIN and ``session`` must not have started a
     transaction yet. The request session always has — the auth dependency read
     the user through it before any service ran — and SQLAlchemy refuses to raise
-    the level in place, so ``create_branch`` passes a session of its own.
+    the level in place, so callers pass a session of their own.
     SQLAlchemy restores the engine default when the connection goes back to the
     pool, so the level ends with this transaction.
     """
@@ -1113,6 +1117,12 @@ async def delete_branch(session: AsyncSession, slug: str, branch_id: uuid.UUID) 
         .all()
     )
     await drop_dangling_event_references(session, project_id=project_id, event_ids=doomed_event_ids)
+    doomed_type_ids = (
+        await session.scalars(select(EventType.id).where(EventType.branch_id == branch.id))
+    ).all()
+    await drop_dangling_event_type_references(
+        session, project_id=project_id, event_type_ids=doomed_type_ids
+    )
     # A thread on a branch row whose main twin appeared later is shown on that
     # twin as well, so it is main's to keep, not the cascade's to take.
     # Local import: ``_branch_counterparts`` imports this
@@ -1137,7 +1147,7 @@ async def transition_branch(
     user_id: uuid.UUID,
 ) -> PlanBranchDetailResponse:
     project_id = await _resolve_project_id(session, slug)
-    branch = await _get_branch(session, project_id, branch_id)
+    branch = await lock_branch_for_update(session, project_id, branch_id)
     _reject_main(branch)
     if branch.status == BranchStatus.merged.value:
         raise HTTPException(status_code=400, detail="Merged branches are immutable")
