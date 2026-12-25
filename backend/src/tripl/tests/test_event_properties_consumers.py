@@ -202,11 +202,11 @@ async def _seed(client: AsyncClient, slug: str) -> None:
         json={"name": "properties", "display_name": "Properties", "field_type": "json"},
     )
     plan = await client.post(
-        f"/api/v1/projects/{slug}/variables",
+        f"/api/v1/projects/{slug}/properties",
         json={"name": "plan", "allowed_values": ["free", "pro"]},
     )
     await client.post(
-        f"/api/v1/projects/{slug}/variables",
+        f"/api/v1/projects/{slug}/properties",
         json={"name": "amount", "variable_type": "number", "json_schema": {"type": "integer"}},
     )
     event = await client.post(
@@ -224,7 +224,7 @@ async def _seed(client: AsyncClient, slug: str) -> None:
     )
     assert event.status_code == 201, event.text
     await client.put(
-        f"/api/v1/projects/{slug}/variables/{plan.json()['id']}"
+        f"/api/v1/projects/{slug}/properties/{plan.json()['id']}"
         f"/event-overrides/{event.json()['id']}",
         json={"required": True},
     )

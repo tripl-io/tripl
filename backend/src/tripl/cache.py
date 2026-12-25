@@ -222,21 +222,6 @@ def get_sync_client() -> redis_sync.Redis | None:
     return _get_sync_client()
 
 
-async def close() -> None:
-    """Close the shared clients — call from FastAPI shutdown if needed."""
-    global _client, _pubsub_client
-    if _client is not None:
-        try:
-            await _client.aclose()
-        finally:
-            _client = None
-    if _pubsub_client is not None:
-        try:
-            await _pubsub_client.aclose()
-        finally:
-            _pubsub_client = None
-
-
 # ── Key-schema conventions ───────────────────────────────────────────────
 # Put all cache keys through these helpers so invalidation prefixes stay
 # aligned with reads. Never hand-roll a key at a call site.

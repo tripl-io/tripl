@@ -423,7 +423,6 @@ def test_collect_metrics_stores_every_app_version_without_collapse(
         config = _create_scan_config(session, with_event_type=True)
         assert config.event_type_id is not None
         config.app_version_column = "app_version"
-        config.app_version_keep_releases = 2
         login_event = Event(
             id=uuid.uuid4(),
             project_id=config.project_id,
@@ -476,7 +475,7 @@ def test_collect_metrics_stores_every_app_version_without_collapse(
     # are absent.
     assert adapter.calls_to("get_time_bucketed_breakdown_counts_multi") == []
     # Every version is stored verbatim (is_other=False); nothing is collapsed at
-    # write time regardless of app_version_keep_releases — retention is read-time.
+    # write time regardless of the project's app_version_keep_releases — retention is read-time.
     assert result["breakdown_event_metrics"] == 4
     assert result["breakdown_type_metrics"] == 4
 
@@ -531,7 +530,6 @@ def test_collect_metrics_never_collects_the_version_column_as_a_generic_breakdow
         config = _create_scan_config(session, with_event_type=True)
         assert config.event_type_id is not None
         config.app_version_column = "app_version"
-        config.app_version_keep_releases = 2
         login_event = Event(
             id=uuid.uuid4(),
             project_id=config.project_id,
@@ -907,9 +905,13 @@ def test_collect_metrics_rolls_back_metric_delete_when_job_fails(
 def test_worker_lease_renewal_interval_is_below_lease_duration() -> None:
     """The supervisor renews running leases before they expire, so long replays
     never hit a broker consumer timeout or duplicate takeover while healthy."""
-    from tripl.config import settings
+    from tripl.services._app_settings_payload import _LIVE_WORKER_WINDOW
+    from tripl.worker.supervisor import SupervisorConfig
 
-    assert settings.worker_heartbeat_seconds < settings.worker_lease_seconds
+    config = SupervisorConfig()
+    assert config.heartbeat_seconds < config.lease_seconds
+    # A worker is still counted as active after it misses two heartbeats.
+    assert config.heartbeat_seconds * 3 <= _LIVE_WORKER_WINDOW.total_seconds()
     assert metrics.COLLECT_METRICS_TIME_LIMIT_SECONDS > (
         metrics.COLLECT_METRICS_SOFT_TIME_LIMIT_SECONDS
     )

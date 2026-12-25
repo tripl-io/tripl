@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime, timedelta
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -26,25 +27,30 @@ from tripl.models.audit_log import AuditLog
 from tripl.models.chart_annotation import ChartAnnotation
 from tripl.models.domain_enums import SignalTriageAction
 from tripl.models.signal_triage import SignalTriage
-from tripl.services import project_service, signal_triage_service
+from tripl.services import project_service, signal_triage_service, signal_verdict_service
 from tripl.tests._signal_triage import _BUCKET, _project_id, _seed
 from tripl.tests.conftest import TestSessionLocal
 
 pytestmark = pytest.mark.asyncio
 
 
-def _lose_the_race(monkeypatch: pytest.MonkeyPatch) -> None:
+def _lose_the_race(
+    monkeypatch: pytest.MonkeyPatch,
+    module: ModuleType = signal_triage_service,
+    lookup: str = "_find",
+    missed: object = None,
+) -> None:
     """The write's first lookup misses the winner's row; later ones see it."""
-    real_find = signal_triage_service._find
+    real_lookup = getattr(module, lookup)
     calls = {"n": 0}
 
-    async def racing_find(*args: Any, **kwargs: Any) -> SignalTriage | None:
+    async def racing_lookup(*args: Any, **kwargs: Any) -> Any:
         calls["n"] += 1
         if calls["n"] == 1:
-            return None
-        return await real_find(*args, **kwargs)
+            return missed
+        return await real_lookup(*args, **kwargs)
 
-    monkeypatch.setattr(signal_triage_service, "_find", racing_find)
+    monkeypatch.setattr(module, lookup, racing_lookup)
 
 
 async def _winner(slug: str, scan_config_id: str, event_type_id: str, **fields: Any) -> uuid.UUID:
@@ -116,7 +122,7 @@ async def test_mute_that_loses_the_race_applies_its_duration_to_the_winner(
     assert await _audited("signal.mute") == [winner_id]
 
 
-async def test_expected_that_loses_the_race_keeps_only_the_winners_marker(
+async def test_a_verdict_that_loses_the_race_lands_on_the_winner_without_a_marker(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seeded = await _seed(client)
@@ -128,21 +134,23 @@ async def test_expected_that_loses_the_race_keeps_only_the_winners_marker(
         bucket=_BUCKET,
         note="deploy",
     )
-    _lose_the_race(monkeypatch)
+    _lose_the_race(monkeypatch, signal_verdict_service, "_verdict_rows", missed=[])
 
-    resp = await client.post(f"{seeded.base}/expected", json=seeded.event_type_scope(note="n"))
+    resp = await client.post(
+        seeded.verdict_url, json=seeded.event_type_scope(verdict="expected", note="n")
+    )
 
     assert resp.status_code == 200
     body = resp.json()
     assert body["expected"] is True
-    assert body["expected_note"] == "deploy"
+    assert body["expected_note"] == "n"
     # The rollback dropped the loser's annotation along with its verdict.
     async with TestSessionLocal() as session:
         annotations = (
             await session.execute(select(func.count()).select_from(ChartAnnotation))
         ).scalar_one()
     assert annotations == 0
-    assert await _audited("signal.mark_expected") == [winner_id]
+    assert await _audited("signal.verdict") == [winner_id]
 
 
 async def test_repeat_acknowledge_is_audited_once(client: AsyncClient) -> None:

@@ -191,6 +191,7 @@ describe('useProjectEventStream', () => {
     expect(invalidateCallsFor(invalidateSpy, ['scans', 'demo'])).toBeGreaterThan(0)
     expect(invalidateCallsFor(invalidateSpy, ['activeSignals', 'demo'])).toBeGreaterThan(0)
     expect(invalidateCallsFor(invalidateSpy, ['alertInbox', 'demo'])).toBeGreaterThan(0)
+    expect(invalidateCallsFor(invalidateSpy, ['project', 'demo'])).toBe(1)
   })
 
   /** Open a stream, greet it with `firstSeq`, drop it, and open the reconnect. */

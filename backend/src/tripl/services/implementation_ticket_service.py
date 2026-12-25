@@ -161,7 +161,7 @@ def _post_ticket_comment(
     text: str,
     defaults: OrgTrackerDefaults = NO_DEFAULTS,
 ) -> bool:
-    """The network half of ``add_ticket_comment``: no session, never raises.
+    """The network half of ``add_ticket_comment_async``: no session, never raises.
 
     Posts on the tracker that OPENED the ticket, and only while the project is
     still configured for that same tracker — a project that switched from Jira
@@ -220,28 +220,17 @@ def _post_ticket_comment(
         return False
 
 
-def add_ticket_comment(session: Session, ticket: ImplementationTicket, text: str) -> bool:
-    """Comment ``text`` on ``ticket`` in its tracker (Jira or Linear); True on success.
-
-    SYNC, for the worker (the scan's auto-live path runs on a sync session).
-    Best effort: returns False — never raises — when the project has no enabled
-    tracker, the config is incomplete, the ticket never came back from the
-    tracker, or the call fails. It does blocking HTTP (10s timeout per call), so
-    call it after the transaction that decided the transition has committed,
-    not while it holds row locks.
-    """
-    try:
-        config, ref, defaults = _load_comment_inputs(session, ticket)
-    except Exception:
-        logger.warning("Could not load tracker config for ticket comment", exc_info=True)
-        return False
-    return _post_ticket_comment(config, ref, text, defaults)
-
-
 async def add_ticket_comment_async(
     session: AsyncSession, ticket: ImplementationTicket, text: str
 ) -> bool:
-    """``add_ticket_comment`` for an async session; the HTTP call runs off the loop."""
+    """Comment ``text`` on ``ticket`` in its tracker (Jira or Linear); True on success.
+
+    Best effort: returns False — never raises — when the project has no enabled
+    tracker, the config is incomplete, the ticket never came back from the
+    tracker, or the call fails. The blocking HTTP (10s timeout per call) runs
+    off the loop, so call this after the transaction that decided the
+    transition has committed, not while it holds row locks.
+    """
     try:
         config, ref, defaults = await session.run_sync(_load_comment_inputs, ticket)
     except Exception:

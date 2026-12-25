@@ -202,14 +202,6 @@ async def create_scan_config(
         payload["event_type_id"], created_event_type = await _ensure_preset_event_type(
             session, project_id
         )
-    project_keep_releases = (
-        await session.execute(
-            select(Project.app_version_keep_releases).where(Project.id == project_id)
-        )
-    ).scalar_one()
-    payload["app_version_keep_releases"] = (
-        project_keep_releases if payload.get("app_version_column") else None
-    )
     config = ScanConfig(project_id=project_id, **payload)
     session.add(config)
     await session.commit()
@@ -235,15 +227,6 @@ async def update_scan_config(
         await _reject_duplicate_name(
             session, config.data_source_id, update_dict["name"], exclude_scan_id=config.id
         )
-    project_keep_releases = (
-        await session.execute(
-            select(Project.app_version_keep_releases).where(Project.id == config.project_id)
-        )
-    ).scalar_one()
-    resulting_app_version_column = update_dict.get("app_version_column", config.app_version_column)
-    update_dict["app_version_keep_releases"] = (
-        project_keep_releases if resulting_app_version_column else None
-    )
     # PATCH semantics: merge the partial payload onto the live config first so
     # cross-field checks see the post-update state, not just the diff.
     try:

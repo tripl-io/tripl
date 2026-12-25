@@ -603,30 +603,18 @@ async def test_platform_settings_are_platform_admin_only(hosted: Hosted) -> None
 
 
 @pytest.mark.asyncio
-async def test_hosted_legacy_settings_act_in_the_callers_own_org(hosted: Hosted) -> None:
-    resp = await hosted.a_admin.patch(
-        f"{API}/settings", json={"runtime": {"scan_row_limit_default": 321}}
+async def test_org_free_limits_answer_for_the_callers_own_org(hosted: Hosted) -> None:
+    saved = await hosted.a_admin.patch(
+        f"{API}/orgs/alpha/settings", json={"limits": {"scan_row_limit_default": 321}}
     )
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["runtime"]["scan_row_limit_default"] == 321
-    assert resp.json()["sources"]["runtime.scan_row_limit_default"] == "org"
+    assert saved.status_code == 200, saved.text
     async with TestSessionLocal() as session:
-        assert (await app_settings_service.get_org_overrides(session, ORG_A_ID)) == {
-            "scan_row_limit_default": 321
-        }
         operator = await app_settings_service.get_service_overrides(session)
-        assert operator["scan_row_limit_default"] == 10_000
-    # Org B's legacy view does not see it.
-    b = await hosted.b_owner.get(f"{API}/settings")
-    assert b.status_code == 200
-    assert b.json()["runtime"]["scan_row_limit_default"] == 10_000
-    # A member of A is not a settings admin.
-    assert (await hosted.a_member.get(f"{API}/settings")).status_code == 403
-    # The org-scope checks apply through the legacy path too.
-    private = await hosted.a_admin.patch(
-        f"{API}/settings", json={"email": {"smtp_host": "10.0.0.1"}}
-    )
-    assert private.status_code == 422
+    assert operator["scan_row_limit_default"] == 10_000
+    for reader, limit in ((hosted.a_member, 321), (hosted.b_owner, 10_000)):
+        read = await reader.get(f"{API}/settings/row-limits")
+        assert read.status_code == 200, read.text
+        assert read.json()["scan_row_limit_default"] == limit
 
 
 @pytest.mark.asyncio
@@ -817,32 +805,15 @@ async def test_org_view_withholds_the_operators_smtp_username(hosted: Hosted) ->
 
 
 @pytest.mark.asyncio
-async def test_hosted_legacy_settings_withhold_operator_infrastructure(hosted: Hosted) -> None:
-    tenant = await hosted.a_admin.get(f"{API}/settings")
-    assert tenant.status_code == 200, tenant.text
-    body = tenant.json()
-    for section in ("system", "security", "storage", "observability"):
-        assert body[section] is None, section
-    assert body["ai"]["search_embedding_base_url"] == ""
-    assert not any(key.startswith(("security.", "storage.")) for key in body["sources"])
-    operator = await hosted.operator.get(f"{API}/settings")
-    assert operator.status_code == 200, operator.text
-    for section in ("system", "security", "storage", "observability"):
-        assert operator.json()[section] is not None, section
-
-
-@pytest.mark.asyncio
-async def test_legacy_settings_file_default_org_fields_in_its_feed(client: AsyncClient) -> None:
-    """Self-hosted: the default organization's own values, written through the
-    legacy route, land in its audit feed as through ``/orgs/{org}/settings``."""
-    resp = await client.patch(
-        f"{API}/settings",
-        json={
-            "runtime": {"scan_row_limit_default": 55},
-            "observability": {"otel_service_name": "tripl-audit"},
-        },
-    )
-    assert resp.status_code == 200, resp.text
+async def test_each_settings_scope_is_audited_in_its_own_feed(client: AsyncClient) -> None:
+    """Self-hosted: the default organization's own values land in its feed, the
+    operator's in the instance feed, though both are stored in the operator scope."""
+    for url, body in (
+        (f"{API}/orgs/default/settings", {"limits": {"scan_row_limit_default": 55}}),
+        (f"{API}/platform/settings", {"observability": {"otel_service_name": "tripl-audit"}}),
+    ):
+        resp = await client.patch(url, json=body)
+        assert resp.status_code == 200, resp.text
     async with TestSessionLocal() as session:
         rows = (
             await session.scalars(select(AuditLog).where(AuditLog.action == "settings.update"))
@@ -1056,14 +1027,14 @@ async def test_an_org_smtp_port_change_asks_for_the_password_again(hosted: Hoste
 
 
 @pytest.mark.asyncio
-async def test_the_legacy_save_refuses_the_move_before_writing_anything(hosted: Hosted) -> None:
+async def test_a_save_refuses_the_move_before_writing_anything(hosted: Hosted) -> None:
     saved = await hosted.b_owner.patch(
-        f"{API}/settings",
+        f"{API}/orgs/bravo/settings",
         json={"email": {"smtp_host": "bravo-relay.example.com", "smtp_password": "first-secret"}},
     )
     assert saved.status_code == 200, saved.text
     refused = await hosted.b_owner.patch(
-        f"{API}/settings", json={"email": {"smtp_host": "collector.example.org"}}
+        f"{API}/orgs/bravo/settings", json={"email": {"smtp_host": "collector.example.org"}}
     )
     assert refused.status_code == 422, refused.text
     async with TestSessionLocal() as session:

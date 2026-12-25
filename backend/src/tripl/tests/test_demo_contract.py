@@ -383,7 +383,7 @@ async def test_demo_populates_every_advertised_surface(full_demo_env: FullDemoEn
     assert {et.name for et in roster.event_types()} <= {et["name"] for et in event_types}
     event_type_ids = {et["name"]: et["id"] for et in event_types}
     covered.add("event_types")
-    assert _items(await get("/variables"))
+    assert _items(await get("/properties"))
     covered.add("variables")
     assert _items(await get("/meta-fields"))
     covered.add("meta_fields")

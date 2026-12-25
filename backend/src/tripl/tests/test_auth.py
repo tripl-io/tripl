@@ -402,7 +402,7 @@ async def test_owner_can_close_registration_without_a_restart(
     await _register(anon_client, "toggle-owner@example.com", "Password123!")
 
     patched = await anon_client.patch(
-        "/api/v1/settings",
+        "/api/v1/platform/settings",
         json={"security": {"registration_mode": "disabled"}},
     )
     assert patched.status_code == 200, patched.text
@@ -425,7 +425,7 @@ async def test_owner_can_open_registration_on_a_closed_instance(
     await _register(anon_client, "invite-owner@example.com", "Password123!")
 
     patched = await anon_client.patch(
-        "/api/v1/settings",
+        "/api/v1/platform/settings",
         json={"security": {"registration_mode": "open"}},
     )
     assert patched.status_code == 200, patched.text
@@ -445,7 +445,7 @@ async def test_settings_reject_an_unknown_registration_mode(
     await _register(anon_client, "strict-owner@example.com", "Password123!")
 
     resp = await anon_client.patch(
-        "/api/v1/settings",
+        "/api/v1/platform/settings",
         json={"security": {"registration_mode": "invite-only"}},
     )
 

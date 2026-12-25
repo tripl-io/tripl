@@ -94,7 +94,7 @@ async def seed_validation_plan(client: AsyncClient, slug: str) -> Seeded:
             ],
         },
     )
-    await _post(client, f"{base}/variables", {"name": "item_kind", "allowed_values": ["hat"]})
+    await _post(client, f"{base}/properties", {"name": "item_kind", "allowed_values": ["hat"]})
     await _seed_scan_name_rule(slug, str(se["id"]), "{category}:{action}:{label}")
     definitions = se["field_definitions"]
     assert isinstance(definitions, list)

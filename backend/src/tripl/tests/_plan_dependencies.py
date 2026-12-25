@@ -88,7 +88,7 @@ async def seed_dependency_plan(client: AsyncClient, slug: str) -> Seeded:
             )
         )["id"]
     )
-    variable = str((await _post(client, f"{base}/variables", {"name": "cart"}))["id"])
+    variable = str((await _post(client, f"{base}/properties", {"name": "cart"}))["id"])
     purchase = str(
         (
             await _post(

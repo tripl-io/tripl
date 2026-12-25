@@ -29,12 +29,12 @@ from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
 from tripl.models.variable_value import VariableValue
 from tripl.schemas.plan_branch import PlanBranchCreate
+from tripl.services._plan_branch_merge_variables import _RENAME_STAGING_PREFIX
 from tripl.services._plan_branch_renames import (
     pair_renames,
     rekey_in_place,
     snapshot_rename_pairs,
 )
-from tripl.services.plan_branch_merge_service import _RENAME_STAGING_PREFIX
 from tripl.services.plan_revision_service import (
     build_plan_snapshot,
     plan_snapshot_hash,
@@ -1498,12 +1498,12 @@ async def test_snapshot_override_keys_include_event_type_for_duplicate_names(
         json={"event_type_id": second_type.json()["id"], "name": "purchase:success"},
     )
     assert second_event.status_code == 201
-    variable = await client.post(f"/api/v1/projects/{slug}/variables", json={"name": "variant"})
+    variable = await client.post(f"/api/v1/projects/{slug}/properties", json={"name": "variant"})
     assert variable.status_code == 201
     events = (await client.get(f"/api/v1/projects/{slug}/events")).json()["items"]
     for event in events:
         response = await client.put(
-            f"/api/v1/projects/{slug}/variables/{variable.json()['id']}/event-overrides/"
+            f"/api/v1/projects/{slug}/properties/{variable.json()['id']}/event-overrides/"
             f"{event['id']}",
             json={"values": [event["event_type_id"]]},
         )
@@ -2022,16 +2022,16 @@ async def test_router_branch_param_threads_variables(client: AsyncClient) -> Non
     branch_id = await _create_branch(client, "branch-route-vars", "feature-vars")
 
     create_resp = await client.post(
-        f"/api/v1/projects/branch-route-vars/variables?branch={branch_id}",
+        f"/api/v1/projects/branch-route-vars/properties?branch={branch_id}",
         json={"name": "spot_id", "variable_type": "string"},
     )
     assert create_resp.status_code == 201
 
-    main_vars = (await client.get("/api/v1/projects/branch-route-vars/variables")).json()
+    main_vars = (await client.get("/api/v1/projects/branch-route-vars/properties")).json()
     assert main_vars == {"items": [], "total": 0}
 
     branch_vars = (
-        await client.get(f"/api/v1/projects/branch-route-vars/variables?branch={branch_id}")
+        await client.get(f"/api/v1/projects/branch-route-vars/properties?branch={branch_id}")
     ).json()
     assert [v["name"] for v in branch_vars["items"]] == ["spot_id"]
 
@@ -3437,7 +3437,7 @@ async def test_branch_round_trip_carries_variable_values_bindings_and_overrides(
         event_id = str(main_event.id)
 
     created = await client.post(
-        f"/api/v1/projects/{slug}/variables",
+        f"/api/v1/projects/{slug}/properties",
         json={
             "name": "variant",
             "allowed_values": ["a", "b"],
@@ -3447,7 +3447,7 @@ async def test_branch_round_trip_carries_variable_values_bindings_and_overrides(
     assert created.status_code == 201
     main_var_id = uuid.UUID(created.json()["id"])
     put = await client.put(
-        f"/api/v1/projects/{slug}/variables/{main_var_id}/event-overrides/{event_id}",
+        f"/api/v1/projects/{slug}/properties/{main_var_id}/event-overrides/{event_id}",
         json={"values": ["a"]},
     )
     assert put.status_code == 200
@@ -3486,12 +3486,12 @@ async def test_branch_round_trip_carries_variable_values_bindings_and_overrides(
 
     # Edit documented values on the branch through the API (?branch= scoping).
     upd = await client.patch(
-        f"/api/v1/projects/{slug}/variables/{branch_var.id}?branch={branch_id}",
+        f"/api/v1/projects/{slug}/properties/{branch_var.id}?branch={branch_id}",
         json={"allowed_values": ["a", "b", "c"], "bindings": ["page_data.extra.variant"]},
     )
     assert upd.status_code == 200
     put2 = await client.put(
-        f"/api/v1/projects/{slug}/variables/{branch_var.id}/event-overrides/"
+        f"/api/v1/projects/{slug}/properties/{branch_var.id}/event-overrides/"
         f"{branch_override.event_id}?branch={branch_id}",
         json={"values": ["a", "c"]},
     )
@@ -3637,7 +3637,7 @@ async def test_branch_round_trip_preserves_field_value_authorship(
 async def test_branch_round_trip_carries_variable_exclusion_flag(client: AsyncClient) -> None:
     slug = "branch-var-excl"
     await _seed_plan(client, slug)
-    created = await client.post(f"/api/v1/projects/{slug}/variables", json={"name": "junk_var"})
+    created = await client.post(f"/api/v1/projects/{slug}/properties", json={"name": "junk_var"})
     main_var_id = uuid.UUID(created.json()["id"])
 
     branch_id = await _create_branch(client, slug)
@@ -3659,7 +3659,7 @@ async def test_branch_round_trip_carries_variable_exclusion_flag(client: AsyncCl
         assert branch_var.excluded_from_scans is False
 
     resp = await client.patch(
-        f"/api/v1/projects/{slug}/variables/{branch_var.id}?branch={branch_id}",
+        f"/api/v1/projects/{slug}/properties/{branch_var.id}?branch={branch_id}",
         json={"excluded_from_scans": True},
     )
     assert resp.status_code == 200
@@ -3696,7 +3696,7 @@ async def test_revert_of_a_renamed_variable_moves_the_name_back(client: AsyncCli
     """
     slug = "revert-var-rename"
     await _seed_plan(client, slug)
-    created = await client.post(f"/api/v1/projects/{slug}/variables", json={"name": "plan_tier"})
+    created = await client.post(f"/api/v1/projects/{slug}/properties", json={"name": "plan_tier"})
     assert created.status_code == 201
 
     async with TestSessionLocal() as session:
@@ -3730,7 +3730,7 @@ async def test_revert_of_a_renamed_variable_moves_the_name_back(client: AsyncCli
         assert branch_var.source_name == "plan_tier_raw"
 
     renamed = await client.patch(
-        f"/api/v1/projects/{slug}/variables/{branch_var_id}?branch={branch_id}",
+        f"/api/v1/projects/{slug}/properties/{branch_var_id}?branch={branch_id}",
         json={"name": "subscription_tier"},
     )
     assert renamed.status_code == 200, renamed.text
@@ -3899,7 +3899,7 @@ async def test_reverting_a_variable_rename_puts_the_token_back_in_the_values(
         json={"name": "owner_note", "display_name": "Owner note", "field_type": "string"},
     )
     assert meta_field.status_code == 201
-    created = await client.post(f"/api/v1/projects/{slug}/variables", json={"name": "plan_tier"})
+    created = await client.post(f"/api/v1/projects/{slug}/properties", json={"name": "plan_tier"})
     assert created.status_code == 201
     event = await client.post(
         f"/api/v1/projects/{slug}/events",
@@ -3947,7 +3947,7 @@ async def test_reverting_a_variable_rename_puts_the_token_back_in_the_values(
         ).id
 
     renamed = await client.patch(
-        f"/api/v1/projects/{slug}/variables/{branch_var_id}?branch={branch_id}",
+        f"/api/v1/projects/{slug}/properties/{branch_var_id}?branch={branch_id}",
         json={"name": "subscription_tier"},
     )
     assert renamed.status_code == 200, renamed.text
@@ -4124,7 +4124,7 @@ async def test_building_a_plan_snapshot_does_not_hydrate_variable_contexts(
     """
     slug = "snapshot-no-contexts"
     await _seed_plan(client, slug)
-    created = await client.post(f"/api/v1/projects/{slug}/variables", json={"name": "plan_tier"})
+    created = await client.post(f"/api/v1/projects/{slug}/properties", json={"name": "plan_tier"})
     assert created.status_code == 201
     variable_id = uuid.UUID(created.json()["id"])
     project_id = uuid.UUID(created.json()["project_id"])
@@ -4458,7 +4458,7 @@ async def test_branch_diff_names_the_rename_the_merge_will_pair(client: AsyncCli
     """
     slug = "diff-rename-pair"
     await _seed_plan(client, slug)
-    created = await client.post(f"/api/v1/projects/{slug}/variables", json={"name": "plan_tier"})
+    created = await client.post(f"/api/v1/projects/{slug}/properties", json={"name": "plan_tier"})
     assert created.status_code == 201
     # Only a SCAN stamps ``source_name``; the API never accepts it, and it is the
     # identity the pairing joins on, so the row has to be given one by hand.
@@ -4488,7 +4488,7 @@ async def test_branch_diff_names_the_rename_the_merge_will_pair(client: AsyncCli
         branch_var_id = branch_var.id
 
     renamed = await client.patch(
-        f"/api/v1/projects/{slug}/variables/{branch_var_id}?branch={branch_id}",
+        f"/api/v1/projects/{slug}/properties/{branch_var_id}?branch={branch_id}",
         json={"name": "subscription_tier"},
     )
     assert renamed.status_code == 200, renamed.text
@@ -4530,12 +4530,12 @@ async def test_diff_keeps_scan_housekeeping_out_of_the_reviewers_counts(
     slug = "branch-housekeeping"
     await _seed_plan(client, slug)
     junk = await client.post(
-        f"/api/v1/projects/{slug}/variables",
+        f"/api/v1/projects/{slug}/properties",
         json={"name": "property_adana", "description": SCAN_PROVENANCE_DESCRIPTION},
     )
     assert junk.status_code == 201, junk.text
     documented = await client.post(
-        f"/api/v1/projects/{slug}/variables",
+        f"/api/v1/projects/{slug}/properties",
         json={
             "name": "property_city",
             "description": SCAN_PROVENANCE_DESCRIPTION,
@@ -4545,11 +4545,13 @@ async def test_diff_keeps_scan_housekeeping_out_of_the_reviewers_counts(
     assert documented.status_code == 201, documented.text
     branch_id = await _create_branch(client, slug)
 
-    branch_vars = (await client.get(f"/api/v1/projects/{slug}/variables?branch={branch_id}")).json()
+    branch_vars = (
+        await client.get(f"/api/v1/projects/{slug}/properties?branch={branch_id}")
+    ).json()
     branch_rows = branch_vars["items"] if isinstance(branch_vars, dict) else branch_vars
     for row in branch_rows:
         gone = await client.delete(
-            f"/api/v1/projects/{slug}/variables/{row['id']}?branch={branch_id}"
+            f"/api/v1/projects/{slug}/properties/{row['id']}?branch={branch_id}"
         )
         assert gone.status_code == 204, gone.text
     branch_ets = await client.get(f"/api/v1/projects/{slug}/event-types?branch={branch_id}")
@@ -4569,7 +4571,7 @@ async def test_diff_keeps_scan_housekeeping_out_of_the_reviewers_counts(
 
     # Main retires the documented one too: the branch no longer removes anything.
     gone_on_main = await client.delete(
-        f"/api/v1/projects/{slug}/variables/{documented.json()['id']}"
+        f"/api/v1/projects/{slug}/properties/{documented.json()['id']}"
     )
     assert gone_on_main.status_code == 204, gone_on_main.text
     diff = (await client.get(f"/api/v1/projects/{slug}/branches/{branch_id}/diff")).json()
@@ -4581,7 +4583,7 @@ async def test_diff_keeps_scan_housekeeping_out_of_the_reviewers_counts(
 
     # Once main retires the junk one as well, "already removed on main" is the
     # stronger statement — the merge does nothing for it — and wins.
-    gone_junk = await client.delete(f"/api/v1/projects/{slug}/variables/{junk.json()['id']}")
+    gone_junk = await client.delete(f"/api/v1/projects/{slug}/properties/{junk.json()['id']}")
     assert gone_junk.status_code == 204, gone_junk.text
     diff = (await client.get(f"/api/v1/projects/{slug}/branches/{branch_id}/diff")).json()
     by_name = {e["name"]: e for e in diff["entries"]}

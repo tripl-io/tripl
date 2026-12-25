@@ -652,7 +652,7 @@ async def _seed_scan_variable(slug: str) -> None:
 
 
 async def _branch_variable_id(client: AsyncClient, slug: str, branch_id: str, name: str) -> str:
-    listed = (await client.get(f"/api/v1/projects/{slug}/variables?branch={branch_id}")).json()
+    listed = (await client.get(f"/api/v1/projects/{slug}/properties?branch={branch_id}")).json()
     rows = listed["items"] if isinstance(listed, dict) else listed
     return next(row["id"] for row in rows if row["name"] == name)
 
@@ -667,7 +667,7 @@ async def test_a_retired_scan_minted_variable_is_housekeeping_in_the_diff(
     branch_id = await _create_branch(client, slug)
     variable_id = await _branch_variable_id(client, slug, branch_id, "adana")
     gone = await client.delete(
-        f"/api/v1/projects/{slug}/variables/{variable_id}?branch={branch_id}"
+        f"/api/v1/projects/{slug}/properties/{variable_id}?branch={branch_id}"
     )
     assert gone.status_code == 204, gone.text
 
@@ -712,7 +712,7 @@ async def test_deleting_a_scan_variable_an_event_still_names_is_counted_in_the_d
     branch_id = await _create_branch(client, slug)
     variable_id = await _branch_variable_id(client, slug, branch_id, "adana")
     gone = await client.delete(
-        f"/api/v1/projects/{slug}/variables/{variable_id}?branch={branch_id}"
+        f"/api/v1/projects/{slug}/properties/{variable_id}?branch={branch_id}"
     )
     assert gone.status_code == 204, gone.text
 
@@ -762,7 +762,7 @@ async def test_deleting_a_scan_variable_main_started_naming_after_the_cut_is_cou
         await session.commit()
     variable_id = await _branch_variable_id(client, slug, branch_id, "adana")
     gone = await client.delete(
-        f"/api/v1/projects/{slug}/variables/{variable_id}?branch={branch_id}"
+        f"/api/v1/projects/{slug}/properties/{variable_id}?branch={branch_id}"
     )
     assert gone.status_code == 204, gone.text
 
@@ -789,7 +789,7 @@ async def test_renaming_a_scan_minted_variable_on_a_branch_is_not_housekeeping(
     branch_id = await _create_branch(client, slug)
     variable_id = await _branch_variable_id(client, slug, branch_id, "adana")
     renamed = await client.patch(
-        f"/api/v1/projects/{slug}/variables/{variable_id}?branch={branch_id}",
+        f"/api/v1/projects/{slug}/properties/{variable_id}?branch={branch_id}",
         json={"name": "city_adana"},
     )
     assert renamed.status_code == 200, renamed.text

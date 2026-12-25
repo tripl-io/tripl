@@ -151,7 +151,6 @@ describe('catalog signals and verdicts', () => {
       interval: '1h',
       latest_signal: signal,
       data: [],
-      forecast: [],
       sigma_threshold: 4,
     })
     expect(adapted.latest_signal).toBe(signal)

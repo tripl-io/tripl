@@ -95,7 +95,6 @@ async def test_another_orgs_admin_cannot_reach_a_data_source(stand: Stand) -> No
 
     base = f"{ACME}/data-sources/{ds_id}"
     assert (await stand.xavier.get(base)).status_code == 404
-    assert (await stand.xavier.get(f"{base}/stats")).status_code == 404
     assert (await stand.xavier.get(f"{base}/schema")).status_code == 404
     assert (await stand.xavier.post(f"{base}/test")).status_code == 404
     assert (await stand.xavier.patch(base, json={"name": "stolen"})).status_code == 404

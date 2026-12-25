@@ -180,13 +180,8 @@ The backend gates endpoints with role/scope dependencies, not just UI hiding:
   `422`. **Platform settings** (`/api/v1/platform/settings`) take a platform
   admin (`403 Platform admin required`).
 - **Settings admin** — a platform admin, or an owner or admin of the
-  organization the request acts in — is required for the older combined
-  `/settings`. A write that touches an operator field additionally needs the
-  platform admin (`403 Platform admin required`); organization fields land in
-  that organization's settings (on a self-hosted instance, the instance's —
-  where the SMTP relay and AI endpoint also need the platform admin, through
-  either route). Only a platform admin reads the Security, Storage,
-  Observability and system blocks of `/settings`.
+  organization the request acts in — is required for the built-in AI prompts
+  (`GET /api/v1/settings/ai/defaults`).
 - Owner- and admin-only endpoints additionally require an **interactive
   session** — an API key does not reach them, even a write-scoped key of an
   owner (`403 Owner session required`). One route is deliberately exempt: the

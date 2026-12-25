@@ -362,21 +362,14 @@ def _build_athena(ds: DataSource, password: str) -> BaseAdapter:
     )
 
 
-def _build_synthetic(ds: DataSource, password: str) -> BaseAdapter:
-    # The synthetic warehouse is local and in-memory: host/port/credentials are
-    # ignored entirely (no socket is ever opened). A per-source seed derived from
-    # the DataSource id keeps each demo project's data stable-but-distinct. A
-    # demo's source also names its seeded spike and its traffic model, so the
-    # newest hours a scheduled collection re-reads are the ones the demo stored.
-    from tripl.core.adapters.synthetic import SyntheticAdapter, _digest_int, stored_spike
-    from tripl.core.adapters.synthetic_traffic import stored_traffic
+def _refuse_synthetic(ds: DataSource, password: str) -> BaseAdapter:
+    # A demo built before the demo warehouse stays readable, but nothing serves
+    # its source any more: every path that would query it says what to do.
+    from tripl.core.adapters.errors import WarehouseCapabilityError
 
-    seed = _digest_int("synthetic", str(ds.id)) % (2**31)
-    return SyntheticAdapter(
-        seed=seed,
-        timeout_seconds=_effective_timeout_seconds(ds),
-        spike=stored_spike(ds.extra_params),
-        traffic=stored_traffic(ds.extra_params),
+    raise WarehouseCapabilityError(
+        "This demo was built by an older version of tripl and its sample data source "
+        "no longer exists. Reset the demo to rebuild it."
     )
 
 
@@ -401,5 +394,5 @@ register_adapter("databricks", _build_databricks, "databricks.DatabricksAdapter"
 register_adapter("snowflake", _build_snowflake, "snowflake.SnowflakeAdapter")
 register_adapter("trino", _build_trino, "trino.TrinoAdapter")
 register_adapter("athena", _build_athena, "athena.AthenaAdapter")
-register_adapter("synthetic", _build_synthetic, "synthetic.SyntheticAdapter")
+register_adapter("synthetic", _refuse_synthetic)
 register_adapter("demo", _build_demo, "demo_postgres.DemoPostgresAdapter")

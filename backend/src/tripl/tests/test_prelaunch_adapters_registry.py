@@ -23,11 +23,11 @@ from tripl.config import settings
 from tripl.core.adapters import registry
 from tripl.core.adapters.athena import AthenaAdapter
 from tripl.core.adapters.base import AggregateSpec, BaseAdapter
+from tripl.core.adapters.demo_memory import DemoMemoryAdapter
 from tripl.core.adapters.errors import WarehouseCapabilityError
 from tripl.core.adapters.multi_aggregate_sql import compile_time_bucketed_multi_aggregate_sql
 from tripl.core.adapters.postgres import PostgresAdapter
 from tripl.core.adapters.redshift import RedshiftAdapter
-from tripl.core.adapters.synthetic import SyntheticAdapter
 from tripl.core.adapters.trino import TrinoAdapter
 from tripl.core.json_string_columns import (
     JSON_STRING_DB_TYPES,
@@ -78,14 +78,17 @@ def _compile(db_type: str, column_types: dict[str, str]) -> tuple[list[str], str
 # --------------------------------------------------------------------------- #
 
 
+#: ``synthetic`` is registered to refuse, so it names no class.
+_SERVED_DB_TYPES = [name for name in registry.supported_db_types() if name != "synthetic"]
+
+
 def test_every_registered_type_names_its_adapter_class() -> None:
-    for db_type in registry.supported_db_types():
+    for db_type in _SERVED_DB_TYPES:
         assert issubclass(registry.adapter_class(db_type), BaseAdapter), db_type
     assert registry.adapter_class("postgres") is PostgresAdapter
     assert registry.adapter_class("redshift") is RedshiftAdapter
     assert registry.adapter_class("trino") is TrinoAdapter
     assert registry.adapter_class("athena") is AthenaAdapter
-    assert registry.adapter_class("synthetic") is SyntheticAdapter
 
 
 def test_an_unknown_type_has_no_adapter_class() -> None:
@@ -178,7 +181,7 @@ def test_primed_holds_identifiers_to_the_columns_and_runs_no_init() -> None:
 def test_the_json_string_set_matches_the_adapter_flags() -> None:
     flagged = {
         db_type
-        for db_type in registry.supported_db_types()
+        for db_type in _SERVED_DB_TYPES
         if registry.adapter_class(db_type).supports_json_string_columns
     }
     assert flagged == JSON_STRING_DB_TYPES
@@ -194,7 +197,7 @@ def test_every_json_string_message_names_the_same_engines() -> None:
         PostgresAdapter.primed({"props": "text"}).json_string_source("SELECT 1", ["props"])
     assert str(base_refusal.value) == JSON_STRING_UNSUPPORTED
     with pytest.raises(WarehouseCapabilityError) as gate_refusal:
-        resolve_json_string_source(SyntheticAdapter(), "SELECT 1", ["props"])
+        resolve_json_string_source(DemoMemoryAdapter(), "SELECT 1", ["props"])
     assert str(gate_refusal.value).startswith(JSON_STRING_UNSUPPORTED)
     assert "Parse as JSON" in str(gate_refusal.value)
 

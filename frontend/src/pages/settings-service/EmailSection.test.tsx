@@ -145,7 +145,7 @@ describe('Email settings — transport mode', () => {
   })
 
   it('includes smtp_security in the email diff and reset field lists', () => {
-    // Without this the control renders but never reaches PATCH /api/v1/settings —
+    // Without this the control renders but never reaches PATCH /api/v1/platform/settings —
     // the operator would pick a mode, save, and watch nothing change.
     expect(RESET_FIELDS.email).toContain('smtp_security')
     expect(COMPARE_FIELDS.email).toContain('smtp_security')

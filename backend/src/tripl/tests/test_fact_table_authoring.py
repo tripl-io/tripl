@@ -722,21 +722,16 @@ async def test_previewing_against_the_projects_own_data_source_still_runs(
 # ── fact_table_dependents: the shared predicate and the shared sentence ──────
 
 
-def test_metric_named_filters_reads_both_ratio_operands_and_the_legacy_key() -> None:
-    """Reading only ``row_filters`` would let a legacy config's filter be renamed away.
-
-    ``_fact_conditions._effective_filter_names`` folds a legacy single
-    ``row_filter`` string into the list, and both ratio operands carry their own
-    set, so the guard has to look in all three places.
-    """
+def test_metric_named_filters_reads_both_ratio_operands() -> None:
+    """Both ratio operands carry their own set, so the guard has to look in both."""
     metric = MetricDefinition(
         name="ratio",
         config={
             "numerator": {"row_filters": ["paid"]},
-            "denominator": {"row_filter": "legacy_eu"},
+            "denominator": {"row_filters": ["eu"]},
         },
     )
-    assert metric_named_filters(metric) == {"paid", "legacy_eu"}
+    assert metric_named_filters(metric) == {"paid", "eu"}
 
     single = MetricDefinition(name="single", config={"row_filters": ["paid", "eu"]})
     assert metric_named_filters(single) == {"paid", "eu"}

@@ -28,7 +28,6 @@ from sqlalchemy import func, select
 import tripl
 from tripl.alerting_matching import DriftAlertCandidate
 from tripl.core.demo_warehouse import DEAD_EVENT, roster
-from tripl.core.demo_warehouse import rows as demo_rows
 from tripl.models.audit_log import AuditLog
 from tripl.models.domain_enums import MetricScopeType, ProjectGenerationStatus
 from tripl.models.event import Event
@@ -37,6 +36,7 @@ from tripl.models.plan_branch import BranchKind, PlanBranch
 from tripl.models.project import Project
 from tripl.schemas.alerting import SimulatedRuleFiring
 from tripl.services import demo_service
+from tripl.tests._demo_hour_counts import hour_counts
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks import scan as scan_task
 from tripl.worker.tasks.metrics import tasks as metrics_tasks
@@ -128,7 +128,7 @@ def test_the_demo_warehouse_never_sends_the_dead_event() -> None:
     # Over a whole day of the warehouse, at any hour.
     start = datetime(2026, 3, 4, tzinfo=UTC)
     for hour in range(24):
-        counts = demo_rows.hour_counts(start + timedelta(hours=hour))
+        counts = hour_counts(start + timedelta(hours=hour))
         assert not {name for name, _platform in counts} & {DEAD_EVENT}
 
 

@@ -191,9 +191,9 @@ async def test_the_usage_ping_reports_the_same_version() -> None:
 @pytest.mark.asyncio
 async def test_the_system_settings_carry_the_version_and_edition(client: AsyncClient) -> None:
     """GET and PATCH alike: the frontend writes the PATCH answer into its cache."""
-    fetched = await client.get("/api/v1/settings")
+    fetched = await client.get("/api/v1/platform/settings")
     patched = await client.patch(
-        "/api/v1/settings", json={"runtime": {"scan_row_limit_default": 7}}
+        "/api/v1/platform/settings", json={"runtime": {"scan_row_limit_default": 7}}
     )
 
     for response in (fetched, patched):

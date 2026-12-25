@@ -17,15 +17,17 @@ import pytest
 from tripl.core.analyzers.attribution import (
     OTHER_LABEL,
     ColumnContribution,
+    ReleaseActivation,
+    ReleaseContext,
     attribution_headline,
     attribution_payload,
     column_contributions,
     rank_columns,
     release_activations,
-    release_context,
     release_context_at,
     release_line,
 )
+from tripl.services.release_annotations import releases_to_annotate
 
 
 def _sum_of(column: ColumnContribution) -> float:
@@ -491,10 +493,48 @@ def _rollout(
     return by_version, traffic
 
 
+def _release(
+    by_version: dict[str, dict[datetime, float]],
+    traffic: dict[datetime, float],
+    *,
+    anomaly_bucket: datetime,
+    window: timedelta,
+) -> ReleaseContext | None:
+    return release_context_at(
+        release_activations(by_version, traffic),
+        by_version,
+        traffic,
+        anomaly_bucket=anomaly_bucket,
+        window=window,
+    )
+
+
+def _reference_release(
+    by_version: dict[str, dict[datetime, float]],
+    traffic: dict[datetime, float],
+    *,
+    anomaly_bucket: datetime,
+    window: timedelta,
+) -> ReleaseContext | None:
+    """The release-marker rule over the slice that ENDS at the flagged bucket."""
+    seen = {bucket: total for bucket, total in traffic.items() if bucket <= anomaly_bucket}
+    seen_by_version = {
+        version: {bucket: count for bucket, count in series.items() if bucket <= anomaly_bucket}
+        for version, series in by_version.items()
+    }
+    activations = {
+        version: ReleaseActivation(version=version, reached_at=reached_at, known_at=reached_at)
+        for version, reached_at in releases_to_annotate(seen_by_version, seen).items()
+    }
+    return release_context_at(
+        activations, seen_by_version, seen, anomaly_bucket=anomaly_bucket, window=window
+    )
+
+
 def test_release_that_activated_hours_before_the_drop() -> None:
     by_version, traffic = _rollout({7: 0.10, 8: 0.20, 9: 0.30, 10: 0.38})
     anomaly_bucket = _T0 + timedelta(hours=10)
-    release = release_context(
+    release = _release(
         by_version, traffic, anomaly_bucket=anomaly_bucket, window=timedelta(hours=24)
     )
     assert release is not None
@@ -512,7 +552,7 @@ def test_release_outside_the_window_is_not_context() -> None:
     by_version, traffic = _rollout(
         {3: 0.10, 4: 0.20, 5: 0.30, 6: 0.3, 7: 0.3, 8: 0.3, 9: 0.3, 10: 0.3}
     )
-    release = release_context(
+    release = _release(
         by_version,
         traffic,
         anomaly_bucket=_T0 + timedelta(hours=10),
@@ -525,7 +565,7 @@ def test_release_activating_after_the_anomaly_is_ignored() -> None:
     by_version, traffic = _rollout({9: 0.02, 10: 0.2, 11: 0.4, 12: 0.5}, hours=13)
     # At the flagged bucket (hour 10) 4.12 has held the gate for one bucket
     # only; the buckets after it must not complete the run.
-    release = release_context(
+    release = _release(
         by_version,
         traffic,
         anomaly_bucket=_T0 + timedelta(hours=10),
@@ -537,7 +577,7 @@ def test_release_activating_after_the_anomaly_is_ignored() -> None:
 def test_prerelease_never_counts_as_a_release() -> None:
     by_version, traffic = _rollout({7: 0.10, 8: 0.20, 9: 0.30, 10: 0.38})
     by_version["4.12.0-beta.1"] = by_version.pop("4.12")
-    release = release_context(
+    release = _release(
         by_version,
         traffic,
         anomaly_bucket=_T0 + timedelta(hours=10),
@@ -600,10 +640,9 @@ def test_once_per_run_activations_match_the_per_bucket_reference(
     # 400 a bucket: the first shape crosses the volume floor only after the
     # gate, so ``known_at`` is the volume bucket, not the gate's.
     by_version, traffic = _rollout(shares, hours=13, total=400.0)
-    activations = release_activations(by_version, traffic)
     for hour in range(13):
         bucket = _T0 + timedelta(hours=hour)
         for window in (timedelta(hours=4), timedelta(hours=24)):
-            assert release_context_at(
-                activations, by_version, traffic, anomaly_bucket=bucket, window=window
-            ) == release_context(by_version, traffic, anomaly_bucket=bucket, window=window)
+            assert _release(
+                by_version, traffic, anomaly_bucket=bucket, window=window
+            ) == _reference_release(by_version, traffic, anomaly_bucket=bucket, window=window)

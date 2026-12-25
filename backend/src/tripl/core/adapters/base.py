@@ -263,7 +263,7 @@ class BaseAdapter(abc.ABC):
     """What every warehouse adapter must implement, and what callers may assume.
 
     ``core/adapters/registry.py`` lists the implementations: SQL dialects plus
-    the in-memory synthetic adapter, which answers from Python lists. These
+    the demo warehouse's in-memory engine, which answers from Python lists. These
     docstrings are the entire specification an adapter author reads, so a wrong
     one here is a defect rather than a typo.
 
@@ -353,12 +353,9 @@ class BaseAdapter(abc.ABC):
       matched — so on them the cell is that engine's own ``sum`` over an input
       holding no non-NULL value: NULL under standard SQL, and therefore a gap.
     * All four agree on that last case, the in-memory adapter included:
-      ``synthetic._aggregate`` answers ``None`` for ``sum`` / ``avg`` / ``min``
+      ``InMemorySqlAdapter`` answers ``None`` for ``sum`` / ``avg`` / ``min``
       / ``max`` over a set with no non-NULL measure, and ``count_distinct``
-      counts 0 on all four. It used to answer ``0.0`` for ``sum`` alone, so the
-      demo warehouse stored a zero where the SQL engines leave a gap — reachable,
-      because ``amount`` is in ``synthetic._EVENTS_NULLABLE`` and every
-      screen-view row carries NULL in it. Nothing pins the SQL
+      counts 0 on all four. Nothing pins the SQL
       side of the comparison by execution: the conformance fixture keeps all-NULL
       breakdown groups out by construction (``tests/conformance/dataset.py``).
     * A spec with no ``filter_sql`` is unconditional and none of this applies.
@@ -535,7 +532,7 @@ class BaseAdapter(abc.ABC):
         """``name``, already validated, as the dialect's quoted identifier.
 
         The SQL adapters' shared seam, like ``_query_top_breakdown_values_multi``:
-        every SQL adapter spells it, and the synthetic adapter builds no SQL.
+        every SQL adapter spells it, and the in-memory adapter builds no SQL.
         """
         raise NotImplementedError
 
@@ -1166,49 +1163,6 @@ class BaseAdapter(abc.ABC):
         """
         ...
 
-    def get_time_bucketed_breakdown_counts(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        breakdown_column: str,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
-        time_from: datetime,
-        time_to: datetime,
-        values_limit: int | None = None,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        """Time-bucketed counts grouped by one breakdown column in the database.
-
-        ``values_limit`` folds the tail into ``'Other'`` under the top-N contract
-        on :class:`BaseAdapter`.
-
-        The one-column case of :meth:`get_time_bucketed_breakdown_counts_multi`,
-        with that method's ``_breakdown_column`` cell dropped from every row.
-
-        Returns (column_names, json_value_names, rows).
-        Row layout: (
-            _bucket, _breakdown_value, _is_other,
-            col1_val, col2_val, ..., keep_json_value1, ..., count
-        ).
-        """
-        col_names, json_value_names, rows = self.get_time_bucketed_breakdown_counts_multi(
-            base_query,
-            time_column,
-            interval,
-            [breakdown_column],
-            regular_columns,
-            json_columns,
-            json_value_paths,
-            time_from,
-            time_to,
-            values_limit=values_limit,
-            limit=limit,
-        )
-        return col_names, json_value_names, [(row[0], row[2], row[3], *row[4:]) for row in rows]
-
     @abc.abstractmethod
     def get_time_bucketed_breakdown_counts_multi(
         self,
@@ -1294,7 +1248,8 @@ class BaseAdapter(abc.ABC):
     ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
         """Time-bucketed aggregate grouped by one breakdown column.
 
-        Mirrors get_time_bucketed_breakdown_counts but emits ``agg_fn`` over
+        Mirrors get_time_bucketed_breakdown_counts_multi for a single column,
+        without its ``_breakdown_column`` cell, and emits ``agg_fn`` over
         ``measure_column`` instead of ``count()``. ``values_limit`` folds the
         tail into an ``'Other'`` bucket under the top-N contract on
         :class:`BaseAdapter`, exactly like the count path.
@@ -1312,7 +1267,7 @@ class BaseAdapter(abc.ABC):
         because it carries no regular columns at all.
 
         This is therefore the ONE place the "mirrors the count path" sentence
-        above stops holding: get_time_bucketed_breakdown_counts(_multi) still
+        above stops holding: get_time_bucketed_breakdown_counts_multi still
         groups every regular column raw, breakdown included, in all four
         implementations. That is a different situation rather than the same
         defect left unfixed — the count path's consumer in
@@ -1384,7 +1339,7 @@ class BaseAdapter(abc.ABC):
 
         Real SQL-backed adapters override this with the same builder used by
         :meth:`get_time_bucketed_multi_aggregate`. Adapters without an SQL
-        representation (currently the in-memory synthetic adapter) deliberately
+        representation (currently the in-memory engine) deliberately
         keep the default error.
         """
         del base_query, time_column, interval, specs, time_from, time_to, limit

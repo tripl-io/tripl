@@ -513,9 +513,14 @@ def detect_release_regressions_by_scope(
 ) -> dict[str, ReleaseRegressionReport]:
     """Judge one release across several scope partitions under ONE verdict.
 
-    ``scope_counts_by_scope_type``: per scope type (event, event type), the
-    ``scope_counts`` mapping :func:`detect_release_regressions` takes. Returns a
-    report per scope type, keyed the same way and in the same order.
+    ``release_total_by_bucket``: per retained release, the per-bucket release
+    volume ``T(v, t)`` (project-wide, ``is_other`` excluded).
+    ``all_traffic_by_bucket``: total traffic per bucket including the "Other"
+    bucket — the denominator for the maturity share.
+    ``scope_counts_by_scope_type``: per scope type (event, event type), per scope
+    ref, per retained release, the per-bucket count. Returns a report per scope
+    type, keyed the same way and in the same order, so a suppressed comparison
+    stays distinguishable from a clean one.
 
     Whether two releases describe comparable populations is a property of the
     RELEASE. The partitions are only different estimators of it, so they get one
@@ -693,41 +698,3 @@ def _judge(
             latest_release_share=selection.release_share,
         )
     return reports
-
-
-# Sentinel key for the single-partition entry point below. Never persisted: the
-# caller unwraps the one report before the scope type means anything.
-_SOLE_SCOPE = "_sole"
-
-
-def detect_release_regressions(
-    *,
-    release_total_by_bucket: Mapping[str, Mapping[datetime, int]],
-    all_traffic_by_bucket: Mapping[datetime, int],
-    scope_counts: Mapping[str, Mapping[str, Mapping[datetime, int]]],
-    latest_bucket: datetime,
-    settings: RegressionSettings | None = None,
-) -> ReleaseRegressionReport:
-    """Detect per-scope regressions for the latest active release.
-
-    ``release_total_by_bucket``: per retained release, the per-bucket release
-    volume ``T(v, t)`` (project-wide, ``is_other`` excluded).
-    ``all_traffic_by_bucket``: total traffic per bucket including the "Other"
-    bucket — the denominator for the maturity share.
-    ``scope_counts``: per scope ref (event id or event type id), per retained
-    release, per-bucket count for that scope.
-
-    Returns a report rather than a bare list so a suppressed comparison stays
-    distinguishable from a clean one (see :class:`ReleaseRegressionReport`).
-
-    Judges one partition in isolation. Callers persisting SEVERAL partitions of
-    the same release must use :func:`detect_release_regressions_by_scope`, which
-    holds them to a single comparability verdict.
-    """
-    return detect_release_regressions_by_scope(
-        release_total_by_bucket=release_total_by_bucket,
-        all_traffic_by_bucket=all_traffic_by_bucket,
-        scope_counts_by_scope_type={_SOLE_SCOPE: scope_counts},
-        latest_bucket=latest_bucket,
-        settings=settings,
-    )[_SOLE_SCOPE]

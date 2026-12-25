@@ -53,22 +53,6 @@ def _config_str_list(config: Mapping[str, object], key: str) -> list[str]:
     return [item for item in value if isinstance(item, str) and item]
 
 
-def _effective_filter_names(config: Mapping[str, object]) -> tuple[str, ...]:
-    """Effective named-filter set from a stored operand ``config``.
-
-    Reads the new ``row_filters`` list and folds in a legacy single
-    ``row_filter`` name (back-compat with configs written before multi-filter
-    support). Order is preserved and duplicates removed so the WHERE assembled
-    from it is deterministic and identical across the per-metric and batched
-    collection paths.
-    """
-    effective: list[str] = list(_config_str_list(config, "row_filters"))
-    legacy = _config_str(config, "row_filter")
-    if legacy is not None and legacy not in effective:
-        effective.append(legacy)
-    return tuple(effective)
-
-
 @dataclass(frozen=True)
 class _FactCondition:
     """One stored visual condition row after defensive config parsing."""
@@ -112,10 +96,9 @@ def _is_sql_literal_value(value: object) -> TypeGuard[_SqlLiteralValue]:
 class _FactOperand:
     """One resolved fact operand (the single metric, or one ratio side).
 
-    ``row_filters`` is the effective named-filter set (legacy single
-    ``row_filter`` already folded in), ``filter_sql`` is the optional free-text
-    WHERE fragment, and ``conditions`` are visual column/operator/value rows; all
-    are resolved to one ANDed WHERE expression at collection time.
+    ``row_filters`` are the named filters, ``filter_sql`` is the optional
+    free-text WHERE fragment, and ``conditions`` are visual column/operator/value
+    rows; all are resolved to one ANDed WHERE expression at collection time.
     """
 
     fact_table_id: uuid.UUID
@@ -139,7 +122,7 @@ def _operand_from_config(raw: Mapping[str, object]) -> _FactOperand:
         aggregation=coerce_aggregation(aggregation),
         measure_column=_config_str(raw, "measure_column"),
         distinct_column=_config_str(raw, "distinct_column"),
-        row_filters=_effective_filter_names(raw),
+        row_filters=tuple(_config_str_list(raw, "row_filters")),
         filter_sql=_config_str(raw, "filter_sql"),
         conditions=_conditions_from_config(raw),
     )

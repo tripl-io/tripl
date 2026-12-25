@@ -573,6 +573,8 @@ def _rolling_baseline_at(
     poisson: bool = False,
     signed: bool = False,
 ) -> _Baseline | None:
+    """Seasonality-blind trailing mean. Fallback for series too short to have a
+    usable phase period (brand-new scans, very sparse data)."""
     window_start = max(0, idx - settings.baseline_window_buckets)
     baseline = counts[window_start:idx]
     if len(baseline) < settings.min_history_buckets:
@@ -586,32 +588,6 @@ def _rolling_baseline_at(
         stddev, expected_count, absolute_floor=stddev_absolute_floor, poisson=poisson
     )
     return _Baseline(expected_count=expected_count, scale=stddev, effective_stddev=effective_stddev)
-
-
-def _rolling_anomaly_at(
-    counts: list[float],
-    idx: int,
-    point: SeriesPoint,
-    settings: AnomalyDetectionSettings,
-    *,
-    stddev_absolute_floor: float = 1.0,
-    poisson: bool = False,
-    signed: bool = False,
-    kind: str = "rolling",
-) -> DetectedAnomaly | None:
-    """Seasonality-blind rolling-mean z-score. Fallback for series too short to
-    have a usable phase period (brand-new scans, very sparse data)."""
-    baseline = _rolling_baseline_at(
-        counts,
-        idx,
-        settings,
-        stddev_absolute_floor=stddev_absolute_floor,
-        poisson=poisson,
-        signed=signed,
-    )
-    if baseline is None:
-        return None
-    return _score_against_baseline(point, baseline, settings, kind=kind)
 
 
 def _phase_level_window(interval: timedelta, period: int) -> int:
@@ -709,6 +685,12 @@ def _phase_baseline_at(
     poisson: bool = False,
     signed: bool = False,
 ) -> _Baseline | None:
+    """The bucket's expectation from the same phase (e.g. same hour-of-week) of
+    prior cycles, re-leveled to the CURRENT level. Median + MAD are robust to past
+    anomalies and sharp seasonal shapes; the plain same-phase median would lag a
+    sustained level shift by the cycles it spans. An all-zero or signed history has
+    no safe level to divide by and uses that plain median
+    (:func:`_seasonal_factors`)."""
     same_phase = [counts[j] for j in _same_phase_indices(slots, idx, period)]
     if not same_phase:
         return None
@@ -734,51 +716,6 @@ def _phase_baseline_at(
         poisson=poisson,
     )
     return _Baseline(expected_count=expected_count, scale=scale, effective_stddev=effective_stddev)
-
-
-def _phase_anomaly_at(
-    counts: list[float],
-    slots: Sequence[int],
-    idx: int,
-    point: SeriesPoint,
-    period: int,
-    settings: AnomalyDetectionSettings,
-    *,
-    level_window: int,
-    stddev_absolute_floor: float = 1.0,
-    poisson: bool = False,
-    signed: bool = False,
-    kind: str = "phase",
-) -> DetectedAnomaly | None:
-    """Compare a bucket to the robust distribution of the same phase (e.g. same
-    hour-of-week) over prior cycles. median + MAD are robust to past anomalies
-    and to sharp seasonal shapes, so recurring troughs/peaks score ~0 instead of
-    tripping every cycle.
-
-    The expectation is re-leveled to the CURRENT level: the plain
-    same-phase median lags a sustained level shift because its history spans up
-    to ``_MIN_PHASE_CYCLES`` cycles, so a stepped-but-stable series would flag
-    every bucket for ~1.5 cycles. Normalizing each same-phase count by its own
-    cycle level and re-applying the median factor to the current level tracks the
-    shift, while a genuine one-bucket spike still stands out (the current level,
-    a trailing full short cycle, barely moves). Degenerate all-zero history falls
-    back to the raw same-phase median, so brand-new series behave as before — and
-    so does a SIGNED series, whose level is not a safe divisor at all (see
-    :func:`_seasonal_factors`)."""
-    baseline = _phase_baseline_at(
-        counts,
-        slots,
-        idx,
-        period,
-        settings,
-        level_window=level_window,
-        stddev_absolute_floor=stddev_absolute_floor,
-        poisson=poisson,
-        signed=signed,
-    )
-    if baseline is None:
-        return None
-    return _score_against_baseline(point, baseline, settings, kind=kind)
 
 
 class LevelShift(NamedTuple):

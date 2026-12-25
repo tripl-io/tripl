@@ -111,8 +111,7 @@ describe('fact definition load→save round trip', () => {
     ['a string boolean', { conditions: [{ column: 'is_trial', operator: 'eq', value: 'true' }] }],
     ['a numeric in list', { conditions: [{ column: 'amount', operator: 'in', value: [1, 2] }] }],
     ['a valueless operator with a null value', { conditions: [{ column: 'country', operator: 'is_null', value: null }] }],
-    ['a legacy row_filter', { row_filter: 'exclude_test' }],
-    ['a legacy row_filter already listed', { row_filters: ['a', 'exclude_test'], row_filter: 'exclude_test' }],
+    ['named row filters', { row_filters: ['a', 'exclude_test'] }],
   ]
 
   it.each(stored)('sends %s back as stored', (_label, config) => {
@@ -143,7 +142,7 @@ describe('fact definition load→save round trip', () => {
           filter_sql: '(a = 1) and (b = 2)',
           conditions: [{ column: 'country', operator: 'not_in', value: 'US' }],
         },
-        denominator: { fact_table_id: 'ft-2', aggregation: 'count', row_filter: 'completed' },
+        denominator: { fact_table_id: 'ft-2', aggregation: 'count', row_filters: ['completed'] },
       }),
       composition: 'ratio',
       aggregation: 'sum',

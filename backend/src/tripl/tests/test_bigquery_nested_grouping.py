@@ -161,10 +161,6 @@ def _call(adapter: BigQueryAdapter, method: str) -> None:
             _FROM,
             _TO,
         )
-    elif method == "get_time_bucketed_breakdown_counts":
-        adapter.get_time_bucketed_breakdown_counts(
-            _BASE, "time", "1d", "event_name", reg, nested, paths, _FROM, _TO
-        )
     elif method == "get_time_bucketed_breakdown_counts_multi":
         adapter.get_time_bucketed_breakdown_counts_multi(
             _BASE, "time", "1d", ["event_name"], reg, nested, paths, _FROM, _TO
@@ -178,7 +174,6 @@ _NESTED_METHODS = [
     "get_time_bucketed_counts",
     "get_time_bucketed_aggregate",
     "get_time_bucketed_aggregate_breakdown",
-    "get_time_bucketed_breakdown_counts",
     "get_time_bucketed_breakdown_counts_multi",
 ]
 

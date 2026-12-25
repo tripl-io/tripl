@@ -708,7 +708,7 @@ _LEGACY_SETTINGS_ORG_STATE_KEY = "legacy_settings_org_id"
 async def legacy_settings_org_id(
     request: Request, session: AsyncSession, user: User
 ) -> uuid.UUID | None:
-    """The organization the legacy ``/settings`` acts in for its org fields (F20 PR9).
+    """The organization the org-free ``/settings`` reads answer for (F20 PR9).
 
     ``/settings`` is org-free (no organization is bound for it), so it resolves
     one itself, with the legacy-path rule: the default organization on a
@@ -741,10 +741,10 @@ async def legacy_settings_org_id(
 
 
 async def is_settings_admin(request: Request, session: AsyncSession, user: User) -> bool:
-    """Whether ``user`` may use the legacy combined ``/settings``.
+    """Whether ``user`` is a settings admin of ``/settings``.
 
-    A platform admin, or an owner/admin of the organization the legacy route
-    acts in (:func:`legacy_settings_org_id`): the default organization when
+    A platform admin, or an owner/admin of the organization the route
+    answers for (:func:`legacy_settings_org_id`): the default organization when
     self-hosted, the user's only organization when hosted.
     """
     if user.is_platform_admin:
@@ -760,12 +760,7 @@ async def is_settings_admin(request: Request, session: AsyncSession, user: User)
 async def get_settings_admin_user(
     request: Request, session: SessionDep, user: CurrentUserDep
 ) -> User:
-    """The gate of ``/settings``: :func:`is_settings_admin`, session only.
-
-    Operator fields inside a settings write additionally need
-    :func:`require_platform_admin`'s check, and organization fields an admin
-    role in the resolved organization; the route applies both to the payload.
-    """
+    """The admin gate of ``/settings``: :func:`is_settings_admin`, session only."""
     require_write_scope(request)
     require_browser_session(request, OWNER_SESSION_REQUIRED)
     if not await is_settings_admin(request, session, user):

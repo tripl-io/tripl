@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl import extensions
+from tripl.core.adapters.errors import WarehouseCapabilityError
 from tripl.models.data_source import DataSource
 from tripl.models.user import User
 from tripl.schemas.data_source_schema import (
@@ -98,4 +99,7 @@ def _run_schema_introspection(ds: DataSource) -> DataSourceSchemaResponse:
 
 async def get_schema_tables(session: AsyncSession, ds_id: uuid.UUID) -> DataSourceSchemaResponse:
     ds = await _fetch_data_source(session, ds_id)
-    return await asyncio.to_thread(_run_schema_introspection, ds)
+    try:
+        return await asyncio.to_thread(_run_schema_introspection, ds)
+    except WarehouseCapabilityError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc

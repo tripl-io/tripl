@@ -75,7 +75,6 @@ class _Planner:
         main: Mapping[str, Any],
         branch: Mapping[str, Any],
         choice_of: Callable[[dict[str, Any]], Choice | None],
-        origins_complete: bool,
         *,
         slots: Mapping[str, list[Slot]],
         refs: References,
@@ -87,7 +86,6 @@ class _Planner:
         self.main = main
         self.branch = branch
         self.choice_of = choice_of
-        self.origins_complete = origins_complete
         self.slots = slots
         # Every reference spelled by identity (``_plan_branch_three_way_refs``):
         # what the comparisons read, so a rename is never an edit.
@@ -717,7 +715,6 @@ def plan_three_way(
             main,
             branch,
             choice_of,
-            origins_complete,
             slots=slots,
             refs=refs,
             kept=first.kept_found if first is not None else (),

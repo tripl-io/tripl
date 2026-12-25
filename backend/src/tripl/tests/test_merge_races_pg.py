@@ -449,8 +449,8 @@ async def test_a_reply_posted_mid_merge_follows_its_question_to_main(
     gate = _Gate()
     monkeypatch.setattr(
         plan_branch_merge_service,
-        "_move_event_threads_to_main",
-        gate.after(plan_branch_merge_service._move_event_threads_to_main),
+        "move_event_threads",
+        gate.after(plan_branch_merge_service.move_event_threads),
     )
 
     merge = asyncio.create_task(client.post(f"/api/v1/projects/{slug}/branches/{branch_id}/merge"))

@@ -250,7 +250,7 @@ docker compose up -d --scale worker=3
 ```
 
 Account for the extra database connections (each worker child holds a small pool
-tuned by `worker_db_pool_size` / `worker_db_max_overflow`) when sizing
+tuned by `WORKER_DB_POOL_SIZE` / `WORKER_DB_MAX_OVERFLOW`) when sizing
 PostgreSQL `max_connections`. Long tasks are bounded by per-task soft
 (`SIGUSR1` → `SoftTimeLimitExceeded`, allows cleanup) and hard (`SIGKILL`)
 timeouts.

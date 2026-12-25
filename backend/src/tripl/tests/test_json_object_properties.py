@@ -20,7 +20,6 @@ from sqlalchemy.orm import Session
 from tripl.core.adapters.base import ColumnInfo
 from tripl.core.adapters.clickhouse import ClickHouseAdapter
 from tripl.core.adapters.postgres import PostgresAdapter
-from tripl.core.adapters.synthetic import SyntheticAdapter
 from tripl.core.analyzers._event_generator_variables import SCAN_PROVENANCE_DESCRIPTION
 from tripl.core.analyzers.cardinality import BreakdownAnalysis, CardinalityResult
 from tripl.core.analyzers.event_generator import generate_events
@@ -48,6 +47,7 @@ from tripl.models.property_drift import PropertyDrift, PropertyDriftKind
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
 from tripl.models.variable_value import VariableValue
+from tripl.tests._memory_rows import RowsAdapter
 from tripl.worker.variable_sweep import retire_unused_variables
 
 # --- The fold ------------------------------------------------------------------
@@ -565,7 +565,7 @@ def test_the_export_reads_an_object_property_whole() -> None:
 
 
 def test_the_fallback_sampler_reports_objects_only_when_asked() -> None:
-    adapter = object.__new__(SyntheticAdapter)
+    adapter = RowsAdapter()
     rows = [
         (json.dumps({"user": {"id": "u1", "plan": "pro"}, "screen": "home"}),),
         (json.dumps({"user": {"id": "u2"}}),),

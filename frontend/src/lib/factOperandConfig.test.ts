@@ -37,12 +37,6 @@ describe('readFactOperandConfig', () => {
     })
   })
 
-  it('folds a legacy single row_filter into the named filters', () => {
-    expect(readFactOperandConfig({ row_filter: 'legacy' }).rowFilters).toEqual(['legacy'])
-    expect(readFactOperandConfig({ row_filters: ['legacy'], row_filter: 'legacy' }).rowFilters)
-      .toEqual(['legacy'])
-  })
-
   it('takes a single metric’s table and aggregation from the definition row', () => {
     const operand = readFactOperandConfig(
       { measure_column: 'amount' },
@@ -57,7 +51,7 @@ describe('readFactOperandConfig', () => {
         fact_table_id: 'ft-1',
         aggregation: 'count_distinct',
         distinct_column: 'user_id',
-        row_filter: 'completed',
+        row_filters: ['completed'],
         conditions: [{ column: 'user_id', operator: 'is_not_null', value: null }],
       }),
     )

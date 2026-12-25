@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
-from tripl.tests._pagerduty_teams import _capture_enqueue, _capture_pagerduty, _seed_delivery
+from tripl.tests._pagerduty_teams import _capture_pagerduty, _queued_resolves, _seed_delivery
 from tripl.worker.tasks import alerts, alerts_pagerduty
 
 
@@ -27,11 +27,12 @@ def test_a_recorded_key_is_queued_and_resolved_in_every_status(
         session.commit()
         project_id = delivery.project_id
 
-    queued = _capture_enqueue(monkeypatch)
     with sync_session_factory() as session:
         alerts_pagerduty.queue_pagerduty_resolves(session, project_id, [paged, unsent])
         session.commit()
-    assert len(queued) == 1
+    assert _queued_resolves(sync_session_factory) == [
+        [str(project_id), sorted([str(paged), str(unsent)])]
+    ]
 
     posted = _capture_pagerduty(monkeypatch)
     alerts.resolve_pagerduty_incidents.run(str(project_id), [str(paged), str(unsent)])

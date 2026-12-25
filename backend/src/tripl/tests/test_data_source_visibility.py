@@ -206,18 +206,14 @@ async def test_viewer_cannot_enumerate_the_warehouse_schema(stand) -> None:
     schema = await viewer.get(f"/api/v1/data-sources/{ds_id}/schema")
     assert schema.status_code == 403
 
-    stats = await viewer.get(f"/api/v1/data-sources/{ds_id}/stats")
-    assert stats.status_code == 403
-
 
 @pytest.mark.asyncio
-async def test_editor_keeps_schema_access_but_not_stats(stand, monkeypatch) -> None:
+async def test_editor_keeps_schema_access(stand, monkeypatch) -> None:
     """Editors author scans, metrics and fact tables, so they still need /schema.
 
     Pins the boundary deliberately: locking /schema to owner-only would silently
     break the column pickers in the scan form, the metric form and the
-    fact-table form, all of which are editor surfaces. /stats has no consumer at
-    all, so it stays owner-only.
+    fact-table form, all of which are editor surfaces.
 
     The schema service is stubbed for the success path: reaching the handler at
     all means dialling the deliberately unreachable fixture warehouse, and the
@@ -235,9 +231,6 @@ async def test_editor_keeps_schema_access_but_not_stats(stand, monkeypatch) -> N
 
     schema = await editor.get(f"/api/v1/data-sources/{ds_id}/schema")
     assert schema.status_code == 200
-
-    stats = await editor.get(f"/api/v1/data-sources/{ds_id}/stats")
-    assert stats.status_code == 403
 
 
 @pytest.mark.asyncio

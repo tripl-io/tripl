@@ -43,7 +43,7 @@ import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_, delete, func, or_, select, text, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from tripl.config import settings
@@ -133,7 +133,6 @@ def prune_demo_history(now: datetime | None = None) -> dict[str, object]:
         session.rollback()
         for project_id, slug in candidates:
             try:
-                _acquire_project_xact_lock(session, project_id)
                 _prune_retention(session, project_id, cutoff)
                 session.commit()
                 pruned += 1
@@ -151,19 +150,6 @@ def prune_demo_history(now: datetime | None = None) -> dict[str, object]:
     finally:
         release_advisory_lock(lock_conn, _PRUNE_DEMOS_ADVISORY_LOCK_KEY, name="prune_demo_history")
         session.close()
-
-
-def _acquire_project_xact_lock(session: Session, project_id: uuid.UUID) -> None:
-    """Take a per-project transaction advisory lock so two workers can't interleave.
-
-    No-op off PostgreSQL (SQLite tests have no advisory locks). The lock
-    auto-releases when the transaction commits/rolls back.
-    """
-    bind = session.bind
-    if bind is None or bind.dialect.name != "postgresql":
-        return
-    key = int.from_bytes(project_id.bytes[:8], "big", signed=True)
-    session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
 
 
 def _prune_retention(session: Session, project_id: uuid.UUID, cutoff: datetime) -> None:

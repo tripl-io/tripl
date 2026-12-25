@@ -282,7 +282,7 @@ async def test_saving_a_scan_created_variable_resends_its_bindings(client: Async
     slug = "b13-resave"
     await _project_via_api(client, slug)
     created = await client.post(
-        f"/api/v1/projects/{slug}/variables", json={"name": "os", "variable_type": "string"}
+        f"/api/v1/projects/{slug}/properties", json={"name": "os", "variable_type": "string"}
     )
     assert created.status_code == 201
     variable_id = created.json()["id"]
@@ -294,13 +294,13 @@ async def test_saving_a_scan_created_variable_resends_its_bindings(client: Async
         await session.commit()
 
     unchanged = await client.patch(
-        f"/api/v1/projects/{slug}/variables/{variable_id}",
+        f"/api/v1/projects/{slug}/properties/{variable_id}",
         json={"name": "os", "description": "documented", "bindings": ["props.$os"]},
     )
     assert unchanged.status_code == 200, unchanged.text
 
     added = await client.patch(
-        f"/api/v1/projects/{slug}/variables/{variable_id}",
+        f"/api/v1/projects/{slug}/properties/{variable_id}",
         json={"bindings": ["props.$os", "props.$browser"]},
     )
     assert added.status_code == 422
@@ -313,7 +313,7 @@ async def test_saving_a_scan_created_variable_resends_its_bindings(client: Async
 async def test_tokens_cannot_be_claimed_by_two_variables(client: AsyncClient) -> None:
     slug = "b13-tokens"
     await _project_via_api(client, slug)
-    base = f"/api/v1/projects/{slug}/variables"
+    base = f"/api/v1/projects/{slug}/properties"
     screen = await client.post(base, json={"name": "screen", "variable_type": "string"})
     assert screen.status_code == 201
 

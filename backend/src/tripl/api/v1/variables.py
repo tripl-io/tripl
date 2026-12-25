@@ -1,9 +1,7 @@
-import re
 import uuid
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query
-from fastapi.routing import APIRoute
 
 from tripl.api.deps import BranchIdDep, EditorUserDep, SessionDep, hold_main_for_a_write
 from tripl.api.v1.events import bulk_event_audit_payload
@@ -48,7 +46,7 @@ from tripl.services import (
     variable_value_service,
 )
 
-router = APIRouter(prefix="/projects/{slug}/variables", tags=["variables"])
+router = APIRouter(prefix="/projects/{slug}/properties", tags=["properties"])
 
 DEFAULT_PAGE_SIZE = 200
 MAX_PAGE_SIZE = 5000
@@ -81,7 +79,7 @@ def _bulk_variable_audit_payload(deleted: list[tuple[uuid.UUID, str]]) -> dict[s
 
 
 @router.post("/bulk-update", status_code=204)
-async def bulk_update_variables(
+async def bulk_update_properties(
     session: SessionDep,
     slug: str,
     data: VariableBulkUpdate,
@@ -101,7 +99,7 @@ async def bulk_update_variables(
 
 
 @router.post("/bulk-delete", status_code=204)
-async def bulk_delete_variables(
+async def bulk_delete_properties(
     session: SessionDep,
     slug: str,
     data: VariableBulkDelete,
@@ -223,7 +221,7 @@ async def apply_value_drift_action(
 
 
 @router.get("", response_model=VariableListResponse)
-async def list_variables(
+async def list_properties(
     session: SessionDep,
     slug: str,
     branch_id: BranchIdDep,
@@ -252,7 +250,7 @@ async def list_variables(
 
 
 @router.post("", response_model=VariableResponse, status_code=201)
-async def create_variable(
+async def create_property(
     session: SessionDep,
     slug: str,
     data: VariableCreate,
@@ -274,7 +272,7 @@ async def create_variable(
 
 
 @router.get("/{variable_id}/values", response_model=list[VariableValueContextResponse])
-async def list_variable_values(
+async def list_property_values(
     session: SessionDep,
     slug: str,
     variable_id: uuid.UUID,
@@ -284,7 +282,7 @@ async def list_variable_values(
 
 
 @router.delete("/{variable_id}/values", status_code=204)
-async def clear_variable_values(
+async def clear_property_values(
     session: SessionDep,
     slug: str,
     variable_id: uuid.UUID,
@@ -476,7 +474,7 @@ async def delete_event_override(
 
 
 @router.patch("/{variable_id}", response_model=VariableResponse)
-async def update_variable(
+async def update_property(
     session: SessionDep,
     slug: str,
     variable_id: uuid.UUID,
@@ -520,7 +518,7 @@ async def update_variable(
 
 
 @router.delete("/{variable_id}", status_code=204)
-async def delete_variable(
+async def delete_property(
     session: SessionDep,
     slug: str,
     variable_id: uuid.UUID,
@@ -539,48 +537,3 @@ async def delete_variable(
         target_name=name,
         project_slug=slug,
     )
-
-
-_VARIABLE_WORD = re.compile(r"([Vv])ariable(s?)")
-
-
-def _in_property_words(text: str) -> str:
-    """``text`` with the product's word: "variable(s)" becomes "property" / "properties"."""
-    return _VARIABLE_WORD.sub(
-        lambda match: ("P" if match[1] == "V" else "p") + ("roperties" if match[2] else "roperty"),
-        text,
-    )
-
-
-def _properties_router() -> APIRouter:
-    """Every route above again under ``/properties``, the name the product uses (F23).
-
-    A property IS a variable (owner decision 1); only the word changed. The
-    ``/variables`` paths are marked deprecated in the OpenAPI document and stay
-    until the oldest supported CLI and MCP server call ``/properties``, so an
-    older client or an agent pinned to them keeps working.
-
-    Each copy is named in the product's word too (``list_variables`` becomes
-    ``list_properties``), so the reference shows "List Properties" and the
-    operation id has the same shape as every other route's.
-    """
-    aliased = APIRouter()
-    for route in list(router.routes):
-        assert isinstance(route, APIRoute)
-        aliased.add_api_route(
-            route.path.replace("/projects/{slug}/variables", "/projects/{slug}/properties", 1),
-            route.endpoint,
-            methods=sorted(route.methods or ()),
-            response_model=route.response_model,
-            status_code=route.status_code,
-            summary=None if route.summary is None else _in_property_words(route.summary),
-            description=route.description,
-            response_description=route.response_description,
-            name=_in_property_words(route.name),
-            tags=["properties"],
-        )
-        route.deprecated = True
-    return aliased
-
-
-properties_router = _properties_router()

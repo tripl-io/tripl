@@ -25,7 +25,6 @@ from pydantic import ValidationError
 
 from tripl.core import safe_regex
 from tripl.core.adapters.base import ColumnInfo, FieldContractExpectation
-from tripl.core.adapters.synthetic import SyntheticAdapter
 from tripl.core.analyzers._event_generator_merge import group_rule_guard
 from tripl.core.analyzers.cardinality import BreakdownAnalysis, CardinalityResult
 from tripl.core.analyzers.event_generator import apply_event_group_rules
@@ -51,6 +50,7 @@ from tripl.services.version_activation import (
     is_prerelease_version,
     released_versions,
 )
+from tripl.tests._memory_rows import RowsAdapter
 
 #: Exponential under backtracking: every split of the run of ``a`` into ``a``
 #: and ``aa`` is tried before the ``!`` fails the anchor.
@@ -433,7 +433,7 @@ async def test_validate_route_returns_an_unevaluable_finding_instead_of_stalling
 # ---------------------------------------------------------------------------
 
 
-class _RowsAdapter(SyntheticAdapter):
+class _RowsAdapter(RowsAdapter):
     """The Python fallback over fixed rows, with the default (Python) regex probe."""
 
     def __init__(self, rows: list[tuple[object, ...]]) -> None:  # no dataset needed

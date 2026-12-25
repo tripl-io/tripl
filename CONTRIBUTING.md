@@ -515,8 +515,8 @@ Provider-agnostic, framework-agnostic logic lives in
 - `core/adapters/` — warehouse connectors, one module or module family per
   engine (`clickhouse.py`, `postgres.py`, `greenplum.py`, `redshift.py`,
   `bigquery.py`, `databricks*.py`, `snowflake*.py`, `trino*.py`, `athena*.py`,
-  `demo_postgres.py` and `demo_memory.py` for the demo warehouse, and
-  `synthetic.py` for demo projects built before it) behind a shared `base.py`
+  `demo_postgres.py` and `demo_memory.py` for the demo warehouse, the latter
+  over the query engine in `memory_sql.py`) behind a shared `base.py`
   interface and a `registry.py`. The SQL engines share `dialect_sql_adapter.py`.
 - `core/analyzers/` — scan and quality logic: cardinality analysis, event/
   variable generation, anomaly detection, distribution drift, release

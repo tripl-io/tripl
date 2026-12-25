@@ -44,6 +44,7 @@ import type { StreamStatus } from './pollingPolicy'
 import { PROJECT_EVENT_TYPES, invalidateForEvent, isProjectEventType } from './invalidationMap'
 import { orgScopedPath } from '@/api/client'
 import { useActiveOrg } from '@/components/active-org-context'
+import { projectKey } from '@/lib/queryKeys'
 
 const BASE_BACKOFF_MS = 1000
 const MAX_BACKOFF_MS = 30_000
@@ -196,6 +197,8 @@ export function useProjectEventStream(slug: string | undefined): StreamStatus {
     const resyncAll = () => {
       pendingReplayRef.current = null
       for (const type of PROJECT_EVENT_TYPES) invalidateForEvent(queryClient, type, slug)
+      // No event names the project itself, so only a resync refreshes it.
+      void queryClient.invalidateQueries({ queryKey: projectKey(slug) })
     }
 
     const handleProjectEvent = (event: MessageEvent) => {

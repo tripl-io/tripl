@@ -287,7 +287,7 @@ async def test_project_summary_counts(client: AsyncClient):
     assert archived_event_resp.status_code == 201
 
     variable_resp = await client.post(
-        f"/api/v1/projects/{slug}/variables",
+        f"/api/v1/projects/{slug}/properties",
         json={"name": "user_id", "variable_type": "string"},
     )
     assert variable_resp.status_code == 201
@@ -698,7 +698,7 @@ async def test_project_summary_variable_count_counts_distinct_variables(client: 
         event_ids.append(uuid.UUID(event_resp.json()["id"]))
 
     variable_resp = await client.post(
-        f"/api/v1/projects/{slug}/variables",
+        f"/api/v1/projects/{slug}/properties",
         json={"name": "spot_id", "variable_type": "string"},
     )
     assert variable_resp.status_code == 201
@@ -950,7 +950,7 @@ async def test_project_summary_plan_counts_unchanged_by_plan_branch(client: Asyn
         assert event_resp.status_code == 201
 
     variable_resp = await client.post(
-        f"/api/v1/projects/{slug}/variables",
+        f"/api/v1/projects/{slug}/properties",
         json={"name": "user_id", "variable_type": "string"},
     )
     assert variable_resp.status_code == 201

@@ -341,10 +341,9 @@ async def impact_response(
     """What each planned change would affect, one hop. Reads only; refuses nothing.
 
     Always depth 1: a confirm dialog lists what the change touches directly,
-    and two hops over a 200-change batch was the expensive path. The
-    request's ``depth`` is accepted and ignored (``ImpactRequest``). One
-    ``Scope`` serves the whole batch, so the project-wide tables, the branch
-    variables and the event rows (primed up front) are each read once.
+    and two hops over a 200-change batch is expensive. One ``Scope`` serves the
+    whole batch, so the project-wide tables, the branch variables and the event
+    rows (primed up front) are each read once.
     """
     scope = await _scope(session, project_id, branch_id, slug)
     await scope.prime_events(change.id for change in changes if change.kind == "event")

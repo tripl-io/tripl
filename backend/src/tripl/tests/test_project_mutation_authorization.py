@@ -124,7 +124,7 @@ async def actors() -> AsyncGenerator[Actors]:
 # (method, path suffix, json body)
 MUTATION_ROUTES = [
     ("POST", "event-types", {"name": "pv", "display_name": "Page View"}),
-    ("POST", "variables", {"name": "plan", "display_name": "Plan", "value_type": "string"}),
+    ("POST", "properties", {"name": "plan", "display_name": "Plan", "value_type": "string"}),
     ("POST", "meta-fields", {"name": "team", "label": "Team", "field_type": "string"}),
     ("POST", "annotations", {"bucket": "2026-01-01T00:00:00Z", "label": "deploy"}),
     ("POST", "branches", {"name": "feature-x"}),

@@ -147,7 +147,7 @@ async def test_expired_snoozes_rejoin_schema_and_variable_open_counts(
     )
     assert second_event.status_code == 201, second_event.text
     variable = await client.post(
-        f"/api/v1/projects/{slug}/variables",
+        f"/api/v1/projects/{slug}/properties",
         json={"name": "variant", "allowed_values": ["a"]},
     )
     assert variable.status_code == 201, variable.text
@@ -201,9 +201,9 @@ async def test_expired_snoozes_rejoin_schema_and_variable_open_counts(
         "future",
         "without_deadline",
     }
-    variables = await client.get(f"/api/v1/projects/{slug}/variables")
+    variables = await client.get(f"/api/v1/projects/{slug}/properties")
     assert variables.status_code == 200, variables.text
     assert variables.json()["items"][0]["open_drift_count"] == 2
-    value_list = await client.get(f"/api/v1/projects/{slug}/variables/drifts")
+    value_list = await client.get(f"/api/v1/projects/{slug}/properties/drifts")
     assert value_list.status_code == 200, value_list.text
     assert value_list.json()["total"] == 2

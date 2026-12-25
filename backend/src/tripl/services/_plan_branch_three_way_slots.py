@@ -65,7 +65,7 @@ def build_slots(
     branch: Mapping[str, Any],
     *,
     origins_complete: bool,
-    blockers: list[dict[str, Any]] | None = None,
+    blockers: list[dict[str, Any]],
 ) -> list[Slot]:
     """Every entity of one type, placed on the three sides.
 
@@ -135,11 +135,10 @@ def build_slots(
         ambiguous_keys.add(amb_key)
         unknown.update(id(item) for item in olds)
 
-    if blockers is not None:
-        # Local import: the checks module reads this one.
-        from tripl.services._plan_branch_update_checks import ambiguous_main_changes
+    # Local import: the checks module reads this one.
+    from tripl.services._plan_branch_update_checks import ambiguous_main_changes
 
-        ambiguous_main_changes(entity_type, branch_side.ambiguous, slot_of, main_added, blockers)
+    ambiguous_main_changes(entity_type, branch_side.ambiguous, slot_of, main_added, blockers)
 
     slots = [slot for item_id, slot in slot_of.items() if item_id not in unknown]
     main_counts = Counter(key(row) for row in main_added)

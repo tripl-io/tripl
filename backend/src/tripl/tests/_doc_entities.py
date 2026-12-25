@@ -53,7 +53,7 @@ async def seed_entities(client: AsyncClient, slug: str) -> dict[str, str]:
             },
         )
     )
-    variable = await _ok(await client.post(f"{base}/variables", json={"name": "plan_tier"}))
+    variable = await _ok(await client.post(f"{base}/properties", json={"name": "plan_tier"}))
     branch = await _ok(await client.post(f"{base}/branches", json={"name": "feature-onboarding"}))
     destination = await _ok(
         await client.post(

@@ -183,7 +183,7 @@ async def test_field_value_response_says_whether_scans_still_maintain_it(client:
 async def test_event_mutations_warn_for_unknown_template_tokens(client: AsyncClient):
     et_id, field_id, meta_id = await _setup_events(client, "ev-template-warnings")
     variable_response = await client.post(
-        "/api/v1/projects/ev-template-warnings/variables",
+        "/api/v1/projects/ev-template-warnings/properties",
         json={"name": "variant", "bindings": ["payload.variant"]},
     )
     assert variable_response.status_code == 201
@@ -227,7 +227,7 @@ async def test_event_mutations_warn_for_unknown_template_tokens(client: AsyncCli
 async def test_event_responses_include_variable_value_contexts(client: AsyncClient):
     et_id, field_id, _ = await _setup_events(client, "ev-var-values")
     variable_resp = await client.post(
-        "/api/v1/projects/ev-var-values/variables",
+        "/api/v1/projects/ev-var-values/properties",
         json={"name": "user_id", "variable_type": "string"},
     )
     event_resp = await client.post(
@@ -278,7 +278,7 @@ async def test_event_responses_include_variable_value_contexts(client: AsyncClie
 async def test_update_event_preserves_variable_value_contexts(client: AsyncClient):
     et_id, field_id, _ = await _setup_events(client, "ev-var-keep")
     variable_resp = await client.post(
-        "/api/v1/projects/ev-var-keep/variables",
+        "/api/v1/projects/ev-var-keep/properties",
         json={"name": "user_id", "variable_type": "string"},
     )
     event_resp = await client.post(

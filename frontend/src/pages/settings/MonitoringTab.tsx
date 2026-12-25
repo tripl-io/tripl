@@ -533,7 +533,7 @@ export function MonitoringTab({ slug }: { slug: string }) {
               lead="What counts as unusual enough to raise a signal."
             >
               {/* The two settings that decide whether anything is flagged at all:
-                  `_rolling_anomaly_at` skips a bucket whose
+                  the detector skips a bucket whose
                   baseline expects fewer than min_expected_count, then flags it
                   only when |z| reaches the sigma threshold. */}
               <SettingField

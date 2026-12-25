@@ -544,16 +544,16 @@ async def test_revert_restores_a_variables_documented_values(client: AsyncClient
     slug = "revert-variable"
     await _seed(client, slug)
     created = await client.post(
-        f"/api/v1/projects/{slug}/variables",
+        f"/api/v1/projects/{slug}/properties",
         json={"name": "currency", "variable_type": "string", "allowed_values": ["USD"]},
     )
     assert created.status_code == 201
     branch_id = await _branch(client, slug)
 
-    variables = await client.get(f"/api/v1/projects/{slug}/variables?branch={branch_id}")
+    variables = await client.get(f"/api/v1/projects/{slug}/properties?branch={branch_id}")
     branch_var = next(v for v in variables.json()["items"] if v["name"] == "currency")
     await client.patch(
-        f"/api/v1/projects/{slug}/variables/{branch_var['id']}?branch={branch_id}",
+        f"/api/v1/projects/{slug}/properties/{branch_var['id']}?branch={branch_id}",
         json={"allowed_values": ["USD", "EUR"]},
     )
 
@@ -567,7 +567,7 @@ async def test_revert_restores_a_variables_documented_values(client: AsyncClient
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["entries"] == []
-    variables = await client.get(f"/api/v1/projects/{slug}/variables?branch={branch_id}")
+    variables = await client.get(f"/api/v1/projects/{slug}/properties?branch={branch_id}")
     restored = next(v for v in variables.json()["items"] if v["name"] == "currency")
     assert restored["allowed_values"] == ["USD"]
 
@@ -577,7 +577,7 @@ async def test_revert_rebuilds_a_deleted_variable(client: AsyncClient) -> None:
     slug = "revert-removed-variable"
     await _seed(client, slug)
     created = await client.post(
-        f"/api/v1/projects/{slug}/variables",
+        f"/api/v1/projects/{slug}/properties",
         json={
             "name": "currency",
             "variable_type": "string",
@@ -588,10 +588,10 @@ async def test_revert_rebuilds_a_deleted_variable(client: AsyncClient) -> None:
     assert created.status_code == 201
     branch_id = await _branch(client, slug)
 
-    variables = await client.get(f"/api/v1/projects/{slug}/variables?branch={branch_id}")
+    variables = await client.get(f"/api/v1/projects/{slug}/properties?branch={branch_id}")
     branch_var = next(v for v in variables.json()["items"] if v["name"] == "currency")
     deleted = await client.delete(
-        f"/api/v1/projects/{slug}/variables/{branch_var['id']}?branch={branch_id}"
+        f"/api/v1/projects/{slug}/properties/{branch_var['id']}?branch={branch_id}"
     )
     assert deleted.status_code == 204
 
@@ -599,7 +599,7 @@ async def test_revert_rebuilds_a_deleted_variable(client: AsyncClient) -> None:
     assert resp.status_code == 200, resp.text
     assert resp.json()["entries"] == []
 
-    variables = await client.get(f"/api/v1/projects/{slug}/variables?branch={branch_id}")
+    variables = await client.get(f"/api/v1/projects/{slug}/properties?branch={branch_id}")
     restored = next(v for v in variables.json()["items"] if v["name"] == "currency")
     assert restored["allowed_values"] == ["USD"]
     assert restored["bindings"] == ["page_data.currency"]

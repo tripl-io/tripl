@@ -10,7 +10,6 @@ from tripl.schemas.fact_table import FactTableRowFilter, FactTableUpdate
 from tripl.schemas.metric_definition import FactCondition, FactMetricDefinition, FactOperand
 from tripl.services.metric_definition_service import _validate_fact_condition_type
 from tripl.services.metric_preview_service import (
-    MAX_GENERATED_AGGREGATE_SPECS,
     MAX_GENERATED_SQL_CHARS,
     MAX_GENERATED_SQL_QUERIES,
     MAX_SAVED_FACT_FILTERS,
@@ -210,14 +209,6 @@ def test_generated_sql_preview_caps_statement_count_and_payload_size() -> None:
     with pytest.raises(HTTPException, match="character preview limit") as size_error:
         _consume_generated_sql_size(MAX_GENERATED_SQL_CHARS, "x")
     assert size_error.value.status_code == 422
-
-    with pytest.raises(HTTPException, match="aggregate preview limit") as spec_error:
-        _ensure_generated_sql_compile_budget(
-            current_chars=0,
-            base_query="SELECT 1",
-            filter_sqls=[None] * (MAX_GENERATED_AGGREGATE_SPECS + 1),
-        )
-    assert spec_error.value.status_code == 422
 
     with pytest.raises(HTTPException, match="inputs exceed") as input_error:
         _ensure_generated_sql_compile_budget(

@@ -361,10 +361,8 @@ def test_every_shared_endpoint_exists_in_openapi(openapi_paths: dict[str, Any]) 
 def test_no_endpoint_the_clients_call_is_deprecated(openapi_paths: dict[str, Any]) -> None:
     """A deprecated route is one the server means to remove.
 
-    Existence alone let the CLI and tripl-mcp sit on the `/variables` alias,
-    which the backend keeps only for clients released before `/properties`.
-    A client that calls the alias keeps it alive, so the published packages
-    must call the canonical route.
+    Existence alone does not catch that, and a published package that calls
+    one breaks the day it goes.
     """
     deprecated: list[str] = []
     for section, endpoints in (*SHARED_ENDPOINTS.items(), *DECLARED.items()):

@@ -28,6 +28,10 @@ class _Seeded:
     def base(self) -> str:
         return f"/api/v1/projects/{self.slug}/anomalies/signals"
 
+    @property
+    def verdict_url(self) -> str:
+        return f"/api/v1/projects/{self.slug}/signals/verdict"
+
     def event_type_scope(self, **extra: Any) -> dict[str, Any]:
         return {
             "scan_config_id": self.scan_config_id,

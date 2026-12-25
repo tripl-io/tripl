@@ -234,8 +234,8 @@ async def test_hosted_multi_org_cookie_user_needs_the_org_in_the_path(
     assert (await client.get("/api/v1/auth/me")).status_code == 200
     # Nor do instance-wide routes, which have no org-qualified form.
     assert (await client.get("/api/v1/project-templates")).status_code == 200
-    settings_resp = await client.get("/api/v1/settings")
-    assert settings_resp.status_code != 400, settings_resp.text
+    settings_resp = await client.get("/api/v1/settings/row-limits")
+    assert settings_resp.status_code == 200, settings_resp.text
 
 
 async def test_self_hosted_default_org_path_resolves_without_a_membership_row(

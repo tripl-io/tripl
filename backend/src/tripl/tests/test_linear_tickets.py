@@ -6,7 +6,7 @@
 * a merged branch opens a Linear issue (GraphQL mocked) and a redelivery adopts
   the issue carrying the branch marker instead of opening a second one;
 * the status sync maps Linear's ``completed`` state type to ``implemented``;
-* ``add_ticket_comment`` posts on the tracker that opened the ticket (Linear and
+* ``add_ticket_comment_async`` posts on the tracker that opened the ticket (Linear and
   Jira), and never raises.
 
 All HTTP is mocked; nothing here opens a socket.
@@ -521,7 +521,7 @@ async def test_sync_skips_a_linear_ticket_once_the_project_moved_to_jira(
 
 
 # ---------------------------------------------------------------------------
-# add_ticket_comment
+# add_ticket_comment_async
 # ---------------------------------------------------------------------------
 
 

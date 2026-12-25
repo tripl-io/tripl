@@ -72,9 +72,8 @@ _PASSWORD_RESET_INVALID_MESSAGE = "This password reset link is invalid or has ex
 # Tag mixed into every owner-set advisory-lock key. The key is per organization
 # (F20 PR4): who owns org A has nothing to do with who owns org B, so their
 # owner changes need not wait for each other. Hashed with a fixed tag so the
-# keys are stable across releases and unlikely to collide with the per-project
-# locks (which derive their keys from raw UUID bytes, see
-# demo_runtime._acquire_project_xact_lock).
+# keys are stable across releases and unlikely to collide with other advisory
+# locks.
 _OWNER_SET_LOCK_TAG = b"trplown1"
 _DUMMY_PASSWORD_HASH = hash_password(secrets.token_urlsafe(32))
 
@@ -179,8 +178,7 @@ async def acquire_owner_set_xact_lock(session: AsyncSession, org_id: uuid.UUID) 
     form. A new path that needs two organizations' locks at once must define a
     global order first (sort by key) and say so here.
 
-    PostgreSQL-only, same idiom as
-    ``demo_runtime._acquire_project_xact_lock``: SQLite (tests) has no advisory
+    PostgreSQL-only: SQLite (tests) has no advisory
     locks, so this is a no-op there — the suite runs on a single in-memory
     connection where the race cannot occur, so tests are unaffected. The lock
     auto-releases when the surrounding transaction commits or rolls back.

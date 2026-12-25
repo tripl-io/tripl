@@ -25,12 +25,7 @@ from tripl.models.project_tracker_config import ProjectTrackerConfig
 from tripl.models.subscription import Subscription
 from tripl.models.user import User
 from tripl.schemas.plan_branch import PlanBranchDetailResponse
-from tripl.services import (
-    _plan_branch_merge_photos,
-    _plan_branch_merge_variables,
-    project_access,
-    subscription_service,
-)
+from tripl.services import project_access, subscription_service
 from tripl.services._branch_counterparts import main_counterparts
 from tripl.services._branch_event_threads import move_event_threads
 from tripl.services._plan_branch_locks import lock_branch_for_update, lock_main_plan_for_merge
@@ -69,13 +64,6 @@ from tripl.services.project_links import project_link
 from tripl.worker.queue import enqueue_now
 
 logger = logging.getLogger(__name__)
-
-# The merge's arms live in ``_plan_branch_merge_*`` now; these names are kept
-# importable from here for the code and tests that import them from this module.
-_RENAME_STAGING_PREFIX = _plan_branch_merge_variables._RENAME_STAGING_PREFIX
-_split_identity_rows = _plan_branch_merge_photos._split_identity_rows
-_three_way_count = _plan_branch_merge_photos._three_way_count
-rename_variables_with_parking = _plan_branch_merge_variables.rename_variables_with_parking
 
 
 async def _load_fresh_approver_ids(
@@ -197,47 +185,6 @@ async def _event_thread_twins(
     return {row.id: twins[row.id].id if row.id in twins else None for row in anchored}
 
 
-async def _move_event_threads_to_main(
-    session: AsyncSession,
-    *,
-    main_event_id_by_branch_event_id: dict[uuid.UUID, uuid.UUID],
-) -> None:
-    """Hand main the event discussions that hang on the branch's own rows.
-
-    The discussion is not plan content: no snapshot carries it, so no plan
-    arm of the merge sees it, and the deep copy leaves it on main's row, where a
-    branch copy reads and writes it through its twin. What sits on a BRANCH row
-    is only what had no twin to go to — the thread of an event created on the
-    branch, the note typed with it at creation included, or one started before
-    main grew a row for that identity. The merge used to leave all of it there:
-    main's new row opened with an empty thread, the branch row then read through
-    to that empty twin, and deleting the merged branch took the rows with it
-    through the cascade.
-
-    None of it was ever copied from main, so all of it is the branch's own and
-    there is no base to merge three ways against — unlike the photo threads
-    (``_plan_branch_merge_photos``). The rows are MOVED, not copied: ids,
-    replies and resolution state go unchanged, beside whatever thread the
-    target row already had. The target is
-    the twin the branch row already reads its discussion through
-    (``_event_thread_twins``), where every thread started since that twin
-    appeared already hangs; only a row that had none goes to the main row the
-    merge lands its key on, created or matched.
-
-    A branch row that lands nowhere — main deleted the event, or its event type,
-    after the cut — keeps its thread: main's deletion stands, as it does for the
-    photo threads, and this discussion goes with the branch. So does a row with
-    no twin whose type and name several events share, on main or on the branch:
-    the key cannot say which of them the thread is about, and the caller does
-    not guess. An event the merge itself deletes from main takes main's thread
-    with it through the same cascade as a delete on main.
-    """
-    # The UPDATE itself is shared with every door that deletes a branch row
-    # which has a main twin, so the two can never disagree about what a moved
-    # thread looks like.
-    await move_event_threads(session, target_by_event_id=main_event_id_by_branch_event_id)
-
-
 async def _move_event_subscriptions_to_main(
     session: AsyncSession, *, landed_by_branch_event_id: dict[uuid.UUID, uuid.UUID]
 ) -> None:
@@ -282,7 +229,9 @@ async def _hand_over_event_discussions(
     branch row reads through today when the merge kept it, else to the main row
     the branch row itself landed on. A row that landed nowhere — main deleted
     it, or it is one of several namesakes nothing tells apart — keeps its
-    thread, as one whose event main deleted always has. The landing is the slot
+    thread, as one whose event main deleted always has. Threads are moved, not
+    copied: none came from main, so there is no base to merge three ways
+    against. The landing is the slot
     the attribute writes used, so a thread about one namesake can no longer
     move onto the other.
 
@@ -298,7 +247,7 @@ async def _hand_over_event_discussions(
             thread_targets[branch_event_id] = twin_id
         elif landed is not None and landed.id in surviving_main_ids:
             thread_targets[branch_event_id] = landed.id
-    await _move_event_threads_to_main(session, main_event_id_by_branch_event_id=thread_targets)
+    await move_event_threads(session, target_by_event_id=thread_targets)
     # Watchers of a branch-only event with no thread of its own (its author
     # and owner, subscribed at creation) follow it to the main row it landed
     # on, as the thread-holding rows' watchers just did (#259).

@@ -365,7 +365,7 @@ async def bulk_delete_events(
 ) -> None:
     # The service validates the ids, raises the 404 when one is missing, and
     # hands back (id, name) per deleted row — the division of labour
-    # variables.py:delete_variable documents.
+    # variables.py:delete_property documents.
     deleted = await event_service.bulk_delete_events(session, slug, data, branch_id)
     await audit_service.record(
         session,
@@ -446,7 +446,7 @@ async def list_event_properties(
     session: SessionDep, slug: str, event_id: uuid.UUID, branch_id: BranchIdDep
 ) -> list[EventPropertyResponse]:
     """The event's property list (F23). Edit an entry through
-    ``PUT /variables/{variable_id}/event-overrides/{event_id}``."""
+    ``PUT /properties/{variable_id}/event-overrides/{event_id}``."""
     return await variable_service.list_event_properties(session, slug, event_id, branch_id)
 
 

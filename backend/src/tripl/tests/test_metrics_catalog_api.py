@@ -266,11 +266,10 @@ class TestCreateHappyPaths:
                 "aggregation": "sum",
                 "interval": "1h",
                 "measure_column": "amount",
-                "row_filter": "exclude_test",
+                "row_filters": ["exclude_test"],
             },
         )
         assert resp.status_code == 201, resp.text
-        # Legacy single ``row_filter`` is folded into the effective ``row_filters``.
         config = resp.json()["config"]
         assert config["row_filters"] == ["exclude_test"]
         assert config["filter_sql"] is None
@@ -693,7 +692,7 @@ _REJECTED_DEFINITIONS: dict[str, tuple[dict, dict, str]] = {
     ),
     "unknown_row_filter": (
         _FACT,
-        {"row_filter": "does_not_exist"},
+        {"row_filters": ["does_not_exist"]},
         "row filter 'does_not_exist' is not defined",
     ),
     "unknown_name_beside_a_known_row_filter": (
@@ -701,10 +700,10 @@ _REJECTED_DEFINITIONS: dict[str, tuple[dict, dict, str]] = {
         {"row_filters": ["exclude_test", "does_not_exist"]},
         "row filter 'does_not_exist' is not defined",
     ),
-    # ``row_filter`` is the NAME of a stored filter, never a SQL fragment.
+    # A row filter is the NAME of a stored filter, never a SQL fragment.
     "row_filter_holding_sql": (
         _FACT,
-        {"row_filter": "1=1 UNION SELECT secret FROM users --"},
+        {"row_filters": ["1=1 UNION SELECT secret FROM users --"]},
         "row filter '1=1 UNION SELECT secret FROM users --' is not defined",
     ),
     "unknown_condition_column": (
@@ -1753,52 +1752,6 @@ class TestGeneratedFactSql:
         assert response.status_code == 422, response.text
         assert "filters exceed the 100-item preview limit" in response.json()["detail"]
 
-    async def test_caps_repeated_metric_id_metadata(
-        self,
-        client: AsyncClient,
-        project: dict,
-        bound_fact_table: dict,
-        monkeypatch: pytest.MonkeyPatch,
-    ):
-        first = await client.post(
-            _metrics_url(project["slug"]),
-            json={
-                "kind": "fact",
-                "name": "generated_metadata_first",
-                "display_name": "Generated metadata first",
-                "composition": "single",
-                "fact_table_id": bound_fact_table["id"],
-                "aggregation": "count",
-                "interval": "1d",
-            },
-        )
-        assert first.status_code == 201, first.text
-        second = await client.post(
-            _metrics_url(project["slug"]),
-            json={
-                "kind": "fact",
-                "name": "generated_metadata_second",
-                "display_name": "Generated metadata second",
-                "composition": "single",
-                "fact_table_id": bound_fact_table["id"],
-                "aggregation": "count",
-                "interval": "1d",
-                "status": "active",
-            },
-        )
-        assert second.status_code == 201, second.text
-        monkeypatch.setattr(
-            "tripl.services.metric_preview_service.MAX_GENERATED_METRIC_ID_REFERENCES",
-            1,
-        )
-
-        response = await client.get(
-            f"{_metrics_url(project['slug'])}/{first.json()['id']}/generated-sql"
-        )
-
-        assert response.status_code == 422, response.text
-        assert "metric-reference preview limit" in response.json()["detail"]
-
     async def test_ratio_operands_share_one_primary_query(
         self,
         client: AsyncClient,
@@ -1986,7 +1939,7 @@ class TestUpdateDefinition:
                     "aggregation": "sum",
                     "interval": "1h",
                     "measure_column": "amount",
-                    "row_filter": "exclude_test",
+                    "row_filters": ["exclude_test"],
                 }
             },
         )
@@ -1995,7 +1948,6 @@ class TestUpdateDefinition:
         assert data["kind"] == "fact"
         assert data["aggregation"] == "sum"
         assert data["config"]["measure_column"] == "amount"
-        # Legacy single ``row_filter`` is folded into the effective ``row_filters``.
         assert data["config"]["row_filters"] == ["exclude_test"]
 
     async def test_edit_fact_operand_unknown_column_rejected(

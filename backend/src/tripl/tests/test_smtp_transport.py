@@ -175,7 +175,7 @@ async def test_a_fresh_instance_reports_the_mode_as_a_default_not_a_delivery(
     monkeypatch.setattr(settings, "smtp_security", "")
     monkeypatch.setattr(settings, "smtp_use_tls", True)
 
-    response = await client.get("/api/v1/settings")
+    response = await client.get("/api/v1/platform/settings")
     assert response.status_code == 200
     payload = response.json()
 
@@ -198,11 +198,11 @@ async def test_the_smtp_test_names_the_missing_from_address(
     """
     monkeypatch.setattr(settings, "smtp_from_address", "")
     await client.patch(
-        "/api/v1/settings",
+        "/api/v1/platform/settings",
         json={"email": {"smtp_host": "relay.example.com"}},
     )
 
-    response = await client.post("/api/v1/settings/email/test", json={})
+    response = await client.post("/api/v1/platform/settings/email/test", json={})
 
     assert response.status_code == 200
     body = response.json()
@@ -310,7 +310,7 @@ async def test_the_smtp_test_refuses_before_opening_a_socket_with_no_host(
 ) -> None:
     monkeypatch.setattr(settings, "smtp_host", "")
 
-    response = await client.post("/api/v1/settings/email/test", json={})
+    response = await client.post("/api/v1/platform/settings/email/test", json={})
 
     assert response.status_code == 200
     assert response.json() == {

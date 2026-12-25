@@ -26,7 +26,7 @@ from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.scan_config import ScanConfig
 from tripl.models.schema_drift import SchemaDrift
 from tripl.models.signal_triage import SignalTriage
-from tripl.services._open_event_signals import open_unverdicted_event_signals
+from tripl.services._open_signals import open_signal_counts_by_event
 from tripl.tests._anomaly_settings import drop_anomaly_settings, set_anomaly_settings
 from tripl.tests._members import add_member_by_slug
 from tripl.tests.conftest import TestSessionLocal
@@ -500,7 +500,7 @@ async def test_health_signal_counts_agree_with_the_badge_event_scope(
 
     The fixture holds event-scope anomalies only (no other scope, no catalog
     metric), so the badge's ``monitoring_signal_count`` is exactly its event-scope
-    count and must equal the sum of ``open_unverdicted_event_signals``: one open
+    count and must equal the sum of ``open_signal_counts_by_event``: one open
     significant signal, one verdicted, one below the magnitude gate and one
     closed by a newer metric bucket.
     """
@@ -552,7 +552,7 @@ async def test_health_signal_counts_agree_with_the_badge_event_scope(
         await session.commit()
 
     async with TestSessionLocal() as session:
-        per_event = await open_unverdicted_event_signals(session, project_id, event_ids)
+        per_event = await open_signal_counts_by_event(session, project_id, event_ids)
     assert per_event == {event_ids[0]: 1}
 
     resp = await client.get(base)
@@ -599,7 +599,7 @@ async def test_scan_liveness_ignores_rows_without_event_or_type(client: AsyncCli
 
     async def counts() -> tuple[int, int]:
         async with TestSessionLocal() as session:
-            per_event = await open_unverdicted_event_signals(session, project_id, [event_id])
+            per_event = await open_signal_counts_by_event(session, project_id, [event_id])
         resp = await client.get(base)
         assert resp.status_code == 200
         return sum(per_event.values()), resp.json()["summary"]["monitoring_signal_count"]

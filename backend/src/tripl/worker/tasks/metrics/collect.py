@@ -24,10 +24,6 @@ logger = logging.getLogger(__name__)
 # module does not import the tracker clients.
 SEEN_IN_DATA_COMMENT_TASK = "tripl.worker.tasks.implementation_tickets.comment_seen_in_data"
 
-# ``session.info`` keys for the post-commit ticket-comment queue.
-_SEEN_PENDING_KEY = "tripl.lifecycle.seen_in_data_pending"
-_SEEN_LISTENING_KEY = "tripl.lifecycle.seen_in_data_listening"
-
 # The statuses first data promotes to ``live``. Ordered by lifecycle rank.
 AUTO_LIVE_FROM: tuple[EventStatus, ...] = (EventStatus.ready_for_dev, EventStatus.implemented)
 
@@ -259,9 +255,9 @@ def _queue_seen_in_data_comments(
     Only tickets the tracker has answered (``external_key`` set) can take a
     comment. ``ImplementationTicket.event_ids`` is a JSON list, so the match is
     made here over the promoted projects' tickets — promotions are rare, and a
-    project holds one ticket per merged branch. The publish waits for the
-    COMMIT (``after_commit``): a comment about a transition that rolled back
-    would be a lie on someone else's tracker.
+    project holds one ticket per merged branch. The job row is part of this
+    transaction: a comment about a transition that rolled back would be a lie on
+    someone else's tracker.
     """
     tickets = session.execute(
         select(ImplementationTicket.id, ImplementationTicket.event_ids).where(
@@ -292,23 +288,4 @@ def _queue_seen_in_data_comments(
                     session, SEEN_IN_DATA_COMMENT_TASK, tid_str, covered_keys, seen_iso
                 )
         except Exception:
-            logger.exception("Failed to queue seen-in-data comment for ticket %s", ticket_id)
-
-
-def _publish_seen_in_data_comments(session: Session) -> None:
-    pending: list[tuple[str, list[str], str]] = session.info.pop(_SEEN_PENDING_KEY, None) or []
-    if not pending:
-        return
-    from tripl.worker.queue import enqueue_sync
-
-    for ticket_id, event_ids, seen_at in pending:
-        try:
-            enqueue_sync(SEEN_IN_DATA_COMMENT_TASK, ticket_id, event_ids, seen_at)
-        except Exception:
-            # The transition is committed and recorded; a lost comment is a
-            # missing courtesy on the tracker, never a reason to fail the scan.
-            logger.exception("Failed to queue seen-in-data comment for ticket %s", ticket_id)
-
-
-def _drop_seen_in_data_comments(session: Session) -> None:
-    session.info.pop(_SEEN_PENDING_KEY, None)
+            logger.exception("Failed to queue seen-in-data comment for ticket %s", tid_str)

@@ -37,7 +37,7 @@ async def _seed(client: AsyncClient, slug: str) -> str:
         {"name": "type"},
         {"name": "details_rank"},
     ):
-        variable = await client.post(f"/api/v1/projects/{slug}/variables", json=body)
+        variable = await client.post(f"/api/v1/projects/{slug}/properties", json=body)
         assert variable.status_code == 201, variable.text
     event = await client.post(
         f"/api/v1/projects/{slug}/events",
@@ -70,7 +70,7 @@ async def _event_on(client: AsyncClient, slug: str, branch: str | None) -> dict:
 
 
 async def _variables_on(client: AsyncClient, slug: str, branch: str | None) -> dict[str, dict]:
-    items = (await client.get(f"/api/v1/projects/{slug}/variables{_q(branch)}")).json()["items"]
+    items = (await client.get(f"/api/v1/projects/{slug}/properties{_q(branch)}")).json()["items"]
     return {v["name"]: v for v in items}
 
 
@@ -91,7 +91,7 @@ async def _add(
     branch: str | None = None,
 ):
     return await client.put(
-        f"/api/v1/projects/{slug}/variables/{var_id}/event-overrides/{event_id}{_q(branch)}",
+        f"/api/v1/projects/{slug}/properties/{var_id}/event-overrides/{event_id}{_q(branch)}",
         json={"required": required},
     )
 

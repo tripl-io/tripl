@@ -67,8 +67,8 @@ def _validate_row_filter_names(value: list[str]) -> list[str]:
     Each name is matched by equality against the fact table's stored row-filter
     names at collection time; the name itself never reaches SQL, so only a
     non-empty / length bound is enforced here (membership is checked in the
-    service, which needs the DB). Raises ``ValueError`` on an empty or overlong
-    entry.
+    service, which needs the DB). Repeats are dropped, order kept. Raises
+    ``ValueError`` on an empty or overlong entry.
     """
     names: list[str] = []
     for raw in value:
@@ -76,7 +76,8 @@ def _validate_row_filter_names(value: list[str]) -> list[str]:
             raise ValueError("row_filters entries must be non-empty")
         if len(raw) > 255:
             raise ValueError("row_filters entries must be at most 255 characters")
-        names.append(raw)
+        if raw not in names:
+            names.append(raw)
     return names
 
 
@@ -95,21 +96,6 @@ def _validate_optional_filter_sql(value: str | None) -> str | None:
     if not stripped:
         raise ValueError("filter_sql must not be empty")
     return validate_sql_fragment(stripped)
-
-
-def _fold_row_filters(row_filters: list[str], row_filter: str | None) -> list[str]:
-    """Fold a legacy single ``row_filter`` name into the ``row_filters`` set.
-
-    The effective named-filter set is ``row_filters`` plus a present legacy
-    ``row_filter`` (appended if not already present). Order is preserved and
-    duplicates removed so the set — and the WHERE it assembles at collection
-    time — is deterministic.
-    """
-    effective: list[str] = []
-    for name in (*row_filters, *((row_filter,) if row_filter else ())):
-        if name not in effective:
-            effective.append(name)
-    return effective
 
 
 # Aggregations that operate on a measure column. ``count`` is the only one that
@@ -242,9 +228,6 @@ class FactOperand(BaseModel):
     (each resolved to its SQL fragment; membership checked in the service), and
     ``filter_sql`` is a free-text boolean WHERE fragment (SQL-safety-validated
     here). ``conditions`` is a list of visual column/operator/value conditions.
-    The legacy single ``row_filter`` name is still accepted on input and folded
-    into the effective named-filter set; new writes use ``row_filters`` +
-    ``filter_sql`` + ``conditions``.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -253,9 +236,6 @@ class FactOperand(BaseModel):
     aggregation: MetricAggregation
     measure_column: str | None = Field(default=None, min_length=1, max_length=255)
     distinct_column: str | None = Field(default=None, min_length=1, max_length=255)
-    # Legacy single named filter — accepted on input for back-compat, folded into
-    # ``row_filters`` by ``effective_row_filters`` / ``to_config``.
-    row_filter: str | None = Field(default=None, min_length=1, max_length=255)
     # Names of named filters defined on this operand's fact table; ALL are ANDed.
     row_filters: list[str] = Field(default_factory=list, max_length=100)
     # Free-text boolean WHERE fragment, ANDed with the named filters.
@@ -288,10 +268,6 @@ class FactOperand(BaseModel):
         )
         return self
 
-    def effective_row_filters(self) -> list[str]:
-        """The effective named-filter set (``row_filters`` + folded legacy name)."""
-        return _fold_row_filters(self.row_filters, self.row_filter)
-
     def to_config(self) -> dict[str, object]:
         """JSON-safe operand dict for the metric ``config`` column."""
         return {
@@ -299,7 +275,7 @@ class FactOperand(BaseModel):
             "aggregation": self.aggregation.value,
             "measure_column": self.measure_column,
             "distinct_column": self.distinct_column,
-            "row_filters": self.effective_row_filters(),
+            "row_filters": self.row_filters,
             "filter_sql": self.filter_sql,
             "conditions": _conditions_to_config(self.conditions),
         }
@@ -448,8 +424,7 @@ class FactMetricDefinition(BaseModel):
     SINGLE (``composition=single``, the default): one operand given by the
     top-level ``fact_table_id`` + ``aggregation`` + the ``measure_column`` /
     ``distinct_column`` / ``row_filters`` / ``filter_sql`` / ``conditions``
-    config fields (the legacy single ``row_filter`` name is still accepted and
-    folded in).
+    config fields.
 
     RATIO (``composition=ratio``): ``numerator`` / ``denominator`` operands (each
     a :class:`FactOperand`); the denominator MAY reference a different fact table.
@@ -463,6 +438,9 @@ class FactMetricDefinition(BaseModel):
     need the DB).
     """
 
+    # An ignored filter key would save a metric that counts every row.
+    model_config = ConfigDict(extra="forbid")
+
     kind: Literal[MetricKind.fact] = MetricKind.fact
     composition: MetricComposition = MetricComposition.single
     interval: ScanInterval
@@ -473,9 +451,6 @@ class FactMetricDefinition(BaseModel):
     aggregation: MetricAggregation | None = None
     measure_column: str | None = Field(default=None, min_length=1, max_length=255)
     distinct_column: str | None = Field(default=None, min_length=1, max_length=255)
-    # Legacy single named filter — accepted on input for back-compat, folded into
-    # ``row_filters`` by ``effective_row_filters`` / ``to_definition_values``.
-    row_filter: str | None = Field(default=None, min_length=1, max_length=255)
     # Names of named filters on the fact table (ALL ANDed) + a free-text WHERE.
     row_filters: list[str] = Field(default_factory=list, max_length=100)
     filter_sql: str | None = Field(default=None, min_length=1, max_length=32768)
@@ -499,10 +474,6 @@ class FactMetricDefinition(BaseModel):
     @classmethod
     def _check_single_filter_sql(cls, value: str | None) -> str | None:
         return _validate_optional_filter_sql(value)
-
-    def effective_row_filters(self) -> list[str]:
-        """The effective named-filter set for the single operand."""
-        return _fold_row_filters(self.row_filters, self.row_filter)
 
     @model_validator(mode="after")
     def validate_kind(self) -> FactMetricDefinition:
@@ -541,7 +512,6 @@ class FactMetricDefinition(BaseModel):
             or self.aggregation is not None
             or self.measure_column is not None
             or self.distinct_column is not None
-            or self.row_filter is not None
             or self.row_filters
             or self.filter_sql is not None
             or self.conditions
@@ -558,7 +528,7 @@ class FactMetricDefinition(BaseModel):
             config: dict[str, object] = {
                 "measure_column": self.measure_column,
                 "distinct_column": self.distinct_column,
-                "row_filters": self.effective_row_filters(),
+                "row_filters": self.row_filters,
                 "filter_sql": self.filter_sql,
                 "conditions": _conditions_to_config(self.conditions),
             }

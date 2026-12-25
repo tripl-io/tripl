@@ -292,7 +292,7 @@ async def reset_demo_project(
 async def delete_demo_project(
     session: SessionDep, current_user: EditorUserDep, project_role: ProjectRoleDep, slug: str
 ) -> None:
-    """Delete a demo and its owned synthetic warehouse. Creator or owner only."""
+    """Delete a demo and its owned data source. Creator or owner only."""
     project = await project_lookup.resolve_project(session, slug)
     if not project.is_demo:
         raise HTTPException(status_code=404, detail="Demo project not found")

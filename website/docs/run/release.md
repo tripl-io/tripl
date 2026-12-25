@@ -362,10 +362,27 @@ and every approval given after the upgrade, are unaffected.
 
 :::note One-off: the CLI and MCP server read `/properties`
 From the release after 0.3.1, `tripl` and `tripl-mcp` call
-`/projects/{slug}/properties…` instead of the deprecated `/variables` alias.
+`/projects/{slug}/properties…`, and the server no longer answers the former
+`/projects/{slug}/variables…` paths: upgrade an older CLI or MCP server with it.
 `tripl plan properties`, and the MCP tools `list_variables` and
 `get_variable_values`, need a server at v0.2.2 or later; against v0.2.1 and
 older they answer `404`. From the same release, a CLI or MCP write that gets a
 `3xx` fails with the redirect target named, instead of being re-sent as a
 `GET`. Both belong in that release's notes.
+:::
+
+:::warning One-off: stop the app and workers before this upgrade
+The release after 0.3.1 drops `worker_jobs.max_retries` and
+`scan_configs.app_version_keep_releases`. A process still on the older code
+cannot queue or claim jobs or read scans once they are gone, so run
+`docker compose stop app worker` before `docker compose up -d`. The same
+release removes these API surfaces, which belong in its notes:
+
+- `GET`/`PUT`/`PATCH /settings`, `GET /settings/ai`, `POST /settings/ai/test` and
+  `POST /settings/email/test`: use `/orgs/{org}/settings` and `/platform/settings`.
+- `/projects/{slug}/anomalies/signals/expected` and `GET /data-sources/{id}/stats`.
+- A fact metric body with an unknown key, `row_filter` included, answers `422`;
+  named filters go in `row_filters`.
+- `WORKER_LEASE_SECONDS`, `WORKER_HEARTBEAT_SECONDS`, `WORKER_MAX_LOST_LEASES` and
+  `ANOMALY_DRY_RUN_BUDGET_SECONDS` have no effect.
 :::

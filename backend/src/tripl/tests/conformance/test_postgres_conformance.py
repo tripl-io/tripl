@@ -201,11 +201,11 @@ def test_bucketed_aggregate_sums_match_the_contract(pg: PostgresAdapter) -> None
 
 def test_bucketed_breakdown_counts_group_in_the_database(pg: PostgresAdapter) -> None:
     pg.get_columns(BASE)
-    _, _, rows = pg.get_time_bucketed_breakdown_counts(
-        BASE, "ts", "1d", "event_name", ["event_name"], [], None, FROM_TIME, TO_TIME
+    _, _, rows = pg.get_time_bucketed_breakdown_counts_multi(
+        BASE, "ts", "1d", ["event_name"], ["event_name"], [], None, FROM_TIME, TO_TIME
     )
     actual: dict[tuple[datetime, str], int] = {
-        (_utc(row[0]), str(row[1])): int(row[-1])  # type: ignore[arg-type]
+        (_utc(row[0]), str(row[2])): int(row[-1])  # type: ignore[arg-type]
         for row in rows
     }
     expected: dict[tuple[datetime, str], int] = {}

@@ -200,7 +200,7 @@ async def test_bearer_key_cannot_manage_keys(client: AsyncClient, anon_client: A
 @pytest.mark.asyncio
 async def test_settings_and_key_revocation_have_audit_rows(client: AsyncClient) -> None:
     updated = await client.patch(
-        "/api/v1/settings", json={"security": {"rate_limit_enabled": False}}
+        "/api/v1/platform/settings", json={"security": {"rate_limit_enabled": False}}
     )
     assert updated.status_code == 200
     created = await client.post(

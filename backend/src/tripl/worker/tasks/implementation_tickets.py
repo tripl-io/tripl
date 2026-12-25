@@ -253,7 +253,7 @@ async def _create_ticket(
 
     # ASK BEFORE CREATING. The row is committed after the POST,
     # and a child that dies in between loses its lease, so the job is re-claimed
-    # (up to ``worker_max_lost_leases``), finds no row, and
+    # (up to ``max_lost_leases``), finds no row, and
     # used to open a SECOND Jira issue. Jira's create takes no idempotency key,
     # so nothing local can close that window: the only durable record of the
     # first attempt is the issue itself, and the only way to recognise it is to
@@ -603,7 +603,7 @@ async def _comment_seen_in_data(
 ) -> bool:
     """Post the "seen in data" comment on one ticket; True when the tracker took it.
 
-    Published by the scan (``metrics.collect._publish_seen_in_data_comments``)
+    Published by the scan (``metrics.collect._queue_seen_in_data_comments``)
     AFTER the auto-live transition committed, so there is nothing here to roll
     back: the comment is best effort and never raises for a tracker failure
     (``implementation_ticket_service.add_ticket_comment_async``).

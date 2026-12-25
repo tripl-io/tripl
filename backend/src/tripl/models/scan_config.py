@@ -117,10 +117,6 @@ class ScanConfig(UUIDMixin, TimestampMixin, Base):
     # NULL means version observation is fully disabled (e.g. web scans with no
     # app version) and the whole version pipeline is inert.
     app_version_column: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    # How many latest releases (by semver order) to retain/observe; older
-    # releases collapse into an "other" bucket. NULL falls back to a system
-    # default at collection time.
-    app_version_keep_releases: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Optional per-scan regex; version strings matching it are treated as
     # pre-release/dev builds — excluded from "latest" and given a retention slot
     # only after released versions, exactly like a SemVer pre-release tag (which

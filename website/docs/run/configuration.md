@@ -69,6 +69,8 @@ running API process enforces the checks.
 | `WORKER_CONCURRENCY` | `4` | No | Forked child worker processes per `worker` supervisor container. |
 | `WORKER_FAST_RESERVED` | `1` | No | Child slots reserved exclusively for `fast`-lane jobs so long warehouse scans cannot starve UI/alert tasks. |
 | `WORKER_MAX_WAREHOUSE_PER_ORG` | `2` | No | Maximum concurrent `warehouse`-lane jobs per organization (enforced via PostgreSQL advisory locks). |
+| `WORKER_DB_POOL_SIZE` | `2` | No | Database connections each worker child keeps open. A child runs one task at a time. |
+| `WORKER_DB_MAX_OVERFLOW` | `2` | No | Extra connections a worker child may open above `WORKER_DB_POOL_SIZE`. |
 | `WORKER_PAUSED` | `false` | No | Starts the `worker` supervisor idle (heartbeating without claiming or scheduling jobs) for maintenance/restore windows. |
 
 :::danger Async vs sync URLs are not interchangeable
@@ -385,14 +387,7 @@ server restarts; an organization's own apply to its next upload. The API is `GET
 tracker defaults) for an organization's owners and admins, plus
 `GET .../photo-limits` for every member,
 and `GET/PATCH /api/v1/platform/settings` (with the same two probes) for a
-platform admin. The older `/api/v1/settings` (GET/PATCH/PUT, with `/ai`,
-`/ai/test` and `/email/test`) is **deprecated**: clients should use
-`/api/v1/platform/settings` and `/api/v1/orgs/{org}/settings`. It still answers
-with the combined view: operator fields as the operator has them and
-organization fields as the caller's organization runs with them. For anyone but
-a platform admin its `security`, `storage`, `observability` and `system` blocks
-are `null` and the embedding base URL is blank unless it is the organization's
-own.
+platform admin.
 
 ### Rate limiting
 

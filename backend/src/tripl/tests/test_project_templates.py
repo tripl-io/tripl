@@ -1,15 +1,18 @@
 """Built-in project templates are valid, deterministic data (F21, GH #274).
 
-Pure: no database. Every template is checked against the model's own
-``validate()`` and against the real Pydantic create schemas, so a template can
-never seed a row the editor itself would refuse.
+Pure: no database. Every template is checked for internal consistency and
+against the real Pydantic create schemas, so a template can never seed a row the
+editor itself would refuse.
 """
 
 import importlib
+import re
 import uuid
+from collections.abc import Sequence
 
 import pytest
 
+from tripl.models.domain_enums import FieldDefinitionType
 from tripl.schemas.event import EventCreate, EventFieldValueIn
 from tripl.schemas.event_type import EventTypeCreate
 from tripl.schemas.field_definition import FieldDefinitionCreate
@@ -21,6 +24,9 @@ from tripl.services.project_templates import TEMPLATES, get_template, list_templ
 from tripl.services.project_templates.model import ProjectTemplate
 
 _IDS = [t.id for t in TEMPLATES]
+_SNAKE_CASE = re.compile(r"[a-z][a-z0-9_]*")
+_COLOR = re.compile(r"#[0-9a-fA-F]{6}")
+_VARIABLE_REF = re.compile(r"\$\{([^{}]*)\}")
 # Templates are generic industry content: no hosts, URLs, e-mail addresses or
 # internal ticket keys that would tie them to a real organisation.
 _FORBIDDEN = ("http://", "https://", "@", ".com", "jira", "tripl-")
@@ -43,9 +49,67 @@ def test_ids_and_branch_names_are_unique() -> None:
     assert len(set(branch_names)) == len(branch_names)
 
 
+def _assert_unique_snake_case(names: Sequence[str]) -> None:
+    assert len(set(names)) == len(names), names
+    for name in names:
+        assert _SNAKE_CASE.fullmatch(name), name
+
+
 @pytest.mark.parametrize("template", TEMPLATES, ids=_IDS)
-def test_template_validates(template: ProjectTemplate) -> None:
-    assert template.validate() == []
+def test_template_plan_is_consistent(template: ProjectTemplate) -> None:
+    assert template.version >= 1
+    assert template.name.strip()
+    assert template.branch_name.lower() != "main"
+    _assert_unique_snake_case([template.id])
+    _assert_unique_snake_case([et.name for et in template.event_types])
+    _assert_unique_snake_case([var.name for var in template.variables])
+    for et in template.event_types:
+        assert _COLOR.fullmatch(et.color), et.name
+        _assert_unique_snake_case([fd.name for fd in et.fields])
+        _assert_unique_snake_case([ev.name for ev in template.events if ev.event_type == et.name])
+        for fd in et.fields:
+            is_enum = fd.field_type == FieldDefinitionType.enum
+            assert bool(fd.enum_options) == is_enum, f"{et.name}.{fd.name}"
+
+
+@pytest.mark.parametrize("template", TEMPLATES, ids=_IDS)
+def test_template_events_fit_their_type(template: ProjectTemplate) -> None:
+    fields_of = {et.name: {fd.name: fd for fd in et.fields} for et in template.event_types}
+    variable_names = {var.name for var in template.variables}
+    for ev in template.events:
+        fields = fields_of[ev.event_type]
+        given = [name for name, _value in ev.field_values]
+        assert len(set(given)) == len(given), ev.name
+        assert len(set(ev.tags)) == len(ev.tags), ev.name
+        assert all(tag and tag == tag.strip().lower() for tag in ev.tags), ev.name
+        assert {fd.name for fd in fields.values() if fd.is_required} <= set(given), ev.name
+        for field_name, value in ev.field_values:
+            fd = fields[field_name]
+            where = f"{ev.name}.{field_name}={value}"
+            refs = _VARIABLE_REF.findall(value)
+            assert set(refs) <= variable_names, where
+            if refs:
+                continue
+            if fd.field_type == FieldDefinitionType.enum:
+                assert value in (fd.enum_options or ()), where
+            elif fd.field_type == FieldDefinitionType.number:
+                float(value)
+            elif fd.field_type == FieldDefinitionType.boolean:
+                assert value in ("true", "false"), where
+
+
+@pytest.mark.parametrize("template", TEMPLATES, ids=_IDS)
+def test_template_suggestions_reference_the_plan(template: ProjectTemplate) -> None:
+    event_names = {ev.name for ev in template.events}
+    _assert_unique_snake_case([metric.name for metric in template.metric_suggestions])
+    _assert_unique_snake_case([alert.name for alert in template.alert_suggestions])
+    for metric in template.metric_suggestions:
+        referenced = {metric.numerator_event, metric.denominator_event} - {None}
+        assert referenced <= event_names, metric.name
+        if metric.kind == "event_composition":
+            assert (metric.denominator_event is not None) == (metric.composition == "ratio")
+        else:
+            assert not referenced, metric.name
 
 
 @pytest.mark.parametrize("template", TEMPLATES, ids=_IDS)
@@ -168,63 +232,6 @@ def test_resolve_unknown_template_is_422() -> None:
         project_template_service.resolve_template("does-not-exist")
     assert caught.value.status_code == 422
     assert caught.value.detail == "Unknown project template"
-
-
-def test_validate_reports_broken_references() -> None:
-    from dataclasses import replace
-
-    from tripl.services.project_templates.model import TemplateEvent
-
-    base = TEMPLATES[0]
-    broken = replace(
-        base,
-        events=(
-            *base.events,
-            TemplateEvent("nope_type", "orphan_event", "Orphan", ""),
-            TemplateEvent(
-                base.event_types[0].name,
-                "bad_ref",
-                "Bad",
-                "",
-                field_values=(("platform", "${undefined_var}"),),
-            ),
-        ),
-    )
-    problems = broken.validate()
-    assert any("unknown type 'nope_type'" in p for p in problems)
-    assert any("unknown variable 'undefined_var'" in p for p in problems)
-
-
-def test_validate_rejects_metric_suggestions_the_metric_model_cannot_back() -> None:
-    from dataclasses import replace
-
-    from tripl.services.project_templates.model import TemplateMetricSuggestion
-
-    base = TEMPLATES[0]
-    event = base.events[0].name
-    broken = replace(
-        base,
-        metric_suggestions=(
-            TemplateMetricSuggestion(
-                "fact_with_event", "F", "", "fact", numerator_event=event, needs="data_source"
-            ),
-            TemplateMetricSuggestion("sql_from_scan", "S", "", "sql"),
-            TemplateMetricSuggestion("no_composition", "N", "", "event_composition"),
-            TemplateMetricSuggestion(
-                "ratio_no_denominator",
-                "R",
-                "",
-                "event_composition",
-                composition="ratio",
-                numerator_event=event,
-            ),
-        ),
-    )
-    problems = broken.validate()
-    assert any("fact metric 'fact_with_event' references plan events" in p for p in problems)
-    assert any("sql metric 'sql_from_scan' must need a data source" in p for p in problems)
-    assert any("'no_composition' has no composition" in p for p in problems)
-    assert any("ratio metric 'ratio_no_denominator' has no denominator" in p for p in problems)
 
 
 def test_summary_metric_kinds_match_the_metric_model() -> None:

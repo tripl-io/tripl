@@ -52,9 +52,7 @@ without the others:
   deliver. Silence for one tick, not a swallowed alert.
 
 The race cannot be staged with two real connections here: SQLite admits one
-writer at a time, and ``_prepare_alert_deliveries`` has already opened a write
-transaction (``_retire_config_anchored_metric_states`` issues a DELETE) by the
-time the claim runs, so a competitor on a second connection would meet
+writer at a time, so a competitor on a second connection would meet
 "database is locked" rather than the unique index. The competitor is therefore
 written through the SAME connection at the last line before the claim, which is
 precisely where a concurrent commit sits — the pattern

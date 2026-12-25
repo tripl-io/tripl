@@ -34,16 +34,9 @@ function extraKeys(record: JsonRecord, known: readonly string[]): JsonRecord {
   return Object.fromEntries(Object.entries(record).filter(([key]) => !known.includes(key)))
 }
 
-/** `_fold_row_filters`: `row_filters` plus a legacy `row_filter`, deduped in order. */
-function foldRowFilters(rowFilters: unknown, rowFilter: unknown): unknown {
-  if (rowFilters !== undefined && rowFilters !== null && !Array.isArray(rowFilters)) {
-    return rowFilters
-  }
-  const names: unknown[] = []
-  for (const name of [...(rowFilters ?? []) as unknown[], ...(rowFilter ? [rowFilter] : [])]) {
-    if (!names.includes(name)) names.push(name)
-  }
-  return names
+/** `_validate_row_filter_names`: deduped in order. */
+function normaliseRowFilters(value: unknown): unknown {
+  return Array.isArray(value) ? [...new Set(value)] : (value ?? [])
 }
 
 /** `filter_sql` is stored stripped of surrounding whitespace. */
@@ -67,7 +60,6 @@ const OPERAND_KEYS = [
   'aggregation',
   'measure_column',
   'distinct_column',
-  'row_filter',
   'row_filters',
   'filter_sql',
   'conditions',
@@ -78,7 +70,7 @@ function operandFilterConfig(operand: JsonRecord): JsonRecord {
   return {
     measure_column: operand.measure_column ?? null,
     distinct_column: operand.distinct_column ?? null,
-    row_filters: foldRowFilters(operand.row_filters, operand.row_filter),
+    row_filters: normaliseRowFilters(operand.row_filters),
     filter_sql: normaliseFilterSql(operand.filter_sql),
     conditions: normaliseConditions(operand.conditions),
   }
@@ -195,7 +187,6 @@ export function storedDefinition(metric: MetricDefinitionDetailResponse): JsonRe
       aggregation: metric.aggregation,
       measure_column: config.measure_column,
       distinct_column: config.distinct_column,
-      row_filter: config.row_filter,
       row_filters: config.row_filters,
       filter_sql: config.filter_sql,
       conditions: config.conditions,

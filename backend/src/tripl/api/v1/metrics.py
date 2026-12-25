@@ -27,7 +27,6 @@ from tripl.schemas.event_metric import (
     OverviewKpiSeriesResponse,
     ReleaseRegressionsResponse,
     SeasonalityHeatmapResponse,
-    SignalExpectedRequest,
     SignalMuteRequest,
     SignalSeriesQuery,
     SignalSeriesResponse,
@@ -423,66 +422,6 @@ async def unmute_signal_scope(
         target_id=row.id,
         target_name=_signal_audit_name(scope_type, scope_ref),
         project=project,
-    )
-
-
-@router.post(
-    "/projects/{slug}/anomalies/signals/expected",
-    response_model=SignalTriageState,
-)
-async def mark_signal_expected(
-    session: SessionDep,
-    slug: str,
-    data: SignalExpectedRequest,
-    current_user: EditorUserDep,
-) -> SignalTriageState:
-    """Record a known cause: annotate the signal's bucket and hide the signal."""
-    target = await signal_triage_service.resolve_target(session, slug, data)
-    row = await signal_triage_service.mark_expected(
-        session, target, data.note, user_id=current_user.id
-    )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="signal.mark_expected",
-        target_type="signal",
-        target_id=row.id,
-        target_name=_signal_audit_name(data.scope_type, data.scope_ref),
-        project=target.project,
-        payload={"bucket": target.bucket.isoformat(), "note": row.note},
-    )
-    return await signal_triage_service.state_after_write(session, target.project_id, target.key)
-
-
-@router.delete("/projects/{slug}/anomalies/signals/expected", status_code=204)
-async def unmark_signal_expected(
-    session: SessionDep,
-    slug: str,
-    current_user: EditorUserDep,
-    scope_type: MetricScopeType,
-    scope_ref: ScopeRefParam,
-    bucket: datetime,
-    scan_config_id: ScanConfigParam = None,
-) -> None:
-    project, row = await signal_triage_service.unmark_expected(
-        session,
-        slug,
-        scan_config_id=scan_config_id,
-        scope_type=scope_type,
-        scope_ref=scope_ref,
-        bucket=bucket,
-    )
-    if row is None:
-        return
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="signal.unmark_expected",
-        target_type="signal",
-        target_id=row.id,
-        target_name=_signal_audit_name(scope_type, scope_ref),
-        project=project,
-        payload={"bucket": bucket.isoformat()},
     )
 
 

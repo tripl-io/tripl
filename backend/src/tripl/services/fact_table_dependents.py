@@ -168,11 +168,8 @@ def metric_named_filters(
 ) -> set[str]:
     """Every stored row-filter NAME this metric resolves on ``fact_table_id``.
 
-    Mirrors ``worker/tasks/metrics/_fact_conditions._effective_filter_names``:
-    the ``row_filters`` list plus a legacy single ``row_filter`` string, read from
-    the single-operand config and from both ratio operands. Reading only
-    ``row_filters`` would miss configs written before multi-filter support and
-    let their filter be renamed out from under them.
+    Reads ``row_filters`` from the single-operand config and from both ratio
+    operands.
 
     ``fact_table_id`` narrows the answer to the operands that actually read that
     table; pass ``None`` for the unscoped question — every name this metric
@@ -184,9 +181,6 @@ def metric_named_filters(
         raw_list = scope.get("row_filters")
         if isinstance(raw_list, Sequence) and not isinstance(raw_list, (str, bytes)):
             names.update(item for item in raw_list if isinstance(item, str) and item)
-        legacy = scope.get("row_filter")
-        if isinstance(legacy, str) and legacy:
-            names.add(legacy)
     return names
 
 

@@ -395,7 +395,7 @@ def test_quote_sql_string_literal_escapes_newlines(dialect: SqlDialect) -> None:
         ("snowflake", SqlDialect.snowflake),
         ("trino", SqlDialect.trino),
         ("athena", SqlDialect.athena),
-        # The synthetic demo warehouse mimics ClickHouse semantics.
+        # A demo built before the demo warehouse: its stored SQL is ClickHouse's.
         ("synthetic", SqlDialect.clickhouse),
     ],
 )

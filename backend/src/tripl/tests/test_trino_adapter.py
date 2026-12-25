@@ -195,8 +195,8 @@ def test_literals_double_the_quote_and_nothing_else() -> None:
 def test_top_n_values_are_quoted_literals() -> None:
     adapter, conn = make_adapter()
     conn.answers.append(([], [("event_name", "it's"), ("event_name", "b")]))
-    adapter.get_time_bucketed_breakdown_counts(
-        _BASE, "time", "1d", "event_name", ["event_name"], [], None, _FROM, _TO, values_limit=3
+    adapter.get_time_bucketed_breakdown_counts_multi(
+        _BASE, "time", "1d", ["event_name"], ["event_name"], [], None, _FROM, _TO, values_limit=3
     )
     assert "WHERE rn <= 2" in conn.sql[0]
     assert "ORDER BY _cnt DESC, _breakdown_value) AS rn" in conn.sql[0]

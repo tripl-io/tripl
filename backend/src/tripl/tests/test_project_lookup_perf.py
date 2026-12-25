@@ -41,7 +41,7 @@ async def _seed_project_with_plan(client: AsyncClient, slug: str) -> str:
     assert event_type.status_code == 201
 
     variable = await client.post(
-        f"/api/v1/projects/{slug}/variables",
+        f"/api/v1/projects/{slug}/properties",
         json={"name": "screen_name", "variable_type": "string"},
     )
     assert variable.status_code == 201

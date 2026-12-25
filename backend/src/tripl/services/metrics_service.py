@@ -9,7 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import TypedDict
 
 from fastapi import HTTPException
-from sqlalchemy import and_, case, func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -23,7 +23,6 @@ from tripl.core.analyzers.anomaly_detector import (
 )
 from tripl.core.intervals import get_interval
 from tripl.models.anomaly_scope_override import AnomalyScopeOverride
-from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import MetricBreakdownAnomalyKind
 from tripl.models.event import Event
 from tripl.models.event_metric import EventMetric
@@ -41,7 +40,6 @@ from tripl.models.project_anomaly_settings import (
 from tripl.models.release_regression import ReleaseComparability, ReleaseRegression
 from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob, ScanJobStatus
-from tripl.schemas.data_source import DataSourceStatsResponse, DataSourceThroughputPoint
 from tripl.schemas.event_metric import (
     AppVersionAdoptionResponse,
     AppVersionInfo,
@@ -79,7 +77,7 @@ from tripl.services.monitoring_utils import (
     scan_liveness_cutoff,
 )
 from tripl.services.plan_branch_service import ensure_main_branch_id, resolve_branch_id
-from tripl.services.project_lookup import owning_org_id, resolve_project
+from tripl.services.project_lookup import resolve_project
 from tripl.services.version_activation import (
     DEFAULT_ACTIVE_SHARE_MIN,
     active_release_versions,
@@ -863,8 +861,7 @@ def _build_metric_points(
     return data
 
 
-# Longest densified series a request will fit a forecast on. Shared with
-# ``metric_series_service``, which imports it.
+# Longest densified series a request will fit a forecast on.
 #
 # ``forecast_next_buckets`` runs its OWN robust STL/MSTL fit, and on this
 # hardware that costs ~8.5 ms for a 7d hourly series (STL, period 24) but 1.75 s
@@ -1060,13 +1057,11 @@ async def _build_metrics_response(
     sigma_threshold: float = DEFAULT_SIGMA_THRESHOLD,
     recent_window: timedelta | None = None,
     scan_latest_bucket: datetime | None = None,
-    with_forecast: bool = True,
     collection_timing: tuple[datetime | None, datetime | None] = (None, None),
 ) -> EventMetricsResponse:
     """Shape one drilldown response. Async ONLY because of the forecast fit,
     which ``_forecast_off_event_loop`` hands to a worker thread; callers that
-    throw the forecast away should pass ``with_forecast=False`` instead of
-    paying for it."""
+    need only the points should call ``_build_metric_points``."""
     data = _build_metric_points(
         interval=interval,
         metric_rows=metric_rows,
@@ -1103,9 +1098,7 @@ async def _build_metrics_response(
         if state is not None:
             latest_signal = _signal_from_anomaly(latest_anomaly, state=state)
 
-    forecast: list[ForecastPoint] = []
-    if with_forecast:
-        forecast = await _forecast_off_event_loop(data=data, interval=interval)
+    forecast = await _forecast_off_event_loop(data=data, interval=interval)
 
     return EventMetricsResponse(
         scope=scope,
@@ -2288,10 +2281,10 @@ async def get_top_events_by_volume(
     ).all()
     if not rows:
         return []
-    # The share denominator: type-level rows only, the project-total
-    # definition ``get_data_source_stats`` documents — every collection chunk
-    # also writes event-level rows re-counting the same warehouse rows, so a
-    # flat sum would count matched volume twice.
+    # The share denominator: type-level rows only, the project-total definition
+    # ``_scope_metric_filters`` uses — every collection chunk also writes
+    # event-level rows re-counting the same warehouse rows, so a flat sum would
+    # count matched volume twice.
     window_total = (
         await session.execute(
             select(func.coalesce(func.sum(EventMetric.count), 0))
@@ -2314,74 +2307,6 @@ async def get_top_events_by_volume(
         )
         for row in rows
     ]
-
-
-async def get_data_source_stats(
-    session: AsyncSession,
-    data_source_id: uuid.UUID,
-    *,
-    window_hours: int = 48,
-) -> DataSourceStatsResponse:
-    """Aggregate runtime activity for a data source from EventMetric rollups.
-
-    Volume + events-tracked + a bucketed throughput series over the recent
-    window, joined to the data source via ScanConfig. Owner-only diagnostics:
-    nothing in the product reads this (see the note on the route in
-    ``api/v1/data_sources.py``).
-
-    Volume counts TYPE-level rows only — ``event_id IS NULL AND event_type_id IS
-    NOT NULL``, the project-total definition ``_scope_metric_filters`` uses.
-    Every collection chunk writes both an event-level row for each matched plan
-    event and a type-level row re-counting the same warehouse rows, so summing
-    the table flat reported matched volume twice and unmatched volume once —
-    close to 2x. ``events_tracked`` still counts distinct
-    ``event_id`` across all rows, because only the event-level rows carry one.
-
-    Another organization's source is "not found" (F20 PR4), the answer every
-    other data-source route gives it.
-    """
-    in_org = await session.scalar(
-        select(DataSource.id).where(
-            DataSource.id == data_source_id, DataSource.organization_id == owning_org_id()
-        )
-    )
-    if in_org is None:
-        raise HTTPException(404, "Data source not found")
-    time_from = datetime.now(UTC) - timedelta(hours=window_hours)
-    type_level = and_(EventMetric.event_id.is_(None), EventMetric.event_type_id.is_not(None))
-    volume = func.coalesce(func.sum(case((type_level, EventMetric.count), else_=0)), 0)
-    totals = (
-        await session.execute(
-            select(
-                volume,
-                func.count(func.distinct(EventMetric.event_id)),
-            )
-            .join(ScanConfig, ScanConfig.id == EventMetric.scan_config_id)
-            .where(ScanConfig.data_source_id == data_source_id, EventMetric.bucket >= time_from)
-        )
-    ).one()
-    series_rows = (
-        await session.execute(
-            select(EventMetric.bucket, func.coalesce(func.sum(EventMetric.count), 0))
-            .join(ScanConfig, ScanConfig.id == EventMetric.scan_config_id)
-            .where(
-                ScanConfig.data_source_id == data_source_id,
-                EventMetric.bucket >= time_from,
-                type_level,
-            )
-            .group_by(EventMetric.bucket)
-            .order_by(EventMetric.bucket)
-        )
-    ).all()
-    return DataSourceStatsResponse(
-        events_tracked=int(totals[1] or 0),
-        volume_window=int(totals[0] or 0),
-        window_hours=window_hours,
-        throughput=[
-            DataSourceThroughputPoint(bucket=bucket, count=int(count or 0))
-            for bucket, count in series_rows
-        ],
-    )
 
 
 async def get_events_window_metrics(
@@ -2522,31 +2447,6 @@ async def get_events_window_metrics(
             anomaly_rows_by_event.setdefault(anomaly.event_id, []).append(anomaly)
 
     valid_event_ids_set = set(valid_event_ids)
-    # Loaded once for the whole batch — the loop below runs per requested event.
-    recent_window = await _get_project_recent_signal_window(session, project.id)
-    # One query for the whole batch, for the same reason: the ongoing-outage
-    # re-check needs scan liveness per event, and resolving it inside the loop
-    # would be a round-trip per requested event. The batch can mix grids, so the
-    # floor is the WIDEST horizon among them — a narrower one would hide a
-    # coarse scan's newest bucket, and per-scan precision is restored downstream
-    # where each response re-derives the horizon from its own interval.
-    batch_scan_ids = {
-        scan_config_id for scan_config_id in latest_scan_by_event.values() if scan_config_id
-    }
-    scan_latest_buckets = await _get_scan_latest_buckets(
-        session,
-        batch_scan_ids,
-        since=min(
-            (
-                scan_liveness_cutoff(
-                    interval=interval_by_scan.get(scan_config_id),
-                    recent_window=recent_window,
-                )
-                for scan_config_id in batch_scan_ids
-            ),
-            default=datetime.now(UTC),
-        ),
-    )
     responses: list[EventWindowMetricsResponse] = []
     for requested_id in requested_ids:
         event_id = twin_id_for.get(requested_id, requested_id)
@@ -2560,33 +2460,18 @@ async def get_events_window_metrics(
         # drilldowns are (``_load_scope_anomalies``): this batch draws row
         # sparklines and reports ``total_count`` for the window the caller asked
         # for, so reaching outside it would silently change the number in the
-        # column next to the chart. Nothing here reads ``latest_signal``.
-        #
-        # ``with_forecast=False`` because nothing here reads the forecast either:
-        # only ``.data`` is copied out below. Computing one cost a fresh robust
-        # STL/MSTL fit PER REQUESTED EVENT — up to 100 of them in one request —
-        # and every result was dropped on the next line.
-        metrics_response = await _build_metrics_response(
-            scope=SCOPE_EVENT,
-            scan_config_id=scan_config_id,
-            scope_ref=str(event_id),
-            interval=interval,
-            metric_rows=metric_rows,
-            anomalies=anomaly_rows_by_event.get(event_id, []),
-            event_id=event_id,
-            recent_window=recent_window,
-            scan_latest_bucket=(
-                scan_latest_buckets.get(scan_config_id) if scan_config_id is not None else None
-            ),
-            with_forecast=False,
-        )
+        # column next to the chart.
         responses.append(
             EventWindowMetricsResponse(
                 event_id=requested_id,
                 scan_config_id=scan_config_id,
                 interval=interval,
                 total_count=sum(count for _bucket, count in metric_rows),
-                data=metrics_response.data,
+                data=_build_metric_points(
+                    interval=interval,
+                    metric_rows=metric_rows,
+                    anomalies=anomaly_rows_by_event.get(event_id, []),
+                ),
             )
         )
 

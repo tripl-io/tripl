@@ -60,7 +60,6 @@ EVENT_SCAN_JOB_UPDATED = "scan_job.updated"
 EVENT_METRIC_COLLECTION_UPDATED = "metric_collection.updated"
 EVENT_ACTIVITY_CREATED = "activity.created"
 EVENT_SIGNALS_UPDATED = "signals.updated"
-EVENT_PROJECT_SUMMARY_UPDATED = "project_summary.updated"
 
 # Seconds between heartbeat comments — keeps proxies/load balancers from culling
 # an idle stream and lets the endpoint notice a disconnected client.

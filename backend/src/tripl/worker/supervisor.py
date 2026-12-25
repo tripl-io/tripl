@@ -34,7 +34,7 @@ import socket
 import time
 import traceback
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from multiprocessing.connection import Connection
 from multiprocessing.process import BaseProcess
@@ -116,7 +116,6 @@ class _ChildSlot:
     lane: str | None = None
     lease_generation: int = 0
     retry_count: int = 0
-    max_retries: int = 0
     started_mono: float = 0.0
     soft_time_limit: int = 0
     time_limit: int = 0
@@ -132,20 +131,10 @@ class _ChildSlot:
         self.lane = None
         self.lease_generation = 0
         self.retry_count = 0
-        self.max_retries = 0
         self.started_mono = 0.0
         self.soft_time_limit = 0
         self.time_limit = 0
         self.soft_signal_sent = False
-
-
-@dataclass
-class _PendingOutcome:
-    status: Literal["succeeded", "failed", "retry", "defer"]
-    error: str | None = None
-    run_at: datetime | None = None
-    duration_seconds: float = 0.0
-    extra: dict[str, Any] = field(default_factory=dict)
 
 
 def _compute_backoff_seconds(handle: TaskHandle, retry_count: int) -> float:
@@ -778,28 +767,15 @@ class WorkerSupervisor:
             "heartbeat_at": now,
         }
         dialect = session.get_bind().dialect.name
-        if dialect == "postgresql":
-            pg_stmt = pg_insert(WorkerHeartbeat).values(**values)
-            pg_stmt = pg_stmt.on_conflict_do_update(
+        insert = pg_insert if dialect == "postgresql" else sqlite_insert
+        session.execute(
+            insert(WorkerHeartbeat)
+            .values(**values)
+            .on_conflict_do_update(
                 index_elements=["worker_id"],
-                set_={
-                    "active_jobs": values["active_jobs"],
-                    "paused": values["paused"],
-                    "heartbeat_at": values["heartbeat_at"],
-                },
+                set_={key: values[key] for key in ("active_jobs", "paused", "heartbeat_at")},
             )
-            session.execute(pg_stmt)
-        else:
-            sq_stmt = sqlite_insert(WorkerHeartbeat).values(**values)
-            sq_stmt = sq_stmt.on_conflict_do_update(
-                index_elements=["worker_id"],
-                set_={
-                    "active_jobs": values["active_jobs"],
-                    "paused": values["paused"],
-                    "heartbeat_at": values["heartbeat_at"],
-                },
-            )
-            session.execute(sq_stmt)
+        )
         session.execute(
             delete(WorkerHeartbeat).where(
                 WorkerHeartbeat.heartbeat_at < now - HEARTBEAT_PRUNE_AFTER
@@ -1119,7 +1095,6 @@ class WorkerSupervisor:
             slot.lane = claimed.lane
             slot.lease_generation = claimed.lease_generation
             slot.retry_count = claimed.retry_count
-            slot.max_retries = claimed.max_retries
             slot.started_mono = time.monotonic()
             slot.soft_time_limit = handle.soft_time_limit
             slot.time_limit = handle.time_limit

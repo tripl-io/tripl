@@ -1,19 +1,13 @@
-"""Worker-integration tests: the REAL metric collectors over the SyntheticAdapter.
+"""Worker-integration tests: the REAL metric collectors over the demo's in-memory engine.
 
-The sync worker cannot see the async-test DB and cannot run inside the async
-provisioning request, so — like ``test_metric_collection.py`` — this suite uses
-the sync SQLite database and monkey-patches ``_resolve_value_window``. The
-difference: the adapter factory returns the REAL ``SyntheticAdapter`` (no fakes,
-no network), and the metric definitions are a
-recipe-4 demo's catalog configs, built through the authoritative ``*Create``
-schemas + ``to_create_values()``.
+Like ``test_metric_collection.py`` this uses the sync SQLite database and patches
+``_resolve_value_window``; the adapter factory returns the real
+``DemoMemoryAdapter`` (no fakes, no network), and the metric definitions are
+built through the authoritative ``*Create`` schemas + ``to_create_values()``.
 
-This proves the four collector kinds, per-dimension breakdowns, fact-metric
+It covers the four collector kinds, per-dimension breakdowns, fact-metric
 batching, window idempotency, the unsupported-query error path, and the anomaly
-detect path all run against the synthetic dataset a legacy demo's source still
-serves (and the in-memory demo warehouse engine builds on). A recipe-5 demo's
-catalog is collected by the same collectors during provisioning, pinned in
-``test_demo_contract`` (every catalog metric carries values).
+detect path.
 """
 
 from __future__ import annotations
@@ -27,13 +21,14 @@ from _pytest.monkeypatch import MonkeyPatch
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from tripl.core.adapters.demo_memory import DemoMemoryAdapter
 from tripl.core.adapters.registry import set_adapter_factory
-from tripl.core.adapters.synthetic import SyntheticAdapter
 from tripl.core.analyzers.anomaly_detector import (
     AnomalyDetectionSettings,
     SeriesPoint,
     detect_anomalies,
 )
+from tripl.core.demo_warehouse.schema import ACTIVE_SESSIONS_SQL
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import (
     MetricAggregation,
@@ -65,14 +60,10 @@ from tripl.tests._sqlite import add_parents_first
 from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks.metrics import detect, metric_collect
 
-# Fixed anchor so the in-memory synthetic dataset is byte-for-byte deterministic.
-# The adapter floors the anchor to the start of its UTC day and generates 30 days
-# of hourly events + daily orders ending on it.
+# Fixed clock, so the engine generates the same rows every run.
 ANCHOR = datetime(2026, 3, 2, tzinfo=UTC)
-# A window that comfortably covers the whole synthetic history (used for the
-# fact/sql resume-window monkeypatch).
-_WINDOW = (ANCHOR - timedelta(days=31), ANCHOR + timedelta(days=1))
-_ADAPTER_SEED = 424242
+# Twelve days: enough history for the detector, few enough rows to generate.
+_WINDOW = (ANCHOR - timedelta(days=12), ANCHOR)
 
 # The demo monitoring builder's Wave-1 anomaly-detector settings.
 _ANOMALY_SETTINGS = AnomalyDetectionSettings(
@@ -83,28 +74,21 @@ _ANOMALY_SETTINGS = AnomalyDetectionSettings(
 )
 
 _ORDERS_SQL = "SELECT created_at, amount, currency, user_id, country, status FROM orders"
-_ACTIVE_SESSIONS_SQL = (
-    "SELECT toStartOfDay(event_time) AS ts, count(DISTINCT session_id) AS value FROM events"
-)
 
 
-# ── deterministic synthetic adapters ─────────────────────────────────────────
+# ── adapters ─────────────────────────────────────────────────────────────────
 
 
-def _make_adapter() -> SyntheticAdapter:
-    """The REAL synthetic adapter, anchored so its data aligns with ``_WINDOW``."""
-    return SyntheticAdapter(seed=_ADAPTER_SEED, anchor=ANCHOR, history_days=30)
+def _make_adapter() -> DemoMemoryAdapter:
+    """The demo engine at a clock that aligns with ``_WINDOW``."""
+    return DemoMemoryAdapter(now=ANCHOR)
 
 
-class _CountingSyntheticAdapter(SyntheticAdapter):
-    """A real synthetic adapter that counts its shared multi-aggregate scans.
-
-    Used to prove the batched collector runs ONE multi-aggregate scan for two
-    fact metrics that share a fact table (rather than one scan per metric).
-    """
+class _CountingAdapter(DemoMemoryAdapter):
+    """Counts its shared multi-aggregate scans, to prove the batch runs ONE."""
 
     def __init__(self) -> None:
-        super().__init__(seed=_ADAPTER_SEED, anchor=ANCHOR, history_days=30)
+        super().__init__(now=ANCHOR)
         self.multi_aggregate_calls = 0
 
     def get_time_bucketed_multi_aggregate(self, *args: object, **kwargs: object):  # type: ignore[override]
@@ -115,7 +99,7 @@ class _CountingSyntheticAdapter(SyntheticAdapter):
 def _patch_collectors(
     monkeypatch: MonkeyPatch,
     factory: sessionmaker[Session],
-    adapter: SyntheticAdapter,
+    adapter: DemoMemoryAdapter,
 ) -> None:
     set_worker_session_factory(factory)
     set_adapter_factory(lambda ds: adapter)
@@ -143,16 +127,14 @@ def _seed_demo(session: Session) -> _Seeded:
         slug=f"demo-{uuid.uuid4().hex[:8]}",
         description="",
     )
-    # A demo-parity synthetic data source: db_type='synthetic', scoped to the
-    # project. build_adapter would return the SyntheticAdapter for it in prod.
     data_source = DataSource(
         id=uuid.uuid4(),
         project_id=project.id,
-        name=f"Synthetic DS {uuid.uuid4().hex[:8]}",
-        db_type="synthetic",
-        host="synthetic",
+        name=f"Demo DS {uuid.uuid4().hex[:8]}",
+        db_type="demo",
+        host="demo",
         port=0,
-        database_name="synthetic",
+        database_name="demo",
         username="",
         password_encrypted="",
     )
@@ -278,7 +260,7 @@ def _seed_metric_definitions(
         unit="sessions",
         status=MetricStatus.active,
         anomaly_detection_enabled=True,
-        config=SqlConfig(metric_sql=_ACTIVE_SESSIONS_SQL, time_column="ts"),
+        config=SqlConfig(metric_sql=ACTIVE_SESSIONS_SQL, time_column="ts"),
         data_source_id=data_source_id,
         interval=ScanInterval.d1,
     )
@@ -351,14 +333,14 @@ def _metric_values(session: Session, metric_id: uuid.UUID) -> list[MetricValue]:
     )
 
 
-# ── each collector kind runs over the synthetic source ────────────────────────
+# ── each collector kind runs over the demo engine ────────────────────────
 
 
-def test_collect_each_kind_over_synthetic_source(
+def test_collect_each_kind_over_the_demo_engine(
     sync_session_factory: sessionmaker[Session],
     monkeypatch: MonkeyPatch,
 ) -> None:
-    """All four demo metric kinds collect real values from the SyntheticAdapter."""
+    """All four demo metric kinds collect real values from the engine."""
     with sync_session_factory() as session:
         seeded = _seed_demo(session)
 
@@ -388,10 +370,10 @@ def test_collect_each_kind_over_synthetic_source(
         assert all(row.value > 0 for row in revenue_rows)
         assert all(row.scan_config_id is None for row in revenue_rows)
 
-        # fact ratio: average order value -- within the synthetic amount range.
+        # fact ratio: average order value -- within the generated amount range.
         aov_rows = _metric_values(session, seeded.metric_ids["average_order_value"])
         assert aov_rows, "fact ratio produced no values"
-        assert all(5.0 <= row.value <= 210.0 for row in aov_rows), [row.value for row in aov_rows]
+        assert all(0.0 < row.value <= 60.0 for row in aov_rows), [row.value for row in aov_rows]
 
         # event_composition ratio: a fraction, keyed by the source scan grid.
         conversion_rows = _metric_values(session, seeded.metric_ids["purchase_conversion"])
@@ -410,7 +392,7 @@ def test_collect_each_kind_over_synthetic_source(
 # ── per-dimension breakdown from the real collector ───────────────────────────
 
 
-def test_fact_metric_breakdown_over_synthetic_source(
+def test_fact_metric_breakdown_over_the_demo_engine(
     sync_session_factory: sessionmaker[Session],
     monkeypatch: MonkeyPatch,
 ) -> None:
@@ -459,15 +441,15 @@ def test_fact_metric_breakdown_over_synthetic_source(
         assert rows, "no breakdown rows written"
         assert all(row.breakdown_column == "country" for row in rows)
         assert all(row.value > 0 for row in rows)
-        # The synthetic dataset's countries (top-N + an 'Other' rollup).
+        # The generated countries (top-N + an 'Other' rollup).
         values = {row.breakdown_value for row in rows}
-        assert values & {"US", "GB", "DE", "FR", "CA", "JP", "Other"}
+        assert values & {"US", "GB", "Other"}
 
 
-# ── fact-metric batching shares one scan over the synthetic source ────────────
+# ── fact-metric batching shares one scan over the demo engine ────────────
 
 
-def test_fact_metric_batching_shares_one_synthetic_scan(
+def test_fact_metric_batching_shares_one_scan(
     sync_session_factory: sessionmaker[Session],
     monkeypatch: MonkeyPatch,
 ) -> None:
@@ -475,7 +457,7 @@ def test_fact_metric_batching_shares_one_synthetic_scan(
     with sync_session_factory() as session:
         seeded = _seed_demo(session)
 
-    adapter = _CountingSyntheticAdapter()
+    adapter = _CountingAdapter()
     _patch_collectors(monkeypatch, sync_session_factory, adapter)
 
     result = metric_collect.collect_fact_metrics_batch.run(
@@ -528,7 +510,7 @@ def test_batched_collection_is_idempotent_on_rerun(
             for row in _metric_values(session, seeded.metric_ids["revenue_completed"])
         }
 
-    # Re-run the SAME window with a fresh adapter (same seed/anchor -> same data).
+    # Re-run the SAME window with a fresh adapter (same clock -> same data).
     _patch_collectors(monkeypatch, sync_session_factory, _make_adapter())
     metric_collect.collect_fact_metrics_batch.run(metric_ids, force=True)
     with sync_session_factory() as session:
@@ -548,16 +530,16 @@ def test_unsupported_sql_metric_records_error(
     sync_session_factory: sessionmaker[Session],
     monkeypatch: MonkeyPatch,
 ) -> None:
-    """A SQL shape the SyntheticAdapter can't compute records an error, no values."""
+    """A SQL shape the engine can't compute records an error, no values."""
     with sync_session_factory() as session:
         seeded = _seed_demo(session)
-        # An aggregate the synthetic adapter does not recognise (only the seeded
+        # An aggregate the engine does not recognise (only the seeded
         # distinct-sessions shape + plain scans are supported): it raises a
         # capability error rather than fabricating a series.
         create = SqlMetricCreate(
             name="unsupported_sql",
             display_name="Unsupported SQL",
-            description="A daily amount sum the synthetic adapter cannot compute.",
+            description="A daily amount sum the engine cannot compute.",
             color="#ef4444",
             order=5,
             unit="$",
@@ -580,7 +562,7 @@ def test_unsupported_sql_metric_records_error(
 
     # The collector stamps the error and re-raises (the scheduler treats a raised
     # task as a failure); the persisted status/error is what the UI surfaces.
-    with pytest.raises(Exception):  # noqa: B017 - SyntheticCapabilityError re-raised
+    with pytest.raises(Exception):  # noqa: B017 - WarehouseCapabilityError re-raised
         metric_collect.collect_metric_definitions.run(str(unsupported_id), force=True)
 
     with sync_session_factory() as session:
@@ -644,36 +626,3 @@ def test_metric_anomaly_detect_path_over_collected_series(
         fill_gaps=True,
     ).anomalies
     assert any(anomaly.bucket == spike_bucket for anomaly in detected), "spike not flagged"
-
-
-# ── the legacy synthetic dataset stays inside its budget ────────────────────
-
-
-def test_synthetic_dataset_stays_within_row_budget() -> None:
-    """The full-history dataset fits the cap, so the NEWEST hours are never clipped.
-
-    ``_generate_events`` fills oldest-first; a cap that bit would truncate exactly
-    the ongoing window a live scan reads. The ongoing window is generated first
-    and never truncated, and this pins the total (with the older tail) under the
-    budget across every hour-of-week phase.
-    """
-    from tripl.core.adapters import synthetic as synth
-
-    # A full Sunday..Saturday week of anchors exercises every seasonal phase, so
-    # the peak-volume anchor is covered.
-    for day in range(1, 8):
-        for hour in (2, 8, 14, 20):
-            anchor = datetime(2026, 3, day, hour, tzinfo=UTC)
-            rows = synth._generate_events(
-                synth.DEFAULT_SEED,
-                anchor,
-                synth.SYNTHETIC_HISTORY_DAYS,
-                synth.SYNTHETIC_MAX_ROWS,
-            )
-            assert len(rows) < synth.SYNTHETIC_MAX_ROWS, (anchor, len(rows))
-            newest = anchor - timedelta(hours=1)
-            emitted = {row["event_name"] for row in rows if row["event_time"] >= newest}
-            # Retired identities (the planted dead event) stay on
-            # the roster but emit nothing.
-            live_names = {ev.event_name for ev in synth._EVENT_DEFS if not ev.retired}
-            assert emitted == live_names, (anchor, sorted(emitted))

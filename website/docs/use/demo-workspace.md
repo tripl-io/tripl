@@ -404,8 +404,9 @@ ones ([AI and search configuration](../run/ai-and-search.md)).
 ## Demos built by an older version
 
 A demo built by demo data version 4 or earlier read a private, in-memory
-*synthetic* source whose history was written straight into tripl. That source no
-longer advances, so such a demo is frozen: its banner says *This demo was built
+*synthetic* source whose history was written straight into tripl. Nothing serves that source
+any more: a scan, a collection or a preview on it answers that the demo has to be
+reset. So such a demo is frozen: its banner says *This demo was built
 by an older version of tripl, so its data no longer updates*, and **Reset**
 rebuilds it on the demo warehouse. Until then it keeps its plan and wears a
 **Synthetic** badge, but not its history for long: the daily prune deletes

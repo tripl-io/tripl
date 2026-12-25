@@ -740,22 +740,6 @@ def _digest_headline(items: list[AlertDeliveryItem], total: int) -> str:
     return " · ".join(parts)
 
 
-def _digest_window_label(
-    items: list[AlertDeliveryItem],
-    timezone_name: str | None,
-    bucket_intervals: Mapping[uuid.UUID, str | None] | None = None,
-) -> str:
-    """The period the digest covers, in the PROJECT's clock.
-
-    The reader set "daily at 10:00" as a wall-clock time in their own zone;
-    telling them the window in UTC would make them do the arithmetic the
-    schedule already did for them. Written by the same clock as each line's
-    ``${bucket_label}`` (see :meth:`BucketClock.window_label`), so the lines
-    never disagree with the window above them.
-    """
-    return bucket_clock(items, timezone_name, bucket_intervals).window_label(items)
-
-
 _WINDOW_LABEL_SEPARATOR = " · "
 
 

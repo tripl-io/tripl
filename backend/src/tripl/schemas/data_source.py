@@ -168,8 +168,8 @@ class ClickHouseSettings(_ConnectionSettingsBase):
     """
 
 
-class SyntheticSettings(_ConnectionSettingsBase):
-    """The synthetic (demo) warehouse is in-memory: it has nothing to configure."""
+class DemoSettings(_ConnectionSettingsBase):
+    """A demo's source has nothing to configure: its connection comes from settings."""
 
 
 class PostgresSettings(_ConnectionSettingsBase):
@@ -375,7 +375,7 @@ ConnectionSettings = (
     | SnowflakeSettings
     | TrinoSettings
     | AthenaSettings
-    | SyntheticSettings
+    | DemoSettings
 )
 
 CONNECTION_SETTINGS_MODELS: dict[str, type[_ConnectionSettingsBase]] = {
@@ -389,9 +389,8 @@ CONNECTION_SETTINGS_MODELS: dict[str, type[_ConnectionSettingsBase]] = {
     DBType.snowflake.value: SnowflakeSettings,
     DBType.trino.value: TrinoSettings,
     DBType.athena.value: AthenaSettings,
-    DBType.synthetic.value: SyntheticSettings,
-    # The demo warehouse's connection comes from settings: nothing to configure.
-    DBType.demo.value: SyntheticSettings,
+    DBType.synthetic.value: DemoSettings,
+    DBType.demo.value: DemoSettings,
 }
 
 # Every setting name known to *some* warehouse. Used to tell "you sent a setting
@@ -678,7 +677,7 @@ class DataSourceScanRef(BaseModel):
 class DataSourceResponse(BaseModel):
     id: uuid.UUID
     # Ownership scope: None = workspace-global source (shared across projects); a
-    # non-None owner scopes it to one project (e.g. a demo's synthetic warehouse).
+    # non-None owner scopes it to one project (e.g. a demo's source).
     # Exposed so project surfaces can filter out sources owned by other projects.
     # A source bound to a project the caller is not a member of is never
     # returned: it is left out of the list and 404s on direct read.
@@ -752,17 +751,3 @@ class DataSourceConnectionTestResponse(BaseModel):
     success: bool
     message: str
     tested_at: datetime
-
-
-class DataSourceThroughputPoint(BaseModel):
-    bucket: datetime
-    count: int
-
-
-class DataSourceStatsResponse(BaseModel):
-    """Runtime activity for a data source, aggregated from EventMetric rollups."""
-
-    events_tracked: int
-    volume_window: int
-    window_hours: int
-    throughput: list[DataSourceThroughputPoint]

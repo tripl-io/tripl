@@ -539,7 +539,7 @@ the older names, so a script, an agent or a bookmark keeps working:
 | Undocumented events | shadow events (`/reconciliation/shadow-events`) |
 | Missing events | dead events (`/reconciliation/dead-events`) |
 | Alert rule | rule, monitor (`?section=monitors`, `/monitors/<id>`) |
-| Property | variable (`/variables`) |
+| Property | variable (`variable_id`) |
 | Alert | delivery |
 
 ---

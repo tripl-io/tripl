@@ -33,7 +33,6 @@ from typing import Any
 from sqlalchemy import and_, event, func, or_, select, text, update
 from sqlalchemy.orm import Session
 
-from tripl.config import settings
 from tripl.core.analyzers.anomaly_detector import (
     SCOPE_EVENT,
     SCOPE_EVENT_TYPE,
@@ -104,6 +103,9 @@ STRANDED_AFTER = timedelta(minutes=10)
 STRANDED_MESSAGE = "The worker stopped; run it again."
 
 PARTIAL_BUDGET = "time_budget"
+# Soft time budget of one run. Well below the 55-minute task default so a preview
+# cannot hold a worker that scans need; scopes not scored by then are reported.
+BUDGET_SECONDS = 900
 PARTIAL_CANCELLED = "cancelled"
 
 # Claim outcomes.
@@ -735,13 +737,10 @@ def execute_dry_run(
     score_session: Session,
     job_id: uuid.UUID,
     *,
-    budget_seconds: float | None = None,
+    budget_seconds: float = BUDGET_SECONDS,
     clock: Callable[[], float] = time.monotonic,
 ) -> str:
-    """Claim and run one job; returns its final status, or the claim outcome.
-
-    ``budget_seconds`` defaults to ``settings.anomaly_dry_run_budget_seconds``.
-    """
+    """Claim and run one job; returns its final status, or the claim outcome."""
     claim = claim_job(job_session, job_id)
     if claim != CLAIMED:
         return claim
@@ -750,11 +749,7 @@ def execute_dry_run(
             job_session,
             score_session,
             job_id,
-            budget_seconds=(
-                settings.anomaly_dry_run_budget_seconds
-                if budget_seconds is None
-                else budget_seconds
-            ),
+            budget_seconds=budget_seconds,
             clock=clock,
         )
     except Exception as exc:

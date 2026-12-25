@@ -163,9 +163,6 @@ from tripl.services._app_settings_fields import (
     STORAGE_ORG_FIELDS as STORAGE_ORG_FIELDS,
 )
 from tripl.services._app_settings_payload import (
-    resolved_settings_payload as resolved_settings_payload,
-)
-from tripl.services._app_settings_payload import (
     service_settings_payload as service_settings_payload,
 )
 from tripl.services._app_settings_runtime import (

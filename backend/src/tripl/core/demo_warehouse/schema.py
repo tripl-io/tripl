@@ -57,10 +57,6 @@ TABLE_COLUMNS: dict[str, tuple[tuple[str, str, str], ...]] = {
     "orders": ORDERS_COLUMNS,
 }
 TIME_COLUMNS: dict[str, str] = {"events": "event_time", "orders": "created_at"}
-NULLABLE_COLUMNS: dict[str, frozenset[str]] = {
-    "events": frozenset({"screen_name", "button_id", "product_id", "amount", "currency"}),
-    "orders": frozenset(),
-}
 JSON_COLUMNS: dict[str, frozenset[str]] = {
     "events": frozenset({"properties"}),
     "orders": frozenset(),

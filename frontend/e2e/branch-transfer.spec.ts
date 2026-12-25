@@ -24,7 +24,7 @@ async function ok(response: Awaited<ReturnType<Page['request']['get']>>, status 
 }
 
 async function variableId(page: Page, slug: string, branchId: string, name: string) {
-  const body = await ok(await page.request.get(`${API}/${slug}/variables?branch=${branchId}`))
+  const body = await ok(await page.request.get(`${API}/${slug}/properties?branch=${branchId}`))
   const items = (Array.isArray(body) ? body : body.items) as Array<{ id: string; name: string }>
   const found = items.find((item) => item.name === name)
   expect(found).toBeTruthy()
@@ -35,7 +35,7 @@ async function seed(page: Page): Promise<Seeded> {
   const slug = `e2e-transfer-${randomUUID().slice(0, 8)}`
   await ok(await page.request.post(API, { data: { name: 'Branch transfer e2e', slug } }), 201)
   await ok(
-    await page.request.post(`${API}/${slug}/variables`, {
+    await page.request.post(`${API}/${slug}/properties`, {
       data: { name: 'currency', description: '' },
     }),
     201,
@@ -72,7 +72,7 @@ async function seed(page: Page): Promise<Seeded> {
   )
   const currency = await variableId(page, slug, branchId, 'currency')
   await ok(
-    await page.request.patch(`${API}/${slug}/variables/${currency}?branch=${branchId}`, {
+    await page.request.patch(`${API}/${slug}/properties/${currency}?branch=${branchId}`, {
       data: { description: 'ISO 4217 code' },
     }),
   )
@@ -150,7 +150,7 @@ test('move a row and what it needs to a new branch, and move it back', async ({
   )
   const theirs = await variableId(page, slug, other.id, 'currency')
   await ok(
-    await page.request.patch(`${API}/${slug}/variables/${theirs}?branch=${other.id}`, {
+    await page.request.patch(`${API}/${slug}/properties/${theirs}?branch=${other.id}`, {
       data: { description: 'Three-letter code' },
     }),
   )

@@ -362,25 +362,6 @@ def _unplanned_rows(
     return rows
 
 
-def hour_counts(hour_start: datetime) -> dict[tuple[str, str], int]:
-    """Rows drawn per ``(event name, platform)`` in the hour, BEFORE version effects.
-
-    A release regression then drops some rows of its event (see :func:`events_for_hour`);
-    for every other event this is exactly its row count.
-    """
-    index = epoch_hour(hour_start)
-    counts: dict[tuple[str, str], int] = {}
-    for event in roster.live_events():
-        for platform, lam in traffic.platform_rates(event, hour_start).items():
-            rng = random.Random(_seed("count", index, event.name, platform))
-            counts[(event.name, platform)] = draw_count(rng, lam)
-    for unplanned in roster.unplanned_events():
-        for platform, lam in _unplanned_rates(unplanned, hour_start).items():
-            rng = random.Random(_seed("count", index, unplanned.name, platform))
-            counts[(unplanned.name, platform)] = draw_count(rng, lam)
-    return counts
-
-
 #: Time first; the rest only breaks ties, so the order is total and stable.
 _row_order = itemgetter("event_time", "event_name", "user_id")
 

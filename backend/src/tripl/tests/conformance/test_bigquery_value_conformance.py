@@ -132,10 +132,10 @@ def test_bucketed_sums_match_the_reference(bq_real: BigQueryAdapter, time_column
 def test_breakdowns_and_multi_aggregates_match_the_reference(
     bq_real: BigQueryAdapter,
 ) -> None:
-    _, _, rows = bq_real.get_time_bucketed_breakdown_counts(
-        BASE, "ts", "1d", "event_name", ["event_name"], [], None, FROM_TIME, TO_TIME
+    _, _, rows = bq_real.get_time_bucketed_breakdown_counts_multi(
+        BASE, "ts", "1d", ["event_name"], ["event_name"], [], None, FROM_TIME, TO_TIME
     )
-    actual_breakdowns = {(_utc_bucket(row[0]), str(row[1])): int(row[-1]) for row in rows}
+    actual_breakdowns = {(_utc_bucket(row[0]), str(row[2])): int(row[-1]) for row in rows}
     expected_breakdowns: dict[tuple[datetime, str], int] = {}
     for fixture_row in in_window_rows():
         key = (floor_to_bucket(fixture_row.ts, "1d"), fixture_row.event_name)

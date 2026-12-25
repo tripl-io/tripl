@@ -171,7 +171,7 @@ describe('Instance Security & access — registration', () => {
   })
 
   it('includes registration_mode in the security diff and reset field lists', () => {
-    // Without this the control renders but never reaches PATCH /api/v1/settings.
+    // Without this the control renders but never reaches PATCH /api/v1/platform/settings.
     expect(RESET_FIELDS.security).toContain('registration_mode')
     expect(COMPARE_FIELDS.security).toContain('registration_mode')
   })

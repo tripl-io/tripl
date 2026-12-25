@@ -121,12 +121,12 @@ async def test_new_examples_are_api_visible(client: AsyncClient) -> None:
     assert owners[0]["user_email"] == "test@example.com"
 
     # --- authored per-event override -----------------------------------------
-    variables_resp = await client.get(f"/api/v1/projects/{slug}/variables")
+    variables_resp = await client.get(f"/api/v1/projects/{slug}/properties")
     assert variables_resp.status_code == 200
     variables_by_name = {v["name"]: v for v in variables_resp.json()["items"]}
     product_id = variables_by_name["product_id"]["id"]
     overrides_resp = await client.get(
-        f"/api/v1/projects/{slug}/variables/{product_id}/event-overrides"
+        f"/api/v1/projects/{slug}/properties/{product_id}/event-overrides"
     )
     assert overrides_resp.status_code == 200
     overrides = overrides_resp.json()

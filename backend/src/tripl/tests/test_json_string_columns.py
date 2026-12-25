@@ -24,10 +24,10 @@ from sqlalchemy import select
 from tripl.core.adapters.base import ColumnInfo, FieldContractExpectation
 from tripl.core.adapters.bigquery import BigQueryAdapter
 from tripl.core.adapters.clickhouse import ClickHouseAdapter
+from tripl.core.adapters.demo_memory import DemoMemoryAdapter
 from tripl.core.adapters.errors import WarehouseCapabilityError
 from tripl.core.adapters.postgres import PostgresAdapter
 from tripl.core.adapters.registry import set_adapter_factory
-from tripl.core.adapters.synthetic import SyntheticAdapter
 from tripl.core.json_string_columns import (
     MAX_JSON_STRING_COLUMNS,
     resolve_json_string_source,
@@ -512,7 +512,7 @@ def test_engines_without_the_parse_refuse_it() -> None:
     ):
         postgres.json_string_source("SELECT 1", ["props"])
     with pytest.raises(WarehouseCapabilityError, match="Parse as JSON"):
-        resolve_json_string_source(SyntheticAdapter(), "SELECT * FROM events", ["props"])
+        resolve_json_string_source(DemoMemoryAdapter(), "SELECT * FROM events", ["props"])
 
 
 # --- a scan, a dry run and a preview over a text column -----------------------------

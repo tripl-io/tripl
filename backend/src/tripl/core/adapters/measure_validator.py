@@ -347,9 +347,9 @@ _STANDARD_STRING_DIALECTS = frozenset({SqlDialect.postgres, SqlDialect.greenplum
 _TIMESTAMPTZ_DIALECTS = frozenset({SqlDialect.postgres, SqlDialect.greenplum, SqlDialect.redshift})
 
 
-#: ``DataSource.db_type`` -> dialect. The synthetic demo warehouse mimics ClickHouse
-#: semantics (the frontend's ``sql-dialects.ts`` maps it the same way), so it compiles
-#: as ClickHouse rather than getting a fourth spelling of every rule.
+#: ``DataSource.db_type`` -> dialect. ``synthetic`` is the source of a demo built
+#: before the demo warehouse: nothing runs on it, but its stored ClickHouse SQL is
+#: still shown.
 _DB_TYPE_DIALECT: dict[str, SqlDialect] = {
     "clickhouse": SqlDialect.clickhouse,
     "postgres": SqlDialect.postgres,

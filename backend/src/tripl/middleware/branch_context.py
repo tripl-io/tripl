@@ -12,7 +12,7 @@ kinds of request leave ``branch_id`` NULL with a working branch in play: routes
 that address the branch by path (``/branches/{id}/revert`` and the like), which
 name it in ``target_id`` instead, and routes that deliberately omit
 ``BranchIdDep`` although the client sends ``?branch=``
-(``POST /variables/drifts/{id}/action``, whose write lands on main whatever the
+(``POST /properties/drifts/{id}/action``, whose write lands on main whatever the
 request is scoped to). Deliberately not a census: the counts this paragraph
 used to carry were already wrong when they were written, and adding the six
 event routes moved them again. ``?branch=`` is already resolved in exactly one

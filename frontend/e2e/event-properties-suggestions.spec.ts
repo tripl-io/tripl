@@ -33,7 +33,7 @@ async function seedProject(page: Page): Promise<{ slug: string; branchId: string
     { name: 'type' },
     { name: 'details_rank' },
   ]) {
-    const variable = await page.request.post(`/api/v1/projects/${slug}/variables`, { data })
+    const variable = await page.request.post(`/api/v1/projects/${slug}/properties`, { data })
     expect(variable.status(), await variable.text()).toBe(201)
   }
   const event = await page.request.post(`/api/v1/projects/${slug}/events`, {

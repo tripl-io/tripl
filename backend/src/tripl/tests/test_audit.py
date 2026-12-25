@@ -176,7 +176,7 @@ async def test_audit_covers_meta_field_variable_revision(client: AsyncClient) ->
     assert delete.status_code == 204
 
     var = await client.post(
-        "/api/v1/projects/audit-wide/variables",
+        "/api/v1/projects/audit-wide/properties",
         json={"name": "user_id", "variable_type": "string"},
     )
     assert var.status_code == 201

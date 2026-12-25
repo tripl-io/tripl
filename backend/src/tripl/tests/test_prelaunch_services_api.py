@@ -230,14 +230,7 @@ def test_property_routes_read_as_properties_in_the_reference() -> None:
         if path.startswith("/api/v1/projects/{slug}/properties")
         for operation in item.values()
     ]
-    legacy = [
-        operation
-        for path, item in spec["paths"].items()
-        if path.startswith("/api/v1/projects/{slug}/variables")
-        for operation in item.values()
-    ]
     assert current
-    assert len(current) == len(legacy)
     for operation in current:
         assert "ariable" not in operation["summary"], operation["summary"]
         assert "  " not in operation["summary"], operation["summary"]
@@ -245,11 +238,6 @@ def test_property_routes_read_as_properties_in_the_reference() -> None:
         assert not operation.get("deprecated")
     summaries = {operation["summary"] for operation in current}
     assert {"List Properties", "Create Property", "Clear Property Values"} <= summaries
-    ids = [operation["operationId"] for operation in current + legacy]
-    assert len(ids) == len(set(ids))
-    # The deprecated twins keep the old word.
-    assert all(operation["deprecated"] for operation in legacy)
-    assert spec["paths"]["/api/v1/projects/{slug}/variables"]["get"]["summary"] == "List Variables"
 
 
 def test_binary_routes_describe_bytes_not_json() -> None:

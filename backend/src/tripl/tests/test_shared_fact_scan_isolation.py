@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from trino import exceptions as trino
 
 from tripl.core.adapters.base import AggregateSpec, BaseAdapter
-from tripl.core.adapters.synthetic import SyntheticCapabilityError
+from tripl.core.adapters.errors import WarehouseCapabilityError
 from tripl.models.domain_enums import (
     MetricAggregation,
     MetricComposition,
@@ -252,7 +252,7 @@ QUERY_ERRORS: list[Exception] = [
     snowflake.ProgrammingError("invalid identifier 'COUNTYR'"),
     databricks.ServerOperationError("UNRESOLVED_COLUMN"),
     trino.TrinoUserError({"errorName": "COLUMN_NOT_FOUND"}),
-    SyntheticCapabilityError("unsupported filter"),
+    WarehouseCapabilityError("unsupported filter"),
     ValueError("could not convert string to float: 'US'"),
 ]
 

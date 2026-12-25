@@ -258,8 +258,7 @@ export function buildDuplicatePayload(
       composition: 'single',
       interval: def.interval ?? '1h',
       // One narrowing reader for every stored operand: it validates
-      // the aggregation, filters `row_filters` to strings and folds a legacy
-      // single `row_filter` in, which this copy used to lose.
+      // the aggregation and filters `row_filters` to strings.
       ...factOperandConfigToPayload(
         readFactOperandConfig(config, {
           factTableId: def.fact_table_id,

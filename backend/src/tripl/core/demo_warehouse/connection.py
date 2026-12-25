@@ -104,10 +104,6 @@ def main_connection() -> WarehouseConnection:
     return _parse(settings.sync_database_url)
 
 
-def main_database_name() -> str:
-    return main_connection().database
-
-
 def writer_connection() -> WarehouseConnection:
     """The warehouse database as its writer (tripl's role, or the override's)."""
     if settings.demo_warehouse_url:

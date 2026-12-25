@@ -26,7 +26,7 @@ import pytest
 from alembic.operations import Operations
 from alembic.runtime.migration import MigrationContext
 from sqlalchemy import create_engine, delete, func, select, text
-from sqlalchemy.engine import make_url
+from sqlalchemy.engine import Connection, make_url
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.models.worker_queue import (
@@ -70,6 +70,17 @@ def _load_worker_migration() -> Any:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _create_worker_tables(conn: Connection) -> None:
+    """The queue tables as the migrations leave them.
+
+    A later revision drops ``max_retries``. It also changes tables outside the
+    queue, so only its queue step is repeated here.
+    """
+    with Operations.context(MigrationContext.configure(conn)):
+        _load_worker_migration().upgrade()
+    conn.execute(text("ALTER TABLE worker_jobs DROP COLUMN max_retries"))
 
 
 def _ensure_pg_url() -> str:
@@ -127,8 +138,7 @@ def pg_schema() -> Iterator[str]:
                         "worker_heartbeats, worker_schedules, worker_jobs CASCADE"
                     )
                 )
-                with Operations.context(MigrationContext.configure(conn)):
-                    _load_worker_migration().upgrade()
+                _create_worker_tables(conn)
             yield sync_url
         finally:
             settings.database_url = old_db
@@ -377,7 +387,6 @@ def test_crash_recovery_and_lease_fencing_with_max_retries_zero(
         )
         assert claimed is not None
         stale_gen = claimed.lease_generation
-        assert claimed.max_retries == 0
 
     reaped = None
     with pg_factory() as session:
@@ -528,8 +537,7 @@ def test_alembic_downgrade_and_upgrade_roundtrip(pg_schema: str) -> None:
                 conn.execute(text("SELECT to_regclass('public.worker_heartbeats')")).scalar()
                 is None
             )
-            with Operations.context(MigrationContext.configure(conn)):
-                migration.upgrade()
+            _create_worker_tables(conn)
             assert (
                 conn.execute(text("SELECT to_regclass('public.worker_jobs')")).scalar()
                 == "worker_jobs"

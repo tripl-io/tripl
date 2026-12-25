@@ -79,7 +79,6 @@ ORG_ADMIN_SESSION_ONLY_ROUTES = {
     "POST /api/v1/projects/{slug}/scans/{scan_id}/event-groups/apply",
     "POST /api/v1/data-sources",
     "POST /api/v1/data-sources/test",
-    "GET /api/v1/data-sources/{ds_id}/stats",
     "PATCH /api/v1/data-sources/{ds_id}",
     "DELETE /api/v1/data-sources/{ds_id}",
     "POST /api/v1/data-sources/{ds_id}/test",
@@ -92,20 +91,10 @@ ORG_ADMIN_SESSION_ONLY_ROUTES = {
     "PATCH /api/v1/users/{user_id}",
 }
 
-# The org-free legacy ``/settings`` surface (``get_settings_admin_user``): a
-# platform admin, or an owner/admin of the organization the legacy route
-# resolves (default org self-hosted, the user's only org hosted; F20 PR9).
-# Operator fields in a write, and the ``system`` block, additionally need a
-# platform admin.
-SETTINGS_ADMIN_ROUTES = {
-    "GET /api/v1/settings",
-    "PATCH /api/v1/settings",
-    "PUT /api/v1/settings",
-    "GET /api/v1/settings/ai",
-    "GET /api/v1/settings/ai/defaults",
-    "POST /api/v1/settings/ai/test",
-    "POST /api/v1/settings/email/test",
-}
+# The org-free ``/settings`` admin read (``get_settings_admin_user``): a platform
+# admin, or an owner/admin of the organization the route resolves (default org
+# self-hosted, the user's only org hosted; F20 PR9).
+SETTINGS_ADMIN_ROUTES = {"GET /api/v1/settings/ai/defaults"}
 
 
 def _gate_calls(route: APIRoute) -> set[Any]:

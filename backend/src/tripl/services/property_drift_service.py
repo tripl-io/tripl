@@ -182,11 +182,3 @@ async def apply_property_drift_action(
             session, project_id=project_id, branch_id=variable.branch_id, slug=slug
         )
     return PropertyDriftResponse.model_validate(drift)
-
-
-async def open_property_drift_count(session: AsyncSession, project_id: uuid.UUID) -> int:
-    """The project's open property drifts: the shared count (``_open_signals``)."""
-    from tripl.services._open_signals import open_property_drift_counts
-
-    counts = await open_property_drift_counts(session, [project_id])
-    return counts.get(project_id, 0)

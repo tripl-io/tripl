@@ -1,7 +1,7 @@
 """The canonical time-window and bucket contract for every warehouse adapter.
 
 This module is the reference implementation. ClickHouse, BigQuery, PostgreSQL and
-the synthetic adapter each translate an interval code into their own dialect, and
+the in-memory adapter each translate an interval code into their own dialect, and
 every translation must agree with :func:`floor_to_bucket` for the same UTC input.
 The conformance suite asserts exactly that, so the rules below are executable, not
 aspirational.

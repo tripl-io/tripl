@@ -193,6 +193,7 @@ max-statements = 100
 "src/tripl/tests/test_worker_postgres.py" = ["TID251"]
 # Migrations run against the tables of their own revision, not the models.
 "src/tripl/tests/test_alert_digest_span.py" = ["TID251"]
+"src/tripl/tests/test_dead_columns_migration.py" = ["TID251"]
 "src/tripl/tests/test_variable_values_json_text_migration.py" = ["TID251"]
 
 [tool.mypy]

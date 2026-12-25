@@ -20,8 +20,8 @@ def _sql_adapter_class(db_type: str) -> type[BaseAdapter]:
     """The adapter class a ``db_type`` source is built with, if it builds warehouse SQL.
 
     A ``ValueError`` (shown as a 422) for a type with no adapter, and for one
-    whose adapter keeps ``BaseAdapter``'s builder: the synthetic warehouse
-    computes its rows in memory and has no statement to disclose.
+    whose adapter keeps ``BaseAdapter``'s builder and so has no statement to
+    disclose.
     """
     cls: type[BaseAdapter] | None
     try:

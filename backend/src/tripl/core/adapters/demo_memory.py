@@ -3,7 +3,7 @@
 Serves the demo warehouse model (:mod:`tripl.core.demo_warehouse`) through the
 adapter contract with no database: the rows the writer would put in PostgreSQL
 are generated on demand, an hour at a time (cached per process), and
-aggregated in Python by :class:`~tripl.core.adapters.synthetic.SyntheticAdapter`'s
+aggregated in Python by :class:`~tripl.core.adapters.memory_sql.InMemorySqlAdapter`'s
 machinery. It is what a ``demo`` source runs on when the PostgreSQL warehouse
 is not provisioned or not reachable, and what the SQLite test suite runs on.
 
@@ -33,25 +33,25 @@ window reads the last :data:`DEFAULT_WINDOW`.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
+from typing import ClassVar
 
 from tripl.core.adapters.base import (
-    ColumnInfo,
     SchemaColumn,
     SchemaTable,
     is_breakdown_field_of,
 )
-from tripl.core.adapters.sql_common import IDENTIFIER_PART_RE
-from tripl.core.adapters.synthetic import (
+from tripl.core.adapters.errors import WarehouseCapabilityError
+from tripl.core.adapters.memory_sql import (
+    InMemorySqlAdapter,
     JsonLayout,
-    SyntheticAdapter,
-    SyntheticCapabilityError,
     _bval,
     _normalize_sql,
     _where_predicates,
 )
+from tripl.core.adapters.sql_common import IDENTIFIER_PART_RE
 from tripl.core.bucketing import floor_to_bucket, to_utc
 from tripl.core.demo_warehouse import rows as model_rows
 from tripl.core.demo_warehouse import schema
@@ -134,15 +134,15 @@ type _HourRows = tuple[dict[str, object], ...] | list[dict[str, object]]
 
 
 class _Groups:
-    """Row counts by ``(bucket, *lead, *rest)``, ordered as ``SyntheticAdapter`` orders them.
+    """Row counts by ``(bucket, *lead, *rest)``, ordered as ``InMemorySqlAdapter`` orders them.
 
     ``rest`` is a row's dimension columns and JSON key part, the long tail of
     every grouping key; ``lead`` is what a statement puts before it (a
     breakdown value). Groups are held per distinct ``rest``, so its sort form
     (``_bval`` of each cell) is computed once rather than once per group, and
     each group carries the order it first appeared in: ties of the sort key
-    then fall in insertion order, as the stable sort over the synthetic
-    adapter's insertion-ordered groups leaves them. ``seq`` is that order: the
+    then fall in insertion order, as the stable sort over the base
+    engine's insertion-ordered groups leaves them. ``seq`` is that order: the
     ``(hour, row position)`` of a group's first row, in the scan's row order.
     One counter set per ``slots`` (the breakdowns of a multi-breakdown
     statement).
@@ -185,7 +185,7 @@ class _Groups:
         return self._ranks
 
     def ordered(self, slot: int) -> list[tuple[object, _Key, _Key, int]]:
-        """``(bucket, lead, rest, count)`` of one slot, in the synthetic adapter's order."""
+        """``(bucket, lead, rest, count)`` of one slot, in the base engine's order."""
         ranks = self._rest_ranks()
         keyed: list[tuple[tuple[object, ...], tuple[object, _Key, _Key, int]]] = []
         for rest, cells in self._rests.items():
@@ -204,11 +204,15 @@ def _document_key(document: object) -> object:
     return (type(document), document)
 
 
-class DemoMemoryAdapter(SyntheticAdapter):
+class DemoMemoryAdapter(InMemorySqlAdapter):
     """The demo warehouse model, served from memory."""
 
     #: Which engine serves a ``demo`` source (shown on its connection status).
     engine = "memory"
+
+    _json_column_names: ClassVar[frozenset[str]] = frozenset(
+        column for columns in schema.JSON_COLUMNS.values() for column in columns
+    )
 
     def __init__(
         self,
@@ -216,10 +220,8 @@ class DemoMemoryAdapter(SyntheticAdapter):
         now: datetime | None = None,
         timeout_seconds: int | None = None,
     ) -> None:
-        # ``SyntheticAdapter.__init__`` is deliberately not called: it builds a
-        # dataset up front, and this engine generates rows per query window.
-        # ``timeout_seconds`` is accepted for the factory signature and ignored,
-        # as it is by the synthetic adapter (no wall clock to guard).
+        # ``timeout_seconds`` is accepted for the factory signature and ignored:
+        # there is no wall clock to guard.
         current = to_utc(now) if now is not None else datetime.now(UTC)
         self._available_through = model_rows.available_through(current)
         # Whole hours grouped by row tail, per column set (``_grouped_hours``).
@@ -242,14 +244,6 @@ class DemoMemoryAdapter(SyntheticAdapter):
 
     # -- schema --------------------------------------------------------------
 
-    def get_columns(self, base_query: str) -> list[ColumnInfo]:
-        table = self._table_for_query(base_query)
-        # Nullable throughout, as PostgresAdapter reports every column.
-        return [
-            ColumnInfo(name=name, type_name=type_name, is_nullable=True)
-            for name, type_name in self._columns_for_query(base_query, table)
-        ]
-
     def get_schema_tables(self) -> list[SchemaTable]:
         return [
             SchemaTable(
@@ -265,9 +259,6 @@ class DemoMemoryAdapter(SyntheticAdapter):
     def _columns_for_table(self, table: str) -> tuple[tuple[str, str], ...]:
         columns = schema.TABLE_COLUMNS.get(table, schema.EVENTS_COLUMNS)
         return tuple((name, type_name) for name, type_name, _ in columns)
-
-    def _column_names(self, table: str) -> frozenset[str]:
-        return frozenset(name for name, _ in self._columns_for_table(table))
 
     # -- rows ----------------------------------------------------------------
 
@@ -295,7 +286,7 @@ class DemoMemoryAdapter(SyntheticAdapter):
                 f"The in-memory demo warehouse reads at most {limit.days} days of {table} "
                 "per query; collect a longer range in chunks"
             )
-            raise SyntheticCapabilityError(msg)
+            raise WarehouseCapabilityError(msg)
         return lower, upper
 
     def _rows_for_table(
@@ -309,53 +300,22 @@ class DemoMemoryAdapter(SyntheticAdapter):
         return list(model_rows.rows_between(table, lower, upper))
 
     def _iter_scan(
-        self, base_query: str, table: str, time_from: datetime, time_to: datetime
+        self,
+        base_query: str,
+        table: str,
+        time_column: str | None,
+        time_from: datetime,
+        time_to: datetime,
     ) -> Iterator[dict[str, object]]:
-        """``_window_scan`` as a stream, for a window too long to hold as a list."""
+        """``_window_scan`` as a stream: a ranking spans a whole collection (a
+        replay's 23 days), too long to hold as a list."""
         upper = min(to_utc(time_to), self._available_through)
         predicates = _where_predicates(base_query)
         for row in model_rows.rows_between(table, to_utc(time_from), upper):
             if all(self._row_matches_filter(table, row, predicate) for predicate in predicates):
                 yield row
 
-    def _ranked_top_values(
-        self,
-        base_query: str,
-        table: str,
-        time_column: str,
-        windowed: list[dict[str, object]],
-        breakdown: str,
-        values_limit: int | None,
-    ) -> set[str] | None:
-        # Inside ``top_n_ranking_window`` the ranking spans the whole collection
-        # (a replay's 23 days): count it as a stream, never as one list.
-        window = self._top_n_ranking_window
-        if window is None or values_limit is None:
-            return self._top_values(windowed, breakdown, values_limit)
-        rank_from, rank_to = window
-        return self._ranked_once(
-            ("top_values", base_query, time_column, breakdown, values_limit, rank_from, rank_to),
-            lambda: self._top_values(
-                self._iter_scan(base_query, table, rank_from, rank_to), breakdown, values_limit
-            ),
-        )
-
-    def _top_values(
-        self,
-        windowed: Iterable[dict[str, object]],
-        breakdown: str,
-        values_limit: int | None,
-    ) -> set[str] | None:
-        return super()._top_values(windowed, breakdown, values_limit)  # type: ignore[arg-type]
-
     # -- JSON ----------------------------------------------------------------
-
-    def _reject_json(self, json_columns: list[str]) -> None:
-        known = set().union(*schema.JSON_COLUMNS.values())
-        unknown = [column for column in json_columns if column not in known]
-        if unknown:
-            msg = f"Not a JSON column of the demo warehouse: {', '.join(unknown)}"
-            raise SyntheticCapabilityError(msg)
 
     def _json_layout(
         self,
@@ -411,14 +371,6 @@ class DemoMemoryAdapter(SyntheticAdapter):
             raise ValueError(msg)
         return column
 
-    def _reject_property_breakdowns(self, breakdown_columns: list[str]) -> None:
-        known = set().union(*schema.JSON_COLUMNS.values())
-        for column in breakdown_columns:
-            prop = split_property_field(column)
-            if prop is not None and prop[0] not in known:
-                msg = f"Not a JSON column of the demo warehouse: {prop[0]}"
-                raise SyntheticCapabilityError(msg)
-
     def _validate_breakdown_column(self, table: str, name: str) -> str:
         prop = split_property_field(name)
         if prop is None:
@@ -455,7 +407,7 @@ class DemoMemoryAdapter(SyntheticAdapter):
     # tail (``rest``: the dimension columns and the JSON key part), and every
     # statement over it counts those groups: a plain count adds a group's size,
     # a breakdown reads only its column off the group's rows. Same rows, keys and
-    # order as ``SyntheticAdapter``'s row-by-row implementations, which stay the
+    # order as ``InMemorySqlAdapter``'s row-by-row implementations, which stay the
     # path for what this does not cover: a top-N limit, a window on another
     # column.
 
@@ -612,56 +564,6 @@ class DemoMemoryAdapter(SyntheticAdapter):
                         _Groups.count(cells[slot], (row_bucket, text(row)), seq, 1)
         return out_groups
 
-    def get_time_bucketed_breakdown_counts(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        breakdown_column: str,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
-        time_from: datetime,
-        time_to: datetime,
-        values_limit: int | None = None,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        self._reject_json(json_columns)
-        self._reject_property_breakdowns([breakdown_column])
-        table = self._table_for_query(base_query)
-        reg = [self._validate_table_column(table, column) for column in regular_columns]
-        self._validate_table_column(table, time_column)
-        breakdown = self._validate_breakdown_column(table, breakdown_column)
-        layout = self._json_layout(table, json_columns, json_value_paths)
-        # A values limit folds the tail into "Other" by a ranking over the
-        # rows; without one every value is kept as it is (``_fold`` of ``None``).
-        hours = (
-            None
-            if values_limit is not None
-            else self._grouped_hours(
-                base_query, table, time_column, time_from, time_to, reg, layout
-            )
-        )
-        if hours is None:
-            return super().get_time_bucketed_breakdown_counts(
-                base_query,
-                time_column,
-                interval,
-                breakdown_column,
-                regular_columns,
-                json_columns,
-                json_value_paths,
-                time_from,
-                time_to,
-                values_limit,
-                limit,
-            )
-        groups = self._breakdown_groups(hours, time_column, interval, [breakdown])
-        out = [
-            (bucket, lead[0], 0, *rest, count) for bucket, lead, rest, count in groups.ordered(0)
-        ]
-        return [*reg, *layout.columns], layout.value_names, out[: max(int(limit), 0)]
-
     def get_time_bucketed_breakdown_counts_multi(
         self,
         base_query: str,
@@ -738,7 +640,7 @@ class DemoMemoryAdapter(SyntheticAdapter):
     ) -> tuple[list[str], list[tuple[object, ...]]]:
         """The window's first ``limit`` rows, read only as far as they reach.
 
-        ``SyntheticAdapter`` sorts the whole window by the time column's text
+        ``InMemorySqlAdapter`` sorts the whole window by the time column's text
         and keeps the head; the model's hours stream in time order already, in
         whole seconds, so that head is the stream's first ``limit`` rows.
         """

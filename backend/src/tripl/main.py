@@ -100,11 +100,6 @@ _OPENAPI_TAGS = [
         "description": "Event properties: typed, documented values referenced by the plan"
         " (`${name}`), with per-event lists and drift.",
     },
-    {
-        "name": "variables",
-        "description": "Deprecated alias of `properties` (the former name), kept until the oldest"
-        " supported CLI and MCP server call `/properties`.",
-    },
     {"name": "relations", "description": "Relationships between plan entities."},
     {"name": "scans", "description": "Scan configs and warehouse scan/preview jobs."},
     {

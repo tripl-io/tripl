@@ -68,7 +68,6 @@ from tripl.api.v1.scans import router as scans_router
 from tripl.api.v1.scans import source_freshness_router
 from tripl.api.v1.search import router as search_router
 from tripl.api.v1.users import router as users_router
-from tripl.api.v1.variables import properties_router
 from tripl.api.v1.variables import router as variables_router
 from tripl.schemas.errors import AUTH_ERROR_RESPONSES, PROJECT_ERROR_RESPONSES
 
@@ -154,7 +153,6 @@ _include_protected(lifecycle_router)
 _include_protected(health_router)
 _include_protected(event_photos_router)
 _include_protected(event_comments_router)
-_include_protected(properties_router)
 _include_protected(variables_router)
 _include_protected(data_sources_router, project_scoped=False)
 _include_protected(scans_router)

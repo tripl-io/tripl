@@ -38,11 +38,12 @@ from tripl.models.scan_config import ScanConfig
 from tripl.services.demo_service import create_demo_project
 from tripl.tests._alert_digests import _fire_anomaly, _seed
 from tripl.tests._pagerduty_teams import (
+    QUEUED_RESOLVES,
     ROUTING_KEY,
     TEAMS_URL,
     Posted,
-    _capture_enqueue,
     _capture_pagerduty,
+    _queued_resolves,
     _seed_delivery,
 )
 from tripl.tests.conftest import TestSessionLocal
@@ -508,14 +509,12 @@ def _stop_firing(factory: sessionmaker[Session], config: ScanConfig) -> None:
 def _run_resolve(
     factory: sessionmaker[Session],
     monkeypatch: pytest.MonkeyPatch,
-    queued: list[tuple[uuid.UUID, list[uuid.UUID]]],
+    queued: list[list[Any]],
 ) -> Posted:
     set_worker_session_factory(factory)
     posted = _capture_pagerduty(monkeypatch)
     for project_id, group_ids in queued:
-        result = alerts.resolve_pagerduty_incidents.run(
-            str(project_id), [str(group_id) for group_id in group_ids]
-        )
+        result = alerts.resolve_pagerduty_incidents.run(project_id, group_ids)
         assert result["status"] == "done", result
     return posted
 
@@ -524,14 +523,14 @@ def test_an_incident_that_stops_firing_is_resolved_once(
     sync_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config, _destination, group_id = _paged_incident(sync_session_factory, monkeypatch)
-    queued = _capture_enqueue(monkeypatch)
 
     _stop_firing(sync_session_factory, config)
 
-    # Queued after the commit, carrying the paged incident among its candidates.
+    # Queued with the close, carrying the paged incident among its candidates.
+    queued = _queued_resolves(sync_session_factory)
     assert len(queued) == 1
-    assert queued[0][0] == config.project_id
-    assert group_id in queued[0][1]
+    assert queued[0][0] == str(config.project_id)
+    assert str(group_id) in queued[0][1]
     posted = _run_resolve(sync_session_factory, monkeypatch, queued)
     assert posted == [
         (
@@ -548,16 +547,14 @@ def test_an_incident_that_stops_firing_is_resolved_once(
     # the automatic one) sends nothing more.
     assert _run_resolve(sync_session_factory, monkeypatch, queued) == []
     # ...and a quiet scope is not a new close on the next collection.
-    queued.clear()
     _stop_firing(sync_session_factory, config)
-    assert queued == []
+    assert _queued_resolves(sync_session_factory) == queued
 
 
 def test_a_rolled_back_close_queues_nothing(
     sync_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config, _destination, _group_id = _paged_incident(sync_session_factory, monkeypatch)
-    queued = _capture_enqueue(monkeypatch)
     with sync_session_factory() as session:
         session.execute(
             MetricAnomaly.__table__.delete().where(MetricAnomaly.scan_config_id == config.id)
@@ -565,7 +562,7 @@ def test_a_rolled_back_close_queues_nothing(
         session.commit()
         metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
         session.rollback()
-    assert queued == []
+    assert _queued_resolves(sync_session_factory) == []
 
 
 @pytest.mark.parametrize("blocker", ["disabled", "demo"])
@@ -575,8 +572,9 @@ def test_no_resolve_through_a_disabled_destination_or_a_demo_project(
     blocker: str,
 ) -> None:
     config, destination, _group_id = _paged_incident(sync_session_factory, monkeypatch)
-    queued = _capture_enqueue(monkeypatch)
     _stop_firing(sync_session_factory, config)
+    queued = _queued_resolves(sync_session_factory)
+    assert queued
     with sync_session_factory() as session:
         if blocker == "disabled":
             row = session.get(AlertDestination, destination.id)
@@ -592,7 +590,7 @@ def test_no_resolve_through_a_disabled_destination_or_a_demo_project(
 
 
 def test_a_close_that_never_paged_pagerduty_queues_nothing(
-    sync_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     with sync_session_factory() as session:
         config, _destination, _rule, event_type = _seed(session, cron=None)  # Slack
@@ -600,15 +598,12 @@ def test_a_close_that_never_paged_pagerduty_queues_nothing(
         session.commit()
         metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
         session.commit()
-    queued = _capture_enqueue(monkeypatch)
     _stop_firing(sync_session_factory, config)
-    assert queued == []
+    assert _queued_resolves(sync_session_factory) == []
 
 
 @pytest.mark.asyncio
-async def test_resolving_in_the_inbox_queues_the_resolve(
-    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_resolving_in_the_inbox_queues_the_resolve(client: AsyncClient) -> None:
     await _project(client, "pd-inbox")
     group_id = uuid.uuid4()
     async with TestSessionLocal() as session:
@@ -678,29 +673,32 @@ async def test_resolving_in_the_inbox_queues_the_resolve(
             session.add(row)
             await session.flush()
         await session.commit()
-    queued = _capture_enqueue(monkeypatch)
+
+    async def queued() -> list[list[Any]]:
+        async with TestSessionLocal() as session:
+            return list(await session.scalars(QUEUED_RESOLVES))
 
     acked = await client.post(
         f"/api/v1/projects/pd-inbox/alert-inbox/{group_id}/actions",
         json={"action": "acknowledge"},
     )
     assert acked.status_code == 200, acked.text
-    assert queued == []
+    assert await queued() == []
 
     resolved = await client.post(
         f"/api/v1/projects/pd-inbox/alert-inbox/{group_id}/actions",
         json={"action": "resolve"},
     )
     assert resolved.status_code == 200, resolved.text
-    assert queued == [(project_id, [group_id])]
+    expected = [str(project_id), [str(group_id)]]
+    assert await queued() == [expected]
 
-    queued.clear()
     bulk = await client.post(
         "/api/v1/projects/pd-inbox/alert-inbox/bulk-actions",
         json={"action": "resolve", "correlation_group_ids": [str(group_id)]},
     )
     assert bulk.status_code == 200, bulk.text
-    assert queued == [(project_id, [group_id])]
+    assert await queued() == [expected, expected]
 
 
 # ---------------------------------------------------------------------------
@@ -783,45 +781,8 @@ async def test_a_draft_test_refuses_an_unknown_severity(client: AsyncClient) -> 
     assert resp.status_code == 422
 
 
-def test_enqueue_publishes_inline_in_a_worker(monkeypatch: pytest.MonkeyPatch) -> None:
-    from tripl.worker import queue as queue_module
+def test_the_published_resolve_task_name_is_registered() -> None:
     from tripl.worker.app import load_worker_registry
 
     tasks, _ = load_worker_registry()
-    sent: list[tuple[object, tuple[object, ...]]] = []
-    monkeypatch.setattr(
-        queue_module, "enqueue_sync", lambda name, *args, **_kw: sent.append((name, args))
-    )
-    project_id, group_id = uuid.uuid4(), uuid.uuid4()
-
-    alerts_pagerduty.enqueue_resolve(project_id, [group_id])
-
-    assert sent == [(alerts_pagerduty.RESOLVE_TASK_NAME, (str(project_id), [str(group_id)]))]
     assert alerts_pagerduty.RESOLVE_TASK_NAME in tasks
-
-
-@pytest.mark.asyncio
-async def test_enqueue_stays_off_the_event_loop_and_never_raises(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """On the API side the publish is offloaded, and a queue failure is swallowed."""
-    import asyncio
-    import threading
-
-    from tripl.worker import queue as queue_module
-
-    loop_thread = threading.get_ident()
-    threads: list[int] = []
-
-    def queue_down(*_args: object, **_kwargs: object) -> None:
-        threads.append(threading.get_ident())
-        raise ConnectionError("queue unreachable")
-
-    monkeypatch.setattr(queue_module, "enqueue_sync", queue_down)
-    alerts_pagerduty.enqueue_resolve(uuid.uuid4(), [uuid.uuid4()])
-    pending = list(alerts_pagerduty._BACKGROUND)
-    await asyncio.gather(*pending, return_exceptions=True)
-    await asyncio.sleep(0)
-
-    assert threads and threads[0] != loop_thread
-    assert not alerts_pagerduty._BACKGROUND

@@ -48,14 +48,14 @@ async function seed(page: Page): Promise<Seeded> {
     expect(event.status(), await event.text()).toBe(201)
     mainIds[name] = (await event.json()).id as string
   }
-  const variable = await page.request.post(`/api/v1/projects/${slug}/variables`, {
+  const variable = await page.request.post(`/api/v1/projects/${slug}/properties`, {
     data: { name: 'plan', allowed_values: ['free'] },
   })
   expect(variable.status(), await variable.text()).toBe(201)
   const variableId = (await variable.json()).id as string
   for (const name of ['checkout_started', 'checkout_done']) {
     const entry = await page.request.put(
-      `/api/v1/projects/${slug}/variables/${variableId}/event-overrides/${mainIds[name]}`,
+      `/api/v1/projects/${slug}/properties/${variableId}/event-overrides/${mainIds[name]}`,
       { data: { values: ['free'] } },
     )
     expect(entry.status(), await entry.text()).toBe(200)
@@ -72,7 +72,7 @@ async function seed(page: Page): Promise<Seeded> {
     ((await branchEvents.json()).items as { id: string; name: string }[]).map((e) => [e.name, e.id]),
   )
   const branchVariables = await page.request.get(
-    `/api/v1/projects/${slug}/variables?branch=${branchId}`,
+    `/api/v1/projects/${slug}/properties?branch=${branchId}`,
   )
   const branchVariableId = (
     (await branchVariables.json()).items as { id: string; name: string }[]
@@ -87,7 +87,7 @@ async function seed(page: Page): Promise<Seeded> {
   expect(retitle.status(), await retitle.text()).toBe(200)
   for (const name of ['checkout_started', 'checkout_done']) {
     const entry = await page.request.put(
-      `/api/v1/projects/${slug}/variables/${branchVariableId}/event-overrides/${onBranch[name]}?branch=${branchId}`,
+      `/api/v1/projects/${slug}/properties/${branchVariableId}/event-overrides/${onBranch[name]}?branch=${branchId}`,
       { data: { values: ['free', 'pro'] } },
     )
     expect(entry.status(), await entry.text()).toBe(200)

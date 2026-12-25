@@ -263,8 +263,8 @@ async def test_every_signed_in_user_can_read_the_photo_limit(
             "photo_allowed_mime": ["image/jpeg", "image/png", "image/gif", "image/webp"],
         }
 
-    # The rest of /settings stays owner-only.
-    assert (await editor_client.get("/api/v1/settings")).status_code == 403
+    # The operator's settings stay platform-admin only.
+    assert (await editor_client.get("/api/v1/platform/settings")).status_code == 403
 
 
 async def test_the_photo_limit_needs_a_session() -> None:

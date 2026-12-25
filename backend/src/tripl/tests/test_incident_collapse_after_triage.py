@@ -16,14 +16,17 @@ from tripl.tests.conftest import TestSessionLocal
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("action", "extra"),
-    [("mute", {"duration": "24h"}), ("expected", {})],
+    ("route", "extra"),
+    [
+        ("anomalies/signals/mute", {"duration": "24h"}),
+        ("signals/verdict", {"verdict": "expected"}),
+    ],
     ids=["muted", "expected"],
 )
 async def test_hidden_parent_leaves_children_in_the_collapsed_list(
-    client: AsyncClient, action: str, extra: dict[str, str]
+    client: AsyncClient, route: str, extra: dict[str, str]
 ) -> None:
-    slug = f"collapse-{action}"
+    slug = "collapse-after-triage"
     event_type_id, event_id, scan_config_id = await _make_project_with_scan(client, slug)
     bucket = datetime.now(UTC).replace(microsecond=0) - timedelta(hours=1)
     async with TestSessionLocal() as session:
@@ -62,7 +65,7 @@ async def test_hidden_parent_leaves_children_in_the_collapsed_list(
     assert await listed() == (["project_total"], ["project_total"])
 
     response = await client.post(
-        f"{base}/{action}",
+        f"/api/v1/projects/{slug}/{route}",
         json={
             "scan_config_id": scan_config_id,
             "scope_type": "project_total",

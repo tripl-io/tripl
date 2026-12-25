@@ -14,8 +14,9 @@ from tripl.core.analyzers.anomaly_detector import (
     SeriesPoint,
     _detect_trend_shift,
     _fit_components,
-    _phase_anomaly_at,
+    _phase_baseline_at,
     _phase_level_window,
+    _score_against_baseline,
     _select_phase_period,
     detect_anomalies,
     expand_series,
@@ -1403,11 +1404,10 @@ def test_phase_expectation_relevels_within_one_short_cycle() -> None:
         idx = shift_hour + offset
         period = _select_phase_period(interval, slots[idx])
         assert period == 24 * 7  # the hour-of-week baseline is what regressed
-        return _phase_anomaly_at(
+        baseline = _phase_baseline_at(
             counts,
             slots,
             idx,
-            SeriesPoint(bucket=_bucket(idx), count=counts[idx]),
             period,
             SETTINGS,
             level_window=level_window
@@ -1415,6 +1415,9 @@ def test_phase_expectation_relevels_within_one_short_cycle() -> None:
             else _phase_level_window(interval, period),
             poisson=True,
         )
+        assert baseline is not None
+        point = SeriesPoint(bucket=_bucket(idx), count=counts[idx])
+        return _score_against_baseline(point, baseline, SETTINGS, kind="phase")
 
     # The incident itself is still reported.
     assert phase_at(1) is not None

@@ -691,11 +691,11 @@ async def test_global_search_matches_multilingual_plan_content(client: AsyncClie
     assert secret_field_resp.status_code == 201
     secret_field_id = secret_field_resp.json()["id"]
     variable_create = await client.post(
-        "/api/v1/projects/search-ml/variables",
+        "/api/v1/projects/search-ml/properties",
         json={"name": "user_id", "description": "Идентификатор пользователя"},
     )
     secret_variable_create = await client.post(
-        "/api/v1/projects/search-ml/variables",
+        "/api/v1/projects/search-ml/properties",
         json={"name": "api_token", "description": "Sensitive token"},
     )
     assert variable_create.status_code == 201
@@ -752,7 +752,7 @@ async def test_global_search_matches_multilingual_plan_content(client: AsyncClie
             )
         )
     await client.patch(
-        f"/api/v1/projects/search-ml/variables/{variable_id}",
+        f"/api/v1/projects/search-ml/properties/{variable_id}",
         json={"description": "Идентификатор пользователя с контекстом"},
     )
 
@@ -1021,7 +1021,7 @@ async def test_event_keywords_carry_only_curated_text_while_body_keeps_the_harve
     event_id = uuid.UUID(event_resp.json()["id"])
 
     variable_resp = await client.post(
-        "/api/v1/projects/search-curated/variables",
+        "/api/v1/projects/search-curated/properties",
         json={"name": "probe_property", "description": "Auto-detected from traffic"},
     )
     assert variable_resp.status_code == 201, variable_resp.text

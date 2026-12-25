@@ -1,11 +1,9 @@
 """Triage for open signals that no alert rule routed to an incident.
 
-Three verdicts, all undoable:
+Two actions, both undoable:
 
 * **acknowledge** — seen. The signal stays listed, marked acknowledged.
 * **mute** — hides every signal on the scope for 24 h, 7 d or until unmuted.
-* **mark as expected** — a known cause (a deploy, a campaign). Writes a chart
-  annotation on the signal's bucket and hides that one signal.
 
 A signal that WAS routed to an incident is triaged in the alert inbox, never
 here: writes refuse it (409), and the read side ignores any verdict on a signal
@@ -19,10 +17,11 @@ flag on the expanded list, the Overview headline, the bell and the Anomalies
 page default view.
 
 Verdicts (F01, #254) — ``expected``, ``tracking_bug``, ``false_positive``,
-``real_issue`` — reach every signal, routed or not; ``signal_verdict_service``
-writes them and ``_signal_verdict_read`` says how they read. This module
-attaches them to the lists (``verdict`` / ``incident`` on every signal) and
-keeps a verdicted signal out of the sidebar badge (``uncounted_signal_keys``).
+``real_issue`` — reach every signal, routed or not; ``expected`` also hides the
+signal and annotates its bucket. ``signal_verdict_service`` writes them and
+``_signal_verdict_read`` says how they read. This module attaches them to the
+lists (``verdict`` / ``incident`` on every signal) and keeps a verdicted signal
+out of the sidebar badge (``uncounted_signal_keys``).
 """
 
 from __future__ import annotations
@@ -34,7 +33,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
@@ -42,7 +41,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from tripl import cache
 from tripl.core.bucketing import to_utc
 from tripl.models.chart_annotation import ChartAnnotation
-from tripl.models.domain_enums import MetricScopeType, SignalTriageAction
+from tripl.models.domain_enums import MetricScopeType, SignalTriageAction, SignalVerdict
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.project import Project
@@ -107,28 +106,26 @@ def signal_key(
     return (*scope_key(scan_config_id, scope_type, scope_ref), to_utc(bucket))
 
 
-@dataclass(frozen=True)
-class _Expected:
-    note: str | None
-
-
 @dataclass
 class TriageIndex:
     """One project's live verdicts, keyed for O(1) lookups per signal."""
 
     acknowledged: dict[SignalKey, datetime] = field(default_factory=dict)
-    expected: dict[SignalKey, _Expected] = field(default_factory=dict)
     # Only mutes still in force; value is ``muted_until`` (None = until unmuted).
     muted: dict[ScopeKey, datetime | None] = field(default_factory=dict)
     # Every verdict row (``expected`` included), newest per signal.
     verdicts: dict[SignalKey, VerdictRecord] = field(default_factory=dict)
 
     def __bool__(self) -> bool:
-        return bool(self.acknowledged or self.expected or self.muted or self.verdicts)
+        return bool(self.acknowledged or self.muted or self.verdicts)
+
+    def _expected(self, key: SignalKey) -> VerdictRecord | None:
+        record = self.verdicts.get(key)
+        return record if record and record.verdict == SignalVerdict.expected else None
 
     def state_for(self, key: SignalKey) -> SignalTriageState:
         scope = key[:3]
-        expected = self.expected.get(key)
+        expected = self._expected(key)
         muted = scope in self.muted
         return SignalTriageState(
             acknowledged_at=self.acknowledged.get(key),
@@ -140,10 +137,10 @@ class TriageIndex:
         )
 
     def touches(self, key: SignalKey) -> bool:
-        return key in self.acknowledged or key in self.expected or key[:3] in self.muted
+        return key in self.acknowledged or self.hides(key)
 
     def hides(self, key: SignalKey) -> bool:
-        return key in self.expected or key[:3] in self.muted
+        return self._expected(key) is not None or key[:3] in self.muted
 
 
 async def load_triage_indexes(
@@ -190,8 +187,6 @@ async def load_triage_indexes(
         if action == SignalTriageAction.acknowledged.value:
             index.acknowledged[key] = to_utc(row.created_at)
             continue
-        if action == SignalTriageAction.expected.value:
-            index.expected[key] = _Expected(note=row.note)
         if is_verdict_action(action):
             set_at = row.updated_at or row.created_at
             record = record_from_row(
@@ -606,67 +601,6 @@ async def mute(
     return row
 
 
-async def mark_expected(
-    session: AsyncSession,
-    target: TriageTarget,
-    note: str | None,
-    *,
-    user_id: uuid.UUID | None,
-) -> SignalTriage:
-    """Record the signal as expected and put an annotation on its bucket.
-
-    Marking an already-expected signal again updates the note on both the
-    verdict and its annotation instead of stacking a second marker.
-    """
-    clean_note = note.strip() if note and note.strip() else None
-    existing = await _find(
-        session, target.project_id, target.key[:3], SignalTriageAction.expected, target.bucket
-    )
-    if existing is not None:
-        existing.note = clean_note
-        if existing.annotation_id is not None:
-            annotation = await session.get(ChartAnnotation, existing.annotation_id)
-            if annotation is not None:
-                annotation.description = clean_note
-        await session.commit()
-        await _invalidate(target.project_slug)
-        return existing
-
-    annotation = ChartAnnotation(
-        project_id=target.project_id,
-        scope_type=target.scope_type,
-        scope_ref=target.scope_ref,
-        bucket=target.bucket,
-        label=EXPECTED_ANNOTATION_LABEL,
-        description=clean_note,
-        color=EXPECTED_ANNOTATION_COLOR,
-        created_by_user_id=user_id,
-    )
-    row = SignalTriage(
-        project_id=target.project_id,
-        scan_config_id=target.scan_config_id,
-        scope_type=target.scope_type,
-        scope_ref=target.scope_ref,
-        action=SignalTriageAction.expected.value,
-        bucket=target.bucket,
-        note=clean_note,
-        # Set inside the savepoint once the annotation has an id.
-        annotation_id=None,
-        created_by_user_id=user_id,
-    )
-    if not await _commit_insert(session, target, row, annotation=annotation):
-        # A concurrent click already marked it; the rollback dropped our
-        # annotation with the verdict, so the winner's marker is the only one.
-        raced = await _find(
-            session, target.project_id, target.key[:3], SignalTriageAction.expected, target.bucket
-        )
-        if raced is None:  # pragma: no cover - the row that blocked us is gone
-            raise HTTPException(409, "The signal's verdict changed concurrently; retry")
-        row = raced
-    await _invalidate(target.project_slug)
-    return row
-
-
 async def _delete_verdict(
     session: AsyncSession,
     slug: str,
@@ -677,7 +611,7 @@ async def _delete_verdict(
     action: SignalTriageAction,
     bucket: datetime | None,
 ) -> tuple[Project, SignalTriage | None]:
-    """Remove one verdict. Idempotent: undoing something already undone is a no-op."""
+    """Remove one acknowledgement or mute; a no-op when it is already gone."""
     project = await resolve_project(session, slug)
     scope = str(scope_type)
     _validate_scope_shape(scope, scan_config_id)
@@ -685,13 +619,6 @@ async def _delete_verdict(
     row = await _find(session, project.id, key, action, None if bucket is None else to_utc(bucket))
     if row is None:
         return project, None
-    if row.annotation_id is not None:
-        await session.execute(
-            delete(ChartAnnotation).where(
-                ChartAnnotation.id == row.annotation_id,
-                ChartAnnotation.project_id == project.id,
-            )
-        )
     await session.delete(row)
     await session.commit()
     await _invalidate(project.slug)
@@ -734,25 +661,4 @@ async def unmute(
         scope_ref=scope_ref,
         action=SignalTriageAction.muted,
         bucket=None,
-    )
-
-
-async def unmark_expected(
-    session: AsyncSession,
-    slug: str,
-    *,
-    scan_config_id: uuid.UUID | None,
-    scope_type: MetricScopeType,
-    scope_ref: str,
-    bucket: datetime,
-) -> tuple[Project, SignalTriage | None]:
-    """Undo "expected": the verdict goes, and so does the annotation it wrote."""
-    return await _delete_verdict(
-        session,
-        slug,
-        scan_config_id=scan_config_id,
-        scope_type=scope_type,
-        scope_ref=scope_ref,
-        action=SignalTriageAction.expected,
-        bucket=bucket,
     )

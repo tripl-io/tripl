@@ -81,7 +81,8 @@ _LIST_HARD_CAP = 1000
 # batch. The fact-table dependency closure is transitive, so without this a click
 # on a metric in a long ratio chain can mark most of a project RUNNING and hand a
 # single worker task more work than its soft_time_limit allows. Metrics past the
-# cap simply stay on the scheduler.
+# cap simply stay on the scheduler. The generated-SQL preview relies on it to
+# bound how many aggregates and metric ids one statement carries.
 MAX_MANUAL_COLLECT_GROUP = 25
 
 # Number of trailing values returned per metric for the catalog sparkline.
@@ -586,7 +587,7 @@ async def _verify_fact_metric(
                 fact_table_id=operand.fact_table_id,
                 measure_column=operand.measure_column,
                 distinct_column=operand.distinct_column,
-                row_filters=operand.effective_row_filters(),
+                row_filters=operand.row_filters,
                 conditions=operand.conditions,
                 role=role,
             )
@@ -609,7 +610,7 @@ async def _verify_fact_metric(
         fact_table_id=data.fact_table_id,
         measure_column=data.measure_column,
         distinct_column=data.distinct_column,
-        row_filters=data.effective_row_filters(),
+        row_filters=data.row_filters,
         conditions=data.conditions,
         role="single",
     )
@@ -1407,7 +1408,6 @@ def _stored_definition_values(metric: MetricDefinition) -> dict[str, object] | N
             payload["aggregation"] = metric.aggregation
             payload["measure_column"] = config.get("measure_column")
             payload["distinct_column"] = config.get("distinct_column")
-            payload["row_filter"] = config.get("row_filter")
             payload["row_filters"] = config.get("row_filters") or []
             payload["filter_sql"] = config.get("filter_sql")
             payload["conditions"] = config.get("conditions") or []

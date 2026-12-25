@@ -247,7 +247,7 @@ registers can still immediately **read**:
   any project when nobody scans it), because the scan, metric and fact-table
   forms drive their column pickers off it; a member who only views projects gets
   `403`. For a source owned by a project it takes an editing role in that
-  project (a **viewer** member gets `403`). `/stats` is org owner/admin-only.
+  project (a **viewer** member gets `403`).
   Every data-source route is fenced to the request's organization: another
   organization's source answers `404`, as an unknown id does, and a project can
   never point a scan, metric or fact table at it.
@@ -535,8 +535,8 @@ dependencies compose the checks below:
 | `get_org_member_user` | Any member of the organization (the member roster) |
 | `get_owner_user` | Org owner or admin of the request's organization **and** an interactive session (API keys of any scope get `403`). With a project slug, also project role `owner` in that project, which only an owner or admin of the project's own organization holds. |
 | `get_key_reachable_owner_user` | The same, but a write-scoped API key is admitted. Used by exactly one route, the metrics replay. |
-| `get_settings_admin_user` | `/settings`: a platform admin, or an owner/admin of the default organization; interactive session only. |
-| `require_platform_admin` | `users.is_platform_admin`, interactive session only (`403 Platform admin session required` for a key). Also applied by `/settings` to any write touching an operator field (`403 Platform admin required`). |
+| `get_settings_admin_user` | `GET /settings/ai/defaults`: a platform admin, or an owner/admin of the default organization (hosted: of the user's only organization); interactive session only. |
+| `require_platform_admin` | `users.is_platform_admin`, interactive session only (`403 Platform admin session required` for a key). |
 
 ### Organization roles, project access
 
@@ -643,7 +643,7 @@ Some surfaces carry a stricter gate than the role table alone implies:
 | `POST /scans/{id}/run`, cancelling a job | `get_editor_user` | Running a **stored** config executes no new SQL, so it stays with the role that maintains the plan — and with the API keys that automate it. |
 | `PATCH /api/v1/projects/{slug}` (name, slug, retention) | Project **creator**, or an org owner or admin | Identity, not content: an `editor` member edits the plan but does not rename or re-slug the project. |
 | `GET /data-sources/{id}/schema` | `get_editor_user` (organization membership), plus an editing role in the owning project for project-owned sources, or org owner/admin or an editing role in a project the source is in scope for when it is workspace-global | Warehouse table and column names. Editors need it for scan, metric and fact-table forms. A project-owned source answers `404` to a non-member of its project and `403` to a viewer member; a workspace-global one answers `403` to a member with no editing role where it may be used. |
-| `GET /data-sources/{id}/stats`, and connection details (host, port, username, `password_set`, TLS) on every data-source read | Org owner or admin of the request's organization | Everyone else — a platform admin included — sees a data source's name, type and health, which is all the scan picker and metric card need. |
+| Connection details (host, port, username, `password_set`, TLS) on every data-source read | Org owner or admin of the request's organization | Everyone else — a platform admin included — sees a data source's name, type and health, which is all the scan picker and metric card need. |
 | `GET /api/v1/projects/{slug}/audit`, `GET /api/v1/projects/{slug}/audit/{entry_id}`, `GET /api/v1/projects/{slug}/audit/actions` | Org owner or admin, interactive session (no API key) | A project's audit history, its **More › Admin › Audit log** tab. The list carries no payload; a payload is read one entry at a time from the detail route, behind the same gate. A payload re-exposes both of the rows above: `data_source.*` payloads carry the connection details blanked on a direct read, and `scan_config.create` payloads carry `base_query`. The routes read only the project in the path, inside the request's organization: an entry of another project answers `404`, so one organization's admin never reads another's payloads. The slug resolves to a project and the routes match on its id, so a renamed project keeps one trail and a re-used slug inherits nobody's; while no live project answers to a slug, the denormalized label is matched instead, which is what keeps a deleted project's entries readable. Entries that belong to no project (`data_source.*`, `user.*`, workspace `api_key.*`) are read in the organization-wide audit log, which is part of the [Enterprise edition](../editions.md). Passwords were always redacted (`audit_service._redact`). |
 
 That ownership rule is recent, and on an existing instance it changes two stored

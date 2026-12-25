@@ -128,7 +128,6 @@ describe('ProjectSettingsPage — scan creation', () => {
           metric_breakdown_values_limit: body.metric_breakdown_values_limit,
           distribution_drift_fields: body.distribution_drift_fields,
           app_version_column: body.app_version_column,
-          app_version_keep_releases: body.app_version_keep_releases,
           cardinality_threshold: body.cardinality_threshold,
           interval: body.interval,
           replay_chunk_interval: body.replay_chunk_interval,
@@ -313,7 +312,6 @@ describe('ProjectSettingsPage — scan creation', () => {
           metric_breakdown_values_limit: body.metric_breakdown_values_limit,
           distribution_drift_fields: body.distribution_drift_fields,
           app_version_column: body.app_version_column,
-          app_version_keep_releases: body.app_version_keep_releases,
           cardinality_threshold: body.cardinality_threshold,
           interval: body.interval,
           replay_chunk_interval: body.replay_chunk_interval,
@@ -378,7 +376,6 @@ describe('ProjectSettingsPage — scan creation', () => {
           app_version_column: 'app_version',
         }),
       )
-      expect(postBodies[0]).not.toHaveProperty('app_version_keep_releases')
     })
   })
 })

@@ -6,9 +6,8 @@
  * the catalog's "Duplicate as draft" and the drilldown's definition card, and
  * they disagreed: Duplicate cast `aggregation` unchecked and passed
  * `row_filters` through without filtering, so a malformed config went straight
- * into a create payload and came back as a 422, and it never folded the legacy
- * single `row_filter`, so duplicating an old metric silently lost its named
- * filter. Every caller now narrows through {@link readFactOperandConfig}.
+ * into a create payload and came back as a 422. Every caller now narrows
+ * through {@link readFactOperandConfig}.
  */
 
 import {
@@ -128,7 +127,6 @@ export interface FactOperandConfig {
   aggregation: MetricAggregation
   measureColumn: string | null
   distinctColumn: string | null
-  /** Named row filters, with a legacy single `row_filter` folded in. */
   rowFilters: string[]
   conditions: FactConditionConfig[]
   filterSql: string | null
@@ -165,13 +163,10 @@ export function readConditionsConfig(raw: unknown): FactConditionConfig[] {
   return out
 }
 
-/** Named row filters: `row_filters` plus a folded legacy single `row_filter`. */
-export function readRowFiltersConfig(record: Record<string, unknown>): string[] {
-  const names = Array.isArray(record.row_filters)
+function readRowFiltersConfig(record: Record<string, unknown>): string[] {
+  return Array.isArray(record.row_filters)
     ? record.row_filters.filter((name): name is string => typeof name === 'string' && !!name)
     : []
-  const legacy = nonEmptyString(record.row_filter)
-  return legacy && !names.includes(legacy) ? [...names, legacy] : names
 }
 
 /**

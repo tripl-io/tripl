@@ -64,9 +64,6 @@ def _parse_args() -> SupervisorConfig:
         max_warehouse_per_org=max(0, args.max_warehouse_per_org),
         scheduler_enabled=not args.no_scheduler,
         max_tasks_per_child=max(0, args.max_tasks_per_child),
-        lease_seconds=settings.worker_lease_seconds,
-        heartbeat_seconds=float(settings.worker_heartbeat_seconds),
-        max_lost_leases=settings.worker_max_lost_leases,
         paused=settings.worker_paused,
         once=args.once,
     )

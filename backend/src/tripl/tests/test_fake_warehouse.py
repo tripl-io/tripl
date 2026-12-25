@@ -49,8 +49,8 @@ def test_fake_takes_the_arguments_the_interface_declares(method: str) -> None:
 @pytest.mark.parametrize("method", sorted(n for n in vars(BaseAdapter) if "time_bucketed" in n))
 def test_every_bucketed_read_is_cut_to_its_window_and_recorded(method: str) -> None:
     if method not in _BUCKETED:
-        # Derived from a covered read, or renders SQL and reads nothing.
-        assert method not in BaseAdapter.__abstractmethods__
+        # Renders SQL and reads nothing.
+        assert method == "build_time_bucketed_multi_aggregate_sql"
         return
     rows = [(datetime(2026, 1, 1, hour), hour) for hour in (9, 10, 11, 12)]
     warehouse = FakeWarehouse(**{_BUCKETED[method]: rows})

@@ -27,19 +27,21 @@ from tripl.services._plan_branch_renames import pair_renames, rekey_in_place
 from tripl.services.plan_branch_service import _load_for_branch
 
 # A name parked here exists only between the two flushes in
-# ``_rename_main_variables``, inside the merge's own transaction. The prefix is
+# ``rename_variables_with_parking``, inside the merge's own transaction. The prefix is
 # deliberately outside what ``VariableCreate`` admits (``^[a-z][a-z0-9_]*$``),
 # so a value that ever escaped the transaction would be unmistakable rather than
 # look like a variable someone named badly.
 _RENAME_STAGING_PREFIX = "__merge_rename_"
 
 
-async def _rename_main_variables(
+async def rename_variables_with_parking(
     session: AsyncSession,
     main_var_by_name: dict[str, Variable],
     renames: dict[str, str],
 ) -> None:
-    """Write the branch's new names onto main's rows, cycles included.
+    """Write new names onto the rows handed in, cycles included.
+
+    The merge renames main's rows with it, "Update from main" a branch's.
 
     ``pair_renames`` can hand back a permutation — a plain two-variable swap, or
     a longer rotation — and then at least one row is moving onto a name another
@@ -66,12 +68,6 @@ async def _rename_main_variables(
         await session.flush()
     for variable, new_name in movers:
         variable.name = new_name
-
-
-# Nothing in it is main-specific — it renames whichever rows it is handed — so
-# "Update from main" moves a branch's variables through the same parking pass
-# when main renamed them, cycles included.
-rename_variables_with_parking = _rename_main_variables
 
 
 async def _load_variables(
@@ -102,7 +98,7 @@ async def apply_variables(ctx: MergeContext) -> MergedVariables:
     #
     # A swap or a rotation is several renames at once, so the moves have to be
     # applied as the permutation they are: the names through a parking value
-    # (``_rename_main_variables``) and the lookups all-at-once
+    # (``rename_variables_with_parking``) and the lookups all-at-once
     # (``rekey_in_place``). Doing either one pair at a time re-creates the very
     # collision the pairing removes.
     var_renames = {
@@ -129,7 +125,7 @@ async def apply_variables(ctx: MergeContext) -> MergedVariables:
             await session.delete(occupant)
         await session.flush()
     if var_renames:
-        await _rename_main_variables(session, main_var_by_name, var_renames)
+        await rename_variables_with_parking(session, main_var_by_name, var_renames)
         rekey_in_place(main_var_by_name, var_renames)
         # The base entry has to move with it. Every comparison downstream reads
         # ``base_var_by_name.get(name)`` and falls back to branch-wins when the
@@ -206,7 +202,7 @@ async def apply_variables(ctx: MergeContext) -> MergedVariables:
     # wants both the deletion and the move onto the freed name is still
     # ambiguous, and 409 asking the user to rename the clashing entity is the
     # honest answer. Cycles do NOT rely on this order: the parking
-    # pass in ``_rename_main_variables`` is what makes a swap or a rotation work,
+    # pass in ``rename_variables_with_parking`` is what makes a swap or a rotation work,
     # and it operates on names before either arm runs.
     for name, m_v in list(main_var_by_name.items()):
         if name in base_var_by_name and name not in branch_var_by_name:

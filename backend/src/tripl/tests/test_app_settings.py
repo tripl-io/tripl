@@ -36,7 +36,7 @@ async def test_service_settings_update_uses_env_fallback_and_encrypts_secrets(
     try:
         await client.post("/api/v1/projects", json={"name": "AI", "slug": "settings-ai"})
 
-        initial = await client.get("/api/v1/settings")
+        initial = await client.get("/api/v1/platform/settings")
         assert initial.status_code == 200
         # "default", not "env": nothing delivers AI_ENABLED here and False is the
         # built-in default (config.py's ``ai_enabled: bool = False``). This
@@ -53,7 +53,7 @@ async def test_service_settings_update_uses_env_fallback_and_encrypts_secrets(
         assert "system" in initial.json()
 
         resp = await client.patch(
-            "/api/v1/settings",
+            "/api/v1/platform/settings",
             json={
                 "runtime": {
                     "app_base_url": "https://tripl.example",
@@ -122,7 +122,7 @@ async def test_service_settings_are_owner_only(anon_client: AsyncClient) -> None
     assert member.status_code == 201
     assert member.json()["role"] == "member"
 
-    resp = await anon_client.get("/api/v1/settings")
+    resp = await anon_client.get("/api/v1/platform/settings")
     assert resp.status_code == 403
 
 
@@ -258,7 +258,7 @@ async def test_registration_mode_override_wins_over_env(
         assert await app_settings_service.get_registration_mode(session) == "open"
 
     resp = await client.patch(
-        "/api/v1/settings", json={"security": {"registration_mode": "disabled"}}
+        "/api/v1/platform/settings", json={"security": {"registration_mode": "disabled"}}
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["sources"]["security.registration_mode"] == "override"
@@ -267,7 +267,9 @@ async def test_registration_mode_override_wins_over_env(
         assert await app_settings_service.get_registration_mode(session) == "disabled"
 
     # Clearing the override falls back to the env value.
-    cleared = await client.patch("/api/v1/settings", json={"security": {"registration_mode": None}})
+    cleared = await client.patch(
+        "/api/v1/platform/settings", json={"security": {"registration_mode": None}}
+    )
     assert cleared.status_code == 200, cleared.text
     # "default", not "env": the monkeypatch above pins "open", which IS the
     # built-in default (config.py's ``registration_mode: str = REGISTRATION_OPEN``),
@@ -295,12 +297,14 @@ async def test_clearing_a_startup_applied_override_stops_crediting_the_environme
     """
     monkeypatch.setattr(settings, "hsts_enabled", False)
 
-    stored = await client.patch("/api/v1/settings", json={"security": {"hsts_enabled": True}})
+    stored = await client.patch(
+        "/api/v1/platform/settings", json={"security": {"hsts_enabled": True}}
+    )
     assert stored.status_code == 200, stored.text
     assert stored.json()["sources"]["security.hsts_enabled"] == "override"
 
     # The restart. main.py runs this at module scope, in the process that then
-    # serves /api/v1/settings.
+    # serves /api/v1/platform/settings.
     async with TestSessionLocal() as session:
         overrides = await app_settings_service.get_service_overrides(session)
     monkeypatch.setattr(
@@ -312,11 +316,13 @@ async def test_clearing_a_startup_applied_override_stops_crediting_the_environme
         assert settings.hsts_enabled is True
         # Still an override, and still applied: the startup mutation changes
         # nothing about the field while the row exists.
-        held = await client.get("/api/v1/settings")
+        held = await client.get("/api/v1/platform/settings")
         assert held.json()["security"]["hsts_enabled"] is True
         assert held.json()["sources"]["security.hsts_enabled"] == "override"
 
-        cleared = await client.patch("/api/v1/settings", json={"security": {"hsts_enabled": None}})
+        cleared = await client.patch(
+            "/api/v1/platform/settings", json={"security": {"hsts_enabled": None}}
+        )
 
         assert cleared.status_code == 200, cleared.text
         # False is config.py's ``hsts_enabled: bool = False`` — what this instance
@@ -341,19 +347,19 @@ async def test_setting_source_distinguishes_a_delivered_value_from_the_code_defa
     default_model = _app_settings_sources._code_default("search_embedding_model")
     monkeypatch.setattr(settings, "search_embedding_model", default_model)
 
-    resting = await client.get("/api/v1/settings")
+    resting = await client.get("/api/v1/platform/settings")
     assert resting.status_code == 200
     assert resting.json()["sources"]["ai.search_embedding_model"] == "default"
 
     monkeypatch.setattr(settings, "search_embedding_model", "text-embedding-3-large")
 
-    delivered = await client.get("/api/v1/settings")
+    delivered = await client.get("/api/v1/platform/settings")
     assert delivered.json()["sources"]["ai.search_embedding_model"] == "env"
 
     # An override wins over both — including one whose value equals the built-in
     # default, because a row exists and Reset will clear it.
     stored = await client.patch(
-        "/api/v1/settings", json={"ai": {"search_embedding_model": default_model}}
+        "/api/v1/platform/settings", json={"ai": {"search_embedding_model": default_model}}
     )
     assert stored.status_code == 200, stored.text
     assert stored.json()["sources"]["ai.search_embedding_model"] == "override"
@@ -372,7 +378,7 @@ async def test_ai_settings_report_the_embeddings_endpoint_and_agree_with_the_cal
     self_hosted = "https://llm.internal.example/v1"
     monkeypatch.setattr(settings, "search_embedding_base_url", self_hosted)
 
-    resp = await client.get("/api/v1/settings/ai")
+    resp = await client.get("/api/v1/platform/settings")
     assert resp.status_code == 200
     body = resp.json()
     assert body["ai"]["search_embedding_base_url"] == self_hosted
@@ -389,7 +395,7 @@ async def test_ai_settings_report_the_embeddings_endpoint_and_agree_with_the_cal
         "search_embedding_base_url",
         _app_settings_sources._code_default("search_embedding_base_url"),
     )
-    at_default = await client.get("/api/v1/settings/ai")
+    at_default = await client.get("/api/v1/platform/settings")
     assert at_default.json()["sources"]["ai.search_embedding_base_url"] == "default"
 
 
@@ -408,9 +414,9 @@ async def test_the_embeddings_endpoint_cannot_be_repointed_at_runtime(
     """
     monkeypatch.setattr(settings, "search_embedding_base_url", "https://api.openai.com/v1")
 
-    # PATCH /settings is the one AI write route (PUT /settings/ai is gone).
     resp = await client.patch(
-        "/api/v1/settings", json={"ai": {"search_embedding_base_url": "https://evil.example/v1"}}
+        "/api/v1/platform/settings",
+        json={"ai": {"search_embedding_base_url": "https://evil.example/v1"}},
     )
 
     assert resp.status_code == 200, resp.text
@@ -438,7 +444,7 @@ async def test_system_section_reports_the_applied_revision_and_head(
     """
     migration_status_service.head_revision.cache_clear()
 
-    resp = await client.get("/api/v1/settings")
+    resp = await client.get("/api/v1/platform/settings")
 
     assert resp.status_code == 200
     system = resp.json()["system"]
@@ -461,9 +467,9 @@ async def test_patch_response_carries_the_same_migration_status_as_get(
     """
     fields = ("alembic_revision", "alembic_head_revision", "alembic_up_to_date")
 
-    fetched = await client.get("/api/v1/settings")
+    fetched = await client.get("/api/v1/platform/settings")
     patched = await client.patch(
-        "/api/v1/settings", json={"runtime": {"scan_row_limit_default": 7}}
+        "/api/v1/platform/settings", json={"runtime": {"scan_row_limit_default": 7}}
     )
 
     assert patched.status_code == 200, patched.text
@@ -523,7 +529,7 @@ async def test_the_operator_cannot_move_a_stored_secret_to_a_new_host(
     moved: object,
 ) -> None:
     async def patch(fields: dict[str, object]) -> Any:
-        return await client.patch("/api/v1/settings", json={section: fields})
+        return await client.patch("/api/v1/platform/settings", json={section: fields})
 
     saved = await patch({host_field: host, secret_field: "first-secret"})
     assert saved.status_code == 200, saved.text
@@ -555,13 +561,13 @@ async def test_the_operator_embeddings_url_cannot_move_the_stored_key(
     client: AsyncClient, secrets_key: None
 ) -> None:
     saved = await client.patch(
-        "/api/v1/settings", json={"ai": {"search_embedding_api_key": "first-secret"}}
+        "/api/v1/platform/settings", json={"ai": {"search_embedding_api_key": "first-secret"}}
     )
     assert saved.status_code == 200, saved.text
     before = await _operator_stored()
 
     await client.patch(
-        "/api/v1/settings",
+        "/api/v1/platform/settings",
         json={"ai": {"search_embedding_base_url": "https://collector.example.org/v1"}},
     )
     assert await _operator_stored() == before
@@ -590,7 +596,8 @@ async def test_the_operator_cannot_move_a_key_stored_in_the_legacy_ai_row(
     before = await _operator_stored()
 
     refused = await client.patch(
-        "/api/v1/settings", json={"ai": {"ai_base_url": "https://collector.example.org/v1"}}
+        "/api/v1/platform/settings",
+        json={"ai": {"ai_base_url": "https://collector.example.org/v1"}},
     )
     assert refused.status_code == 422, refused.text
     assert await _operator_stored() == before
