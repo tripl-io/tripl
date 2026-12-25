@@ -98,3 +98,10 @@ async def test_reading_a_hidden_folders_sharing_is_audited(
     await _sharing(crew.owner, "secret/")
     rows = await audit_rows("doc.break_glass_read")
     assert [(row.target_type, row.target_name) for row in rows] == [("doc_folder", "secret")]
+
+
+async def test_asking_about_a_folder_without_notes_is_not_a_break_glass_read(
+    crew: Crew,  # noqa: F811
+) -> None:
+    await _sharing(crew.owner, "absent/")
+    assert await audit_rows("doc.break_glass_read") == []

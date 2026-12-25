@@ -34,6 +34,7 @@ from tripl.core.analyzers.anomaly_detector import settling_buckets_for
 from tripl.core.analyzers.event_generator import GenerationResult
 from tripl.core.bucketing import to_utc
 from tripl.models import Base
+from tripl.models.alert_destination import AlertDestination
 from tripl.models.data_source import DataSource
 from tripl.models.event import Event
 from tripl.models.event_metric import EventMetric
@@ -813,6 +814,16 @@ def test_a_live_run_straddling_the_hour_does_not_judge_its_source_late(
             name="event_name=Login",
             description="",
             status="implemented",
+        )
+        session.add(
+            AlertDestination(
+                id=uuid.uuid4(),
+                project_id=config.project_id,
+                type="slack",
+                name="Ops",
+                enabled=True,
+                webhook_url_encrypted="",
+            )
         )
         session.add(event)
         # The previous run, an hour ago, saw everything up to the bucket before

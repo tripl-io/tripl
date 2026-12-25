@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterator
 
 import pytest
+from cryptography.fernet import Fernet
 from httpx import AsyncClient
 from sqlalchemy import update
 
+from tripl import crypto
+from tripl.config import settings
 from tripl.models.alert_destination import AlertDestination
 from tripl.tests.conftest import TestSessionLocal
 from tripl.tests.test_draft_destination_send_test import _capture_posts, _destination, _project
@@ -20,6 +24,15 @@ _DESTINATIONS: dict[str, tuple[dict[str, object], str]] = {
     "telegram": ({"bot_token": "123:abc", "chat_id": "-1001"}, "bot_token_encrypted"),
     "webhook": ({"target_url": "https://93.184.216.34/hook"}, "target_url_encrypted"),
 }
+
+
+@pytest.fixture(autouse=True)
+def _key(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    # Without a key the cipher passes any text through, so nothing is unreadable.
+    monkeypatch.setattr(settings, "encryption_key", Fernet.generate_key().decode())
+    crypto.reset_cipher_cache()
+    yield
+    crypto.reset_cipher_cache()
 
 
 @pytest.mark.parametrize("draft", [False, True], ids=["saved", "edit draft"])

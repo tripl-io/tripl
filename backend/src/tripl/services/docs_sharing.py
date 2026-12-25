@@ -341,7 +341,7 @@ async def _folder_rights(
     )
     readable = any(access.readable for _, access in pairs)
     sees = rights.org_admin or readable
-    break_glass = sees and not readable
+    break_glass = bool(pairs) and not readable and rights.org_admin
     if caller.read_only_key or not sees:
         return sees, False, break_glass
     if scope == "organization":
