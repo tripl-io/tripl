@@ -4,7 +4,6 @@ import uuid
 from fastapi import HTTPException
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import lazyload
 from sqlalchemy.sql.elements import ColumnElement
 
 from tripl.core.property_drift import effective_threshold
@@ -28,6 +27,7 @@ from tripl.schemas.variable import (
     VariableUpdate,
 )
 from tripl.services import variable_retirement_service
+from tripl.services._allowed_values import merge_allowed_values
 from tripl.services.plan_branch_service import resolve_branch_id
 from tripl.services.project_lookup import resolve_project_id
 from tripl.services.search_service import reindex_project_branch
@@ -67,22 +67,8 @@ async def _check_binding_conflicts(
     """
     if not bindings and name is None:
         return
-    # ``lazyload`` because ``Variable.value_contexts`` is ``lazy="selectin"`` and
-    # each context then selectin-loads its FieldDefinition: hydrating the
-    # entities plainly pulls the project's whole context table into memory to
-    # answer a question about NAMES, on a statement that runs on every create
-    # and on every update that touches bindings. The same option
-    # for the same reason as ``worker.tasks.metrics.catalog_sync``.
-    #
-    # One of TWO whole-project selects the same request makes: ``create_variable``
-    # and ``update_variable`` both call ``reindex_project_branch`` a few lines
-    # below, whose ``_search_documents`` pass selects every Variable of the branch
-    # as well. That one now carries the same option, so the hydration is gone
-    # rather than merely halved — the two belong together if either ever moves.
     result = await session.execute(
-        select(Variable)
-        .where(Variable.project_id == project_id, Variable.branch_id == branch_id)
-        .options(lazyload(Variable.value_contexts))
+        select(Variable).where(Variable.project_id == project_id, Variable.branch_id == branch_id)
     )
     wanted = set(bindings)
     for other in result.scalars().all():
@@ -159,21 +145,8 @@ async def list_variables(
         )
 
     total = await session.scalar(select(func.count(Variable.id)).where(*scope)) or 0
-    # ``lazyload`` for the reason ``_check_binding_conflicts`` gives, on the very
-    # endpoint the retirement docstring above names as a request path. Nothing
-    # downstream touches the collection: ``VariableResponse`` declares no
-    # contexts field, and ``attach_variable_summaries`` re-reads what it needs
-    # with its own ``select(VariableValue)`` rather than walking this
-    # relationship. The frontend pins its page size to VARIABLES_PAGE_LIMIT =
-    # 5000 and routes every list caller through it, so without the option one
-    # page IS the whole-project select the option exists to remove.
     result = await session.execute(
-        select(Variable)
-        .where(*scope)
-        .options(lazyload(Variable.value_contexts))
-        .order_by(Variable.name)
-        .offset(offset)
-        .limit(limit)
+        select(Variable).where(*scope).order_by(Variable.name).offset(offset).limit(limit)
     )
     variables = list(result.scalars().all())
     await attach_variable_summaries(session, variables)
@@ -536,11 +509,7 @@ async def bulk_update_variables(
                 removed = set(data.allowed_values_remove)
                 values = [value for value in values if value not in removed]
             if data.allowed_values_add:
-                seen = set(values)
-                for value in data.allowed_values_add:
-                    if value not in seen:
-                        seen.add(value)
-                        values.append(value)
+                values = merge_allowed_values(values, data.allowed_values_add)
             variable.allowed_values = values
     await session.commit()
     await reindex_project_branch(session, project_id=project_id, branch_id=branch_id, slug=slug)

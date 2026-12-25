@@ -27,7 +27,6 @@ from tripl.services._plan_merge_preview import (
 )
 from tripl.services.plan_branch_conflicts import (
     _EV_CHANGE_KEYS,
-    _conflict_set,
     conflicting_fields,
     merge_blocked_by,
     merge_blocking_conflicts,
@@ -212,6 +211,14 @@ def test_a_title_both_sides_changed_is_a_conflict_that_blocks() -> None:
     assert preview.blocked is True
 
 
+def test_a_conflicting_event_with_a_name_longer_than_a_stored_choice_is_blocked() -> None:
+    base, main, branch = _sides(_base([_ev("e1", "n" * 500, title="Old")]))
+    main["events"][0]["title"] = "Main"
+    branch["events"][0]["title"] = "Branch"
+
+    assert _project(base, main, branch, id_="b-e1").blocked is True
+
+
 def test_field_values_edited_member_by_member_on_each_side_conflict_whole() -> None:
     """The merge compares ``field_values`` as one value: two members, one clash."""
     event = _ev(
@@ -385,15 +392,16 @@ def test_a_renamed_variable_finds_each_side_entry_by_that_side_key() -> None:
 
 
 def test_a_renamed_variable_conflict_is_matched_under_its_other_names() -> None:
-    """The gate names the variable by main's name; the merged name differs."""
+    """The gate names the variable by the branch's name, main's row still has its own."""
     base, main, branch = _sides(
         _base([_ev("e1", "start")], [_var("v1", "plan", _ov("start", ["free"]), source_name="S")])
     )
     branch["variables"][0]["name"] = "plan_v2"
+    branch["variables"][0]["event_value_overrides"][0]["values"] = ["free", "pro"]
     main["variables"][0]["event_value_overrides"][0]["values"] = ["free", "team"]
 
     blocking = merge_blocking_conflicts(base, main, branch, origins_complete=True)
-    assert {"entity_type": "variable", "name": "plan"} in blocking
+    assert blocking == [{"entity_type": "variable", "name": "plan_v2"}]
 
     preview = _project(base, main, branch, id_="b-e1")
 
@@ -597,21 +605,12 @@ def test_an_event_type_field_conflict_is_resolvable_not_blocking() -> None:
 
 
 @pytest.mark.parametrize("sides", _gate_fixtures())
-def test_conflicting_fields_agrees_with_the_conflict_set(sides: tuple[dict, dict, dict]) -> None:
+def test_conflicting_fields_agrees_with_the_gate(sides: tuple[dict, dict, dict]) -> None:
     base, main, branch = sides
     flagged = {
         row["name"]
-        for row in _conflict_set(
-            entity_type="event",
-            base_items=base["events"],
-            ours_items=main["events"],
-            theirs_items=branch["events"],
-            key_fn=lambda x: (x["event_type_name"], x["name"]),
-            name_fn=lambda x: f"{x['event_type_name']}.{x['name']}",
-            change_keys=_EV_CHANGE_KEYS,
-            anchored=True,
-            theirs_origins_complete=True,
-        )
+        for row in merge_blocking_conflicts(base, main, branch, origins_complete=True)
+        if row["entity_type"] == "event"
     }
     by_fields = {
         f"{o['event_type_name']}.{o['name']}"

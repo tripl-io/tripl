@@ -503,7 +503,8 @@ async def preview_sql_metric(
         return _error_response(mismatch)
 
     delta = get_interval(data.interval.value).delta
-    time_to = datetime.now(UTC)
+    # Bucket-aligned edges, as the collector's windows are: whole buckets only.
+    time_to = floor_to_bucket(datetime.now(UTC), data.interval.value)
     time_from = time_to - PREVIEW_WINDOW_BUCKETS * delta
 
     try:
@@ -587,6 +588,7 @@ async def preview_fact_operand(
     """
     # Imported lazily so the Celery worker stack stays out of module import (same
     # reason ``preview_sql_metric`` defers its import of the collector helpers).
+    from tripl.services.metric_definition_service import load_project_data_source
     from tripl.worker.tasks._errors import ScanError
     from tripl.worker.tasks.metrics._fact_conditions import (
         _fact_operand_measure,
@@ -600,9 +602,7 @@ async def preview_fact_operand(
         return _fact_error_response(
             "This fact table has no data source bound; bind one before previewing filters."
         )
-    ds = await session.scalar(select(DataSource).where(DataSource.id == fact_table.data_source_id))
-    if ds is None:
-        raise HTTPException(status_code=404, detail="Data source not found")
+    ds = await load_project_data_source(session, fact_table.project_id, fact_table.data_source_id)
 
     try:
         dialect = dialect_for_db_type(ds.db_type)
@@ -826,9 +826,9 @@ async def _read_event_series_window(
 ) -> dict[datetime, float]:
     """One grid's counts from ``floor`` on — ``_read_event_metric_series``, bounded.
 
-    The collector reads a scope's whole retained history on every grid; a
-    preview only shows ``PREVIEW_WINDOW_BUCKETS`` buckets of one grid, so it
-    reads only those. Same condition, same bucket → count mapping.
+    The collector reads every region it composes; a preview only shows
+    ``PREVIEW_WINDOW_BUCKETS`` buckets of one grid, so it reads only those.
+    Same condition, same bucket → count mapping.
     """
     rows = (
         await session.execute(

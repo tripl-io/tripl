@@ -16,7 +16,6 @@ import uuid
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import lazyload
 
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import (
@@ -84,19 +83,8 @@ rename_variables_with_parking = _rename_main_variables
 async def _load_variables(
     session: AsyncSession, project_id: uuid.UUID, branch_id: uuid.UUID
 ) -> list[Variable]:
-    """A branch's variables without their observed-value contexts.
-
-    ``Variable.value_contexts`` is ``lazy="selectin"``, and nothing in the merge
-    reads it: a bare select would pull every context row and its
-    FieldDefinition on each of the three loads, inside the open merge
-    transaction — the cost already removed from ``build_plan_snapshot``. A
-    deleted variable still cascades its contexts; the ORM loads them at delete
-    time.
-    """
     rows = await session.execute(
-        select(Variable)
-        .where(Variable.project_id == project_id, Variable.branch_id == branch_id)
-        .options(lazyload(Variable.value_contexts))
+        select(Variable).where(Variable.project_id == project_id, Variable.branch_id == branch_id)
     )
     return list(rows.scalars().all())
 

@@ -18,7 +18,12 @@ from tripl.models.event_photo import EventPhoto
 from tripl.models.event_photo_comment import EventPhotoComment
 from tripl.models.plan_branch import BranchKind, BranchStatus
 from tripl.models.user import User
-from tripl.services import notification_announce, project_access, subscription_service
+from tripl.services import (
+    main_plan_policy,
+    notification_announce,
+    project_access,
+    subscription_service,
+)
 from tripl.services._plan_branch_locks import hold_branch_for_plan_write
 from tripl.services.mentions import excerpt, mentioned_user_ids
 from tripl.services.photo_storage_service import (
@@ -288,8 +293,13 @@ async def _get_event(session: AsyncSession, slug: str, event_id: uuid.UUID) -> E
     return event
 
 
-async def _get_plan_writable_event(session: AsyncSession, slug: str, event_id: uuid.UUID) -> Event:
-    """The event, or 409 when it belongs to a merged or closed working branch.
+async def _get_plan_writable_event(
+    session: AsyncSession, slug: str, event_id: uuid.UUID, actor_id: uuid.UUID | None
+) -> Event:
+    """The event, or 409 when its branch takes no writes from this caller.
+
+    That is a merged or closed working branch, or a main an extension's
+    ``direct_edit`` policy protects.
 
     Photos and Figma frames are plan content: a branch copies them, its merge
     carries them to main, and approval hashes include them. The ``?branch=``
@@ -309,7 +319,10 @@ async def _get_plan_writable_event(session: AsyncSession, slug: str, event_id: u
     """
     event = await _get_event(session, slug, event_id)
     branch = await hold_branch_for_plan_write(session, event.branch_id)
-    if branch is None or branch.kind == BranchKind.main.value:
+    if branch is None:
+        return event
+    if branch.kind == BranchKind.main.value:
+        await main_plan_policy.refuse_a_blocked_main_write(session, event.project_id, actor_id)
         return event
     if branch.status == BranchStatus.merged.value:
         raise HTTPException(
@@ -376,7 +389,7 @@ async def upload_photo(
         raise upload_too_large(policy)
     normalized_ct = check_upload_content(data, normalized_ct, policy)
 
-    event = await _get_plan_writable_event(session, slug, event_id)
+    event = await _get_plan_writable_event(session, slug, event_id, uploaded_by_user_id)
     await _ensure_attachment_room(session, event)
     await _ensure_quota_room(session, policy.org_id, len(data))
     storage = driver_for_config(policy.storage)
@@ -549,9 +562,14 @@ async def delete_unreferenced_blobs(session: AsyncSession, blobs: Iterable[BlobR
 
 
 async def delete_photo(
-    session: AsyncSession, slug: str, event_id: uuid.UUID, photo_id: uuid.UUID
+    session: AsyncSession,
+    slug: str,
+    event_id: uuid.UUID,
+    photo_id: uuid.UUID,
+    *,
+    actor_id: uuid.UUID,
 ) -> None:
-    event = await _get_plan_writable_event(session, slug, event_id)
+    event = await _get_plan_writable_event(session, slug, event_id, actor_id)
     photo = await _photo_on(session, event, photo_id)
     # Figma-kind rows have no uploaded blob — skip storage cleanup. An uploaded
     # blob goes with the LAST row that references it, not the first: deleting a
@@ -638,7 +656,7 @@ async def attach_figma(
             detail="Only Figma URLs (figma.com/file, /design, /proto, /board) are supported",
         )
 
-    event = await _get_plan_writable_event(session, slug, event_id)
+    event = await _get_plan_writable_event(session, slug, event_id, uploaded_by_user_id)
     await _ensure_attachment_room(session, event)
     next_order = await session.scalar(
         select(func.coalesce(func.max(EventPhoto.sort_order), -1) + 1).where(
@@ -803,6 +821,8 @@ async def reorder_photos(
     slug: str,
     event_id: uuid.UUID,
     photo_ids: list[uuid.UUID],
+    *,
+    actor_id: uuid.UUID,
 ) -> list[EventPhoto]:
     # A repeated id passes the set comparison below and then takes the LAST
     # position it is listed at, so [A, B, A] answered 200 while putting B first
@@ -813,7 +833,7 @@ async def reorder_photos(
             status_code=422,
             detail="photo_ids repeats a photo; list every photo on this event exactly once",
         )
-    event = await _get_plan_writable_event(session, slug, event_id)
+    event = await _get_plan_writable_event(session, slug, event_id, actor_id)
 
     rows = await session.execute(select(EventPhoto).where(EventPhoto.event_id == event.id))
     photos = list(rows.scalars().all())

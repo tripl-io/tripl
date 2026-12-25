@@ -118,45 +118,15 @@ def _task_id(task: object) -> str | None:
 
 
 def _serialize_generation_result(result: GenerationResult) -> dict[str, object]:
-    branch_id = None
-    events: list[dict[str, object]] = []
-    for identity, event in result.events_by_name.items():
-        if branch_id is None and event.branch_id is not None:
-            branch_id = str(event.branch_id)
-        events.append(
-            {
-                "identity": identity,
-                "event_id": str(event.id),
-                "name": event.name,
-                "source_name": event.source_name,
-                "branch_id": str(event.branch_id) if event.branch_id is not None else None,
-                "status": event.status,
-                "metric_breakdown_columns": list(event.metric_breakdown_columns or []),
-                "field_values": [
-                    {
-                        "field_definition_id": str(field_value.field_definition_id),
-                        "value": field_value.value,
-                    }
-                    for field_value in event.field_values
-                ],
-            }
-        )
-
-    col_meta: dict[str, dict[str, object]] = {}
-    for column, meta in result.col_meta.items():
-        col_meta[column] = {
-            key: value
-            for key, value in meta.items()
-            if key in {"is_json", "is_low", "template", "json_passthrough_paths"}
-        }
-
     return {
-        "columns_analyzed": result.columns_analyzed,
-        "details": list(result.details),
-        "event_type_id": str(result.event_type_id) if result.event_type_id is not None else None,
-        "branch_id": branch_id,
-        "col_meta": col_meta,
-        "events": events,
+        "col_meta": {
+            column: {
+                key: value
+                for key, value in meta.items()
+                if key in {"is_json", "is_low", "template", "json_passthrough_paths"}
+            }
+            for column, meta in result.col_meta.items()
+        }
     }
 
 
@@ -165,6 +135,10 @@ def _serialize_generation_snapshot(
     *,
     group_results: dict[str, GenerationResult] | None = None,
 ) -> dict[str, object]:
+    """How this scan named its columns, for a replay to name old rows the same way.
+
+    Events are left out: a replay reads them from the live catalog.
+    """
     snapshot: dict[str, object] = {
         "version": 1,
         "single_result": _serialize_generation_result(result),

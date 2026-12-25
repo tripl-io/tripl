@@ -27,7 +27,10 @@ from tripl.models.event_meta_value import EventMetaValue
 from tripl.models.event_photo import EventPhoto
 from tripl.models.event_tag import EventTag
 from tripl.models.event_type import EventType
-from tripl.services._event_reference_cleanup import drop_dangling_event_references
+from tripl.services._event_reference_cleanup import (
+    drop_dangling_event_references,
+    drop_dangling_event_type_references,
+)
 from tripl.services._plan_branch_merge_state import (
     MergeContext,
     MergedEvents,
@@ -210,6 +213,9 @@ async def apply_event_types(ctx: MergeContext) -> MergedEventTypes:
         ctx.released_blobs.update(await _blob_keys_of(session, doomed_event_ids))
         await drop_dangling_event_references(
             session, project_id=project_id, event_ids=doomed_event_ids
+        )
+        await drop_dangling_event_type_references(
+            session, project_id=project_id, event_type_ids=[m_et.id for m_et in removed_main_ets]
         )
     for name, m_et in list(main_et_by_name.items()):
         if name in base_et_by_name and name not in branch_et_by_name:

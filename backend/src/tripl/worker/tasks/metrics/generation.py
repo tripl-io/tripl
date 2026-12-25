@@ -1,8 +1,8 @@
 """Catalog-generation, replay-sampling, and window-chunking helpers.
 
 These back the Phase 1 (event sync) and replay paths of ``collect_metrics``:
-loading generation snapshots, rebuilding generation results from existing
-catalog rows, accumulating/merging replay variable samples, and splitting a
+rebuilding generation results from the live catalog and the last scan's column
+metadata, accumulating/merging replay variable samples, and splitting a
 collection window into bounded sub-windows. They are pure with respect to the
 warehouse — they only read/write Postgres via the passed-in session — so they
 live here, keeping ``__init__`` focused on task orchestration.
@@ -13,11 +13,13 @@ from __future__ import annotations
 import logging
 import re
 import uuid
+from collections.abc import Collection
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import cast
 
-from sqlalchemy import or_, select
-from sqlalchemy.orm import InstrumentedAttribute, Session, selectinload
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
 
 from tripl.core.adapters.base import ColumnInfo
 from tripl.core.analyzers._event_generator_variables import (
@@ -33,14 +35,13 @@ from tripl.core.name_template import VARIABLE_TOKEN_PATTERN
 from tripl.core.plan_scope import main_branch_id
 from tripl.json_paths import format_json_path_value
 from tripl.models.event import Event
-from tripl.models.event_field_value import EventFieldValue
+from tripl.models.event_metric import EventMetric
 from tripl.models.event_type import EventType
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.models.variable import Variable
 from tripl.models.variable_value import VariableValue, VariableValueKind
-from tripl.services._id_chunks import chunked
 from tripl.worker.tasks.metrics.metric_rows import _get_scan_json_value_path_map
 from tripl.worker.utils.event_types import ensure_event_type_with_fields
 from tripl.worker.utils.scan_naming import scan_group_column
@@ -56,13 +57,6 @@ _JSON_PATH_PART_PATTERN = re.compile(r"\A[a-zA-Z_][a-zA-Z0-9_]*\Z")
 # this bound exists only so a malformed or future-version payload at the head
 # of that list cannot cost the caller a good snapshot sitting one row behind it.
 _SNAPSHOT_JOB_SCAN_LIMIT = 5
-# Bind-parameter budget per identity-resolution batch. PostgreSQL caps a
-# statement at 65,535 binds; 500 leaves a wide margin even when the two ``IN``
-# clauses of the identity lookup are both full alongside the event-type list.
-_SNAPSHOT_IDENTITY_CHUNK = 500
-# How many dropped identities the warning names before it stops. Enough to act
-# on, bounded so a mass deletion cannot write a megabyte into the worker log.
-_SNAPSHOT_LOGGED_IDENTITIES = 10
 
 
 def _iter_window_chunks(
@@ -596,341 +590,58 @@ def _accumulate_replay_json_samples_from_events(
                 )
 
 
-def _generation_result_from_snapshot(
-    snapshot: dict[str, object],
-    *,
-    project_id: uuid.UUID,
-    default_event_type_id: uuid.UUID | None = None,
-) -> tuple[GenerationResult, uuid.UUID | None]:
-    col_meta: dict[str, dict[str, object]] = {}
-    for column, meta_payload in cast(dict[str, object], snapshot.get("col_meta") or {}).items():
-        if not isinstance(meta_payload, dict):
-            continue
-        col_meta[column] = {
-            key: value
-            for key, value in meta_payload.items()
-            if key in {"is_json", "is_low", "template", "json_passthrough_paths"}
-        }
+@dataclass
+class ReplayGenerationResult(GenerationResult):
+    """The live catalog of one event type, plus other ways to name its rows.
 
-    columns_analyzed_raw = snapshot.get("columns_analyzed")
+    A column's cardinality verdict changes between scans, so one catalog can
+    hold events named under several ``col_meta`` versions. ``col_meta`` is tried
+    first, then each fallback, and the first name the catalog knows wins.
 
-    result = GenerationResult(
-        columns_analyzed=int(cast(int | str | float, columns_analyzed_raw or 0)),
-        details=[str(item) for item in cast(list[object], snapshot.get("details") or [])],
-        col_meta=col_meta,
-    )
-    event_type_id = snapshot.get("event_type_id")
-    if event_type_id is not None:
-        result.event_type_id = uuid.UUID(str(event_type_id))
-    elif default_event_type_id is not None:
-        result.event_type_id = default_event_type_id
-
-    events_by_name: dict[str, Event] = {}
-    branch_id: uuid.UUID | None = None
-    for event_payload in cast(list[object], snapshot.get("events") or []):
-        if not isinstance(event_payload, dict):
-            continue
-        event_id = uuid.UUID(str(event_payload.get("event_id")))
-        event_branch_raw = event_payload.get("branch_id")
-        event_branch_id = uuid.UUID(str(event_branch_raw)) if event_branch_raw else None
-        if branch_id is None and event_branch_id is not None:
-            branch_id = event_branch_id
-        event = Event(
-            id=event_id,
-            project_id=project_id,
-            branch_id=event_branch_id or branch_id,
-            event_type_id=result.event_type_id or default_event_type_id,
-            name=str(event_payload.get("name") or ""),
-            source_name=(
-                str(event_payload.get("source_name"))
-                if event_payload.get("source_name") is not None
-                else None
-            ),
-            description="",
-            status=str(event_payload.get("status", "live")),
-            metric_breakdown_columns=list(event_payload.get("metric_breakdown_columns") or []),
-        )
-        event.field_values = []
-        for field_payload in cast(list[object], event_payload.get("field_values") or []):
-            if not isinstance(field_payload, dict):
-                continue
-            field_value = EventFieldValue(
-                id=uuid.uuid4(),
-                event_id=event.id,
-                field_definition_id=uuid.UUID(str(field_payload.get("field_definition_id"))),
-                value=str(field_payload.get("value") or ""),
-            )
-            event.field_values.append(field_value)
-        events_by_name[str(event_payload.get("identity") or event.name)] = event
-
-    result.events_by_name = events_by_name
-    return result, branch_id
-
-
-def _archived_identities_by_event_type(
-    session: Session,
-    *,
-    project_id: uuid.UUID,
-) -> dict[uuid.UUID, set[str]]:
-    """Scan identities of archived events, keyed by event type.
-
-    Keyed by ``event_type_id`` rather than filtered on a branch: the caller only
-    ever looks up types it resolved on the main plan, and a working branch's
-    deep copy carries its own type ids, so branch rows can never leak in.
+    ``produced_by_scan`` is False for an event type of a grouped replay that the
+    scan has no record of producing. Its rows still match, but its events must
+    not shape what the replay queries or samples: they may belong to other scans.
     """
-    by_event_type: dict[uuid.UUID, set[str]] = {}
-    rows = session.execute(
-        select(Event.event_type_id, Event.source_name, Event.name).where(
-            Event.project_id == project_id,
-            Event.status == "archived",
-        )
-    ).all()
-    for event_type_id, source_name, name in rows:
-        by_event_type.setdefault(event_type_id, set()).add(source_name or name)
-    return by_event_type
+
+    fallback_col_meta: list[dict[str, dict[str, object]]] = field(default_factory=list)
+    produced_by_scan: bool = True
 
 
-def _live_ids(
-    session: Session,
-    column: InstrumentedAttribute[uuid.UUID],
-    candidates: set[uuid.UUID],
-) -> set[uuid.UUID]:
-    """Which of ``candidates`` still have a row, asked in bounded batches.
+def groups_in_scan(
+    results: dict[str, GenerationResult], *, seen: Collection[str] = ()
+) -> dict[str, GenerationResult]:
+    """The groups the scan is known to produce, then those just ``seen`` in its rows.
 
-    Primary-key ``IN`` lookups, so the cost is the batch count and not the
-    catalog size. Chunked because a snapshot's event list is unbounded and
-    PostgreSQL caps a statement at 65,535 bind parameters.
+    Known groups come first so that they keep their breakdown columns under the
+    property cap in every chunk, whatever else a chunk holds.
     """
-    found: set[uuid.UUID] = set()
-    for chunk in chunked(sorted(candidates), _SNAPSHOT_IDENTITY_CHUNK):
-        found.update(session.execute(select(column).where(column.in_(chunk))).scalars())
-    return found
-
-
-def _resolve_snapshot_event_identities(
-    session: Session,
-    *,
-    project_id: uuid.UUID,
-    results: list[GenerationResult],
-) -> list[str]:
-    """Re-point every snapshot event at an ``events`` row that still exists.
-
-    ``_generation_result_from_snapshot`` rebuilds TRANSIENT ``Event`` objects
-    straight from JSON, historical ``event_id`` and all, and every consumer of
-    ``events_by_name`` writes that id into a foreign key:
-    ``event_metrics.event_id`` and ``event_metric_breakdowns.event_id`` (both
-    ``ondelete="SET NULL"``, which governs the PARENT's deletion and licenses
-    nothing on INSERT) and ``variable_values.event_id`` (``NOT NULL``,
-    ``ondelete="CASCADE"``). An event deleted after the snapshot was written
-    therefore aims a replay's INSERT at a parent that is gone, and PostgreSQL
-    refuses the statement — killing the replay mid-window, because
-    ``process_chunk`` commits per chunk and the chunk loop has no per-chunk
-    handler, and reporting it as "Scan failed due to an internal error" because
-    an ``IntegrityError`` is not one of ``user_facing_error``'s curated cases.
-
-    Nothing else on the path checks. ``_archived_identities_by_event_type`` only
-    ADDS identities, and ``drop_dangling_event_references`` — which every
-    deliberate delete door calls — does not reach ``ScanJob.result_summary``, so
-    the snapshot keeps naming a dead uuid for as long as it is the newest
-    ``run_scan`` row. The flaw is as old as the snapshot format; what made it
-    reachable is a change moving this path from "the gap between a scan and
-    its first collection tick" to every replay, however old the snapshot.
-
-    Three outcomes, in this order, and the order IS the product decision:
-
-    RESOLVE — the id is still live: keep the snapshot's event untouched. The
-    common case, and the whole point of the snapshot: its ``col_meta``
-    templates are the historical ones, which is what makes a replay of an old
-    window attribute rows the way that window's own scan did.
-
-    RE-POINT — the id is gone but a live row still holds the same scan identity:
-    adopt that row's id. ``uq_event_scan_identity`` makes
-    ``(event_type_id, source_name)`` unique, and an event type lives on exactly
-    one branch of one project, so the lookup is exact and cannot pull in a
-    working branch's deep copy. This is the case a plan-branch merge or revert
-    creates — both DELETE the main row and INSERT a replacement under the same
-    identity — and discarding there would punch a silent hole in the replayed
-    series of an event that plainly still exists. It is also the rule this
-    codebase already applies to the same question elsewhere:
-    ``_merge_event_into_group`` re-points ``event_metrics`` at the survivor
-    rather than dropping the history.
-
-    DISCARD — neither the id nor the identity survives: drop the entry. Not a
-    choice to lose data, the absence of anywhere to put it: a per-event row
-    needs an ``events.id`` and there is none. The volume is NOT lost — the
-    identity falls through to the shadow-candidate branch in
-    ``chunk_processing`` and its rows still land in the event-type and
-    project-total series, which is exactly what the heuristic
-    ``_load_existing_generation_results`` rebuild produced for a deleted event
-    before this path became reachable. Logged, because an operator
-    staring at a hole in one event's replayed series deserves to find the reason
-    in the worker log rather than infer it.
-
-    What this deliberately does NOT do is abandon the snapshot and fall back to
-    the live catalog when one event has died. That would throw away the
-    historical ``col_meta`` of every surviving event to accommodate one dead
-    one — the heuristic rebuild is the thing this path exists to stop
-    reaching for.
-
-    Returns the identities that were dropped.
-    """
-    snapshot_ids = {event.id for result in results for event in result.events_by_name.values()}
-    if not snapshot_ids:
-        return []
-
-    live = _live_ids(session, Event.id, snapshot_ids)
-    if live == snapshot_ids:
-        return []
-
-    # Second hop only for what the first one missed, and scoped to it: the
-    # identities and event types of the stale entries alone, never a catalog
-    # sweep. Strictly cheaper than the fallback it exists to avoid, which reads
-    # every event of every type WITH its field values.
-    stale = [
-        (identity, event)
-        for result in results
-        for identity, event in result.events_by_name.items()
-        if event.id not in live
-    ]
-    stale_event_type_ids = {
-        event.event_type_id for _identity, event in stale if event.event_type_id is not None
+    known = {
+        name: result
+        for name, result in results.items()
+        if not isinstance(result, ReplayGenerationResult) or result.produced_by_scan
     }
-    stale_identities = sorted({identity for identity, _event in stale})
-
-    live_id_by_identity: dict[tuple[uuid.UUID, str], uuid.UUID] = {}
-    if stale_event_type_ids and stale_identities:
-        for chunk in chunked(stale_identities, _SNAPSHOT_IDENTITY_CHUNK):
-            rows = session.execute(
-                select(Event.id, Event.event_type_id, Event.source_name, Event.name).where(
-                    Event.project_id == project_id,
-                    Event.event_type_id.in_(stale_event_type_ids),
-                    or_(Event.source_name.in_(chunk), Event.name.in_(chunk)),
-                )
-            ).all()
-            for row_id, row_event_type_id, source_name, name in rows:
-                # ``source_name or name`` is the identity key both the snapshot
-                # and ``_load_existing_generation_result`` build, but only
-                # ``source_name`` carries the unique constraint — so a row
-                # matched by its display name must never displace one matched by
-                # its scan identity.
-                if source_name:
-                    live_id_by_identity[(row_event_type_id, source_name)] = row_id
-                else:
-                    live_id_by_identity.setdefault((row_event_type_id, name), row_id)
-
-    dropped: list[str] = []
-    for result in results:
-        resolved: dict[str, Event] = {}
-        for identity, event in result.events_by_name.items():
-            if event.id in live:
-                resolved[identity] = event
-                continue
-            successor = (
-                live_id_by_identity.get((event.event_type_id, identity))
-                if event.event_type_id is not None
-                else None
-            )
-            if successor is None:
-                dropped.append(identity)
-                continue
-            event.id = successor
-            for field_value in event.field_values:
-                field_value.event_id = successor
-            resolved[identity] = event
-        # A NEW mapping rather than one mutated in place: the dict this replaces
-        # is the only record of what the payload said.
-        result.events_by_name = resolved
-
-    if dropped:
-        logger.warning(
-            "Replay snapshot: %s event identit%s no longer in the catalog (%s); no "
-            "per-event metrics are written for them this run, and their volume lands "
-            "in the event-type and project totals instead",
-            len(dropped),
-            "y" if len(dropped) == 1 else "ies",
-            ", ".join(sorted(dropped)[:_SNAPSHOT_LOGGED_IDENTITIES]),
-        )
-    return dropped
-
-
-def _prune_snapshot_field_values(
-    session: Session,
-    *,
-    results: list[GenerationResult],
-) -> int:
-    """Drop reconstructed field values whose ``FieldDefinition`` is gone.
-
-    The sibling of the event check above, on the second column of the same
-    INSERT: ``_accumulate_replay_variable_samples`` keys on
-    ``(variable.id, event.id, field_value.field_definition_id)`` and
-    ``_merge_replay_variable_samples`` writes that triple into
-    ``variable_values``, where ``field_definition_id`` is ``NOT NULL`` with a
-    foreign key of its own. Deleting a field definition does not delete its
-    events, so a snapshot can carry a live event whose field value names a
-    definition that no longer exists — a replay-killing INSERT that the event
-    check alone would let through.
-
-    Dropping is the only outcome available here: the identity of a field
-    definition is its row, there is no stable natural key to re-point at, and a
-    variable context anchored to a deleted definition could not be displayed
-    even if it were written (``VariableValue.field_name`` dereferences it).
-    Returns the number of field values dropped.
-    """
-    field_ids = {
-        field_value.field_definition_id
-        for result in results
-        for event in result.events_by_name.values()
-        for field_value in event.field_values
+    return known | {
+        name: result for name, result in results.items() if name in seen and name not in known
     }
-    if not field_ids:
-        return 0
-
-    live = _live_ids(session, FieldDefinition.id, field_ids)
-    if live == field_ids:
-        return 0
-
-    pruned = 0
-    for result in results:
-        for event in result.events_by_name.values():
-            kept = [fv for fv in event.field_values if fv.field_definition_id in live]
-            if len(kept) != len(event.field_values):
-                pruned += len(event.field_values) - len(kept)
-                event.field_values = kept
-
-    if pruned:
-        logger.warning(
-            "Replay snapshot: dropped %s reconstructed field value(s) whose field "
-            "definition no longer exists; variables bound to them collect no sample "
-            "values this run",
-            pruned,
-        )
-    return pruned
 
 
-def _resolve_snapshot_identities(
-    session: Session,
-    *,
-    project_id: uuid.UUID,
-    results: list[GenerationResult],
-) -> None:
-    """Make every id a snapshot hands the writers point at a row that exists."""
-    _resolve_snapshot_event_identities(session, project_id=project_id, results=results)
-    _prune_snapshot_field_values(session, results=results)
+def _snapshot_col_meta(payload: object) -> dict[str, dict[str, object]]:
+    """The column metadata one serialized generation result recorded."""
+    col_meta = payload.get("col_meta") if isinstance(payload, dict) else None
+    if not isinstance(col_meta, dict):
+        return {}
+    return {column: meta for column, meta in col_meta.items() if isinstance(meta, dict)}
 
 
-def _load_latest_generation_snapshot(
+def _load_generation_snapshot(
     session: Session,
     *,
     config: ScanConfig,
-) -> tuple[dict[str, GenerationResult], GenerationResult | None, uuid.UUID | None]:
-    # Filter on the KEY, not merely on "the newest completed job with a summary".
-    # Only ``run_scan`` writes ``generation_snapshot``; ``collect_metrics``
-    # (collection AND replay), ``apply_event_groups`` and the demo runtime tick
-    # all complete ScanJobs on the SAME ``scan_config_id`` with summaries that
-    # lack it. Taking the newest completed row therefore made the snapshot
-    # reachable only in the gap between a scan and its first collection tick —
-    # from the tick after that, forever, every replay silently fell through to
-    # the heuristic ``_load_existing_generation_results`` rebuild.
+) -> dict[str, object]:
+    """The newest manual scan's snapshot, or ``{}`` when no scan recorded one."""
+    # Only ``run_scan`` writes ``generation_snapshot``; collections, replays and
+    # event-group applies complete jobs on the same config without it, so the
+    # filter is on the key and not on the newest completed job.
     #
     # ``.as_string()`` is load-bearing and must not be "simplified" to bare
     # indexed access: ``result_summary`` is ``sa.JSON``, not JSONB, so ``has_key``
@@ -955,7 +666,6 @@ def _load_latest_generation_snapshot(
         .all()
     )
 
-    snapshot: dict[str, object] | None = None
     for summary in summaries:
         if not isinstance(summary, dict):
             continue
@@ -967,59 +677,8 @@ def _load_latest_generation_snapshot(
         except ValueError, TypeError:
             continue
         if version == 1:
-            snapshot = candidate
-            break
-    if snapshot is None:
-        return {}, None, None
-
-    # The snapshot only serializes ``events_by_name``, which archived events are
-    # already absent from, so their identities have to come back from the catalog
-    # — otherwise a replay refiles every archived identity as a shadow candidate
-    # and drops its volume out of the coverage numerator.
-    archived_by_event_type = _archived_identities_by_event_type(
-        session,
-        project_id=config.project_id,
-    )
-
-    if scan_group_column(config) is not None:
-        group_results_raw = snapshot.get("group_results")
-        if not isinstance(group_results_raw, dict):
-            return {}, None, None
-
-        group_results: dict[str, GenerationResult] = {}
-        replay_branch_id: uuid.UUID | None = None
-        for group_name, group_payload in group_results_raw.items():
-            if not isinstance(group_payload, dict):
-                continue
-            result, branch_id = _generation_result_from_snapshot(
-                group_payload,
-                project_id=config.project_id,
-            )
-            if result.event_type_id is not None:
-                result.archived_identities = archived_by_event_type.get(result.event_type_id, set())
-            group_results[str(group_name)] = result
-            if replay_branch_id is None:
-                replay_branch_id = branch_id
-        _resolve_snapshot_identities(
-            session,
-            project_id=config.project_id,
-            results=list(group_results.values()),
-        )
-        return group_results, None, replay_branch_id
-
-    single_payload = snapshot.get("single_result")
-    if not isinstance(single_payload, dict):
-        return {}, None, None
-
-    result, branch_id = _generation_result_from_snapshot(
-        single_payload,
-        project_id=config.project_id,
-        default_event_type_id=config.event_type_id,
-    )
-    if result.event_type_id is not None:
-        result.archived_identities = archived_by_event_type.get(result.event_type_id, set())
-    _resolve_snapshot_identities(session, project_id=config.project_id, results=[result])
-    return {}, result, branch_id
+            return candidate
+    return {}
 
 
 def _load_existing_generation_result(
@@ -1029,7 +688,9 @@ def _load_existing_generation_result(
     event_type_id: uuid.UUID,
     columns: list[ColumnInfo],
     config: ScanConfig,
-) -> GenerationResult:
+    snapshot_col_meta: dict[str, dict[str, object]],
+    produced_by_scan: bool = True,
+) -> ReplayGenerationResult:
     field_definitions = {
         fd.name: fd
         for fd in session.execute(
@@ -1057,41 +718,53 @@ def _load_existing_generation_result(
 
     name_columns = event_name_format_columns(config.event_name_format)
     json_value_path_map = _get_scan_json_value_path_map(config)
-    col_meta: dict[str, dict[str, object]] = {}
-    details: list[str] = []
+    # Two readings of the catalog, because a column whose cardinality verdict
+    # changed leaves both templated and literal events: the first prefers the
+    # template, the second the literal.
+    live_col_meta: dict[str, dict[str, object]] = {}
+    literal_col_meta: dict[str, dict[str, object]] = {}
 
-    for column in columns:
+    # The default event name joins its segments in this order, and the scan's
+    # breakdown puts JSON columns after the regular ones.
+    for column in sorted(columns, key=lambda column: _is_json_type(column.type_name)):
         if column.name == config.event_type_column or column.name == config.time_column:
             continue
         fd = field_definitions.get(column.name)
         if fd is None:
-            details.append(f"Skipped column {column.name!r}: no matching field definition")
             continue
 
-        meta: dict[str, object] = {"fd_id": fd.id, "col_name": column.name}
         if _is_json_type(column.type_name):
-            meta["is_json"] = True
-            meta["json_passthrough_paths"] = [
-                f"{column.name}.{path}" for path in json_value_path_map.get(column.name, [])
-            ]
-        else:
-            template = (
-                None
-                if column.name in name_columns
-                else _field_template(values_by_field_id.get(fd.id, []))
-            )
-            meta["is_json"] = False
-            if template is None:
-                meta["is_low"] = True
-            else:
-                meta["is_low"] = False
-                meta["template"] = template
-        col_meta[column.name] = meta
+            meta: dict[str, object] = {
+                "is_json": True,
+                "json_passthrough_paths": [
+                    f"{column.name}.{path}" for path in json_value_path_map.get(column.name, [])
+                ],
+            }
+            live_col_meta[column.name] = literal_col_meta[column.name] = meta
+            continue
 
-    return GenerationResult(
+        low: dict[str, object] = {"is_json": False, "is_low": True}
+        values = values_by_field_id.get(fd.id, [])
+        template = None if column.name in name_columns else _field_template(values)
+        live_col_meta[column.name] = (
+            low if template is None else {"is_json": False, "is_low": False, "template": template}
+        )
+        has_literal = any(not _VARIABLE_TEMPLATE_PATTERN.search(value) for value in values)
+        literal_col_meta[column.name] = low if has_literal else live_col_meta[column.name]
+
+    col_meta = {
+        column: snapshot_col_meta.get(column, meta) for column, meta in live_col_meta.items()
+    }
+    # Compared with their order, which the default event name follows.
+    distinct = [col_meta]
+    for candidate in (live_col_meta, literal_col_meta, snapshot_col_meta):
+        if candidate and all(list(candidate.items()) != list(seen.items()) for seen in distinct):
+            distinct.append(candidate)
+    return ReplayGenerationResult(
         columns_analyzed=len(col_meta),
-        details=details,
         col_meta=col_meta,
+        fallback_col_meta=distinct[1:],
+        produced_by_scan=produced_by_scan,
         # Key on the stable scan identity (source_name), not the editable display name, so
         # metrics still attach to events the user has renamed. Falls back to name for legacy
         # rows whose source_name has not been backfilled yet.
@@ -1115,7 +788,13 @@ def _load_existing_generation_results(
     config: ScanConfig,
     columns: list[ColumnInfo],
 ) -> tuple[dict[str, GenerationResult], GenerationResult | None]:
-    """Build replay-time event matching metadata without warehouse cardinality scans."""
+    """Build replay-time event matching metadata without warehouse cardinality scans.
+
+    Events always come from the live catalog. The last manual scan contributes
+    only its column metadata, which the catalog cannot always give back: a field
+    whose events hold two different templates has no single one to derive.
+    """
+    snapshot = _load_generation_snapshot(session, config=config)
     if scan_group_column(config) is not None:
         # Branch-scoped, like catalog_sync's own lookup. A working branch
         # deep-copies event types under the SAME names, so an unscoped query
@@ -1136,6 +815,21 @@ def _load_existing_generation_results(
             .scalars()
             .all()
         )
+        groups = snapshot.get("group_results")
+        group_payloads = groups if isinstance(groups, dict) else {}
+        collected_type_ids = set(
+            session.scalars(
+                select(EventType.id).where(
+                    EventType.project_id == config.project_id,
+                    select(EventMetric.id)
+                    .where(
+                        EventMetric.scan_config_id == config.id,
+                        EventMetric.event_type_id == EventType.id,
+                    )
+                    .exists(),
+                )
+            )
+        )
         return (
             {
                 event_type.name: _load_existing_generation_result(
@@ -1144,6 +838,10 @@ def _load_existing_generation_results(
                     event_type_id=event_type.id,
                     columns=columns,
                     config=config,
+                    snapshot_col_meta=_snapshot_col_meta(group_payloads.get(event_type.name)),
+                    produced_by_scan=(
+                        event_type.name in group_payloads or event_type.id in collected_type_ids
+                    ),
                 )
                 for event_type in event_types
             },
@@ -1159,6 +857,7 @@ def _load_existing_generation_results(
                 event_type_id=config.event_type_id,
                 columns=columns,
                 config=config,
+                snapshot_col_meta=_snapshot_col_meta(snapshot.get("single_result")),
             ),
         )
 

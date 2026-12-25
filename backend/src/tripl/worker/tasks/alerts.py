@@ -91,6 +91,7 @@ from tripl.worker.tasks.alerts_messages import (
 )
 from tripl.worker.tasks.alerts_pagerduty import (
     DEDUP_KEYS_SNAPSHOT_KEY,
+    RESOLVED_KEYS_SNAPSHOT_KEY,
     build_trigger_events,
     recorded_keys,
     resolve_incidents,
@@ -670,6 +671,38 @@ def _stamp_rule_state(session: Session, delivery: AlertDelivery) -> None:
             state.last_notified_delivery_id = delivery.id
 
 
+def _finish_sent(session: Session, delivery: AlertDelivery, *, now: datetime) -> None:
+    """Mark the attempt sent; the caller commits, then ``_report_finished``."""
+    delivery.status = AlertDeliveryStatus.sent.value
+    delivery.sent_at = now
+    delivery.error_message = None
+    # The attempt is over, so the lease goes with it.
+    delivery.claimed_at = None
+    _stamp_rule_state(session, delivery)
+
+
+def _finish_failed(delivery: AlertDelivery, error: Exception) -> None:
+    """Mark the attempt failed; the caller commits, then ``_report_finished``."""
+    delivery.status = AlertDeliveryStatus.failed.value
+    delivery.error_message = str(error)
+    # The Inbox Retry button re-dispatches this row at once; a lease left
+    # behind would make that send a silent no-op until it expired.
+    delivery.claimed_at = None
+
+
+def _report_finished(session: Session, delivery: AlertDelivery) -> None:
+    """Count a committed outcome and tell open tabs about it."""
+    alert_deliveries_total.labels(status=delivery.status).inc()
+    project = session.get(Project, delivery.project_id)
+    if project is not None:
+        realtime.publish_project_event(
+            project.id,
+            project.slug,
+            realtime.EVENT_ACTIVITY_CREATED,
+            {"delivery_id": str(delivery.id), "status": delivery.status},
+        )
+
+
 def _post_json(
     url: str,
     body: dict[str, object],
@@ -1212,7 +1245,9 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:
                             session=None,
                             item_context_cache=item_context_cache,
                             metric_units_cache=metric_units_cache,
-                            ai_explanation=fallback_note,
+                            # A digest renders its note into the parts, so
+                            # the split needs it too.
+                            ai_explanation=None if delivered_items else ai_explanation or digest_ai,
                             digest=is_digest,
                             # Read from the running snapshot, so it includes the
                             # parts THIS attempt landed before the parse error: the
@@ -1476,7 +1511,17 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:
                     continue
                 _send_pagerduty_event(event_body, routing_key=routing_key)
                 already_sent = [*already_sent, dedup_key]
+                # The resolve task may have written this row since it was read:
+                # keep what it recorded. No autoflush, which would overwrite it.
+                with session.no_autoflush:
+                    stored = session.scalar(
+                        select(AlertDelivery.payload_snapshot)
+                        .where(AlertDelivery.id == delivery.id)
+                        .with_for_update()
+                    )
                 payload_snapshot = {**payload_snapshot, DEDUP_KEYS_SNAPSHOT_KEY: already_sent}
+                if resolved := recorded_keys(stored, RESOLVED_KEYS_SNAPSHOT_KEY):
+                    payload_snapshot[RESOLVED_KEYS_SNAPSHOT_KEY] = resolved
                 delivery.payload_snapshot = payload_snapshot
                 session.commit()
         elif destination.type == AlertDestinationType.teams:
@@ -1529,24 +1574,9 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:
         else:
             raise ValueError(f"Unsupported destination type {destination.type}")
 
-        delivery.status = AlertDeliveryStatus.sent.value
-        delivery.sent_at = datetime.now(UTC)
-        delivery.error_message = None
-        # The attempt is over, so the lease goes with it. `sent` is guarded by
-        # the early return at the top rather than by the claim, and a row still
-        # holding a lease it no longer needs is a row a later legitimate
-        # dispatch would have to wait out.
-        delivery.claimed_at = None
-        alert_deliveries_total.labels(status=AlertDeliveryStatus.sent.value).inc()
-        _stamp_rule_state(session, delivery)
+        _finish_sent(session, delivery, now=datetime.now(UTC))
         session.commit()
-        if project is not None:
-            realtime.publish_project_event(
-                project.id,
-                project.slug,
-                realtime.EVENT_ACTIVITY_CREATED,
-                {"delivery_id": delivery_id, "status": AlertDeliveryStatus.sent.value},
-            )
+        _report_finished(session, delivery)
         # Owner routing (F07, #260): only once the send is committed, so a
         # retried main delivery that fails never emails an owner. The helper
         # skips demo projects and swallows its own errors.
@@ -1558,7 +1588,11 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:
         else:
             logger.exception("Failed to send alert delivery %s", delivery_id)
         session.rollback()
-        delivery = session.get(AlertDelivery, uuid.UUID(delivery_id))
+        # Read afresh under lock: the PagerDuty resolve task writes this
+        # snapshot too.
+        delivery = session.get(
+            AlertDelivery, uuid.UUID(delivery_id), populate_existing=True, with_for_update=True
+        )
         if delivery is not None:
             payload_snapshot = (
                 dict(delivery.payload_snapshot)
@@ -1573,25 +1607,9 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:
                 payload_snapshot[SIMULATED_FAILURE_SNAPSHOT_KEY] = True
             if payload_snapshot:
                 delivery.payload_snapshot = payload_snapshot
-            delivery.status = AlertDeliveryStatus.failed.value
-            delivery.error_message = str(exc)
-            # Released with the attempt, and this half matters more than the
-            # success one: the Inbox Retry button flips this row straight back
-            # to `pending` and re-dispatches it, so a lease left behind would
-            # make that send a silent no-op until it expired — an operator
-            # pressing Retry and watching nothing happen for fifteen minutes is
-            # worse than the duplicate the claim exists to stop.
-            delivery.claimed_at = None
+            _finish_failed(delivery, exc)
             session.commit()
-            failed_project = session.get(Project, delivery.project_id)
-            if failed_project is not None:
-                realtime.publish_project_event(
-                    failed_project.id,
-                    failed_project.slug,
-                    realtime.EVENT_ACTIVITY_CREATED,
-                    {"delivery_id": delivery_id, "status": AlertDeliveryStatus.failed.value},
-                )
-        alert_deliveries_total.labels(status=AlertDeliveryStatus.failed.value).inc()
+            _report_finished(session, delivery)
         return {"status": "failed", "delivery_id": delivery_id, "error": str(exc)}
     finally:
         session.close()

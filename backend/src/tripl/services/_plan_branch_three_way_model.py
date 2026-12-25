@@ -135,6 +135,11 @@ class ThreeWay:
     # before origin ids); ``identity_clash`` — main's rows and the branch's
     # own would end up sharing a name or ``source_name``.
     blockers: list[dict[str, Any]] = field(default_factory=list)
+    # ``{entity_type, name}`` of rows the update combines but the merge cannot:
+    # it writes a reference-bearing field whole, in the branch's spelling, does
+    # not follow a variable main renamed, and would leave main two events under
+    # a name one side renamed onto and the other took. Its gate refuses these.
+    merge_only_overlaps: list[dict[str, Any]] = field(default_factory=list)
 
     def main_moved(self) -> bool:
         """Whether main changed anything the plan compares since the base.
@@ -166,9 +171,9 @@ def entity_key(entity_type: str, item: Mapping[str, Any]) -> tuple[str, ...]:
 def conflict_name(entity_type: str, item: Mapping[str, Any]) -> str:
     """The name a conflict row and its stored resolution are keyed by.
 
-    Dotted the way ``_detect_merge_conflicts`` names the same entities, so the
-    two lists read alike. Namesake events share one — the documented limit a
-    resolution by name has, the same one a revert by name has.
+    The merge's 409 names entities the same way. Namesake events share one —
+    the documented limit a resolution by name has, the same one a revert by
+    name has.
 
     Bounded to the stored resolution's 255 characters: a longer name (an event
     name alone may be 500) keeps its head and ends in a digest of the whole,

@@ -20,6 +20,7 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from tripl import extensions
+from tripl.middleware.app_path import app_path
 from tripl.middleware.security_headers import build_security_headers
 
 _DETAIL = "Not Found"
@@ -33,8 +34,7 @@ class NulPathMiddleware:
         if scope["type"] != "http" or "\x00" not in scope["path"]:
             await self.app(scope, receive, send)
             return
-        path = str(scope["path"])
-        own = extensions.error_response(path, "http", 404, _DETAIL)
+        own = extensions.error_response(app_path(scope), "http", 404, _DETAIL)
         # Answered outside SecurityHeadersMiddleware, so it attaches the same
         # headers itself, as the app's 500 handler does.
         if own is None:

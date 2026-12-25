@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.api.deps import (
     EditorUserDep,
@@ -13,9 +14,11 @@ from tripl.api.deps import (
     get_key_reachable_owner_user,
     get_owner_user,
 )
+from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_dry_run_job import ScanDryRunJob
 from tripl.models.scan_job import ScanJob
 from tripl.models.scan_preview_job import ScanPreviewJob
+from tripl.models.user import User
 from tripl.schemas.event_metric import PlatformPresenceResponse
 from tripl.schemas.scan_config import (
     ScanConfigCreate,
@@ -126,18 +129,54 @@ async def create_scan_config(
     return await scan_config_service.scan_config_response(session, cfg)
 
 
+async def _record_draft_run(
+    session: AsyncSession,
+    slug: str,
+    user: User,
+    *,
+    action: str,
+    data_source_id: uuid.UUID | None,
+    sql: str | None,
+    config: ScanConfig | None = None,
+) -> None:
+    """Who runs which SQL against which data source.
+
+    Added before the job and left to the job's own commit, so a run is never
+    dispatched without its row and a refused request leaves none.
+    """
+    await audit_service.record(
+        session,
+        user=user,
+        action=action,
+        target_type="scan_config",
+        target_id=config.id if config else None,
+        target_name=config.name if config else "",
+        project_slug=slug,
+        payload={"data_source_id": data_source_id, "sql": sql},
+        commit=False,
+    )
+
+
 @router.post(
     "/preview",
     response_model=ScanPreviewJobResponse,
     status_code=202,
-    dependencies=_owner_required,
 )
 async def preview_scan_config(
     session: SessionDep,
     slug: str,
     data: ScanConfigPreviewRequest,
+    current_user: OwnerUserDep,
 ) -> ScanPreviewJob:
     """Enqueue a preview job; poll GET /preview-jobs/{job_id} for the result."""
+    await _record_draft_run(
+        session,
+        slug,
+        current_user,
+        action="scan_config.preview",
+        data_source_id=data.data_source_id,
+        sql=data.base_query,
+    )
     return await scan_service.trigger_preview(session, slug, data)
 
 
@@ -158,18 +197,32 @@ async def get_scan_preview_job(
     "/dry-run",
     response_model=ScanDryRunJobResponse,
     status_code=202,
-    dependencies=_owner_required,
 )
 async def dry_run_scan_config(
     session: SessionDep,
     slug: str,
     data: ScanDryRunRequest,
+    current_user: OwnerUserDep,
 ) -> ScanDryRunJob:  # serialized through ScanDryRunJobResponse
     """Enqueue a dry-run; poll GET /dry-run-jobs/{job_id} for the result.
 
     Owner-only for the same reason preview is: the SQL is free text from a
     draft, executed verbatim against a stored warehouse credential.
     """
+    config = (
+        await scan_service.get_scan_config(session, slug, data.scan_config_id)
+        if data.scan_config_id is not None
+        else None
+    )
+    await _record_draft_run(
+        session,
+        slug,
+        current_user,
+        action="scan_config.dry_run",
+        data_source_id=config.data_source_id if config else data.data_source_id,
+        sql=config.base_query if config else data.base_query,
+        config=config,
+    )
     return await scan_service.trigger_dry_run(session, slug, data)
 
 

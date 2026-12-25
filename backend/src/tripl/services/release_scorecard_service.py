@@ -16,12 +16,14 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterable, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tripl.alerting_property_drift import active_property_drift_filters
+from tripl.core.drift_activity import active_drift_clauses, retention_cutoff
 from tripl.models.check_run import CheckRun, CheckRunCall
 from tripl.models.event import Event
 from tripl.models.event_metric_breakdown import EventMetricBreakdown
@@ -30,7 +32,8 @@ from tripl.models.plan_revision import PlanRevision, PlanRevisionKind
 from tripl.models.project import Project
 from tripl.models.property_drift import PropertyDrift
 from tripl.models.scan_config import ScanConfig
-from tripl.models.schema_drift import SCHEMA_DRIFT_STATUS_OPEN, SchemaDrift
+from tripl.models.schema_drift import SchemaDrift
+from tripl.models.variable import Variable
 from tripl.models.variable_value_drift import VariableValueDrift
 from tripl.schemas.release import (
     CodeLocation,
@@ -157,10 +160,11 @@ async def list_releases(session: AsyncSession, project_id: uuid.UUID) -> Release
             groups.append((value, [branch]))
     ordered = order_versions((label for label, _ in groups), reverse=True)
     by_label = dict(groups)
+    per_scan = [await scan.states(ordered) for scan in scans]
     items: list[ReleaseSummary] = []
     for label in ordered:
         members = by_label[label]
-        status, live_since = _best_state([await scan.state(label) for scan in scans])
+        status, live_since = _best_state([states[label] for states in per_scan])
         events = {eid for b in members for eid in (b.scope_event_ids or [])}
         items.append(
             ReleaseSummary(
@@ -240,20 +244,25 @@ async def _contract_signals(
     project_id: uuid.UUID,
     events: dict[uuid.UUID, Event],
 ) -> dict[uuid.UUID, list[ContractSignal]]:
-    """Open drift findings and failing calls of the current check runs.
+    """Active drift findings and failing calls of the current check runs.
 
     Neither is split by version, and a drift row's ``detected_at`` is refreshed on
     every re-detection, so it cannot say whether a finding began before or after
     the release. They are reported as open findings that may predate it.
     """
     signals: dict[uuid.UUID, list[ContractSignal]] = {}
+    now = datetime.now(UTC)
+    cutoff = retention_cutoff(now)
     ids = list(events)
     for chunk in _chunks(ids):
         for drift in (
             await session.scalars(
-                select(PropertyDrift).where(
+                select(PropertyDrift)
+                .join(Variable, Variable.id == PropertyDrift.variable_id)
+                .where(
                     PropertyDrift.event_id.in_(chunk),
-                    PropertyDrift.status == SCHEMA_DRIFT_STATUS_OPEN,
+                    PropertyDrift.detected_at >= cutoff,
+                    *active_property_drift_filters(now),
                 )
             )
         ).all():
@@ -267,9 +276,13 @@ async def _contract_signals(
                 )
         for value_drift in (
             await session.scalars(
-                select(VariableValueDrift).where(
+                select(VariableValueDrift)
+                .join(Variable, Variable.id == VariableValueDrift.variable_id)
+                .where(
                     VariableValueDrift.event_id.in_(chunk),
-                    VariableValueDrift.status == SCHEMA_DRIFT_STATUS_OPEN,
+                    VariableValueDrift.detected_at >= cutoff,
+                    Variable.excluded_from_scans.is_(False),
+                    *active_drift_clauses(VariableValueDrift, now),
                 )
             )
         ).all():
@@ -289,7 +302,8 @@ async def _contract_signals(
             await session.scalars(
                 select(SchemaDrift).where(
                     SchemaDrift.event_type_id.in_(chunk),
-                    SchemaDrift.status == SCHEMA_DRIFT_STATUS_OPEN,
+                    SchemaDrift.detected_at >= cutoff,
+                    *active_drift_clauses(SchemaDrift, now),
                 )
             )
         ).all():

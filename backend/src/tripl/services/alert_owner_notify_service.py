@@ -32,8 +32,10 @@ from datetime import UTC, datetime, timedelta
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 
 from tripl.alert_templates import ALERT_MESSAGE_FORMAT_PLAIN, percent_delta_of
+from tripl.alert_timeline import bucket_clock
 from tripl.core.bucketing import to_utc
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem, trim_scope_name
@@ -49,6 +51,7 @@ from tripl.models.event_type import EventType
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.project import Project
+from tripl.models.scan_config import ScanConfig
 from tripl.models.user import User
 from tripl.schemas.alert_owner import NotifyOwnersResponse
 from tripl.schemas.event_metric import SignalTriageScope
@@ -73,16 +76,37 @@ class ManualNotifyResult:
     target_name: str
 
 
-def _items_text(items: list[AlertDeliveryItem]) -> str:
-    from tripl.worker.tasks.alerts_messages import _build_items_text
+def _items_text(
+    session: Session,
+    items: list[AlertDeliveryItem],
+    scan_config_ids: list[uuid.UUID | None],
+    project_timezone: str | None,
+) -> str:
+    """The item lines, timed in the project's zone as the channel message is.
 
-    return _build_items_text(
+    ``scan_config_ids`` is each item's scan, in step with ``items``: it says how
+    long the item's bucket is.
+    """
+    from tripl.worker.tasks.alerts_messages import _build_items_text, resolve_bucket_intervals
+
+    by_scan: dict[uuid.UUID | None, list[AlertDeliveryItem]] = {}
+    for item, scan_config_id in zip(items, scan_config_ids, strict=True):
+        by_scan.setdefault(scan_config_id, []).append(item)
+    intervals: dict[uuid.UUID, str | None] = {}
+    for scan_config_id, group in by_scan.items():
+        scan = session.get(ScanConfig, scan_config_id) if scan_config_id else None
+        intervals.update(resolve_bucket_intervals(session, group, scan.interval if scan else None))
+    clock = bucket_clock(items, project_timezone, intervals)
+    text = _build_items_text(
         items,
         message_format=ALERT_MESSAGE_FORMAT_PLAIN,
         # The defaults, picked per item: a drift has its own.
         items_template=None,
         session=None,
+        clock=clock,
+        bucket_intervals=intervals,
     )
+    return f"Times are in {clock.zone.key}.\n{text}"
 
 
 def incident_target_key(correlation_group_id: uuid.UUID) -> str:
@@ -242,10 +266,10 @@ async def notify_incident_owners(
 ) -> ManualNotifyResult:
     """Email the owners of one inbox incident, now. Does not commit."""
     project = await resolve_project(session, slug)
-    items = list(
+    rows = (
         (
             await session.execute(
-                select(AlertDeliveryItem)
+                select(AlertDeliveryItem, AlertDelivery.scan_config_id)
                 .join(AlertDelivery, AlertDelivery.id == AlertDeliveryItem.delivery_id)
                 .where(
                     AlertDelivery.project_id == project.id,
@@ -259,8 +283,11 @@ async def notify_incident_owners(
                 )
                 .limit(INCIDENT_EMAIL_MAX_ITEMS)
             )
-        ).scalars()
+        )
+        .tuples()
+        .all()
     )
+    items = [item for item, _ in rows]
     if not items:
         raise HTTPException(status_code=404, detail="Alert correlation group not found")
     latest = items[0]
@@ -278,7 +305,9 @@ async def notify_incident_owners(
             f"{_actor_label(actor)} asked you to look at an alerting incident on "
             f"{latest.scope_name}, which you own."
         ),
-        items_text=_items_text(items),
+        items_text=await session.run_sync(
+            _items_text, items, [scan_id for _, scan_id in rows], project.timezone
+        ),
         target_key=incident_target_key(correlation_group_id),
     )
     return ManualNotifyResult(project=project, response=response, target_name=latest.scope_name)
@@ -363,7 +392,9 @@ async def notify_signal_owners(
             f"{_actor_label(actor)} asked you to look at a signal on {scope_name}, "
             "which you own. No alert rule routed it."
         ),
-        items_text=_items_text([line_item]),
+        items_text=await session.run_sync(
+            _items_text, [line_item], [anomaly.scan_config_id], project.timezone
+        ),
         target_key=signal_target_key(anomaly),
     )
     return ManualNotifyResult(project=project, response=response, target_name=scope_name)

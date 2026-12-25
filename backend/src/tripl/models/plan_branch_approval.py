@@ -22,9 +22,7 @@ class PlanBranchApproval(UUIDMixin, Base):
     __tablename__ = "plan_branch_approvals"
     __table_args__ = (UniqueConstraint("branch_id", "user_id", name="uq_plan_branch_approval"),)
 
-    branch_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("plan_branches.id", ondelete="CASCADE"), index=True
-    )
+    branch_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("plan_branches.id", ondelete="CASCADE"))
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )

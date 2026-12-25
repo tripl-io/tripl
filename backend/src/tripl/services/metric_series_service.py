@@ -75,6 +75,7 @@ from tripl.services.metrics_service import (
     _apply_scope_sigma_override,
     _get_project_recent_signal_window,
     _get_project_sigma_threshold,
+    _latest_unplanned,
     _retained_versions,
     _served_stddev,
     _signal_from_anomaly,
@@ -258,10 +259,10 @@ async def _load_anomalies_reaching_open_anchor(
     anomalies = await _load_metric_anomalies(
         session, metric_id, time_from=time_from, time_to=time_to
     )
-    # A row inside the range is already the metric's newest (the range ends at
-    # "now"), so it is the row every other surface classifies: nothing to reach
-    # back for, and no extra query is run.
-    if anomalies or time_from is None:
+    # An unplanned row inside the range is already the metric's newest signal row
+    # (the range ends at "now"), so it is the one every other surface classifies:
+    # nothing to reach back for, and no extra query is run.
+    if _latest_unplanned(anomalies) is not None or time_from is None:
         return anomalies, time_from
 
     anchor = (
@@ -271,6 +272,7 @@ async def _load_anomalies_reaching_open_anchor(
                 MetricAnomaly.scope_type == SCOPE_METRIC,
                 MetricAnomaly.scope_ref == str(metric_id),
                 MetricAnomaly.bucket < time_from,
+                MetricAnomaly.planned_event_id.is_(None),
             )
             .order_by(MetricAnomaly.bucket.desc())
             .limit(1)
@@ -462,15 +464,17 @@ async def _forecast_off_event_loop(
 
 def _latest_signal(
     *,
-    data: list[MetricSeriesPoint],
+    value_rows: list[tuple[datetime, float]],
     anomalies: list[MetricAnomaly],
     interval: str | None = None,
     recent_window: timedelta | None = None,
 ) -> MetricSignalResponse | None:
-    if not anomalies:
+    latest_anomaly = _latest_unplanned(anomalies)
+    if latest_anomaly is None:
         return None
-    latest_metric_bucket = data[-1].bucket if data else None
-    latest_anomaly = anomalies[-1]
+    # Not the drawn series' end: that also reaches to planned anomaly buckets,
+    # which the signal lists never count as the metric's head.
+    latest_metric_bucket = max([latest_anomaly.bucket, *(bucket for bucket, _value in value_rows)])
     state = classify_signal_state(
         anomaly_bucket=latest_anomaly.bucket,
         latest_metric_bucket=latest_metric_bucket,
@@ -550,7 +554,7 @@ async def get_metric_series(
         # Same predicate as the reach-back above.
         latest_signal=(
             _latest_signal(
-                data=data,
+                value_rows=value_rows,
                 anomalies=anomalies,
                 interval=interval,
                 recent_window=recent_window,

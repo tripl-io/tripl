@@ -41,19 +41,18 @@ from tripl.schemas.plan_branch import (
     UpdateFromMainRequest,
     UpdateFromMainResult,
 )
-from tripl.services._plan_branch_locks import lock_main_plan_for_merge
+from tripl.services._plan_branch_locks import lock_branch_for_update, lock_main_plan_for_merge
 from tripl.services._plan_branch_sides import base_is_complete, read_sides
 from tripl.services._plan_branch_three_way import plan_three_way
 from tripl.services._plan_branch_three_way_model import ThreeWay
 from tripl.services._plan_branch_update_apply import apply_update_plan, entity_change_counts
 from tripl.services.plan_branch_conflicts import (
-    _load_resolutions,
     conflicts_response,
     is_behind,
+    load_current_choices,
     merge_blocked_by,
     upsert_resolution,
 )
-from tripl.services.plan_branch_merge_service import _lock_branch_for_merge
 from tripl.services.plan_branch_service import (
     _DIFF_COUNTED_STATUSES,
     _get_branch,
@@ -120,17 +119,18 @@ async def preview_update(
                 entities=[], unresolved_count=0, behind=behind, updatable=False
             ),
         )
-    stored = {
-        key: resolution.choice
-        for key, resolution in (await _load_resolutions(session, branch.id)).items()
-    }
     plan = plan_three_way(
-        sides.base,
-        sides.main,
-        sides.branch,
-        origins_complete=branch.origin_ids_complete,
-        resolutions=stored,
+        sides.base, sides.main, sides.branch, origins_complete=branch.origin_ids_complete
     )
+    stored = await load_current_choices(session, branch.id, plan.rows)
+    if stored:
+        plan = plan_three_way(
+            sides.base,
+            sides.main,
+            sides.branch,
+            origins_complete=branch.origin_ids_complete,
+            resolutions=stored,
+        )
     behind = is_behind(sides.base, sides.main)
     blockers = _blockers(plan)
     return UpdateFromMainPreview(
@@ -164,7 +164,7 @@ async def update_from_main(
 ) -> UpdateOutcome:
     project = await _resolve_project(session, slug)
     project_id = project.id
-    branch = await _lock_branch_for_merge(session, project_id, branch_id)
+    branch = await lock_branch_for_update(session, project_id, branch_id)
     _reject_main(branch)
     if branch.status not in _DIFF_COUNTED_STATUSES:
         raise HTTPException(
@@ -215,20 +215,15 @@ async def update_from_main(
         for resolution in data.resolutions:
             await upsert_resolution(session, branch_row_id, resolution, user_id)
         await session.flush()
-        # A stored choice names a side, not the values it was made against, so
-        # it only counts for a caller who previewed main as it is now (the
-        # hash matched above). Without the hash, only this call's choices do:
-        # an old "ours" must not settle a field main has changed again since.
-        choices: dict[tuple[str, str, str], str] = (
-            {
-                key: str(resolution.choice)
-                for key, resolution in (await _load_resolutions(session, branch_row_id)).items()
-            }
+        # The previewed choices count only for a caller who saw main as it is
+        # now (the hash matched above); this call's own always do.
+        choices = (
+            await load_current_choices(session, branch_row_id, probe.rows)
             if data.expected_main_hash is not None
-            else {
-                (r.entity_type, r.entity_name, r.field_name): str(r.choice)
-                for r in data.resolutions
-            }
+            else {}
+        )
+        choices.update(
+            {(r.entity_type, r.entity_name, r.field_name): str(r.choice) for r in data.resolutions}
         )
     except HTTPException:
         await session.rollback()

@@ -595,10 +595,10 @@ async def _load_scope_anomalies(
         time_from=time_from,
         time_to=time_to,
     )
-    # A row inside the range is already the scope's newest (the range ends at
-    # "now"), so it is the row every other surface classifies: nothing to reach
-    # back for, and no extra query is run.
-    if anomalies or time_from is None:
+    # An unplanned row inside the range is already the scope's newest signal row
+    # (the range ends at "now"), so it is the one every other surface classifies:
+    # nothing to reach back for, and no extra query is run.
+    if _latest_unplanned(anomalies) is not None or time_from is None:
         return anomalies, time_from
 
     anchor = (
@@ -609,6 +609,7 @@ async def _load_scope_anomalies(
                 MetricAnomaly.scope_type == scope,
                 MetricAnomaly.scope_ref == scope_ref,
                 MetricAnomaly.bucket < time_from,
+                MetricAnomaly.planned_event_id.is_(None),
             )
             .order_by(MetricAnomaly.bucket.desc())
             .limit(1)
@@ -653,6 +654,17 @@ async def _load_scope_anomalies(
             time_to=time_to,
         ),
         anchor.bucket,
+    )
+
+
+def _latest_unplanned(anomalies: list[MetricAnomaly]) -> MetricAnomaly | None:
+    """The newest anomaly that can be a signal, from rows in ascending bucket order.
+
+    A planned event expected the tagged ones (F18): drawn on the chart, never open.
+    """
+    return next(
+        (row for row in reversed(anomalies) if _served_planned_event_id(row) is None),
+        None,
     )
 
 
@@ -1062,9 +1074,15 @@ async def _build_metrics_response(
         baselines=baselines,
     )
     latest_signal = None
-    latest_metric_bucket = data[-1].bucket if data else None
-    if anomalies:
-        latest_anomaly = anomalies[-1]
+    latest_anomaly = _latest_unplanned(anomalies)
+    if latest_anomaly is not None:
+        # The series ``data`` draws also reaches to planned anomaly buckets,
+        # which the signal lists never count as the scope's head.
+        latest_metric_bucket = (
+            max([latest_anomaly.bucket, *(bucket for bucket, _count in metric_rows)])
+            if data
+            else None
+        )
         state = classify_signal_state(
             anomaly_bucket=latest_anomaly.bucket,
             latest_metric_bucket=latest_metric_bucket,

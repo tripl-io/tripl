@@ -25,6 +25,9 @@ SUMMARY_VALUE_LIMIT = 20
 # by hundreds of events from dominating the paged payload.
 SUMMARY_EVENT_LIMIT = 20
 
+# Values one documented list may hold, a global one or an event's override.
+MAX_ALLOWED_VALUES = 500
+
 
 def _validate_bindings(bindings: list[str] | None) -> list[str] | None:
     if bindings is None:
@@ -88,7 +91,7 @@ class VariableCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100, pattern=r"^[a-z][a-z0-9_]*$")
     variable_type: VariableType = VariableType.string
     description: str = ""
-    allowed_values: list[str] = Field(default_factory=list, max_length=500)
+    allowed_values: list[str] = Field(default_factory=list, max_length=MAX_ALLOWED_VALUES)
     bindings: list[str] = Field(default_factory=list, max_length=100)
     json_schema: dict[str, Any] | None = Field(None, description=_JSON_SCHEMA_DESCRIPTION)
 
@@ -127,7 +130,7 @@ class VariableUpdate(BaseModel):
     name: str | None = Field(None, min_length=1, max_length=100)
     variable_type: VariableType | None = None
     description: str | None = None
-    allowed_values: list[str] | None = Field(None, max_length=500)
+    allowed_values: list[str] | None = Field(None, max_length=MAX_ALLOWED_VALUES)
     bindings: list[str] | None = Field(None, max_length=100)
     excluded_from_scans: bool | None = None
     # Nullable on purpose, unlike the rest: an explicit null clears the schema.
@@ -259,7 +262,7 @@ class VariableEventOverrideUpsert(BaseModel):
 
     values: list[str] | None = Field(
         None,
-        max_length=500,
+        max_length=MAX_ALLOWED_VALUES,
         description="Allowed values for this event, replacing the variable's global list."
         " null: no override, the global list applies.",
     )

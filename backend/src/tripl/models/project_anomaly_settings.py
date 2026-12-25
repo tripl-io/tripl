@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
 
-from sqlalchemy import Boolean, Float, ForeignKey, Integer, String, UniqueConstraint, func
+from sqlalchemy import Boolean, Float, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
-from tripl.models.base import Base, UUIDMixin
+from tripl.models.base import Base, TimestampMixin, UUIDMixin
 
 # Default detector sensitivity, shared by project monitoring settings and the
 # per-scan copies on ScanConfig. 4.0 / 50 (raised from 3.0 / 10) keep the
@@ -40,7 +39,7 @@ DEFAULT_BASELINE_WINDOW_BUCKETS = 14
 DEFAULT_MIN_HISTORY_BUCKETS = 7
 
 
-class ProjectAnomalySettings(UUIDMixin, Base):
+class ProjectAnomalySettings(UUIDMixin, TimestampMixin, Base):
     __tablename__ = "project_anomaly_settings"
     __table_args__ = (UniqueConstraint("project_id", name="uq_project_anomaly_settings_project"),)
 
@@ -96,8 +95,3 @@ class ProjectAnomalySettings(UUIDMixin, Base):
     # ISO 3166-1 alpha-2 code, NULL for none. ``holiday_calendar`` keeps the
     # rows in step with it.
     holiday_country: Mapped[str | None] = mapped_column(String(2), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(
-        server_default=func.now(),
-        onupdate=func.now(),
-    )

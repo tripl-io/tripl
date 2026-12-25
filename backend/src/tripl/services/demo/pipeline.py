@@ -789,8 +789,22 @@ async def note_newest_incident(session: AsyncSession, ctx: DemoContext) -> None:
     """Leave a note on the newest open incident in the inbox (a comment on it).
 
     One note: the history fill runs this again once its alerts are filed, and
-    the note moves to whatever incident is newest then.
+    the note moves to whatever incident is newest then. A note a visitor wrote
+    there is never replaced; the demo's own then stays where it was.
     """
+    newest = (
+        await session.execute(
+            select(AlertCorrelationState.id, AlertCorrelationState.note)
+            .where(AlertCorrelationState.project_id == ctx.project_id)
+            .order_by(
+                AlertCorrelationState.last_seen_at.desc().nullslast(),
+                AlertCorrelationState.id,
+            )
+            .limit(1)
+        )
+    ).first()
+    if newest is None or newest.note not in (None, DEMO_INCIDENT_NOTE):
+        return
     await session.execute(
         update(AlertCorrelationState)
         .where(
@@ -800,20 +814,14 @@ async def note_newest_incident(session: AsyncSession, ctx: DemoContext) -> None:
         .values(note=None)
         .execution_options(synchronize_session=False)
     )
-    state = (
-        await session.execute(
-            select(AlertCorrelationState)
-            .where(AlertCorrelationState.project_id == ctx.project_id)
-            .order_by(
-                AlertCorrelationState.last_seen_at.desc().nullslast(),
-                AlertCorrelationState.id,
-            )
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-    if state is None:
-        return
-    state.note = DEMO_INCIDENT_NOTE
+    # Conditional: the demo is open during the fill, so a note can land between
+    # the read above and this write.
+    await session.execute(
+        update(AlertCorrelationState)
+        .where(AlertCorrelationState.id == newest.id, AlertCorrelationState.note.is_(None))
+        .values(note=DEMO_INCIDENT_NOTE)
+        .execution_options(synchronize_session=False)
+    )
     await session.commit()
 
 

@@ -24,6 +24,7 @@ from tripl.schemas.variable_value_drift import (
     VariableValueDriftListResponse,
     VariableValueDriftResponse,
 )
+from tripl.services._allowed_values import merge_allowed_values
 from tripl.services.project_lookup import resolve_project_id
 from tripl.services.search_service import reindex_project_branch
 
@@ -53,16 +54,6 @@ async def list_value_drifts(
     return VariableValueDriftListResponse(items=items, total=len(items))
 
 
-def _merge_values(base: list[str], extra: list[str]) -> list[str]:
-    merged = list(base)
-    seen = set(merged)
-    for value in extra:
-        if value not in seen:
-            seen.add(value)
-            merged.append(value)
-    return merged
-
-
 async def _apply_acceptance_to_plan(
     session: AsyncSession,
     *,
@@ -89,17 +80,17 @@ async def _apply_acceptance_to_plan(
                     branch_id=variable.branch_id,
                     variable_id=drift.variable_id,
                     event_id=drift.event_id,
-                    values=_merge_values(list(variable.allowed_values or []), novel),
+                    values=merge_allowed_values(list(variable.allowed_values or []), novel),
                 )
             )
         elif override.values is None:
             # A property entry with no override of its own: the list it starts
             # from is the global one, as for a new row.
-            override.values = _merge_values(list(variable.allowed_values or []), novel)
+            override.values = merge_allowed_values(list(variable.allowed_values or []), novel)
         else:
-            override.values = _merge_values(list(override.values), novel)
+            override.values = merge_allowed_values(list(override.values), novel)
         return
-    variable.allowed_values = _merge_values(list(variable.allowed_values or []), novel)
+    variable.allowed_values = merge_allowed_values(list(variable.allowed_values or []), novel)
 
 
 async def apply_drift_action(

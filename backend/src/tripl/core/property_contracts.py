@@ -24,8 +24,9 @@ Contracts run per event type, the unit ``catalog_sync`` filters the warehouse
 rows by; events are not a filter a scan can express in SQL. So an event-level
 rule has to hold for the whole type before it becomes a check: a property is
 required only when every event of the type requires it, and the enum is the
-union of every listing event's values, and only exists when each of them
-documents some. The per-event verdicts stay with property drift.
+union of every listing event's values, plus the global list when some event
+does not list the property, and only exists when each of those lists has
+values. The per-event verdicts stay with property drift.
 
 The documented rules are strict claims, so a property's enum, regex and range
 contracts tolerate no bad rows (threshold 0): there is no per-property
@@ -206,9 +207,16 @@ def _required_expectation(prop: TypedProperty) -> FieldContractExpectation | Non
 def _enum_expectation(prop: TypedProperty) -> FieldContractExpectation | None:
     if prop.variable_type not in _SCALAR_TYPES or not prop.listings:
         return None
+    documented = [
+        prop.allowed_values if listing.values is None else listing.values
+        for listing in prop.listings
+    ]
+    if len(prop.listings) < prop.type_event_count:
+        # An event that does not list the property has no override: the global
+        # list is all that speaks for its rows.
+        documented.append(prop.allowed_values)
     options: list[str] = []
-    for listing in prop.listings:
-        values = prop.allowed_values if listing.values is None else listing.values
+    for values in documented:
         if not values:
             # One event leaves the property undocumented: nothing to hold the
             # type's rows to.

@@ -91,8 +91,7 @@ class TrinoExpressions(DialectSqlAdapter):
         UTC, and this compares without any cast); ``timestamp with time zone``
         and a column of unknown type get an explicit ``UTC`` literal, which names
         the same instant whatever zone the stored values carry; a DATE column
-        compares against the bound's UTC day (the 1d/1w windows a DATE supports
-        are day-aligned, so that floor is exact).
+        compares against the bound's UTC day.
         """
         if self._time_kind(time_column) is TimeKind.date:
             return utc_date_literal(value)

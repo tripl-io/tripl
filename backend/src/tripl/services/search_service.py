@@ -507,6 +507,7 @@ async def search_project(
     group_variants: bool = False,
     project_id: uuid.UUID | None = None,
     viewer: User | None = None,
+    also_exclude_doc_ids: Sequence[uuid.UUID] = (),
 ) -> SearchResponse:
     # ``viewer`` is who asks (F24, GH #308): docs catalog notes hidden from them
     # are left out inside the ranking query, before the window and the page cut,
@@ -527,9 +528,9 @@ async def search_project(
     resolved_branch_id = await resolve_branch_id(session, project_id, branch_id)
     await _ensure_index_exists(session, project_id, resolved_branch_id)
 
-    exclude_doc_ids: list[uuid.UUID] = []
+    exclude_doc_ids = list(also_exclude_doc_ids)
     if not entity_types or "doc" in entity_types:
-        exclude_doc_ids = await docs_access.hidden_doc_ids(
+        exclude_doc_ids += await docs_access.hidden_doc_ids(
             session, viewer.id if viewer is not None else None, project_id
         )
 

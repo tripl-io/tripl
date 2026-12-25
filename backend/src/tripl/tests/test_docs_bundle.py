@@ -148,8 +148,8 @@ async def test_zip_export(client: AsyncClient) -> None:
     assert resp.headers["content-type"] == "application/zip"
     assert resp.headers["content-disposition"] == 'attachment; filename="zipped-docs.zip"'
     with zipfile.ZipFile(io.BytesIO(resp.content)) as archive:
-        assert archive.namelist() == ["a/c.md", "b.md"]
-        assert archive.read("b.md") == b"B"
+        assert archive.namelist() == ["zipped-docs/a/c.md", "zipped-docs/b.md"]
+        assert archive.read("zipped-docs/b.md") == b"B"
 
 
 async def test_merge_mirror_dry_run_and_errors(client: AsyncClient) -> None:

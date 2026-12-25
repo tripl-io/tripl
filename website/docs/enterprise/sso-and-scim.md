@@ -239,13 +239,16 @@ The email must belong to one of the organization's verified domains. Then:
   Cancelling changes nothing, and the request expires after ten minutes. An
   existing account is therefore linked only for a DNS-verified domain and only
   after its owner confirms it.
-- **An account whose address was never verified** (on a hosted instance, a
-  sign-up that never confirmed its email) belongs to nobody yet: anyone can
-  register any address there. The IdP's verified address is the first proof,
+- **An account whose address was never [proven](../run/security.md#email-verification)**
+  belongs to nobody yet: anyone can register any address. On a hosted instance
+  that is a sign-up that never confirmed its email; on a self-hosted one, a
+  password sign-up or an account created from an invitation whose owner never
+  confirmed the address by a mailed link or a provider sign-in. The IdP's verified address is the first proof,
   so confirming the link needs no sign-in and **takes the account over clean**:
   its password stops working, and all of its sessions, API keys and pending
   reset or verification links are dropped. Whoever registered the address
-  first keeps nothing. A platform admin's account is never treated this way.
+  first keeps nothing; a legitimate owner of such an account sets a new password
+  with **Forgot your password?** and creates new API keys. A platform admin's account is never treated this way.
 
 A failed sign-in comes back to the sign-in page with a short reason (the
 attempt expired, the IdP refused, the address is missing or not verified, the
@@ -310,7 +313,7 @@ Every change is recorded in the organization's audit log, without secrets:
 `org.sso.*` for the configuration, domains and the two switches, and
 `user.sso_login`, `user.sso_provision` (a new account) and `user.sso_link` (an
 existing account linked after confirmation; `reclaimed_unverified_account` says
-whether it was an unverified account taken over) for sign-ins.
+whether it was an account with an unproven address taken over) for sign-ins.
 
 ## Provisioning (SCIM 2.0) {#scim}
 
@@ -402,9 +405,11 @@ another organization's members are never visible.
   organization: they are linked as they are.
 - **An address at a verified domain that already has an account**: the
   account is linked and added to the organization as a member. Its password is
-  not changed, and neither is its name on creation. But if nobody ever
-  confirmed that address (an unverified hosted sign-up), tripl treats the
-  account as a squatter's and **takes it over**, as a verified single sign-on
+  not changed, and neither is its name on creation. But if that address was
+  never [proven](../run/security.md#email-verification) (hosted: an unverified
+  sign-up; self-hosted: a password sign-up or an account created from an
+  invitation, never confirmed by a mailed link or a provider sign-in), tripl
+  treats the account as a squatter's and **takes it over**, as a verified single sign-on
   sign-in does: its password is replaced with an unusable one, all its sessions
   and pending reset and verification links end, **all its API keys are
   revoked**, and the address is marked verified.
@@ -534,7 +539,7 @@ for security:
 | Endpoint | `/scim/v2/{org}`, outside `/api/v1`. It accepts only a SCIM bearer token of that organization: browser sessions (and so CSRF-able requests) and API keys are refused, and a token of another organization gets `404`. A suspended or deleting organization answers `403`/`404` in SCIM's error format. |
 | Tokens | Created and revoked by organization **owners** only, from a browser session (`/api/v1/orgs/{org}/scim/tokens`). A token starts with `tripl_scim_`, is shown once, and is stored only as a keyed HMAC digest, like session tokens; a prefix is kept for display. Revoked tokens are refused at once. A token works only while its creator is an owner of the organization: removing, deactivating or demoting that owner, or their transferring ownership, revokes their tokens (audited with `reason: "creator_no_longer_owner"`), and a token whose creator is no longer an owner is refused in any case. Creation and revocation are audited (`org.scim.token_create`, `org.scim.token_revoke`). |
 | New accounts | Created only for an address at one of the organization's **verified** single sign-on domains; any other address is refused (`400 invalidValue`). The address is marked verified, the password is a scrypt hash of a random secret (unusable, so sign-in is through single sign-on), and the account is never a platform admin. |
-| Existing accounts | Linked only when the address is at a verified domain of the organization, or the account is already a member; any other existing account gets the same `400 invalidValue` as an unknown address, so a token is no oracle for which addresses have accounts and cannot pull a stranger into an organization. A linked account's password and name are not changed on linking, **except** that an account at a verified domain whose address nobody ever confirmed (an unverified hosted sign-up) is taken over as by a verified SSO sign-in: its password is replaced with an unusable one, its sessions and pending reset/verification links are deleted, **all its API keys are revoked**, and its address is marked verified. Later `displayName`/`name.*` updates change the account's name only for an address at a verified domain. `userName` never changes (`400 mutability`). |
+| Existing accounts | Linked only when the address is at a verified domain of the organization, or the account is already a member; any other existing account gets the same `400 invalidValue` as an unknown address, so a token is no oracle for which addresses have accounts and cannot pull a stranger into an organization. A linked account's password and name are not changed on linking, **except** that an account at a verified domain whose address was never proven (an unverified hosted sign-up, or a self-hosted password sign-up or invited account that never confirmed it) is taken over as by a verified SSO sign-in: its password is replaced with an unusable one, its sessions and pending reset/verification links are deleted, **all its API keys are revoked**, and its address is marked verified. Later `displayName`/`name.*` updates change the account's name only for an address at a verified domain. `userName` never changes (`400 mutability`). |
 | Visibility | The IdP sees only accounts that are members of the organization or that it provisioned and later deactivated; another organization's users are never listed and answer `404` by id. |
 | Deactivation | `active: false` or `DELETE` removes the organization membership with everything [removing a member](../administer/admin-guide.md#members) takes away (organization API keys revoked, project access, group memberships and single sign-on identities dropped). The account is kept. The last owner cannot be deactivated (`409`). A member an owner or admin removed by hand cannot be re-activated or re-created by the IdP (`409 mutability`) until they accept a new invitation; a `PUT` without `active` never re-activates. |
 | Roles | SCIM never grants owner. The optional admin group mapping promotes the group's members to admin and demotes people removed from it to member; owners are never changed by it. |

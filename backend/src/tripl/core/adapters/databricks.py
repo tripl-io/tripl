@@ -250,9 +250,13 @@ class DatabricksAdapter(DialectSqlAdapter):
         return self._remember_columns(base_query, columns)
 
     def _schemas_in_scope(self) -> list[str]:
-        ordered = [self._schema]
-        ordered.extend(sorted({s for s in self._schema_allowlist if s != self._schema}))
-        return ordered
+        """The default schema first, then the allowlist, as the catalog spells them.
+
+        Unity Catalog stores object names in lower case; configured names keep
+        whatever case they were typed in.
+        """
+        default = self._schema.lower()
+        return [default, *sorted({s.lower() for s in self._schema_allowlist} - {default})]
 
     def get_schema_tables(self) -> list[SchemaTable]:
         """Tables and columns of the default schema plus the allowlisted ones.
@@ -278,7 +282,7 @@ class DatabricksAdapter(DialectSqlAdapter):
         columns_by_table: dict[str, list[SchemaColumn]] = {}
         for table_schema, table_name, column_name, data_type in rows:
             bare = str(table_name)
-            qualified = bare if str(table_schema) == self._schema else f"{table_schema}.{bare}"
+            qualified = bare if str(table_schema) == schemas[0] else f"{table_schema}.{bare}"
             columns_by_table.setdefault(qualified, []).append(
                 SchemaColumn(name=str(column_name), data_type=str(data_type))
             )
@@ -313,8 +317,7 @@ class DatabricksAdapter(DialectSqlAdapter):
 
         ``TIMESTAMP`` carries the explicit ``+00:00`` offset; ``TIMESTAMP_NTZ`` is
         a zone-less wall clock and gets the UTC wall clock with no offset; a DATE
-        column compares against the bound's UTC day (the 1d/1w windows a DATE
-        supports are day-aligned, so that floor is exact).
+        column compares against the bound's UTC day.
         """
         moment = to_utc(value)
         kind = self._time_kind(time_column)

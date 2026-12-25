@@ -18,7 +18,7 @@ from dataclasses import dataclass
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import lazyload, selectinload
+from sqlalchemy.orm import selectinload
 
 from tripl.models.alert_destination import AlertDestination
 from tripl.models.alert_rule import AlertRule
@@ -238,7 +238,7 @@ DOCUMENT_BUILDER_VERSION = 4
 # ``FactTable``, ``ScanConfig``, ``AlertRule``) need nothing: a scalar edit is
 # already on the identity-map object the query hands back, so they are current
 # without it. The one read where it would be actively WRONG is ``Variable``,
-# which carries ``lazyload(Variable.value_contexts)``: refreshing there would
+# whose ``value_contexts`` a caller may have loaded: refreshing there would
 # unload a collection the caller may still touch, and a lazy load on this async
 # session raises.
 async def build_documents(
@@ -282,20 +282,10 @@ async def build_documents(
 
     variables = list(
         await session.scalars(
-            select(Variable)
-            .where(
+            select(Variable).where(
                 Variable.project_id == project_id,
                 Variable.branch_id == branch_id,
             )
-            # ``Variable.value_contexts`` is ``lazy="selectin"`` and each context
-            # then selectin-loads its FieldDefinition, so without this the reindex
-            # pulls the project's whole context table plus every referenced field
-            # definition — to build text it assembles from its OWN
-            # ``select(VariableValue)`` below. Every variable create, every
-            # variable update and every event write reaches this through
-            # ``reindex_project_branch``, which makes it the hottest of the
-            # such sites.
-            .options(lazyload(Variable.value_contexts))
         )
     )
     # Sorted deterministically: the demo embedding fixture keys documents by

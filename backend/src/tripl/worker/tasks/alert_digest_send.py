@@ -97,11 +97,13 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
         _assert_rule_still_active,
         _claim_delivery,
         _enqueue_owner_followup,
+        _finish_failed,
+        _finish_sent,
+        _report_finished,
         _resolve_email_context,
         _resolve_slack_webhook,
         _send_email_message,
         _send_slack_message,
-        _stamp_rule_state,
     )
     from tripl.worker.tasks.alerts_messages import (
         _AI_EXPLANATION_MAX_ITEMS,
@@ -303,6 +305,7 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
             if destination is None:  # pragma: no cover - FK guarantees it
                 continue
             active_members: list[tuple[AlertDelivery, str]] = []
+            inactive: list[AlertDelivery] = []
             for delivery, text in members:
                 rule = session.get(AlertRule, delivery.rule_id)
                 try:
@@ -310,13 +313,14 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
                         raise ValueError(f"Alert rule {delivery.rule_id} no longer exists")
                     _assert_rule_still_active(rule)
                 except ValueError as exc:
-                    delivery.status = AlertDeliveryStatus.failed.value
-                    delivery.error_message = str(exc)
-                    delivery.claimed_at = None
+                    _finish_failed(delivery, exc)
+                    inactive.append(delivery)
                     failed_count += 1
                 else:
                     active_members.append((delivery, text))
             session.commit()
+            for delivery in inactive:
+                _report_finished(session, delivery)
             if not active_members:
                 continue
             members = active_members
@@ -389,18 +393,17 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
                     "Failed to send digest to destination %s (%s)", destination_id, message_format
                 )
                 session.rollback()
+                failed: list[AlertDelivery] = []
                 for delivery, _text in members:
                     fresh = session.get(AlertDelivery, delivery.id)
                     if fresh is None:
                         continue
-                    fresh.status = AlertDeliveryStatus.failed.value
-                    fresh.error_message = str(exc)
-                    # Released with the attempt: each row carries its real
-                    # cause so the Inbox Retry button reaches it, and a lease
-                    # left behind would make that retry a silent no-op.
-                    fresh.claimed_at = None
+                    _finish_failed(fresh, exc)
+                    failed.append(fresh)
                     failed_count += 1
                 session.commit()
+                for delivery in failed:
+                    _report_finished(session, delivery)
                 continue
 
             # One transaction for the whole group. Committing member-by-member
@@ -409,15 +412,12 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
             # would then send those rules a second time.
             sent_at = datetime.now(UTC)
             for delivery, _text in members:
-                delivery.status = AlertDeliveryStatus.sent.value
-                delivery.sent_at = sent_at
-                delivery.error_message = None
-                # The attempt is over for this member, so its lease goes too.
-                delivery.claimed_at = None
-                _stamp_rule_state(session, delivery)
+                _finish_sent(session, delivery, now=sent_at)
                 sent_count += 1
             session.commit()
             messages += 1
+            for delivery, _text in members:
+                _report_finished(session, delivery)
             # Owner routing (F07, #260): each sent member whose rule notifies
             # owners gets its own follow-up with that member's items — one owner
             # email per rule delivery, not one per digest message — after the
@@ -432,12 +432,9 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
             fresh = session.get(AlertDelivery, failed_delivery.id)
             if fresh is None:
                 continue
-            fresh.status = AlertDeliveryStatus.failed.value
-            fresh.error_message = str(failure)
-            # Same release as the send failure above: this member never got as
-            # far as a message, and Retry has to be able to claim it.
-            fresh.claimed_at = None
+            _finish_failed(fresh, failure)
             session.commit()
+            _report_finished(session, fresh)
             failed_count += 1
 
         return {

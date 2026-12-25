@@ -930,12 +930,11 @@ async def test_retirement_plan_asks_for_contexts_by_id_and_never_loads_them(clie
     """The plan answers "has contexts?" with an anti-join, so it must not hydrate
     them.
 
-    ``Variable.value_contexts`` is ``lazy="selectin"`` and every context then
-    selectin-loads its FieldDefinition, so a bare whole-project
-    ``select(Variable)`` pulled the project's entire context table and every
-    field definition it references into memory — to answer a question the
-    indexed ``with_contexts`` id set below already answers. This runs on every
-    ``GET /variables?usage=used|unused``, not only in the danger zone.
+    Loading ``Variable.value_contexts`` here would pull the project's entire
+    context table and every field definition it references into memory, to answer
+    a question the indexed ``with_contexts`` id set below already answers. This
+    runs on every ``GET /variables?usage=used|unused``, not only in the danger
+    zone.
     """
     slug = "var-plan-reads"
     await _setup_project(client, slug)
@@ -954,7 +953,7 @@ async def test_retirement_plan_asks_for_contexts_by_id_and_never_loads_them(clie
     created = await client.post(f"/api/v1/projects/{slug}/variables", json={"name": "variant"})
     variable_id = uuid.UUID(created.json()["id"])
     # The project_id comes off the response rather than a session load: loading
-    # the Variable here would fire the very selectin this test counts.
+    # the Variable's contexts here would add the very read this test counts.
     project_id = uuid.UUID(created.json()["project_id"])
 
     async with TestSessionLocal() as session, session.begin():
@@ -1001,10 +1000,9 @@ async def test_retirement_plan_asks_for_contexts_by_id_and_never_loads_them(clie
 async def test_listing_variables_does_not_hydrate_their_observed_contexts(client: AsyncClient):
     """A page of the list must not drag the project's whole context table with it.
 
-    ``Variable.value_contexts`` is ``lazy="selectin"`` and each context then
-    selectin-loads its FieldDefinition, so the page select hydrated every
-    context of every variable it returned — on the endpoint the frontend calls
-    with VARIABLES_PAGE_LIMIT = 5000, which makes one page the whole project.
+    The frontend calls this endpoint with VARIABLES_PAGE_LIMIT = 5000, which
+    makes one page the whole project, so loading ``Variable.value_contexts`` here
+    would hydrate every context and field definition the project has.
 
     Nothing downstream wants them: ``VariableResponse`` declares no contexts
     field, and ``attach_variable_summaries`` re-reads what it needs with its own
@@ -1057,7 +1055,7 @@ async def test_listing_variables_does_not_hydrate_their_observed_contexts(client
         finally:
             sa_event.remove(engine.sync_engine, "before_cursor_execute", _record)
         # The page still reads correctly — the summary counts come off the one
-        # read below, not off the collection the option refuses to load.
+        # read below, not off the unloaded collection.
         assert [(v.name, v.context_count) for v in items] == [("variant", 1)]
         assert total == 1
 

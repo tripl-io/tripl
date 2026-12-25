@@ -636,7 +636,12 @@ with an explicit UTC `Z` suffix, for example `2026-09-24T08:00:00Z`.
 1. Beat (`check_metric_definitions_due`, ~300 s) finds active, due metrics.
 2. `collect_metric_definitions` evaluates SQL metrics and composes event series;
    `collect_fact_metrics_batch` groups fact metrics by interval, then runs one
-   multi-aggregate query per fact table for every compatible group. Manual fact
+   multi-aggregate query per fact table for every compatible group. When that
+   query fails on its SQL, the chunk is rerun once per aggregate, so only the
+   metrics whose own aggregate or filter fails are marked errored; a connection
+   failure, a timeout or the row limit is not rerun and fails them all. A batch
+   that reaches its own soft time limit stops there: metrics already written stay
+   collected and every other one is marked errored. Manual fact
    collection expands from the selected metric to all active dependents before
    entering the same batch path.
 3. Values upsert into `metric_values` / `metric_value_breakdowns`.
@@ -661,10 +666,9 @@ or create a normal anomaly delivery.
 2. Merge policy and event-type owner gates are checked before the three-way
    merge applies changes to `main`. `MAIN_WINS_FIELDS`
    (`plan_branch_conflicts.py`, today only catalog `order`) are never a
-   conflict: where both sides changed one, main's value stands. The merge's
-   detection (`_conflict_set`, `_event_type_add_remove_conflicts`,
-   `_field_conflicts_event_type`), the three-way plan behind the conflicts list
-   and "Update from main" (`_Planner._evaluate`) and the merge's apply
+   conflict: where both sides changed one, main's value stands. The three-way
+   plan behind the merge's gate, the conflicts list and "Update from main"
+   (`_Planner._evaluate`) and the merge's apply
    (`_apply_merge`, through `main_keeps`) all read the set, so they agree.
    `order` stays in the change keys all the same: "Update from main" writes
    main's reorders onto the branch only for fields it compares, a main-only
@@ -713,7 +717,7 @@ another, built from two writers that already exist:
   optional `applier`, and `_TransferApplier` (`_plan_branch_transfer_apply.py`)
   feeds it the SOURCE's snapshot items. The default writer resolves successors,
   overrides and value contexts through main's rows by the items' ids;
-  `_TransferApplier.branch_event_for` maps a source row id instead (the row it
+  `_TransferApplier.branch_events_for` maps source row ids instead (the row it
   just created, else the target copy of the same main row). Every created event
   or relation gets the MAIN origin of the row it copies (`origin_id`, `None` for
   one the source added), never the source row's id, which main never held and a

@@ -33,6 +33,7 @@ from urllib.parse import quote, urlsplit, urlunsplit
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from tripl.middleware.app_path import root_prefix
 from tripl.middleware.org_context import (
     ORG_ORIGINAL_PATH_STATE_KEY,
     ORG_REWRITE_PREFIXES,
@@ -85,7 +86,7 @@ class OrgPathRewriteMiddleware:
 def _rewritten(scope: Scope) -> Scope:
     path: str = scope["path"]
     # Starlette keeps root_path inside ``path`` when mounted under one.
-    base = _base_of(scope)
+    base = root_prefix(scope)
     rewritten = rewrite_org_path(path[len(base) :])
     if rewritten is None:
         return scope
@@ -107,12 +108,6 @@ def _rewritten(scope: Scope) -> Scope:
     state[ORG_ORIGINAL_PATH_STATE_KEY] = path
     new_scope["state"] = state
     return new_scope
-
-
-def _base_of(scope: Scope) -> str:
-    path: str = scope["path"]
-    root_path: str = scope.get("root_path", "") or ""
-    return root_path if root_path and path.startswith(root_path) else ""
 
 
 def _org_location(location: str, base: str, org_slug: str, host: str | None) -> str:
@@ -137,7 +132,7 @@ def _org_location(location: str, base: str, org_slug: str, host: str | None) -> 
 
 def _redirect_keeping_org(scope: Scope, send: Send) -> Send:
     org_slug: str = scope["state"][ORG_SCOPE_STATE_KEY]
-    base = _base_of(scope)
+    base = root_prefix(scope)
     host: str | None = None
     for name, value in scope.get("headers") or []:
         if name == b"host":

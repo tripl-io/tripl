@@ -140,6 +140,7 @@ def resolve_dotted_keys(fmt: str, values_by_field: dict[str, str]) -> dict[str, 
         # The scan renders a JSON path value with ``format_json_path_value``, so
         # the API must too: ``true``/``false``/``null`` and a container's JSON,
         # never Python's ``True`` or an unresolved key, or a hand-made event and
-        # its scanned twin get two different identities.
-        resolved[key] = format_json_path_value(node)
+        # its scanned twin get two different identities. A string is already
+        # decoded: a second pass would turn '1.10' into '1.1'.
+        resolved[key] = node if isinstance(node, str) else format_json_path_value(node)
     return resolved

@@ -348,7 +348,7 @@ async def test_export_and_import_carry_translations(
         _url("bundle", "/export"), params={"scope": "project", "format": "zip"}
     )
     with zipfile.ZipFile(io.BytesIO(zipped.content)) as archive:
-        assert sorted(archive.namelist()) == ["a.de.md", "a.md"]
+        assert sorted(archive.namelist()) == ["bundle-docs/a.de.md", "bundle-docs/a.md"]
 
     # Into another project, as a zip: the name makes it a translation; a dotted
     # name with no note under its stem stays a note.

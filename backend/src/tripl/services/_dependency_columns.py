@@ -59,7 +59,6 @@ from tripl.services._dependency_edges import (
 )
 from tripl.services._dependency_locate import (
     EVENT_LOAD,
-    VARIABLE_LOAD,
     Scope,
     event_type_identity,
 )
@@ -215,7 +214,6 @@ async def field_deps(scope: Scope, field_def: FieldDefinition, event_type: Event
         (
             await scope.session.execute(
                 select(Variable)
-                .options(*VARIABLE_LOAD)
                 .join(VariableValue, VariableValue.variable_id == Variable.id)
                 .where(VariableValue.field_definition_id == field_def.id)
             )

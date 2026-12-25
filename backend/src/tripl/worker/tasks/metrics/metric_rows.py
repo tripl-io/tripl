@@ -880,6 +880,7 @@ def _collect_metric_breakdown_rows(
     gen_results: dict[str, GenerationResult],
     single_result: GenerationResult | None,
     et_by_name: dict[str, EventType],
+    event_names: _EventNameMemo | None = None,
 ) -> tuple[list[dict[str, object]], list[dict[str, object]], bool]:
     event_agg: dict[tuple[uuid.UUID, uuid.UUID, datetime, str, str, bool], int] = {}
     type_agg: dict[tuple[uuid.UUID, uuid.UUID, datetime, str, str, bool], int] = {}
@@ -985,7 +986,7 @@ def _collect_metric_breakdown_rows(
         ", ".join(breakdown_columns),
     )
 
-    event_name_of = _EventNameMemo(
+    event_name_of = event_names or _EventNameMemo(
         config,
         reg_index=reg_index,
         json_index=json_index,

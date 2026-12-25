@@ -52,6 +52,7 @@ from tripl.services.docs_access import (
     docs_with_access,
     level_rights,
     record_break_glass,
+    record_folder_break_glass,
     scope_filter,
 )
 from tripl.services.docs_paths import DocPathError, DocScope, normalize_doc_path, normalize_prefix
@@ -328,8 +329,8 @@ async def update_file_sharing(
 
 async def _folder_rights(
     session: AsyncSession, caller: DocCaller, project: Project, scope: DocScope, folder: str
-) -> tuple[bool, bool]:
-    """``(caller sees the folder, caller may manage its sharing)``."""
+) -> tuple[bool, bool, bool]:
+    """``(caller sees the folder, caller may manage its sharing, sees it only as org admin)``."""
     rights = await level_rights(session, caller, project)
     pairs = await docs_with_access(
         session,
@@ -338,23 +339,26 @@ async def _folder_rights(
         DocFile.path_key.startswith(key_of(folder) + "/", autoescape=True),
         visible_only=False,
     )
-    sees = rights.org_admin or any(access.readable for _, access in pairs)
+    readable = any(access.readable for _, access in pairs)
+    sees = rights.org_admin or readable
+    break_glass = sees and not readable
     if caller.read_only_key or not sees:
-        return sees, False
+        return sees, False, break_glass
     if scope == "organization":
-        return sees, rights.writes("organization")
+        return sees, rights.writes("organization"), break_glass
     if rights.org_admin:
-        return sees, True
+        return sees, True, break_glass
     # A project editor manages a folder only while that could never widen a
     # note beyond what they could change on it alone: every note that follows
     # the folder is theirs, or is still open to the level (and editable). An
     # ``edit`` share on a restricted note is not enough — it lets them edit,
     # not re-share (the note-level rule in ``can_manage_sharing``).
     governed = [(doc, access) for doc, access in pairs if doc.visibility_inherited]
-    return sees, rights.project and all(
+    can_manage = rights.project and all(
         access.editable and (doc.created_by == caller.user.id or access.visibility == "level")
         for doc, access in governed
     )
+    return sees, can_manage, break_glass
 
 
 async def _folder_response(
@@ -394,9 +398,11 @@ async def get_folder_sharing(
 ) -> DocSharingResponse:
     project = await _resolve_project(session, slug)
     folder = _path(path, folder=True)
-    sees, can_manage = await _folder_rights(session, caller, project, scope, folder)
+    sees, can_manage, break_glass = await _folder_rights(session, caller, project, scope, folder)
     if not sees:
         raise HTTPException(status_code=404, detail="Folder not found")
+    if break_glass:
+        await record_folder_break_glass(session, caller, project, scope, folder)
     return await _folder_response(session, project, scope, folder, can_manage=can_manage)
 
 
@@ -411,7 +417,7 @@ async def update_folder_sharing(
     """Set or clear a folder's visibility and shares; audited as ``doc.share_update``."""
     project = await _resolve_project(session, slug)
     folder = _path(path, folder=True)
-    sees, can_manage = await _folder_rights(session, caller, project, scope, folder)
+    sees, can_manage, _ = await _folder_rights(session, caller, project, scope, folder)
     if not sees:
         raise HTTPException(status_code=404, detail="Folder not found")
     if not can_manage:

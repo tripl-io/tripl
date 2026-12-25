@@ -63,6 +63,7 @@ from tripl.services._branch_counterparts import (
 from tripl.services._branch_event_threads import rescue_branch_event_threads
 from tripl.services._event_health_sort import order_page_by_health
 from tripl.services._event_reference_cleanup import drop_dangling_event_references
+from tripl.services._id_chunks import chunked
 from tripl.services.event_comment_service import (
     events_with_open_questions,
     open_question_counts,
@@ -205,13 +206,8 @@ def _normalize_json_template_value(field: FieldDefinition, value: str) -> str:
 async def _attach_template_warnings(session: AsyncSession, event: Event) -> None:
     """Attach advisory warnings for complete template tokens unknown in the event branch.
 
-    Three COLUMNS, not the mapped ``Variable``: ``Variable.value_contexts`` is
-    ``lazy="selectin"`` and every ``VariableValue`` it brings back selectin-loads
-    its own ``FieldDefinition``, so selecting the entity dragged the branch's
-    entire variable graph — each context row with its JSON ``values`` list —
-    into the session on the request path of EVERY event create and PATCH, to
-    read a name, a source name and a bindings list. A column
-    select has no relationships to load, so the three round trips are one.
+    Three columns, not the mapped ``Variable``: this runs on every event create
+    and PATCH over every variable of the branch.
     """
     result = await session.execute(
         select(Variable.name, Variable.source_name, Variable.bindings).where(
@@ -539,7 +535,14 @@ def _check_and_normalize_field_values(
         if enforce_required and fd.is_required and fd_id not in provided_ids:
             raise HTTPException(status_code=422, detail=f"Required field '{fd.name}' is missing")
     normalized_values: list[EventFieldValueIn] = []
+    seen_ids: set[uuid.UUID] = set()
     for fv in field_values:
+        if fv.field_definition_id in seen_ids:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Field definition {fv.field_definition_id} is given more than once",
+            )
+        seen_ids.add(fv.field_definition_id)
         if fv.field_definition_id not in field_defs:
             raise HTTPException(
                 status_code=422, detail=f"Field definition {fv.field_definition_id} not found"
@@ -2144,42 +2147,39 @@ async def bulk_delete_events(
     is_main = branch_id is None
     project_id = await resolve_project_id(session, slug)
     branch_id = await resolve_branch_id(session, project_id, branch_id)
-    # Validate all ids exist + belong to this project+branch in a single query,
-    # which also collects the names the caller audits — same one round trip the
-    # COUNT this replaced cost. The comparison stays against
+    # Validate that all ids exist and belong to this project+branch; the same
+    # read collects the names the caller audits. The comparison stays against
     # ``len(data.event_ids)`` and NOT the deduplicated set: a request repeating
     # an id matches fewer rows than it listed and 404s, exactly as before.
-    rows = (
-        await session.execute(
+    event_ids = list(dict.fromkeys(data.event_ids))
+    deleted: list[tuple[uuid.UUID, str]] = []
+    for chunk in chunked(event_ids):
+        rows = await session.execute(
             select(Event.id, Event.name).where(
                 Event.project_id == project_id,
                 Event.branch_id == branch_id,
-                Event.id.in_(data.event_ids),
+                Event.id.in_(chunk),
             )
         )
-    ).all()
-    if len(rows) != len(data.event_ids):
+        deleted.extend((event_id, name) for event_id, name in rows)
+    if len(deleted) != len(data.event_ids):
         raise HTTPException(status_code=404, detail="One or more events were not found")
-    deleted = [(event_id, name) for event_id, name in rows]
 
     # Same cleanup as the single delete, and it matters MORE here: this is a
     # Core DELETE, so no ORM cascade runs at all and everything not covered by a
     # database-level FK survives untouched.
-    await drop_dangling_event_references(
-        session, project_id=project_id, event_ids=list(data.event_ids)
-    )
+    await drop_dangling_event_references(session, project_id=project_id, event_ids=event_ids)
     if not is_main:
-        await rescue_branch_event_threads(
-            session, project_id=project_id, event_ids=list(data.event_ids)
+        await rescue_branch_event_threads(session, project_id=project_id, event_ids=event_ids)
+    # Child rows go via FK ondelete=CASCADE in the DB.
+    for chunk in chunked(event_ids):
+        await session.execute(
+            delete(Event).where(
+                Event.project_id == project_id,
+                Event.branch_id == branch_id,
+                Event.id.in_(chunk),
+            )
         )
-    # Single DELETE with IN-list; child rows go via FK ondelete=CASCADE in the DB.
-    await session.execute(
-        delete(Event).where(
-            Event.project_id == project_id,
-            Event.branch_id == branch_id,
-            Event.id.in_(data.event_ids),
-        )
-    )
     await session.flush()
     _, ai_config = await _reindex_branch_documents(
         session, project_id=project_id, branch_id=branch_id, slug=slug

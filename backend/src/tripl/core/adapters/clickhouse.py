@@ -32,10 +32,15 @@ from tripl.core.adapters.measure_validator import (
     coerce_aggregation,
     validate_measure_column,
 )
-from tripl.core.adapters.sql_common import IDENTIFIER_PART_RE, SCHEMA_ROW_LIMIT, truncate_sql
+from tripl.core.adapters.sql_common import (
+    IDENTIFIER_PART_RE,
+    SCHEMA_ROW_LIMIT,
+    date_column_window,
+    truncate_sql,
+)
 from tripl.core.bucketing import format_utc_literal
 from tripl.core.intervals import IntervalUnit, get_interval
-from tripl.core.warehouse_types import ComplexKind, classify_complex
+from tripl.core.warehouse_types import ComplexKind, TimeKind, classify_complex, classify_time
 from tripl.json_paths import (
     decode_json_path_value,
     json_safe,
@@ -715,6 +720,8 @@ class ClickHouseAdapter(BaseAdapter):
         if time_column is None or time_from is None or time_to is None:
             return ""
         tc = self._validate_column(time_column)
+        if classify_time(self._column_types.get(time_column, "")) is TimeKind.date:
+            time_from, time_to = date_column_window(time_from, time_to)
         return f"`{tc}` >= {self._utc_literal(time_from)} AND `{tc}` < {self._utc_literal(time_to)}"
 
     def _time_window_where_clause(

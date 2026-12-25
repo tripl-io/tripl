@@ -12,6 +12,7 @@ import re
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from tripl.config import settings
+from tripl.middleware.app_path import app_path
 from tripl.middleware.org_context import ORG_SCOPE_STATE_KEY, current_org
 from tripl.services import org_storage_csp
 
@@ -88,7 +89,7 @@ def wants_gcs_images(scope: Scope) -> bool:
     organizations without reloading the document, and the document's policy is
     the one the browser applies to every image it later shows.
     """
-    path = str(scope.get("path") or "")
+    path = app_path(scope)
     if not path.startswith("/api/"):
         return org_storage_csp.any_org_uses_gcs()
     bound = current_org()
@@ -127,7 +128,7 @@ class SecurityHeadersMiddleware:
         # shared cache or a browser's back/forward cache must not keep it.
         # Endpoints that choose their own policy (photo bytes, the SSE stream)
         # keep it.
-        is_api = str(scope.get("path") or "").startswith("/api/")
+        is_api = app_path(scope).startswith("/api/")
 
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":

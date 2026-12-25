@@ -96,8 +96,8 @@ def _owned_items(
 
 def _delivery_clock(
     session: Session, delivery: AlertDelivery, project_timezone: str | None
-) -> BucketClock:
-    """The clock the delivery's own digest message wrote its times with.
+) -> tuple[BucketClock, dict[uuid.UUID, str | None]]:
+    """The clock and bucket intervals the delivery's own message wrote its times with.
 
     Built from ALL the delivery's items, as the channel render builds it, so an
     owner's line reads "13:00" or "Nov 26 13:00" exactly where the channel's
@@ -108,11 +108,10 @@ def _delivery_clock(
 
     scan_config = session.get(ScanConfig, delivery.scan_config_id)
     items = list(delivery.items)
-    return bucket_clock(
-        items,
-        project_timezone,
-        resolve_bucket_intervals(session, items, scan_config.interval if scan_config else None),
+    intervals = resolve_bucket_intervals(
+        session, items, scan_config.interval if scan_config else None
     )
+    return bucket_clock(items, project_timezone, intervals), intervals
 
 
 def _items_text(
@@ -121,13 +120,14 @@ def _items_text(
     items: list[AlertDeliveryItem],
     *,
     digest: bool,
-    clock: BucketClock | None = None,
+    clock: BucketClock,
+    bucket_intervals: dict[uuid.UUID, str | None],
     timeline_items: list[AlertDeliveryItem] | None = None,
 ) -> str:
     """The owner's item lines, the defaults picked per item (a drift has its own).
 
-    A digest's lines carry their bucket time, and the email has no window line
-    to say which zone that is in, so it says so above them.
+    The lines carry their bucket time, and the email has no window line to say
+    which zone that is in, so it says so above them.
     """
     from tripl.worker.tasks.alerts_messages import _build_items_text
 
@@ -139,9 +139,10 @@ def _items_text(
         scan_config_id=scan_config_id,
         digest=digest,
         clock=clock,
+        bucket_intervals=bucket_intervals,
         timeline_items=timeline_items,
     )
-    if digest and clock is not None and text.strip():
+    if text.strip():
         return f"Times are in {clock.zone.key}.\n{text}"
     return text
 
@@ -322,9 +323,9 @@ def _notify_owners(session: Session, delivery_id: uuid.UUID) -> dict[str, object
     digest = bool(
         isinstance(delivery.payload_snapshot, dict) and delivery.payload_snapshot.get("digest")
     )
-    # Resolved before the loop, like the values above: a digest's lines show
-    # their bucket time in the project's zone, as the channel message does.
-    clock = _delivery_clock(session, delivery, project.timezone) if digest else None
+    # Resolved before the loop, like the values above: the lines show their
+    # bucket time in the project's zone, as the channel message does.
+    clock, bucket_intervals = _delivery_clock(session, delivery, project.timezone)
     delivery_items = list(delivery.items)
     counts = {"sent": 0, "failed": 0, "skipped": 0, "already": 0}
     for contact, items in owned:
@@ -360,6 +361,7 @@ def _notify_owners(session: Session, delivery_id: uuid.UUID) -> dict[str, object
                     items,
                     digest=digest,
                     clock=clock,
+                    bucket_intervals=bucket_intervals,
                     timeline_items=delivery_items,
                 ),
             )

@@ -485,6 +485,37 @@ def test_per_org_warehouse_cap_and_fast_lane_isolation(
     assert fast is not None and fast.task_name == _pg_ok_task.name
 
 
+def test_locked_org_backlog_does_not_starve_other_orgs(
+    pg_factory: sessionmaker[Session],
+) -> None:
+    org_a = uuid.uuid4()
+    org_b = uuid.uuid4()
+    with pg_factory() as session:
+        for i in range(30):
+            enqueue_in_tx_sync(session, _pg_wh_task, f"a{i}", organization_id=org_a)
+        session.commit()
+        enqueue_in_tx_sync(session, _pg_wh_task, "b1", organization_id=org_b)
+        session.commit()
+
+    with pg_factory() as other_replica, pg_factory() as session:
+        other_replica.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+            {"key": f"tripl_wh_org:{org_a}"},
+        )
+        claimed = claim_next_job(
+            session,
+            worker_id="w",
+            lane=LANE_WAREHOUSE,
+            registered_tasks={_pg_wh_task.name},
+            now=datetime.now(UTC),
+            lease_seconds=60,
+            max_warehouse_per_org=1,
+        )
+        other_replica.rollback()
+
+    assert claimed is not None and claimed.organization_id == org_b
+
+
 def test_alembic_downgrade_and_upgrade_roundtrip(pg_schema: str) -> None:
     migration = _load_worker_migration()
     engine = create_engine(pg_schema, poolclass=None)

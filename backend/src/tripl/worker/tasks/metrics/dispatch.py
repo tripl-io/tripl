@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -824,6 +825,10 @@ def _prepare_alert_deliveries(
     "held 12" from "nothing matched", and on a cadence that is the difference
     between working and silently swallowing every alert.
     """
+    destinations = _load_enabled_alert_destinations(session, config.project_id)
+    if not destinations:
+        return []
+
     active_candidates: dict[tuple[str, str], AlertMatchCandidate] = {}
     confirmation_only: set[uuid.UUID] = set()
     active_candidates.update(
@@ -846,10 +851,6 @@ def _prepare_alert_deliveries(
     # by ``include_lifecycle``. Every config emits them; their states live in
     # the project-global partition, so a multi-scan project alerts once.
     active_candidates.update(_get_lifecycle_candidates(session, config))
-    destinations = _load_enabled_alert_destinations(session, config.project_id)
-    if not destinations:
-        return []
-
     # Before the state loads below, because what it removes is exactly what
     # neither of them can see — and one statement for the whole run, not one per
     # rule, since it finds nothing on every collection but the first after a
@@ -870,6 +871,25 @@ def _prepare_alert_deliveries(
         session,
         project_id=config.project_id,
     )
+
+    # Project-global states are shared by every config's collection, and the send
+    # gate decides from what is read here: lock them until commit so a parallel
+    # run re-reads what this one wrote. One statement in one order for all rules,
+    # so two runs cannot take these locks crosswise.
+    project_global_states: defaultdict[uuid.UUID, list[AlertRuleState]] = defaultdict(list)
+    for state in session.execute(
+        select(AlertRuleState)
+        .where(
+            AlertRuleState.rule_id.in_(
+                [rule.id for dest in destinations for rule in dest.rules if rule.enabled]
+            ),
+            AlertRuleState.scan_config_id.is_(None),
+            AlertRuleState.scope_type.in_(PROJECT_GLOBAL_SCOPE_TYPES),
+        )
+        .order_by(AlertRuleState.rule_id, AlertRuleState.scope_type, AlertRuleState.scope_ref)
+        .with_for_update()
+    ).scalars():
+        project_global_states[state.rule_id].append(state)
 
     for destination in destinations:
         enabled_rules = [rule for rule in destination.rules if rule.enabled]
@@ -899,7 +919,7 @@ def _prepare_alert_deliveries(
         cooldown_applies = destination.delivery_schedule_cron is None
 
         for rule in enabled_rules:
-            # Two loads because there are two partitions. Most scopes are
+            # Two loads (one above) because there are two partitions. Most scopes are
             # config-partitioned, so this run sees only its own config's states;
             # ``metric`` and ``lifecycle`` scopes are project-global
             # (``PROJECT_GLOBAL_SCOPE_TYPES``) and carry NO scan config at all,
@@ -934,13 +954,7 @@ def _prepare_alert_deliveries(
                     )
                 ).scalars()
             }
-            for state in session.execute(
-                select(AlertRuleState).where(
-                    AlertRuleState.rule_id == rule.id,
-                    AlertRuleState.scan_config_id.is_(None),
-                    AlertRuleState.scope_type.in_(PROJECT_GLOBAL_SCOPE_TYPES),
-                )
-            ).scalars():
+            for state in project_global_states[rule.id]:
                 existing_states[(state.scope_type, state.scope_ref)] = state
 
             matched_anomalies = [

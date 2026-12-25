@@ -438,6 +438,28 @@ async def record_break_glass(
     )
 
 
+async def record_folder_break_glass(
+    session: AsyncSession, caller: DocCaller, project: Project, scope: DocScope, folder: str
+) -> None:
+    """Record an organization owner/admin reading the sharing of a folder hidden from them."""
+    await audit_service.record(
+        session,
+        user=caller.user,
+        action="doc.break_glass_read",
+        target_type="doc_folder",
+        target_id=None,
+        target_name=folder,
+        project=project,
+        payload={
+            "scope": scope,
+            "path": folder,
+            "folder": True,
+            "read": "sharing",
+            "via_api_key": caller.via_api_key,
+        },
+    )
+
+
 async def require_readable(
     session: AsyncSession, caller: DocCaller, project: Project, doc: DocFile, *, what: str
 ) -> tuple[DocAccess, bool]:

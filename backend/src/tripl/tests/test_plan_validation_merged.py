@@ -229,16 +229,16 @@ async def test_a_field_both_sides_changed_takes_the_branch_and_is_reported(
     assert conflicts["description"]["affects_check"] is False
 
     # A choice stored on the branch (the one the merge reads) is honoured.
-    async with TestSessionLocal() as session, session.begin():
-        session.add(
-            PlanBranchMergeResolution(
-                branch_id=branch_id,
-                entity_type="variable",
-                entity_name="item_kind",
-                field_name="allowed_values",
-                choice="ours",
-            )
-        )
+    saved = await client.post(
+        f"/api/v1/projects/{s.slug}/branches/{branch_id}/resolutions",
+        json={
+            "entity_type": "variable",
+            "entity_name": "item_kind",
+            "field_name": "allowed_values",
+            "choice": "ours",
+        },
+    )
+    assert saved.status_code == 201, saved.text
     chosen = await _validate(client, s, items, branch_id)
     assert _codes(chosen) == [["value_not_allowed"], []]
     stored = {c["field"]: c for c in chosen["plan"]["merged_with_main"]["conflicts"]}

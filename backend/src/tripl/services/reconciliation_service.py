@@ -88,7 +88,7 @@ def _not_an_archived_identity(project_id: uuid.UUID) -> ColumnElement[bool]:
 
     Correlated on ``event_type_id`` as well: a scan identity is
     one per event TYPE (``uq_event_scan_identity``), and the collector's archived
-    set is keyed per type (``_archived_identities_by_event_type``), so an
+    set is keyed per type (``GenerationResult.archived_identities``), so an
     archived type-A event with identity X must not hide a type-B candidate X the
     collector keeps upserting. The candidate's type id is the one the scan
     resolved on main, so in practice this matches main's archived rows, which
@@ -109,7 +109,7 @@ def _not_an_archived_identity(project_id: uuid.UUID) -> ColumnElement[bool]:
             ),
             # `source_name or name`, matching how the collector builds the
             # archived identity set (generation.py
-            # `_archived_identities_by_event_type`) and how `events_by_name` is
+            # `GenerationResult.archived_identities`) and how `events_by_name` is
             # keyed. A hand-created event has no source_name, so comparing the
             # column alone silently failed to match exactly the rows a user is
             # most likely to archive by hand: the two halves of one rule have to

@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from sqlalchemy import ColumnElement, Text, exists, or_, select
 from sqlalchemy import cast as sa_cast
 from sqlalchemy import func as sa_func
-from sqlalchemy.orm import Session, lazyload
+from sqlalchemy.orm import Session
 
 from tripl.core.adapters.base import BaseAdapter, ColumnInfo
 from tripl.core.analyzers._event_generator_variables import (
@@ -60,7 +60,7 @@ from tripl.worker.tasks.metrics.generation import (
     _build_variable_lookup,
     _ensure_event_type_with_fields,
     _load_existing_generation_results,
-    _load_latest_generation_snapshot,
+    groups_in_scan,
 )
 from tripl.worker.tasks.metrics.schema_drift import (
     _detect_event_type_drift,
@@ -294,16 +294,7 @@ def _unfilled_json_path_candidates(
     converged pays the two indexed queries below and issues no warehouse call at
     all.
     """
-    # ``lazyload`` because ``Variable.value_contexts`` is ``lazy="selectin"``, and
-    # each of those rows then selectin-loads its FieldDefinition: hydrating the
-    # entities plainly would pull a project's entire context table into memory to
-    # answer a question about NAMES. The contexts are answered by the grouped
-    # aggregate below instead, which stays one indexed read whatever the size.
-    variable_query = (
-        select(Variable)
-        .where(Variable.project_id == project_id)
-        .options(lazyload(Variable.value_contexts))
-    )
+    variable_query = select(Variable).where(Variable.project_id == project_id)
     if branch_id is not None:
         variable_query = variable_query.where(Variable.branch_id == branch_id)
     variables = list(session.execute(variable_query).scalars())
@@ -405,7 +396,6 @@ def _type_backfill_candidates(
             observed,
         )
         .order_by(Variable.source_name, Variable.id)
-        .options(lazyload(Variable.value_contexts))
     )
     if branch_id is not None:
         query = query.where(Variable.branch_id == branch_id)
@@ -687,10 +677,8 @@ def _object_property_tokens(
     session: Session, *, project_id: uuid.UUID, branch_id: uuid.UUID | None
 ) -> set[str]:
     """Warehouse tokens of the object properties (``is_object_property``)."""
-    query = (
-        select(Variable)
-        .where(Variable.project_id == project_id, Variable.variable_type == "json")
-        .options(lazyload(Variable.value_contexts))
+    query = select(Variable).where(
+        Variable.project_id == project_id, Variable.variable_type == "json"
     )
     if branch_id is not None:
         query = query.where(Variable.branch_id == branch_id)
@@ -736,10 +724,8 @@ def _apply_inferred_types(
     typed = _refine_object_properties(
         session, project_id=project_id, branch_id=branch_id, wanted=wanted
     )
-    query = (
-        select(Variable)
-        .where(Variable.project_id == project_id, *_untyped_scan_variable_filters())
-        .options(lazyload(Variable.value_contexts))
+    query = select(Variable).where(
+        Variable.project_id == project_id, *_untyped_scan_variable_filters()
     )
     if branch_id is not None:
         query = query.where(Variable.branch_id == branch_id)
@@ -775,14 +761,10 @@ def _mark_type_checked(
     """
     if not tokens:
         return 0
-    query = (
-        select(Variable)
-        .where(
-            Variable.project_id == project_id,
-            Variable.type_checked_at.is_(None),
-            *_untyped_scan_variable_filters(),
-        )
-        .options(lazyload(Variable.value_contexts))
+    query = select(Variable).where(
+        Variable.project_id == project_id,
+        Variable.type_checked_at.is_(None),
+        *_untyped_scan_variable_filters(),
     )
     if branch_id is not None:
         query = query.where(Variable.branch_id == branch_id)
@@ -810,15 +792,11 @@ def _refine_object_properties(
     The schema is compared in Python: ``json = json`` has no operator on
     PostgreSQL's ``json`` type.
     """
-    query = (
-        select(Variable)
-        .where(
-            Variable.project_id == project_id,
-            Variable.variable_type == "json",
-            Variable.description == SCAN_PROVENANCE_DESCRIPTION,
-            Variable.excluded_from_scans.is_(False),
-        )
-        .options(lazyload(Variable.value_contexts))
+    query = select(Variable).where(
+        Variable.project_id == project_id,
+        Variable.variable_type == "json",
+        Variable.description == SCAN_PROVENANCE_DESCRIPTION,
+        Variable.excluded_from_scans.is_(False),
     )
     if branch_id is not None:
         query = query.where(Variable.branch_id == branch_id)
@@ -868,11 +846,7 @@ def _detect_type_drifts(
     }
     if not observed and not mixed:
         return 0
-    query = (
-        select(Variable)
-        .where(Variable.project_id == project_id)
-        .options(lazyload(Variable.value_contexts))
-    )
+    query = select(Variable).where(Variable.project_id == project_id)
     if branch_id is not None:
         query = query.where(Variable.branch_id == branch_id)
     variables = list(session.execute(query).scalars())
@@ -1006,29 +980,11 @@ def sync_catalog(
     group_column = scan_group_column(config)
 
     if is_replay:
-        (
-            out.gen_results,
-            out.single_result,
-            out.replay_branch_id,
-        ) = _load_latest_generation_snapshot(
+        out.gen_results, out.single_result = _load_existing_generation_results(
             session,
             config=config,
+            columns=columns,
         )
-        # "No snapshot at all", never "the snapshot came back thinner than it
-        # went in". ``_load_latest_generation_snapshot`` drops the events whose
-        # catalog rows have since been deleted — replaying them would aim an
-        # INSERT at a missing foreign-key parent — and a result that loses an
-        # entry that way is still the right result: its ``col_meta`` holds the
-        # historical name templates, which is the whole reason an earlier fix
-        # made this path reachable. Widening the condition to "or the events are
-        # empty" would hand every such replay back to the heuristic rebuild and
-        # undo that fix for the surviving events too.
-        if out.single_result is None and not out.gen_results:
-            out.gen_results, out.single_result = _load_existing_generation_results(
-                session,
-                config=config,
-                columns=columns,
-            )
         replay_event_mappings = sum(
             len(result.events_by_name) for result in out.gen_results.values()
         )
@@ -1216,18 +1172,11 @@ def sync_catalog(
         raise ScanError(NO_EVENT_NAMING_MSG)
 
     if is_replay:
-        if out.replay_branch_id is None and out.single_result and out.single_result.events_by_name:
-            out.replay_branch_id = next(iter(out.single_result.events_by_name.values())).branch_id
-        if out.replay_branch_id is None:
-            for generation_result in out.gen_results.values():
-                if generation_result.events_by_name:
-                    out.replay_branch_id = next(
-                        iter(generation_result.events_by_name.values())
-                    ).branch_id
-                    break
+        out.replay_branch_id = main_branch_id(session, config.project_id)
         if out.single_result:
             out.replay_events.extend(out.single_result.events_by_name.values())
-        for generation_result in out.gen_results.values():
+        # A scan with no history at all has nothing to narrow by.
+        for generation_result in (groups_in_scan(out.gen_results) or out.gen_results).values():
             out.replay_events.extend(generation_result.events_by_name.values())
         out.replay_variables_by_token = _build_variable_lookup(
             session,

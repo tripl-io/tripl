@@ -554,6 +554,9 @@ async def delete_scan_config(session: AsyncSession, slug: str, scan_id: uuid.UUI
 async def _reject_if_already_running(session: AsyncSession, scan_config_id: uuid.UUID) -> None:
     """409 rather than a second collection over the same metric windows.
 
+    Locks the ScanConfig row until the caller commits its ScanJob, so two
+    concurrent triggers cannot both see "no live job".
+
     The scheduler already skips dispatch while a live job exists
     (worker/tasks/metrics/schedule.py), but the manual trigger had no guard at
     all: a double-click, or Run pressed during the hourly run, started a second
@@ -568,7 +571,10 @@ async def _reject_if_already_running(session: AsyncSession, scan_config_id: uuid
     from tripl.worker.tasks.metrics._helpers import STALE_ACTIVE_SCAN_JOB_TIMEOUT
 
     project_id = await session.scalar(
-        select(ScanConfig.project_id).where(ScanConfig.id == scan_config_id)
+        select(ScanConfig.project_id)
+        .where(ScanConfig.id == scan_config_id)
+        # FOR NO KEY UPDATE: rows referencing the config can still be inserted.
+        .with_for_update(key_share=True)
     )
     # A demo's history fill replays this config job after job; a run between
     # two of them would interleave with the next one the same way.

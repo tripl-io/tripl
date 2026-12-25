@@ -2037,22 +2037,15 @@ def _build_plan_digest_message(
         .order_by(MetricAnomaly.bucket.desc(), func.abs(MetricAnomaly.z_score).desc())
         .limit(5)
     ).all()
+    # Deferred: the metrics package imports the alert tasks, which import this.
+    from tripl.worker.tasks.metrics.alert_payload import _build_alert_scope_names
+
+    scope_names = _build_alert_scope_names(session, [anomaly for anomaly, _ in top_rows])
     top_lines = []
     for anomaly, scan_name in top_rows:
-        # The only rows the WHERE above admits without a scan config are the
-        # catalog-metric ones, and they have no scan whose name could open the
-        # line — the series belongs to the project, not to a scan. Without a
-        # substitution the outer join's NULL would print the literal "None"
-        # followed by a bare metric uuid. "catalog" reads with the scope type
-        # that follows it ("catalog metric:Signup conversion") and keeps the
-        # column shape every other line has. The lookup cannot miss, since the
-        # same mapping is what let the row through the filter.
+        # A catalog-metric row has no scan to open the line with.
         source = "catalog" if scan_name is None else scan_name
-        scope_label = (
-            metric_display_names.get(anomaly.scope_ref, anomaly.scope_ref)
-            if scan_name is None
-            else anomaly.scope_ref
-        )
+        scope_label = scope_names[(anomaly.scope_type, anomaly.scope_ref)]
         # No ``z=``: the score only breaks ties between buckets, and a reader who did not
         # set tripl up cannot read it, and actual against expected says the same.
         top_lines.append(

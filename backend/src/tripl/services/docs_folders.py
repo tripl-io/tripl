@@ -271,14 +271,34 @@ async def delete_settings(session: AsyncSession, setting_ids: list[uuid.UUID]) -
 
 
 async def drop_orphan_folder_settings(
-    session: AsyncSession, project: Project, scope: DocScope, folder: str
+    session: AsyncSession,
+    project: Project,
+    scope: DocScope,
+    removed: Iterable[str],
+    *,
+    under: str | None = None,
 ) -> None:
-    """Delete the settings at and under ``folder`` that no note lives under any more."""
+    """Delete the settings that no note lives under any more.
+
+    Every delete or move of notes calls this with the paths they left: all of
+    their ancestor folders are checked, and everything at and under ``under``.
+    """
+    ancestors: set[str] = set()
+    for path in removed:
+        parts = path_key(path).split("/")
+        ancestors.update("/".join(parts[:index]) for index in range(1, len(parts)))
+    touched: list[ColumnElement[bool]] = []
+    if ancestors:
+        touched.append(DocFolderSetting.path_key.in_(ancestors))
+    if under is not None:
+        touched.append(_at_or_under(under))
+    if not touched:
+        return
     orphans = list(
         await session.scalars(
             select(DocFolderSetting.id).where(
                 folder_scope_filter(project, scope),
-                _at_or_under(folder),
+                or_(*touched),
                 ~exists().where(
                     scope_filter(project, scope),
                     # substr, not LIKE: a folder name may hold "_" or "%".

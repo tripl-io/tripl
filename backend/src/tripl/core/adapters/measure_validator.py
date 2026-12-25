@@ -1308,15 +1308,18 @@ def lint_dialect_sql(sql: str, dialect: SqlDialect) -> str | None:
     metric stored before the save check existed can still fail in a worker.
 
     Every rule is a function that provably does NOT resolve on the target dialect,
-    checked against live engines so a valid query is never flagged. In particular:
+    checked against live engines so a valid query is never flagged. Rules read the
+    text with quoted spans blanked, so a value inside a literal matches nothing.
+    In particular:
 
     * ``DATE_TRUNC(date_expr, part)`` DOES exist on BigQuery, so only the
       ClickHouse/Postgres ``date_trunc('day', ts)`` **string-first** form is flagged.
     * ``countIf`` is NOT flagged on BigQuery: GoogleSQL is case-insensitive, so it
       resolves to the real ``COUNTIF`` (verified).
     """
+    code = _mask_quoted_spans(sql)
     for pattern, message in _DIALECT_RULES[dialect]:
-        if pattern.search(sql):
+        if pattern.search(code):
             return message
     return None
 

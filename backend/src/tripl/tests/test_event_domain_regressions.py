@@ -38,10 +38,8 @@ the previous schema took the unbounded meta value into a unique btree,
 where an entry over 2704 bytes is ProgramLimitExceeded — a 500 on the event save
 for a value that stored fine while the key was the two uuids alone.
 
-the template-warning pass selected the mapped ``Variable``, so
-every event create and PATCH pulled the branch's whole variable graph — each
-``value_contexts`` row with its JSON values, and each of those rows' field
-definition — across the async request path to read three scalars.
+the template-warning pass reads three columns, not the mapped
+``Variable``, on every event create and PATCH.
 
 ``EventBulkUpdate`` judged "was anything provided?" by the
 values rather than the fields sent, so a bulk ``owner_id: null`` was a 422 on
@@ -1201,17 +1199,11 @@ async def test_template_warnings_read_three_columns_not_the_variable_graph(
 
     ``_attach_template_warnings`` runs on every event create and every PATCH and
     wants three columns: ``name``, ``source_name`` and ``bindings``. Selecting
-    the mapped ``Variable`` instead brought ``value_contexts``
-    (``lazy="selectin"``) and, per context, its ``FieldDefinition``
-    (``lazy="selectin"`` as well), so the branch's entire variable graph —
-    including every context's JSON ``values`` list — was hydrated on the async
-    request path to read three scalars.
+    the mapped ``Variable`` would hydrate every variable of the branch on the
+    async request path to read three scalars.
 
-    RED on a revert: put ``select(Variable)`` back and this one call emits three
-    statements instead of one — ``variables``, then ``variable_values``, then
-    ``field_definitions`` — so the count assertion and both table assertions
-    fail. The seeded context row below is what guarantees the second and third
-    fire; a variable with no contexts would still emit two.
+    The seeded context row below would show in the captured statements if the
+    query ever loaded the contexts again.
 
     The token assertions hold either way. They are here so the cheaper query is
     not allowed to be a wrong one: each of the three columns is proved to still

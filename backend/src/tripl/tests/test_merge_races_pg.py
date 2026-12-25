@@ -280,10 +280,13 @@ async def test_the_helpers_emit_the_lock_modes_the_design_depends_on() -> None:
     await _plan_branch_locks.hold_branch_for_plan_write(session, uuid.uuid4())
     await _plan_branch_locks.hold_main_plan_for_write(session, uuid.uuid4())
     await _plan_branch_locks.lock_main_plan_for_merge(session, uuid.uuid4())
+    with pytest.raises(HTTPException):  # the fake finds no row
+        await _plan_branch_locks.lock_branch_for_update(session, uuid.uuid4(), uuid.uuid4())
     rendered = [str(s.compile(dialect=postgresql.dialect())) for s in fake.statements]
     assert rendered[0].rstrip().endswith("FOR SHARE")
     assert rendered[1].rstrip().endswith("FOR SHARE OF plan_branches")
     assert rendered[2].rstrip().endswith("FOR NO KEY UPDATE")
+    assert rendered[3].rstrip().endswith("FOR UPDATE")
 
 
 # --- PostgreSQL: the interleavings -------------------------------------------
@@ -687,3 +690,43 @@ async def test_a_write_waiting_on_a_deleted_branch_gets_404(pg_app: _PgApp) -> N
             with pytest.raises(HTTPException) as refused:
                 await asyncio.wait_for(waiting, _DEADLINE_SECONDS)
     assert refused.value.status_code == 404
+
+
+@pytest.mark.postgres
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["approve", "request_changes", "reopen", "close"])
+async def test_a_transition_arriving_mid_merge_waits_then_is_refused(
+    pg_app: _PgApp, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    """Every step legal from ``approved`` waits for the merge and then reads ``merged``."""
+    client, slug = pg_app.client, f"pg-transition-{action.replace('_', '-')}"
+    branch_id = await _approved_branch(client, slug, "approved text")
+    gate = _Gate()
+    monkeypatch.setattr(
+        plan_branch_merge_service,
+        "_check_min_approvals",
+        gate.after(plan_branch_merge_service._check_min_approvals),
+    )
+
+    merge = asyncio.create_task(client.post(f"/api/v1/projects/{slug}/branches/{branch_id}/merge"))
+    try:
+        await asyncio.wait_for(gate.reached.wait(), _DEADLINE_SECONDS)
+        step = asyncio.create_task(
+            client.post(
+                f"/api/v1/projects/{slug}/branches/{branch_id}/transition",
+                json={"action": action},
+            )
+        )
+        await asyncio.sleep(_SETTLE_SECONDS)
+        assert not step.done(), "the transition did not wait for the merge in flight"
+    finally:
+        gate.release.set()
+    merged = await asyncio.wait_for(merge, _DEADLINE_SECONDS)
+    assert merged.status_code == 200, merged.text
+    refused = await asyncio.wait_for(step, _DEADLINE_SECONDS)
+    assert refused.status_code == 400, refused.text
+    async with pg_app.sessions() as session:
+        status = await session.scalar(
+            select(PlanBranch.status).where(PlanBranch.id == uuid.UUID(branch_id))
+        )
+    assert status == "merged"

@@ -84,7 +84,10 @@ refused until an owner or admin picks another group.
 
 With **Protected main** on, every change to the main plan through the API or the
 app is refused with `409`: create the change on a [plan
-branch](../use/user-guide.md), get it approved and merge it. Merging is how
+branch](../use/user-guide.md), get it approved and merge it. That includes
+accepting a schema, value or property drift, and adding, reordering or removing
+an event's screenshots and Figma frames. Dismissing or snoozing a drift and
+commenting change no plan content and stay open. Merging is how
 changes reach main. Reading main is never affected.
 
 ## Where the rules are checked {#enforcement}

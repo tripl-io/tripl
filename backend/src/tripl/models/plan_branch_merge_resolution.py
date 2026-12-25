@@ -34,9 +34,7 @@ class PlanBranchMergeResolution(UUIDMixin, TimestampMixin, Base):
         ),
     )
 
-    branch_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("plan_branches.id", ondelete="CASCADE"), index=True
-    )
+    branch_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("plan_branches.id", ondelete="CASCADE"))
     entity_type: Mapped[str] = mapped_column(String(40))
     entity_name: Mapped[str] = mapped_column(String(255))
     field_name: Mapped[str] = mapped_column(String(80))
@@ -45,6 +43,8 @@ class PlanBranchMergeResolution(UUIDMixin, TimestampMixin, Base):
     choice: Mapped[str] = mapped_column(db_enum(MergeResolutionChoice, "merge_resolution_choice"))
     # Reserved for future custom-value resolutions. Not used by the v1 engine.
     custom_value: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # sha256 of main's value the choice was made against; NULL never settles a merge.
+    main_value_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     resolved_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )

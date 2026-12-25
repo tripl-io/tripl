@@ -452,24 +452,47 @@ async def _seed_and_promote(
         await _replace_with_failed_shell(session, project_id, _safe_generation_error(exc))
         return "failed"
 
-    ready = await session.get(Project, project_id)
-    if ready is None:
-        return "cancelled"
-    ready.generation_status = ProjectGenerationStatus.ready.value
-    ready.generation_stage = None
-    ready.generation_error = None
-    ready.demo_seeded_at = now
-    # The recipe this worker seeded, not the one the shell was stamped with: in
-    # a mixed-image rolling deploy a web of one build can create the shell and
-    # a worker of another seed it, and the stamp must describe the content.
-    ready.demo_recipe_version = DEMO_RECIPE_VERSION
     # The first build replayed the last two days; the rest of the history is
     # filled once the demo is open (``demo_history_service``).
     fill = ctx is not None and demo_history_service.needs_fill(now)
+    history: dict[str, str] = {}
     if ctx is not None:
-        ready.demo_history_status = (
+        history["demo_history_status"] = (
             DemoHistoryStatus.filling.value if fill else DemoHistoryStatus.complete.value
         )
+    # Conditional, so a cancel committed after the last check still wins. The
+    # row stays locked until the commit below, so a later one finds it ready.
+    result = await session.execute(
+        update(Project)
+        .where(
+            Project.id == project_id,
+            or_(
+                Project.generation_stage.is_(None),
+                Project.generation_stage != DEMO_CANCEL_REQUESTED_STAGE,
+            ),
+        )
+        .values(
+            generation_status=ProjectGenerationStatus.ready.value,
+            generation_stage=None,
+            generation_error=None,
+            demo_seeded_at=now,
+            # The recipe this worker seeded, not the one the shell was stamped
+            # with: in a mixed-image rolling deploy a web of one build can
+            # create the shell and a worker of another seed it.
+            demo_recipe_version=DEMO_RECIPE_VERSION,
+            **history,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    ready = (
+        await session.get(Project, project_id, populate_existing=True)
+        if getattr(result, "rowcount", 0) == 1
+        else None
+    )
+    if ready is None:
+        await _discard_seed(session, project_id)
+        logger.info("%s slug=%s", DEMO_PROVISION_CANCELLED_EVENT, slug)
+        return "cancelled"
     # Colleagues invited into this organization (public demo) see it too.
     await invitation_service.share_demo_with_colleagues(session, ready)
     # A demo is a project, and generating one is a person's decision — so it
@@ -651,18 +674,18 @@ DEMO_CANCEL_FINISHED_WINDOW = timedelta(minutes=10)
 async def request_demo_cancel(
     session: AsyncSession, *, created_by: uuid.UUID | None = None
 ) -> DemoCancelResponse:
-    """Ask this user's in-flight demo provision to abandon itself.
+    """Ask this user's in-flight demo create to abandon itself.
 
-    Runs in its own (short) request while the create's long phase-2 transaction
-    is still open: it flags the already-committed shell, and the create checks
-    that flag before promoting. Returns ``cancelled=False`` when there is no
-    seeding shell to flag — the create either already finished or never got far
-    enough — so the caller can say so instead of implying a rollback that did
-    not happen.
+    Runs in its own request while the worker seeds: it flags the
+    already-committed shell, which the seed checks before promoting. The create
+    may be aborted before its slug reaches the client, so the target is the
+    newest seeding shell of this user that a reset did not leave behind and
+    that is not cancelled already (it stays ``seeding`` until its next check).
+    Returns ``cancelled=False`` when there is none to flag.
 
-    ``state`` tells those two apart: ``finished`` when a demo of this
-    user's became ready within :data:`DEMO_CANCEL_FINISHED_WINDOW`, so the UI can
-    promise it is in the list, and ``none`` otherwise.
+    ``state`` then says why: ``finished`` when a demo this user created became
+    ready within :data:`DEMO_CANCEL_FINISHED_WINDOW`, so the UI can promise it
+    is in the list, and ``none`` otherwise.
     """
     if created_by is None:
         return DemoCancelResponse(cancelled=False, slug=None, state="none")
@@ -670,43 +693,58 @@ async def request_demo_cancel(
     # cancelling under B must neither abort nor be handed back a demo in A.
     organization_id = require_org_id()
 
-    in_flight = (
-        (
-            await session.execute(
-                select(Project).where(
-                    Project.is_demo.is_(True),
-                    Project.generation_status == ProjectGenerationStatus.seeding.value,
-                    Project.created_by_user_id == created_by,
-                    Project.organization_id == organization_id,
-                )
+    created = (
+        select(Project.id, Project.slug)
+        .where(
+            Project.is_demo.is_(True),
+            Project.created_by_user_id == created_by,
+            Project.organization_id == organization_id,
+            # A reset's replacement is not a create: cancelling it would delete
+            # the demo being reset.
+            ~select(AuditLog.id)
+            .where(AuditLog.project_id == Project.id, AuditLog.action == "project.reset")
+            .exists(),
+        )
+        .order_by(Project.created_at.desc())
+        .limit(1)
+    )
+    shell = (
+        await session.execute(
+            created.where(
+                Project.generation_status == ProjectGenerationStatus.seeding.value,
+                or_(
+                    Project.generation_stage.is_(None),
+                    Project.generation_stage != DEMO_CANCEL_REQUESTED_STAGE,
+                ),
             )
         )
-        .scalars()
-        .all()
-    )
-    if not in_flight:
-        finished = (
-            await session.execute(
-                select(Project.slug)
-                .where(
-                    Project.is_demo.is_(True),
-                    Project.generation_status == ProjectGenerationStatus.ready.value,
-                    Project.created_by_user_id == created_by,
-                    Project.organization_id == organization_id,
-                    Project.created_at >= datetime.now(UTC) - DEMO_CANCEL_FINISHED_WINDOW,
-                )
-                .order_by(Project.created_at.desc())
-                .limit(1)
+    ).first()
+    if shell is not None:
+        # Conditional on ``seeding``: the seed may have promoted it since.
+        result = await session.execute(
+            update(Project)
+            .where(
+                Project.id == shell.id,
+                Project.generation_status == ProjectGenerationStatus.seeding.value,
             )
-        ).scalar_one_or_none()
-        if finished is not None:
-            return DemoCancelResponse(cancelled=False, slug=finished, state="finished")
-        return DemoCancelResponse(cancelled=False, slug=None, state="none")
+            .values(generation_stage=DEMO_CANCEL_REQUESTED_STAGE)
+            .execution_options(synchronize_session=False)
+        )
+        await session.commit()
+        if getattr(result, "rowcount", 0) == 1:
+            return DemoCancelResponse(cancelled=True, slug=shell.slug, state="stopped")
 
-    for shell in in_flight:
-        shell.generation_stage = DEMO_CANCEL_REQUESTED_STAGE
-    await session.commit()
-    return DemoCancelResponse(cancelled=True, slug=in_flight[0].slug, state="stopped")
+    finished = (
+        await session.execute(
+            created.where(
+                Project.generation_status == ProjectGenerationStatus.ready.value,
+                Project.created_at >= datetime.now(UTC) - DEMO_CANCEL_FINISHED_WINDOW,
+            )
+        )
+    ).first()
+    if finished is not None:
+        return DemoCancelResponse(cancelled=False, slug=finished.slug, state="finished")
+    return DemoCancelResponse(cancelled=False, slug=None, state="none")
 
 
 async def _cancel_requested(session: AsyncSession, project_id: uuid.UUID) -> bool:

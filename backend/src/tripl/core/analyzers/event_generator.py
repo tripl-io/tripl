@@ -4,13 +4,14 @@ Takes breakdown analysis (per-column cardinality stats + raw GROUP BY ALL rows)
 and produces deduplicated Event + EventFieldValue records.  Each breakdown row
 maps to one event, preserving actual column correlations from the data.
 
-Implementation is split across four sibling modules:
+Implementation is split across five sibling modules:
 
 * ``event_plan``                  — the PURE half: which events a breakdown
   would produce, and under which names. Shared verbatim with the dry-run so a
   preview cannot drift from what a real run does
 * ``_event_identity``             — one event per scan identity: the load
   order, the adoption rule and the race-safe insert, shared with the merge pass
+* ``_event_generator_lock``       — the per-project lock every catalog writer takes
 * ``_event_generator_variables``  — variable detection, creation, context ops
 * ``_event_generator_merge``      — grouping rules, merge/consolidation logic
 
@@ -26,7 +27,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from tripl.core import plan_scope
@@ -35,6 +36,7 @@ from tripl.core.analyzers._event_field_observations import (
     record_field_observations,
     tally_value,
 )
+from tripl.core.analyzers._event_generator_lock import lock_project_catalog
 from tripl.core.analyzers._event_generator_merge import (
     EventGroupMatch,
     _merge_existing_grouped_events,
@@ -133,6 +135,7 @@ __all__ = [
     "event_name_format_columns",
     "generate_events",
     "json_name_format_keys",
+    "lock_project_catalog",
     "merge_existing_events_for_group_rules",
     "name_format_base_columns",
     "plan_column_meta",
@@ -178,37 +181,6 @@ class GenerationResult:
     # the numerator — so archiving a busy event tanks coverage.
     archived_identities: set[str] = field(default_factory=set)
     snapshot: dict[str, Any] | None = None
-
-
-# Namespace for the catalog writers' advisory lock, so its keys cannot collide
-# with the single-key per-project lock the demo runtime takes.
-_CATALOG_LOCK_NAMESPACE = 0x74726C63
-
-
-def lock_project_catalog(session: Session, project_id: uuid.UUID) -> None:
-    """Serialise catalog writers of one project until the caller's transaction ends.
-
-    Several scan configs of one project can sync the same event type in the same
-    beat tick. Each deletes stale ``variable_values`` rows it read earlier and
-    inserts fresh ones, so without a lock the second writer's INSERT meets the
-    first one's committed row on ``uq_variable_value_context`` and its whole
-    collection fails. The lock is taken before the variable index
-    is read, so the second writer plans against what the first committed.
-    ``ensure_event_type_with_fields`` takes it too, because it inserts shared
-    event types and field definitions before this function runs: a writer that
-    inserted those and then waited here would deadlock against the holder.
-    Advisory locks are re-entrant within a session, so the second call is free.
-
-    No-op off PostgreSQL: SQLite tests are single-connection.
-    """
-    bind = session.get_bind()
-    if bind.dialect.name != "postgresql":
-        return
-    key = int.from_bytes(project_id.bytes[:4], "big", signed=True)
-    session.execute(
-        text("SELECT pg_advisory_xact_lock(:namespace, :key)"),
-        {"namespace": _CATALOG_LOCK_NAMESPACE, "key": key},
-    )
 
 
 def generate_events(
@@ -529,9 +501,8 @@ def generate_events(
         # does not have leaves its sources where they are.
         create_events=create_events,
         # The merge pass can DELETE an event whose contexts the loop above has
-        # already recorded — rule application is not idempotent across the two
-        # value spaces, so a trailing catch-all rule re-matches the group events
-        # the specific rules just produced. Handing the map over lets the pass
+        # already recorded: a rule that missed the raw warehouse value can match
+        # the stored template or authored value. Handing the map over lets the pass
         # carry those entries onto the surviving event; without it they were
         # inserted below against a deleted id and the flush killed the job on
         # ``variable_values_event_id_fkey``.

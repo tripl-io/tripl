@@ -36,6 +36,7 @@ from tripl.schemas.plan_branch import (
     MergedValue,
 )
 from tripl.services._plan_branch_renames import pair_renames, rekey_in_place
+from tripl.services._plan_branch_three_way_model import conflict_name
 from tripl.services._plan_merge_slots import merge_slots
 from tripl.services.plan_branch_conflicts import (
     _EV_CHANGE_KEYS,
@@ -499,9 +500,9 @@ def project_merged_event(
         outcome = "changed"  # settled below against main's values
 
     # --- the merge's gate, filtered to this event
-    event_names = {_display(side) for side in view.sides}
+    event_names = {conflict_name("event", side) for side in view.sides}
     field_names = {
-        f"{type_name}.{value.get('field_name')}"
+        conflict_name("field_definition", {"_et": type_name, "name": value.get("field_name")})
         for side in view.sides
         for value in side.get("field_values") or []
     }

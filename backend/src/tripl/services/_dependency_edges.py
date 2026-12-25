@@ -45,7 +45,6 @@ from tripl.schemas.dependency import DependencyCertainty
 from tripl.services._dependency_locate import (
     EVENT_LOAD,
     TYPE_LOAD,
-    VARIABLE_LOAD,
     Scope,
     event_identity,
     event_type_identity,
@@ -299,8 +298,8 @@ async def _overrides_on(
 ) -> list[Edge]:
     """Detection overrides keyed by any of ``ids`` (``scope_ref`` is the id as text).
 
-    Deleting the entity leaves its override behind in Detection settings, and
-    a renamed or re-created one no longer inherits it — worth a warning either way.
+    Deleting an event or an event type deletes its override; a metric's stays
+    behind in Detection settings. A re-created entity inherits neither.
     """
     refs = {str(value) for value in ids}
     return [
@@ -470,7 +469,6 @@ async def event_deps(scope: Scope, event: Event) -> Pair:
         (
             await scope.session.execute(
                 select(Variable)
-                .options(*VARIABLE_LOAD)
                 .join(VariableValue, VariableValue.variable_id == Variable.id)
                 .where(VariableValue.event_id == event.id)
             )
@@ -483,7 +481,6 @@ async def event_deps(scope: Scope, event: Event) -> Pair:
         (
             await scope.session.execute(
                 select(Variable)
-                .options(*VARIABLE_LOAD)
                 .join(
                     VariableEventValueOverride,
                     VariableEventValueOverride.variable_id == Variable.id,

@@ -20,13 +20,14 @@ from __future__ import annotations
 import uuid
 from collections.abc import Collection, Mapping
 
-from sqlalchemy import select, update
+from sqlalchemy import exists, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.models.event import Event
 from tripl.models.event_photo_comment import EventPhotoComment
 from tripl.services import subscription_service
 from tripl.services._branch_counterparts import main_counterparts
+from tripl.services._id_chunks import chunked
 
 __all__ = ["move_event_threads", "rescue_branch_event_threads"]
 
@@ -76,35 +77,23 @@ async def rescue_branch_event_threads(
     Bounded by how many of the doomed rows hold a thread of their own, not by
     how many are being deleted.
     """
-    if not event_ids:
-        return
-    anchored_ids = set(
-        (
-            await session.execute(
-                select(EventPhotoComment.event_id)
-                .where(
-                    EventPhotoComment.event_id.in_(list(event_ids)),
-                    EventPhotoComment.photo_id.is_(None),
+    for chunk in chunked(list(event_ids)):
+        anchored = (
+            await session.scalars(
+                select(Event).where(
+                    Event.project_id == project_id,
+                    Event.id.in_(chunk),
+                    exists().where(
+                        EventPhotoComment.event_id == Event.id,
+                        EventPhotoComment.photo_id.is_(None),
+                    ),
                 )
-                .distinct()
             )
+        ).all()
+        if not anchored:
+            continue
+        twins = await main_counterparts(session, project_id=project_id, events=anchored)
+        await move_event_threads(
+            session,
+            target_by_event_id={event_id: twin.id for event_id, twin in twins.items()},
         )
-        .scalars()
-        .all()
-    )
-    if not anchored_ids:
-        return
-    anchored = (
-        (
-            await session.execute(
-                select(Event).where(Event.project_id == project_id, Event.id.in_(anchored_ids))
-            )
-        )
-        .scalars()
-        .all()
-    )
-    twins = await main_counterparts(session, project_id=project_id, events=anchored)
-    await move_event_threads(
-        session,
-        target_by_event_id={event_id: twin.id for event_id, twin in twins.items()},
-    )

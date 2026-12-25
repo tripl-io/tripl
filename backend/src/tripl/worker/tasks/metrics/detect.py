@@ -1,15 +1,20 @@
 from __future__ import annotations
 
 import uuid
+from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from itertools import batched
+from typing import Any
 
-from sqlalchemy import ColumnElement, ColumnExpressionArgument, delete, select
+from sqlalchemy import ColumnElement, ColumnExpressionArgument, Select, delete, select
 from sqlalchemy import and_ as sa_and
 from sqlalchemy import func as sa_func
 from sqlalchemy import not_ as sa_not
 from sqlalchemy import or_ as sa_or
+from sqlalchemy import text as sa_text
+from sqlalchemy import tuple_ as sa_tuple
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import InstrumentedAttribute, Session
@@ -35,7 +40,7 @@ from tripl.core.bucketing import floor_to_bucket, to_utc
 from tripl.core.intervals import get_interval
 from tripl.event_monitoring import events_are_scored
 from tripl.metric_grid import MetricGrid, grid_population_filter, metric_grid_stmt, metric_grids
-from tripl.metric_monitoring import monitored_metric_criteria
+from tripl.metric_monitoring import is_metric_monitored, monitored_metric_criteria
 from tripl.models.anomaly_scope_override import AnomalyScopeOverride
 from tripl.models.domain_enums import MetricBreakdownAnomalyKind, MetricKind
 from tripl.models.event import Event
@@ -49,7 +54,13 @@ from tripl.models.metric_value import MetricValue
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
 from tripl.observability.metrics import anomalies_detected_total
+from tripl.services.anomaly_attribution_service import has_breakdown_columns
 from tripl.services.planned_event_service import retag_planned_anomalies
+from tripl.services.source_freshness import (
+    compute_freshness,
+    is_holding,
+    load_settling_delay,
+)
 from tripl.worker.analyzers.metric_value_kind import is_count_shaped
 from tripl.worker.tasks.metrics.coverage import covered_buckets_from_scan_jobs
 
@@ -96,6 +107,12 @@ NO_INGESTION_SETTLING = timedelta(0)
 # constants because the per-metric caller is defined well above the horizon
 # helper.
 COVERAGE_HORIZON_SLACK = timedelta(days=1)
+# Namespace of the per-project anomaly lock, so its keys cannot collide with the
+# catalog writers' lock, which uses the same two-key form.
+_ANOMALY_LOCK_NAMESPACE = 0x74726C61
+# Series read by one history query. It bounds what is held in memory at once: a
+# series can carry several hundred buckets.
+_SERIES_BATCH = 50
 
 
 # ── the subsystem's ONE bucket convention ────────────────────────────────────
@@ -151,6 +168,24 @@ def _build_anomaly_settings(
     )
 
 
+def lock_project_anomalies(session: Session, project_id: uuid.UUID) -> None:
+    """Serialise a project's anomaly passes until the caller's transaction ends.
+
+    A pass rewrites some anomaly rows and then retags the whole project's, so two
+    passes holding different rows would deadlock on each other's. Take it before
+    the first anomaly write. No-op off PostgreSQL.
+    """
+    if session.get_bind().dialect.name != "postgresql":
+        return
+    session.execute(
+        sa_text("SELECT pg_advisory_xact_lock(:namespace, :key)"),
+        {
+            "namespace": _ANOMALY_LOCK_NAMESPACE,
+            "key": int.from_bytes(project_id.bytes[:4], "big", signed=True),
+        },
+    )
+
+
 def _get_project_anomaly_settings(
     session: Session,
     project_id: uuid.UUID,
@@ -172,14 +207,15 @@ def _load_scope_overrides(
     session: Session,
     *,
     project_id: uuid.UUID,
-    scan_config_id: uuid.UUID,
+    scan_config_id: uuid.UUID | None,
 ) -> ScopeOverrides:
     """Overrides that can apply to this config's recalculation.
 
     Both this config's rows AND the project's NULL-config rows: ``metric`` scopes
     are project-global (their ``MetricAnomaly`` rows carry a NULL scan_config_id)
     yet are recomputed from inside a scan's run. The two sets cannot collide —
-    ``metric`` is the only scope type stored with a NULL config.
+    ``metric`` is the only scope type stored with a NULL config. A ``None``
+    ``scan_config_id`` reads the project-global rows alone.
     """
     rows = session.execute(
         select(AnomalyScopeOverride).where(
@@ -216,19 +252,18 @@ def _scope_settings(
     )
 
 
-def _scan_has_event_level_breakdown_columns(session: Session, scan_config_id: uuid.UUID) -> bool:
-    event_ids = (
-        select(EventMetric.event_id)
-        .where(
-            EventMetric.scan_config_id == scan_config_id,
-            EventMetric.event_id.is_not(None),
-        )
-        .distinct()
+def _project_has_event_breakdown_columns(session: Session, project_id: uuid.UUID) -> bool:
+    """Whether any event of the project sets its own breakdown columns.
+
+    Asked of the project's events, not of the scan's ``event_metrics`` rows: that
+    table is unbounded, and a column only another scan collects has no series here.
+    """
+    return (
+        session.execute(
+            select(Event.id).where(Event.project_id == project_id, has_breakdown_columns()).limit(1)
+        ).first()
+        is not None
     )
-    rows = session.execute(
-        select(Event.metric_breakdown_columns).where(Event.id.in_(event_ids))
-    ).scalars()
-    return any(columns for columns in rows)
 
 
 def _load_scope_points(
@@ -236,52 +271,45 @@ def _load_scope_points(
     *,
     scan_config_id: uuid.UUID,
     scope_type: str,
-    scope_ref: str,
+    scope_refs: Sequence[str],
     history_from: datetime,
     time_to: datetime,
-) -> list[SeriesPoint]:
+) -> dict[str, list[SeriesPoint]]:
+    """The stored series of several scopes of ONE type, in one query.
+
+    A scope with no stored row in the window has no entry.
+    """
+    in_window = (
+        EventMetric.scan_config_id == scan_config_id,
+        EventMetric.bucket >= history_from,
+        EventMetric.bucket < time_to,
+    )
     if scope_type == SCOPE_PROJECT_TOTAL:
-        rows = session.execute(
+        totals = session.execute(
             select(EventMetric.bucket, sa_func.sum(EventMetric.count))
             .where(
-                EventMetric.scan_config_id == scan_config_id,
+                *in_window,
                 EventMetric.event_id.is_(None),
                 EventMetric.event_type_id.is_not(None),
-                EventMetric.bucket >= history_from,
-                EventMetric.bucket < time_to,
             )
             .group_by(EventMetric.bucket)
             .order_by(EventMetric.bucket)
         ).all()
-        return [SeriesPoint(bucket=to_utc(bucket), count=int(count)) for bucket, count in rows]
+        points = [SeriesPoint(bucket=to_utc(bucket), count=int(count)) for bucket, count in totals]
+        return {ref: points for ref in scope_refs}
 
-    if scope_type == SCOPE_EVENT_TYPE:
-        event_type_id = uuid.UUID(scope_ref)
-        rows = session.execute(
-            select(EventMetric.bucket, EventMetric.count)
-            .where(
-                EventMetric.scan_config_id == scan_config_id,
-                EventMetric.event_id.is_(None),
-                EventMetric.event_type_id == event_type_id,
-                EventMetric.bucket >= history_from,
-                EventMetric.bucket < time_to,
-            )
-            .order_by(EventMetric.bucket)
-        ).all()
-        return [SeriesPoint(bucket=to_utc(bucket), count=count) for bucket, count in rows]
-
-    event_id = uuid.UUID(scope_ref)
-    rows = session.execute(
-        select(EventMetric.bucket, EventMetric.count)
-        .where(
-            EventMetric.scan_config_id == scan_config_id,
-            EventMetric.event_id == event_id,
-            EventMetric.bucket >= history_from,
-            EventMetric.bucket < time_to,
-        )
+    owner = EventMetric.event_type_id if scope_type == SCOPE_EVENT_TYPE else EventMetric.event_id
+    query = (
+        select(owner, EventMetric.bucket, EventMetric.count)
+        .where(*in_window, owner.in_([uuid.UUID(ref) for ref in scope_refs]))
         .order_by(EventMetric.bucket)
-    ).all()
-    return [SeriesPoint(bucket=to_utc(bucket), count=count) for bucket, count in rows]
+    )
+    if scope_type == SCOPE_EVENT_TYPE:
+        query = query.where(EventMetric.event_id.is_(None))
+    series: dict[str, list[SeriesPoint]] = defaultdict(list)
+    for owner_id, bucket, count in session.execute(query).all():
+        series[str(owner_id)].append(SeriesPoint(bucket=to_utc(bucket), count=count))
+    return dict(series)
 
 
 @dataclass(frozen=True)
@@ -292,10 +320,12 @@ class ScopeScore:
     for a fractional metric, its volume floor applied). ``evaluation_start`` is
     the window start the scope was scored from: the caller's for a volume scope,
     widened onto the metric's own grid for a catalog metric. ``result`` is the
-    detector's answer, before the write step's drop hold.
+    detector's answer, before the write step's drop hold. ``history_from`` is the
+    oldest bucket the series was read from.
     """
 
     settings: AnomalyDetectionSettings
+    history_from: datetime
     evaluation_start: datetime
     result: DetectionResult
     timings: dict[datetime, str] = field(default_factory=dict)
@@ -316,6 +346,7 @@ def score_volume_scope(
     covered_buckets: set[datetime] | None,
     settling_buckets: int,
     max_count: float | None = None,
+    points: list[SeriesPoint] | None = None,
 ) -> ScopeScore:
     """Score one volume scope (project total, event type or event). Reads only.
 
@@ -325,6 +356,7 @@ def score_volume_scope(
     scope's stored MAX(count) from :func:`_scope_max_counts`; when it shows the
     series is provably silent under the resolved settings, nothing is loaded and
     the result is empty, which the write step still uses to clear the window.
+    ``points`` is the scope's series when the caller already read it in a batch.
 
     Never writes, flushes or alerts: the window rewrite, the drop hold and the
     detection counter belong to :func:`_replace_scope_anomalies`.
@@ -333,17 +365,19 @@ def score_volume_scope(
     if max_count is not None and is_provably_silent(max_count, scope_settings.min_expected_count):
         return ScopeScore(
             settings=scope_settings,
+            history_from=history_from,
             evaluation_start=evaluation_start,
             result=DetectionResult(anomalies=[]),
         )
-    points = _load_scope_points(
-        session,
-        scan_config_id=scan_config_id,
-        scope_type=scope_type,
-        scope_ref=scope_ref,
-        history_from=history_from,
-        time_to=evaluation_end,
-    )
+    if points is None:
+        points = _load_scope_points(
+            session,
+            scan_config_id=scan_config_id,
+            scope_type=scope_type,
+            scope_refs=[scope_ref],
+            history_from=history_from,
+            time_to=evaluation_end,
+        ).get(scope_ref, [])
     result = detect_anomalies(
         points,
         interval=interval,
@@ -355,6 +389,7 @@ def score_volume_scope(
     )
     return ScopeScore(
         settings=scope_settings,
+        history_from=history_from,
         evaluation_start=evaluation_start,
         result=result,
         timings=notification_timings(points, result, interval, scope_settings),
@@ -606,87 +641,72 @@ def _replace_scope_baselines(
         session.execute(pg_stmt)
 
 
+# (scope_ref, breakdown column, breakdown value, is_other)
+_BreakdownKey = tuple[str, str, str, bool]
+
+
 def _load_breakdown_scope_points(
     session: Session,
     *,
     scan_config_id: uuid.UUID,
     scope_type: str,
-    scope_ref: str,
-    breakdown_column: str,
-    breakdown_value: str,
-    is_other: bool,
+    keys: Sequence[_BreakdownKey],
     history_from: datetime,
     time_to: datetime,
-) -> list[SeriesPoint]:
-    query = (
-        select(EventMetricBreakdown.bucket, sa_func.sum(EventMetricBreakdown.count))
+) -> dict[_BreakdownKey, list[SeriesPoint]]:
+    """The stored series of several breakdown scopes of ONE type, in one query.
+
+    The project total is keyed by its scan config, which is also its scope ref. A
+    series with no stored row in the window has no entry.
+    """
+    owner: Any
+    rollup: list[ColumnElement[bool]] = []
+    if scope_type == SCOPE_PROJECT_TOTAL:
+        owner = EventMetricBreakdown.scan_config_id
+        rollup = [
+            EventMetricBreakdown.event_id.is_(None),
+            EventMetricBreakdown.event_type_id.is_not(None),
+        ]
+    elif scope_type == SCOPE_EVENT_TYPE:
+        owner = EventMetricBreakdown.event_type_id
+        rollup = [EventMetricBreakdown.event_id.is_(None)]
+    else:
+        owner = EventMetricBreakdown.event_id
+    identity = (
+        owner,
+        EventMetricBreakdown.breakdown_column,
+        EventMetricBreakdown.breakdown_value,
+    )
+    group = (*identity, EventMetricBreakdown.is_other, EventMetricBreakdown.bucket)
+    query: Select[*tuple[Any, ...]] = (
+        select(*group, sa_func.sum(EventMetricBreakdown.count))
         .where(
             EventMetricBreakdown.scan_config_id == scan_config_id,
-            EventMetricBreakdown.breakdown_column == breakdown_column,
-            EventMetricBreakdown.breakdown_value == breakdown_value,
-            EventMetricBreakdown.is_other.is_(is_other),
+            *rollup,
+            sa_tuple(*identity).in_(
+                sorted({(uuid.UUID(ref), column, value) for ref, column, value, _ in keys})
+            ),
             EventMetricBreakdown.bucket >= history_from,
             EventMetricBreakdown.bucket < time_to,
         )
-        .group_by(EventMetricBreakdown.bucket)
+        .group_by(*group)
         .order_by(EventMetricBreakdown.bucket)
     )
-
-    if scope_type == SCOPE_PROJECT_TOTAL:
-        query = query.where(
-            EventMetricBreakdown.event_id.is_(None),
-            EventMetricBreakdown.event_type_id.is_not(None),
+    series: dict[_BreakdownKey, list[SeriesPoint]] = defaultdict(list)
+    for owner_id, column, value, is_other, bucket, count in session.execute(query).all():
+        series[(str(owner_id), column, value, bool(is_other))].append(
+            SeriesPoint(bucket=to_utc(bucket), count=int(count))
         )
-    elif scope_type == SCOPE_EVENT_TYPE:
-        query = query.where(
-            EventMetricBreakdown.event_id.is_(None),
-            EventMetricBreakdown.event_type_id == uuid.UUID(scope_ref),
-        )
-    else:
-        query = query.where(EventMetricBreakdown.event_id == uuid.UUID(scope_ref))
-
-    rows = session.execute(query).all()
-    return [SeriesPoint(bucket=to_utc(bucket), count=int(count)) for bucket, count in rows]
+    return dict(series)
 
 
-def _load_platform_ratio_points(
-    session: Session,
-    *,
-    scan_config_id: uuid.UUID,
-    scope_type: str,
-    scope_ref: str,
-    breakdown_column: str,
-    breakdown_value: str,
-    is_other: bool,
-    history_from: datetime,
-    time_to: datetime,
-    covered_buckets: set[datetime] | None = None,
-    total_points: list[SeriesPoint] | None = None,
+def _platform_ratio_points(
+    breakdown_points: Sequence[SeriesPoint],
+    total_points: Sequence[SeriesPoint],
+    covered_buckets: set[datetime] | None,
 ) -> list[SeriesPoint]:
-    breakdown_points = _load_breakdown_scope_points(
-        session,
-        scan_config_id=scan_config_id,
-        scope_type=scope_type,
-        scope_ref=scope_ref,
-        breakdown_column=breakdown_column,
-        breakdown_value=breakdown_value,
-        is_other=is_other,
-        history_from=history_from,
-        time_to=time_to,
-    )
+    """One platform's share of its scope's total, per bucket with volume."""
     breakdown_by_bucket = {point.bucket: point.count for point in breakdown_points}
-    # The scope TOTAL is the same series for every breakdown value of that scope,
-    # so the caller may hand in a cached copy instead of re-reading ~500 rows once
-    # per platform value.
-    if total_points is None:
-        total_points = _load_scope_points(
-            session,
-            scan_config_id=scan_config_id,
-            scope_type=scope_type,
-            scope_ref=scope_ref,
-            history_from=history_from,
-            time_to=time_to,
-        )
     return [
         SeriesPoint(
             bucket=point.bucket,
@@ -866,14 +886,13 @@ def _breakdown_scope_max_counts(
     scope_type: str,
     history_from: datetime,
     time_to: datetime,
-) -> dict[tuple[uuid.UUID, str, str, bool], float]:
+) -> dict[_BreakdownKey, float]:
     """MAX(count) per breakdown series over the detection history window, in one query.
 
     The breakdown twin of ``_scope_max_counts``. ``detect_anomalies``
     already early-exits on a provably-silent count series, but only AFTER the
-    caller has loaded that series' ~500-bucket history — one query per silent
-    (scope, column, value) triple, on every run, on a project that may have
-    hundreds of them. Event and event-type breakdown series carry exactly one
+    caller has loaded that series' ~500-bucket history, on a project that may
+    have hundreds of silent ones. Event and event-type breakdown series carry exactly one
     stored row per bucket (``uq_event_metric_breakdown_config_event_bucket_value``
     / ``..._type_bucket_value``), so this stored-row MAX is precisely the max the
     detector sees once the grid is zero-filled — the skip is exact, not a
@@ -912,7 +931,7 @@ def _breakdown_scope_max_counts(
     # ``id_column.is_not(None)`` above already drops NULL scope ids; the guard
     # only tells the type checker so.
     return {
-        (scope_id, column, value, bool(is_other)): float(max_count)
+        (str(scope_id), column, value, bool(is_other)): float(max_count)
         for scope_id, column, value, is_other, max_count in rows
         if scope_id is not None
     }
@@ -1112,6 +1131,51 @@ def _collect_breakdown_scope_keys(
     return keys
 
 
+def _breakdown_keys(
+    session: Session,
+    config: ScanConfig,
+    scope_type: str,
+    *,
+    history_from: datetime,
+    evaluation_start: datetime,
+    evaluation_end: datetime,
+    app_version_column: str | None = None,
+    kind: MetricBreakdownAnomalyKind = MetricBreakdownAnomalyKind.volume,
+    breakdown_column: str | None = None,
+    unscored_column: str | None = None,
+) -> list[_BreakdownKey]:
+    """:func:`_collect_breakdown_scope_keys` by scope ref, in a stable order."""
+    keys: list[_BreakdownKey] = []
+    for event_id, event_type_id, column, value, is_other in _collect_breakdown_scope_keys(
+        session,
+        scan_config_id=config.id,
+        history_from=history_from,
+        evaluation_start=evaluation_start,
+        evaluation_end=evaluation_end,
+        scope_type=scope_type,
+        app_version_column=app_version_column,
+        kind=kind,
+        breakdown_column=breakdown_column,
+        unscored_column=unscored_column,
+    ):
+        owner_id = {
+            SCOPE_PROJECT_TOTAL: config.id,
+            SCOPE_EVENT_TYPE: event_type_id,
+            SCOPE_EVENT: event_id,
+        }[scope_type]
+        if owner_id is not None:
+            keys.append((str(owner_id), column, value, is_other))
+    return sorted(keys)
+
+
+def _stored_scope_ids(scope_type: str, scope_ref: str) -> tuple[uuid.UUID | None, uuid.UUID | None]:
+    """The ``(event_id, event_type_id)`` a volume or breakdown anomaly row carries."""
+    if scope_type == SCOPE_PROJECT_TOTAL:
+        return None, None
+    owner_id = uuid.UUID(scope_ref)
+    return (owner_id, None) if scope_type == SCOPE_EVENT else (None, owner_id)
+
+
 def _metric_grid_population(grid: MetricGrid | None) -> ColumnExpressionArgument[bool]:
     """The ``MetricValue`` rows that ARE this metric's series.
 
@@ -1225,7 +1289,7 @@ CoverageMemo = dict[tuple[uuid.UUID, timedelta, datetime], set[datetime]]
 
 def _metric_covered_buckets(
     session: Session,
-    config: ScanConfig,
+    config: ScanConfig | None,
     *,
     metric: MetricDefinition,
     grid: MetricGrid,
@@ -1294,7 +1358,7 @@ def _metric_covered_buckets(
         return None
     covered: set[datetime] = set()
     for source_id in source_ids:
-        if source_id == config.id and grid.interval == config.interval:
+        if config is not None and source_id == config.id and grid.interval == config.interval:
             if scan_covered_buckets is None:
                 return None
             covered |= scan_covered_buckets
@@ -1430,7 +1494,7 @@ def _purge_disabled_metric_scope(
 
 def score_catalog_metric(
     session: Session,
-    config: ScanConfig,
+    config: ScanConfig | None,
     *,
     metric: MetricDefinition,
     grid: MetricGrid | None,
@@ -1451,7 +1515,8 @@ def score_catalog_metric(
     the write step must rewrite. ``evaluation_start``, ``evaluation_end`` and
     ``scan_covered_buckets`` must already be aware UTC (see
     :func:`_canonical_window`). ``coverage_memo`` is an in-memory cache shared
-    across the metrics of one pass (:func:`_metric_covered_buckets`).
+    across the metrics of one pass (:func:`_metric_covered_buckets`). ``config``
+    is the running scan, ``None`` when no scan is running.
 
     Never writes, flushes or alerts.
     """
@@ -1516,12 +1581,32 @@ def score_catalog_metric(
     )
     return ScopeScore(
         settings=metric_settings,
+        history_from=history_from,
         evaluation_start=metric_evaluation_start,
         result=result,
         timings=notification_timings(points, result, interval_spec.delta, metric_settings)
         if count_shaped
         else {},
     )
+
+
+def _holding_config_ids(
+    session: Session, config: ScanConfig, *, hold_drops: bool
+) -> set[uuid.UUID]:
+    """The project's scans whose source is late: ``config`` as told, others as stored."""
+    now = datetime.now(UTC)
+    settling = load_settling_delay(session, config.project_id)
+    others = session.execute(
+        select(ScanConfig).where(
+            ScanConfig.project_id == config.project_id, ScanConfig.id != config.id
+        )
+    ).scalars()
+    holding = {
+        other.id for other in others if is_holding(compute_freshness(other, now, settling=settling))
+    }
+    if hold_drops:
+        holding.add(config.id)
+    return holding
 
 
 def _recalculate_project_metric_anomalies(
@@ -1534,6 +1619,8 @@ def _recalculate_project_metric_anomalies(
     evaluation_end: datetime,
     scan_covered_buckets: set[datetime] | None = None,
     settling_delay: timedelta = NO_INGESTION_SETTLING,
+    hold_drops: bool = False,
+    held: list[int] | None = None,
 ) -> int:
     """Detect anomalies over the project's MONITORED catalog metric series.
 
@@ -1563,6 +1650,10 @@ def _recalculate_project_metric_anomalies(
     applied to a different grid silently decimates the series it is scored from
     and a single source's set does not describe a series summed over several.
 
+    A metric's drops are held while ANY scan it is summed from is late, because
+    every scan's run rescores it. ``hold_drops`` is the RUNNING scan's verdict;
+    the other sources are judged here on their stored freshness facts.
+
     Both the window and ``scan_covered_buckets`` are stamped onto the aware-UTC
     comparison convention on entry; this pass is reachable directly, not only
     through :func:`_recalculate_metric_anomalies`.
@@ -1578,6 +1669,7 @@ def _recalculate_project_metric_anomalies(
         ).scalars()
     )
     detected = 0
+    holding = _holding_config_ids(session, config, hold_drops=hold_drops)
     # Coverage recomputed for a source config that is not the running scan,
     # memoized so a project whose metrics share a source pays one pair of
     # queries rather than one per metric.
@@ -1611,6 +1703,17 @@ def _recalculate_project_metric_anomalies(
         )
         if score is None:
             continue
+        source_ids = (
+            _metric_source_config_ids(
+                session,
+                metric_definition_id=metric.id,
+                grid=grids.get(metric.id),
+                history_from=score.history_from,
+                time_to=evaluation_end,
+            )
+            if holding
+            else []
+        )
         detected += _replace_scope_anomalies(
             session,
             scan_config_id=None,
@@ -1622,8 +1725,90 @@ def _recalculate_project_metric_anomalies(
             event_type_id=None,
             anomalies=score.result.anomalies,
             timings=score.timings,
+            hold_drops=not holding.isdisjoint(source_ids),
+            held=held,
             suppressed_ranges=score.result.suppressed_ranges,
         )
+    return detected
+
+
+def recalculate_collected_metric_anomalies(
+    session: Session,
+    metric_definition_id: uuid.UUID,
+    *,
+    now: datetime | None = None,
+) -> int:
+    """Re-score one ``fact`` or ``sql`` metric after its own collection.
+
+    These metrics collect on their own schedule, so a project may have no scan
+    to score them. An ``event_composition`` metric always has a source scan and
+    is left to that scan's pass: it is not collected while its events are
+    silent, so its own collection would never see the drop.
+
+    The window ends at the newest bucket that is both collected and settled.
+    Buckets after it are not rewritten, so a signal a scan already stored there
+    survives. Flushes; the caller commits.
+    """
+    metric = session.get(MetricDefinition, metric_definition_id)
+    if metric is None or metric.kind == MetricKind.event_composition:
+        return 0
+    lock_project_anomalies(session, metric.project_id)
+    project_settings = _get_project_anomaly_settings(session, metric.project_id)
+    if project_settings is None or not project_settings.anomaly_detection_enabled:
+        session.execute(
+            delete(MetricAnomaly).where(
+                MetricAnomaly.scan_config_id.is_(None),
+                MetricAnomaly.scope_type == SCOPE_METRIC,
+                MetricAnomaly.scope_ref == str(metric.id),
+            )
+        )
+        return 0
+    if (
+        not is_metric_monitored(metric)
+        or metric.interval is None
+        or metric.last_collection_window_to is None
+    ):
+        return 0
+
+    interval_spec = get_interval(metric.interval)
+    settled_at = (now or datetime.now(UTC)) - load_settling_delay(session, metric.project_id)
+    evaluation_end = min(
+        floor_to_bucket(settled_at, metric.interval), to_utc(metric.last_collection_window_to)
+    )
+    evaluation_start = evaluation_end - interval_spec.delta * ANOMALY_TRAILING_REEVAL_BUCKETS
+    score: ScopeScore | None = None
+    if project_settings.detect_metrics:
+        score = score_catalog_metric(
+            session,
+            None,
+            metric=metric,
+            grid=_resolve_metric_grid(session, metric),
+            settings=_build_anomaly_settings(project_settings),
+            overrides=_load_scope_overrides(
+                session, project_id=metric.project_id, scan_config_id=None
+            ),
+            evaluation_start=evaluation_start,
+            evaluation_end=evaluation_end,
+            scan_covered_buckets=None,
+            # Already applied to ``evaluation_end``.
+            settling_delay=NO_INGESTION_SETTLING,
+            coverage_memo={},
+        )
+    detected = _replace_scope_anomalies(
+        session,
+        scan_config_id=None,
+        scope_type=SCOPE_METRIC,
+        scope_ref=str(metric.id),
+        evaluation_start=evaluation_start,
+        evaluation_end=evaluation_end,
+        event_id=None,
+        event_type_id=None,
+        anomalies=score.result.anomalies if score is not None else [],
+        timings=score.timings if score is not None else None,
+        suppressed_ranges=score.result.suppressed_ranges if score is not None else (),
+    )
+    session.flush()
+    retag_planned_anomalies(session, metric.project_id)
     return detected
 
 
@@ -1814,6 +1999,7 @@ def _recalculate_metric_anomalies(
     # naive window and a hand-built naive coverage set. Stamp both once here.
     evaluation_start, evaluation_end = _canonical_window(evaluation_start, evaluation_end)
     covered_buckets = _canonical_covered(covered_buckets)
+    lock_project_anomalies(session, config.project_id)
     project_settings = _get_project_anomaly_settings(session, config.project_id)
     if project_settings is None or not project_settings.anomaly_detection_enabled:
         session.execute(delete(MetricAnomaly).where(MetricAnomaly.scan_config_id == config.id))
@@ -1847,194 +2033,110 @@ def _recalculate_metric_anomalies(
     )
     anomalies_detected = 0
 
-    if project_settings.detect_project_total:
-        total_score = score_volume_scope(
-            session,
-            scan_config_id=config.id,
-            scope_type=SCOPE_PROJECT_TOTAL,
-            scope_ref=str(config.id),
-            settings=settings,
-            overrides=overrides,
-            interval=interval_spec.delta,
-            history_from=history_from,
-            evaluation_start=evaluation_start,
-            evaluation_end=evaluation_end,
-            covered_buckets=covered_buckets,
-            settling_buckets=settling_buckets,
-        )
-        total_result = total_score.result
-        anomalies_detected += _replace_scope_anomalies(
-            session,
-            scan_config_id=config.id,
-            scope_type=SCOPE_PROJECT_TOTAL,
-            scope_ref=str(config.id),
-            evaluation_start=evaluation_start,
-            evaluation_end=evaluation_end,
-            event_id=None,
-            event_type_id=None,
-            anomalies=total_result.anomalies,
-            timings=total_score.timings,
-            hold_drops=hold_drops,
-            held=held,
-            suppressed_ranges=total_result.suppressed_ranges,
-            baselines=total_result.baselines,
-        )
-    else:
-        session.execute(
-            delete(MetricAnomaly).where(
-                MetricAnomaly.scan_config_id == config.id,
-                MetricAnomaly.scope_type == SCOPE_PROJECT_TOTAL,
-                MetricAnomaly.bucket >= evaluation_start,
-                MetricAnomaly.bucket < evaluation_end,
+    for scope_type, enabled in (
+        (SCOPE_PROJECT_TOTAL, project_settings.detect_project_total),
+        (SCOPE_EVENT_TYPE, project_settings.detect_event_types),
+        (SCOPE_EVENT, events_are_scored(project_settings)),
+    ):
+        if not enabled:
+            stored: tuple[type[MetricAnomaly] | type[MetricBaseline], ...] = (
+                MetricAnomaly,
+                MetricBaseline,
             )
-        )
-        session.execute(
-            delete(MetricBaseline).where(
-                MetricBaseline.scan_config_id == config.id,
-                MetricBaseline.scope_type == SCOPE_PROJECT_TOTAL,
-                MetricBaseline.bucket >= evaluation_start,
-                MetricBaseline.bucket < evaluation_end,
-            )
-        )
+            for model in stored:
+                session.execute(
+                    delete(model).where(
+                        model.scan_config_id == config.id,
+                        model.scope_type == scope_type,
+                        model.bucket >= evaluation_start,
+                        model.bucket < evaluation_end,
+                    )
+                )
+            continue
 
-    if project_settings.detect_event_types:
-        type_max_counts = _scope_max_counts(
-            session,
-            scan_config_id=config.id,
-            scope_type=SCOPE_EVENT_TYPE,
-            history_from=history_from,
-            time_to=evaluation_end,
-        )
-        for event_type_id in _collect_scope_ids(
-            session,
-            scan_config_id=config.id,
-            history_from=history_from,
-            evaluation_start=evaluation_start,
-            evaluation_end=evaluation_end,
-            scope_type=SCOPE_EVENT_TYPE,
-        ):
-            scope_ref = str(event_type_id)
-            # Provably silent: the detector would early-exit on this series
-            # anyway, so the scorer skips loading its history and returns no
-            # anomalies — the replace below still runs so stale window rows age
-            # out.
-            type_score = score_volume_scope(
-                session,
-                scan_config_id=config.id,
-                scope_type=SCOPE_EVENT_TYPE,
-                scope_ref=scope_ref,
-                settings=settings,
-                overrides=overrides,
-                interval=interval_spec.delta,
-                history_from=history_from,
-                evaluation_start=evaluation_start,
-                evaluation_end=evaluation_end,
-                covered_buckets=covered_buckets,
-                settling_buckets=settling_buckets,
-                max_count=type_max_counts.get(event_type_id, 0.0),
+        # The project total sums across event types, so no per-row MAX bounds it.
+        max_counts: dict[str, float] | None = None
+        scope_refs = [str(config.id)]
+        if scope_type != SCOPE_PROJECT_TOTAL:
+            max_counts = {
+                str(scope_id): max_count
+                for scope_id, max_count in _scope_max_counts(
+                    session,
+                    scan_config_id=config.id,
+                    scope_type=scope_type,
+                    history_from=history_from,
+                    time_to=evaluation_end,
+                ).items()
+            }
+            scope_refs = sorted(
+                str(scope_id)
+                for scope_id in _collect_scope_ids(
+                    session,
+                    scan_config_id=config.id,
+                    history_from=history_from,
+                    evaluation_start=evaluation_start,
+                    evaluation_end=evaluation_end,
+                    scope_type=scope_type,
+                )
             )
-            type_result = type_score.result
-            anomalies_detected += _replace_scope_anomalies(
-                session,
-                scan_config_id=config.id,
-                scope_type=SCOPE_EVENT_TYPE,
-                scope_ref=scope_ref,
-                evaluation_start=evaluation_start,
-                evaluation_end=evaluation_end,
-                event_id=None,
-                event_type_id=event_type_id,
-                anomalies=type_result.anomalies,
-                timings=type_score.timings,
-                hold_drops=hold_drops,
-                held=held,
-                suppressed_ranges=type_result.suppressed_ranges,
-                baselines=type_result.baselines,
+        for batch in batched(scope_refs, _SERIES_BATCH, strict=False):
+            # A provably silent scope loads nothing and scores empty; the replace
+            # below still runs for it, so its stale window rows age out.
+            audible = [
+                ref
+                for ref in batch
+                if max_counts is None
+                or not is_provably_silent(
+                    max_counts.get(ref, 0.0),
+                    _scope_settings(settings, overrides, scope_type, ref).min_expected_count,
+                )
+            ]
+            series = (
+                _load_scope_points(
+                    session,
+                    scan_config_id=config.id,
+                    scope_type=scope_type,
+                    scope_refs=audible,
+                    history_from=history_from,
+                    time_to=evaluation_end,
+                )
+                if audible
+                else {}
             )
-    else:
-        session.execute(
-            delete(MetricAnomaly).where(
-                MetricAnomaly.scan_config_id == config.id,
-                MetricAnomaly.scope_type == SCOPE_EVENT_TYPE,
-                MetricAnomaly.bucket >= evaluation_start,
-                MetricAnomaly.bucket < evaluation_end,
-            )
-        )
-        session.execute(
-            delete(MetricBaseline).where(
-                MetricBaseline.scan_config_id == config.id,
-                MetricBaseline.scope_type == SCOPE_EVENT_TYPE,
-                MetricBaseline.bucket >= evaluation_start,
-                MetricBaseline.bucket < evaluation_end,
-            )
-        )
-
-    if events_are_scored(project_settings):
-        event_max_counts = _scope_max_counts(
-            session,
-            scan_config_id=config.id,
-            scope_type=SCOPE_EVENT,
-            history_from=history_from,
-            time_to=evaluation_end,
-        )
-        for event_id in _collect_scope_ids(
-            session,
-            scan_config_id=config.id,
-            history_from=history_from,
-            evaluation_start=evaluation_start,
-            evaluation_end=evaluation_end,
-            scope_type=SCOPE_EVENT,
-        ):
-            scope_ref = str(event_id)
-            # Provably silent: see the event-type loop above.
-            event_score = score_volume_scope(
-                session,
-                scan_config_id=config.id,
-                scope_type=SCOPE_EVENT,
-                scope_ref=scope_ref,
-                settings=settings,
-                overrides=overrides,
-                interval=interval_spec.delta,
-                history_from=history_from,
-                evaluation_start=evaluation_start,
-                evaluation_end=evaluation_end,
-                covered_buckets=covered_buckets,
-                settling_buckets=settling_buckets,
-                max_count=event_max_counts.get(event_id, 0.0),
-            )
-            event_result = event_score.result
-            anomalies_detected += _replace_scope_anomalies(
-                session,
-                scan_config_id=config.id,
-                scope_type=SCOPE_EVENT,
-                scope_ref=scope_ref,
-                evaluation_start=evaluation_start,
-                evaluation_end=evaluation_end,
-                event_id=event_id,
-                event_type_id=None,
-                anomalies=event_result.anomalies,
-                timings=event_score.timings,
-                hold_drops=hold_drops,
-                held=held,
-                suppressed_ranges=event_result.suppressed_ranges,
-                baselines=event_result.baselines,
-            )
-    else:
-        session.execute(
-            delete(MetricAnomaly).where(
-                MetricAnomaly.scan_config_id == config.id,
-                MetricAnomaly.scope_type == SCOPE_EVENT,
-                MetricAnomaly.bucket >= evaluation_start,
-                MetricAnomaly.bucket < evaluation_end,
-            )
-        )
-        session.execute(
-            delete(MetricBaseline).where(
-                MetricBaseline.scan_config_id == config.id,
-                MetricBaseline.scope_type == SCOPE_EVENT,
-                MetricBaseline.bucket >= evaluation_start,
-                MetricBaseline.bucket < evaluation_end,
-            )
-        )
+            for scope_ref in batch:
+                score = score_volume_scope(
+                    session,
+                    scan_config_id=config.id,
+                    scope_type=scope_type,
+                    scope_ref=scope_ref,
+                    settings=settings,
+                    overrides=overrides,
+                    interval=interval_spec.delta,
+                    history_from=history_from,
+                    evaluation_start=evaluation_start,
+                    evaluation_end=evaluation_end,
+                    covered_buckets=covered_buckets,
+                    settling_buckets=settling_buckets,
+                    max_count=None if max_counts is None else max_counts.get(scope_ref, 0.0),
+                    points=series.get(scope_ref, []),
+                )
+                event_id, event_type_id = _stored_scope_ids(scope_type, scope_ref)
+                anomalies_detected += _replace_scope_anomalies(
+                    session,
+                    scan_config_id=config.id,
+                    scope_type=scope_type,
+                    scope_ref=scope_ref,
+                    evaluation_start=evaluation_start,
+                    evaluation_end=evaluation_end,
+                    event_id=event_id,
+                    event_type_id=event_type_id,
+                    anomalies=score.result.anomalies,
+                    timings=score.timings,
+                    hold_drops=hold_drops,
+                    held=held,
+                    suppressed_ranges=score.result.suppressed_ranges,
+                    baselines=score.result.baselines,
+                )
 
     if catalog_metrics and project_settings.detect_metrics:
         anomalies_detected += _recalculate_project_metric_anomalies(
@@ -2046,6 +2148,8 @@ def _recalculate_metric_anomalies(
             evaluation_end=evaluation_end,
             scan_covered_buckets=covered_buckets,
             settling_delay=settling_delay,
+            hold_drops=hold_drops,
+            held=held,
         )
     elif catalog_metrics:
         _purge_disabled_metric_scope(
@@ -2132,98 +2236,75 @@ def _recalculate_platform_parity_anomalies(
             )
             continue
 
-        keys = _collect_breakdown_scope_keys(
+        keys = _breakdown_keys(
             session,
-            scan_config_id=config.id,
+            config,
+            scope_type,
             history_from=history_from,
             evaluation_start=evaluation_start,
             evaluation_end=evaluation_end,
-            scope_type=scope_type,
             kind=MetricBreakdownAnomalyKind.parity,
             breakdown_column=platform_column,
         )
-        # One scope's total series is shared by all of its platform values.
-        totals_by_scope: dict[str, list[SeriesPoint]] = {}
-        for event_id, event_type_id, column, value, is_other in keys:
-            if column != platform_column:
-                continue
-            if scope_type == SCOPE_PROJECT_TOTAL:
-                scope_ref = str(config.id)
-                stored_event_id = None
-                stored_event_type_id = None
-            elif scope_type == SCOPE_EVENT_TYPE:
-                if event_type_id is None:
+        for batch in batched(keys, _SERIES_BATCH, strict=False):
+            totals = _load_scope_points(
+                session,
+                scan_config_id=config.id,
+                scope_type=scope_type,
+                scope_refs=sorted({key[0] for key in batch}),
+                history_from=history_from,
+                time_to=evaluation_end,
+            )
+            series = _load_breakdown_scope_points(
+                session,
+                scan_config_id=config.id,
+                scope_type=scope_type,
+                keys=batch,
+                history_from=history_from,
+                time_to=evaluation_end,
+            )
+            for key in batch:
+                scope_ref, column, value, is_other = key
+                event_id, event_type_id = _stored_scope_ids(scope_type, scope_ref)
+                points = _platform_ratio_points(
+                    series.get(key, []), totals.get(scope_ref, []), covered_buckets
+                )
+                # A parity ratio that is zero in most buckets is a platform-EXCLUSIVE
+                # event, not a platform imbalance. Scoring it flagged every bucket
+                # where the other platform emitted even once: the ratio path runs at
+                # min_expected_count=0 by design, so no volume gate stops it, and a
+                # near-zero baseline made the deviation look enormous.
+                # Require a real two-platform history before the
+                # comparison means anything.
+                if sum(1 for point in points if point.count) < _PARITY_MIN_NONZERO_BUCKETS:
                     continue
-                scope_ref = str(event_type_id)
-                stored_event_id = None
-                stored_event_type_id = event_type_id
-            else:
-                if event_id is None:
-                    continue
-                scope_ref = str(event_id)
-                stored_event_id = event_id
-                stored_event_type_id = None
-
-            total_points = totals_by_scope.get(scope_ref)
-            if total_points is None:
-                total_points = _load_scope_points(
+                detected += _replace_scope_breakdown_anomalies(
                     session,
                     scan_config_id=config.id,
                     scope_type=scope_type,
                     scope_ref=scope_ref,
-                    history_from=history_from,
-                    time_to=evaluation_end,
-                )
-                totals_by_scope[scope_ref] = total_points
-            points = _load_platform_ratio_points(
-                session,
-                scan_config_id=config.id,
-                scope_type=scope_type,
-                scope_ref=scope_ref,
-                breakdown_column=platform_column,
-                breakdown_value=value,
-                is_other=is_other,
-                history_from=history_from,
-                time_to=evaluation_end,
-                covered_buckets=covered_buckets,
-                total_points=total_points,
-            )
-            # A parity ratio that is zero in most buckets is a platform-EXCLUSIVE
-            # event, not a platform imbalance. Scoring it flagged every bucket
-            # where the other platform emitted even once: the ratio path runs at
-            # min_expected_count=0 by design, so no volume gate stops it, and a
-            # near-zero baseline made the deviation look enormous.
-            # Require a real two-platform history before the
-            # comparison means anything.
-            if sum(1 for point in points if point.count) < _PARITY_MIN_NONZERO_BUCKETS:
-                continue
-            detected += _replace_scope_breakdown_anomalies(
-                session,
-                scan_config_id=config.id,
-                scope_type=scope_type,
-                scope_ref=scope_ref,
-                breakdown_column=platform_column,
-                breakdown_value=value,
-                is_other=is_other,
-                evaluation_start=evaluation_start,
-                evaluation_end=evaluation_end,
-                event_id=stored_event_id,
-                event_type_id=stored_event_type_id,
-                # No ``suppressed_ranges`` to thread: a parity ratio is
-                # fractional, so ``fill_gaps=False`` and ``detect_anomalies``
-                # returns before ``_collapse_outage_runs`` ever runs. This lane
-                # can only ever hand back an empty tuple.
-                anomalies=detect_anomalies(
-                    points,
-                    interval=interval_spec.delta,
+                    breakdown_column=column,
+                    breakdown_value=value,
+                    is_other=is_other,
                     evaluation_start=evaluation_start,
                     evaluation_end=evaluation_end,
-                    settings=ratio_settings,
-                    fill_gaps=False,
-                    settling_buckets=settling_buckets,
-                ).anomalies,
-                kind=MetricBreakdownAnomalyKind.parity,
-            )
+                    event_id=event_id,
+                    event_type_id=event_type_id,
+                    # No ``suppressed_ranges`` to thread: a parity ratio is
+                    # fractional, so ``fill_gaps=False`` and ``detect_anomalies``
+                    # returns before ``_collapse_outage_runs`` ever runs. This lane
+                    # can only ever hand back an empty tuple.
+                    anomalies=detect_anomalies(
+                        points,
+                        interval=interval_spec.delta,
+                        evaluation_start=evaluation_start,
+                        evaluation_end=evaluation_end,
+                        settings=ratio_settings,
+                        fill_gaps=False,
+                        settling_buckets=settling_buckets,
+                    ).anomalies,
+                    kind=MetricBreakdownAnomalyKind.parity,
+                )
     return detected
 
 
@@ -2257,7 +2338,7 @@ def _recalculate_metric_breakdown_anomalies(
     if not config.interval or (
         not config.metric_breakdown_columns
         and (not config.platform_column or unscored_platform)
-        and not _scan_has_event_level_breakdown_columns(session, config.id)
+        and not _project_has_event_breakdown_columns(session, config.project_id)
     ):
         session.execute(
             delete(MetricBreakdownAnomaly).where(MetricBreakdownAnomaly.scan_config_id == config.id)
@@ -2295,187 +2376,81 @@ def _recalculate_metric_breakdown_anomalies(
     history_from = _current_grid_history_from(config, history_from)
     anomalies_detected = 0
 
-    if project_settings.detect_project_total:
-        for _event_id, _event_type_id, column, value, is_other in _collect_breakdown_scope_keys(
-            session,
-            scan_config_id=config.id,
-            history_from=history_from,
-            evaluation_start=evaluation_start,
-            evaluation_end=evaluation_end,
-            scope_type=SCOPE_PROJECT_TOTAL,
-            app_version_column=app_version_column,
-            unscored_column=unscored_platform,
-        ):
-            points = _load_breakdown_scope_points(
+    for scope_type, enabled in (
+        (SCOPE_PROJECT_TOTAL, project_settings.detect_project_total),
+        (SCOPE_EVENT_TYPE, project_settings.detect_event_types),
+        (SCOPE_EVENT, project_settings.detect_events),
+    ):
+        if not enabled:
+            session.execute(
+                delete(MetricBreakdownAnomaly).where(
+                    MetricBreakdownAnomaly.scan_config_id == config.id,
+                    MetricBreakdownAnomaly.scope_type == scope_type,
+                    MetricBreakdownAnomaly.bucket >= evaluation_start,
+                    MetricBreakdownAnomaly.bucket < evaluation_end,
+                )
+            )
+            continue
+
+        # The project total sums across event types, so no per-row MAX bounds it.
+        max_counts = (
+            None
+            if scope_type == SCOPE_PROJECT_TOTAL
+            else _breakdown_scope_max_counts(
                 session,
                 scan_config_id=config.id,
-                scope_type=SCOPE_PROJECT_TOTAL,
-                scope_ref=str(config.id),
-                breakdown_column=column,
-                breakdown_value=value,
-                is_other=is_other,
+                scope_type=scope_type,
                 history_from=history_from,
                 time_to=evaluation_end,
             )
-            total_result = detect_anomalies(
-                points,
-                interval=interval_spec.delta,
-                evaluation_start=evaluation_start,
-                evaluation_end=evaluation_end,
-                settings=settings,
-                covered_buckets=covered_buckets,
-                settling_buckets=settling_buckets,
-            )
-            anomalies_detected += _replace_scope_breakdown_anomalies(
-                session,
-                scan_config_id=config.id,
-                scope_type=SCOPE_PROJECT_TOTAL,
-                scope_ref=str(config.id),
-                breakdown_column=column,
-                breakdown_value=value,
-                is_other=is_other,
-                evaluation_start=evaluation_start,
-                evaluation_end=evaluation_end,
-                event_id=None,
-                event_type_id=None,
-                anomalies=total_result.anomalies,
-                hold_drops=hold_drops,
-                held=held,
-                suppressed_ranges=total_result.suppressed_ranges,
-            )
-    else:
-        session.execute(
-            delete(MetricBreakdownAnomaly).where(
-                MetricBreakdownAnomaly.scan_config_id == config.id,
-                MetricBreakdownAnomaly.scope_type == SCOPE_PROJECT_TOTAL,
-                MetricBreakdownAnomaly.bucket >= evaluation_start,
-                MetricBreakdownAnomaly.bucket < evaluation_end,
-            )
         )
-
-    if project_settings.detect_event_types:
-        type_breakdown_max = _breakdown_scope_max_counts(
+        keys = _breakdown_keys(
             session,
-            scan_config_id=config.id,
-            scope_type=SCOPE_EVENT_TYPE,
-            history_from=history_from,
-            time_to=evaluation_end,
-        )
-        for _event_id, event_type_id, column, value, is_other in _collect_breakdown_scope_keys(
-            session,
-            scan_config_id=config.id,
+            config,
+            scope_type,
             history_from=history_from,
             evaluation_start=evaluation_start,
             evaluation_end=evaluation_end,
-            scope_type=SCOPE_EVENT_TYPE,
             app_version_column=app_version_column,
             unscored_column=unscored_platform,
-        ):
-            if event_type_id is None:
-                continue
-            scope_ref = str(event_type_id)
-            # Provably silent (extended to breakdowns):
-            # the detector would early-exit on this series anyway, so skip loading
-            # its history — but still run the replace with no anomalies so stale
-            # window rows age out.
-            if is_provably_silent(
-                type_breakdown_max.get((event_type_id, column, value, is_other), 0.0),
-                settings.min_expected_count,
-            ):
-                anomalies_detected += _replace_scope_breakdown_anomalies(
+        )
+        for batch in batched(keys, _SERIES_BATCH, strict=False):
+            # A provably silent series loads nothing and is replaced with no
+            # anomalies, so its stale window rows age out.
+            audible = [
+                key
+                for key in batch
+                if max_counts is None
+                or not is_provably_silent(max_counts.get(key, 0.0), settings.min_expected_count)
+            ]
+            series = (
+                _load_breakdown_scope_points(
                     session,
                     scan_config_id=config.id,
-                    scope_type=SCOPE_EVENT_TYPE,
-                    scope_ref=scope_ref,
-                    breakdown_column=column,
-                    breakdown_value=value,
-                    is_other=is_other,
+                    scope_type=scope_type,
+                    keys=audible,
+                    history_from=history_from,
+                    time_to=evaluation_end,
+                )
+                if audible
+                else {}
+            )
+            for key in batch:
+                scope_ref, column, value, is_other = key
+                result = detect_anomalies(
+                    series.get(key, []),
+                    interval=interval_spec.delta,
                     evaluation_start=evaluation_start,
                     evaluation_end=evaluation_end,
-                    event_id=None,
-                    event_type_id=event_type_id,
-                    anomalies=[],
-                    hold_drops=hold_drops,
-                    held=held,
+                    settings=settings,
+                    covered_buckets=covered_buckets,
+                    settling_buckets=settling_buckets,
                 )
-                continue
-            points = _load_breakdown_scope_points(
-                session,
-                scan_config_id=config.id,
-                scope_type=SCOPE_EVENT_TYPE,
-                scope_ref=scope_ref,
-                breakdown_column=column,
-                breakdown_value=value,
-                is_other=is_other,
-                history_from=history_from,
-                time_to=evaluation_end,
-            )
-            type_result = detect_anomalies(
-                points,
-                interval=interval_spec.delta,
-                evaluation_start=evaluation_start,
-                evaluation_end=evaluation_end,
-                settings=settings,
-                covered_buckets=covered_buckets,
-                settling_buckets=settling_buckets,
-            )
-            anomalies_detected += _replace_scope_breakdown_anomalies(
-                session,
-                scan_config_id=config.id,
-                scope_type=SCOPE_EVENT_TYPE,
-                scope_ref=scope_ref,
-                breakdown_column=column,
-                breakdown_value=value,
-                is_other=is_other,
-                evaluation_start=evaluation_start,
-                evaluation_end=evaluation_end,
-                event_id=None,
-                event_type_id=event_type_id,
-                anomalies=type_result.anomalies,
-                hold_drops=hold_drops,
-                held=held,
-                suppressed_ranges=type_result.suppressed_ranges,
-            )
-    else:
-        session.execute(
-            delete(MetricBreakdownAnomaly).where(
-                MetricBreakdownAnomaly.scan_config_id == config.id,
-                MetricBreakdownAnomaly.scope_type == SCOPE_EVENT_TYPE,
-                MetricBreakdownAnomaly.bucket >= evaluation_start,
-                MetricBreakdownAnomaly.bucket < evaluation_end,
-            )
-        )
-
-    if project_settings.detect_events:
-        event_breakdown_max = _breakdown_scope_max_counts(
-            session,
-            scan_config_id=config.id,
-            scope_type=SCOPE_EVENT,
-            history_from=history_from,
-            time_to=evaluation_end,
-        )
-        for event_id, _event_type_id, column, value, is_other in _collect_breakdown_scope_keys(
-            session,
-            scan_config_id=config.id,
-            history_from=history_from,
-            evaluation_start=evaluation_start,
-            evaluation_end=evaluation_end,
-            scope_type=SCOPE_EVENT,
-            app_version_column=app_version_column,
-            unscored_column=unscored_platform,
-        ):
-            if event_id is None:
-                continue
-            scope_ref = str(event_id)
-            # Provably silent (see the event-type loop above).
-            if is_provably_silent(
-                event_breakdown_max.get((event_id, column, value, is_other), 0.0),
-                settings.min_expected_count,
-            ):
+                event_id, event_type_id = _stored_scope_ids(scope_type, scope_ref)
                 anomalies_detected += _replace_scope_breakdown_anomalies(
                     session,
                     scan_config_id=config.id,
-                    scope_type=SCOPE_EVENT,
+                    scope_type=scope_type,
                     scope_ref=scope_ref,
                     breakdown_column=column,
                     breakdown_value=value,
@@ -2483,58 +2458,12 @@ def _recalculate_metric_breakdown_anomalies(
                     evaluation_start=evaluation_start,
                     evaluation_end=evaluation_end,
                     event_id=event_id,
-                    event_type_id=None,
-                    anomalies=[],
+                    event_type_id=event_type_id,
+                    anomalies=result.anomalies,
                     hold_drops=hold_drops,
                     held=held,
+                    suppressed_ranges=result.suppressed_ranges,
                 )
-                continue
-            points = _load_breakdown_scope_points(
-                session,
-                scan_config_id=config.id,
-                scope_type=SCOPE_EVENT,
-                scope_ref=scope_ref,
-                breakdown_column=column,
-                breakdown_value=value,
-                is_other=is_other,
-                history_from=history_from,
-                time_to=evaluation_end,
-            )
-            event_result = detect_anomalies(
-                points,
-                interval=interval_spec.delta,
-                evaluation_start=evaluation_start,
-                evaluation_end=evaluation_end,
-                settings=settings,
-                covered_buckets=covered_buckets,
-                settling_buckets=settling_buckets,
-            )
-            anomalies_detected += _replace_scope_breakdown_anomalies(
-                session,
-                scan_config_id=config.id,
-                scope_type=SCOPE_EVENT,
-                scope_ref=scope_ref,
-                breakdown_column=column,
-                breakdown_value=value,
-                is_other=is_other,
-                evaluation_start=evaluation_start,
-                evaluation_end=evaluation_end,
-                event_id=event_id,
-                event_type_id=None,
-                anomalies=event_result.anomalies,
-                hold_drops=hold_drops,
-                held=held,
-                suppressed_ranges=event_result.suppressed_ranges,
-            )
-    else:
-        session.execute(
-            delete(MetricBreakdownAnomaly).where(
-                MetricBreakdownAnomaly.scan_config_id == config.id,
-                MetricBreakdownAnomaly.scope_type == SCOPE_EVENT,
-                MetricBreakdownAnomaly.bucket >= evaluation_start,
-                MetricBreakdownAnomaly.bucket < evaluation_end,
-            )
-        )
 
     anomalies_detected += _recalculate_platform_parity_anomalies(
         session,

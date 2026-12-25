@@ -177,6 +177,7 @@ const ACTION_SENTENCE: Record<string, string> = {
   'plan_branch.resolution_delete': 'Cleared a conflict resolution on branch',
   'plan_branch.set_target_version': 'Set the release version of branch',
   // Scans, metrics and their previews.
+  'scan_config.dry_run': 'Ran a dry run of scan',
   'scan_config.metrics_replay': 'Replayed metrics for scan',
   'scan_config.event_groups.apply': 'Applied event groups from scan',
   // Accept on an inbox row the plan already had an event for: nothing created.

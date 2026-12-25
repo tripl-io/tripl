@@ -3131,7 +3131,8 @@ it, any error aborts the import with `422` and `{"detail": {"errors": [...]}}`.
 `POST /docs/import/zip` takes the same query parameters plus `keep_root`, and
 a multipart field `file` (a zip of at most 10 MiB). A single top-level folder
 shared by every entry is removed unless `keep_root=true`. A zip export
-(`format=zip`) holds one entry per note at its path, with no wrapper folder.
+(`format=zip`) holds one entry per note at its path inside one `<slug>-docs/`
+folder (the project's or organization's slug), which the import removes.
 See [the agent-skill example](../use/docs-catalog.md#example-an-agent-skill)
 for how a `SKILL.md` + `references/` folder maps onto note paths.
 

@@ -25,8 +25,8 @@ from tripl.services._plan_merge_preview import (
 )
 from tripl.services.plan_branch_conflicts import (
     _field_conflicts_event_type,
-    _load_resolutions,
     is_behind,
+    load_current_choices,
     merge_blocking_conflicts,
 )
 from tripl.services.plan_branch_service import (
@@ -75,17 +75,17 @@ async def merge_preview_event(
     blocking = merge_blocking_conflicts(
         base, main, branch_payload, origins_complete=branch.origin_ids_complete
     )
-    # The merge's second refusal: an event-type field conflict with no saved
-    # choice. Not this event's (it changes no event attribute), but it still
+    # The merge's second refusal: an event-type field conflict with no
+    # current choice. Not this event's (it changes no event attribute), but it still
     # stops the whole merge.
     field_conflicts = _field_conflicts_event_type(base, main, branch_payload)
     unresolved = 0
     if field_conflicts:
-        resolutions = await _load_resolutions(session, branch.id)
+        choices = await load_current_choices(session, branch.id, field_conflicts)
         unresolved = sum(
             1
             for row in field_conflicts
-            if (row["entity_type"], row["name"], row["field"]) not in resolutions
+            if (row["entity_type"], row["name"], row["field"]) not in choices
         )
 
     target = (

@@ -65,11 +65,13 @@ from tripl.core.adapters.sql_common import (
     IDENTIFIER_PART_RE,
     as_utc_bucket,
     count_cell,
+    date_column_window,
     decode_array_value,
     decode_json_list,
     is_array_type,
     truncate_sql,
 )
+from tripl.core.warehouse_types import TimeKind
 from tripl.json_paths import split_property_field
 from tripl.models.domain_enums import MetricAggregation
 
@@ -142,6 +144,10 @@ class DialectSqlAdapter(BaseAdapter):
     @abc.abstractmethod
     def _quote_ident(self, name: str) -> str:
         """``name`` as a quoted identifier that matches exactly."""
+
+    @abc.abstractmethod
+    def _time_kind(self, time_column: str) -> TimeKind:
+        """The time column's type family."""
 
     @abc.abstractmethod
     def _time_literal(self, time_column: str, value: datetime) -> str:
@@ -370,6 +376,8 @@ class DialectSqlAdapter(BaseAdapter):
         if time_column is None or time_from is None or time_to is None:
             return ""
         quoted = self._quote_ident(self._validate_column(time_column))
+        if self._time_kind(time_column) is TimeKind.date:
+            time_from, time_to = date_column_window(time_from, time_to)
         lower = self._time_literal(time_column, time_from)
         upper = self._time_literal(time_column, time_to)
         return f"{quoted} >= {lower} AND {quoted} < {upper}"

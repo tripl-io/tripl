@@ -26,7 +26,7 @@ import logging
 import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -233,9 +233,9 @@ def dispatch_next_pending(session: Session, *, now: datetime | None = None) -> u
 class _Side:
     """One side of the comparison: its knobs and the settings they make."""
 
+    name: str
     knobs: Mapping[str, Any]
     settings: AnomalyDetectionSettings
-    history_from: datetime = field(default_factory=lambda: datetime.min.replace(tzinfo=UTC))
 
 
 @dataclass
@@ -246,6 +246,8 @@ class _ConfigContext:
     delta: timedelta
     window_start: datetime
     window_end: datetime
+    # Oldest bucket this config's volume scopes load, by side name.
+    history_from: Mapping[str, datetime]
     covered: set[datetime] | None
     overrides: ScopeOverrides
     settling_buckets: int
@@ -277,17 +279,19 @@ def _build_context(
     delta = get_interval(config.interval).delta
     window_end = floor_to_bucket(job.window_end, config.interval)
     window_start = floor_to_bucket(job.window_start, config.interval)
-    for side in sides:
-        side.history_from = volume_history_from(
+    history_from = {
+        side.name: volume_history_from(
             config, side.settings, interval=delta, evaluation_start=window_start
         )
+        for side in sides
+    }
     covered = covered_buckets_from_scan_jobs(
         session,
         scan_config_id=config.id,
         delta=delta,
         # The earlier of the two history starts, so one set serves both sides; a
         # wider set is harmless (it only vouches for more buckets).
-        history_from=min(side.history_from for side in sides) - COVERAGE_HORIZON_SLACK,
+        history_from=min(history_from.values()) - COVERAGE_HORIZON_SLACK,
         presence_before=window_end,
     )
     overrides: ScopeOverrides = (
@@ -300,6 +304,7 @@ def _build_context(
         delta=delta,
         window_start=window_start,
         window_end=window_end,
+        history_from=history_from,
         covered=covered,
         overrides=overrides,
         settling_buckets=settling_buckets_for(delta, _settling(session, job.project_id)),
@@ -319,12 +324,12 @@ def _enumerate_scopes(
     the job's heartbeat fresh.
     """
     scopes: list[_Scope] = []
-    history_from = min(side.history_from for side in sides)
 
     def either(scope_type: str) -> bool:
         return any(scope_enabled(side.knobs, scope_type) for side in sides)
 
     for ctx in contexts:
+        history_from = min(ctx.history_from.values())
         if either(SCOPE_PROJECT_TOTAL):
             scopes.append(_Scope(ctx, SCOPE_PROJECT_TOTAL, str(ctx.config.id), weight=float("inf")))
         for scope_type in (SCOPE_EVENT_TYPE, SCOPE_EVENT):
@@ -435,7 +440,7 @@ def _score_scope(
             settings=side.settings,
             overrides=ctx.overrides,
             interval=ctx.delta,
-            history_from=side.history_from,
+            history_from=ctx.history_from[side.name],
             evaluation_start=ctx.window_start,
             evaluation_end=ctx.window_end,
             covered_buckets=ctx.covered,
@@ -588,8 +593,8 @@ def _run(
     assert job is not None
     started = clock()
     sides = [
-        _Side(job.saved_settings, knob_settings(job.saved_settings)),
-        _Side(job.draft_settings, knob_settings(job.draft_settings)),
+        _Side("saved", job.saved_settings, knob_settings(job.saved_settings)),
+        _Side("draft", job.draft_settings, knob_settings(job.draft_settings)),
     ]
     _open_read_only(score_session)
     try:

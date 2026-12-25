@@ -556,7 +556,11 @@ partial failure pages only what is missing, never the same incident twice.
 incident closes — automatically, on the collection that finds its scope no
 longer firing, or by **Resolve** in the Inbox (one incident or a bulk
 selection) — tripl sends `event_action: "resolve"` with the same `dedup_key` to
-every PagerDuty destination that paged it. It is best effort and happens after
+every PagerDuty destination that had already accepted its page, including
+through a delivery that failed part-way or is still sending its other incidents.
+A page PagerDuty accepts only after the incident closed (its delivery was still
+queued, in flight, or retried later) stays open: resolve it in PagerDuty. The
+resolve is best effort and happens after
 the close is saved: a failed resolve is logged by the worker and never undoes
 or delays the close, and a close that is rolled back sends nothing. It is sent
 once per incident and destination; a second close of the same incident (an
@@ -1010,6 +1014,7 @@ the rule editor — which is off by default.
 - **One candidate per open drift.** Every property drift that is open (or whose
   snooze has run out), on a property still scanned, detected by the collecting
   scan in the last 30 days, is one candidate with scope type `property_drift`.
+  When several scans report the same drift, it belongs to the last one that did.
   Its kind rides `${drift_type}`, most serious first:
   - `missing_required` — a property the event's list marks required was
     carried on fewer rows than the event's threshold (or on none);
@@ -1038,11 +1043,11 @@ the rule editor — which is off by default.
   A drift that clears and returns later is a new finding and alerts again.
 - **How a type or key drift clears.** A scan sees only a small sample, so one
   scan that agrees with the declared type does not end the drift. An open
-  drift that nobody has annotated clears at the first agreeing scan once 7
+  drift that nobody has annotated clears when the scan that last reported it agrees and 7
   days have passed since the last scan that disagreed. Snoozed,
   false-positive or annotated findings stay until someone resolves them.
-  `new_property` and `missing_required` findings disappear as soon as a scan
-  no longer finds them. While a type drift is open, scans that disagree add to
+  `new_property` and `missing_required` findings disappear as soon as the scan
+  that last reported them no longer finds them. While a type drift is open, scans that disagree add to
   it, and the message says how many (`in 3 of 7 scans`) once some, but not
   all, did. When scans saw more than one other type, the message names them
   (`observed string and boolean, typed number`). An object property's message
@@ -1191,6 +1196,11 @@ type of their own. An `event` filter is narrower still: it reaches only the
 signals that name one event. **Passes through** below means the filter has
 nothing to say about that signal, so the signal is still delivered.
 
+Deleting an event type removes it from every `event_type` filter. A rule whose
+`is` / `is one of` filter named nothing else is switched off instead of being
+widened to every type. The type's stored anomalies, tuned detector sensitivity
+and chart markers are deleted with it.
+
 | Signal | `event_type` filter | `event` filter | `metric` filter |
 | --- | --- | --- | --- |
 | Event-scope anomaly | Narrows, by the event's type | Narrows | Passes through |
@@ -1295,23 +1305,22 @@ every drift the same way, and its stored percentage compares the two windows'
 row counts, not the drift. The line under the scope name says what drifted, and
 hovering the scope shows the whole line the message would carry.
 
-**Every scope a rule can fire on is replayed**, the opt-in ones included: volume
-anomalies, catalog metrics, schema drift, distribution drift, **value
-drift** and **release regressions**. If you had switched those last two on and a
-replay kept coming back empty for them, that was the replay and not your rule —
-those two scopes were not being read at all, so a rule that pages on them daily
-replayed as perfectly quiet. They now count everywhere the other scopes do: in
-the anomalies considered, in the firings, in the noisy verdict, and in the
-previewed message.
+**Every scope a rule can fire on is replayed except source freshness**, the
+opt-in ones included: volume anomalies, catalog metrics, schema drift,
+distribution drift, value drift, property drift, release regressions and event
+lifecycle findings. Source freshness is computed from the scan's current state
+and no past lag is recorded, so there is nothing to replay. Catalog metrics that
+are not active, or have anomaly detection switched off, are left out, as live
+alerting leaves them out.
 
-**A release regression makes the count a floor rather than an estimate.** tripl
-keeps one regression per scope and release — the current verdict, not a record of
-every collection that saw it — so a replay can only place a standing regression
-once, at the window it was measured over. Live, the same regression is re-sent
-once per cooldown for as long as the release stays behind. Read a
-release-regression row in the firing table as *at least once*: it is the one
-scope where replay under-counts instead of predicting, and a rule that looks
-borderline on regressions alone will be louder than the number says.
+**Release regressions and lifecycle findings make the count a floor rather than
+an estimate.** tripl keeps one regression per scope and release, and one
+lifecycle finding per event and kind, not a record of every collection that saw
+it. A replay therefore places each at most once: a regression at the window it
+was measured over, a finding at the moment it was first seen. A finding that is
+resolved, or was first seen before the replay window, is not listed. Live, a
+standing regression is re-sent once per cooldown, so read such a row as *at least
+once*.
 
 `sigma_threshold_override` is the odd one out, because sigma is not a rule
 control at all: it is the **detector's** sensitivity — one value for the whole
@@ -1433,11 +1442,13 @@ is never emailed for it again.
 
 **Digests.** On a rule whose destination collects matches into a
 [digest](#delivery-schedule), owners are emailed when the digest is sent, each
-with the digest's items they own — not once per match. Its lines carry the same
-times as the digest's, in the project's timezone, under a `Times are in <zone>.`
-line, since the email has no window line to say so. Owner emails are sent
+with the digest's items they own — not once per match. Owner emails are sent
 per **rule delivery**, so a digest that batches two rules can send an owner two
 emails, one for each rule.
+
+**Times.** Every owner email, including a manual notify, writes times as the
+channel message does: in the project's timezone, with the bucket interval, under
+a `Times are in <zone>.` line, since the email has no window line to say so.
 
 **When email is unavailable.** If the organization's email settings (its own, or the platform's it inherits) have no SMTP server or no
 **Default From** address, or the project is a demo project, owner notification
@@ -1508,6 +1519,9 @@ In the rule editor, **Placeholders** lists the ones each template accepts.
   `${sparkline}`, `${top_movers}`, `${attribution}`, plus pre-formatted
   `*_line` variants (`${details_line}`, `${monitoring_line}`, `${drift_line}`,
   `${attribution_line}`, `${sparkline_line}`, `${top_movers_line}`).
+
+  `${sparkline}` covers the last 24 scan intervals up to the flagged bucket. An
+  interval with no events is drawn as zero.
 
   `${bucket}` is the full UTC timestamp; `${bucket_label}` is the short form a
   digest line shows, in the project's timezone: `03:00`, `Nov 26 03:00` when the

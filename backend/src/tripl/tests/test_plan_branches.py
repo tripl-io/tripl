@@ -758,7 +758,7 @@ async def test_merge_lock_rereads_status_instead_of_trusting_the_identity_map(
     from sqlalchemy import update
 
     from tripl.models.plan_branch import BranchStatus, PlanBranch
-    from tripl.services.plan_branch_merge_service import _lock_branch_for_merge
+    from tripl.services._plan_branch_locks import lock_branch_for_update
     from tripl.tests.conftest import TestSessionLocal
 
     await _seed_plan(client, "merge-stale")
@@ -782,7 +782,7 @@ async def test_merge_lock_rereads_status_instead_of_trusting_the_identity_map(
         )
         assert cached.status != BranchStatus.merged.value
 
-        locked = await _lock_branch_for_merge(session, project_id, uuid.UUID(branch_id))
+        locked = await lock_branch_for_update(session, project_id, uuid.UUID(branch_id))
 
         assert locked.status == BranchStatus.merged.value
 
@@ -4289,11 +4289,8 @@ async def test_building_a_plan_snapshot_does_not_hydrate_variable_contexts(
 ) -> None:
     """The snapshot names no observed context, so it must not load any.
 
-    ``Variable.value_contexts`` is ``lazy="selectin"`` and each context then
-    selectin-loads its FieldDefinition, so a bare ``select(Variable)`` here
-    pulled the project's entire context table into memory to serialise eight
-    columns. A snapshot is built on every branch DIFF, not only on
-    a merge, so this is a request path.
+    The context table grows as events times variables, and a snapshot is built
+    on every branch DIFF, not only on a merge, so this is a request path.
     """
     slug = "snapshot-no-contexts"
     await _seed_plan(client, slug)

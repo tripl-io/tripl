@@ -22,27 +22,7 @@ class _RequestIDFilter(logging.Filter):
 
 
 class _JsonFormatter(logging.Formatter):
-    _STANDARD_FIELDS = {
-        "name",
-        "msg",
-        "args",
-        "levelname",
-        "levelno",
-        "pathname",
-        "filename",
-        "module",
-        "exc_info",
-        "exc_text",
-        "stack_info",
-        "lineno",
-        "funcName",
-        "created",
-        "msecs",
-        "relativeCreated",
-        "thread",
-        "threadName",
-        "processName",
-        "process",
+    _STANDARD_FIELDS = logging.LogRecord("", 0, "", 0, "", (), None).__dict__.keys() | {
         "message",
         "request_id",
     }

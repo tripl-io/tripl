@@ -33,7 +33,7 @@ from tripl.services import (
 )
 from tripl.services._branch_counterparts import main_counterparts
 from tripl.services._branch_event_threads import move_event_threads
-from tripl.services._plan_branch_locks import lock_main_plan_for_merge
+from tripl.services._plan_branch_locks import lock_branch_for_update, lock_main_plan_for_merge
 from tripl.services._plan_branch_merge_events import apply_event_types, apply_events
 from tripl.services._plan_branch_merge_fields import (
     apply_field_definitions,
@@ -50,7 +50,7 @@ from tripl.services.plan_branch_conflicts import (
     _ET_CHANGE_KEYS,
     _entity_changed,
     _field_conflicts_event_type,
-    _load_resolutions,
+    load_current_choices,
     merge_blocking_conflicts,
 )
 from tripl.services.plan_branch_service import (
@@ -688,37 +688,6 @@ async def _enqueue_implementation_ticket(
         logger.exception("Failed to enqueue implementation ticket for branch %s", branch_id)
 
 
-async def _lock_branch_for_merge(
-    session: AsyncSession, project_id: uuid.UUID, branch_id: uuid.UUID
-) -> PlanBranch:
-    """Load the branch row under a write lock held for the whole merge.
-
-    ``_get_branch`` is a plain ``session.get``, so two merges arriving together
-    both read ``approved``, both pass the status gate, and both apply the branch
-    onto main — duplicating every add and re-running every field write.
-    ``merge_branch`` commits exactly once, at the very end, so
-    a row lock taken here is still held when the winner flips the status: the
-    loser blocks until that commit, then re-reads ``merged`` and is rejected by
-    the existing 400 below.
-
-    ``populate_existing`` matters — the branch may already sit in the identity
-    map from an earlier read in the request, and a cached instance would hand
-    back the stale pre-lock status.
-
-    On SQLite (tests) ``FOR UPDATE`` is a no-op; the guard is a PostgreSQL one,
-    which is what production runs.
-    """
-    branch = await session.scalar(
-        select(PlanBranch)
-        .where(PlanBranch.id == branch_id, PlanBranch.project_id == project_id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    if branch is None:
-        raise HTTPException(status_code=404, detail="Branch not found")
-    return branch
-
-
 class _MergeOutcome(NamedTuple):
     # The post-merge snapshot of the live plan.
     post_payload: dict[str, Any]
@@ -859,7 +828,7 @@ async def merge_branch(
     user_id: uuid.UUID,
 ) -> PlanBranchDetailResponse:
     project = await _resolve_project(session, slug)
-    branch = await _lock_branch_for_merge(session, project.id, branch_id)
+    branch = await lock_branch_for_update(session, project.id, branch_id)
     _reject_main(branch)
     if branch.status == BranchStatus.merged.value:
         raise HTTPException(status_code=400, detail="Branch is already merged")
@@ -907,12 +876,10 @@ async def merge_branch(
 
     resolution_map: dict[tuple[str, str, str], str] = {}
     if field_conflicts:
-        resolutions = await _load_resolutions(session, branch.id)
+        resolution_map = await load_current_choices(session, branch.id, field_conflicts)
         unresolved: list[dict[str, Any]] = []
         for fc in field_conflicts:
-            key = (fc["entity_type"], fc["name"], fc["field"])
-            res = resolutions.get(key)
-            if res is None:
+            if (fc["entity_type"], fc["name"], fc["field"]) not in resolution_map:
                 unresolved.append(
                     {
                         "entity_type": fc["entity_type"],
@@ -920,8 +887,6 @@ async def merge_branch(
                         "field": fc["field"],
                     }
                 )
-            else:
-                resolution_map[key] = res.choice
         if unresolved:
             raise HTTPException(
                 status_code=409,

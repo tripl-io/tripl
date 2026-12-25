@@ -23,9 +23,10 @@ and ``_emission_lag``, which resolve this path's INPUTS to that shared rule.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import ColumnElement, Select, select
+from sqlalchemy import ColumnElement, Select, and_, or_, select
 from sqlalchemy import func as sa_func
 from sqlalchemy.orm import Session
 
@@ -233,44 +234,75 @@ def _latest_anomaly_per_scope(
 def _get_latest_metric_buckets(
     session: Session,
     scan_config_id: uuid.UUID,
+    scopes: Collection[tuple[str, str]],
 ) -> dict[tuple[str, str], datetime]:
+    """Newest stored bucket of each given ``(scope_type, scope_ref)`` of one scan.
+
+    One index descent per scope instead of an aggregate over the scan's whole
+    stored history. There is no time floor: a scope silent for months must keep
+    answering with its old head, or its running outage would classify as closed.
+    A scope with no stored bucket has no entry.
+    """
     latest_metrics: dict[tuple[str, str], datetime] = {}
-    latest_project_total_bucket = session.execute(
-        select(sa_func.max(EventMetric.bucket)).where(
-            EventMetric.scan_config_id == scan_config_id,
-            EventMetric.event_id.is_(None),
-            EventMetric.event_type_id.is_not(None),
-        )
-    ).scalar_one_or_none()
-    if latest_project_total_bucket is not None:
-        latest_metrics[(SCOPE_PROJECT_TOTAL, str(scan_config_id))] = latest_project_total_bucket
+    if (SCOPE_PROJECT_TOTAL, str(scan_config_id)) in scopes:
+        latest_total = session.execute(
+            select(EventMetric.bucket)
+            .where(
+                EventMetric.scan_config_id == scan_config_id,
+                EventMetric.event_id.is_(None),
+                EventMetric.event_type_id.is_not(None),
+            )
+            .order_by(EventMetric.bucket.desc())
+            .limit(1)
+        ).scalar()
+        if latest_total is not None:
+            latest_metrics[(SCOPE_PROJECT_TOTAL, str(scan_config_id))] = latest_total
 
-    for event_type_id, bucket in session.execute(
-        select(EventMetric.event_type_id, sa_func.max(EventMetric.bucket))
-        .where(
-            EventMetric.scan_config_id == scan_config_id,
-            EventMetric.event_id.is_(None),
-            EventMetric.event_type_id.is_not(None),
-        )
-        .group_by(EventMetric.event_type_id)
-    ).all():
-        if event_type_id is not None:
-            latest_metrics[(SCOPE_EVENT_TYPE, str(event_type_id))] = bucket
+    owned = select(sa_func.max(EventMetric.bucket)).where(
+        EventMetric.scan_config_id == scan_config_id
+    )
+    type_head = owned.where(
+        EventMetric.event_id.is_(None), EventMetric.event_type_id == EventType.id
+    ).scalar_subquery()
+    event_head = owned.where(EventMetric.event_id == Event.id).scalar_subquery()
 
-    for event_id, bucket in session.execute(
-        select(EventMetric.event_id, sa_func.max(EventMetric.bucket))
-        .join(Event, EventMetric.event_id == Event.id)
-        .where(
-            EventMetric.scan_config_id == scan_config_id,
-            EventMetric.event_id.is_not(None),
-            Event.status != "archived",
-        )
-        .group_by(EventMetric.event_id)
-    ).all():
-        if event_id is not None:
-            latest_metrics[(SCOPE_EVENT, str(event_id))] = bucket
+    def ids(scope_type: str) -> list[uuid.UUID]:
+        return [uuid.UUID(ref) for kind, ref in scopes if kind == scope_type]
+
+    for scope_type, query in (
+        (
+            SCOPE_EVENT_TYPE,
+            select(EventType.id, type_head).where(EventType.id.in_(ids(SCOPE_EVENT_TYPE))),
+        ),
+        (
+            SCOPE_EVENT,
+            select(Event.id, event_head).where(
+                Event.id.in_(ids(SCOPE_EVENT)), Event.status != "archived"
+            ),
+        ),
+    ):
+        for scope_id, bucket in session.execute(query).all():
+            if bucket is not None:
+                latest_metrics[(scope_type, str(scope_id))] = bucket
 
     return latest_metrics
+
+
+def _scan_latest_bucket(session: Session, scan_config_id: uuid.UUID) -> datetime | None:
+    """Newest bucket the scan stored for any type or non-archived event."""
+    return session.execute(
+        select(EventMetric.bucket)
+        .outerjoin(Event, EventMetric.event_id == Event.id)
+        .where(
+            EventMetric.scan_config_id == scan_config_id,
+            or_(
+                and_(EventMetric.event_id.is_(None), EventMetric.event_type_id.is_not(None)),
+                Event.status != "archived",
+            ),
+        )
+        .order_by(EventMetric.bucket.desc())
+        .limit(1)
+    ).scalar()
 
 
 def _get_visible_signal_scope_keys(
@@ -311,7 +343,6 @@ def _get_visible_signal_scope_keys(
     ``monitoring_utils.classify_signal_state`` with the same arguments the API
     passes rather than a copy that has to be kept in step.
     """
-    latest_metrics = _get_latest_metric_buckets(session, scan_config_id)
     latest_anomalies: dict[tuple[str, str], MetricAnomaly] = {}
     for anomaly in session.execute(
         _latest_anomaly_per_scope(
@@ -322,6 +353,7 @@ def _get_visible_signal_scope_keys(
     ).scalars():
         key = (anomaly.scope_type, anomaly.scope_ref)
         latest_anomalies.setdefault(key, anomaly)
+    latest_metrics = _get_latest_metric_buckets(session, scan_config_id, latest_anomalies.keys())
 
     interval, recent_window = _scan_config_freshness_inputs(session, scan_config_id)
     # No emission lag here on purpose: this is the DISPLAY set, it keeps either
@@ -387,7 +419,6 @@ def _get_latest_active_anomalies(
     *,
     confirmation_only: set[uuid.UUID] | None = None,
 ) -> dict[tuple[str, str], MetricAnomaly]:
-    latest_metrics = _get_latest_metric_buckets(session, config.id)
     latest_anomalies: dict[tuple[str, str], MetricAnomaly] = {}
     for anomaly in session.execute(
         _latest_anomaly_per_scope(
@@ -398,15 +429,15 @@ def _get_latest_active_anomalies(
     ).scalars():
         key = (anomaly.scope_type, anomaly.scope_ref)
         latest_anomalies.setdefault(key, anomaly)
+    latest_metrics = _get_latest_metric_buckets(session, config.id, latest_anomalies.keys())
 
     interval = scan_interval_to_timedelta(config.interval)
     emission_lag = _emission_lag(interval, _ingestion_settling_delay(session, config.project_id))
     recent_window = _alert_recent_window(session, config.project_id)
     # The scan's liveness probe, for the outage re-check below. The newest bucket
     # ANY scope of this config has stored — the same quantity
-    # ``monitoring_utils.latest_bucket_by_scan`` computes for the display path,
-    # taken from rows already in hand, so this costs no extra query.
-    scan_latest_bucket = max(latest_metrics.values(), default=None)
+    # ``monitoring_utils.latest_bucket_by_scan`` computes for the display path.
+    scan_latest_bucket = _scan_latest_bucket(session, config.id)
     # Non-demo projects stay on the fixed 24h window so a presentation setting
     # cannot close alert state and re-trigger alerts past cooldown; demos may
     # widen past 24h (never narrow) via ``_alert_recent_window``.

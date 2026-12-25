@@ -171,7 +171,8 @@ def extract_links(body: str) -> list[ParsedLink]:
         target, qualifier = split_target(kind, match.group(2))
         if not target:
             continue
-        label = match.group(3).strip() if match.group(3) else None
+        # Offsets match the original, where inline code in a label is intact.
+        label = body[slice(*match.span(3))].strip() if match.group(3) else None
         links.append(
             ParsedLink(
                 kind=kind,

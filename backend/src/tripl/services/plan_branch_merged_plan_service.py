@@ -11,8 +11,8 @@ It reuses "Update from main" end to end: ``plan_three_way`` decides what main
 brings and where both sides changed the same field, and
 ``_plan_branch_three_way_apply.apply_ops`` plays those ops onto the branch's
 snapshot (not its rows). Where both sides changed a field, the branch's value
-is used unless a choice is stored on the branch (the one the merge itself and
-the update read), and every such overlap is reported so it is settled before
+is used unless a current choice is stored on the branch (the one the merge itself
+and the update read), and every such overlap is reported so it is settled before
 the branch merges.
 
 One rule follows the merge rather than the update: an event's status. A
@@ -43,7 +43,7 @@ from tripl.services._plan_branch_three_way import plan_three_way
 from tripl.services._plan_branch_three_way_apply import apply_ops
 from tripl.services._plan_branch_three_way_model import PRESENCE_FIELD, ThreeWay
 from tripl.services._plan_merge_preview import _status_after
-from tripl.services.plan_branch_conflicts import _load_resolutions, is_behind
+from tripl.services.plan_branch_conflicts import is_behind, load_current_choices
 from tripl.services.plan_branch_service import (
     _CONSISTENT_READ_ISOLATION,
     _DIFF_COUNTED_STATUSES,
@@ -286,20 +286,22 @@ async def merged_plan(
         if not base_is_complete(base):
             behind = await asyncio.to_thread(is_behind, base, sides.main)
             return _unavailable(UNAVAILABLE_INCOMPLETE_BASE, behind=behind)
-        stored = {
-            key: str(resolution.choice)
-            for key, resolution in (await _load_resolutions(reader, branch.id)).items()
-        }
 
-    three = await asyncio.to_thread(
-        plan_three_way,
-        base,
-        sides.main,
-        sides.branch,
-        origins_complete=origins_complete,
-        resolutions=stored,
-        default_choice="theirs",
-    )
+        def plan(stored: Mapping[tuple[str, str, str], str]) -> ThreeWay:
+            return plan_three_way(
+                base,
+                sides.main,
+                sides.branch,
+                origins_complete=origins_complete,
+                resolutions=stored,
+                default_choice="theirs",
+            )
+
+        three = await asyncio.to_thread(plan, {})
+        stored = await load_current_choices(reader, branch.id, three.rows)
+    if stored:
+        three = await asyncio.to_thread(plan, stored)
+
     behind = await asyncio.to_thread(_behind, three, base, sides.main)
     ambiguous = [blocker for blocker in three.blockers if blocker.get("kind") != "identity_clash"]
     if ambiguous:

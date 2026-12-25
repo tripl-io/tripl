@@ -334,10 +334,12 @@ def _plan_property(plan: _Plan, ctx: _Context, row: CsvRow) -> _PropertyPlan | N
 def _build_plan(rows: list[CsvRow], ctx: _Context) -> _Plan:
     plan = _Plan()
     for row in rows:
-        type_key = row.event_type.lower()
+        existing_type = ctx.types_by_label.get(row.event_type.lower())
+        # A type's name and its display name are two spellings of one type.
+        type_key = str(existing_type.id) if existing_type else row.event_type.lower()
         if type_key not in plan.types:
             plan.types[type_key] = _TypePlan(
-                line=row.line, label=row.event_type, existing=ctx.types_by_label.get(type_key)
+                line=row.line, label=row.event_type, existing=existing_type
             )
         errors_before = len(plan.errors)
         event_plan = _plan_event(plan, ctx, row, type_key)

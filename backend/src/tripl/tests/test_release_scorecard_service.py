@@ -25,7 +25,8 @@ from tripl.tests._project_ids import project_id_by_slug
 from tripl.tests.conftest import TestSessionLocal
 from tripl.tests.test_plan_branches import _create_branch, _seed_plan
 
-T0 = datetime(2026, 9, 1, tzinfo=UTC)
+# Recent: drift findings age out against the wall clock.
+T0 = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - timedelta(days=5)
 HOURS = 72
 GO_LIVE_HOUR = 30
 VERSION_COLUMN = "app_version"

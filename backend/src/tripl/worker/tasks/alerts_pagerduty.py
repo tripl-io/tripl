@@ -44,7 +44,7 @@ from tripl.alerting_validation import (
     PAGERDUTY_SEVERITIES,
     validate_pagerduty_routing_key,
 )
-from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
+from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.alert_rule import AlertRule
@@ -278,7 +278,9 @@ _BACKGROUND: set[asyncio.Task[Any]] = set()
 
 
 def _triggered_here(project_id: uuid.UUID, group_ids: Iterable[uuid.UUID]) -> Any:
-    """EXISTS: some delivery of this project paged PagerDuty for one of these ids.
+    """EXISTS: a PagerDuty delivery of this project carries one of these ids.
+
+    Any status: a failed or still-running delivery may already have paged.
 
     The cheap filter that keeps every other project — and every close that
     never reached PagerDuty, which is nearly all of them — from publishing a
@@ -292,7 +294,6 @@ def _triggered_here(project_id: uuid.UUID, group_ids: Iterable[uuid.UUID]) -> An
             AlertDeliveryItem.correlation_group_id.in_(list(group_ids)),
             AlertDelivery.project_id == project_id,
             AlertDelivery.channel == AlertDestinationType.pagerduty.value,
-            AlertDelivery.status == AlertDeliveryStatus.sent.value,
         )
         .correlate(None)
     )
@@ -424,13 +425,14 @@ def resolve_incidents(
             .where(
                 AlertDelivery.project_id == project_id,
                 AlertDelivery.channel == AlertDestinationType.pagerduty.value,
-                AlertDelivery.status == AlertDeliveryStatus.sent.value,
                 AlertDestination.enabled.is_(True),
                 exists().where(
                     AlertDeliveryItem.delivery_id == AlertDelivery.id,
                     AlertDeliveryItem.correlation_group_id.in_(list(group_ids)),
                 ),
             )
+            # One order for the row locks taken below.
+            .order_by(AlertDelivery.id)
         )
         .scalars()
         .all()
@@ -478,6 +480,8 @@ def resolve_incidents(
                 failed += 1
                 continue
             for delivery in carriers:
+                # A send of this delivery may still be writing its snapshot.
+                session.refresh(delivery, ["payload_snapshot"], with_for_update=True)
                 snapshot = dict(delivery.payload_snapshot or {})
                 snapshot[RESOLVED_KEYS_SNAPSHOT_KEY] = [
                     *recorded_keys(snapshot, RESOLVED_KEYS_SNAPSHOT_KEY),

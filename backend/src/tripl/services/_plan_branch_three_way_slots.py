@@ -27,12 +27,7 @@ from tripl.services._plan_branch_three_way_model import (
     entity_key,
     fields_of,
 )
-from tripl.services.plan_branch_conflicts import (
-    _event_type_dependency_state,
-    _field_definition_dependency_state,
-    _flatten_fields,
-    _meta_field_dependency_state,
-)
+from tripl.services.plan_branch_conflicts import _flatten_fields
 
 # --- slotting ---------------------------------------------------------------
 
@@ -191,17 +186,100 @@ def _row(
     }
 
 
-def _presence_row(slot: Slot, *, dependents: int = 0) -> dict[str, Any]:
+def _presence_row(slot: Slot, main: Mapping[str, Any], *, dependents: int = 0) -> dict[str, Any]:
+    """A deletion against a change. ``main_state``: all of main's row a choice answers for."""
+
     def state(item: dict[str, Any] | None) -> str:
         return PRESENT if item is not None else ABSENT
 
-    return _row(
+    row = _row(
         slot,
         PRESENCE_FIELD,
         state(slot.base),
         state(slot.main),
         state(slot.branch),
         dependents=dependents,
+    )
+    content = slot.main and {f: _value(slot.main, f) for f in fields_of(slot.entity_type)}
+    row["main_state"] = [_canonical(content), _dependency_state(slot.entity_type, main, slot)]
+    return row
+
+
+def _event_type_dependency_state(payload: dict[str, Any], name: str) -> dict[str, Any]:
+    event_type = next(
+        (event_type for event_type in payload.get("event_types", []) if event_type["name"] == name),
+        None,
+    )
+    return {
+        "fields": (event_type or {}).get("field_definitions", []),
+        "events": [
+            event for event in payload.get("events", []) if event.get("event_type_name") == name
+        ],
+        "relations": [
+            relation
+            for relation in payload.get("relations", [])
+            if relation.get("source_event_type_name") == name
+            or relation.get("target_event_type_name") == name
+        ],
+    }
+
+
+def _field_definition_dependency_state(
+    payload: dict[str, Any], event_type_name: str, field_name: str
+) -> dict[str, Any]:
+    event_values = [
+        {
+            "event_type_name": event.get("event_type_name"),
+            "event_name": event.get("name"),
+            "value": value,
+        }
+        for event in payload.get("events", [])
+        if event.get("event_type_name") == event_type_name
+        for value in event.get("field_values", [])
+        if value.get("field_name") == field_name
+    ]
+    event_values.sort(
+        key=lambda item: (
+            str(item["event_type_name"]),
+            str(item["event_name"]),
+            str(item["value"]),
+        )
+    )
+    return {
+        "event_values": event_values,
+        "relations": [
+            relation
+            for relation in payload.get("relations", [])
+            if (
+                relation.get("source_event_type_name") == event_type_name
+                and relation.get("source_field_name") == field_name
+            )
+            or (
+                relation.get("target_event_type_name") == event_type_name
+                and relation.get("target_field_name") == field_name
+            )
+        ],
+    }
+
+
+def _meta_field_dependency_state(payload: dict[str, Any], field_name: str) -> list[dict[str, Any]]:
+    values = [
+        {
+            "event_type_name": event.get("event_type_name"),
+            "event_name": event.get("name"),
+            "value": value,
+        }
+        for event in payload.get("events", [])
+        for value in event.get("meta_values", [])
+        if value.get("meta_field_name") == field_name
+    ]
+    return sorted(
+        values,
+        key=lambda item: (
+            str(item["event_type_name"]),
+            str(item["event_name"]),
+            str(item["value"]),
+        ),
     )
 
 

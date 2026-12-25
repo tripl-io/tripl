@@ -5800,29 +5800,6 @@ def test_replay_uses_latest_scan_snapshot(
                         "template": "${user_id}",
                     },
                 },
-                "events": [
-                    {
-                        "identity": "event_name=Login | user_id=${user_id}",
-                        "event_id": str(event.id),
-                        "name": event.name,
-                        "source_name": event.source_name,
-                        "branch_id": str(event.branch_id) if event.branch_id is not None else None,
-                        "archived": False,
-                        "implemented": True,
-                        "reviewed": True,
-                        "metric_breakdown_columns": [],
-                        "field_values": [
-                            {
-                                "field_definition_id": str(fd_event_name.id),
-                                "value": "Login",
-                            },
-                            {
-                                "field_definition_id": str(fd_user_id.id),
-                                "value": "${user_id}",
-                            },
-                        ],
-                    }
-                ],
             },
         }
 
@@ -9333,12 +9310,10 @@ def test_a_composition_metric_with_no_operand_at_all_reports_a_failure(
 ) -> None:
     """The silent flatline, made loud.
 
-    Both refs NULL means _read_event_metric_series returns {}, which the
-    collector reported as {"values": 0, "grids": 0} — a SUCCESS. The status
-    stayed green, _event_composition_due then read the same empty series and
-    returned False forever, and the metric sat at zero with nothing anywhere
-    saying why. Structurally unable to produce a value is not the same as
-    "nothing to produce yet", and only the second may stay quiet.
+    With both refs NULL there is no scope to read, and
+    event_composition_binding_error refuses before any read. Structurally
+    unable to produce a value is not the same as "nothing to produce yet", and
+    only the second may stay quiet.
     """
     from tripl.models.domain_enums import MetricComposition
     from tripl.worker.tasks.metrics.metric_collect import _collect_event_composition

@@ -45,7 +45,6 @@ from tripl.services._branch_counterparts import main_counterparts
 __all__ = [
     "EVENT_LOAD",
     "TYPE_LOAD",
-    "VARIABLE_LOAD",
     "Scope",
     "event_identity",
     "event_type_identity",
@@ -60,12 +59,10 @@ __all__ = [
 ]
 
 
-# The plan models eager-load their children (``lazy="selectin"``): an event its
-# field values, meta values and tags, an event type every field, a variable
-# every value context. None of that is read here, and an event type's events
-# or a project's variables can run to hundreds of rows, so the dependency reads
-# switch those loads off. Only an event's own type is kept — edge names and
-# links need it.
+# An event eager-loads its field values, meta values and tags, an event type
+# every field. None of that is read here, and an event type's events can run to
+# hundreds of rows, so the dependency reads switch those loads off. Only an
+# event's own type is kept — edge names and links need it.
 EVENT_LOAD = (
     selectinload(Event.event_type).lazyload(EventType.field_definitions),
     lazyload(Event.field_values),
@@ -73,7 +70,6 @@ EVENT_LOAD = (
     lazyload(Event.tags),
 )
 TYPE_LOAD = (lazyload(EventType.field_definitions),)
-VARIABLE_LOAD = (lazyload(Variable.value_contexts), lazyload(Variable.event_overrides))
 
 
 @dataclass(slots=True)
@@ -193,9 +189,7 @@ class Scope:
             cached = list(
                 (
                     await self.session.execute(
-                        select(Variable)
-                        .options(*VARIABLE_LOAD)
-                        .where(
+                        select(Variable).where(
                             Variable.project_id == self.project_id,
                             Variable.branch_id == branch_id,
                         )
@@ -402,17 +396,13 @@ async def locate_field(
 
 async def locate_variable(scope: Scope, variable_id: uuid.UUID) -> Variable | None:
     variable = await scope.session.scalar(
-        select(Variable)
-        .options(*VARIABLE_LOAD)
-        .where(Variable.id == variable_id, Variable.project_id == scope.project_id)
+        select(Variable).where(Variable.id == variable_id, Variable.project_id == scope.project_id)
     )
     if variable is None:
         return None
     if variable.branch_id == scope.main_branch_id and not scope.on_main:
         copy = await scope.session.scalar(
-            select(Variable)
-            .options(*VARIABLE_LOAD)
-            .where(
+            select(Variable).where(
                 Variable.project_id == scope.project_id,
                 Variable.branch_id == scope.branch_id,
                 Variable.name == variable.name,

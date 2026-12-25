@@ -19,7 +19,7 @@ from typing import Any
 from fastapi import HTTPException
 from sqlalchemy import ColumnElement, Integer, func, literal_column, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import lazyload, selectinload
+from sqlalchemy.orm import selectinload
 
 from tripl.models.event import Event
 from tripl.models.event_photo import EventPhoto
@@ -186,6 +186,7 @@ def plan_snapshot_hash(payload: dict[str, Any]) -> str:
 # treated as metadata and ignored by the diff (so cosmetic edits like
 # `order` don't churn the diff log).
 _FIELD_DEFINITION_CHANGE_KEYS = (
+    "display_name",
     "field_type",
     "is_required",
     "enum_options",
@@ -229,6 +230,7 @@ _VARIABLE_CHANGE_KEYS = (
     "event_value_overrides",
 )
 _META_FIELD_CHANGE_KEYS = (
+    "display_name",
     "field_type",
     "is_required",
     # Behaviour, not cosmetics: it decides whether an event may hold several
@@ -351,27 +353,11 @@ async def build_plan_snapshot(
         .scalars()
         .all()
     )
-    # ``lazyload`` for the reason ``variable_service._check_binding_conflicts``
-    # gives: ``Variable.value_contexts`` is ``lazy="selectin"`` and each context
-    # then selectin-loads its FieldDefinition, so a bare select here hydrates the
-    # project's entire context table — and a snapshot is built on every branch
-    # DIFF, not only on a merge or a revision.
-    #
-    # Proven safe rather than assumed: the serializer below reads columns and
-    # ``overrides_by_variable`` only, and no code in the repo dereferences
-    # ``Variable.value_contexts`` at all — the readers that want contexts
-    # (``attach_variable_summaries``, ``_search_documents``) issue their own
-    # ``select(VariableValue)``. The one place an unloaded collection would
-    # still be needed is the ORM delete cascade, and that runs inside
-    # ``await session.delete(...)``, which is a coroutine precisely so the load
-    # it may emit happens in the greenlet — not the plain attribute access that
-    # raises ``MissingGreenlet``.
     variables_rows = (
         (
             await session.execute(
                 select(Variable)
                 .where(Variable.project_id == project_id, Variable.branch_id == branch_id)
-                .options(lazyload(Variable.value_contexts))
                 .order_by(Variable.name)
             )
         )
@@ -1566,8 +1552,18 @@ async def create_revision(
     *,
     user_id: uuid.UUID | None = None,
 ) -> PlanRevisionDetail:
+    # plan_branch_service imports this module.
+    from tripl.services.plan_branch_service import _begin_consistent_read
+
     project = await resolve_project(session, slug)
-    payload = await build_plan_snapshot(session, project.id)
+    # The request's transaction has already read at READ COMMITTED, so the
+    # snapshot needs a session of its own. The commit hands the connection back
+    # first, so one request never holds two. The revision is written on the
+    # request's session, where a concurrent project rename cannot abort it.
+    await session.commit()
+    async with AsyncSession(session.bind, expire_on_commit=False) as reader:
+        await _begin_consistent_read(reader)
+        payload = await build_plan_snapshot(reader, project.id)
     revision = PlanRevision(
         project_id=project.id,
         created_by=user_id,

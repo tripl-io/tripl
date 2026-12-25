@@ -24,7 +24,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from fastapi import HTTPException
-from sqlalchemy import and_, delete, select
+from sqlalchemy import Select, and_, delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.models.domain_enums import ProjectMemberRole
@@ -224,7 +224,7 @@ async def _drop_grants_unless_still_member(
     """
     await session.flush()
     if user_id not in await project_access.members_among(session, project_id, [user_id]):
-        await _drop_project_grants(session, project_id, user_id)
+        await drop_project_grants(session, [project_id], user_id)
 
 
 async def add_member(
@@ -419,27 +419,17 @@ async def remove_member(
     return removed
 
 
-async def drop_grants_in_projects(
-    session: AsyncSession, project_ids: list[uuid.UUID], user_id: uuid.UUID
+async def drop_project_grants(
+    session: AsyncSession,
+    project_ids: Sequence[uuid.UUID] | Select[uuid.UUID],
+    user_id: uuid.UUID,
 ) -> None:
-    """:func:`_drop_project_grants` over several projects: a member leaving an organization.
-
-    No commit. Used by ``org_service.remove_member`` (critique #28), which takes
-    the user out of every project of the organization at once.
-    """
-    for project_id in project_ids:
-        await _drop_project_grants(session, project_id, user_id)
-
-
-async def _drop_project_grants(
-    session: AsyncSession, project_id: uuid.UUID, user_id: uuid.UUID
-) -> None:
-    """Delete ``user_id``'s event-type ownerships and reviewer seats in a project. No commit."""
+    """Delete ``user_id``'s event-type ownerships and reviewer seats in the projects. No commit."""
     await session.execute(
         delete(EventTypeOwner).where(
             EventTypeOwner.user_id == user_id,
             EventTypeOwner.event_type_id.in_(
-                select(EventType.id).where(EventType.project_id == project_id)
+                select(EventType.id).where(EventType.project_id.in_(project_ids))
             ),
         )
     )
@@ -447,7 +437,7 @@ async def _drop_project_grants(
         delete(PlanBranchReviewer).where(
             PlanBranchReviewer.user_id == user_id,
             PlanBranchReviewer.branch_id.in_(
-                select(PlanBranch.id).where(PlanBranch.project_id == project_id)
+                select(PlanBranch.id).where(PlanBranch.project_id.in_(project_ids))
             ),
         )
     )

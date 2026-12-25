@@ -38,7 +38,7 @@ from datetime import UTC, datetime
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tripl.crypto import decrypt_value
+from tripl.crypto import InvalidToken, decrypt_value
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.project import Project
 from tripl.schemas.alerting import (
@@ -46,7 +46,7 @@ from tripl.schemas.alerting import (
     AlertDestinationTestResponse,
     DestinationTestErrorKind,
 )
-from tripl.services._alerting_destinations import get_destination
+from tripl.services._alerting_destinations import _decrypt_or_none, get_destination
 from tripl.services.project_lookup import resolve_project as _get_project
 from tripl.services.secret_origin import secret_would_move, url_origin
 from tripl.worker.tasks.alerts_plain import ChannelTarget, PlainMessage, send_plain_message
@@ -186,12 +186,12 @@ def _draft_target_origin(
         if draft.target_url is not None:
             return url_origin(draft.target_url)
         if stored is not None:
-            return url_origin(_decrypt(stored.target_url_encrypted))
+            return url_origin(_decrypt_or_none(stored.target_url_encrypted))
     if draft.type == AlertDestinationType.teams:
         if draft.teams_webhook_url is not None:
             return url_origin(draft.teams_webhook_url)
         if stored is not None:
-            return url_origin(_decrypt(stored.teams_webhook_url_encrypted))
+            return url_origin(_decrypt_or_none(stored.teams_webhook_url_encrypted))
     return None
 
 
@@ -460,6 +460,16 @@ async def _run_test_send(
     except _SecretBorrowRefused as exc:
         return AlertDestinationTestResponse(
             ok=False, error=str(exc), sent_at=None, error_kind="config"
+        )
+    except InvalidToken:
+        return AlertDestinationTestResponse(
+            ok=False,
+            error=(
+                "A stored secret of this destination cannot be read. "
+                "Enter it again and save the destination."
+            ),
+            sent_at=None,
+            error_kind="config",
         )
     message = _test_message(project_name=project.name, destination_name=target.destination_name)
     try:

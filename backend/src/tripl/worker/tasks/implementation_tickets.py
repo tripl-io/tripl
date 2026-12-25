@@ -28,6 +28,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.alerting_validation import (
+    HostResolutionError,
     validate_jira_api_token,
     validate_jira_auth_email,
     validate_jira_base_url,
@@ -81,7 +82,9 @@ class TransientTrackerError(Exception):
 def _is_transient_tracker_error(exc: Exception) -> bool:
     if isinstance(exc, urllib.error.HTTPError):
         return exc.code == 429 or exc.code >= 500
-    if isinstance(exc, urllib.error.URLError | TimeoutError | ConnectionError):
+    if isinstance(
+        exc, urllib.error.URLError | TimeoutError | ConnectionError | HostResolutionError
+    ):
         return True
     return isinstance(exc.__cause__, Exception) and _is_transient_tracker_error(exc.__cause__)
 
@@ -125,7 +128,8 @@ def _resolve_jira_config(
     api_token, project_key, issue_type)`` or ``None`` when the result is
     incomplete/invalid — the worker logs and skips rather than crashing so one
     bad config can't wedge the beat sweep. The site is re-checked against
-    private addresses here, whichever side it came from."""
+    private addresses here, whichever side it came from. A site that does not
+    resolve says nothing about the config, so ``HostResolutionError`` raises."""
     target = effective_jira(config, defaults)
     try:
         base_url = validate_jira_base_url(target.base_url)
@@ -133,6 +137,8 @@ def _resolve_jira_config(
         api_token = validate_jira_api_token(target.api_token)
         project_key = validate_jira_project_key(target.project_key)
         issue_type = validate_jira_issue_type(target.issue_type)
+    except HostResolutionError:
+        raise
     except ValueError:
         return None
     return base_url, auth_email, api_token, project_key, issue_type
@@ -230,17 +236,20 @@ async def _create_ticket(
         )
         return
 
-    resolved = _resolve_jira_config(config, defaults)
-    if resolved is None:
-        logger.warning(
-            "Skipping implementation ticket for branch %s: tracker config is invalid",
-            branch_id,
-        )
-        return
-    base_url, auth_email, api_token, project_key, issue_type = resolved
+    try:
+        resolved = _resolve_jira_config(config, defaults)
+        if resolved is None:
+            logger.warning(
+                "Skipping implementation ticket for branch %s: tracker config is invalid",
+                branch_id,
+            )
+            return
+        base_url, auth_email, api_token, project_key, issue_type = resolved
 
-    # SSRF re-check immediately before the outbound call (DNS-rebinding defense).
-    _reject_private_target(base_url, field="Jira base_url")
+        # SSRF re-check immediately before the outbound call (DNS-rebinding defense).
+        _reject_private_target(base_url, field="Jira base_url")
+    except HostResolutionError as exc:
+        raise TransientTrackerError("Temporary Jira host resolution failure") from exc
 
     # ASK BEFORE CREATING. The row is committed after the POST,
     # and the worker runs acks_late with a hard time limit that SIGKILLs the

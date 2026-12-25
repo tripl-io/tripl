@@ -14,13 +14,13 @@ Nothing here commits, like the writer it extends.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.models.event import Event
-from tripl.models.event_type import EventType
 from tripl.services._plan_branch_three_way_model import Op
 from tripl.services._plan_branch_update_apply import _Applier
 
@@ -72,7 +72,7 @@ class _TransferApplier(_Applier):
       main never held and a merge would read as main having deleted it. The
       item keeps the source id: ``copy_photos``, ``write_successor`` and
       ``write_overrides`` read the source rows by it.
-    * ``branch_event_for`` maps a source event id to the target's row: the
+    * ``branch_events_for`` maps source event ids to the target's rows: the
       one this transfer created, else the target copy of the same main row.
     """
 
@@ -149,58 +149,46 @@ class _TransferApplier(_Applier):
             )
         return fitted
 
-    async def branch_event_for(self, main_event_id: uuid.UUID) -> Event | None:
-        """The target's row for the SOURCE event ``main_event_id``, or None.
+    async def branch_events_for(
+        self, main_event_ids: Iterable[uuid.UUID], *, skip_ambiguous: bool = False
+    ) -> dict[uuid.UUID, uuid.UUID]:
+        """The target's rows for the SOURCE events ``main_event_ids``.
 
-        The parameter keeps the default writer's name; here it is a source
-        row's id. The row this transfer created for it; else the target copy
+        The parameter keeps the default writer's name; here these are source
+        rows' ids. The row this transfer created for it; else the target copy
         of the main row the source row stands for, by ``origin_id``; by name,
         among target rows no origin claims, when either branch predates origin
         ids or the source row is one the source added (an equal copy the
-        target already held, which the transfer skipped). Never a refusal: a
-        reference that cannot be placed is left out, as the target would leave
-        out one into a row it does not hold.
+        target already held, which the transfer skipped). Never a refusal,
+        whatever ``skip_ambiguous`` says: a reference that cannot be placed is
+        left out, as the target would leave out one into a row it does not hold.
         """
-        made = self.created.get(main_event_id)
-        if made is not None:
-            return made
-        source_event = await self.session.get(Event, main_event_id)
-        if source_event is None or source_event.branch_id != self.source_branch_id:
-            return None
-        if source_event.origin_id is not None:
-            copies = list(
-                (
-                    await self.session.execute(
-                        select(Event).where(
-                            Event.branch_id == self.branch_id,
-                            Event.origin_id == source_event.origin_id,
-                        )
-                    )
-                )
-                .scalars()
-                .all()
-            )
-            if len(copies) == 1:
-                return copies[0]
-            if copies or (self.origins_complete and self.source_origins_complete):
-                return None
-        type_name = await self.session.scalar(
-            select(EventType.name).where(EventType.id == source_event.event_type_id)
-        )
-        namesakes = list(
-            (
+        wanted = set(main_event_ids)
+        found = {key: self.created[key].id for key in wanted & self.created.keys()}
+        rest = wanted - found.keys()
+        if not rest:
+            return found
+        origins: dict[uuid.UUID, uuid.UUID | None] = {
+            source_id: origin_id
+            for source_id, origin_id in (
                 await self.session.execute(
-                    select(Event)
-                    .join(EventType, EventType.id == Event.event_type_id)
-                    .where(
-                        Event.branch_id == self.branch_id,
-                        Event.origin_id.is_(None),
-                        EventType.name == type_name,
-                        Event.name == source_event.name,
+                    select(Event.id, Event.origin_id).where(
+                        Event.id.in_(rest), Event.branch_id == self.source_branch_id
                     )
                 )
-            )
-            .scalars()
-            .all()
-        )
-        return namesakes[0] if len(namesakes) == 1 else None
+            ).all()
+        }
+        copies = await self.copies_by_origin({o for o in origins.values() if o is not None})
+        by_name: set[uuid.UUID] = set()
+        for source_id, origin_id in origins.items():
+            held = copies.get(origin_id, []) if origin_id is not None else []
+            if len(held) == 1:
+                found[source_id] = held[0]
+            elif not held and not (
+                origin_id is not None and self.origins_complete and self.source_origins_complete
+            ):
+                by_name.add(source_id)
+        for source_id, rows in (await self.unclaimed_namesakes(by_name)).items():
+            if len(rows) == 1:
+                found[source_id] = rows[0]
+        return found
