@@ -21,7 +21,7 @@ from tripl.models.alert_pending_item import AlertPendingItem
 from tripl.models.alert_rule import AlertRule
 from tripl.models.alert_rule_state import AlertRuleState
 from tripl.models.scan_config import ScanConfig
-from tripl.tests.test_source_freshness_alerts import _now, _seed
+from tripl.tests._freshness_scans import _now, _seed
 from tripl.worker.tasks.metrics import dispatch, freshness_sweep
 
 # (deliveries minted, items buffered)

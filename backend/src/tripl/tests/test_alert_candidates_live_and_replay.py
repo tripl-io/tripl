@@ -42,7 +42,7 @@ from tripl.services.alerting.candidates import (
     load_variable_value_drift_candidates,
 )
 from tripl.services.alerting_rendering import render_firing_item
-from tripl.tests.test_architecture import read_imports
+from tripl.tests._import_graph import read_imports
 from tripl.worker.tasks.alerts_messages import _build_items_text
 from tripl.worker.tasks.metrics.signals import live_candidate_rows
 
