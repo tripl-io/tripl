@@ -4,174 +4,65 @@ import { useQuery } from '@tanstack/react-query'
 import { SignalsHeldNotice } from '@/components/source-freshness/signals-held-notice'
 import { useSourceFreshness } from '@/hooks/useSourceFreshness'
 import { holdingItems } from '@/lib/sourceFreshness'
-import { Activity, ArrowDown, ArrowUp, Settings2 } from 'lucide-react'
+import { Settings2 } from 'lucide-react'
 import { scansApi } from '@/api/scans'
-import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { Panel } from '@/components/settings/kit'
 import { PageContainer } from '@/components/primitives/page-container'
 import { PageHeader } from '@/components/primitives/page-header'
 import { Button } from '@/components/ui/button'
-import { ConnectDataSourceButton, GoToScansButton } from '@/components/first-scan-actions'
-import { FilterBar, FilterSelect } from '@/components/ui/filter-bar'
-import { Dot } from '@/components/primitives/dot'
 import { MiniStat, MiniStatStrip } from '@/components/primitives/mini-stat'
 import { RefreshFailedNotice, SectionSkeleton, StatValueSkeleton } from '@/components/states'
-import { formatRelativeTime, formatShortTimestamp, formatUtcOffset } from '@/lib/datetime'
 import { formatNumber } from '@/lib/format'
-import { formatSignalEffect, formatSignalEffectDetail, getMonitoringPath } from '@/lib/monitoring'
+import { getMonitoringPath } from '@/lib/monitoring'
 import { currentOrgSlug, getAlertingPath, projectPath } from '@/lib/navigation'
-import { alertInboxStatusLabel } from '@/lib/alertStatus'
 import {
   DEFAULT_MAGNITUDE_LEVEL,
   MAGNITUDE_PRESETS,
   type MagnitudeLevel,
   compareSignalsByMagnitude,
-  magnitudePresetLabel,
   relativeEffect,
-  signalMagnitudeWord,
 } from '@/lib/signalMagnitude'
-import { signalDirectionColor, signalDirectionTone } from '@/lib/statusLexicon'
-import { formatSignalValues, signalTimeTitle } from '@/lib/signalMetricFormat'
+import { signalDirectionTone } from '@/lib/statusLexicon'
 import { useExpandedSignals } from '@/hooks/useExpandedSignals'
 import { useProjectDataSources } from '@/hooks/useProjectDataSources'
 import { SILENT_ERROR_META } from '@/lib/errorFeedback'
 import { useIsOwner } from '@/lib/permissions'
-import {
-  signalScopeLabel,
-  signalScopeRefLabel,
-  unnamedScopeLabel,
-} from '@/lib/signalScope'
+import { signalScopeLabel, unnamedScopeLabel } from '@/lib/signalScope'
 import {
   signalRowKey,
   signalSeriesLookupKey,
-  signalSparkline,
   useSignalSeries,
 } from '@/lib/monitoringSignalSeries'
-import { Sparkline, SparklineSkeleton } from '@/components/primitives/sparkline'
-import { VERDICT_OPTIONS, needsVerdict } from '@/lib/signalVerdict'
-import type { MonitoringSignal, SignalSeries, SignalVerdictKind } from '@/types'
+import { VERDICT_OPTIONS } from '@/lib/signalVerdict'
+import type { MonitoringSignal, SignalVerdictKind } from '@/types'
 import { scansKey } from '@/lib/queryKeys'
-import { ScenarioCoachMark } from '@/demo/ScenarioCoachMark'
 import { pickCoachedIncident, pickCulpritIncident } from '@/demo/coachedIncident'
 import { useDemoScenario } from '@/demo/demoScenarioContext'
-import { SignalActions } from './anomalies/SignalActions'
 import { VerdictSummary } from './anomalies/VerdictSummary'
 import {
   countHiddenSignals,
   signalIncidentId,
-  triageStatusLabel,
   useSignalTriage,
 } from './anomalies/signalTriage'
 import { SignalVerdictDialog } from './anomalies/SignalVerdictDialog'
-
-// Change sits right after the scope and its trend, the one figure a reader
-// scans for. The trend column is sm+ only: its cell is `hidden` below,
-// which takes it out of the phone card's grid altogether.
-// Below `sm` the same four cells fold into a two-line card — scope and change on
-// the first line, values and time on the second — instead of a 640px table in a
-// sideways scroller that hid "how bad" and "how recent" off-screen.
-// The last column is the row's action menu. On a phone it spans both
-// lines of the two-line card, so the other cells keep their two columns.
-const ANOMALY_GRID =
-  'grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-0.5 px-4 sm:grid-cols-[minmax(0,1.7fr)_80px_112px_minmax(0,1fr)_120px_28px]'
-
-// ───────── Magnitude filter ─────────
-//
-// The presets, the threshold and relativeEffect() live in @/lib/signalMagnitude
-// so this page, the Overview headline, the top-bar bell and the backend badge
-// all rank and gate signals identically — they drifted apart twice when each
-// surface kept its own copy.
-
-/** The demo steps that send the visitor into an incident from this list. */
-type AnomalyCoachStep = 'explore/visit-anomaly' | 'find-what-broke/open-mismatch'
-
-// The four scopes that have a monitoring detail route (metric scope_ref is the
-// metric definition id, routed via getMetricMonitoringPath); getMonitoringPath
-// throws for the rest, so non-linkable signals render as a plain (unlinked) row.
-function isLinkableScope(signal: MonitoringSignal): boolean {
-  return (
-    signal.scope_type === 'project_total'
-    || signal.scope_type === 'event_type'
-    || signal.scope_type === 'event'
-    || signal.scope_type === 'metric'
-  )
-}
-
-/**
- * Stand-in for a scope the server could not name (its event/metric was deleted
- * out from under the anomaly row).
- *
- * Deliberately not the `scope_ref`: a hex prefix reads as a name, and the same
- * incident the activity rail calls `spot_auto_change_model` then appears here as
- * "Event d4c684dd" — two names for one incident, depending on the page.
- * The ref stays in the accessible name and the tooltip so the row
- * is still traceable.
- *
- * Words and not a shimmer bar. `animate-pulse` is this app's Skeleton
- * (`components/ui/skeleton.tsx`), and OverviewPage uses the identical `h-3 w-32`
- * one to mean "fetching" — while the table here is already gated on the
- * signals query's first load and a rendered row's name is server-resolved. So the
- * pulse could only ever mean "will never resolve" and read as "still arriving":
- * the operator waits and refreshes on a terminal state. `role="img"` stays so
- * the ref remains the accessible name rather than being replaced by the
- * stand-in wording.
- */
-function UnnamedScope({ signal }: { signal: MonitoringSignal }) {
-  const ref = signalScopeRefLabel(signal)
-  return (
-    <span
-      role="img"
-      aria-label={ref}
-      title={ref}
-      className="italic text-fg-tertiary"
-    >
-      {unnamedScopeLabel(signal)}
-    </span>
-  )
-}
-
-/** Scan id → scan name, for the facet below. Unrelated to scope naming. */
-type ScanNames = ReadonlyMap<string, string>
-
-const ALL_SCANS = 'all'
-// Catalog-metric signals belong to no scan: MetricDefinition series are
-// project-global, so their scan_config_id is NULL. They still need a home in a
-// facet keyed by scan, or they become unreachable the moment a scan is picked —
-// and, less kindly, a raw `null` used as a Map key made the label expression
-// call .slice on it and white-screen the whole page.
-const CATALOG_METRICS = 'catalog-metrics'
-const facetKey = (scanConfigId: string | null | undefined): string => scanConfigId ?? CATALOG_METRICS
-const facetLabel = (id: string, scanNames: ScanNames): string =>
-  id === CATALOG_METRICS ? 'Catalog metrics' : (scanNames.get(id) ?? `Scan ${id.slice(0, 8)}`)
-
-// ───────── Verdict filter (#254) ─────────
-//
-// The page opens on the signals nobody has answered yet: "Needs verdict" is
-// the default, absent from the URL like every other default; `?verdict=all`
-// clears it and `?verdict=<kind>` lists one verdict. Filtered here, on the one
-// shared expanded list, rather than with the server's `?needs_verdict=true`:
-// the bell and Overview read the same cache entry, and a second key would fork
-// it.
-type VerdictFilter = 'needs' | 'all' | SignalVerdictKind
-const DEFAULT_VERDICT_FILTER: VerdictFilter = 'needs'
-const VERDICT_FILTERS: readonly VerdictFilter[] = [
-  'needs',
-  'all',
-  ...VERDICT_OPTIONS.map((option) => option.verdict),
-]
-const toVerdictFilter = (value: string | null): VerdictFilter =>
-  VERDICT_FILTERS.find((filter) => filter === value) ?? DEFAULT_VERDICT_FILTER
-
-function matchesVerdictFilter(signal: MonitoringSignal, filter: VerdictFilter): boolean {
-  if (filter === 'all') return true
-  if (filter === 'needs') return needsVerdict(signal)
-  return signal.verdict?.verdict === filter
-}
-
-/** `?level=` → a preset, degrading an absent or unknown value to the default. */
-const toMagnitudeLevel = (value: string | null): MagnitudeLevel =>
-  MAGNITUDE_PRESETS.find((preset) => preset.id === value)?.id ?? DEFAULT_MAGNITUDE_LEVEL
+import { AnomaliesAllFilteredState, AnomaliesEmptyState } from './anomalies-parts/AnomaliesEmptyStates'
+import { AnomaliesFilterBar } from './anomalies-parts/AnomaliesFilterBar'
+import { AnomalyRow } from './anomalies-parts/AnomalyRow'
+import {
+  ALL_SCANS,
+  ANOMALY_GRID,
+  CATALOG_METRICS,
+  DEFAULT_VERDICT_FILTER,
+  facetKey,
+  facetLabel,
+  matchesVerdictFilter,
+  toMagnitudeLevel,
+  toVerdictFilter,
+  type AnomalyCoachStep,
+  type ScanNames,
+  type VerdictFilter,
+} from './anomalies-parts/anomaliesHelpers'
 
 export default function AnomaliesPage() {
   const { slug } = useParams<{ slug: string }>()
@@ -537,53 +428,16 @@ export default function AnomaliesPage() {
       {/* Signals table — or a centered empty state when nothing is firing */}
       {!signalsQuery.isLoadingError && !isFirstLoad &&
         (isEmpty ? (
-          <div className="flex flex-1 items-center justify-center">
-            {monitoringIsOff ? (
-              <EmptyState
-                icon={Activity}
-                title="Monitoring isn’t running yet"
-                description={
-                  !hasNoSource
-                    ? 'Signals appear once a scan collects volume. Run one with Catalog + monitoring from Scans.'
-                    : canConnectSource
-                      ? 'Signals appear once a scan collects volume. Connect a data source and run a scan with Catalog + monitoring.'
-                      : 'Signals appear once a scan collects volume. An owner has to connect a data source first.'
-                }
-                // One way forward. Detection settings stays in the header: with
-                // nothing collected there is nothing for it to tune yet.
-                action={slug ? monitoringOffAction(slug, hasNoSource, canConnectSource) : undefined}
-              />
-            ) : (
-              <EmptyState
-                icon={Activity}
-                title="No open signals right now"
-                description="When detection flags a spike or drop against the learned baseline, it shows up here. Tune sensitivity in detection settings."
-                action={
-                  hiddenTotal > 0 || quietDemoVolumeHref ? (
-                    <div className="flex flex-wrap items-center justify-center gap-2">
-                      {/* Everything open was muted or marked expected: say
-                          so, and offer the way back to those verdicts. */}
-                      {hiddenTotal > 0 && (
-                        <Button type="button" variant="outline" size="sm" onClick={() => setShowHidden(true)}>
-                          {showHiddenLabel}
-                        </Button>
-                      )}
-                      {quietDemoVolumeHref && (
-                        <ScenarioCoachMark
-                          step="explore/visit-anomaly"
-                          tag="No incident is open — open the volume chart"
-                        >
-                          <Button asChild variant="outline" size="sm">
-                            <Link to={quietDemoVolumeHref}>Open the project&apos;s volume</Link>
-                          </Button>
-                        </ScenarioCoachMark>
-                      )}
-                    </div>
-                  ) : undefined
-                }
-              />
-            )}
-          </div>
+          <AnomaliesEmptyState
+            slug={slug}
+            monitoringIsOff={monitoringIsOff}
+            hasNoSource={hasNoSource}
+            canConnectSource={canConnectSource}
+            hiddenTotal={hiddenTotal}
+            showHiddenLabel={showHiddenLabel}
+            quietDemoVolumeHref={quietDemoVolumeHref}
+            onShowHidden={() => setShowHidden(true)}
+          />
         ) : (
           <Panel
             title="Signals"
@@ -609,116 +463,48 @@ export default function AnomaliesPage() {
                 : undefined
             }
             right={
-              // Filter chips, the one filter idiom: each shows its
-              // current value ("Show changes: Significant") and applies instantly.
-              // A segmented control is for switching views, not for filtering.
-              <FilterBar className="min-w-0 max-w-full">
-                {/* Muted / expected signals, back in the list on demand. */}
-                {(hiddenInView > 0 || showHidden) && (
-                  <Button
-                    type="button"
-                    variant={showHidden ? 'secondary' : 'ghost'}
-                    size="sm"
-                    aria-pressed={showHidden}
-                    onClick={() => setShowHidden(!showHidden)}
-                  >
-                    {showHiddenLabel}
-                  </Button>
-                )}
-                {/* What still needs somebody's call, by default (#254). */}
-                <FilterSelect
-                  label="Verdict"
-                  value={verdictFilter}
-                  onValueChange={(next) => setVerdictFilter(toVerdictFilter(next))}
-                  anyValue="all"
-                  anyLabel="All"
-                  options={[
-                    { value: 'needs', label: 'Needs verdict' },
-                    ...VERDICT_OPTIONS.map((option) => ({ value: option.verdict, label: option.label })),
-                  ]}
-                />
-                {/* Only worth the header room once there is something to choose
-                    between: a single-scan project gains nothing from it. */}
-                {scanOptions.length > 1 && (
-                  <FilterSelect
-                    label="Scan"
-                    value={activeScanId}
-                    onValueChange={setScanId}
-                    anyValue={ALL_SCANS}
-                    anyLabel="All scans"
-                    options={scanOptions.map((option) => ({ value: option.id, label: option.label }))}
-                    className="max-w-[18rem]"
-                  />
-                )}
-                {/* Each level names its bar in the % the rows show, so why a
-                    row is or is not "Major" reads off the control. */}
-                <FilterSelect
-                  label="Show changes"
-                  value={level}
-                  onValueChange={(next) => setLevel(toMagnitudeLevel(next))}
-                  anyValue="all"
-                  anyLabel="All"
-                  options={MAGNITUDE_PRESETS.map((preset) => ({
-                    value: preset.id,
-                    label: magnitudePresetLabel(preset),
-                  }))}
-                />
-              </FilterBar>
+              <AnomaliesFilterBar
+                hiddenInView={hiddenInView}
+                showHidden={showHidden}
+                showHiddenLabel={showHiddenLabel}
+                onToggleShowHidden={() => setShowHidden(!showHidden)}
+                verdictFilter={verdictFilter}
+                onVerdictFilterChange={setVerdictFilter}
+                scanOptions={scanOptions}
+                activeScanId={activeScanId}
+                onScanIdChange={setScanId}
+                level={level}
+                onLevelChange={setLevel}
+              />
             }
           >
             {allFiltered ? (
-              <div className="px-4 py-10">
-                <EmptyState
-                  icon={Activity}
-                  title={
-                    emptiedByVerdict
-                      ? verdictFilter === 'needs'
-                        ? 'Every open signal has a verdict'
-                        : `No open signals marked ${verdictFilterLabel.toLowerCase()}`
-                      : scanHasNothingOpen
-                      ? `No open signals from ${activeScanLabel}`
-                      : emptiedByScan
-                        ? `Nothing in ${activeScanLabel} at this level`
-                        : `Nothing at the ${activePreset.label.toLowerCase()} level`
+              <AnomaliesAllFilteredState
+                emptiedByVerdict={emptiedByVerdict}
+                verdictFilter={verdictFilter}
+                verdictFilterLabel={verdictFilterLabel}
+                scanHasNothingOpen={scanHasNothingOpen}
+                emptiedByScan={emptiedByScan}
+                activeScanLabel={activeScanLabel}
+                activePresetLabel={activePreset.label}
+                total={total}
+                byMagnitudeLength={byMagnitude.length}
+                onClear={() => {
+                  if (emptiedByVerdict) {
+                    setVerdictFilter('all')
+                    return
                   }
-                  description={
-                    emptiedByVerdict
-                      ? 'Clear the verdict filter to review the answered ones.'
-                      : scanHasNothingOpen
-                      ? 'A signal closes once the metric comes back to normal, so the ones an earlier run raised may already be gone.'
-                      : emptiedByScan
-                        ? 'Other scans still have open signals at this magnitude.'
-                        : 'Every open signal is smaller than this threshold. Lower the filter to see the smaller signals.'
+                  if (!scanHasNothingOpen && !emptiedByScan) {
+                    setLevel('all')
+                    return
                   }
-                  action={
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => {
-                        if (emptiedByVerdict) {
-                          setVerdictFilter('all')
-                          return
-                        }
-                        if (!scanHasNothingOpen && !emptiedByScan) {
-                          setLevel('all')
-                          return
-                        }
-                        setScanId(ALL_SCANS)
-                        // Nothing open here at any level and nothing above the
-                        // threshold elsewhere either — clearing one filter would
-                        // hand back a second empty page.
-                        if (byMagnitude.length === 0) setLevel('all')
-                      }}
-                    >
-                      {emptiedByVerdict
-                        ? `Show all verdicts (${formatNumber(total)})`
-                        : scanHasNothingOpen || emptiedByScan
-                        ? `Show all scans (${formatNumber(byMagnitude.length || total)})`
-                        : `Show all ${formatNumber(total)}`}
-                    </Button>
-                  }
-                />
-              </div>
+                  setScanId(ALL_SCANS)
+                  // Nothing open here at any level and nothing above the
+                  // threshold elsewhere either — clearing one filter would
+                  // hand back a second empty page.
+                  if (byMagnitude.length === 0) setLevel('all')
+                }}
+              />
             ) : (
               <div>
                 <div role="table" aria-label="Anomaly signals">
@@ -790,240 +576,5 @@ export default function AnomaliesPage() {
         />
       )}
     </PageContainer>
-  )
-}
-
-/**
- * The monitoring-off state's one button. With a data source the next step is a
- * scan, set up and run on the Scans page ("Run a scan" promised a run the
- * button could not start); without one it is connecting a source, which only
- * an owner can do, so anyone else gets no button rather than one leading to a
- * page they cannot act on.
- */
-function monitoringOffAction(slug: string, hasNoSource: boolean, canConnectSource: boolean) {
-  if (!hasNoSource) return <GoToScansButton slug={slug} />
-  return canConnectSource ? <ConnectDataSourceButton /> : undefined
-}
-
-/**
- * One anomaly. A linkable row is a real link: the label is an `<a>`
- * whose `::after` is stretched over the row, so the whole row stays the click
- * target while Cmd/Ctrl-click, middle-click and "open in new tab" work, and a
- * screen reader announces a link rather than a table row it cannot act on.
- */
-function AnomalyRow({
-  slug,
-  signal,
-  series,
-  seriesPending,
-  coached = false,
-  coachStep = 'explore/visit-anomaly',
-  onPickVerdict,
-}: {
-  slug?: string
-  signal: MonitoringSignal
-  series: SignalSeries | undefined
-  seriesPending: boolean
-  /** The row the demo scenario's anomaly step points at. */
-  coached?: boolean
-  /** Which demo step points at it. */
-  coachStep?: AnomalyCoachStep
-  onPickVerdict: (signal: MonitoringSignal, verdict: SignalVerdictKind) => void
-}) {
-  const sparkline = signalSparkline(series)
-  const label = signalScopeLabel(signal)
-  const isDrop = signal.direction === 'drop'
-  const DirIcon = isDrop ? ArrowDown : ArrowUp
-  const severityColor = signalDirectionColor(signal.direction)
-  const effectDetail = formatSignalEffectDetail(signal)
-  const href = slug && isLinkableScope(signal) ? getMonitoringPath(slug, signal) : undefined
-  const triageStatus = triageStatusLabel(signal)
-  const incidentId = signalIncidentId(signal)
-  const incidentStatus = signal.incident?.status ?? signal.incident_status ?? null
-  // The "Spike on" / "Drop on" prefix is visual on sm+ only: on a phone the
-  // arrow already carries the direction and the words cost the scope name
-  // most of its width. `sr-only` rather than `hidden` keeps it in the
-  // link's accessible name at every width, since the arrow is aria-hidden.
-  // The separating space sits outside the span: inside it, the name ran the
-  // words together ("Spike onMetric · …"). Out of flow on phones, the prefix
-  // leaves that space at the line start, where it collapses away.
-  const text = (
-    <>
-      <span className="sr-only">{isDrop ? 'Drop' : 'Spike'} on</span>{' '}
-      {label ?? <UnnamedScope signal={signal} />}
-    </>
-  )
-  // Two lines at every width rather than "Event · Home Sc…": the kind prefix is
-  // what tells the event Home Screen View from the event type Screen View. The
-  // "Spike/Drop on" words are screen-reader only; sighted users get the arrow
-  // and colour beside it, so the name has the whole line;
-  // the badges sit on a line of their own and cannot push it out.
-  // `anywhere` rather than `break-words`: a long snake_case name then starts on
-  // the line after "Event ·" instead of being pushed whole onto the second
-  // line, which left "Event ·" alone on the first.
-  const textClass = 'line-clamp-2 [overflow-wrap:anywhere] text-body-sm font-medium'
-
-  return (
-    <div
-      role="row"
-      // The row height follows the Density setting, as the Events
-      // table's does.
-      className={`${ANOMALY_GRID} relative min-h-(--row-h) border-b py-2 last:border-0 ${
-        href ? 'transition-colors hover:bg-[var(--surface-hover)]' : ''
-      } ${signal.hidden ? 'opacity-70' : ''} border-border-subtle`}
-    >
-      <span role="cell" className="flex min-w-0 items-center gap-2">
-        {/* Static in a list: with every row pulsing, a flooded project
-            shimmered and motion stopped meaning "new". */}
-        <Dot tone={signalDirectionTone(signal.direction)} size={7} />
-        <DirIcon aria-hidden="true" className="h-3.5 w-3.5 shrink-0" style={{ color: severityColor }} />
-        <span className="flex min-w-0 flex-1 flex-col">
-        {href ? (
-          <ScenarioCoachMark step={coachStep} when={coached}>
-            <Link
-              to={href}
-              data-anomaly-label=""
-              className={`${textClass} no-underline outline-none after:absolute after:inset-0 after:rounded-sm focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-[var(--accent)] text-fg`}
-            >
-              {text}
-            </Link>
-          </ScenarioCoachMark>
-        ) : (
-          <span data-anomaly-label="" className={`${textClass} text-fg`}>
-            {text}
-          </span>
-        )}
-        {(signal.incident_child || triageStatus || (slug && incidentId)) && (
-          <span className="flex flex-wrap items-center gap-x-1.5">
-          {signal.incident_child && (
-            <span
-              // `relative` lifts it over the row link so its tooltip still shows.
-              className="relative shrink-0 whitespace-nowrap text-micro text-fg-tertiary"
-              title={`This scope fired as part of a project-total ${isDrop ? 'drop' : 'spike'} on the same bucket`}
-            >
-              {/* Says what it means; "part of total" read as a data annotation.
-                  A child is keyed to its parent by direction too, so a
-                  drop child sits under a total drop, never a spike. */}
-              within total {isDrop ? 'drop' : 'spike'}
-          </span>
-        )}
-        {/* The verdict a user gave this signal. A hidden one is
-            listed only under "Show hidden". */}
-        {triageStatus && (
-          <span
-            className="relative shrink-0 whitespace-nowrap text-micro text-fg-tertiary"
-            title={(signal.verdict ? signal.verdict.note : signal.expected_note) ?? undefined}
-          >
-            {triageStatus}
-          </span>
-        )}
-        {/* The incident a rule routed this signal into, so the queue that
-            owes work is one click away. `relative` lifts it over the
-            row link. */}
-        {slug && incidentId && (
-          <Link
-            to={getAlertingPath(slug, { incidentId })}
-            className="relative shrink-0 whitespace-nowrap text-micro no-underline hover:underline text-accent"
-            // An explicit name: the status span below would join it without a space.
-            aria-label={incidentStatus ? `Incident · ${alertInboxStatusLabel(incidentStatus).toLowerCase()}` : undefined}
-          >
-            Incident
-            {/* The status on every width: muted and open rows must not look alike. */}
-            {incidentStatus && ` · ${alertInboxStatusLabel(incidentStatus).toLowerCase()}`}
-          </Link>
-        )}
-          </span>
-        )}
-        </span>
-      </span>
-      {/* The shape of the move, flagged bucket marked: a one-off spike, a
-          sustained rise and a slow drift read differently at a glance.
-          A catalog-metric row has no scan series, so it stays blank. */}
-      <span role="cell" className="hidden sm:block">
-        {sparkline ? (
-          <Sparkline
-            data={sparkline.data}
-            anomalyIdx={sparkline.anomalyIdx}
-            width={80}
-            height={20}
-            variant="line-only"
-          />
-        ) : seriesPending && signal.scope_type !== 'metric' ? (
-          <SparklineSkeleton width={80} height={20} />
-        ) : (
-          // A muted dash, not an empty gap: the column reads as intentionally
-          // blank on the rows with no series (a drop to zero, an old signal).
-          <span aria-hidden="true" className="text-caption text-fg-faint" title="No volume series for this signal">
-            —
-          </span>
-        )}
-      </span>
-      {/* The change first, in the direction colour: "+203%" where the row used
-          to print z=40.7. The magnitude word rides underneath and the
-          z-score in the tooltip, for whoever wants them. Figures in
-          sans with tabular digits: numbers, not code. `relative` lifts
-          the figure over the row link so its tooltip shows. */}
-      <span role="cell" className="flex flex-col items-end text-right">
-        <span
-          className="tnum relative whitespace-nowrap text-body-sm font-semibold"
-          style={{ color: severityColor }}
-          title={effectDetail}
-        >
-          {formatSignalEffect(signal)}
-        </span>
-        <span className="hidden text-micro sm:block text-fg-tertiary">
-          {signalMagnitudeWord(signal)}
-        </span>
-      </span>
-      <span
-        role="cell"
-        className="tnum truncate text-caption sm:text-right text-fg-tertiary"
-      >
-        {formatSignalValues(signal)}
-        {/* The "Actual / expected" header is sm+ only: a phone names the
-            second figure itself. */}
-        <span className="sm:hidden"> expected</span>
-      </span>
-      {/* On a phone the times take a third line of their own, across both
-          columns: in the change's column they made it as wide as the
-          timestamp, and the scope name lost that width to a "+199%". */}
-      <span
-        role="cell"
-        className="tnum text-caption text-fg-tertiary max-sm:col-span-2 sm:text-right"
-      >
-        {/* `relative` lifts it over the row link, so the tooltip naming this as
-            the bucket's start is reachable. */}
-        <time
-          dateTime={signal.bucket}
-          title={signalTimeTitle('Bucket starting', signal.bucket)}
-          className="relative"
-        >
-          {formatShortTimestamp(signal.bucket, { today: true })}
-        </time>
-        {/* The zone is in the tooltip, which a phone cannot show. */}
-        <span className="sm:hidden"> {formatUtcOffset(new Date(signal.bucket))}</span>
-        {/* When the detector caught it, which can be long after the bucket
-            began — an hourly bucket is flagged at the scan after it. Under
-            the bucket from sm up, after it on a phone's one line. */}
-        {signal.detected_at && (
-          <>
-            <span aria-hidden="true" className="sm:hidden"> · </span>
-            <time
-              dateTime={signal.detected_at}
-              title={signalTimeTitle('Detected', signal.detected_at)}
-              className="relative text-micro text-fg-tertiary sm:block"
-            >
-              found {formatRelativeTime(signal.detected_at)}
-            </time>
-          </>
-        )}
-      </span>
-      <span
-        role="cell"
-        className="relative col-start-3 row-span-2 row-start-1 flex justify-end sm:col-start-auto sm:row-span-1 sm:row-start-auto"
-      >
-        {slug && <SignalActions slug={slug} signal={signal} href={href} onPickVerdict={onPickVerdict} />}
-      </span>
-    </div>
   )
 }
