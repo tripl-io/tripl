@@ -84,7 +84,7 @@ def default_organization_values() -> dict[str, Any]:
 
 #: The values ``organizations.default_project_role`` may hold. The column shares
 #: the ``project_member_role`` type, which has no ``owner`` either; the CHECK
-#: states the rule where it is enforced (migration ``d2f4a6c8e0b1``).
+#: states the rule where it is enforced.
 DEFAULT_PROJECT_ROLE_CHECK = "default_project_role IN ('none', 'viewer', 'editor')"
 
 

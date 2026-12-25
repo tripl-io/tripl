@@ -15,7 +15,7 @@ from httpx import AsyncClient
 
 from tripl.services import search_service
 from tripl.services.search_service import group_event_variants
-from tripl.tests.test_search_variants import _event, _seed, _types
+from tripl.tests._search_seed import _event, _seed, _types
 
 
 def test_names_containing_the_separator_are_not_read_back() -> None:

@@ -42,6 +42,7 @@ from tripl.tests._full_demo_snapshot import (
     ensure_full_demo_snapshot,
     open_full_demo_sync_factory,
 )
+from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks import alerts as alerts_task
 
 # The first line of the default plain template: "[tripl · ${project_name}] ${matched_count} alerts".
@@ -82,13 +83,10 @@ def _deliveries(session: Session, slug: str) -> list[tuple[AlertDelivery, str]]:
 async def test_the_flaky_sink_fails_once_inside_an_incident_and_its_retry_lists_every_scope(
     demo_file_db: tuple[sessionmaker[Session], str],
     demo_enqueued_deliveries: list[str],
-    monkeypatch: pytest.MonkeyPatch,
     deny_network: None,
 ) -> None:
     factory, slug = demo_file_db
-    monkeypatch.setitem(
-        alerts_task.send_alert_delivery.run.__globals__, "_get_sync_session", factory
-    )
+    set_worker_session_factory(factory)
 
     with factory() as session:
         filed = _deliveries(session, slug)

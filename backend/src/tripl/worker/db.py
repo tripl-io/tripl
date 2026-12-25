@@ -5,8 +5,7 @@ Each worker child process creates ONE engine on first use (lazy), sized via
 each child runs one task at a time), then every task checks out a session
 from that pool.
 
-Tests do not touch this module directly — they monkey-patch the
-``_get_sync_session`` name inside each task module's globals.
+Tests point every task at their own database with ``set_worker_session_factory``.
 """
 
 from __future__ import annotations
@@ -32,6 +31,7 @@ if TYPE_CHECKING:
 
 _engine: Engine | None = None
 _session_local: sessionmaker[Session] | None = None
+_session_factory: Callable[[], Session] | None = None
 
 
 def _ensure_initialized() -> sessionmaker[Session]:
@@ -53,13 +53,12 @@ def _ensure_initialized() -> sessionmaker[Session]:
 def dispose_engine() -> None:
     """Drop the inherited engine + pool so the current process rebuilds its own.
 
-    Fork-safety (canonical SQLAlchemy + Celery prefork pattern): the Celery
-    parent (MainProcess) may initialize ``_engine`` before prefork forks the
+    Fork-safety: the supervisor may initialize ``_engine`` before it forks the
     worker children (e.g. a startup read through ``SyncSessionLocal``). Forked
     children inherit that engine and its live TCP socket, so tasks running in
     different children would interleave protocol traffic on ONE shared Postgres
-    connection and read each other's results. Calling this in each child
-    (``worker_process_init``) discards the inherited pool; the next
+    connection and read each other's results. Each forked child calls this from
+    ``supervisor._child_main`` to discard the inherited pool; the next
     ``SyncSessionLocal`` then lazily rebuilds a fresh engine+pool owned by the
     current process.
 
@@ -74,29 +73,34 @@ def dispose_engine() -> None:
     _session_local = None
 
 
-def SyncSessionLocal() -> Session:  # noqa: N802  — emulates sessionmaker() call shape
+def SyncSessionLocal() -> Session:  # emulates sessionmaker() call shape
     """Return a new sync Session from the shared engine pool."""
     return _ensure_initialized()()
 
 
-def _get_sync_session() -> Session:
-    """Canonical sync-session factory shared by every Celery task module.
+def set_worker_session_factory(factory: Callable[[], Session] | None) -> None:
+    """Open every task's session from ``factory``; ``None`` restores the engine pool."""
+    global _session_factory
+    _session_factory = factory
 
-    Task modules import this under the same ``_get_sync_session`` name so tests
-    can keep monkey-patching it via each module's globals.
+
+def _get_sync_session() -> Session:
+    """Canonical sync-session factory shared by every worker task module.
+
+    The factory is read per call: task modules import this function by name.
     """
-    return SyncSessionLocal()
+    return (_session_factory or SyncSessionLocal)()
 
 
 def _build_adapter(ds: DataSource) -> BaseAdapter:
-    """Canonical warehouse-adapter builder shared by Celery task modules."""
+    """Canonical warehouse-adapter builder shared by the worker task modules."""
     from tripl.core.adapters.registry import build_adapter
 
     return build_adapter(ds)
 
 
 async def run_with_async_worker_session(run: Callable[[AsyncSession], Awaitable[None]]) -> None:
-    """Async bridge for a Celery task that reuses async services.
+    """Async bridge for a worker task that reuses async services.
 
     Builds a THROWAWAY ``NullPool`` async engine that lives and dies inside the
     current event loop and is disposed before it closes: asyncpg binds each

@@ -9,18 +9,16 @@ because another segment of the fact table is larger.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 import pytest
 from _pytest.monkeypatch import MonkeyPatch
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.adapters.synthetic import SyntheticAdapter
-from tripl.models import Base
 from tripl.models.domain_enums import (
     MetricAggregation,
     MetricComposition,
@@ -30,7 +28,7 @@ from tripl.models.domain_enums import (
 )
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.metric_value_breakdown import MetricValueBreakdown
-from tripl.tests.test_fact_metric_batched_collector import _seed_fact_table, _seed_project_and_ds
+from tripl.tests._fact_metrics import _seed_fact_table, _seed_project_and_ds
 from tripl.worker.tasks.metrics import metric_collect
 from tripl.worker.tasks.metrics._fact_conditions import _breakdown_population_filter
 
@@ -78,20 +76,11 @@ class _OrdersWarehouse(SyntheticAdapter):
 
 
 @pytest.fixture
-def session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'population.db'}")
-    Base.metadata.create_all(engine)
-    try:
-        yield sessionmaker(engine, expire_on_commit=False)
-    finally:
-        engine.dispose()
-
-
-@pytest.fixture
-def warehouse(session_factory: sessionmaker[Session], monkeypatch: MonkeyPatch) -> _OrdersWarehouse:
+def warehouse(
+    sync_session_factory: sessionmaker[Session], monkeypatch: MonkeyPatch
+) -> _OrdersWarehouse:
     adapter = _OrdersWarehouse()
-    monkeypatch.setattr(metric_collect, "_get_sync_session", session_factory)
-    monkeypatch.setattr(metric_collect, "_build_adapter", lambda ds: adapter)
+    set_adapter_factory(lambda ds: adapter)
     monkeypatch.setattr(metric_collect, "_resolve_value_window", lambda *a, **k: WINDOW)
     return adapter
 
@@ -171,20 +160,20 @@ def _seed_metrics(
     ],
 )
 def test_the_top_values_are_ranked_over_the_rows_the_metric_reads(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
     warehouse: _OrdersWarehouse,
     collector: str,
     filters: tuple[str | None, ...],
     expected: dict[tuple[str, bool], float],
 ) -> None:
-    [metric_id] = _seed_metrics(session_factory, [filters], values_limit=2)
+    [metric_id] = _seed_metrics(sync_session_factory, [filters], values_limit=2)
 
     if collector == "batched":
         metric_collect.collect_fact_metrics_batch.run([metric_id])
     else:
         metric_collect.collect_metric_definitions.run(metric_id)
 
-    with session_factory() as session:
+    with sync_session_factory() as session:
         rows = session.scalars(select(MetricValueBreakdown)).all()
         assert {(row.breakdown_value, row.is_other): row.value for row in rows} == expected
 
@@ -199,13 +188,13 @@ def test_the_top_values_are_ranked_over_the_rows_the_metric_reads(
     ids=["unlimited", "limited-same-rows", "limited-different-rows"],
 )
 def test_a_breakdown_scan_is_shared_only_by_metrics_that_rank_the_same_rows(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
     warehouse: _OrdersWarehouse,
     operands: list[tuple[str | None, ...]],
     values_limit: int | None,
     scans: int,
 ) -> None:
-    metric_ids = _seed_metrics(session_factory, operands, values_limit=values_limit)
+    metric_ids = _seed_metrics(sync_session_factory, operands, values_limit=values_limit)
 
     result = metric_collect.collect_fact_metrics_batch.run(metric_ids)
 

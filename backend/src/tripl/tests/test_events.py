@@ -18,6 +18,7 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.search_document import SearchDocument
 from tripl.models.variable import Variable
 from tripl.models.variable_value import VariableValue
+from tripl.tests._event_seed import _seed_scan_name_rule
 from tripl.tests.conftest import TestSessionLocal
 
 
@@ -1569,38 +1570,6 @@ async def test_bulk_create_across_multiple_event_types_validates_per_type(client
         ],
     )
     assert bad.status_code == 422
-
-
-async def _seed_scan_name_rule(slug: str, event_type_id: str, name_format: str) -> None:
-    from tripl.models.data_source import DataSource
-    from tripl.models.project import Project
-    from tripl.models.scan_config import ScanConfig
-
-    async with TestSessionLocal() as session, session.begin():
-        project = (await session.execute(select(Project).where(Project.slug == slug))).scalar_one()
-        data_source = DataSource(
-            id=uuid.uuid4(),
-            name=f"wh-{slug}",
-            db_type="clickhouse",
-            host="localhost",
-            port=9000,
-            database_name="db",
-            username="u",
-            password_encrypted="x",
-        )
-        session.add(data_source)
-        await session.flush()
-        session.add(
-            ScanConfig(
-                id=uuid.uuid4(),
-                project_id=project.id,
-                data_source_id=data_source.id,
-                event_type_id=uuid.UUID(event_type_id),
-                name="scan",
-                base_query="SELECT * FROM events",
-                event_name_format=name_format,
-            )
-        )
 
 
 @pytest.mark.asyncio

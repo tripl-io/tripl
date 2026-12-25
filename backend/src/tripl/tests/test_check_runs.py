@@ -11,23 +11,21 @@ Every name here is synthetic.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import create_engine, delete, select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.api.deps import CHECK_UPLOAD_SCOPE_ONLY
-from tripl.models import Base
 from tripl.models.check_run import CheckRun, CheckRunCall
 from tripl.models.project import Project
 from tripl.models.project_member import ProjectMember
 from tripl.models.user import User
 from tripl.services import project_permissions
+from tripl.tests._check_runs import _bearer, _issue_key
 from tripl.tests._members import add_member_by_slug
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks import maintenance
@@ -35,21 +33,6 @@ from tripl.worker.tasks import maintenance
 PASSWORD = "Password123!"
 SHA_1 = "a" * 40
 SHA_2 = "b" * 40
-
-
-async def _issue_key(client: AsyncClient, scope: str, project_slug: str | None) -> str:
-    payload: dict[str, object] = {"name": f"{scope}-key", "scope": scope}
-    if project_slug is not None:
-        payload["project_slug"] = project_slug
-    resp = await client.post("/api/v1/me/api-keys", json=payload)
-    assert resp.status_code == 201, resp.text
-    token = resp.json()["token"]
-    assert isinstance(token, str)
-    return token
-
-
-def _bearer(token: str) -> dict[str, str]:
-    return {"Authorization": f"Bearer {token}"}
 
 
 async def _project_with_event(client: AsyncClient, slug: str) -> tuple[str, str]:
@@ -606,16 +589,6 @@ async def test_a_newer_or_unordered_default_branch_run_replaces_the_current_one(
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture
-def session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'check_runs.db'}")
-    Base.metadata.create_all(engine)
-    try:
-        yield sessionmaker(engine, expire_on_commit=False)
-    finally:
-        engine.dispose()
-
-
 def _stored_run(
     project_id: uuid.UUID, *, age_days: int, current: bool, repository: str = "shop/web"
 ) -> CheckRun:
@@ -640,11 +613,10 @@ def _stored_run(
 
 
 def test_cleanup_keeps_current_runs_and_recent_summaries(
-    session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+    sync_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(maintenance, "_get_sync_session", session_factory)
     monkeypatch.setattr(maintenance.settings, "check_run_retention_days", 90)
-    with session_factory() as session:
+    with sync_session_factory() as session:
         project = Project(id=uuid.uuid4(), name="Retention", slug="retention", description="")
         session.add(project)
         session.commit()
@@ -657,7 +629,7 @@ def test_cleanup_keeps_current_runs_and_recent_summaries(
     result = maintenance.cleanup_check_runs()
 
     assert result["deleted"] == 1
-    with session_factory() as session:
+    with sync_session_factory() as session:
         left = set(session.scalars(select(CheckRun.id)).all())
     assert left == {kept_current.id, kept_recent.id}
 

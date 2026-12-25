@@ -24,10 +24,10 @@ from tripl.services.plan_revision_service import (
     compute_plan_diff_entries,
     with_snapshot_defaults,
 )
+from tripl.tests._event_metrics import _seed_event_metrics_at
+from tripl.tests._event_seed import _seed_scan_name_rule
+from tripl.tests._plan_branches import _create_branch, _seed_plan
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_events import _seed_scan_name_rule
-from tripl.tests.test_metrics_api import _seed_event_metrics_at
-from tripl.tests.test_plan_branches import _create_branch, _seed_plan
 
 
 async def _main_type(client: AsyncClient, slug: str, name: str = "track") -> dict:

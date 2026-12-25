@@ -9,33 +9,18 @@ nobody touched.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
-from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 import tripl.worker.app  # noqa: F401  (registers the tasks first)
-from tripl.models import Base
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.project import Project
+from tripl.tests._sqlite import add_parents_first
 from tripl.worker.tasks.alerts import send_weekly_plan_digest
 
 _DIGEST = "tripl.worker.tasks.alerts_digest"
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'weekly_digest_switch.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
 
 
 def test_the_weekly_digest_skips_a_destination_whose_switch_is_off(
@@ -67,7 +52,7 @@ def test_the_weekly_digest_skips_a_destination_whose_switch_is_off(
         webhook_url_encrypted="fake-secret",
     )
     with sync_session_factory() as session:
-        session.add_all([project, with_digest, alerts_only])
+        add_parents_first(session, [project, with_digest, alerts_only])
         session.commit()
 
     reached: list[str] = []
@@ -75,7 +60,6 @@ def test_the_weekly_digest_skips_a_destination_whose_switch_is_off(
     def fake_send(*, destination: AlertDestination, **_: object) -> None:
         reached.append(destination.name)
 
-    monkeypatch.setattr(f"{_DIGEST}._get_sync_session", sync_session_factory)
     monkeypatch.setattr(
         f"{_DIGEST}._build_plan_digest_message",
         lambda session, *, project, now: f"Weekly tripl digest for {project.name}",

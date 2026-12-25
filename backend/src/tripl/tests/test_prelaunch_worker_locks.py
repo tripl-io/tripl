@@ -17,10 +17,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from tripl.worker.app import COMMUNITY_SCHEDULES
+from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks import alert_flush, demo_runtime
 from tripl.worker.tasks.metrics import dry_run as anomaly_dry_run
 from tripl.worker.tasks.metrics import freshness_sweep
@@ -62,14 +62,9 @@ def _postgres_session(conn: _FakeLockConnection) -> Any:
 # --------------------------------------------------------------------------- #
 
 
-def test_off_postgres_there_is_no_lock_to_take() -> None:
-    engine = create_engine("sqlite://")
-    try:
-        with Session(engine) as session:
-            assert try_acquire_advisory_lock(session, 7) == (None, True)
-        release_advisory_lock(None, 7, name="check_metrics_due")
-    finally:
-        engine.dispose()
+def test_off_postgres_there_is_no_lock_to_take(sync_session: Session) -> None:
+    assert try_acquire_advisory_lock(sync_session, 7) == (None, True)
+    release_advisory_lock(None, 7, name="check_metrics_due")
 
 
 def test_a_held_lock_is_released_on_its_own_connection() -> None:
@@ -142,11 +137,7 @@ def test_check_metrics_due_skips_a_tick_through_the_shared_lock(
     def release(conn: object, key: int, *, name: str) -> None:
         released.append((conn, key, name))
 
-    monkeypatch.setattr(
-        metrics_schedule,
-        "_get_sync_session",
-        lambda: SimpleNamespace(close=lambda: closed.append(True)),
-    )
+    set_worker_session_factory(lambda: SimpleNamespace(close=lambda: closed.append(True)))
     monkeypatch.setattr(metrics_schedule, "try_acquire_advisory_lock", taken)
     monkeypatch.setattr(metrics_schedule, "release_advisory_lock", release)
 

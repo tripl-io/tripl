@@ -1,8 +1,7 @@
 """Leaf task registry for ``@worker_task``.
 
 This module MUST stay a pure leaf — never import any ``tripl.worker.tasks.*``
-module here. Task modules import ``worker_task`` directly, which removes the
-old ``alerts -> celery_app -> metrics -> alerts`` import cycle for good.
+module here: every task module imports ``worker_task`` from it.
 """
 
 from __future__ import annotations
@@ -111,9 +110,6 @@ class TaskHandle:
         self.soft_time_limit = spec.soft_time_limit
         self.time_limit = spec.time_limit
         self.lane: LaneName = spec.lane
-        # Expose the underlying function directly so ``task.run.__globals__``
-        # refers to the task module's globals (many unit tests patch module
-        # helpers through ``monkeypatch.setitem(task.run.__globals__, ...)``).
         if spec.bind:
             self.run: Callable[..., Any] = types.MethodType(
                 fn, TaskContext(task_id="inline", retries=0)

@@ -26,9 +26,8 @@ from tripl.models.event import Event
 from tripl.models.event_type import EventType
 from tripl.models.plan_branch import PlanBranch
 from tripl.models.plan_revision import PlanRevision
+from tripl.tests._plan_validation import _add_event, _branch, _edit, _ids, seed_validation_plan
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_plan_validation import seed_validation_plan
-from tripl.tests.test_plan_validation_merged import _add_event, _branch, _edit, _ids
 
 MERGED = {"merge_with_main": "true"}
 

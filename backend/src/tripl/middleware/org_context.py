@@ -16,7 +16,7 @@ carries from the one place that decides it to every place that needs it.
 An unbound organization is a programming error, not a default:
 :func:`require_org_id` raises :class:`OrgContextMissing` (a 500), so a code path
 that forgot to resolve one fails loudly instead of quietly reading the default
-organization's projects. Celery tasks have no request organization and resolve
+organization's projects. Worker tasks have no request organization and resolve
 projects by id; a script that needs a slug lookup binds one with
 :func:`bound_org`.
 

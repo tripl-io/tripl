@@ -1007,7 +1007,7 @@ async def _get_collection_timing(
     config due whatever its exact value — so no second ``event_metrics`` read.
     The job read is the one ``_last_collected_window_to`` makes, capped the same
     way. Imported lazily, like ``metric_definition_service``'s scheduler read,
-    to keep the request path out of the Celery import graph until it is used.
+    to keep the request path out of the worker import graph until it is used.
     """
     from tripl.worker.tasks.metrics.schedule import (
         scan_config_collection_progress,

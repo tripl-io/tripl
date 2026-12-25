@@ -17,10 +17,10 @@ from sqlalchemy.orm import Session
 from tripl.models.scan_job import ScanJob, ScanJobStatus
 
 # Statuses from which a job never runs again, and which a finishing run must
-# never overwrite. ``running`` is deliberately NOT here: with ``task_acks_late``
-# a redelivered message legitimately re-enters its OWN running job. Terminal
+# never overwrite. ``running`` is deliberately NOT here: a job re-claimed after
+# a lost lease legitimately re-enters its OWN running job. Terminal
 # means somebody else already closed the row — the user cancelled it, the stale
-# reaper stamped it failed, or its ``completed`` ack was lost — and re-running it
+# reaper stamped it failed, or its ``completed`` outcome was lost — and re-running it
 # would redo the work and, worse, overwrite that verdict.
 TERMINAL_SCAN_JOB_STATUSES = (
     ScanJobStatus.completed.value,
@@ -71,7 +71,7 @@ def job_is_cancelled(session: Session, job_id: uuid.UUID) -> bool:
     Narrower than :func:`closed_by_someone_else` on purpose: a mid-run checkpoint
     asks "may I still throw this work away?", and only a cancel answers yes. The
     stale reaper cannot reach a live catalog run anyway — its threshold (75 min)
-    exceeds Celery's hard ``task_time_limit`` (60 min), so the run is killed
+    exceeds the default hard ``time_limit`` (60 min), so the run is killed
     first.
     """
     return read_job_status(session, job_id) == ScanJobStatus.cancelled.value

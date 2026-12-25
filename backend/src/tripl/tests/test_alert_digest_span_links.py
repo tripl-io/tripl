@@ -26,8 +26,7 @@ from tripl.core.bucketing import to_utc
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.services import incident_summary_facts
-from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_signal_verdicts import (
+from tripl.tests._signal_verdicts import (
     _BUCKET,
     _badge,
     _expanded,
@@ -36,6 +35,7 @@ from tripl.tests.test_signal_verdicts import (
     _Seeded,
     _verdict_rows,
 )
+from tripl.tests.conftest import TestSessionLocal
 
 pytestmark = pytest.mark.asyncio
 

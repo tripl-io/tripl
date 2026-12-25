@@ -27,13 +27,8 @@ from tripl.models.plan_revision import PlanRevision
 from tripl.models.project import Project
 from tripl.schemas.plan_branch import PlanBranchCreate
 from tripl.services import plan_branch_service
+from tripl.tests._plan_branches import _approve_and_merge, _create_branch, _seed_plan, _transition
 from tripl.tests.conftest import TestSessionLocal, engine
-from tripl.tests.test_plan_branches import (
-    _approve_and_merge,
-    _create_branch,
-    _seed_plan,
-    _transition,
-)
 
 # Statuses a review can still move, and the two it cannot.
 _OPEN_STATUSES = ("draft", "ready_for_review", "changes_requested", "approved")

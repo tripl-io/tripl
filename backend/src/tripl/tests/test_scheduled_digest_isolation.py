@@ -3,16 +3,12 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import datetime
-from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 import tripl.worker.app  # noqa: F401  (registers the tasks first)
-from tripl.models import Base
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.project import Project
 from tripl.worker.tasks.alerts import check_deprecated_sunset_events, send_weekly_plan_digest
@@ -24,31 +20,22 @@ _TASKS = [
 ]
 
 
-@pytest.fixture
-def factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'digest_isolation.db'}")
-    Base.metadata.create_all(engine)
-    try:
-        yield sessionmaker(engine, expire_on_commit=False)
-    finally:
-        engine.dispose()
-
-
 @pytest.mark.parametrize(("task", "builder"), _TASKS)
 @pytest.mark.parametrize("broken", ["Alpha", "Beta", "Gamma"])
 def test_a_failed_build_costs_only_its_own_project(
-    factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
     monkeypatch: pytest.MonkeyPatch,
     task: object,
     builder: str,
     broken: str,
 ) -> None:
-    with factory() as session:
+    with sync_session_factory() as session:
         for name in ("Alpha", "Beta", "Gamma"):
             project = Project(
                 id=uuid.uuid4(), name=name, slug=name.lower(), description="", is_demo=False
             )
             session.add(project)
+            session.flush()
             session.add_all(
                 AlertDestination(
                     id=uuid.uuid4(),
@@ -74,7 +61,6 @@ def test_a_failed_build_costs_only_its_own_project(
     def send(*, destination: AlertDestination, message: str, **_: object) -> None:
         reached.append(destination.name)
 
-    monkeypatch.setattr(f"{_DIGEST}._get_sync_session", factory)
     monkeypatch.setattr(f"{_DIGEST}.{builder}", build)
     monkeypatch.setattr(f"{_DIGEST}._send_digest_to_destination", send)
 

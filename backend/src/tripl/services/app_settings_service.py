@@ -16,7 +16,7 @@ Resolution:
 Secret overrides are encrypted at rest and never returned to clients; clients
 only see ``*_configured`` booleans.
 
-Both async (API) and sync (Celery worker) accessors are provided. The operator
+Both async (API) and sync (worker) accessors are provided. The operator
 scope's sync accessors fall back to environment values on DB errors; an
 organization's fail CLOSED (AI and mail off; row limits re-raise) — env holds
 the operator's keys, not the organization's (critique #19). Every degradation is
@@ -266,7 +266,7 @@ def get_ai_config_sync(session: Session | None = None, *, org_id: uuid.UUID | No
     """
     try:
         return ai_config_for(_resolve_sync(session, org_id))
-    except Exception:  # noqa: BLE001
+    except Exception:
         settings_read_failures_total.labels(section="ai").inc()
         if settings_scope_for(org_id) is not None:
             logger.warning(
@@ -283,7 +283,7 @@ def get_email_config_sync(
     """Sync twin of :func:`get_email_config`; fails closed for an organization."""
     try:
         return email_config_for(_resolve_sync(session, org_id))
-    except Exception:  # noqa: BLE001
+    except Exception:
         settings_read_failures_total.labels(section="email").inc()
         if settings_scope_for(org_id) is not None:
             logger.warning(
@@ -482,7 +482,7 @@ def apply_startup_service_overrides(session: Session | None = None) -> list[str]
 
             with SyncSessionLocal() as own_session:
                 overrides = get_service_overrides_sync(own_session)
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.warning(
             "Startup service-override apply skipped: app_settings read failed",
             exc_info=True,

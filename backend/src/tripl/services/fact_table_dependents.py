@@ -12,7 +12,7 @@ aggregates or filters on, and unbinding the data source) and
 ``fact_table_service.delete_fact_table``. All four edits leave a metric pointing
 at something that no longer exists, and the reference is stored by NAME or by id
 inside opaque JSON — nothing repoints it. The failure is not raised at edit time
-today: it surfaces later, in a Celery worker, as
+today: it surfaces later, in a worker task, as
 ``_fact_conditions._resolve_named_filter_fragment``'s "row filter {name!r} is not
 defined on fact table {id}", as ``_fact_conditions``'s ``allowed_columns``
 rejection of a measure / breakdown / condition column, or as ``metric_collect``'s

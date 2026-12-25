@@ -19,8 +19,7 @@ catalog (F20 PR4: organization roles are the source of truth):
   member of the project's organization counts for nothing: adding a member
   refuses one, and removing a member drops their rows, but a row that outlived
   either (a project moved to another organization, say) must not let a
-  stranger in, or list them on the project. Migration ``c9e1a3b5d7f9`` capped
-  the rows of the former instance viewers once;
+  stranger in, or list them on the project;
 * an organization ``member`` with no row gets the organization's
   ``default_project_role`` (``none``, ``viewer`` or ``editor``; F20). ``none``
   — the default — keeps projects invisible to members without a row. Someone

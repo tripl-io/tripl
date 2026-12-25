@@ -20,6 +20,7 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.user import User
 from tripl.services import metric_definition_service
 from tripl.tests._members import persisted_member_user
+from tripl.tests._rejections import rejection
 from tripl.tests.conftest import TestSessionLocal
 
 
@@ -636,168 +637,191 @@ class TestNameUniqueness:
         assert second.status_code == 409
 
 
+_ABSENT = object()
+# Stand-ins for the ids of the fixtures.
+_FACT_TABLE, _DATA_SOURCE, _EVENT = "<fact table>", "<data source>", "<event>"
+_FACT = {
+    "kind": "fact",
+    "composition": "single",
+    "fact_table_id": _FACT_TABLE,
+    "aggregation": "count",
+    "interval": "1h",
+}
+_SQL = {
+    "kind": "sql",
+    "data_source_id": _DATA_SOURCE,
+    "interval": "1d",
+    "config": {"metric_sql": "SELECT 1 AS value, now() AS t", "time_column": "t"},
+}
+_COMPOSITION = {
+    "kind": "event_composition",
+    "composition": "single",
+    "numerator_event_id": _EVENT,
+}
+
+
+def _metric_sql(sql: str) -> dict:
+    return {"config": {"metric_sql": sql, "time_column": "t"}}
+
+
+#: id -> (base payload, what is wrong with it, part of the reason the API gives).
+_REJECTED_DEFINITIONS: dict[str, tuple[dict, dict, str]] = {
+    "sum_without_measure_column": (
+        _FACT,
+        {"aggregation": "sum"},
+        "measure_column is required for aggregation 'sum'",
+    ),
+    "count_distinct_without_distinct_column": (
+        _FACT,
+        {"aggregation": "count_distinct"},
+        "distinct_column is required for aggregation 'count_distinct'",
+    ),
+    "fact_without_fact_table": (
+        _FACT,
+        {"fact_table_id": _ABSENT},
+        "requires fact_table_id and aggregation",
+    ),
+    "unknown_fact_table": (
+        _FACT,
+        {"fact_table_id": str(uuid.uuid4())},
+        "referenced fact table does not exist in the project",
+    ),
+    "unknown_measure_column": (
+        _FACT,
+        {"aggregation": "sum", "measure_column": "not_a_column"},
+        "column 'not_a_column' is not a column of the referenced fact table",
+    ),
+    "unknown_row_filter": (
+        _FACT,
+        {"row_filter": "does_not_exist"},
+        "row filter 'does_not_exist' is not defined",
+    ),
+    "unknown_name_beside_a_known_row_filter": (
+        _FACT,
+        {"row_filters": ["exclude_test", "does_not_exist"]},
+        "row filter 'does_not_exist' is not defined",
+    ),
+    # ``row_filter`` is the NAME of a stored filter, never a SQL fragment.
+    "row_filter_holding_sql": (
+        _FACT,
+        {"row_filter": "1=1 UNION SELECT secret FROM users --"},
+        "row filter '1=1 UNION SELECT secret FROM users --' is not defined",
+    ),
+    "unknown_condition_column": (
+        _FACT,
+        {"conditions": [{"column": "missing_col", "operator": "eq", "value": "x"}]},
+        "condition column 'missing_col' is not a column",
+    ),
+    "text_value_for_a_numeric_condition": (
+        _FACT,
+        {"conditions": [{"column": "amount", "operator": "gt", "value": "many"}]},
+        "numeric column 'amount' requires numeric value",
+    ),
+    "text_operator_for_a_numeric_condition": (
+        _FACT,
+        {"conditions": [{"column": "amount", "operator": "contains", "value": "1"}]},
+        "operator 'contains' is not compatible with",
+    ),
+    "condition_column_holding_sql": (
+        _FACT,
+        {"conditions": [{"column": "amount; DROP TABLE users", "operator": "eq", "value": "1"}]},
+        "column: Value error, Invalid identifier: 'amount; DROP TABLE users'",
+    ),
+    "filter_sql_with_a_comment": (
+        _FACT,
+        {"filter_sql": "1=1 -- gone"},
+        "Filter must not contain comments",
+    ),
+    "filter_sql_with_a_second_statement": (
+        _FACT,
+        {"filter_sql": "1=1; DROP TABLE users"},
+        "Filter must not contain ';' separators",
+    ),
+    "filter_sql_with_a_union": (
+        _FACT,
+        {"filter_sql": "1=1 UNION SELECT 1"},
+        "Filter must be read-only",
+    ),
+    "empty_filter_sql": (_FACT, {"filter_sql": "   "}, "filter_sql must not be empty"),
+    "measure_column_with_a_quote": (
+        _FACT,
+        {"aggregation": "sum", "measure_column": "am'ount"},
+        "measure_column: Value error, Invalid identifier",
+    ),
+    "sql_without_metric_sql": (
+        _SQL,
+        {"config": {"time_column": "t"}},
+        "config.metric_sql: Field required",
+    ),
+    "sql_without_data_source": (
+        _SQL,
+        {"data_source_id": _ABSENT},
+        "data_source_id: Field required",
+    ),
+    "metric_sql_with_a_comment": (
+        _SQL,
+        _metric_sql("SELECT 1 AS value, now() AS t -- gone"),
+        "Metric SQL must not contain comments",
+    ),
+    "metric_sql_with_a_second_statement": (
+        _SQL,
+        _metric_sql("SELECT 1 AS value, now() AS t; DROP TABLE y"),
+        "Metric SQL must be a single statement",
+    ),
+    "breakdown_column_that_is_no_identifier": (
+        _SQL,
+        {"breakdown_columns": ["good_col", "bad-col"]},
+        "breakdown_columns: Value error, Invalid identifier: 'bad-col'",
+    ),
+    "app_version_column_that_is_no_identifier": (
+        _SQL,
+        {"app_version_column": "app version"},
+        "app_version_column: Value error, Invalid identifier",
+    ),
+    "ratio_without_denominator": (
+        _COMPOSITION,
+        {"composition": "ratio"},
+        "denominator requires an event_id",
+    ),
+    "unknown_event": (
+        _COMPOSITION,
+        {"numerator_event_id": str(uuid.uuid4())},
+        "referenced events do not exist in the project",
+    ),
+}
+
+
 class TestConfigValidation:
-    async def test_fact_single_sum_without_measure_column(
-        self, client: AsyncClient, project: dict, fact_table: dict
+    @pytest.mark.parametrize(
+        ("base", "overrides", "reason"),
+        _REJECTED_DEFINITIONS.values(),
+        ids=_REJECTED_DEFINITIONS.keys(),
+    )
+    async def test_a_definition_that_cannot_be_collected_is_refused_with_its_reason(
+        self,
+        client: AsyncClient,
+        project: dict,
+        data_source: dict,
+        fact_table: dict,
+        event: dict,
+        base: dict,
+        overrides: dict,
+        reason: str,
     ):
+        """The schema and the service are the only gate before warehouse SQL with no
+        bound params, so each identifier and SQL-text field has its injection probe.
+        """
+        ids = {_FACT_TABLE: fact_table["id"], _DATA_SOURCE: data_source["id"], _EVENT: event["id"]}
+        payload = {
+            key: ids.get(value, value) if isinstance(value, str) else value
+            for key, value in {**base, **overrides}.items()
+            if value is not _ABSENT
+        }
         resp = await client.post(
             _metrics_url(project["slug"]),
-            json={
-                "kind": "fact",
-                "name": "bad_sum",
-                "display_name": "Bad Sum",
-                "composition": "single",
-                "fact_table_id": fact_table["id"],
-                "aggregation": "sum",
-                "interval": "1h",
-            },
+            json={"name": "refused", "display_name": "Refused", **payload},
         )
-        assert resp.status_code == 422
-
-    async def test_fact_single_count_distinct_requires_distinct_column(
-        self, client: AsyncClient, project: dict, fact_table: dict
-    ):
-        resp = await client.post(
-            _metrics_url(project["slug"]),
-            json={
-                "kind": "fact",
-                "name": "bad_cd",
-                "display_name": "Bad CD",
-                "composition": "single",
-                "fact_table_id": fact_table["id"],
-                "aggregation": "count_distinct",
-                "interval": "1h",
-            },
-        )
-        assert resp.status_code == 422
-
-    async def test_fact_single_without_fact_table_id(self, client: AsyncClient, project: dict):
-        resp = await client.post(
-            _metrics_url(project["slug"]),
-            json={
-                "kind": "fact",
-                "name": "no_ft",
-                "display_name": "No Fact Table",
-                "composition": "single",
-                "aggregation": "count",
-                "interval": "1h",
-            },
-        )
-        assert resp.status_code == 422
-
-    async def test_fact_measure_column_not_in_fact_table_rejected(
-        self, client: AsyncClient, project: dict, fact_table: dict
-    ):
-        # A syntactically valid identifier that is NOT one of the fact table's
-        # introspected columns is rejected by the service-level allowlist check.
-        resp = await client.post(
-            _metrics_url(project["slug"]),
-            json={
-                "kind": "fact",
-                "name": "ghost_col",
-                "display_name": "Ghost Col",
-                "composition": "single",
-                "fact_table_id": fact_table["id"],
-                "aggregation": "sum",
-                "interval": "1h",
-                "measure_column": "not_a_column",
-            },
-        )
-        assert resp.status_code == 422, resp.text
-
-    async def test_fact_unknown_row_filter_rejected(
-        self, client: AsyncClient, project: dict, fact_table: dict
-    ):
-        resp = await client.post(
-            _metrics_url(project["slug"]),
-            json={
-                "kind": "fact",
-                "name": "ghost_filter",
-                "display_name": "Ghost Filter",
-                "composition": "single",
-                "fact_table_id": fact_table["id"],
-                "aggregation": "count",
-                "interval": "1h",
-                "row_filter": "does_not_exist",
-            },
-        )
-        assert resp.status_code == 422, resp.text
-
-    async def test_fact_unknown_row_filters_entry_rejected(
-        self, client: AsyncClient, project: dict, fact_table: dict
-    ):
-        # One known name + one unknown name in ``row_filters`` -> 422 (same as the
-        # legacy single ``row_filter`` unknown-name rejection).
-        resp = await client.post(
-            _metrics_url(project["slug"]),
-            json={
-                "kind": "fact",
-                "name": "ghost_in_list",
-                "display_name": "Ghost in list",
-                "composition": "single",
-                "fact_table_id": fact_table["id"],
-                "aggregation": "count",
-                "interval": "1h",
-                "row_filters": ["exclude_test", "does_not_exist"],
-            },
-        )
-        assert resp.status_code == 422, resp.text
-
-    async def test_fact_unknown_condition_column_rejected(
-        self, client: AsyncClient, project: dict, fact_table: dict
-    ):
-        resp = await client.post(
-            _metrics_url(project["slug"]),
-            json={
-                "kind": "fact",
-                "name": "ghost_condition_column",
-                "display_name": "Ghost condition column",
-                "composition": "single",
-                "fact_table_id": fact_table["id"],
-                "aggregation": "count",
-                "interval": "1h",
-                "conditions": [{"column": "missing_col", "operator": "eq", "value": "x"}],
-            },
-        )
-        assert resp.status_code == 422, resp.text
-
-    async def test_fact_condition_value_type_rejected_before_collection(
-        self, client: AsyncClient, project: dict, fact_table: dict
-    ):
-        resp = await client.post(
-            _metrics_url(project["slug"]),
-            json={
-                "kind": "fact",
-                "name": "invalid_numeric_condition",
-                "display_name": "Invalid numeric condition",
-                "composition": "single",
-                "fact_table_id": fact_table["id"],
-                "aggregation": "count",
-                "interval": "1h",
-                "conditions": [{"column": "amount", "operator": "gt", "value": "many"}],
-            },
-        )
-        assert resp.status_code == 422, resp.text
-        assert "numeric value" in resp.json()["detail"]
-
-    async def test_fact_condition_operator_must_match_column_type(
-        self, client: AsyncClient, project: dict, fact_table: dict
-    ):
-        resp = await client.post(
-            _metrics_url(project["slug"]),
-            json={
-                "kind": "fact",
-                "name": "invalid_numeric_operator",
-                "display_name": "Invalid numeric operator",
-                "composition": "single",
-                "fact_table_id": fact_table["id"],
-                "aggregation": "count",
-                "interval": "1h",
-                "conditions": [{"column": "amount", "operator": "contains", "value": "1"}],
-            },
-        )
-        assert resp.status_code == 422, resp.text
-        assert "operator 'contains'" in resp.json()["detail"]
+        assert reason in rejection(resp)
 
     async def test_fact_boolean_condition_rejects_non_boolean_value(
         self, client: AsyncClient, project: dict
@@ -832,21 +856,6 @@ class TestConfigValidation:
         )
         assert resp.status_code == 422, resp.text
         assert "true or false" in resp.json()["detail"]
-
-    async def test_fact_nonexistent_fact_table_rejected(self, client: AsyncClient, project: dict):
-        resp = await client.post(
-            _metrics_url(project["slug"]),
-            json={
-                "kind": "fact",
-                "name": "ghost_ft",
-                "display_name": "Ghost FT",
-                "composition": "single",
-                "fact_table_id": str(uuid.uuid4()),
-                "aggregation": "count",
-                "interval": "1h",
-            },
-        )
-        assert resp.status_code == 422, resp.text
 
     async def test_fact_ratio_cross_table_breakdowns_rejected(
         self, client: AsyncClient, project: dict, fact_table: dict
@@ -890,65 +899,6 @@ class TestConfigValidation:
 
         assert resp.status_code == 422, resp.text
         assert "same fact table" in resp.json()["detail"]
-
-    async def test_sql_without_metric_sql(
-        self, client: AsyncClient, project: dict, data_source: dict
-    ):
-        resp = await client.post(
-            _metrics_url(project["slug"]),
-            json={
-                "kind": "sql",
-                "name": "no_sql",
-                "display_name": "No SQL",
-                "data_source_id": data_source["id"],
-                "interval": "1d",
-                "config": {"time_column": "t"},
-            },
-        )
-        assert resp.status_code == 422
-
-    async def test_sql_without_data_source(self, client: AsyncClient, project: dict):
-        resp = await client.post(
-            _metrics_url(project["slug"]),
-            json={
-                "kind": "sql",
-                "name": "no_ds",
-                "display_name": "No DS",
-                "interval": "1d",
-                "config": {"metric_sql": "SELECT 1 AS value, now() AS t", "time_column": "t"},
-            },
-        )
-        assert resp.status_code == 422
-
-    async def test_event_composition_ratio_without_denominator(
-        self, client: AsyncClient, project: dict, event: dict
-    ):
-        resp = await client.post(
-            _metrics_url(project["slug"]),
-            json={
-                "kind": "event_composition",
-                "name": "ratio_no_denom",
-                "display_name": "Ratio No Denominator",
-                "composition": "ratio",
-                "numerator_event_id": event["id"],
-            },
-        )
-        assert resp.status_code == 422
-
-    async def test_event_composition_with_nonexistent_event(
-        self, client: AsyncClient, project: dict
-    ):
-        resp = await client.post(
-            _metrics_url(project["slug"]),
-            json={
-                "kind": "event_composition",
-                "name": "ghost_ref",
-                "display_name": "Ghost Ref",
-                "composition": "single",
-                "numerator_event_id": str(uuid.uuid4()),
-            },
-        )
-        assert resp.status_code == 422
 
 
 class TestUpdateDeleteReorder:
@@ -1010,161 +960,6 @@ class TestUpdateDeleteReorder:
         ordered = resp.json()
         assert [item["id"] for item in ordered] == [m2["id"], m1["id"]]
         assert ordered[0]["order"] <= ordered[1]["order"]
-
-
-class TestSchemaSecurityValidation:
-    """The schema boundary is the only gate before warehouse SQL with no bound
-    params, so every identifier / SQL-text field must reject injection probes."""
-
-    async def test_reject_row_filter_raw_sql_fragment(
-        self, client: AsyncClient, project: dict, fact_table: dict
-    ):
-        # ``row_filter`` is the NAME of a stored fact-table filter, never a raw
-        # SQL fragment: a fragment is not a known name and is rejected.
-        resp = await client.post(
-            _metrics_url(project["slug"]),
-            json={
-                "kind": "fact",
-                "name": "inj_filter_name",
-                "display_name": "Inj Filter Name",
-                "composition": "single",
-                "fact_table_id": fact_table["id"],
-                "aggregation": "count",
-                "interval": "1h",
-                "row_filter": "1=1 UNION SELECT secret FROM users --",
-            },
-        )
-        assert resp.status_code == 422, resp.text
-
-    async def test_reject_filter_sql_injection(
-        self, client: AsyncClient, project: dict, fact_table: dict
-    ):
-        # ``filter_sql`` is free-text but SQL-safety-validated at the schema
-        # boundary (same guard as a fact table's named row filter): a stacked
-        # statement / UNION / comment probe is rejected.
-        resp = await client.post(
-            _metrics_url(project["slug"]),
-            json={
-                "kind": "fact",
-                "name": "inj_filter_sql",
-                "display_name": "Inj Filter SQL",
-                "composition": "single",
-                "fact_table_id": fact_table["id"],
-                "aggregation": "count",
-                "interval": "1h",
-                "filter_sql": "1=1; DROP TABLE users --",
-            },
-        )
-        assert resp.status_code == 422, resp.text
-
-    async def test_reject_condition_column_injection(
-        self, client: AsyncClient, project: dict, fact_table: dict
-    ):
-        resp = await client.post(
-            _metrics_url(project["slug"]),
-            json={
-                "kind": "fact",
-                "name": "inj_condition_column",
-                "display_name": "Inj Condition Column",
-                "composition": "single",
-                "fact_table_id": fact_table["id"],
-                "aggregation": "count",
-                "interval": "1h",
-                "conditions": [
-                    {"column": "amount; DROP TABLE users", "operator": "eq", "value": "1"}
-                ],
-            },
-        )
-        assert resp.status_code == 422, resp.text
-
-    async def test_reject_empty_filter_sql(
-        self, client: AsyncClient, project: dict, fact_table: dict
-    ):
-        resp = await client.post(
-            _metrics_url(project["slug"]),
-            json={
-                "kind": "fact",
-                "name": "empty_filter_sql",
-                "display_name": "Empty Filter SQL",
-                "composition": "single",
-                "fact_table_id": fact_table["id"],
-                "aggregation": "count",
-                "interval": "1h",
-                "filter_sql": "   ",
-            },
-        )
-        assert resp.status_code == 422, resp.text
-
-    async def test_reject_measure_column_with_quote(
-        self, client: AsyncClient, project: dict, fact_table: dict
-    ):
-        resp = await client.post(
-            _metrics_url(project["slug"]),
-            json={
-                "kind": "fact",
-                "name": "inj_measure",
-                "display_name": "Inj Measure",
-                "composition": "single",
-                "fact_table_id": fact_table["id"],
-                "aggregation": "sum",
-                "interval": "1h",
-                "measure_column": "am'ount",
-            },
-        )
-        assert resp.status_code == 422, resp.text
-
-    async def test_reject_breakdown_column_bad_identifier(
-        self, client: AsyncClient, project: dict, data_source: dict
-    ):
-        resp = await client.post(
-            _metrics_url(project["slug"]),
-            json={
-                "kind": "sql",
-                "name": "inj_breakdown",
-                "display_name": "Inj Breakdown",
-                "data_source_id": data_source["id"],
-                "interval": "1d",
-                "config": {"metric_sql": "SELECT 1 AS value, now() AS t", "time_column": "t"},
-                "breakdown_columns": ["good_col", "bad-col"],
-            },
-        )
-        assert resp.status_code == 422, resp.text
-
-    async def test_reject_app_version_column_bad(
-        self, client: AsyncClient, project: dict, data_source: dict
-    ):
-        resp = await client.post(
-            _metrics_url(project["slug"]),
-            json={
-                "kind": "sql",
-                "name": "inj_appver",
-                "display_name": "Inj AppVer",
-                "data_source_id": data_source["id"],
-                "interval": "1d",
-                "config": {"metric_sql": "SELECT 1 AS value, now() AS t", "time_column": "t"},
-                "app_version_column": "app version",
-            },
-        )
-        assert resp.status_code == 422, resp.text
-
-    async def test_reject_metric_sql_with_drop_and_comment(
-        self, client: AsyncClient, project: dict, data_source: dict
-    ):
-        resp = await client.post(
-            _metrics_url(project["slug"]),
-            json={
-                "kind": "sql",
-                "name": "inj_sql",
-                "display_name": "Inj SQL",
-                "data_source_id": data_source["id"],
-                "interval": "1d",
-                "config": {
-                    "metric_sql": "SELECT 1 AS v FROM x; DROP TABLE y -- gone",
-                    "time_column": "t",
-                },
-            },
-        )
-        assert resp.status_code == 422, resp.text
 
 
 class TestBulkUpdateOwner:

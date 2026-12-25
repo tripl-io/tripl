@@ -33,7 +33,7 @@ from tripl.core.adapters.demo_memory import DemoMemoryAdapter
 from tripl.core.adapters.demo_postgres import DemoPostgresAdapter
 from tripl.core.demo_warehouse import connection, engine, provision, rows, schema, status, writer
 from tripl.models.domain_enums import MetricAggregation
-from tripl.tests.test_alert_digest_concurrency_pg import _PG_URL, _engine_or_skip
+from tripl.tests._pg_url import _PG_URL, _engine_or_skip
 
 pytestmark = pytest.mark.postgres
 

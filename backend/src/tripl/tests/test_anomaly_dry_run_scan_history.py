@@ -16,7 +16,7 @@ from tripl.tests._anomaly_dry_run_support import (
     make_factory,
     run_job,
 )
-from tripl.tests.test_detect_scoring_parity import _seed
+from tripl.tests._scoring_series import _seed
 from tripl.worker.tasks.metrics import dry_run
 from tripl.worker.tasks.metrics.detect import volume_history_from
 

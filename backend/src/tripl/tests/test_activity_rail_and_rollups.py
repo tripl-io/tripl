@@ -8,19 +8,16 @@ from __future__ import annotations
 
 import socket
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from httpx import AsyncClient
 from pydantic import ValidationError
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.alerting_validation import reject_private_host
-from tripl.models import Base
 from tripl.models.alert_rule_state import AlertRuleState
 from tripl.models.data_source import DataSource
 from tripl.models.event import Event, EventStatus
@@ -341,18 +338,6 @@ async def test_rail_keeps_weekly_anomalies_on_their_own_grid(client: AsyncClient
 
 
 # --- a last_seen bump is not a plan edit ----------------------
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch17.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
 
 
 def test_last_seen_bump_leaves_updated_at_alone(

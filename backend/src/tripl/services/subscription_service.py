@@ -2,7 +2,7 @@
 
 The write helpers never commit; they join the caller's transaction, so an
 auto-subscribe lands or rolls back with the comment / event / branch that
-caused it. Each has a sync core (``*_sync``) for Celery workers and an async
+caused it. Each has a sync core (``*_sync``) for worker tasks and an async
 wrapper running the same core through ``AsyncSession.run_sync``, so the API and
 the workers cannot drift.
 
@@ -49,7 +49,7 @@ _ENTITY_MODELS: dict[str, _EntityModel] = {
 }
 
 
-# ── sync cores (usable from a Celery task's Session) ────────────────────────
+# ── sync cores (usable from a worker task's Session) ────────────────────────
 
 
 def _find_sync(

@@ -44,7 +44,7 @@ class AthenaAdapter(TrinoAdapter):
     _work_group: str | None = None
     _s3_output: str | None = None
 
-    def __init__(  # noqa: PLR0913 - one keyword per Athena connection setting
+    def __init__(  # one keyword per Athena connection setting
         self,
         host: str,
         port: int,  # always 443: the Athena API is reached over HTTPS

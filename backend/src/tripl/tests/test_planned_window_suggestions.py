@@ -19,8 +19,8 @@ from tripl.services.planned_window_suggestions import (
     _next_occurrences,
     suggest_recurring_windows,
 )
+from tripl.tests._signal_projects import _anomaly, _make_project_with_scan
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_active_signals_incidents import _anomaly, _make_project_with_scan
 
 
 def _slot(weeks_back: int, *, hour: int = 9) -> datetime:

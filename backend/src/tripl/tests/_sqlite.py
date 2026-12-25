@@ -1,13 +1,19 @@
 """SQLite pragmas that make a test engine enforce what production enforces.
 
 Not a test module — a helper the async ``conftest`` engine and the sync
-per-module engines both import, so there is exactly one definition of "the test
-database behaves like the real one".
+``conftest`` fixtures both import, so there is exactly one definition of "the
+test database behaves like the real one".
 """
 
 from __future__ import annotations
 
-from sqlalchemy import Engine, event
+from collections.abc import Iterable
+from itertools import groupby
+
+from sqlalchemy import Engine, event, inspect
+from sqlalchemy.orm import Session
+
+from tripl.models import Base
 
 
 def enable_sqlite_foreign_keys(engine: Engine) -> None:
@@ -41,3 +47,20 @@ def enable_sqlite_foreign_keys(engine: Engine) -> None:
         cursor = dbapi_connection.cursor()  # type: ignore[attr-defined]
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
+
+
+def add_parents_first(session: Session, rows: Iterable[Base]) -> None:
+    """Add ``rows`` and flush them table by table, referenced tables first.
+
+    The unit of work orders inserts by ``relationship()`` only. A foreign key
+    without one (``alert_destinations.project_id``) leaves the order to the
+    class names, so one ``add_all`` of a whole graph can insert a child first.
+    """
+    position = {table: index for index, table in enumerate(Base.metadata.sorted_tables)}
+
+    def depth(row: Base) -> int:
+        return position[inspect(type(row)).local_table]
+
+    for _, group in groupby(sorted(rows, key=depth), key=depth):
+        session.add_all(group)
+        session.flush()

@@ -1,15 +1,13 @@
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import create_engine, select
 from sqlalchemy import event as sa_event
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
-from tripl.models import Base
 from tripl.models.audit_log import AuditLog
 from tripl.models.data_source import DataSource
 from tripl.models.event import Event
@@ -1258,25 +1256,6 @@ async def test_un_excluding_restores_the_variable_without_a_rescan(
 
     values = await client.get(f"/api/v1/projects/{slug}/variables/{variable_id}/values")
     assert [c["values"] for c in values.json()] == [["c"], ["a", "b"]]
-
-
-@pytest.fixture
-def sync_session() -> Iterator[Session]:
-    """The worker-side harness, as ``test_variable_value_drift_alerts`` builds it.
-
-    ``_get_active_variable_value_drift_candidates`` runs in the Celery worker
-    against a sync Session, so the AsyncClient tests above cannot reach it.
-    """
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    session = factory()
-    try:
-        yield session
-    finally:
-        session.close()
-        Base.metadata.drop_all(engine)
-        engine.dispose()
 
 
 def test_excluded_variable_raises_no_drift_alert_candidate(sync_session: Session):

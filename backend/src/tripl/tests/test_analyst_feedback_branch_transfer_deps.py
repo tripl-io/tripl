@@ -9,7 +9,6 @@ built from exactly what the branch diff would list.
 
 from __future__ import annotations
 
-import copy
 from typing import Any
 
 import pytest
@@ -27,159 +26,14 @@ from tripl.services._plan_branch_transfer_deps import (
     transfer_closure,
 )
 from tripl.services.plan_branch_transfer_service import _selected_indices
-from tripl.services.plan_revision_service import compute_plan_diff_entries, with_snapshot_defaults
-
-
-def _fd(name: str, side: str = "m", **fields: Any) -> dict[str, Any]:
-    return {
-        "id": f"{side}-fd-{name}",
-        "name": name,
-        "display_name": name,
-        "field_type": "string",
-        "is_required": False,
-        "enum_options": None,
-        "description": None,
-        "order": 0,
-        "sensitivity": "none",
-        "contract_required_max_null_rate": None,
-        "contract_regex": None,
-        "contract_min_value": None,
-        "contract_max_value": None,
-        "contract_max_bad_rate": 0.0,
-        **fields,
-    }
-
-
-def _et(name: str, *fds: dict[str, Any], side: str = "m") -> dict[str, Any]:
-    return {
-        "id": f"{side}-et-{name}",
-        "name": name,
-        "display_name": name,
-        "description": None,
-        "color": None,
-        "order": 0,
-        "field_definitions": list(fds),
-    }
-
-
-def _ev(
-    name: str,
-    *,
-    et: str = "track",
-    side: str = "m",
-    origin: str | None = None,
-    values: dict[str, str] | None = None,
-    **fields: Any,
-) -> dict[str, Any]:
-    item = {
-        "id": f"{side}-ev-{name}",
-        "event_type_id": f"{side}-et-{et}",
-        "event_type_name": et,
-        "name": name,
-        "title": "",
-        "source_name": None,
-        "description": "",
-        "order": 0,
-        "status": "draft",
-        "sunset_at": None,
-        "superseded_by": None,
-        "owner_id": None,
-        "reviewed": False,
-        "metric_breakdown_columns": [],
-        "required_presence_threshold": None,
-        "field_values": [
-            {"field_name": key, "value": value, "is_authored": True}
-            for key, value in sorted((values or {}).items())
-        ],
-        "meta_values": [],
-        "tags": [],
-        "photos": [],
-        **fields,
-    }
-    if origin is not None:
-        item["origin_id"] = origin
-    return item
-
-
-def _var(name: str, side: str = "m", **fields: Any) -> dict[str, Any]:
-    return {
-        "id": f"{side}-var-{name}",
-        "name": name,
-        "source_name": None,
-        "variable_type": "string",
-        "description": "",
-        "allowed_values": [],
-        "bindings": [],
-        "excluded_from_scans": False,
-        "json_schema": None,
-        "event_value_overrides": [],
-        **fields,
-    }
-
-
-def _mf(name: str, side: str = "m") -> dict[str, Any]:
-    return {
-        "id": f"{side}-mf-{name}",
-        "name": name,
-        "display_name": name,
-        "field_type": "string",
-        "is_required": False,
-        "allow_multiple": False,
-        "enum_options": None,
-        "default_value": None,
-        "link_template": None,
-        "order": 0,
-        "sensitivity": "none",
-    }
-
-
-def _plan(
-    event_types: list[dict[str, Any]] | None = None,
-    events: list[dict[str, Any]] | None = None,
-    variables: list[dict[str, Any]] | None = None,
-    meta_fields: list[dict[str, Any]] | None = None,
-) -> dict[str, Any]:
-    return with_snapshot_defaults(
-        {
-            "snapshot_version": 2,
-            "event_types": event_types or [],
-            "events": events or [],
-            "variables": variables or [],
-            "meta_fields": meta_fields or [],
-            "relations": [],
-        }
-    )
-
-
-def _copy(base: dict[str, Any], side: str) -> dict[str, Any]:
-    """A branch's deep copy of ``base``: own ids, events naming main's as origin."""
-    out = copy.deepcopy(base)
-    for et in out["event_types"]:
-        et["id"] = et["id"].replace("m-", f"{side}-", 1)
-        for fd in et["field_definitions"]:
-            fd["id"] = fd["id"].replace("m-", f"{side}-", 1)
-    for event in out["events"]:
-        event["origin_id"] = event["id"]
-        event["id"] = event["id"].replace("m-", f"{side}-", 1)
-    for variable in out["variables"]:
-        variable["id"] = variable["id"].replace("m-", f"{side}-", 1)
-    for meta in out["meta_fields"]:
-        meta["id"] = meta["id"].replace("m-", f"{side}-", 1)
-    return out
+from tripl.services.plan_revision_service import compute_plan_diff_entries
+from tripl.tests._branch_transfer import _copy, _et, _ev, _fd, _mf, _names, _pick, _plan, _var
 
 
 def _units(base: dict[str, Any], source: dict[str, Any], target: dict[str, Any], **sides: Any):
     entries = compute_plan_diff_entries(base, source, origins_complete=True)
     the_sides = Sides(source=source, base=base, target=target, target_name="TASK-2", **sides)
     return entries, build_units(entries, [], the_sides), the_sides
-
-
-def _pick(units: list[Unit], entity_type: str, name: str) -> Unit:
-    return next(u for u in units if u.entity_type == entity_type and u.entries[0].name == name)
-
-
-def _names(pairs: list[tuple[Unit, str]]) -> dict[tuple[str, str], str]:
-    return {(unit.entity_type, unit.entries[0].name): why for unit, why in pairs}
 
 
 # --- closure ----------------------------------------------------------------------

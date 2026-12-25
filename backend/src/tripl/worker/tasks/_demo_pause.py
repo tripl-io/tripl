@@ -3,7 +3,7 @@
 A demo whose last explicit activity is older than :data:`DEMO_IDLE_PAUSE_MINUTES`
 is paused: it stops consuming worker time until someone opens it again
 (``project_service.get_project`` touches ``Project.demo_last_accessed_at``, which
-resumes it on the next beat tick).
+resumes it on the next scheduler tick).
 
 Why the rule lives in a module of its own
 -----------------------------------------

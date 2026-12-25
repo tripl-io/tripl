@@ -752,14 +752,14 @@ jobs:
           fi
           # The workflow is in the filter: a PR that edits this gate must run the
           # gate it edited.
-          changed=$(git diff --name-only "$merge_base" HEAD -- backend/alembic .github/workflows/ci.yml)
+          changed=$(git diff --name-only "$merge_base" HEAD -- backend/alembic backend/src/tripl/models .github/workflows/ci.yml)
           if [ -n "$changed" ]; then
             echo "alembic=true" >> "$GITHUB_OUTPUT"
             echo "migration-relevant changes:"
             echo "$changed"
           else
             echo "alembic=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::nothing changed under backend/alembic/; skipping the round trip."
+            echo "::notice::nothing changed under backend/alembic/ or the models; skipping the round trip."
           fi
 
   migrations:
@@ -860,6 +860,12 @@ jobs:
             echo "::error::after upgrade head the database is at '$current', expected '$head'"
             exit 1
           fi
+
+      - name: Migrated schema matches the ORM
+        # Fails on a model change with a missing or wrong migration. Server
+        # defaults are not compared. include_object in alembic/env.py lists what
+        # only the migrations create.
+        run: uv run alembic check
 
       - name: Downgrade to base and prove nothing is left behind
         # Unwind the whole chain, the baseline included.

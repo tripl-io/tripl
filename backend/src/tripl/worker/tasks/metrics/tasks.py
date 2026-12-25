@@ -1,4 +1,4 @@
-"""Celery task definition for metrics collection.
+"""Worker task definition for metrics collection.
 
 ``collect_metrics`` orchestrates the phases that live in sibling modules:
 
@@ -7,11 +7,11 @@
 * ``schedule``          — the ``check_metrics_due`` dispatcher task
 
 The task name is kept identical via the explicit ``name=`` string so existing
-broker queues and beat schedules are unaffected.
+queued jobs and schedules are unaffected.
 
-Tests monkey-patch collaborators (``_get_sync_session``, ``_build_adapter``,
-``analyze_cardinality``, ``generate_events``, ``_upsert_event_metrics_rows``,
-``_floor_to_interval``, ``_prepare_alert_deliveries``) as globals of THIS
+Tests monkey-patch collaborators (``analyze_cardinality``, ``generate_events``,
+``_upsert_event_metrics_rows``, ``_floor_to_interval``,
+``_prepare_alert_deliveries``) as globals of THIS
 module; the phase functions receive them as arguments so overrides apply.
 """
 
@@ -21,7 +21,7 @@ import logging
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import func as sa_func
 from sqlalchemy import select, update
@@ -638,7 +638,7 @@ def collect_metrics(
         session.close()
 
 
-def execute_collect_metrics(
+def execute_collect_metrics(  # noqa: C901, PLR0915
     session: Session,
     scan_config_id: str,
     job_id: str | None = None,
@@ -694,14 +694,14 @@ def execute_collect_metrics(
             previous_job_status = job.status
             # A job can reach a TERMINAL state while its message sits queued: the
             # user cancelled it, the dispatcher's stale reaper stamped it failed
-            # and dispatched a replacement, or its completed ack was lost under
-            # ``task_acks_late``. Running it again would redo the same
+            # and dispatched a replacement, or it completed but the queue never
+            # recorded the outcome and the job was re-claimed. Running it again would redo the same
             # delete+upsert window and — worse — flip the row back to completed,
             # erasing a recorded failure from the dispatcher's backoff streak.
             #
             # ``running`` is NOT terminal: both dispatch sites create the row as
-            # ``pending``, so re-entering a running job can only be an acks_late
-            # redelivery of this very message, which legitimately resumes from
+            # ``pending``, so re-entering a running job can only be a re-claim
+            # of this very job after a lost lease, which legitimately resumes from
             # the chunks ``result_summary`` records (see the replay resume below).
             if job.status in TERMINAL_SCAN_JOB_STATUSES:
                 if job.status == ScanJobStatus.cancelled.value:
@@ -910,6 +910,8 @@ def execute_collect_metrics(
         replay_variable_samples: dict[
             tuple[uuid.UUID, uuid.UUID, uuid.UUID], dict[str, object]
         ] = {}
+        merged_sample_sizes: dict[tuple[uuid.UUID, uuid.UUID, uuid.UUID], int] = {}
+        replay_values_touched: set[tuple[uuid.UUID, uuid.UUID, uuid.UUID]] = set()
 
         session.commit()
         # The scheduled path mints variables exactly as a manual scan does —
@@ -1207,6 +1209,28 @@ def execute_collect_metrics(
                 archived_identities_seen |= chunk_stats.archived_identities_seen
                 shadow_names_counted |= chunk_stats.shadow_names
 
+                # Stored before the heartbeat counts the chunk as completed: a
+                # cancelled, failed or resumed replay never reads it again.
+                # Entries keep every value of the run and every stored value the
+                # merge cut, so a full high-cardinality context still counts what
+                # its stored sample cannot show.
+                replay_values_touched |= _merge_replay_variable_samples(
+                    session,
+                    project_id=config.project_id,
+                    branch_id=replay_branch_id,
+                    cardinality_threshold=config.cardinality_threshold,
+                    accumulated={
+                        key: sample
+                        for key, sample in replay_variable_samples.items()
+                        if len(cast(list[str], sample["values"])) != merged_sample_sizes.get(key)
+                    },
+                )
+                merged_sample_sizes = {
+                    key: len(cast(list[str], sample["values"]))
+                    for key, sample in replay_variable_samples.items()
+                }
+                session.commit()
+
                 # Heartbeat: bump the job row after each chunk so the scheduler's
                 # staleness reaper sees forward progress. Without this, updated_at
                 # stays frozen at started_at for the whole run (chunk writes only
@@ -1248,17 +1272,6 @@ def execute_collect_metrics(
                 f"Archived events still arriving: {len(archived_identities_seen)} "
                 f"identity(ies), {archived_volume} row(s); excluded from data match"
             )
-
-        replay_values_touched = 0
-        if is_replay and replay_variable_samples:
-            replay_values_touched = _merge_replay_variable_samples(
-                session,
-                project_id=config.project_id,
-                branch_id=replay_branch_id,
-                cardinality_threshold=config.cardinality_threshold,
-                accumulated=replay_variable_samples,
-            )
-            session.commit()
 
         logger.info(
             "Upserted %s event metrics + %s type metrics + "
@@ -1431,7 +1444,7 @@ def execute_collect_metrics(
             "time_from": time_from_dt.isoformat(),
             "time_to": time_to_dt.isoformat(),
             "catalog_sync_skipped": is_replay,
-            "variable_values_touched": replay_values_touched,
+            "variable_values_touched": len(replay_values_touched),
             "events_created": total_created,
             "events_skipped": total_skipped,
             "events_grouped": total_grouped,
@@ -1620,8 +1633,6 @@ def execute_collect_metrics(
                     realtime.EVENT_SIGNALS_UPDATED,
                     {"scan_config_id": scan_config_id},
                 )
-        # Import after task modules have registered: alerts imports celery_app,
-        # whose startup imports this metrics module.
         from tripl.worker.tasks.alerts import send_alert_delivery
 
         enqueue = enqueue_delivery or send_alert_delivery.delay
@@ -1684,7 +1695,7 @@ def execute_collect_metrics(
                             "status": ScanJobStatus.failed.value,
                         },
                     )
-            except Exception:
+            except Exception:  # noqa: BLE001
                 session.rollback()
         else:
             session.rollback()

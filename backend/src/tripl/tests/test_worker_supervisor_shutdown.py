@@ -12,11 +12,9 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import create_engine
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
-from tripl.models.base import Base
 from tripl.models.worker_queue import JOB_STATUS_QUEUED, JOB_STATUS_RUNNING, WorkerJob
 from tripl.worker.registry import TASKS
 from tripl.worker.supervisor import SupervisorConfig, WorkerSupervisor, _ChildSlot
@@ -111,13 +109,14 @@ def test_shutdown_kills_every_child_while_database_is_down(
     ],
 )
 def test_shutdown_releases_each_job_the_database_accepts(
-    failed_sessions: int, expected: list[str], tmp_path: Path, reap: list[Any]
+    failed_sessions: int,
+    expected: list[str],
+    sync_db_path: Path,
+    sync_session_factory: sessionmaker[Session],
+    reap: list[Any],
 ) -> None:
-    db_url = f"sqlite:///{tmp_path / 'worker.db'}"
-    engine = create_engine(db_url)
-    Base.metadata.create_all(engine, tables=[Base.metadata.tables["worker_jobs"]])
     job_ids = [uuid.uuid4(), uuid.uuid4()]
-    with Session(engine) as session:
+    with sync_session_factory() as session:
         session.add_all(
             WorkerJob(id=job_id, task_name="t", status=JOB_STATUS_RUNNING, lease_generation=1)
             for job_id in job_ids
@@ -125,7 +124,7 @@ def test_shutdown_releases_each_job_the_database_accepts(
         session.commit()
 
     # One failed poll outlasts the grace period, so exactly one session is a poll.
-    supervisor = _supervisor(db_url, children=2, grace=0.3)
+    supervisor = _supervisor(f"sqlite:///{sync_db_path}", children=2, grace=0.3)
     reap.extend(slot.proc for slot in supervisor._slots)
     for slot, job_id in zip(supervisor._slots, job_ids, strict=True):
         slot.job_id = job_id
@@ -145,10 +144,9 @@ def test_shutdown_releases_each_job_the_database_accepts(
     supervisor._session_factory = flaky_factory  # type: ignore[assignment]
     supervisor._shutdown()
 
-    with sessionmaker(engine)() as session:
+    with sync_session_factory() as session:
         jobs = [session.get(WorkerJob, job_id) for job_id in job_ids]
         assert [job.status for job in jobs if job is not None] == expected
-    engine.dispose()
 
 
 @pytest.mark.parametrize("in_task", [False, True], ids=["idle", "in_task"])

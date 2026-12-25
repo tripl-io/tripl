@@ -12,8 +12,8 @@ import pytest
 from httpx import AsyncClient
 
 from tripl.models.metric_anomaly import MetricAnomaly
+from tripl.tests._signal_projects import _make_project_with_scan
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_active_signals_incidents import _make_project_with_scan
 
 
 def _row(

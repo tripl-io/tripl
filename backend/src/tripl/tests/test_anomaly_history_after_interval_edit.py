@@ -9,16 +9,12 @@ about four weeks.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
-import pytest
 from httpx import AsyncClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from tripl.models import Base
 from tripl.models.domain_enums import MetricComposition, MetricKind, MetricStatus
 from tripl.models.event_metric import EventMetric
 from tripl.models.metric_anomaly import MetricAnomaly
@@ -26,22 +22,12 @@ from tripl.models.metric_definition import MetricDefinition
 from tripl.models.metric_value import MetricValue
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
+from tripl.tests._metrics_world import _create_scan_config
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_metrics_tasks import _create_scan_config
 from tripl.worker.tasks.metrics.detect import _recalculate_metric_anomalies
 
 _HOUR = timedelta(hours=1)
 _DAY = timedelta(days=1)
-
-
-@pytest.fixture
-def factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'interval_edit.db'}")
-    Base.metadata.create_all(engine)
-    try:
-        yield sessionmaker(engine, expire_on_commit=False)
-    finally:
-        engine.dispose()
 
 
 def _total_row(config: ScanConfig, bucket: datetime, count: int) -> EventMetric:
@@ -57,13 +43,13 @@ def _total_row(config: ScanConfig, bucket: datetime, count: int) -> EventMetric:
 
 
 def test_hourly_rows_left_by_a_1h_to_1d_edit_do_not_make_flat_traffic_spike(
-    factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
     edit_day = today - 9 * _DAY
     # The first daily window resumed two buckets back and rewrote them daily.
     first_daily = edit_day - _DAY
-    with factory() as session:
+    with sync_session_factory() as session:
         config = _create_scan_config(session, with_event_type=True)
         config.interval = "1d"
         config.interval_changed_at = edit_day + 14 * _HOUR
@@ -118,7 +104,7 @@ def test_hourly_rows_left_by_a_1h_to_1d_edit_do_not_make_flat_traffic_spike(
 
 
 def test_a_composition_metric_on_the_edited_scan_also_starts_its_history_over(
-    factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """The catalog-metric pass cuts history at the edit too.
 
@@ -130,7 +116,7 @@ def test_a_composition_metric_on_the_edited_scan_also_starts_its_history_over(
     today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
     edit_day = today - 9 * _DAY
     first_daily = edit_day - _DAY
-    with factory() as session:
+    with sync_session_factory() as session:
         config = _create_scan_config(session, with_event_type=True)
         config.interval = "1d"
         config.interval_changed_at = edit_day + 14 * _HOUR

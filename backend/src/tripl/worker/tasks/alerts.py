@@ -103,8 +103,8 @@ logger = logging.getLogger(__name__)
 
 # Re-exported, and load-bearing rather than tidy. Both digest tasks are DEFINED
 # in alerts_digest.py but registered under ``tripl.worker.tasks.alerts.*``
-# names, and celery_app.py's registration block imports this module and never
-# that one — so the import above is what puts them in the task registry. Beat
+# names, and ``worker/app.py`` loads this module and never that one — so the
+# import above is what puts them in the task registry. ``COMMUNITY_SCHEDULES``
 # schedules both by those names (``send-weekly-plan-digest``,
 # ``check-deprecated-sunset-events``); drop the import as unused and the
 # schedule points at tasks no worker knows, which shows up only as
@@ -297,9 +297,9 @@ def _claim_delivery(session: Session, delivery: AlertDelivery, *, now: datetime)
     first commit is the ``status=sent`` one — so two tasks carrying the same id
     both read `pending` and both send. That is not hypothetical:
     ``requeue_stranded_alert_deliveries`` re-enqueues a row on age alone, and
-    the worker runs prefork with no ``--concurrency`` flag (compose.yaml), so
-    the backlog that makes a row look stranded is exactly the condition under
-    which its first send is still running in another process.
+    the worker runs several child processes (``worker_concurrency``), so the
+    backlog that makes a row look stranded is exactly the condition under which
+    its first send is still running in another process.
 
     The paths that DO commit before ``status=sent`` commit no earlier than
     their own send call returning, and none of them closes this race: the
@@ -332,10 +332,6 @@ def _claim_delivery(session: Session, delivery: AlertDelivery, *, now: datetime)
     until the reaper's failed arm or the Inbox Retry button flips it back, and
     both do that in a committed transaction of their own.
     """
-    # Deferred import, for the cycle maintenance.py documents from the other
-    # side: entering the task graph at maintenance imports celery_app, which
-    # imports this module, which would then be importing a half-initialized
-    # maintenance whose constants below the import block do not exist yet.
     from tripl.worker.tasks.maintenance import STRANDED_DELIVERY_MINUTES
 
     abandoned_before = now - timedelta(minutes=STRANDED_DELIVERY_MINUTES)
@@ -431,7 +427,7 @@ def _assert_destination_enabled(destination: AlertDestination) -> None:
     destination selects — so a row exists at all only because the toggle was on
     when the signal fired. What none of them can cover is the interval between
     minting and sending, and that interval is not the millisecond it sounds
-    like: a ``.delay()`` lost to a broker restart, the stranded-delivery
+    like: a ``.delay()`` that failed, the stranded-delivery
     reaper's fifteen-minute redispatch, and the Inbox Retry button each hand an
     OLD row to a send task, and the toggle can have moved since. So the check
     belongs beside :func:`_assert_egress_allowed`, for the same reason that one
@@ -856,7 +852,7 @@ def _enqueue_owner_followup(session: Session, delivery: AlertDelivery) -> None:
         from tripl.worker.tasks.alert_owner_notify import enqueue_owner_notifications
 
         enqueue_owner_notifications(str(delivery.id))
-    except Exception:  # noqa: BLE001 — the delivery is sent; the follow-up is best effort
+    except Exception:  # the delivery is sent; the follow-up is best effort
         logger.exception("Could not queue the owner follow-up for delivery %s", delivery.id)
 
 
@@ -865,7 +861,7 @@ def _enqueue_owner_followup(session: Session, delivery: AlertDelivery) -> None:
     bind=True,
     lane="fast",
 )
-def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:
+def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  # noqa: C901, PLR0915
     session = _get_sync_session()
     message_format: str | None = None
     rendered_message: str | None = None
@@ -878,8 +874,8 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:
         if delivery is None:
             raise ValueError(f"AlertDelivery {delivery_id} not found")
 
-        # Idempotency: with task_acks_late a worker SIGKILLed after a successful
-        # send but before commit gets the task re-queued. If the delivery already
+        # Idempotency: a child that dies after a successful send but before its
+        # commit loses its lease, and the job is re-claimed. If the delivery already
         # committed as sent, treat the re-run as a no-op so we don't re-send the
         # message or create a duplicate ticket.
         if delivery.status == AlertDeliveryStatus.sent.value:
@@ -1639,7 +1635,7 @@ def resolve_pagerduty_incidents(
             assert_egress_allowed=_assert_egress_allowed,
         )
         return {"status": "done", **counts}
-    except Exception as exc:  # noqa: BLE001 — the close is committed; this is a courtesy
+    except Exception as exc:  # the close is committed; this is a courtesy
         logger.exception("PagerDuty resolve failed for project %s", project_id)
         session.rollback()
         return {"status": "failed", "error": str(exc)}

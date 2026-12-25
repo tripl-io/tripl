@@ -14,8 +14,8 @@ from sqlalchemy import select
 from tripl.models.event import Event
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.services._id_chunks import IN_CHUNK_SIZE
+from tripl.tests._event_deletes import _anomaly, _branch, _Fixture, _seed_project
 from tripl.tests.conftest import TestSessionLocal, engine
-from tripl.tests.test_event_delete_references import _anomaly, _branch, _Fixture, _seed_project
 
 _EVENTS = IN_CHUNK_SIZE + 200
 # What the delete's own reads, cleanups and deletes touch.

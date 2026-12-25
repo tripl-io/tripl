@@ -17,11 +17,10 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import pytest
 from _pytest.monkeypatch import MonkeyPatch
-from sqlalchemy import create_engine, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 # Imported first and for its side effect: the worker task package is
@@ -31,31 +30,16 @@ from tripl.config import settings
 from tripl.core.bucketing import to_utc
 from tripl.core.demo_warehouse import EVENTS_SCAN_SQL
 from tripl.core.demo_warehouse import status as warehouse_status_module
-from tripl.models import Base
 from tripl.models.data_source import DataSource, DBType
 from tripl.models.event_metric import EventMetric
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob, ScanJobStatus
-from tripl.tests._sqlite import enable_sqlite_foreign_keys
 from tripl.worker.tasks._errors import ScanError
 from tripl.worker.tasks.metrics import demo_window
 from tripl.worker.tasks.metrics import tasks as metrics_tasks
 
 _HOUR = timedelta(hours=1)
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'demo_window_wiring.db'}")
-    enable_sqlite_foreign_keys(engine)
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
 
 
 @pytest.fixture(autouse=True)

@@ -976,7 +976,7 @@ async def url_for(
     if photo.storage_key and storage is not None:
         try:
             external = await storage.public_url(photo.storage_key, photo.content_type)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             # The /file route below is the documented fallback when a direct URL
             # cannot be made, but it was only taken for a falsy return, which the
             # GCS driver never gives. Credentials that cannot sign — ADC on

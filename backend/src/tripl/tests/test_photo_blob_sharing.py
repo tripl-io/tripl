@@ -39,15 +39,15 @@ from tripl.services import event_photo_service
 from tripl.storage import photo_storage
 from tripl.storage.photo_storage import GCSPhotoStorage, reset_photo_storage
 from tripl.tests._members import add_member_by_slug
-from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_plan_branches import (
+from tripl.tests._plan_branches import (
     _approve_and_merge,
     _attach_main_figma,
     _create_branch,
     _seed_plan,
     _transition,
 )
-from tripl.tests.test_rbac import _register, _set_role
+from tripl.tests._rbac_accounts import _register, _set_role
+from tripl.tests.conftest import TestSessionLocal
 
 _PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 _MIB = 1024 * 1024

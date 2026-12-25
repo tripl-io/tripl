@@ -91,13 +91,10 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from html import unescape
-from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.alert_templates import (
@@ -106,7 +103,6 @@ from tripl.alert_templates import (
     DIGEST_ALERT_MESSAGE_TEMPLATES,
     render_footer_line,
 )
-from tripl.models import Base
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
@@ -114,8 +110,10 @@ from tripl.models.alert_rule import AlertRule
 from tripl.models.event import Event, EventStatus
 from tripl.models.plan_branch import BranchKind, BranchStatus, PlanBranch
 from tripl.models.project import Project
+from tripl.tests._alert_world import _seed_telegram_length_case
+from tripl.tests._catalog_seed import add_event_type
+from tripl.tests._sqlite import add_parents_first
 from tripl.tests._sunset_findings import open_sunset_finding
-from tripl.tests.test_alerting import _seed_telegram_length_case
 from tripl.worker.app import load_worker_registry
 from tripl.worker.tasks import alerts_messages as am
 from tripl.worker.tasks.alerts import (
@@ -136,18 +134,6 @@ _BEAT_ENTRY = "check-deprecated-sunset-events"
 _TASK_NAME = "tripl.worker.tasks.alerts.check_deprecated_sunset_events"
 
 NOW = datetime(2026, 9, 14, 12, tzinfo=UTC)
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch4_sunset.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
 
 
 def _seed_project(session: Session, *, name: str = "Checkout") -> tuple[Project, PlanBranch]:
@@ -181,7 +167,7 @@ def _seed_project(session: Session, *, name: str = "Checkout") -> tuple[Project,
         enabled=True,
         webhook_url_encrypted="fake-secret",
     )
-    session.add_all([project, main, destination])
+    add_parents_first(session, [project, main, destination])
     session.commit()
     return project, main
 
@@ -216,8 +202,7 @@ def _add_event(
         id=uuid.uuid4(),
         project_id=project.id,
         branch_id=branch.id,
-        # FK not enforced under sqlite, and neither builder joins event_types.
-        event_type_id=uuid.uuid4(),
+        event_type_id=add_event_type(session, project.id).id,
         name=name,
         description="",
         status=EventStatus.deprecated,
@@ -271,7 +256,7 @@ def _capture_sends(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     ``alerts_digest._send_digest_to_destination`` is where the
     ``_assert_egress_allowed`` backstop lives, so stubbing that wrapper — as the
-    older sunset tests in test_alerting.py do — would take the guard out of the
+    tests in test_deprecated_sunset_check.py do — would take the guard out of the
     path. Patching the channel function it delegates to leaves every check in
     place and still stops short of a socket.
     """
@@ -485,7 +470,6 @@ def test_the_scheduled_task_delivers_the_main_branch_list(
         _branch_copy(session, project, branch, source)
 
     messages = _capture_sends(monkeypatch)
-    monkeypatch.setattr(f"{_DIGEST}._get_sync_session", sync_session_factory)
 
     result = check_deprecated_sunset_events.run()
 
@@ -981,7 +965,7 @@ def test_the_continued_marker_never_pushes_a_part_over_the_ceiling() -> None:
 
 
 def test_the_send_task_tells_the_splitter_the_whole_digest_and_where_to_resume(
-    tmp_path,
+    sync_session_factory,
     monkeypatch,
 ) -> None:
     """The two facts only ``send_alert_delivery`` can supply, pinned at the call site.
@@ -1002,17 +986,14 @@ def test_the_send_task_tells_the_splitter_the_whole_digest_and_where_to_resume(
     accepted. Drop the ``TELEGRAM_PARTS_DELIVERED_KEY`` line from
     ``_record_delivered_items`` and it stays at 2.
     """
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch4_resume_split.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
 
     delivery_id, scope_names = _seed_telegram_length_case(
-        factory,
+        sync_session_factory,
         item_count=12,
         # The product's own digest layout, not a lookalike.
         message_template=DIGEST_ALERT_MESSAGE_TEMPLATES[ALERT_MESSAGE_FORMAT_PLAIN],
     )
-    with factory() as session:
+    with sync_session_factory() as session:
         delivery = session.get(AlertDelivery, uuid.UUID(delivery_id))
         assert delivery is not None
         items = sorted(delivery.items, key=lambda item: item.scope_name)
@@ -1031,15 +1012,12 @@ def test_the_send_task_tells_the_splitter_the_whole_digest_and_where_to_resume(
         calls.append(kwargs)
         return [("resumed body", list(kwargs["items"]))]
 
-    monkeypatch.setitem(send_alert_delivery.run.__globals__, "_get_sync_session", factory)
-    monkeypatch.setitem(
-        send_alert_delivery.run.__globals__,
-        "split_telegram_messages",
+    monkeypatch.setattr(
+        "tripl.worker.tasks.alerts.split_telegram_messages",
         recording_split,
     )
-    monkeypatch.setitem(
-        send_alert_delivery.run.__globals__,
-        "_post_json",
+    monkeypatch.setattr(
+        "tripl.worker.tasks.alerts._post_json",
         lambda url, body, headers=None: None,
     )
 
@@ -1056,16 +1034,13 @@ def test_the_send_task_tells_the_splitter_the_whole_digest_and_where_to_resume(
     # ...and where the reader's numbering had got to.
     assert kwargs["part_offset"] == 2
 
-    with factory() as session:
+    with sync_session_factory() as session:
         persisted = session.get(AlertDelivery, uuid.UUID(delivery_id))
         assert persisted is not None
         snapshot = persisted.payload_snapshot
         assert isinstance(snapshot, dict)
         assert snapshot[TELEGRAM_PARTS_DELIVERED_KEY] == 3
         assert snapshot["telegram_message_parts"] == 3, "the plan must not be overwritten by it"
-
-    Base.metadata.drop_all(engine)
-    engine.dispose()
 
 
 def test_the_part_count_advances_once_per_accepted_message(
@@ -1083,18 +1058,13 @@ def test_the_part_count_advances_once_per_accepted_message(
     this, ``True`` is an ``int`` subclass that would pass a naive check, and a
     negative would number a message backwards.
     """
+    delivery_id, _ = _seed_telegram_length_case(
+        sync_session_factory, item_count=0, message_template="${items_text}"
+    )
     with sync_session_factory() as session:
-        delivery = AlertDelivery(
-            id=uuid.uuid4(),
-            project_id=uuid.uuid4(),
-            scan_config_id=uuid.uuid4(),
-            destination_id=uuid.uuid4(),
-            rule_id=uuid.uuid4(),
-            channel=AlertDestinationType.telegram,
-            matched_count=4,
-            payload_snapshot={"digest": True},
-        )
-        session.add(delivery)
+        delivery = session.get(AlertDelivery, uuid.UUID(delivery_id))
+        assert delivery is not None
+        delivery.payload_snapshot = {"digest": True}
         session.commit()
 
         items = [

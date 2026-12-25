@@ -126,7 +126,7 @@ WAREHOUSE_CATCH_UP_WAIT_SECONDS = 240
 def bring_warehouse_current(now: datetime) -> None:
     """Make the PostgreSQL warehouse hold every row up to ``now`` before a build reads it.
 
-    The beat writes every five minutes, so a build that starts between two runs
+    The writer task runs every five minutes, so a build that starts between two runs
     — or on a fresh install whose first backfill is still running — would replay
     days the warehouse does not hold yet and score them as silence. This runs
     the writer inline (waiting for a run in progress), then refreshes the status
@@ -490,8 +490,8 @@ async def fill_history(
     they run, and a visitor reads the last days before the weeks behind them,
     so the history grows back from the first build one day per job (an
     oldest-first walk left the last week empty until the end). A window a
-    completed replay already covers (a redelivered
-    task) is not replayed again, and one the warehouse has dropped by then is
+    completed replay already covers (a re-claimed
+    job) is not replayed again, and one the warehouse has dropped by then is
     skipped. Then one short replay
     ending where the first build's scoring ended re-scores
     :func:`scoring_window` over the whole history and dispatches what it

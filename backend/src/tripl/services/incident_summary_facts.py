@@ -207,9 +207,8 @@ def compute_facts_hash(facts: Iterable[SummaryFact]) -> str:
     ``href`` is deliberately NOT part of it (critique #21, F20 PR8). A link is
     how the UI resolves a citation, not something the summary says, so a change
     to link SHAPE — ``/p/{slug}/...`` becoming ``/o/{org}/p/{slug}/...`` — must
-    not mark every summary stale and regenerate it through the LLM. Migration
-    ``d4e8f1a2b3c5`` rewrote the stored hashes to this definition. Any change
-    here owes the stored rows the same rewrite.
+    not mark every summary stale and regenerate it through the LLM. Any change
+    here owes the stored hashes a rewrite.
     """
     canonical = json.dumps(
         {

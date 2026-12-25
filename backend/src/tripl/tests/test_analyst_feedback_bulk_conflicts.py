@@ -40,10 +40,8 @@ from tripl.services.plan_branch_conflicts import (
     merge_blocked_by,
     merge_blocking_conflicts,
 )
-from tripl.tests._members import persisted_member_user
-from tripl.tests.conftest import TestSessionLocal, engine
-from tripl.tests.test_plan_branch_conflicts_all_entities import _event, _sides
-from tripl.tests.test_plan_branch_update_from_main import (
+from tripl.tests._branch_conflicts import _event, _sides
+from tripl.tests._branch_update import (
     EVENT,
     _approve_and_merge,
     _count,
@@ -53,6 +51,8 @@ from tripl.tests.test_plan_branch_update_from_main import (
     _seed,
     _url,
 )
+from tripl.tests._members import persisted_member_user
+from tripl.tests.conftest import TestSessionLocal, engine
 
 # --- the rule ----------------------------------------------------------------
 
@@ -462,7 +462,7 @@ async def test_batch_costs_the_same_statements_whatever_its_size(client: AsyncCl
     url = _url(slug, branch_id, "resolutions/batch")
     statements = 0
 
-    def _on_statement(conn, cursor, statement, params, context, executemany):  # noqa: ANN001
+    def _on_statement(conn, cursor, statement, params, context, executemany):
         nonlocal statements
         statements += 1
 

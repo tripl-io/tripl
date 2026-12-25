@@ -2,18 +2,21 @@ import asyncio
 import contextlib
 import contextvars
 import os
+import shutil
 import smtplib
 import socket
 import uuid
 import zlib
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import Connection, Row
+from sqlalchemy import Connection, Engine, Row, create_engine, event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.config import REGISTRATION_OPEN, settings
 
@@ -68,6 +71,7 @@ from tripl.main import app  # noqa: E402
 
 _app_settings.apply_startup_service_overrides = _real_apply_startup_service_overrides
 from tripl.api.v1.auth import reset_status_cache  # noqa: E402
+from tripl.core.adapters.registry import set_adapter_factory  # noqa: E402
 from tripl.middleware.org_context import OrgRef, bind_org, reset_org  # noqa: E402
 from tripl.middleware.rate_limit import reset_rate_limiters  # noqa: E402
 from tripl.middleware.request_id import bound_request_id  # noqa: E402
@@ -84,6 +88,7 @@ from tripl.tests._default_org import (  # noqa: E402
     seed_default_organization,
 )
 from tripl.tests._sqlite import enable_sqlite_foreign_keys  # noqa: E402
+from tripl.worker.db import set_worker_session_factory  # noqa: E402
 
 # Every schema built from the models — this one and each module's own engine —
 # starts with the default organization every project belongs to (F20 PR1), and a
@@ -103,6 +108,16 @@ TestSessionLocal = async_sessionmaker(engine, expire_on_commit=False)
 # search reindexer on a NULL parent deref. StaticPool keeps one
 # connection, so this fires once. See ``_sqlite`` for why it is shared.
 enable_sqlite_foreign_keys(engine.sync_engine)
+
+
+#: Whether anything has used ``engine`` since the last reset.
+_shared_db_used = False
+
+
+@event.listens_for(engine.sync_engine, "checkout")
+def _mark_shared_db_used(*_args: object) -> None:
+    global _shared_db_used
+    _shared_db_used = True
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -151,29 +166,79 @@ def _empty_all_tables(conn: Connection) -> None:
 async def setup_db() -> AsyncGenerator[None]:
     """Give every test an empty database with the full schema.
 
-    This used to run ``create_all`` before and ``drop_all`` after EVERY test,
-    rebuilding every table and index ~4,400 times per run. The
-    schema is now built once per process (per xdist worker, each of which has
-    its own in-memory database) and a test is isolated by deleting every row
-    afterwards — what a fresh schema gave it: the same tables and indexes, no
-    rows, and rowids that restart at 1 (no model uses AUTOINCREMENT).
+    The schema is built once per process (per xdist worker, each of which has
+    its own in-memory database) and a test that opened the database is isolated
+    by deleting every row afterwards — what a fresh schema gave it: the same
+    tables and indexes, no rows, and rowids that restart at 1 (no model uses
+    AUTOINCREMENT). A test that never opened it costs no reset.
 
     A test that changes the schema of the shared database itself (drops an
     index, creates a table) would leak that through a DELETE-only reset, so
-    ``sqlite_master`` is compared after every test and any drift gets the old
-    full ``drop_all`` + ``create_all``. Tests that build their own sync engines
-    keep their own lifecycles and are unaffected.
+    ``sqlite_master`` is compared after every such test and any drift gets a
+    full ``drop_all`` + ``create_all``. Sync tests use the separate database of
+    ``sync_session_factory``.
     """
-    global _pristine_schema
+    global _pristine_schema, _shared_db_used
     if _pristine_schema is None:
         async with engine.begin() as conn:
             _pristine_schema = await conn.run_sync(_build_schema)
+        _shared_db_used = False
     yield
+    if not _shared_db_used:
+        return
     async with engine.begin() as conn:
         if await conn.run_sync(_schema_fingerprint) == _pristine_schema:
             await conn.run_sync(_empty_all_tables)
         else:
             _pristine_schema = await conn.run_sync(_build_schema)
+    _shared_db_used = False
+
+
+@pytest.fixture(scope="session")
+def _sync_db_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A database file with the full schema, built once per xdist worker."""
+    path = tmp_path_factory.mktemp("sync_db_template") / "template.db"
+    template = create_engine(f"sqlite:///{path}")
+    Base.metadata.create_all(template)
+    template.dispose()
+    return path
+
+
+@pytest.fixture
+def sync_db_path(_sync_db_template: Path, tmp_path: Path) -> Path:
+    """This test's own copy of the template: a file, so an async engine can open it too."""
+    return Path(shutil.copyfile(_sync_db_template, tmp_path / "sync.db"))
+
+
+@pytest.fixture
+def sync_engine(sync_db_path: Path) -> Iterator[Engine]:
+    """The worker's sync engine, enforcing foreign keys as PostgreSQL does."""
+    sync = create_engine(f"sqlite:///{sync_db_path}")
+    enable_sqlite_foreign_keys(sync)
+    yield sync
+    sync.dispose()
+
+
+@pytest.fixture(autouse=True)
+def _restore_worker_seams() -> Iterator[None]:
+    """Undo a test's ``set_worker_session_factory`` and ``set_adapter_factory``."""
+    yield
+    set_worker_session_factory(None)
+    set_adapter_factory(None)
+
+
+@pytest.fixture
+def sync_session_factory(sync_engine: Engine) -> sessionmaker[Session]:
+    """Sessions on this test's database, which every worker task opens too."""
+    factory = sessionmaker(sync_engine, expire_on_commit=False)
+    set_worker_session_factory(factory)
+    return factory
+
+
+@pytest.fixture
+def sync_session(sync_session_factory: sessionmaker[Session]) -> Iterator[Session]:
+    with sync_session_factory() as session:
+        yield session
 
 
 def pytest_configure(config: pytest.Config) -> None:

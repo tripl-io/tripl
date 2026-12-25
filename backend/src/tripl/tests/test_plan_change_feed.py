@@ -3,26 +3,24 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 import tripl.worker.app  # noqa: F401  (registers the tasks first)
 from tripl.crypto import encrypt_value
 from tripl.main import app
-from tripl.models import Base
 from tripl.models.alert_delivery import AlertDeliveryStatus
 from tripl.models.alert_destination import AlertDestination
 from tripl.models.plan_change_delivery import PlanChangeDelivery
 from tripl.models.plan_revision import PlanRevision
 from tripl.models.project import Project
 from tripl.services.plan_change_feed_service import enqueue_merge_changelog
+from tripl.tests._sqlite import add_parents_first
 from tripl.tests.conftest import TestSessionLocal, engine
 from tripl.worker.tasks import plan_change_feed as feed
 from tripl.worker.tasks.plan_change_feed import send_plan_change_delivery
@@ -272,7 +270,7 @@ async def test_a_destination_of_another_project_is_never_reached(
 async def test_merging_a_branch_queues_its_renames_and_additions(
     client: AsyncClient, dispatched: _Dispatched
 ) -> None:
-    from tripl.tests.test_plan_branches import _approve_and_merge, _create_branch, _seed_plan
+    from tripl.tests._plan_branches import _approve_and_merge, _create_branch, _seed_plan
 
     slug = "feed-merge"
     event_type_id = await _seed_plan(client, slug)
@@ -334,17 +332,8 @@ async def _copy_of(main_event_id: str, branch_id: str) -> str:
 
 
 @pytest.fixture
-def sync_factory(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[sessionmaker[Session]]:
-    sync_engine = create_engine(f"sqlite:///{tmp_path / 'feed.db'}")
-    Base.metadata.create_all(sync_engine)
-    factory = sessionmaker(sync_engine, expire_on_commit=False)
-    monkeypatch.setattr(feed, "_get_sync_session", factory)
-    try:
-        yield factory
-    finally:
-        sync_engine.dispose()
+def feed_db(sync_session_factory: sessionmaker[Session]) -> sessionmaker[Session]:
+    return sync_session_factory
 
 
 class _Posts:
@@ -410,8 +399,7 @@ def _delivery(
         },
     )
     with factory() as session:
-        session.add_all([project, destination, revision])
-        session.flush()
+        add_parents_first(session, [project, destination, revision])
         session.add(row)
         session.commit()
     return row.id
@@ -425,10 +413,10 @@ def _row(factory: sessionmaker[Session], row_id: uuid.UUID) -> PlanChangeDeliver
 
 
 def test_webhook_items_are_capped_and_the_total_reported(
-    sync_factory: sessionmaker[Session], posts: _Posts, monkeypatch: pytest.MonkeyPatch
+    feed_db: sessionmaker[Session], posts: _Posts, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(feed, "WEBHOOK_MAX_ITEMS", 0)
-    row_id = _delivery(sync_factory)
+    row_id = _delivery(feed_db)
     assert send_plan_change_delivery.run(str(row_id))["status"] == "sent"
     [(_, body, _)] = posts.calls
     assert body["items"] == []
@@ -436,14 +424,14 @@ def test_webhook_items_are_capped_and_the_total_reported(
 
 
 def test_webhook_gets_the_changelog_with_the_idempotency_key_and_secret_header(
-    sync_factory: sessionmaker[Session], posts: _Posts
+    feed_db: sessionmaker[Session], posts: _Posts
 ) -> None:
-    row_id = _delivery(sync_factory)
+    row_id = _delivery(feed_db)
 
     assert send_plan_change_delivery.run(str(row_id))["status"] == "sent"
 
     [(url, body, headers)] = posts.calls
-    row = _row(sync_factory, row_id)
+    row = _row(feed_db, row_id)
     assert url == WEBHOOK_URL
     assert headers == {"X-Secret": "s3cret"}
     assert body["event"] == "plan_changes"
@@ -458,10 +446,8 @@ def test_webhook_gets_the_changelog_with_the_idempotency_key_and_secret_header(
     assert len(posts.calls) == 1
 
 
-def test_slack_gets_a_short_escaped_message(
-    sync_factory: sessionmaker[Session], posts: _Posts
-) -> None:
-    row_id = _delivery(sync_factory, kind="slack")
+def test_slack_gets_a_short_escaped_message(feed_db: sessionmaker[Session], posts: _Posts) -> None:
+    row_id = _delivery(feed_db, kind="slack")
 
     assert send_plan_change_delivery.run(str(row_id))["status"] == "sent"
 
@@ -474,37 +460,37 @@ def test_slack_gets_a_short_escaped_message(
 
 
 def test_a_private_target_is_refused_and_nothing_is_sent(
-    sync_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+    feed_db: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     recorded = _Posts()
     monkeypatch.setattr("tripl.worker.tasks.alerts._post_json", recorded)
-    row_id = _delivery(sync_factory, target_url="https://169.254.169.254/latest")
+    row_id = _delivery(feed_db, target_url="https://169.254.169.254/latest")
 
     result = send_plan_change_delivery.run(str(row_id))
 
     assert result["status"] == "failed"
     assert recorded.calls == []
-    row = _row(sync_factory, row_id)
+    row = _row(feed_db, row_id)
     assert row.status == AlertDeliveryStatus.failed.value and row.error_message
 
 
 def test_a_transient_error_is_retried_then_given_up_on(
-    sync_factory: sessionmaker[Session], posts: _Posts, monkeypatch: pytest.MonkeyPatch
+    feed_db: sessionmaker[Session], posts: _Posts, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     retries: list[dict[str, Any]] = []
     monkeypatch.setattr(
         send_plan_change_delivery, "apply_async", lambda **kwargs: retries.append(kwargs)
     )
     posts.error = RuntimeError("Connection refused")
-    row_id = _delivery(sync_factory)
+    row_id = _delivery(feed_db)
 
     assert send_plan_change_delivery.run(str(row_id))["status"] == "retrying"
-    row = _row(sync_factory, row_id)
+    row = _row(feed_db, row_id)
     assert (row.status, row.attempts, row.claimed_at) == ("pending", 1, None)
     assert len(retries) == 1 and retries[0]["countdown"] > 0
 
     # The third failed attempt is final.
-    with sync_factory() as session:
+    with feed_db() as session:
         stored = session.get(PlanChangeDelivery, row_id)
         assert stored is not None
         stored.attempts = feed.MAX_ATTEMPTS - 1
@@ -514,46 +500,44 @@ def test_a_transient_error_is_retried_then_given_up_on(
 
 
 def test_http_429_and_5xx_are_retried(
-    sync_factory: sessionmaker[Session], posts: _Posts, monkeypatch: pytest.MonkeyPatch
+    feed_db: sessionmaker[Session], posts: _Posts, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     retries: list[Any] = []
     monkeypatch.setattr(send_plan_change_delivery, "apply_async", lambda **k: retries.append(k))
     for text in ("HTTP 429 from https://hooks.example.com/x", "HTTP 503 from https://x.example/y"):
         posts.error = RuntimeError(text)
-        row_id = _delivery(sync_factory)
+        row_id = _delivery(feed_db)
         assert send_plan_change_delivery.run(str(row_id))["status"] == "retrying"
     assert len(retries) == 2
 
 
 def test_a_non_transient_error_fails_without_retry(
-    sync_factory: sessionmaker[Session], posts: _Posts, monkeypatch: pytest.MonkeyPatch
+    feed_db: sessionmaker[Session], posts: _Posts, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     retries: list[Any] = []
     monkeypatch.setattr(send_plan_change_delivery, "apply_async", lambda **k: retries.append(k))
     posts.error = RuntimeError("HTTP 400 bad request")
-    row_id = _delivery(sync_factory)
+    row_id = _delivery(feed_db)
 
     assert send_plan_change_delivery.run(str(row_id))["status"] == "failed"
     assert retries == []
 
 
-def test_a_claimed_row_is_left_to_its_holder(
-    sync_factory: sessionmaker[Session], posts: _Posts
-) -> None:
-    row_id = _delivery(sync_factory, claimed=True)
+def test_a_claimed_row_is_left_to_its_holder(feed_db: sessionmaker[Session], posts: _Posts) -> None:
+    row_id = _delivery(feed_db, claimed=True)
     assert send_plan_change_delivery.run(str(row_id))["status"] == "skipped"
     assert posts.calls == []
 
 
 def test_a_destination_that_opted_out_since_the_merge_gets_nothing(
-    sync_factory: sessionmaker[Session], posts: _Posts
+    feed_db: sessionmaker[Session], posts: _Posts
 ) -> None:
-    row_id = _delivery(sync_factory, plan_changes_enabled=False)
+    row_id = _delivery(feed_db, plan_changes_enabled=False)
     assert send_plan_change_delivery.run(str(row_id))["status"] == "failed"
     assert posts.calls == []
 
 
-def test_a_demo_project_never_sends(sync_factory: sessionmaker[Session], posts: _Posts) -> None:
-    row_id = _delivery(sync_factory, is_demo=True)
+def test_a_demo_project_never_sends(feed_db: sessionmaker[Session], posts: _Posts) -> None:
+    row_id = _delivery(feed_db, is_demo=True)
     assert send_plan_change_delivery.run(str(row_id))["status"] == "failed"
     assert posts.calls == []

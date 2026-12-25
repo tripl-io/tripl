@@ -34,56 +34,16 @@ from tripl.models.variable import Variable
 from tripl.schemas.plan_revision import PlanDiffEntry
 from tripl.services._plan_diff_housekeeping import RETIRED_SCAN_VARIABLE, mark_housekeeping
 from tripl.services.plan_revision_service import (
-    PLAN_SNAPSHOT_VERSION,
     build_plan_snapshot,
     compute_plan_diff_entries,
     plan_snapshot_hash,
     with_snapshot_defaults,
 )
+from tripl.tests._plan_branches import _create_branch, _seed_plan, _transition
+from tripl.tests._plan_rows import _copy, _event_row, _payload, _relation_row
 from tripl.tests.conftest import TestSessionLocal, engine
-from tripl.tests.test_plan_branches import _create_branch, _seed_plan, _transition
 
 # --- payload builders --------------------------------------------------------
-
-
-def _payload(**collections: list[dict[str, Any]]) -> dict[str, Any]:
-    return {
-        "snapshot_version": PLAN_SNAPSHOT_VERSION,
-        "event_types": [],
-        "events": [],
-        "variables": [],
-        "meta_fields": [],
-        "relations": [],
-        **collections,
-    }
-
-
-def _event_row(
-    name: str = "purchase",
-    *,
-    description: str = "",
-    meta_values: list[dict[str, Any]] | None = None,
-) -> dict[str, Any]:
-    return {
-        "id": f"event-{uuid.uuid4()}",
-        "event_type_id": "type-track",
-        "event_type_name": "track",
-        "name": name,
-        "title": "",
-        "source_name": None,
-        "description": description,
-        "order": 0,
-        "status": "draft",
-        "sunset_at": None,
-        "superseded_by": None,
-        "owner_id": None,
-        "reviewed": False,
-        "metric_breakdown_columns": [],
-        "field_values": [],
-        "meta_values": list(meta_values or []),
-        "tags": [],
-        "photos": [],
-    }
 
 
 def _meta_field_row(name: str = "jira") -> dict[str, Any]:
@@ -102,27 +62,8 @@ def _meta_field_row(name: str = "jira") -> dict[str, Any]:
     }
 
 
-def _relation_row(*, description: str = "") -> dict[str, Any]:
-    return {
-        "id": f"relation-{uuid.uuid4()}",
-        "source_event_type_id": "type-track",
-        "source_event_type_name": "track",
-        "target_event_type_id": "type-screen",
-        "target_event_type_name": "screen",
-        "source_field_name": "screen_id",
-        "target_field_name": "id",
-        "relation_type": "belongs_to",
-        "description": description,
-    }
-
-
 def _meta(name: str, value: str) -> dict[str, Any]:
     return {"meta_field_name": name, "value": value}
-
-
-def _copy(row: dict[str, Any], **changes: Any) -> dict[str, Any]:
-    """The same row as another side holds it: its own id, any edits applied."""
-    return {**row, "id": f"copy-{uuid.uuid4()}", **changes}
 
 
 # --- allow_multiple is a diffed key --------------------

@@ -9,7 +9,7 @@ from email.message import Message
 from typing import IO, Any
 from urllib.parse import urlparse
 
-from tripl.config import settings  # noqa: F401 - kept for test monkeypatching
+from tripl.config import settings
 from tripl.services.app_settings_service import AiConfig
 
 logger = logging.getLogger(__name__)

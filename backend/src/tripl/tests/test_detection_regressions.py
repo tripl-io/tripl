@@ -20,12 +20,12 @@ from typing import cast
 
 import pytest
 from _pytest.monkeypatch import MonkeyPatch
-from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 import tripl.worker.app  # noqa: F401
 from tripl.core.adapters.base import AggregateSpec, ColumnInfo
 from tripl.core.adapters.clickhouse import ClickHouseAdapter
+from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.adapters.synthetic import SyntheticAdapter
 from tripl.core.analyzers import anomaly_detector
 from tripl.core.analyzers.anomaly_detector import (
@@ -39,7 +39,6 @@ from tripl.core.analyzers.anomaly_detector import (
     expand_series,
     forecast_next_buckets,
 )
-from tripl.models import Base
 from tripl.models.domain_enums import (
     MetricAggregation,
     MetricComposition,
@@ -54,13 +53,10 @@ from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.semver import compare_versions, latest_previous_versions, order_versions
-from tripl.tests._sqlite import enable_sqlite_foreign_keys
-from tripl.tests.test_fact_metric_batched_collector import (
-    _make_single_metric,
-    _seed_fact_table,
-    _seed_project_and_ds,
-)
-from tripl.tests.test_metrics_tasks import _create_scan_config
+from tripl.tests._catalog_seed import add_event_type
+from tripl.tests._fact_metrics import _make_single_metric, _seed_fact_table, _seed_project_and_ds
+from tripl.tests._metrics_world import _create_scan_config
+from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks.metrics import metric_collect
 from tripl.worker.tasks.metrics import tasks as metrics_tasks
 from tripl.worker.tasks.metrics.detect import (
@@ -326,19 +322,6 @@ def test_a_run_whose_row_is_gated_out_does_not_silence_its_buckets() -> None:
 
 
 # ── a file-backed SQLite for the collectors below ────────────
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch14_detection.db'}")
-    enable_sqlite_foreign_keys(engine)
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
 
 
 # ── tripl doctor does not FAIL an idle demo ──────────────────
@@ -631,8 +614,8 @@ def _patch_fact_collection(
     adapter: _RecordingAdapter,
     recorder: _RankingRecorder,
 ) -> None:
-    monkeypatch.setattr(metric_collect, "_get_sync_session", factory)
-    monkeypatch.setattr(metric_collect, "_build_adapter", lambda ds: adapter)
+    set_worker_session_factory(factory)
+    set_adapter_factory(lambda ds: adapter)
     monkeypatch.setattr(metric_collect, "rank_top_n_once", recorder)
 
 
@@ -781,8 +764,7 @@ def test_a_chunked_scan_collection_ranks_every_chunk_over_the_whole_window(
 
     recorder = _RankingRecorder()
     adapter = _RecordingAdapter(recorder, ("time", "event_name"))
-    monkeypatch.setattr(metrics_tasks, "_get_sync_session", sync_session_factory)
-    monkeypatch.setattr(metrics_tasks, "_build_adapter", lambda ds: adapter)
+    set_adapter_factory(lambda ds: adapter)
     monkeypatch.setattr(metrics_tasks, "rank_top_n_once", recorder)
     monkeypatch.setattr(
         metrics_tasks,
@@ -811,15 +793,6 @@ def test_a_chunked_scan_collection_ranks_every_chunk_over_the_whole_window(
 # ── scope discovery narrows and de-duplicates in SQL ───────────
 
 
-@pytest.fixture
-def memory_session() -> Iterator[Session]:
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    with Session(engine) as session:
-        yield session
-    engine.dispose()
-
-
 def _anomaly(scope_ref: str, bucket: datetime) -> MetricAnomaly:
     return MetricAnomaly(
         id=uuid.uuid4(),
@@ -836,7 +809,7 @@ def _anomaly(scope_ref: str, bucket: datetime) -> MetricAnomaly:
 
 
 def test_latest_anomaly_per_scope_keeps_only_each_scopes_newest_row(
-    memory_session: Session,
+    sync_session: Session,
 ) -> None:
     rows = [
         _anomaly("metric-a", _bucket(1)),
@@ -844,22 +817,23 @@ def test_latest_anomaly_per_scope_keeps_only_each_scopes_newest_row(
         _anomaly("metric-a", _bucket(3)),
         _anomaly("metric-b", _bucket(2)),
     ]
-    memory_session.add_all(rows)
-    memory_session.commit()
+    sync_session.add_all(rows)
+    sync_session.commit()
 
     statement = _latest_anomaly_per_scope(MetricAnomaly.scope_type == SCOPE_METRIC)
-    latest = memory_session.execute(statement).scalars().all()
+    latest = sync_session.execute(statement).scalars().all()
 
     found = sorted((row.scope_ref, row.bucket.replace(tzinfo=UTC)) for row in latest)
     assert found == [("metric-a", _bucket(5)), ("metric-b", _bucket(2))]
 
 
-def test_breakdown_scope_keys_filter_the_column_in_sql(memory_session: Session) -> None:
-    scan_config_id = uuid.uuid4()
-    event_type_id = uuid.uuid4()
+def test_breakdown_scope_keys_filter_the_column_in_sql(sync_session: Session) -> None:
+    config = _create_scan_config(sync_session)
+    scan_config_id = config.id
+    event_type_id = add_event_type(sync_session, config.project_id).id
     for hour in range(3):
         for column, value in (("platform", "ios"), ("country", "de"), ("app_version", "1.0.0")):
-            memory_session.add(
+            sync_session.add(
                 EventMetricBreakdown(
                     id=uuid.uuid4(),
                     scan_config_id=scan_config_id,
@@ -872,7 +846,7 @@ def test_breakdown_scope_keys_filter_the_column_in_sql(memory_session: Session) 
                     count=10,
                 )
             )
-    memory_session.commit()
+    sync_session.commit()
     window = {
         "scan_config_id": scan_config_id,
         "history_from": _bucket(0),
@@ -882,11 +856,11 @@ def test_breakdown_scope_keys_filter_the_column_in_sql(memory_session: Session) 
     }
 
     platform_only = _collect_breakdown_scope_keys(
-        memory_session, breakdown_column="platform", **window
+        sync_session, breakdown_column="platform", **window
     )
     assert platform_only == {(None, None, "platform", "ios", False)}
     without_versions = _collect_breakdown_scope_keys(
-        memory_session, app_version_column="app_version", **window
+        sync_session, app_version_column="app_version", **window
     )
     assert without_versions == {
         (None, None, "platform", "ios", False),

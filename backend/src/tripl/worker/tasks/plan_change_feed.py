@@ -7,7 +7,7 @@ No second client lives here.
 
 The unit of work is a ``plan_change_deliveries`` row, one per (merge revision,
 destination). A row already ``sent`` is a no-op, and the row is claimed with a
-lease before anything leaves the process, so a redelivered or duplicated task
+lease before anything leaves the process, so a re-claimed or duplicated job
 cannot send twice from this side.
 """
 
@@ -239,7 +239,7 @@ def send_plan_change_delivery(self: object, delivery_id: str) -> dict[str, objec
                 raise ValueError("The destination or project no longer exists. Nothing was sent.")
             _check_still_allowed(destination, project)
             _send(session, delivery, destination, project)
-        except Exception as exc:  # noqa: BLE001 — every failure ends in a recorded status
+        except Exception as exc:  # every failure ends in a recorded status
             session.rollback()
             failed_row = session.get(PlanChangeDelivery, row_id)
             if failed_row is None:

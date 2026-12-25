@@ -1052,7 +1052,7 @@ class MetricCollectNowResponse(BaseModel):
     ``window_from`` / ``window_to`` describe the backfilled [from, to) window for
     ``fact`` / ``sql`` metrics; they are ``None`` for ``event_composition``
     metrics, which have no interval and recompute from the full event-metric
-    series. ``task_id`` is the dispatched Celery task id when the broker returns
+    series. ``task_id`` is the dispatched worker job id when the enqueue returns
     one, else ``None``. For a fact metric the task is a shared dependency batch:
     the response window describes the clicked metric, while each
     different-interval dependent receives its own bounded window in that task.

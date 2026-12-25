@@ -362,7 +362,7 @@ async def reindex_after_write(
     rebuilt inline (``search_service.reindex_main_branch``), as for every
     project-global entity. An organization note is
     indexed into EVERY project of the organization, so the other projects' main
-    branches are handed to the worker (fire-and-forget: a broker outage costs
+    branches are handed to the worker (fire-and-forget: a failed enqueue costs
     freshness until their next rebuild, never the write, and never leaves stale
     content behind). The worker cannot index a non-PostgreSQL database, so there
     they are rebuilt inline instead. Feature branches pick the note up again on

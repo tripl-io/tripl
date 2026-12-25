@@ -161,7 +161,7 @@ async def create_demo_project(
     """Start provisioning a demo project; the worker seeds it.
 
     Phase 1, here: commit a hidden ``seeding`` project shell (the provisioning
-    marker) with its creator's membership, then hand the seed to the Celery
+    marker) with its creator's membership, then hand the seed to the
     worker. The response is that shell, ``generation_status="seeding"``; the
     client polls the project until it reads ``ready`` or ``failed``.
 
@@ -231,7 +231,7 @@ async def create_demo_project(
     try:
         await enqueue_demo_seed(session, project_id, current_request_id())
     except Exception as exc:
-        # No broker, no seed: say so on the shell rather than leaving it seeding
+        # No queued job, no seed: say so on the shell rather than leaving it seeding
         # forever. Phase 2 never ran, so there is nothing to roll back.
         logger.warning(
             "%s slug=%s request_id=%s error=broker_unavailable",
@@ -305,7 +305,7 @@ async def finish_demo_provision(session: AsyncSession, project_id: uuid.UUID) ->
 
     Runs on the worker. Returns what became of the shell: ``ready``,
     ``failed``, ``cancelled``, or ``skipped`` when there is no seeding shell
-    to finish — a redelivered task, or a shell a cancel already removed.
+    to finish — a re-claimed job, or a shell a cancel already removed.
 
     The stages (``plan``, ``scan``, ``history``, ``signals``) each commit, as
     the worker's own scan and collection do, so the UI can show the phase and
@@ -316,8 +316,8 @@ async def finish_demo_provision(session: AsyncSession, project_id: uuid.UUID) ->
     if shell is None or shell.generation_status != ProjectGenerationStatus.seeding.value:
         return "skipped"
     if shell.generation_stage not in (None, _INIT_STAGE, DEMO_CANCEL_REQUESTED_STAGE):
-        # A redelivered seed: the worker died mid-build and ``task_acks_late``
-        # handed the task to another. Re-authoring the plan over what the first
+        # A re-claimed seed: the worker died mid-build and lost its lease, so
+        # the job was claimed again. Re-authoring the plan over what the first
         # attempt committed would collide, so that is purged and the build
         # starts over on the same shell.
         logger.info(
@@ -522,7 +522,7 @@ async def _seed_and_promote(
 
 
 async def _start_history_fill(session: AsyncSession, project_id: uuid.UUID) -> None:
-    """Queue the history fill; a broker that refuses it leaves the demo as built."""
+    """Queue the history fill; a failed enqueue leaves the demo as built."""
     try:
         await enqueue_demo_history_fill(session, project_id, current_request_id())
     except Exception:
@@ -562,9 +562,9 @@ async def enqueue_alert_deliveries(delivery_ids: list[str]) -> None:
 
     Best effort, like any enqueue after a commit: a delivery that cannot be
     queued stays ``pending`` and the maintenance reaper re-dispatches it. The
-    first failure stops the loop, since the broker is then down for the rest.
+    first failure stops the loop, since the queue is then unreachable for the rest.
 
-    The seed's one call to the broker besides :func:`enqueue_demo_seed`, and
+    The seed's one enqueue besides :func:`enqueue_demo_seed`, and
     the seam a test suite without one replaces (looked up on this module at
     call time): with neither stubbed, a seed still completes and only logs
     the deliveries it could not queue.
@@ -576,7 +576,7 @@ async def enqueue_alert_deliveries(delivery_ids: list[str]) -> None:
     for delivery_id in delivery_ids:
         try:
             await enqueue_now(send_alert_delivery, delivery_id)
-        except Exception:
+        except Exception:  # noqa: BLE001
             logger.warning(
                 "demo.provision.deliveries_not_queued count=%d (the reaper re-dispatches them)",
                 len(delivery_ids),
@@ -617,7 +617,7 @@ async def _replace_shell(
 ) -> None:
     """Purge a shell's content; keep its id, slug, name, creator and grants.
 
-    ``failed`` leaves the failure marker; ``seeding`` a fresh shell a redelivered
+    ``failed`` leaves the failure marker; ``seeding`` a fresh shell a re-claimed
     seed builds on again, which keeps the ``project.reset`` row a reset filed so
     the rebuilt demo still files no ``project.create``.
     """

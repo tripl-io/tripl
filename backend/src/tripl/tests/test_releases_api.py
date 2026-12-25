@@ -3,9 +3,9 @@
 import pytest
 from httpx import AsyncClient
 
-from tripl.tests.test_branch_context_main_and_read_only import _signed_in_as
-from tripl.tests.test_plan_branches import _seed_plan
-from tripl.tests.test_release_scorecard_service import (
+from tripl.tests._branch_session import _signed_in_as
+from tripl.tests._plan_branches import _seed_plan
+from tripl.tests._release_scorecard import (
     GO_LIVE_HOUR,
     HOURS,
     seed_branch,

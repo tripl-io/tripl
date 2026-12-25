@@ -18,24 +18,21 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncIterator, Iterator
-from pathlib import Path
 from typing import Any
 
 import pytest
 from cryptography.fernet import Fernet
-from httpx import ASGITransport, AsyncClient
-from sqlalchemy import create_engine, delete, select
+from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl import crypto
 from tripl.api.v1 import auth as auth_api
 from tripl.config import Settings, settings
-from tripl.main import app
-from tripl.models import Base
 from tripl.models.alert_destination import AlertDestination
 from tripl.models.app_setting import SERVICE_SETTINGS_KEY, AppSetting
 from tripl.models.audit_log import AuditLog
-from tripl.models.organization import DEFAULT_ORG_ID, Organization, OrganizationMember
+from tripl.models.organization import DEFAULT_ORG_ID, Organization
 from tripl.models.project import Project
 from tripl.models.user import User
 from tripl.services import app_settings_service, invitation_email, llm_service
@@ -44,15 +41,13 @@ from tripl.services.app_settings_service import (
     resolve_settings,
     settings_scope_for,
 )
-from tripl.tests._accounts import sign_up
 from tripl.tests._members import add_org_member
-from tripl.tests._sqlite import enable_sqlite_foreign_keys
+from tripl.tests._org_settings import _move_to_org, _new_client, _register
 from tripl.tests._tenancy import use_multi_tenant
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks import alerts as alerts_task
 
 API = "/api/v1"
-PASSWORD = "Password123!"
 ORG_A_ID = uuid.UUID("00000000-0000-0000-0000-0000000000a1")
 ORG_B_ID = uuid.UUID("00000000-0000-0000-0000-0000000000b2")
 
@@ -284,12 +279,8 @@ def test_a_private_org_smtp_host_is_dropped_at_use_time(
 
 
 @pytest.fixture
-def sync_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'org_settings.db'}")
-    enable_sqlite_foreign_keys(engine)
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    with factory() as session:
+def org_settings(sync_session_factory: sessionmaker[Session]) -> sessionmaker[Session]:
+    with sync_session_factory() as session:
         # ``create_all`` seeds the default organization; add a second one.
         session.add(Organization(id=ORG_A_ID, slug="alpha", name="Alpha"))
         session.commit()
@@ -308,11 +299,7 @@ def sync_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
             )
         )
         session.commit()
-    try:
-        yield factory
-    finally:
-        Base.metadata.drop_all(engine)
-        engine.dispose()
+    return sync_session_factory
 
 
 def test_org_scope_sync_reads_fail_closed(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -345,8 +332,8 @@ async def test_org_scope_async_reads_raise_rather_than_fall_back(
             await app_settings_service.get_ai_config(session, org_id=ORG_A_ID)
 
 
-def test_worker_ai_uses_the_projects_organization(sync_factory: sessionmaker[Session]) -> None:
-    with sync_factory() as session:
+def test_worker_ai_uses_the_projects_organization(org_settings: sessionmaker[Session]) -> None:
+    with org_settings() as session:
         alpha = Project(name="A", slug="a", organization_id=ORG_A_ID)
         default = Project(name="D", slug="d", organization_id=DEFAULT_ORG_ID)
         session.add_all([alpha, default])
@@ -363,9 +350,9 @@ def test_worker_ai_uses_the_projects_organization(sync_factory: sessionmaker[Ses
 
 
 def test_alert_email_uses_the_destinations_organization_relay(
-    sync_factory: sessionmaker[Session],
+    org_settings: sessionmaker[Session],
 ) -> None:
-    with sync_factory() as session:
+    with org_settings() as session:
         alpha = Project(name="A", slug="a", organization_id=ORG_A_ID)
         session.add(alpha)
         session.commit()
@@ -384,9 +371,9 @@ def test_alert_email_uses_the_destinations_organization_relay(
 
 
 def test_row_limits_follow_the_projects_organization(
-    sync_factory: sessionmaker[Session],
+    org_settings: sessionmaker[Session],
 ) -> None:
-    with sync_factory() as session:
+    with org_settings() as session:
         row = session.scalar(select(AppSetting).where(AppSetting.organization_id == ORG_A_ID))
         assert row is not None
         row.value = {**row.value, "scan_row_limit_default": 500}
@@ -399,27 +386,6 @@ def test_row_limits_follow_the_projects_organization(
 
 
 # ── HTTP surfaces ───────────────────────────────────────────────────────────
-
-
-def _new_client() -> AsyncClient:
-    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
-
-
-async def _register(client: AsyncClient, name: str) -> uuid.UUID:
-    # Hosted: a verified default-org member, as hosted sign-up used to make.
-    return await sign_up(client, email=f"{name}@example.com", password=PASSWORD, name=name)
-
-
-async def _move_to_org(user_id: uuid.UUID, org_id: uuid.UUID, role: str) -> None:
-    async with TestSessionLocal() as session:
-        await session.execute(
-            delete(OrganizationMember).where(
-                OrganizationMember.user_id == user_id,
-                OrganizationMember.organization_id == DEFAULT_ORG_ID,
-            )
-        )
-        await session.commit()
-        await add_org_member(session, user_id, role, org_id=org_id)
 
 
 class Hosted:
@@ -799,12 +765,12 @@ def test_ai_completions_never_follow_a_redirect() -> None:
             self.end_headers()
             self.wfile.write(body)
 
-        def do_POST(self) -> None:  # noqa: N802
+        def do_POST(self) -> None:
             length = int(self.headers.get("Content-Length") or 0)
             self.rfile.read(length)
             self._answer()
 
-        def do_GET(self) -> None:  # noqa: N802
+        def do_GET(self) -> None:
             self._answer()
 
         def log_message(self, *_args: object) -> None:

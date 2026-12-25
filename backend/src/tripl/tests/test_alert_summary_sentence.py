@@ -10,13 +10,11 @@ from __future__ import annotations
 import contextlib
 import uuid
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.alert_templates import (
     ALERT_ITEM_TEMPLATE_VARIABLES,
@@ -32,7 +30,6 @@ from tripl.alert_templates import (
     summary_sentence,
 )
 from tripl.alert_timeline import BucketClock
-from tripl.models import Base
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.domain_enums import MetricScopeType
 from tripl.models.event import Event
@@ -43,7 +40,7 @@ from tripl.models.project import Project
 from tripl.models.project_member import ProjectMember
 from tripl.models.user import User
 from tripl.services.alert_owner_routing import OwnerContact
-from tripl.tests.test_alert_digest_timeline import _assert_strict_markdownv2
+from tripl.tests._alert_messages import _assert_strict_markdownv2
 from tripl.worker.tasks import alerts_messages as am
 
 _ALL_FORMATS = (
@@ -427,7 +424,7 @@ def test_the_sentence_is_escaped_for_its_format(
 
 
 def test_the_preview_fills_the_sentence() -> None:
-    from tripl.tests.test_alert_message_content import _pair, _previewed
+    from tripl.tests._alert_messages import _pair, _previewed
 
     _item_row, firing = _pair(
         scope_type=MetricScopeType.event.value,
@@ -447,71 +444,67 @@ def test_the_preview_fills_the_sentence() -> None:
 # ── owners from real rows ─────────────────────────────────────────────────
 
 
-def test_the_send_names_the_events_own_owner_else_its_types(tmp_path: Path) -> None:
+def test_the_send_names_the_events_own_owner_else_its_types(
+    sync_session_factory: sessionmaker[Session],
+) -> None:
     """Through the real lookup: the Owner set on the event (the Events page
     column) wins; an event without one, or whose owner left the project,
     names its type's owners."""
-    engine = create_engine(f"sqlite:///{tmp_path / 'summary_owners.db'}")
-    Base.metadata.create_all(engine)
-    try:
-        with Session(engine, expire_on_commit=False) as session:
-            project = Project(id=uuid.uuid4(), name="Shop", slug="shop")
-            event_type = EventType(
-                id=uuid.uuid4(), project_id=project.id, name="page", display_name="Page"
-            )
-            session.add(project)
-            session.flush()
-            session.add(event_type)
-            session.flush()
+    with sync_session_factory() as session:
+        project = Project(id=uuid.uuid4(), name="Shop", slug="shop")
+        event_type = EventType(
+            id=uuid.uuid4(), project_id=project.id, name="page", display_name="Page"
+        )
+        session.add(project)
+        session.flush()
+        session.add(event_type)
+        session.flush()
 
-            def user(name: str, *, member: bool) -> uuid.UUID:
-                row = User(
-                    id=uuid.uuid4(),
-                    email=f"{name.lower()}@example.com",
-                    name=name,
-                    password_hash="x",
-                )
-                session.add(row)
-                session.flush()
-                if member:
-                    session.add(
-                        OrganizationMember(
-                            organization_id=DEFAULT_ORG_ID, user_id=row.id, role="member"
-                        )
+        def user(name: str, *, member: bool) -> uuid.UUID:
+            row = User(
+                id=uuid.uuid4(),
+                email=f"{name.lower()}@example.com",
+                name=name,
+                password_hash="x",
+            )
+            session.add(row)
+            session.flush()
+            if member:
+                session.add(
+                    OrganizationMember(
+                        organization_id=DEFAULT_ORG_ID, user_id=row.id, role="member"
                     )
-                    session.add(ProjectMember(project_id=project.id, user_id=row.id, role="editor"))
-                return row.id
-
-            ann = user("Ann", member=True)
-            bob = user("Bob", member=True)
-            gone = user("Gone", member=False)
-            session.add(EventTypeOwner(event_type_id=event_type.id, user_id=ann))
-            events = {
-                name: Event(
-                    id=uuid.uuid4(),
-                    project_id=project.id,
-                    event_type_id=event_type.id,
-                    name=name,
-                    owner_id=owner,
                 )
-                for name, owner in (("owned", bob), ("unowned", None), ("left", gone))
-            }
-            session.add_all(events.values())
-            session.commit()
+                session.add(ProjectMember(project_id=project.id, user_id=row.id, role="editor"))
+            return row.id
 
-            items = [
-                _item(name, event_id=None, scope_ref=str(event.id))
-                for name, event in events.items()
-            ]
-            text = am._build_items_text(
-                items,
-                message_format=ALERT_MESSAGE_FORMAT_PLAIN,
-                items_template="${summary_sentence}",
-                session=session,
+        ann = user("Ann", member=True)
+        bob = user("Bob", member=True)
+        gone = user("Gone", member=False)
+        session.add(EventTypeOwner(event_type_id=event_type.id, user_id=ann))
+        events = {
+            name: Event(
+                id=uuid.uuid4(),
                 project_id=project.id,
+                event_type_id=event_type.id,
+                name=name,
+                owner_id=owner,
             )
-    finally:
-        engine.dispose()
+            for name, owner in (("owned", bob), ("unowned", None), ("left", gone))
+        }
+        session.add_all(events.values())
+        session.commit()
+
+        items = [
+            _item(name, event_id=None, scope_ref=str(event.id)) for name, event in events.items()
+        ]
+        text = am._build_items_text(
+            items,
+            message_format=ALERT_MESSAGE_FORMAT_PLAIN,
+            items_template="${summary_sentence}",
+            session=session,
+            project_id=project.id,
+        )
     owned, unowned, left = text.split("\n")
     assert owned.endswith("(owner: Bob).")
     assert unowned.endswith("(owner: Ann).")

@@ -199,7 +199,7 @@ async def test_linear_config_is_owner_only(anon_client: AsyncClient) -> None:
 
 
 def _patch_public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
-    def fake_getaddrinfo(host: str, *args: object, **kwargs: object):  # noqa: ANN202
+    def fake_getaddrinfo(host: str, *args: object, **kwargs: object):
         return [(2, 1, 6, "", ("93.184.216.34", 0))]
 
     monkeypatch.setattr(av.socket, "getaddrinfo", fake_getaddrinfo)
@@ -280,7 +280,7 @@ class _FakeLinear:
         self.existing = existing
         self.state = state
 
-    def __call__(self, url, body, headers=None):  # noqa: ANN001, ANN204
+    def __call__(self, url, body, headers=None):
         self.calls.append((url, body, dict(headers or {})))
         query = str(body["query"])
         if "FindIssue" in query:
@@ -379,7 +379,7 @@ async def test_redelivered_merge_adopts_the_existing_linear_issue(
 async def test_linear_graphql_errors_do_not_create_a_ticket_row(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def failing(url, body, headers=None):  # noqa: ANN001, ANN202
+    def failing(url, body, headers=None):
         return {"errors": [{"message": "Entity not found: Team"}]}
 
     monkeypatch.setattr(impl_tasks, "_post_json", failing)
@@ -412,7 +412,7 @@ async def test_linear_graphql_errors_do_not_create_a_ticket_row(
 async def test_linear_create_without_success_persists_nothing(
     monkeypatch: pytest.MonkeyPatch, issue_create: dict[str, object]
 ) -> None:
-    def unsuccessful(url, body, headers=None):  # noqa: ANN001, ANN202
+    def unsuccessful(url, body, headers=None):
         if "FindIssue" in str(body["query"]):
             return {"data": {"issues": {"nodes": []}}}
         return {"data": {"issueCreate": issue_create}}
@@ -431,7 +431,7 @@ async def test_linear_create_without_success_persists_nothing(
 
 
 def test_linear_client_create_requires_success_and_ids() -> None:
-    def refused(url, body, headers=None):  # noqa: ANN001, ANN202
+    def refused(url, body, headers=None):
         return {"data": {"issueCreate": {"success": False, "issue": None}}}
 
     with pytest.raises(tracker_clients.LinearGraphQLError):
@@ -555,7 +555,7 @@ async def test_add_ticket_comment_posts_on_jira(monkeypatch: pytest.MonkeyPatch)
     _patch_public_dns(monkeypatch)
     calls: list[tuple[str, dict[str, object]]] = []
 
-    def fake_post(url, body, headers=None):  # noqa: ANN001, ANN202
+    def fake_post(url, body, headers=None):
         calls.append((url, body))
         return {"id": "20001"}
 
@@ -602,7 +602,7 @@ async def test_add_ticket_comment_skips_a_ticket_from_the_other_tracker(
 
 @pytest.mark.asyncio
 async def test_add_ticket_comment_never_raises(monkeypatch: pytest.MonkeyPatch) -> None:
-    def boom(url, body, headers=None):  # noqa: ANN001, ANN202
+    def boom(url, body, headers=None):
         raise ValueError("HTTP 500 from https://api.linear.app")
 
     monkeypatch.setattr(alerts_channels, "_post_json", boom)
@@ -617,7 +617,7 @@ async def test_add_ticket_comment_never_raises(monkeypatch: pytest.MonkeyPatch) 
 
 
 def test_linear_client_raises_on_graphql_errors() -> None:
-    def errors(url, body, headers=None):  # noqa: ANN001, ANN202
+    def errors(url, body, headers=None):
         return {"errors": [{"message": "Authentication required"}]}
 
     with pytest.raises(tracker_clients.LinearGraphQLError, match="Authentication required"):

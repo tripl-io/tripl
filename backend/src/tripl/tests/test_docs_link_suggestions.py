@@ -11,6 +11,7 @@ from httpx import AsyncClient
 from tripl.api.v1 import docs as docs_api
 from tripl.config import settings
 from tripl.middleware.rate_limit import TokenBucketLimiter
+from tripl.tests._doc_entities import seed_entities
 from tripl.tests._docs_helpers import create_project, put_doc
 from tripl.tests._docs_sharing_helpers import (
     BASE,
@@ -19,7 +20,6 @@ from tripl.tests._docs_sharing_helpers import (
     put,
     share,
 )
-from tripl.tests.test_docs_links_kinds import seed_entities
 
 URL = "/api/v1/projects/{slug}/docs/link-suggestions"
 

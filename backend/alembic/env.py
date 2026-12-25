@@ -16,6 +16,25 @@ if config.config_file_name is not None:
 
 target_metadata = Base.metadata
 
+# Indexes that only the migrations create: they need pg_trgm, tsvector or pgvector,
+# which the SQLite ``create_all`` test schemas cannot build. ``alembic check``
+# would otherwise report each as an index to drop.
+_MIGRATION_ONLY_INDEXES = frozenset(
+    {
+        "ix_events_description_trgm",
+        "ix_events_name_trgm",
+        "ix_events_source_name_trgm",
+        "ix_search_documents_embedding_hnsw",
+        "ix_search_documents_keywords_trgm",
+        "ix_search_documents_text_vector",
+        "ix_search_documents_title_trgm",
+    }
+)
+
+
+def include_object(obj, name, type_, reflected, compare_to):
+    return not (type_ == "index" and reflected and name in _MIGRATION_ONLY_INDEXES)
+
 
 def run_migrations_offline() -> None:
     url = config.get_main_option("sqlalchemy.url")
@@ -30,7 +49,11 @@ def run_migrations_offline() -> None:
 
 
 def do_run_migrations(connection):
-    context.configure(connection=connection, target_metadata=target_metadata)
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        include_object=include_object,
+    )
     with context.begin_transaction():
         context.run_migrations()
 

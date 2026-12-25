@@ -492,7 +492,7 @@ class _Merged:
         }
 
 
-def apply_ops(
+def apply_ops(  # noqa: C901
     branch: Mapping[str, Any],
     main: Mapping[str, Any],
     ops: Sequence[Op],

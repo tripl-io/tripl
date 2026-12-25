@@ -2,7 +2,7 @@
 
 This runs synchronously against the data source (connect, introspect columns,
 fetch sample rows, discover JSON paths) and can be slow on large tables, so it
-is invoked from the ``preview_scan_config_async`` Celery task rather than inline
+is invoked from the ``preview_scan_config_async`` worker task rather than inline
 in the request handler. The returned dict matches ``ScanConfigPreviewResponse``
 and is JSON-serializable for storage on ``ScanPreviewJob.result_summary``.
 """

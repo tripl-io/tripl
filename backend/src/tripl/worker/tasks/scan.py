@@ -1,9 +1,9 @@
-"""Celery tasks for running data source scans.
+"""Worker tasks for running data source scans.
 
 The dry-run half ("what would this scan create?") lives in the sibling
 ``scan_dry_run`` module — split out for size, no behaviour change.
-Its Celery task is still named ``tripl.worker.tasks.scan.dry_run_scan_config_async``
-because the broker routes on that string.
+Its task is still named ``tripl.worker.tasks.scan.dry_run_scan_config_async``
+because queued jobs carry that string.
 """
 
 from __future__ import annotations
@@ -96,8 +96,8 @@ def _skip_terminal_job(
 
     Same shape and same split as ``collect_metrics``: a user cancel is an
     expected outcome and reports ``cancelled``; a ``failed`` the stale reaper
-    stamped, or a ``completed`` whose ack was lost under ``task_acks_late``, is a
-    redelivery worth a warning and reports ``skipped``.
+    stamped, or a ``completed`` whose outcome the queue never recorded, is a
+    re-claim worth a warning and reports ``skipped``.
     """
     if status == ScanJobStatus.cancelled.value:
         logger.info("%s %s was cancelled before start; skipping", task_name, job_id)
@@ -107,9 +107,9 @@ def _skip_terminal_job(
 
 
 def _task_id(task: object) -> str | None:
-    """The Celery task id of the running request, or None outside a worker.
+    """The job id of the running request, or None outside a worker.
 
-    Recorded on the job so ``cancel_scan_job`` can best-effort revoke a message
+    Recorded on the job so ``cancel_scan_job`` can best-effort cancel a job
     that is still queued — the invariant ``ScanJob.celery_task_id`` documents and
     which, until recently, only ``collect_metrics`` honoured, leaving the
     revoke branch unreachable for every catalog run and event-group apply.
@@ -166,7 +166,7 @@ def run_scan(self: object, scan_config_id: str, job_id: str) -> dict[str, object
         session.close()
 
 
-def execute_scan(
+def execute_scan(  # noqa: PLR0915
     session: Session, scan_config_id: str, job_id: str, *, task_id: str | None = None
 ) -> dict[str, object]:
     """The body of :func:`run_scan`, on a session the caller owns (and closes).
@@ -186,10 +186,10 @@ def execute_scan(
 
         # Trustworthy without a re-read: this is the session's first look at the
         # row and nothing has been committed yet. A job can reach a terminal
-        # state while its message sits queued — the user stopped it, the stale
-        # reaper stamped it failed, or its ``completed`` ack was lost — and
-        # ``task_acks_late`` makes redelivery routine rather than a race. A
-        # redelivered ``completed`` job matters here for the same reason it does
+        # state while its job sits queued — the user stopped it, the stale
+        # reaper stamped it failed, or its ``completed`` outcome was lost — and a
+        # lost lease gets the job re-claimed. A
+        # re-claimed ``completed`` job matters here for the same reason it does
         # in ``collect_metrics``: re-running it re-queries the warehouse, rewrites
         # the plan, overwrites the first run's delta counters, and leaves the row
         # ``running`` while it still carries the first run's ``completed_at`` —
@@ -599,7 +599,7 @@ def apply_event_groups(self: object, scan_config_id: str, job_id: str) -> dict[s
             raise ValueError(msg)
 
         # See ``run_scan``: a stopped, reaped or already-``completed`` job must
-        # not be resurrected by an ``acks_late`` redelivery, and this pass
+        # not be resurrected by a re-claim, and this pass
         # DELETES the events it folds.
         if job.status in TERMINAL_SCAN_JOB_STATUSES:
             return _skip_terminal_job("apply_event_groups", job_id, job.status, scan_config_id)

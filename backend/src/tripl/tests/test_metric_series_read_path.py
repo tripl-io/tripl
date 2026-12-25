@@ -42,8 +42,8 @@ and for five that span both plus ``services/metrics_insights_service``:
   metrics was not the rule the code applies.
 * a non-UUID ``scope_ref`` 500'd the seasonality heatmap.
 
-Fixtures and seeding helpers are reused from ``test_metric_series_api`` and
-``test_metrics_api`` (the sibling suites for these endpoints) rather than
+Fixtures and seeding helpers are reused from ``_metric_series`` and
+``_event_metrics`` (shared with the sibling suites) rather than
 re-declared, the way the ``test_batch4_*`` modules reuse their neighbours'.
 """
 
@@ -66,8 +66,12 @@ from tripl.models.metric_definition import MetricDefinition
 from tripl.models.metric_value import MetricValue
 from tripl.models.scan_config import ScanConfig
 from tripl.services import metric_series_service, metrics_service
-from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_metric_anomaly_coverage import (
+from tripl.tests._event_metrics import (
+    _seed_event_metrics_at,
+    _seed_platform_scan,
+    _setup_metrics_project,
+)
+from tripl.tests._metric_scans import (
     _BASE,
     _HOUR,
     _add_metric,
@@ -75,10 +79,7 @@ from tripl.tests.test_metric_anomaly_coverage import (
     _seed_project,
     _seed_values,
 )
-from tripl.tests.test_metric_anomaly_coverage import (
-    sync_session_factory as sync_session_factory,  # noqa: F401  — pytest fixture, consumed by name
-)
-from tripl.tests.test_metric_series_api import (
+from tripl.tests._metric_series import (
     B0,
     B1,
     B2,
@@ -89,19 +90,11 @@ from tripl.tests.test_metric_series_api import (
     _seed_metric_values,
     _seed_scan_config,
 )
-from tripl.tests.test_metric_series_api import (
-    data_source as data_source,  # noqa: F401  — pytest fixture, consumed by name
-)
-from tripl.tests.test_metric_series_api import (
-    project as project,  # noqa: F401  — pytest fixture, consumed by name
-)
-from tripl.tests.test_metrics_api import (
-    _seed_event_metrics_at,
-    _seed_platform_scan,
-    _setup_metrics_project,
-)
-from tripl.tests.test_plan_branches import _create_branch, _seed_plan
-from tripl.tests.test_project_lookup_perf import captured_sql
+from tripl.tests._metric_series import data_source as data_source
+from tripl.tests._metric_series import project as project
+from tripl.tests._plan_branches import _create_branch, _seed_plan
+from tripl.tests._sql_capture import captured_sql
+from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks.metrics import detect as metrics_detect
 
 
@@ -110,7 +103,7 @@ def _naive(moment: datetime) -> datetime:
 
     SQLite has no time zones and drops the offset on a
     ``DateTime(timezone=True)`` column, so the API echoes these buckets back
-    naive — the same normalisation ``test_alerting`` and ``test_digest_watermark_dst`` do
+    naive — the same normalisation ``test_alert_inbox`` and ``test_digest_watermark_dst`` do
     before comparing a response timestamp with the one they seeded.
     """
     return moment.replace(tzinfo=None)
@@ -136,7 +129,7 @@ async def _seed_metric_scope_anomaly(
     and the value line the API draws underneath the band has to be read on the
     same population or the two disagree by an addend.
 
-    The sibling helper in ``test_metric_series_api`` passes a real config id,
+    The sibling helper in ``_metric_series`` passes a real config id,
     which the read ignores (it matches on scope_type + scope_ref) but which
     would quietly make these tests seed a row the pipeline cannot produce.
     """

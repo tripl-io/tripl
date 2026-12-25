@@ -9,22 +9,21 @@ bucket, so the tick folds instead of querying twice (``shared_breakdown``).
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime
-from pathlib import Path
 
 import pytest
 from _pytest.monkeypatch import MonkeyPatch
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.adapters.base import ColumnInfo
-from tripl.models import Base
+from tripl.core.adapters.registry import set_adapter_factory
 from tripl.models.data_source import DataSource
 from tripl.models.event import Event
 from tripl.models.event_metric import EventMetric
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
+from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks.metrics import tasks as metrics
 from tripl.worker.tasks.metrics.shared_breakdown import (
     PrefetchedBreakdownAdapter,
@@ -148,17 +147,6 @@ def _source_never_late(monkeypatch: MonkeyPatch) -> None:
     monkeypatch.setattr(metrics, "is_holding", lambda freshness: False)
 
 
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'shared_breakdown.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-    finally:
-        engine.dispose()
-
-
 class _CountingWarehouse:
     """Two events (an event name and a screen) over two hours; counts the reads."""
 
@@ -232,8 +220,8 @@ def _run(
     with factory() as session:
         config = _config(session, lookback_hours=lookback_hours)
     warehouse = _CountingWarehouse()
-    monkeypatch.setattr(metrics, "_get_sync_session", factory)
-    monkeypatch.setattr(metrics, "_build_adapter", lambda ds: warehouse)
+    set_worker_session_factory(factory)
+    set_adapter_factory(lambda ds: warehouse)
     monkeypatch.setattr(metrics, "_resolve_collection_window", lambda *a, **k: (T0, T2, False))
     monkeypatch.setattr(metrics, "_widen_for_held_buckets", lambda *a, time_from, **k: time_from)
     metrics.collect_metrics.run(str(config.id))

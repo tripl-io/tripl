@@ -381,7 +381,7 @@ class BigQueryAdapter(BaseAdapter):
         the ONLY warehouse adapter with no deadline at all: ClickHouse gets
         ``send_receive_timeout``, Postgres gets ``statement_timeout``, and BigQuery got
         a bare ``job.result()`` that waits forever — so a pathological ``base_query``
-        pinned a Celery worker until the 55-minute hard limit killed it.
+        pinned a worker slot until the task time limit killed it.
 
         On timeout the job is CANCELLED best-effort. A BigQuery job outlives the client
         that started it: giving up on the wait does nothing to the job, which keeps

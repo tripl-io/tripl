@@ -12,8 +12,8 @@ from tripl.models.variable import Variable
 from tripl.models.variable_value_drift import VariableValueDrift
 from tripl.schemas.variable import MAX_ALLOWED_VALUES
 from tripl.services._allowed_values import merge_allowed_values
+from tripl.tests._event_seed import _seed
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_event_properties import _seed
 
 
 def _values(count: int, prefix: str = "v") -> list[str]:

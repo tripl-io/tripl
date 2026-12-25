@@ -1,7 +1,7 @@
 """Which projects the scheduled worker jobs may touch (F20 PR14).
 
 A project belongs to exactly one organization, and only an ``active`` one is
-worked on by the beat schedule: scan and metric collection, the freshness
+worked on by scheduled tasks: scan and metric collection, the freshness
 sweep, alert digests and redeliveries, the weekly plan digest, the sunset
 alert, lifecycle findings, health snapshots, tracker syncs, notification
 emails, demo ticks and the search/embedding sweeps. A ``suspended``

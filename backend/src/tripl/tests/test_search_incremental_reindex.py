@@ -26,8 +26,8 @@ from tripl.services import search_service
 from tripl.services._search_documents import DOCUMENT_BUILDER_VERSION
 from tripl.services.app_settings_service import env_ai_config
 from tripl.services.embedding_service import embedding_provenance
+from tripl.tests._search_seed import _create_event_type, _create_fact_metric, _create_fact_table
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_search import _create_event_type, _create_fact_metric, _create_fact_table
 
 SENTINEL_EMBEDDING = [0.25, -0.5, 0.75]
 

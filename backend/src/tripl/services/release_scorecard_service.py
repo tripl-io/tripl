@@ -377,7 +377,7 @@ async def _code_locations(
     return out
 
 
-async def build_scorecard(
+async def build_scorecard(  # noqa: C901
     session: AsyncSession,
     project_id: uuid.UUID,
     *,

@@ -12,7 +12,7 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import create_engine, event, select, text, update
+from sqlalchemy import Engine, event, select, text, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -21,8 +21,8 @@ from tripl.models.data_source import DataSource
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.scan_config import ScanConfig
-from tripl.tests.test_alert_digest_concurrency_pg import _engine_or_skip
-from tripl.tests.test_collected_metric_scoring import _NOW, _seed, _settled_end, _store
+from tripl.tests._collected_metrics import _NOW, _seed, _settled_end, _store
+from tripl.tests._pg_url import _engine_or_skip
 from tripl.worker.tasks.metrics import detect
 
 _END = _settled_end("1h")
@@ -78,26 +78,24 @@ def _seed_project(session: Session, *, enabled: bool = True) -> MetricDefinition
 @pytest.mark.parametrize("run", _PASSES.values(), ids=_PASSES.keys())
 def test_the_lock_comes_before_the_first_anomaly_write(
     monkeypatch: pytest.MonkeyPatch,
+    sync_engine: Engine,
+    sync_session: Session,
     run: Callable[[Session, MetricDefinition], None],
     enabled: bool,
 ) -> None:
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
     steps: list[object] = []
-    with Session(engine, expire_on_commit=False) as session:
-        metric = _seed_project(session, enabled=enabled)
+    metric = _seed_project(sync_session, enabled=enabled)
 
-        def _lock(_session: Session, project_id: uuid.UUID) -> None:
-            steps.append(project_id)
+    def _lock(_session: Session, project_id: uuid.UUID) -> None:
+        steps.append(project_id)
 
-        @event.listens_for(engine, "before_cursor_execute")
-        def _record(_conn: Any, _cursor: Any, statement: str, *_rest: Any) -> None:
-            if not statement.lstrip().upper().startswith("SELECT"):
-                steps.append(statement)
+    @event.listens_for(sync_engine, "before_cursor_execute")
+    def _record(_conn: Any, _cursor: Any, statement: str, *_rest: Any) -> None:
+        if not statement.lstrip().upper().startswith("SELECT"):
+            steps.append(statement)
 
-        monkeypatch.setattr(detect, "lock_project_anomalies", _lock)
-        run(session, metric)
-    engine.dispose()
+    monkeypatch.setattr(detect, "lock_project_anomalies", _lock)
+    run(sync_session, metric)
 
     assert steps[0] == metric.project_id
     assert steps.count(metric.project_id) == 1

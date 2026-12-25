@@ -1,6 +1,6 @@
 """Background worker application loader and Community schedule table.
 
-Replaces ``tripl.worker.celery_app``. Only this module (and tests that inspect
+Only this module (and tests that inspect
 the full registry) imports the 24 task modules; task modules themselves only
 import the leaf ``tripl.worker.registry``.
 """

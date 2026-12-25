@@ -25,15 +25,15 @@ from tripl.services.plan_branch_merge_service import (
     _three_way_count,
     _touched_event_names,
 )
-from tripl.tests._project_ids import project_id_by_slug
-from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_plan_branches import (
+from tripl.tests._plan_branches import (
     _approve_and_merge,
     _attach_main_figma,
     _create_branch,
     _seed_plan,
     _transition,
 )
+from tripl.tests._project_ids import project_id_by_slug
+from tripl.tests.conftest import TestSessionLocal
 
 _P = "https://www.figma.com/file/p/P"
 _Q = "https://www.figma.com/file/q/Q"

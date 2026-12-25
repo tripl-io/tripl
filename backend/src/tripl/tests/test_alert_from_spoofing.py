@@ -17,18 +17,15 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterator
 from email.message import EmailMessage
-from pathlib import Path
 from typing import Any
 
 import pytest
 from cryptography.fernet import Fernet
 from fastapi import HTTPException
-from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl import crypto
 from tripl.config import settings
-from tripl.models import Base
 from tripl.models.alert_destination import AlertDestination
 from tripl.models.app_setting import SERVICE_SETTINGS_KEY, AppSetting
 from tripl.models.organization import DEFAULT_ORG_ID, Organization
@@ -36,7 +33,6 @@ from tripl.models.project import Project
 from tripl.services import _alerting_test_send, app_settings_service, safe_smtp
 from tripl.services._alerting_from_policy import assert_from_override_allowed
 from tripl.services.app_settings_service import email_sender_for, resolve_settings
-from tripl.tests._sqlite import enable_sqlite_foreign_keys
 from tripl.tests._tenancy import use_multi_tenant
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks import alerts as alerts_task
@@ -142,12 +138,8 @@ def test_a_different_host_is_still_an_own_relay(hosted: None) -> None:
 
 
 @pytest.fixture
-def sync_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'from_spoofing.db'}")
-    enable_sqlite_foreign_keys(engine)
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    with factory() as session:
+def sync_factory(sync_session_factory: sessionmaker[Session]) -> sessionmaker[Session]:
+    with sync_session_factory() as session:
         session.add_all(
             [
                 Organization(id=OWN_RELAY_ORG, slug="acme", name="Acme"),
@@ -160,11 +152,7 @@ def sync_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
             AppSetting(key=SERVICE_SETTINGS_KEY, value=_own_relay(), organization_id=OWN_RELAY_ORG)
         )
         session.commit()
-    try:
-        yield factory
-    finally:
-        Base.metadata.drop_all(engine)
-        engine.dispose()
+    return sync_session_factory
 
 
 def _email_destination(session: Session, org_id: uuid.UUID, slug: str) -> AlertDestination:

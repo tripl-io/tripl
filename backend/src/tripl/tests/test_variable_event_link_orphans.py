@@ -17,13 +17,12 @@ that asymmetry that a production audit of tripl.example.com turned up:
 import uuid
 
 import pytest
-from sqlalchemy import create_engine, select
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from tripl.core.adapters.base import ColumnInfo
 from tripl.core.analyzers.cardinality import BreakdownAnalysis, CardinalityResult
 from tripl.core.analyzers.event_generator import generate_events
-from tripl.models import Base
 from tripl.models.event import Event
 from tripl.models.event_field_value import EventFieldValue
 from tripl.models.event_type import EventType
@@ -32,20 +31,6 @@ from tripl.models.project import Project
 from tripl.models.variable import Variable
 from tripl.models.variable_value import VariableValue
 from tripl.worker.variable_sweep import retire_unused_variables
-
-
-@pytest.fixture
-def sync_session():
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    session = factory()
-    try:
-        yield session
-    finally:
-        session.close()
-        Base.metadata.drop_all(engine)
-        engine.dispose()
 
 
 @pytest.fixture

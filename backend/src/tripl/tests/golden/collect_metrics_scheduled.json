@@ -1,0 +1,141 @@
+{
+  "alert_correlation_states": {
+    "added": [
+      {"correlation_group_id": "<unknown id>", "last_seen_at": "2026-01-14T10:00", "project_id": "<projects Shop>"},
+      {"correlation_group_id": "<unknown id>", "last_seen_at": "2026-01-14T10:00", "project_id": "<projects Shop>"},
+      {"correlation_group_id": "<unknown id>", "last_seen_at": "2026-01-14T10:00", "project_id": "<projects Shop>"}
+    ]
+  },
+  "alert_deliveries": {
+    "added": [
+      {"channel": "slack", "destination_id": "<alert_destinations Ops slack>", "matched_count": 3, "payload_snapshot": {"channel": "slack", "destination_name": "Ops slack", "items": [{"absolute_delta": 800.0, "actual_count": 900.0, "attribution_line": "55% of the spike comes from platform = ios (+440 of +800)", "details_path": "https://tripl.example.com/o/default/p/shop/monitoring/event/<events Login>", "direction": "spike", "drift_field": null, "drift_type": null, "expected_count": 100.0, "monitoring_path": "https://tripl.example.com/o/default/p/shop/monitoring/event/<events Login>", "percent_delta": 800.0, "sample_value": null, "scope_name": "Login", "scope_ref": "<events Login>", "scope_type": "event"}, {"absolute_delta": 812.0, "actual_count": 912.0, "attribution_line": "54% of the spike comes from platform = ios (+440 of +812)", "details_path": null, "direction": "spike", "drift_field": null, "drift_type": null, "expected_count": 100.0, "monitoring_path": "https://tripl.example.com/o/default/p/shop/monitoring/event-type/<event_types app>", "percent_delta": 812.0, "sample_value": null, "scope_name": "App", "scope_ref": "<event_types app>", "scope_type": "event_type"}, {"absolute_delta": 812.0, "actual_count": 912.0, "attribution_line": "54% of the spike comes from platform = ios (+440 of +812)", "details_path": null, "direction": "spike", "drift_field": null, "drift_type": null, "expected_count": 100.0, "monitoring_path": "https://tripl.example.com/o/default/p/shop/monitoring/project-total/<scan_configs Runtime Scan>", "percent_delta": 812.0, "sample_value": null, "scope_name": "All events", "scope_ref": "<scan_configs Runtime Scan>", "scope_type": "project_total"}], "matched_count": 3, "org_slug": "default", "project_slug": "shop", "rule_name": "Main Rule", "scan_name": "Runtime Scan"}, "project_id": "<projects Shop>", "rule_id": "<alert_rules Main Rule>", "scan_config_id": "<scan_configs Runtime Scan>", "scan_job_id": "<scan_jobs>"}
+    ]
+  },
+  "alert_delivery_items": {
+    "added": [
+      {"absolute_delta": 800.0, "actual_count": 900.0, "bucket": "2026-01-14T10:00", "correlation_group_id": "<unknown id>", "delivery_id": "<alert_deliveries>", "details_path": "https://tripl.example.com/o/default/p/shop/alerting/<alert_deliveries>?item=event:<events Login>&incident=<unknown id>", "detected_at": "2026-01-14T12:30", "direction": "spike", "event_id": "<events Login>", "expected_count": 100.0, "group_prior_deliveries": 0, "percent_delta": 800.0, "scope_name": "Login", "scope_ref": "<events Login>", "scope_type": "event"},
+      {"absolute_delta": 812.0, "actual_count": 912.0, "bucket": "2026-01-14T10:00", "correlation_group_id": "<unknown id>", "delivery_id": "<alert_deliveries>", "details_path": "https://tripl.example.com/o/default/p/shop/alerting/<alert_deliveries>?item=event_type:<event_types app>&incident=<unknown id>", "detected_at": "2026-01-14T12:30", "direction": "spike", "event_type_id": "<event_types app>", "expected_count": 100.0, "group_prior_deliveries": 0, "percent_delta": 812.0, "scope_name": "App", "scope_ref": "<event_types app>", "scope_type": "event_type"},
+      {"absolute_delta": 812.0, "actual_count": 912.0, "bucket": "2026-01-14T10:00", "correlation_group_id": "<unknown id>", "delivery_id": "<alert_deliveries>", "details_path": "https://tripl.example.com/o/default/p/shop/alerting/<alert_deliveries>?item=project_total:<scan_configs Runtime Scan>&incident=<unknown id>", "detected_at": "2026-01-14T12:30", "direction": "spike", "expected_count": 100.0, "group_prior_deliveries": 0, "percent_delta": 812.0, "scope_name": "All events", "scope_ref": "<scan_configs Runtime Scan>", "scope_type": "project_total"}
+    ]
+  },
+  "alert_rule_states": {
+    "added": [
+      {"last_anomaly_bucket": "2026-01-14T10:00", "opened_at": "2026-01-14T12:30", "rule_id": "<alert_rules Main Rule>", "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<event_types app>", "scope_type": "event_type"},
+      {"last_anomaly_bucket": "2026-01-14T10:00", "opened_at": "2026-01-14T12:30", "rule_id": "<alert_rules Main Rule>", "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<events Login>", "scope_type": "event"},
+      {"last_anomaly_bucket": "2026-01-14T10:00", "opened_at": "2026-01-14T12:30", "rule_id": "<alert_rules Main Rule>", "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<scan_configs Runtime Scan>", "scope_type": "project_total"}
+    ]
+  },
+  "coverage_metrics": {
+    "added": [
+      {"bucket": "2026-01-14T09:00", "matched_count": 100, "scan_config_id": "<scan_configs Runtime Scan>", "total_count": 100},
+      {"bucket": "2026-01-14T10:00", "matched_count": 907, "scan_config_id": "<scan_configs Runtime Scan>", "total_count": 907},
+      {"bucket": "2026-01-14T11:00", "matched_count": 100, "scan_config_id": "<scan_configs Runtime Scan>", "total_count": 100}
+    ]
+  },
+  "event_changes": {
+    "added": [
+      {"event_id": "<events Login>", "field": "status", "new_value": "live", "old_value": "implemented", "source": "scan"}
+    ]
+  },
+  "event_field_values": {
+    "added": [
+      {"event_id": "<events Checkout>", "field_definition_id": "<field_definitions event_name>", "value": "Checkout"},
+      {"event_id": "<events Checkout>", "field_definition_id": "<field_definitions user_id>", "value": "${user_id}"},
+      {"event_id": "<events Login>", "field_definition_id": "<field_definitions event_name>", "value": "Login"},
+      {"event_id": "<events Login>", "field_definition_id": "<field_definitions user_id>", "value": "${user_id}"}
+    ]
+  },
+  "event_metric_breakdowns": {
+    "added": [
+      {"breakdown_column": "platform", "breakdown_value": "ios", "bucket": "2026-01-14T09:00", "count": 60, "event_id": "<events Login>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"breakdown_column": "platform", "breakdown_value": "ios", "bucket": "2026-01-14T09:00", "count": 60, "event_type_id": "<event_types app>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"breakdown_column": "platform", "breakdown_value": "ios", "bucket": "2026-01-14T10:00", "count": 500, "event_id": "<events Login>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"breakdown_column": "platform", "breakdown_value": "ios", "bucket": "2026-01-14T10:00", "count": 500, "event_type_id": "<event_types app>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"breakdown_column": "platform", "breakdown_value": "ios", "bucket": "2026-01-14T11:00", "count": 60, "event_id": "<events Login>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"breakdown_column": "platform", "breakdown_value": "ios", "bucket": "2026-01-14T11:00", "count": 60, "event_type_id": "<event_types app>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"breakdown_column": "platform", "breakdown_value": "web", "bucket": "2026-01-14T09:00", "count": 40, "event_id": "<events Login>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"breakdown_column": "platform", "breakdown_value": "web", "bucket": "2026-01-14T09:00", "count": 40, "event_type_id": "<event_types app>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"breakdown_column": "platform", "breakdown_value": "web", "bucket": "2026-01-14T10:00", "count": 400, "event_id": "<events Login>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"breakdown_column": "platform", "breakdown_value": "web", "bucket": "2026-01-14T10:00", "count": 412, "event_type_id": "<event_types app>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"breakdown_column": "platform", "breakdown_value": "web", "bucket": "2026-01-14T10:00", "count": 7, "event_id": "<events Checkout>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"breakdown_column": "platform", "breakdown_value": "web", "bucket": "2026-01-14T11:00", "count": 40, "event_id": "<events Login>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"breakdown_column": "platform", "breakdown_value": "web", "bucket": "2026-01-14T11:00", "count": 40, "event_type_id": "<event_types app>", "scan_config_id": "<scan_configs Runtime Scan>"}
+    ]
+  },
+  "event_metrics": {
+    "added": [
+      {"bucket": "2026-01-14T10:00", "count": 7, "event_id": "<events Checkout>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"bucket": "2026-01-14T10:00", "count": 900, "event_id": "<events Login>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"bucket": "2026-01-14T10:00", "count": 912, "event_type_id": "<event_types app>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"bucket": "2026-01-14T11:00", "count": 100, "event_id": "<events Login>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"bucket": "2026-01-14T11:00", "count": 100, "event_type_id": "<event_types app>", "scan_config_id": "<scan_configs Runtime Scan>"}
+    ],
+    "removed": [
+      {"bucket": "2026-01-14T10:00", "count": 40, "event_id": "<events Login>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"bucket": "2026-01-14T10:00", "count": 40, "event_type_id": "<event_types app>", "scan_config_id": "<scan_configs Runtime Scan>"}
+    ]
+  },
+  "events": {
+    "added": [
+      {"branch_id": "<plan_branches main>", "description": "Auto-generated from data source scan", "event_type_id": "<event_types app>", "first_seen_at": "2026-01-14T10:00", "last_seen_at": "2026-01-14T10:00", "name": "Checkout", "order": 1, "project_id": "<projects Shop>", "source_name": "Checkout", "status": "in_review"},
+      {"branch_id": "<plan_branches main>", "event_type_id": "<event_types app>", "first_seen_at": "2026-01-14T09:00", "last_seen_at": "2026-01-14T11:00", "name": "Login", "project_id": "<projects Shop>", "source_name": "Login", "status": "live"}
+    ],
+    "removed": [
+      {"branch_id": "<plan_branches main>", "event_type_id": "<event_types app>", "name": "Login", "project_id": "<projects Shop>", "source_name": "Login", "status": "implemented"}
+    ]
+  },
+  "metric_anomalies": {
+    "added": [
+      {"actual_count": 900.0, "bucket": "2026-01-14T10:00", "detector_kind": "rolling", "direction": "spike", "effective_stddev": 10.0, "event_id": "<events Login>", "expected_count": 100.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<events Login>", "scope_type": "event", "stddev": 0.0, "z_score": 80.0},
+      {"actual_count": 912.0, "bucket": "2026-01-14T10:00", "detector_kind": "rolling", "direction": "spike", "effective_stddev": 10.0, "event_type_id": "<event_types app>", "expected_count": 100.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<event_types app>", "scope_type": "event_type", "stddev": 0.0, "z_score": 81.2},
+      {"actual_count": 912.0, "bucket": "2026-01-14T10:00", "detector_kind": "rolling", "direction": "spike", "effective_stddev": 10.0, "expected_count": 100.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<scan_configs Runtime Scan>", "scope_type": "project_total", "stddev": 0.0, "z_score": 81.2}
+    ]
+  },
+  "metric_anomaly_attributions": {
+    "added": [
+      {"anomaly_id": "<metric_anomalies>", "columns": [{"column": "platform", "explained_share": 1.0, "gross_movement": 800.0, "values": [{"actual": 500.0, "delta": 440.0, "expected": 60.0, "share": 0.55, "value": "ios"}, {"actual": 400.0, "delta": 360.0, "expected": 40.0, "share": 0.45, "value": "web"}]}], "delta": 800.0},
+      {"anomaly_id": "<metric_anomalies>", "columns": [{"column": "platform", "explained_share": 1.0, "gross_movement": 812.0, "values": [{"actual": 500.0, "delta": 440.0, "expected": 60.0, "share": 0.541872, "value": "ios"}, {"actual": 412.0, "delta": 372.0, "expected": 40.0, "share": 0.458128, "value": "web"}]}], "delta": 812.0},
+      {"anomaly_id": "<metric_anomalies>", "columns": [{"column": "platform", "explained_share": 1.0, "gross_movement": 812.0, "values": [{"actual": 500.0, "delta": 440.0, "expected": 60.0, "share": 0.541872, "value": "ios"}, {"actual": 412.0, "delta": 372.0, "expected": 40.0, "share": 0.458128, "value": "web"}]}], "delta": 812.0}
+    ]
+  },
+  "metric_baselines": {
+    "added": [
+      {"bucket": "2026-01-14T07:00", "effective_stddev": 10.0, "expected_count": 100.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<event_types app>", "scope_type": "event_type"},
+      {"bucket": "2026-01-14T07:00", "effective_stddev": 10.0, "expected_count": 100.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<events Login>", "scope_type": "event"},
+      {"bucket": "2026-01-14T07:00", "effective_stddev": 10.0, "expected_count": 100.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<scan_configs Runtime Scan>", "scope_type": "project_total"},
+      {"bucket": "2026-01-14T08:00", "effective_stddev": 10.0, "expected_count": 100.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<event_types app>", "scope_type": "event_type"},
+      {"bucket": "2026-01-14T08:00", "effective_stddev": 10.0, "expected_count": 100.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<events Login>", "scope_type": "event"},
+      {"bucket": "2026-01-14T08:00", "effective_stddev": 10.0, "expected_count": 100.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<scan_configs Runtime Scan>", "scope_type": "project_total"},
+      {"bucket": "2026-01-14T09:00", "effective_stddev": 10.0, "expected_count": 100.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<event_types app>", "scope_type": "event_type"},
+      {"bucket": "2026-01-14T09:00", "effective_stddev": 10.0, "expected_count": 100.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<events Login>", "scope_type": "event"},
+      {"bucket": "2026-01-14T09:00", "effective_stddev": 10.0, "expected_count": 100.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<scan_configs Runtime Scan>", "scope_type": "project_total"},
+      {"bucket": "2026-01-14T10:00", "effective_stddev": 10.0, "expected_count": 100.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<event_types app>", "scope_type": "event_type"},
+      {"bucket": "2026-01-14T10:00", "effective_stddev": 10.0, "expected_count": 100.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<events Login>", "scope_type": "event"},
+      {"bucket": "2026-01-14T10:00", "effective_stddev": 10.0, "expected_count": 100.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<scan_configs Runtime Scan>", "scope_type": "project_total"}
+    ]
+  },
+  "scan_configs": {
+    "added": [
+      {"base_query": "SELECT * FROM events", "cardinality_threshold": 3, "data_source_id": "<data_sources Warehouse>", "event_name_format": "{event_name}", "event_type_id": "<event_types app>", "interval": "1h", "last_collection_at": "2026-01-14T12:30", "last_event_at": "2026-01-14T11:00", "name": "Runtime Scan", "platform_column": "platform", "project_id": "<projects Shop>", "time_column": "time"}
+    ],
+    "removed": [
+      {"base_query": "SELECT * FROM events", "cardinality_threshold": 3, "data_source_id": "<data_sources Warehouse>", "event_name_format": "{event_name}", "event_type_id": "<event_types app>", "interval": "1h", "name": "Runtime Scan", "platform_column": "platform", "project_id": "<projects Shop>", "time_column": "time"}
+    ]
+  },
+  "scan_jobs": {
+    "added": [
+      {"completed_at": "2026-01-14T12:30", "result_summary": {"alerts_buffered": 0, "alerts_queued": 1, "anomalies_detected": 3, "anomaly_attributions_computed": 3, "archived_event_volume": 5, "archived_events_still_arriving": 1, "breakdown_anomalies_detected": 0, "breakdown_event_metrics": 7, "breakdown_metrics_deleted": 0, "breakdown_type_metrics": 6, "catalog_scan_window_from": "2026-01-14T09:00:00+00:00", "catalog_scan_window_to": "2026-01-14T12:00:00+00:00", "catalog_sync_skipped": false, "columns_analyzed": 2, "contract_checks_failed": 0, "contract_expectations_skipped": 0, "contract_violations_detected": 0, "details": ["Archived events still arriving: 1 identity(ies), 5 row(s); excluded from data match"], "distribution_drifts": 0, "distribution_drifts_deleted": 0, "event_metrics": 4, "events_created": 1, "events_grouped": 0, "events_merged": 0, "events_skipped": 6, "freshness_status": "fresh", "json_path_ring_size": 0, "json_path_variables_type_checked": 0, "json_path_variables_typed": 0, "json_paths_sampled": 0, "json_paths_with_samples": 0, "metrics_deleted": 4, "metrics_row_limit": 100000, "mode": "metrics_collection", "property_type_drifts": 0, "query_rows_scanned": 8, "release_annotations_created": 0, "release_regressions_detected": 0, "scan_lookback_hours": null, "scan_row_limit": 50000, "signals_added": 3, "signals_held": 0, "signals_removed": 0, "significant_distribution_drifts": 0, "time_from": "2026-01-14T09:00:00+00:00", "time_to": "2026-01-14T12:00:00+00:00", "type_metrics": 3, "variable_contexts_unfilled": 0, "variable_values_touched": 0, "variable_values_written": 2, "variables_created": 1, "variables_retired": 0}, "scan_config_id": "<scan_configs Runtime Scan>", "started_at": "2026-01-14T12:30", "status": "completed"}
+    ]
+  },
+  "variable_values": {
+    "added": [
+      {"branch_id": "<plan_branches main>", "event_id": "<events Checkout>", "field_definition_id": "<field_definitions user_id>", "observed_count": 5, "project_id": "<projects Shop>", "source_column": "user_id", "values": ["u1", "u2", "u3", "u4", "u5"], "variable_id": "<variables user_id>"},
+      {"branch_id": "<plan_branches main>", "event_id": "<events Login>", "field_definition_id": "<field_definitions user_id>", "observed_count": 5, "project_id": "<projects Shop>", "source_column": "user_id", "values": ["u1", "u2", "u3", "u4", "u5"], "variable_id": "<variables user_id>"}
+    ]
+  },
+  "variables": {
+    "added": [
+      {"bindings": ["user_id"], "branch_id": "<plan_branches main>", "description": "Auto-detected variable from data source scan", "name": "user_id", "project_id": "<projects Shop>", "source_name": "user_id"}
+    ]
+  }
+}

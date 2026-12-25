@@ -556,7 +556,7 @@ async def postgres_lexical_search(
 
     THE 3.25 TIER: THE BOOST LADDER HAD TO LEARN THE STEMMER TOO
     ------------------------------------------------------------------------
-    Migration ``a7c3e1b9d5f2`` gives ``tripl_search`` an English and a Russian
+    ``tripl_search`` has an English and a Russian
     stemmer, which fixes RETRIEVAL: ``q='purchases'`` matches the
     ``purchase_completed`` event's tsvector at all, for the first time. It does
     NOT by itself fix the RANKING, because every tier of the ladder is a literal
@@ -702,16 +702,9 @@ async def postgres_lexical_search(
       match can pay, 4.0 -> 5.0. See :data:`COVERAGE_BONUS`, "WHAT IT DOES TO THE
       LEG BOUNDS, WITHOUT THE FALSE INEQUALITY", for why that is deliberately not
       phrased as an inequality against the exact-title boost.
-    * **It is now uniform in the result as well as in the SQL.** It was not,
-      when this was written: ``_apply_event_type_boost`` ran after this query and
-      was MULTIPLICATIVE, so an event whose type matched banked ``1.75 x`` the
-      bonus while a sibling field or variable banked ``1.0 x`` — measured on the
-      harness, ``q='улов'`` moved ``catch_report_created`` by +1.75 and ``Тип
-      улова`` by +1.00. That boost was deleted (see
-      :func:`finalize_results`), and it was the only multiplicative step between
-      this SQL and the final order. Every term downstream of here is additive,
-      so a constant added to two documents cannot reorder them against each
-      other any more.
+    * **It is now uniform in the result as well as in the SQL.** Every term
+      downstream of here is additive, so a constant added to two documents cannot
+      reorder them against each other.
     * **The residue is confidence, not ranking.** Confidence is
       ``score / _FULL_CONFIDENCE_SCORE``, so every tsquery-matching hit's reported
       certainty rises by up to 0.143 and some non-identity documents cross 1.0
@@ -733,7 +726,7 @@ async def postgres_lexical_search(
             -- THE ONE TSQUERY CONSTRUCTION SITE. The expression
             -- itself lives in TEXT_QUERY_EXPRESSION above so the invariant test
             -- can assert the SHIPPED string instead of a copy of it; the stem
-            -- leg is what a7c3e1b9d5f2 built, and the surface leg is what lets a
+            -- leg is what the stemmers give, and the surface leg is what lets a
             -- query reach a document stranded on an over-stem (`экран` -> `экра`,
             -- a lexeme no inflected form produces). Both legs are also indexed
             -- into every document's text_vector, so the two sides meet.
@@ -819,7 +812,7 @@ async def postgres_lexical_search(
         FROM ranked
         ORDER BY score DESC, title ASC
         LIMIT :limit
-        """  # noqa: S608 - no user input is interpolated; the operand is a module constant
+        """  # no user input is interpolated; the operand is a module constant
     )
     filter_entity_types = bool(entity_types)
     statement = statement.bindparams(
@@ -1081,10 +1074,9 @@ def fallback_score(
     while the strongest partial tier lands on 5.6 (confidence 0.80), and because
     every value moved by the same factor, EVERY ratio in the ladder is
     preserved. Ranking on this dialect is provably unchanged — all comparisons
-    are between scaled values, and nothing downstream reorders them: the one
-    step that could have, the multiplicative ``_apply_event_type_boost``, was
-    deleted. Only the number painted on a result moves, which is the whole
-    of the confidence-bound change.
+    are between scaled values, and nothing downstream reorders them. Only the
+    number painted on a result moves, which is the whole of the confidence-bound
+    change.
     """
     if not query_norm:
         return 0.0
@@ -1260,36 +1252,8 @@ def merge_results(
 def finalize_results(items: list[SearchResult], limit: int) -> list[SearchResult]:
     """Rank, trim, and stamp confidence on a merged candidate set.
 
-    WHAT USED TO HAPPEN FIRST HERE, AND WHY IT NO LONGER DOES
-    ----------------------------------------------------------------------------
-    An ``_apply_event_type_boost`` pass ran ahead of the sort: every event whose
-    ``subtitle`` named an ``event_type`` document present in the candidate set was
-    multiplied by up to 1.75. It was written for descriptive queries — "экран
-    спота" resolving to the ``pageviews`` type and lifting that type's events.
-
-    MEASURED ON PRODUCTION 2026-08-16, at the same 100-row window this function
-    now receives, that intended case never occurred: across seven descriptive
-    queries on each of the three real projects, no ``event_type`` document ever
-    entered the window, so there was nothing to boost. The only queries that DID
-    reach it were the type's own name — ``pv``, ``se``, ``old`` — and there the
-    boost did the opposite of its purpose. Multiplying every event of the type
-    while leaving the TYPE document itself unmultiplied buried the one document
-    the query was actually naming:
-
-        q='pv'  acme-web      "Pageview"          rank 100 of 100 -> 1 without it
-        q='pv'  acme-ios      "Pageview"          rank 100 of 100 -> 1 without it
-        q='se'  acme-android  "Structured Event"  rank  36 of 100 -> 1 without it
-        q='old' acme-ios      "Old"               rank 100 of 100 -> 2 without it
-
-    (Rank without the boost is exact, not estimated: with one type dominating the
-    set its relevance is 1.0, so dividing a boosted score by 1.75 recovers the
-    pre-boost score, and limit=100 equals the candidate window so nothing had
-    been trimmed before the reading.)
-
-    Ranking is now the merged score alone. Nothing replaced the boost: a document
-    that answered the whole query is already paid for it by ``COVERAGE_BONUS``,
-    which is the signal the type boost was reaching for and which does not
-    require guessing a category.
+    Ranking is the merged score alone, with no per-type multiplier: a document
+    that answers the whole query is already paid for it by ``COVERAGE_BONUS``.
 
 
     CONFIDENCE IS ABSOLUTE, NOT RELATIVE TO THE TOP HIT

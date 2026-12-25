@@ -29,13 +29,13 @@ from tripl.services._alerting_cursors import (
 )
 from tripl.services.metrics_insights_service import _attach_derived_fields
 from tripl.services.metrics_service import _signal_from_anomaly
-from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_alerting import (
+from tripl.tests._alert_world import (
     _inbox_item,
     _seed_inbox_delivery,
     _seed_inbox_fixture,
     _seed_inbox_groups,
 )
+from tripl.tests.conftest import TestSessionLocal
 
 # ── cursors ─────────────────────────────────────────────────────────
 

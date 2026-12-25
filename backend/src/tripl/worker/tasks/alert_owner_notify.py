@@ -4,7 +4,7 @@ Enqueued by the two send paths — ``alerts.send_alert_delivery`` and
 ``alert_digest_send.send_alert_digest`` — AFTER the delivery is committed as
 ``sent`` and only when its rule has ``notify_owners`` on — and again from their
 ``already_sent`` early returns, so a worker killed between the delivery's commit
-and this enqueue still gets its owners told on the redelivered message (the
+and this enqueue still gets its owners told when the send job is re-claimed (the
 claim below makes the repeat harmless). It never touches the delivery row:
 whatever happens here, the rule's own delivery stays sent.
 
@@ -18,7 +18,7 @@ The claim: a row in ``alert_owner_notifications`` is inserted as ``pending``
 BEFORE the send and committed, and the ``(delivery_id, user_id)`` unique key
 makes that insert the claim. Only a ``sent`` row and a ``pending`` row younger
 than ``OWNER_NOTIFICATION_PENDING_LEASE`` (15 minutes) count as claimed; a later
-run — a redelivered message, the send task's already-sent re-run — re-claims a
+run — a re-claimed job, the send task's already-sent re-run — re-claims a
 ``skipped`` (SMTP configured since), ``failed`` or stale ``pending`` row in
 place with a conditional UPDATE, and sends.
 
@@ -396,7 +396,7 @@ def _notify_owners(session: Session, delivery_id: uuid.UUID) -> dict[str, object
                         status=AlertOwnerNotificationStatus.failed,
                         error=alert_owner_routing.trim_error(exc),
                     )
-                except Exception:  # noqa: BLE001 — the row stays pending; its lease expires
+                except Exception:  # the row stays pending; its lease expires
                     logger.exception(
                         "Could not record the failed owner email %s for delivery %s",
                         row_id,
@@ -416,5 +416,5 @@ def enqueue_owner_notifications(delivery_id: str) -> None:
     """
     try:
         notify_owners.delay(delivery_id)
-    except Exception:  # noqa: BLE001 — a broker hiccup must not fail the delivery
+    except Exception:  # a failed enqueue must not fail the delivery
         logger.exception("Could not enqueue owner notifications for delivery %s", delivery_id)

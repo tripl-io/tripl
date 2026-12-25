@@ -851,7 +851,7 @@ def _refuse_secret_moving_to_new_origin(
         )
 
 
-async def update_destination(
+async def update_destination(  # noqa: C901, PLR0915
     session: AsyncSession,
     slug: str,
     destination_id: uuid.UUID,

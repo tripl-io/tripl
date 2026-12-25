@@ -14,18 +14,16 @@ Three defects in the replay-only per-key deletes of the metrics worker:
 """
 
 import uuid
-from collections.abc import Iterator
 from datetime import datetime
-from pathlib import Path
 
 import pytest
 from _pytest.monkeypatch import MonkeyPatch
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.adapters.base import ColumnInfo
-from tripl.models import Base
+from tripl.core.adapters.registry import set_adapter_factory
 from tripl.models.data_source import DataSource
 from tripl.models.distribution_drift import DistributionDrift
 from tripl.models.event import Event
@@ -35,6 +33,7 @@ from tripl.models.event_type import EventType
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
+from tripl.tests._catalog_seed import add_event
 from tripl.worker.tasks.metrics import tasks as metrics
 from tripl.worker.tasks.metrics.metric_rows import (
     _MAX_BIND_PARAMS,
@@ -46,18 +45,6 @@ from tripl.worker.tasks.metrics.metric_rows import (
 )
 
 _BUCKET = datetime(2026, 1, 1, 10)
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch3_b2.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
 
 
 def _create_scan_config(session: Session) -> ScanConfig:
@@ -391,8 +378,7 @@ def test_replay_does_not_duplicate_scan_wide_distribution_drifts(
             return None
 
     adapter = FakeAdapter()
-    monkeypatch.setattr(metrics, "_get_sync_session", sync_session_factory)
-    monkeypatch.setattr(metrics, "_build_adapter", lambda ds: adapter)
+    set_adapter_factory(lambda ds: adapter)
     monkeypatch.setattr(
         metrics,
         "_resolve_collection_window",
@@ -423,8 +409,8 @@ def test_delete_event_metric_breakdown_rows_clears_every_value_of_the_column(
 ) -> None:
     with sync_session_factory() as session:
         config = _create_scan_config(session)
-        event_id = uuid.uuid4()
-        other_event_id = uuid.uuid4()
+        event_id = add_event(session, config.project_id).id
+        other_event_id = add_event(session, config.project_id).id
 
         def _row(
             *,
@@ -635,8 +621,7 @@ def test_replay_rewrites_a_breakdown_value_that_crossed_the_other_boundary(
             return None
 
     adapter = FakeAdapter()
-    monkeypatch.setattr(metrics, "_get_sync_session", sync_session_factory)
-    monkeypatch.setattr(metrics, "_build_adapter", lambda ds: adapter)
+    set_adapter_factory(lambda ds: adapter)
     monkeypatch.setattr(
         metrics,
         "_resolve_collection_window",

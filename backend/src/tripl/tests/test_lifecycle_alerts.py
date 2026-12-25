@@ -22,13 +22,11 @@ Sync sqlite, one file per test, like ``test_source_freshness_alerts.py``.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.alert_templates import (
@@ -44,7 +42,6 @@ from tripl.alerting_matching import (
     DriftAlertCandidate,
     rule_matches_anomaly,
 )
-from tripl.models import Base
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination
@@ -57,6 +54,7 @@ from tripl.models.lifecycle_finding import LifecycleFinding
 from tripl.models.plan_branch import BranchKind, BranchStatus, PlanBranch
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
+from tripl.tests._sqlite import add_parents_first
 from tripl.worker.tasks import alerts as alerts_task
 from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
 from tripl.worker.tasks.metrics.lifecycle_alerts import (
@@ -67,16 +65,6 @@ from tripl.worker.tasks.metrics.lifecycle_alerts import (
 )
 
 _SUNSET = datetime(2026, 9, 1, tzinfo=UTC)
-
-
-@pytest.fixture
-def session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'lifecycle.db'}")
-    Base.metadata.create_all(engine)
-    try:
-        yield sessionmaker(engine, expire_on_commit=False)
-    finally:
-        engine.dispose()
 
 
 # --- rendering ----------------------------------------------------------------
@@ -324,12 +312,8 @@ def _seed(
         volume_24h=1240 if kind == LIFECYCLE_KIND_SUNSET_OVERDUE else None,
         successor_volume_7d=0 if kind == LIFECYCLE_KIND_SUCCESSOR_SILENT else None,
     )
-    session.add_all([project, branch, event_type, *data_sources])
-    session.flush()
-    session.add_all([successor])
-    session.flush()
-    session.add_all([deprecated, *configs, destination, rule])
-    session.flush()
+    add_parents_first(session, [project, branch, event_type, *data_sources, successor])
+    add_parents_first(session, [deprecated, *configs, destination, rule])
     session.add(finding)
     session.commit()
     return configs, deprecated, successor, finding
@@ -362,8 +346,8 @@ def _lifecycle_items(session: Session) -> list[AlertDeliveryItem]:
     )
 
 
-def test_one_candidate_per_open_finding(session_factory: sessionmaker[Session]) -> None:
-    with session_factory() as session:
+def test_one_candidate_per_open_finding(sync_session_factory: sessionmaker[Session]) -> None:
+    with sync_session_factory() as session:
         configs, deprecated, _successor, finding = _seed(session)
         candidates = _get_lifecycle_candidates(session, configs[0])
 
@@ -379,10 +363,10 @@ def test_one_candidate_per_open_finding(session_factory: sessionmaker[Session]) 
 
 
 def test_a_silent_successor_finding_names_the_successor(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """Hangs on the deprecated event; only the message names the silent successor."""
-    with session_factory() as session:
+    with sync_session_factory() as session:
         configs, _deprecated, successor, _finding = _seed(
             session, kind=LIFECYCLE_KIND_SUCCESSOR_SILENT
         )
@@ -396,8 +380,8 @@ def test_a_silent_successor_finding_names_the_successor(
     assert candidate.sample_value == "signup_v2 received no events in 7 days"
 
 
-def test_resolved_findings_are_not_candidates(session_factory: sessionmaker[Session]) -> None:
-    with session_factory() as session:
+def test_resolved_findings_are_not_candidates(sync_session_factory: sessionmaker[Session]) -> None:
+    with sync_session_factory() as session:
         configs, _deprecated, _successor, finding = _seed(session)
         row = session.get(LifecycleFinding, finding.id)
         assert row is not None
@@ -407,9 +391,9 @@ def test_resolved_findings_are_not_candidates(session_factory: sessionmaker[Sess
 
 
 def test_every_config_emits_the_same_project_global_candidates(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
-    with session_factory() as session:
+    with sync_session_factory() as session:
         configs, _deprecated, _successor, finding = _seed(session, scan_count=3)
         per_config = [_get_lifecycle_candidates(session, config) for config in configs]
 
@@ -423,19 +407,19 @@ def test_every_config_emits_the_same_project_global_candidates(
         assert candidate.scan_config_id is None
 
 
-def test_dispatch_sends_one_alert_per_finding(session_factory: sessionmaker[Session]) -> None:
+def test_dispatch_sends_one_alert_per_finding(sync_session_factory: sessionmaker[Session]) -> None:
     """Three scans, four collections each: ONE lifecycle item."""
-    with session_factory() as session:
+    with sync_session_factory() as session:
         configs, deprecated, _successor, _finding = _seed(session, scan_count=3)
 
     minted: list[uuid.UUID] = []
     for _ in range(4):
         for config in configs:
-            delivery_ids = _collect(session_factory, config.id)
+            delivery_ids = _collect(sync_session_factory, config.id)
             minted.extend(delivery_ids)
-            _mark_sent(session_factory, delivery_ids)
+            _mark_sent(sync_session_factory, delivery_ids)
 
-    with session_factory() as session:
+    with sync_session_factory() as session:
         items = _lifecycle_items(session)
         assert len(items) == 1
         (item,) = items
@@ -455,25 +439,25 @@ def test_dispatch_sends_one_alert_per_finding(session_factory: sessionmaker[Sess
         assert states[0].last_notified_at is not None
 
 
-def test_a_new_scan_config_does_not_re_alert(session_factory: sessionmaker[Session]) -> None:
+def test_a_new_scan_config_does_not_re_alert(sync_session_factory: sessionmaker[Session]) -> None:
     """Two configs, one alert — and a config added later changes nothing.
 
     Under the old "anchor config" scheme the state was keyed on the lowest
     config id, so a new config sorting first moved the anchor, found no state
     under its own id and sent the finding a second time.
     """
-    with session_factory() as session:
+    with sync_session_factory() as session:
         configs, _deprecated, _successor, _finding = _seed(session, scan_count=2)
         project_id = configs[0].project_id
 
     for config in configs:
-        delivery_ids = _collect(session_factory, config.id)
-        _mark_sent(session_factory, delivery_ids)
-    with session_factory() as session:
+        delivery_ids = _collect(sync_session_factory, config.id)
+        _mark_sent(sync_session_factory, delivery_ids)
+    with sync_session_factory() as session:
         assert len(_lifecycle_items(session)) == 1
 
     # A config whose id sorts before every existing one.
-    with session_factory() as session:
+    with sync_session_factory() as session:
         data_source, newcomer = _scan_config(project_id, name="Newcomer")
         newcomer.id = uuid.UUID(int=0)
         session.add(data_source)
@@ -482,10 +466,10 @@ def test_a_new_scan_config_does_not_re_alert(session_factory: sessionmaker[Sessi
         session.commit()
 
     for config_id in [uuid.UUID(int=0), *(config.id for config in configs)]:
-        delivery_ids = _collect(session_factory, config_id)
-        _mark_sent(session_factory, delivery_ids)
+        delivery_ids = _collect(sync_session_factory, config_id)
+        _mark_sent(sync_session_factory, delivery_ids)
 
-    with session_factory() as session:
+    with sync_session_factory() as session:
         assert len(_lifecycle_items(session)) == 1
         states = list(
             session.execute(
@@ -498,32 +482,32 @@ def test_a_new_scan_config_does_not_re_alert(session_factory: sessionmaker[Sessi
 
 
 def test_rules_without_include_lifecycle_get_nothing(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
-    with session_factory() as session:
+    with sync_session_factory() as session:
         configs, _deprecated, _successor, _finding = _seed(session, include_lifecycle=False)
 
-    _collect(session_factory, configs[0].id)
-    with session_factory() as session:
+    _collect(sync_session_factory, configs[0].id)
+    with sync_session_factory() as session:
         assert _lifecycle_items(session) == []
 
 
-def test_a_resolved_finding_closes_its_state(session_factory: sessionmaker[Session]) -> None:
-    with session_factory() as session:
+def test_a_resolved_finding_closes_its_state(sync_session_factory: sessionmaker[Session]) -> None:
+    with sync_session_factory() as session:
         configs, _deprecated, _successor, finding = _seed(session)
 
-    delivery_ids = _collect(session_factory, configs[0].id)
+    delivery_ids = _collect(sync_session_factory, configs[0].id)
     assert len(delivery_ids) == 1
-    _mark_sent(session_factory, delivery_ids)
+    _mark_sent(sync_session_factory, delivery_ids)
 
-    with session_factory() as session:
+    with sync_session_factory() as session:
         row = session.get(LifecycleFinding, finding.id)
         assert row is not None
         row.resolved_at = datetime.now(UTC)
         session.commit()
 
-    _collect(session_factory, configs[0].id)
-    with session_factory() as session:
+    _collect(sync_session_factory, configs[0].id)
+    with sync_session_factory() as session:
         state = session.execute(
             select(AlertRuleState).where(AlertRuleState.scope_type == SCOPE_LIFECYCLE)
         ).scalar_one()
@@ -532,7 +516,7 @@ def test_a_resolved_finding_closes_its_state(session_factory: sessionmaker[Sessi
 
 
 def test_a_broken_findings_query_never_sinks_the_dispatch(
-    session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+    sync_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from tripl.worker.tasks.metrics import lifecycle_alerts
 
@@ -540,7 +524,7 @@ def test_a_broken_findings_query_never_sinks_the_dispatch(
         raise RuntimeError("findings table missing")
 
     monkeypatch.setattr(lifecycle_alerts, "_load_lifecycle_candidates", boom)
-    with session_factory() as session:
+    with sync_session_factory() as session:
         configs, _deprecated, _successor, _finding = _seed(session)
         assert _get_lifecycle_candidates(session, configs[0]) == {}
 

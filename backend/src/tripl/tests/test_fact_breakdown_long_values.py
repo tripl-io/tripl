@@ -14,14 +14,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.models.metric_value_breakdown import MetricValueBreakdown
-from tripl.tests.test_metric_collector_column_guards import (  # noqa: F401 — fixture
+from tripl.tests._metric_collectors import (
     _b,
     _FactAdapter,
     _make_fact_metric,
     _patch_fact_collector,
     _seed_fact_table,
     _seed_project_and_ds,
-    sync_session_factory,
 )
 from tripl.worker.tasks.metrics import metric_collect
 from tripl.worker.tasks.metrics._helpers import MAX_BREAKDOWN_VALUE_LENGTH
@@ -46,7 +45,7 @@ def test_the_stored_key_of_a_long_value_is_distinct_stable_and_fits() -> None:
 
 
 def test_two_values_that_share_a_500_character_prefix_are_both_stored(
-    sync_session_factory: sessionmaker[Session],  # noqa: F811
+    sync_session_factory: sessionmaker[Session],
     monkeypatch: MonkeyPatch,
 ) -> None:
     with sync_session_factory() as session:

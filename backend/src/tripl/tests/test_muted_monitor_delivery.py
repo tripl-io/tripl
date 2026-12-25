@@ -10,40 +10,24 @@ read; deleting it today left the suite green, which is exactly how that bug
 happened the first time. These cases hold the model comment on
 ``muted_until`` to the code it describes.
 
-The seeding is imported from ``test_alert_digest_delivery`` rather than copied:
+The seeding is imported from ``_alert_digests`` rather than copied:
 a second copy of the project/scan/destination/rule fixture stops matching the
 first the moment any of those models gains a column.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
-import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from tripl.models import Base
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_pending_item import AlertPendingItem
 from tripl.models.alert_rule import AlertRule
-from tripl.tests.test_alert_digest_delivery import _DAILY, _fire_anomaly, _seed
+from tripl.tests._alert_digests import _DAILY, _fire_anomaly, _seed
 from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch4_mute.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
 
 
 def test_a_muted_monitor_mints_no_immediate_delivery(

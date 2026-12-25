@@ -155,7 +155,7 @@ def _compute_backoff_seconds(handle: TaskHandle, retry_count: int) -> float:
     base = 1.0 if spec.retry_backoff is True else float(spec.retry_backoff)
     delay = float(min(base * (2**retry_count), float(spec.retry_backoff_max)))
     if spec.retry_jitter:
-        delay *= random.uniform(0.5, 1.0)  # noqa: S311 - retry jitter only
+        delay *= random.uniform(0.5, 1.0)  # retry jitter only
     return max(0.0, delay)
 
 
@@ -258,7 +258,7 @@ def _execute_task(message: dict[str, Any]) -> dict[str, Any]:
             "error": "Soft time limit exceeded",
             "duration_seconds": duration,
         }
-    except Exception as exc:  # noqa: BLE001 — task failure must be recorded, not kill child loop
+    except Exception as exc:  # task failure must be recorded, not kill child loop
         duration = time.perf_counter() - started
         autoretry = handle.spec.autoretry_for
         if autoretry and isinstance(exc, autoretry) and retry_count < handle.max_retries:

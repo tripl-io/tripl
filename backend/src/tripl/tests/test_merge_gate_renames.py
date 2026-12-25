@@ -17,17 +17,9 @@ from tripl.models.event import Event
 from tripl.models.event_type import EventType
 from tripl.models.variable import Variable
 from tripl.services.plan_branch_conflicts import merge_blocking_conflicts
+from tripl.tests._branch_conflicts import _event, _sides
+from tripl.tests._branch_update import EVENT, _approve_and_merge, _edit, _ids, _one, _seed, _url
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_plan_branch_conflicts_all_entities import _event, _sides
-from tripl.tests.test_plan_branch_update_from_main import (
-    EVENT,
-    _approve_and_merge,
-    _edit,
-    _ids,
-    _one,
-    _seed,
-    _url,
-)
 
 RENAMEABLE = [("event", "events", "track.{}"), ("variable", "variables", "{}")]
 

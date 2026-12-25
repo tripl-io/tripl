@@ -46,6 +46,7 @@ from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
 from tripl.schemas.alerting import SimulatedRuleFiring
 from tripl.services.alerting_rendering import render_firing_item
+from tripl.tests._alert_messages import _assert_strict_markdownv2
 from tripl.worker.tasks import alerts_messages as am
 
 _ALL_FORMATS = (
@@ -406,50 +407,6 @@ def _hostile_pair() -> list[AlertDeliveryItem]:
             bucket=datetime(2026, 11, 26, 11, tzinfo=UTC),
         ),
     ]
-
-
-_MDV2_RESERVED = set("_*[]()~`>#+-=|{}.!\\")
-
-
-def _assert_strict_markdownv2(text: str) -> None:
-    """Fail on anything Telegram would refuse with "can't parse entities".
-
-    Outside a link URL every reserved character must be backslash-escaped,
-    except the markup this renderer emits: ``*`` bold pairs, ``[label](url)``
-    and the default templates' `` `code` `` spans. Inside the URL only ``)`` and
-    ``\\`` must be; inside a code span only `` ` `` and ``\\``.
-    """
-    bold_open = False
-    in_label = False
-    in_code = False
-    index = 0
-    while index < len(text):
-        char = text[index]
-        if char == "\\":
-            assert index + 1 < len(text), "dangling backslash"
-            index += 2
-            continue
-        if char == "`":
-            in_code = not in_code
-        elif in_code:
-            pass
-        elif char == "*":
-            bold_open = not bold_open
-        elif char == "[" and not in_label:
-            in_label = True
-        elif char == "]" and in_label:
-            assert text[index + 1] == "(", f"label not followed by a URL at {index}"
-            in_label = False
-            index += 2
-            while text[index] != ")":
-                assert text[index] != "\\" or text[index + 1] in ")\\", "bad URL escape"
-                index += 2 if text[index] == "\\" else 1
-        else:
-            assert char not in _MDV2_RESERVED, f"unescaped {char!r} at {index}: {text!r}"
-        index += 1
-    assert not bold_open, "unbalanced bold"
-    assert not in_label, "unclosed link label"
-    assert not in_code, "unclosed code span"
 
 
 def test_the_validator_rejects_what_telegram_rejects() -> None:

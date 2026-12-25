@@ -7,37 +7,17 @@ under its old settings: the inbox showed "+109% spike" under a drops-only rule.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from tripl.models import Base
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_pending_item import AlertPendingItem
 from tripl.models.alert_rule import AlertRule
-from tripl.tests.test_alert_digest_delivery import (
-    _ALWAYS_DUE,
-    _fire_anomaly,
-    _run_flush,
-    _seed,
-)
+from tripl.tests._alert_digests import _ALWAYS_DUE, _fire_anomaly, _run_flush, _seed
 from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'digest_rule_edit.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
 
 
 def _buffer_then_edit(factory: sessionmaker[Session], **edit: object) -> None:

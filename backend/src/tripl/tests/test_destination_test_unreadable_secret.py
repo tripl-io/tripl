@@ -13,8 +13,8 @@ from sqlalchemy import update
 from tripl import crypto
 from tripl.config import settings
 from tripl.models.alert_destination import AlertDestination
+from tripl.tests._destination_tests import _capture_posts, _destination, _project
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_draft_destination_send_test import _capture_posts, _destination, _project
 
 _DESTINATIONS: dict[str, tuple[dict[str, object], str]] = {
     "slack": (

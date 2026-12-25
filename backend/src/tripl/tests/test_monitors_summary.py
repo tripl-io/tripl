@@ -209,8 +209,7 @@ class TestFreshnessHorizon:
         nothing else, and the worker already imports ``tripl.services`` in a
         dozen other task modules.
 
-        Read with ``ast`` rather than by importing, the way
-        ``test_core_does_not_import_worker`` reads its rule: this must fail on
+        Read with ``ast`` rather than by importing: this must fail on
         the line that WOULD create the coupling, not only once something at
         import time happens to be slow or circular.
         """

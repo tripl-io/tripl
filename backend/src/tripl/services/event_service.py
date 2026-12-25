@@ -735,7 +735,7 @@ def _twin_reads_for_branch_rows(
     return twin_last_seen, metric_event_id
 
 
-async def list_events(
+async def list_events(  # noqa: C901, PLR0915
     session: AsyncSession,
     slug: str,
     event_type_id: uuid.UUID | None = None,

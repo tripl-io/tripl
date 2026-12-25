@@ -476,7 +476,7 @@ async def _run_test_send(
         # Every channel client blocks (urllib, smtplib), so it must not run on the
         # request's event loop.
         await asyncio.to_thread(send_plain_message, target, message)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         # Deliberately broad, and deliberately not a 5xx. What comes back from a
         # channel is a ValueError from our own validators, a urllib/socket error,
         # an smtplib error or whatever a third-party client raises — enumerating

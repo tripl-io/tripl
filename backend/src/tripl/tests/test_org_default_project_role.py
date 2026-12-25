@@ -17,14 +17,12 @@ check; then ``PATCH /orgs/{org}`` (validation, audit), the project-member API's
 from __future__ import annotations
 
 import uuid
-from collections.abc import AsyncIterator, Iterator
-from pathlib import Path
+from collections.abc import AsyncIterator
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from tripl.models import Base
 from tripl.models.audit_log import AuditLog
 from tripl.models.domain_enums import OrganizationRole
 from tripl.models.organization import Organization, OrganizationMember
@@ -33,14 +31,9 @@ from tripl.models.project_member import ProjectMember
 from tripl.models.user import User
 from tripl.services import notification_service, project_access
 from tripl.tests._members import add_member_by_slug
+from tripl.tests._org_roles import _create_project, _project_id, _set_org_role, _user
+from tripl.tests._people import People
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_org_roles_matrix import (
-    People,
-    _create_project,
-    _project_id,
-    _set_org_role,
-    _user,
-)
 
 API = "/api/v1"
 ORG_URL = f"{API}/orgs/default"
@@ -189,16 +182,6 @@ async def test_member_project_ids_members_among_and_still_member_follow_the_defa
     assert await _answers() == ({vic.id},) * 3
 
 
-@pytest.fixture
-def factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'default_project_role.db'}")
-    Base.metadata.create_all(engine)
-    try:
-        yield sessionmaker(engine, expire_on_commit=False)
-    finally:
-        engine.dispose()
-
-
 def _sync_user(
     session: Session, org_id: uuid.UUID, email: str, role: OrganizationRole
 ) -> uuid.UUID:
@@ -215,9 +198,9 @@ def _sync_user(
     [("none", {"admin", "vic"}), ("viewer", {"admin", "vic", "mia"})],
 )
 def test_notification_recipients_follow_the_default(
-    factory: sessionmaker[Session], default: str, reached: set[str]
+    sync_session_factory: sessionmaker[Session], default: str, reached: set[str]
 ) -> None:
-    with factory() as session:
+    with sync_session_factory() as session:
         org = Organization(
             id=uuid.uuid4(), slug="org-a", name="Org A", default_project_role=default
         )

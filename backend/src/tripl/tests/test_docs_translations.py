@@ -25,6 +25,7 @@ from tripl.services._docs_translation_rows import PENDING_STALE_AFTER
 from tripl.tests._docs_helpers import create_project, get_doc, put_doc, register
 from tripl.tests._members import add_member_by_slug
 from tripl.tests.conftest import TestSessionLocal
+from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks import docs_translate
 
 BASE = "/api/v1/projects/{slug}/docs"
@@ -73,7 +74,7 @@ def ai(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return queued
 
 
-async def run_worker(monkeypatch: pytest.MonkeyPatch, translation_id: str) -> str:
+async def run_worker(translation_id: str) -> str:
     """The Celery task, run on a sync session over the test database."""
     async with TestSessionLocal() as session:
 
@@ -82,7 +83,7 @@ async def run_worker(monkeypatch: pytest.MonkeyPatch, translation_id: str) -> st
             def shared() -> Iterator[Session]:
                 yield sync_session
 
-            monkeypatch.setattr(docs_translate, "_get_sync_session", shared)
+            set_worker_session_factory(shared)
             result: str = docs_translate.translate_doc.run(translation_id)
             return result
 
@@ -116,9 +117,7 @@ async def write(client: AsyncClient, slug: str, lang: str, content: str, **extra
     )
 
 
-async def test_translate_once_store_and_read(
-    client: AsyncClient, ai: list[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_translate_once_store_and_read(client: AsyncClient, ai: list[str]) -> None:
     await create_project(client, "tr")
     await put_doc(client, "tr", "a.md", NOTE)
 
@@ -128,7 +127,7 @@ async def test_translate_once_store_and_read(
     # Asking again while it runs is refused.
     await translate(client, "tr", "a.md", "de", expect=409)
 
-    assert await run_worker(monkeypatch, ai[0]) == "ready"
+    assert await run_worker(ai[0]) == "ready"
     doc = await read(client, "tr", "a.md", "de")
     assert doc["lang"] == "de" and doc["translation_fallback"] is None
     assert doc["title"] == "FUNNEL"
@@ -142,7 +141,7 @@ async def test_translate_once_store_and_read(
 
 
 async def test_agent_default_falls_back_when_missing_or_outdated(
-    client: AsyncClient, ai: list[str], monkeypatch: pytest.MonkeyPatch
+    client: AsyncClient, ai: list[str]
 ) -> None:
     await create_project(client, "agents")
     await put_doc(client, "agents", "a.md", NOTE)
@@ -157,7 +156,7 @@ async def test_agent_default_falls_back_when_missing_or_outdated(
 
     await translate(client, "agents", "a.md", "de")
     assert (await read(client, "agents", "a.md"))["translation_fallback"] == "pending"
-    await run_worker(monkeypatch, ai[0])
+    await run_worker(ai[0])
     assert (await read(client, "agents", "a.md"))["lang"] == "de"
 
     # The original moves on: the default read gets the original again, while a
@@ -174,12 +173,12 @@ async def test_agent_default_falls_back_when_missing_or_outdated(
 
 
 async def test_edits_are_kept_and_retranslating_them_asks_first(
-    client: AsyncClient, ai: list[str], monkeypatch: pytest.MonkeyPatch
+    client: AsyncClient, ai: list[str]
 ) -> None:
     await create_project(client, "edit")
     await put_doc(client, "edit", "a.md", NOTE)
     await translate(client, "edit", "a.md", "de")
-    await run_worker(monkeypatch, ai[0])
+    await run_worker(ai[0])
 
     edited = await write(
         client, "edit", "de", "# Trichter\n\nHand [[event:checkout]].\n", base_revision=1
@@ -191,7 +190,7 @@ async def test_edits_are_kept_and_retranslating_them_asks_first(
     refused = await translate(client, "edit", "a.md", "de", expect=409)
     assert refused["detail"]["code"] == "translation_edited"
     await translate(client, "edit", "a.md", "de", overwrite=True)
-    await run_worker(monkeypatch, ai[-1])
+    await run_worker(ai[-1])
 
     history = await client.get(
         _url("edit", "/translations/revisions"),
@@ -246,7 +245,7 @@ async def test_worker_failure_and_a_superseded_run(
     await put_doc(client, "fail", "a.md", NOTE)
     await translate(client, "fail", "a.md", "de")
     monkeypatch.setattr(llm_service, "complete", lambda *a, **k: None)
-    assert await run_worker(monkeypatch, ai[0]) == "failed"
+    assert await run_worker(ai[0]) == "failed"
     doc = await read(client, "fail", "a.md", "de")
     assert doc["lang"] is None and doc["translation_fallback"] == "failed"
     assert "request failed" in doc["translations"][0]["error"]
@@ -258,7 +257,7 @@ async def test_worker_failure_and_a_superseded_run(
     async with TestSessionLocal() as session:
         await session.execute(update(DocTranslation).values(status="ready"))
         await session.commit()
-    assert await run_worker(monkeypatch, ai[-1]) == "skipped"
+    assert await run_worker(ai[-1]) == "skipped"
 
 
 async def test_a_stuck_pending_run_can_be_asked_again(client: AsyncClient, ai: list[str]) -> None:
@@ -302,12 +301,12 @@ async def test_ai_off_and_bad_languages(
 
 
 async def test_viewers_read_translations_and_cannot_change_them(
-    client: AsyncClient, ai: list[str], monkeypatch: pytest.MonkeyPatch
+    client: AsyncClient, ai: list[str]
 ) -> None:
     await create_project(client, "roles")
     await put_doc(client, "roles", "a.md", NOTE)
     await translate(client, "roles", "a.md", "de")
-    await run_worker(monkeypatch, ai[0])
+    await run_worker(ai[0])
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as viewer:
         await register(viewer, "viewer@example.com", "Viewer")
         await add_member_by_slug("roles", "viewer@example.com", "viewer")
@@ -319,25 +318,23 @@ async def test_viewers_read_translations_and_cannot_change_them(
 
 
 async def test_deleting_the_note_deletes_its_translations(
-    client: AsyncClient, ai: list[str], monkeypatch: pytest.MonkeyPatch
+    client: AsyncClient, ai: list[str]
 ) -> None:
     await create_project(client, "del")
     await put_doc(client, "del", "a.md", NOTE)
     await translate(client, "del", "a.md", "de")
-    await run_worker(monkeypatch, ai[0])
+    await run_worker(ai[0])
     resp = await client.delete(_url("del", "/file"), params={"scope": "project", "path": "a.md"})
     assert resp.status_code == 204
     await put_doc(client, "del", "a.md", NOTE)
     assert (await get_doc(client, "del", "a.md"))["translations"] == []
 
 
-async def test_export_and_import_carry_translations(
-    client: AsyncClient, ai: list[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_export_and_import_carry_translations(client: AsyncClient, ai: list[str]) -> None:
     await create_project(client, "bundle")
     await put_doc(client, "bundle", "a.md", NOTE)
     await translate(client, "bundle", "a.md", "de")
-    await run_worker(monkeypatch, ai[0])
+    await run_worker(ai[0])
 
     exported = await client.get(_url("bundle", "/export"), params={"scope": "project"})
     files = {item["path"]: item for item in exported.json()["files"]}

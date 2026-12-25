@@ -60,6 +60,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -69,6 +70,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.adapters.bigquery import BigQueryAdapter
+from tripl.core.adapters.registry import set_adapter_factory
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import (
     FieldDefinitionType,
@@ -108,6 +110,7 @@ from tripl.tests.conformance.dataset import (
     pipeline_row_counts,
     pipeline_spike_bucket,
 )
+from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks import scan as scan_task
 from tripl.worker.tasks.metrics import detect as metrics_detect
 from tripl.worker.tasks.metrics import metric_collect
@@ -417,6 +420,21 @@ def _anomalies(
     }
 
 
+@contextmanager
+def _worker_against(
+    session_factory: sessionmaker[Session], warehouse: PipelineWarehouse
+) -> Iterator[None]:
+    """Point the worker tasks at THIS database and THIS warehouse."""
+    set_worker_session_factory(session_factory)
+    # A FRESH adapter per call: the tasks close theirs in a ``finally``.
+    set_adapter_factory(lambda _ds: warehouse.new_adapter())
+    try:
+        yield
+    finally:
+        set_worker_session_factory(None)
+        set_adapter_factory(None)
+
+
 def _run_pipeline(
     session_factory: sessionmaker[Session], warehouse: PipelineWarehouse
 ) -> PipelineRun:
@@ -425,21 +443,11 @@ def _run_pipeline(
     Nothing here re-implements what the worker does: ``run_scan``,
     ``collect_metrics``, ``collect_metric_definitions``, ``collect_fact_metrics_batch``
     and ``_recalculate_metric_anomalies`` are the shipped entrypoints. The only things
-    patched are the two seams every worker test patches — the session factory and the
-    adapter builder — so the tasks talk to THIS database and THIS warehouse.
+    replaced are the session factory and the adapter factory (``_worker_against``).
     """
     window = (PIPELINE_FROM.isoformat(), PIPELINE_TO.isoformat())
 
-    with pytest.MonkeyPatch.context() as patch:
-        for module in (scan_task, metrics_tasks, metric_collect):
-            patch.setattr(module, "_get_sync_session", session_factory)
-            # A FRESH adapter per call: the tasks close theirs in a ``finally``.
-            patch.setattr(
-                module,
-                "_build_adapter",
-                lambda _ds, _wh=warehouse: _wh.new_adapter(),  # type: ignore[misc]
-            )
-
+    with _worker_against(session_factory, warehouse):
         with session_factory() as session:
             seeded = _seed_catalog(session, warehouse)
             job = ScanJob(
@@ -549,7 +557,7 @@ def _run_pipeline(
         with session_factory() as session:
             config = session.get(ScanConfig, seeded.scan_config_id)
             assert config is not None
-            metrics_detect._recalculate_metric_anomalies(  # noqa: SLF001
+            metrics_detect._recalculate_metric_anomalies(
                 session,
                 config,
                 evaluation_start=PIPELINE_FROM,
@@ -786,7 +794,7 @@ class _BigQueryCapture:
 
     ``__init__`` is bypassed because it would construct a live ``bigquery.Client`` from
     service-account credentials — the exact thing this gate exists to not need. A fresh
-    adapter is handed out per ``_build_adapter`` call (the worker closes its adapters),
+    adapter is handed out per ``build_adapter`` call (the worker closes its adapters),
     but all of them append to ONE ``sql`` list, so the whole pipeline's output lands in
     a single place.
     """
@@ -928,15 +936,7 @@ def bq_pipeline_sql(app_db: sessionmaker[Session]) -> list[str]:
     )
     window = (PIPELINE_FROM.isoformat(), PIPELINE_TO.isoformat())
 
-    with pytest.MonkeyPatch.context() as patch:
-        for module in (scan_task, metrics_tasks, metric_collect):
-            patch.setattr(module, "_get_sync_session", app_db)
-            patch.setattr(
-                module,
-                "_build_adapter",
-                lambda _ds, _wh=warehouse: _wh.new_adapter(),  # type: ignore[misc]
-            )
-
+    with _worker_against(app_db, warehouse):
         with app_db() as session:
             seeded = _seed_catalog(session, warehouse)
             config = session.get(ScanConfig, seeded.scan_config_id)

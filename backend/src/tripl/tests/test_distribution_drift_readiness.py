@@ -13,34 +13,25 @@ builder's filters for some time; this is the missing symmetry.
 Both ends are pinned here, because the mirror can be broken from either side:
 the probe, through the endpoint the Alerting tab polls, and
 ``_get_active_distribution_drift_candidates``, called on a sync session the way
-the worker calls it. Fixtures are shared with the tests that own them rather than
-forked — ``test_alerting_scope_readiness`` for the async project/scan/readiness
-helpers, ``test_metrics_tasks`` for the sync scan-config seed.
+the worker calls it. Fixtures are shared with other tests through support modules rather than
+forked — ``_alert_scopes`` for the async project/scan/readiness
+helpers, ``_metrics_world`` for the sync scan-config seed.
 """
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
-from tripl.models import Base
 from tripl.models.distribution_drift import DistributionDrift
 from tripl.models.domain_enums import DistributionDriftBand
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
-from tripl.tests.test_alerting_scope_readiness import (
-    _add,
-    _make_project,
-    _make_scan,
-    _readiness,
-)
-from tripl.tests.test_metrics_tasks import _create_scan_config
+from tripl.tests._alert_scopes import _add, _make_project, _make_scan, _readiness
+from tripl.tests._metrics_world import _create_scan_config
 from tripl.worker.tasks.metrics import signals as metrics_signals
 
 # Three consecutive daily buckets, oldest first. The band under test and the
@@ -50,19 +41,6 @@ from tripl.worker.tasks.metrics import signals as metrics_signals
 _OLDEST = datetime(2026, 8, 19, tzinfo=UTC)
 _MIDDLE = _OLDEST + timedelta(days=1)
 _NEWEST = _OLDEST + timedelta(days=2)
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    """A sync sqlite session, as ``test_metrics_tasks`` builds it for the worker."""
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch4_readiness.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
 
 
 def _drift_row(

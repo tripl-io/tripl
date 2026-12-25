@@ -17,8 +17,8 @@ from sqlalchemy.orm import ORMExecuteState, Session
 
 from tripl.models.alert_correlation_state import AlertCorrelationState
 from tripl.services import _alerting_deliveries as deliveries
+from tripl.tests._signal_verdicts import _route_total_to_incident, _seed
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_signal_verdicts import _route_total_to_incident, _seed
 
 _Get = Callable[[Any, uuid.UUID, uuid.UUID], Awaitable[AlertCorrelationState]]
 

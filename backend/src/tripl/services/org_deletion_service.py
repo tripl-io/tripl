@@ -1,4 +1,4 @@
-"""Deleting an organization: mark it, then purge it in a Celery job (F20 PR6, critique #26).
+"""Deleting an organization: mark it, then purge it in a worker job (F20 PR6, critique #26).
 
 A cascade cannot do it. Metric-scope anomalies have no foreign key to anything
 (see ``project_service.purge_project_rows``), photo blobs live in object
@@ -20,9 +20,9 @@ reference the organization ``ON DELETE RESTRICT`` on purpose. So:
    its storage versions stay (``deleting``), so the prefix is not forgotten.
 
 The purge is idempotent: a job that died half-way is simply run again, each
-project committed as it goes. A job that ran out of retries, or a message the
-broker lost, is picked up by :func:`requeue_stranded_deletions`, run hourly by
-the ``org_delete.requeue_stranded_org_deletions`` beat task.
+project committed as it goes. A job that ran out of retries, or one that was never
+queued, is picked up by :func:`requeue_stranded_deletions`, run hourly by
+the ``org_delete.requeue_stranded_org_deletions`` scheduled task.
 """
 
 from __future__ import annotations
@@ -72,7 +72,7 @@ logger = logging.getLogger(__name__)
 _PHOTO_KIND = EventPhotoKind.photo.value
 
 #: How long a ``deleting`` organization may go untouched before the chaser
-#: queues its purge again. Above the Celery hard time limit (60 min), so a job
+#: queues its purge again. Above the task hard time limit (60 min), so a job
 #: still running is never doubled, and each purge touches the row as it goes.
 STRANDED_DELETION_GRACE = timedelta(hours=2)
 
@@ -408,7 +408,7 @@ async def _clear_org_prefix(session: AsyncSession, org_id: uuid.UUID) -> tuple[i
         except NotImplementedError:
             logger.warning("org purge: the %s photo store cannot be listed; skipped", label)
             continue
-        except Exception:  # noqa: BLE001 - retried by the next purge run
+        except Exception:  # retried by the next purge run
             logger.warning("org purge: cannot list the %s photo store", label, exc_info=True)
             failed += 1
             continue

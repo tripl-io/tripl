@@ -20,11 +20,10 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy import func, select, update
 
 from tripl.config import settings
-from tripl.main import app
 from tripl.models.api_key import ApiKey
 from tripl.models.app_setting import AppSetting
 from tripl.models.audit_log import AuditLog
@@ -38,6 +37,8 @@ from tripl.models.project import Project
 from tripl.models.project_member import ProjectMember
 from tripl.services import org_deletion_service, org_service, user_service
 from tripl.tests._members import add_org_member
+from tripl.tests._people import People
+from tripl.tests._platform_world import API, PASSWORD, new_client
 from tripl.tests._tenancy import use_multi_org
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks import org_delete
@@ -49,39 +50,8 @@ def _more_organizations(monkeypatch: pytest.MonkeyPatch) -> None:
     use_multi_org(monkeypatch)
 
 
-PASSWORD = "Password123!"
-API = "/api/v1"
 ACME = "acme"
 ACME_URL = f"{API}/orgs/{ACME}"
-
-
-def _new_client() -> AsyncClient:
-    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
-
-
-class People:
-    """``root`` registers first: owner of the default org and platform admin."""
-
-    def __init__(self) -> None:
-        self.clients: dict[str, AsyncClient] = {}
-        self.ids: dict[str, uuid.UUID] = {}
-
-    async def register(self, name: str) -> None:
-        client = _new_client()
-        resp = await client.post(
-            f"{API}/auth/register",
-            json={"email": f"{name}@example.com", "password": PASSWORD, "name": name},
-        )
-        assert resp.status_code == 201, resp.text
-        self.clients[name] = client
-        self.ids[name] = uuid.UUID(resp.json()["id"])
-
-    def __getitem__(self, name: str) -> AsyncClient:
-        return self.clients[name]
-
-    async def aclose(self) -> None:
-        for client in self.clients.values():
-            await client.aclose()
 
 
 @pytest.fixture
@@ -123,7 +93,7 @@ async def _mint_key(client: AsyncClient, prefix: str, name: str = "key") -> str:
 
 
 async def _as_key(token: str, method: str, url: str, **kwargs: Any) -> Any:
-    async with _new_client() as client:
+    async with new_client() as client:
         return await client.request(
             method, url, headers={"Authorization": f"Bearer {token}"}, **kwargs
         )
@@ -599,7 +569,7 @@ async def _invite(client: AsyncClient, email: str, role: str) -> str:
 
 
 async def _redeem(token: str) -> Any:
-    async with _new_client() as anon:
+    async with new_client() as anon:
         return await anon.post(
             f"{API}/auth/invitations/{token}/accept", json={"password": PASSWORD}
         )
@@ -768,11 +738,7 @@ def test_the_chaser_queues_a_purge_for_each_claimed_organization(
 
     queued: list[str] = []
     monkeypatch.setattr(org_deletion_service, "requeue_stranded_deletions", _claim)
-    monkeypatch.setitem(
-        org_delete.requeue_stranded_org_deletions.run.__globals__,
-        "run_with_async_worker_session",
-        _no_db,
-    )
+    monkeypatch.setattr(org_delete, "run_with_async_worker_session", _no_db)
     monkeypatch.setattr(org_delete.purge_organization, "delay", queued.append)
 
     result = org_delete.requeue_stranded_org_deletions.run()

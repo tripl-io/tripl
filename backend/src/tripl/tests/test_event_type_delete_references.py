@@ -14,8 +14,7 @@ from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_baseline import MetricBaseline
 from tripl.models.metric_breakdown_anomaly import MetricBreakdownAnomaly
 from tripl.models.release_regression import ReleaseRegression
-from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_event_delete_references import (
+from tripl.tests._event_deletes import (
     _BUCKET,
     _branch,
     _create_destination,
@@ -25,6 +24,7 @@ from tripl.tests.test_event_delete_references import (
     _Fixture,
     _seed_project,
 )
+from tripl.tests.conftest import TestSessionLocal
 
 
 def _scoped_rows(fx: _Fixture, type_id: uuid.UUID) -> list[Any]:

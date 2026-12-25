@@ -189,7 +189,7 @@ def retire_unused_variables(
     report — summed from the statements' rowcounts, not from the length of the
     plan. The two differ whenever a concurrent run got there first, and that is
     not a rare shape: the sweep is project-wide but this task is per-config, and
-    ``check_metrics_due`` dispatches every due config as an independent Celery
+    ``check_metrics_due`` dispatches every due config as an independent worker
     task with no project-level lock (its advisory lock serialises the DISPATCH
     loop, and ``_get_active_scan_jobs`` is checked per config). Two configs of
     one project on the same interval therefore run in parallel, both compute the

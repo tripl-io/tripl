@@ -8,7 +8,7 @@ import pytest
 from httpx import AsyncClient
 
 from tripl.models.domain_enums import MetricScopeType
-from tripl.tests.test_signal_verdicts import _seed
+from tripl.tests._signal_verdicts import _seed
 
 _VOLUME = {MetricScopeType.project_total, MetricScopeType.event_type, MetricScopeType.event}
 

@@ -1,6 +1,6 @@
 """``POST /branches/{id}/transfer``: move or copy diff rows onto another branch.
 
-Main is seeded by ``test_plan_branch_update_from_main._seed`` (a ``track``
+Main is seeded by ``_branch_update._seed`` (a ``track``
 type with a ``name`` field, the event ``purchase:success`` valued
 ``${currency}``, the variables ``currency`` and ``country``, the meta field
 ``team``) and cut into the branch ``feature``. Branch work is written through
@@ -28,13 +28,12 @@ from tripl.models.event_tag import EventTag
 from tripl.models.event_type import EventType
 from tripl.models.event_type_relation import EventTypeRelation
 from tripl.models.field_definition import FieldDefinition
-from tripl.models.meta_field_definition import MetaFieldDefinition
 from tripl.models.plan_branch import PlanBranch
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
 from tripl.services import plan_branch_transfer_service
-from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_plan_branch_update_from_main import (
+from tripl.tests._branch_transfer import _add_event, _add_field, _branch, _ref, _rows, _transfer
+from tripl.tests._branch_update import (
     EVENT,
     _approve_and_merge,
     _count,
@@ -45,116 +44,7 @@ from tripl.tests.test_plan_branch_update_from_main import (
     _seed,
     _url,
 )
-
-
-def _ref(entity_type: str, name: str, parent: str | None = None) -> dict[str, Any]:
-    return {"entity_type": entity_type, "name": name, "parent": parent}
-
-
-async def _branch(client: AsyncClient, slug: str, name: str) -> str:
-    resp = await client.post(f"/api/v1/projects/{slug}/branches", json={"name": name})
-    assert resp.status_code == 201, resp.text
-    return str(resp.json()["id"])
-
-
-async def _transfer(
-    client: AsyncClient,
-    slug: str,
-    source: str,
-    target: str | None,
-    mode: str,
-    *entries: dict[str, Any],
-    dry_run: bool = False,
-) -> Any:
-    return await client.post(
-        _url(slug, source, "transfer"),
-        json={
-            "target_branch_id": target,
-            "mode": mode,
-            "dry_run": dry_run,
-            "entries": list(entries),
-        },
-    )
-
-
-async def _rows(client: AsyncClient, slug: str, branch_id: str) -> set[tuple[str, str, str]]:
-    diff = (await client.get(_url(slug, branch_id, "diff"))).json()
-    return {(e["entity_type"], e["kind"], e["name"]) for e in diff["entries"]}
-
-
-async def _add_field(branch_id: str, name: str, *, event_type: str = "track") -> uuid.UUID:
-    async with TestSessionLocal() as session:
-        track = await session.scalar(
-            select(EventType).where(
-                EventType.branch_id == uuid.UUID(branch_id), EventType.name == event_type
-            )
-        )
-        assert track is not None
-        field = FieldDefinition(
-            event_type_id=track.id,
-            name=name,
-            display_name=name.title(),
-            field_type="string",
-            sensitivity="none",
-        )
-        session.add(field)
-        await session.commit()
-        return field.id
-
-
-async def _add_event(
-    project_id: uuid.UUID,
-    branch_id: str,
-    name: str,
-    *,
-    values: dict[str, str] | None = None,
-    meta: dict[str, str] | None = None,
-    tags: tuple[str, ...] = (),
-    superseded_by: uuid.UUID | None = None,
-) -> uuid.UUID:
-    branch = uuid.UUID(branch_id)
-    async with TestSessionLocal() as session:
-        track = await session.scalar(
-            select(EventType).where(EventType.branch_id == branch, EventType.name == "track")
-        )
-        assert track is not None
-        event = Event(
-            project_id=project_id,
-            branch_id=branch,
-            event_type_id=track.id,
-            name=name,
-            superseded_by_event_id=superseded_by,
-        )
-        session.add(event)
-        await session.flush()
-        for field_name, value in (values or {}).items():
-            field = await session.scalar(
-                select(FieldDefinition).where(
-                    FieldDefinition.event_type_id == track.id, FieldDefinition.name == field_name
-                )
-            )
-            assert field is not None
-            session.add(
-                EventFieldValue(
-                    event_id=event.id, field_definition_id=field.id, value=value, is_authored=True
-                )
-            )
-        for meta_name, value in (meta or {}).items():
-            meta_field = await session.scalar(
-                select(MetaFieldDefinition).where(
-                    MetaFieldDefinition.branch_id == branch, MetaFieldDefinition.name == meta_name
-                )
-            )
-            assert meta_field is not None
-            session.add(
-                EventMetaValue(
-                    event_id=event.id, meta_field_definition_id=meta_field.id, value=value
-                )
-            )
-        for tag in tags:
-            session.add(EventTag(event_id=event.id, name=tag))
-        await session.commit()
-        return event.id
+from tripl.tests.conftest import TestSessionLocal
 
 
 async def _values(event_id: uuid.UUID) -> list[str]:

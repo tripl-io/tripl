@@ -73,7 +73,7 @@ class LifecycleSweepStats:
     open_by_kind: dict[str, int] = field(default_factory=dict)
     # ``(project_id, event_id, kind)`` of every finding this run OPENED or
     # REOPENED — what the "lifecycle finding opened" notification (#259) is
-    # about. Not part of ``as_dict``: the beat result stays a count summary.
+    # about. Not part of ``as_dict``: the task result stays a count summary.
     opened_findings: list[tuple[uuid.UUID, uuid.UUID, str]] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, int]:
@@ -194,8 +194,8 @@ def compute_lifecycle_findings(
 
     ``project_id`` confines the pass to one project: a demo build reconciles
     its own findings and nobody else's. An instance-wide pass opens findings
-    that only the daily beat task turns into notifications, so one run from a
-    demo build would open a customer's finding silently and the beat would
+    that only the daily scheduled task turns into notifications, so one run from a
+    demo build would open a customer's finding silently and the scheduled run would
     then read it as already open.
     """
     now = to_utc(now)
@@ -290,7 +290,7 @@ def load_open_findings(
 
 @worker_task(name="tripl.worker.tasks.lifecycle.check_lifecycle_findings", lane="fast")
 def check_lifecycle_findings() -> dict[str, int]:
-    """Daily beat entry (``check-lifecycle-findings`` in celery_app.py)."""
+    """Daily entry (``check-lifecycle-findings`` in ``worker/app.py``)."""
     session = _get_sync_session()
     try:
         stats = compute_lifecycle_findings(session, now=datetime.now(UTC))

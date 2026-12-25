@@ -33,7 +33,7 @@ Already implemented in code:
   with documented values, source bindings, per-event overrides, drift review,
   and scan exclusion;
 - ClickHouse, BigQuery, Databricks, Snowflake, Redshift, Greenplum, Trino, Athena, and PostgreSQL data sources and scan configs;
-- async scan pipeline via Celery + RabbitMQ;
+- async scan pipeline via a PostgreSQL-backed job queue and worker;
 - auto-generated events/properties from cardinality and JSON-path analysis;
 - event metrics plus a SQL/fact/event-composition metrics catalog;
 - anomaly detection for project total, event type, event, and metric scopes;
@@ -57,8 +57,7 @@ Backend:
 - SQLAlchemy async + `asyncpg`
 - Alembic
 - PostgreSQL
-- Celery `5.x`
-- RabbitMQ
+- a PostgreSQL job queue with its own worker (`python -m tripl.worker`)
 - `clickhouse-connect`
 - `statsmodels` for anomaly logic
 
@@ -87,7 +86,7 @@ Every published port of the dev stack is bound to `127.0.0.1`.
 Important runtime facts:
 - Warehouses (ClickHouse, BigQuery, Databricks, Snowflake, Redshift, Greenplum, Trino, Athena, PostgreSQL) are external. The repo does not run them in Compose.
 - `api` runs `alembic upgrade head` before `uvicorn`.
-- Celery beat schedules event/catalog metric due-checks every 5 minutes (300s),
+- The worker's scheduler runs event/catalog metric due-checks every 5 minutes (300s),
   implementation-ticket sync every 5 minutes, and stranded embedding recovery
   every 15 minutes.
 - API health endpoint is `GET /health`.
@@ -135,7 +134,7 @@ Observability:
 - `LOG_LEVEL`, `LOG_JSON`, `REQUEST_ID_HEADER`.
 
 Practical notes:
-- `SYNC_DATABASE_URL` is used by Celery tasks and other sync SQLAlchemy code paths.
+- `SYNC_DATABASE_URL` is used by worker tasks and other sync SQLAlchemy code paths.
 - The app refuses to start in non-debug mode with an empty/invalid `ENCRYPTION_KEY`, no resolvable CORS origin, or `SESSION_COOKIE_SECURE=false`. See `Settings.assert_production_ready()`.
 - Keep `.env.example`, Compose env, and app settings synchronized.
 
@@ -186,7 +185,7 @@ Backend layers:
 - `backend/src/tripl/worker/tasks`: async task entrypoints.
 - `backend/src/tripl/core/analyzers`: scan/anomaly analysis logic.
 - `backend/src/tripl/core/adapters`: analytics DB (warehouse) adapters — ClickHouse, BigQuery, Databricks, Snowflake, PostgreSQL (with its Greenplum and Redshift dialect subclasses in `greenplum.py` / `redshift.py`), Trino (`trino*.py`) and Athena (`athena*.py`, a subclass of the Trino adapter).
-- `backend/src/tripl/tests`: backend tests.
+- `backend/src/tripl/tests`: backend tests. `test_architecture.py` enforces which layer may import which; `_architecture_allowlist.py` next to it only shrinks.
 
 Frontend layers:
 - `frontend/src/App.tsx`: route table.
@@ -433,7 +432,7 @@ Main pages:
 Scan flow:
 1. A `ScanConfig` points to a `DataSource` and query.
 2. API creates a `ScanJob`.
-3. Celery task `tripl.worker.tasks.scan.run_scan` executes.
+3. Worker task `tripl.worker.tasks.scan.run_scan` executes.
 4. Adapter connects to the configured warehouse (ClickHouse, BigQuery, Databricks, Snowflake, Redshift, Greenplum, Trino, Athena, or PostgreSQL).
 5. Cardinality/JSON-path analysis decides low-cardinality vs variable-like
    fields; bindings and name/group rules resolve stable identities.
@@ -442,14 +441,14 @@ Scan flow:
 7. Job summary is written back to `ScanJob.result_summary`.
 
 Metrics flow:
-1. Beat schedules `tripl.worker.tasks.metrics.check_metrics_due` every 5 minutes (300s).
+1. The scheduler enqueues `tripl.worker.tasks.metrics.check_metrics_due` every 5 minutes (300s).
 2. Due scan configs trigger collection.
 3. Metrics are collected into `event_metrics`.
 4. Anomalies are recalculated and persisted.
 5. Alert deliveries may be created for matched rules.
 
 Catalog metrics flow:
-1. Beat schedules `check_metric_definitions_due` every 5 minutes.
+1. The scheduler enqueues `check_metric_definitions_due` every 5 minutes.
 2. SQL metrics query their source; fact metrics batch compatible aggregates by
    fact table; event-composition metrics reuse event series.
 3. Values/breakdowns are written to `metric_values` tables.
@@ -460,17 +459,17 @@ Branch flow:
 2. Merge policy, ownership approvals, conflicts, and explicit resolutions gate
    the three-way merge.
 3. Merge refreshes search and can best-effort create a Jira implementation
-   ticket; beat polls ticket completion every 5 minutes.
+   ticket; a scheduled task polls ticket completion every 5 minutes.
 
 Search flow:
 1. Plan/metric/fact-table mutations incrementally refresh `search_documents`.
 2. Keyword search is always available; optional embeddings add semantic rank.
-3. Beat requeues stranded embedding batches every 15 minutes.
+3. A scheduled task requeues stranded embedding batches every 15 minutes.
 
 Alert flow:
 1. Metrics/anomaly pipeline identifies matched alert-rule conditions.
 2. `AlertDelivery` and `AlertDeliveryItem` records are created.
-3. Celery task `tripl.worker.tasks.alerts.send_alert_delivery` sends to destination.
+3. Worker task `tripl.worker.tasks.alerts.send_alert_delivery` sends to destination.
 4. Delivery status becomes `pending`, `sent`, or `failed`.
 
 Current alert channel support:
@@ -549,7 +548,8 @@ If the task is about metrics or anomaly detection:
 - `backend/src/tripl/models/event_metric.py`
 - `backend/src/tripl/models/metric_anomaly.py`
 - `backend/src/tripl/tests/test_metrics_api.py`
-- `backend/src/tripl/tests/test_metrics_tasks.py`
+- `backend/src/tripl/tests/test_collect_metrics_job.py`, `test_collection_dispatch.py`,
+  `test_metric_anomaly_recalculation.py`
 - `backend/src/tripl/tests/test_anomaly_detector.py`
 - `backend/src/tripl/tests/test_project_anomaly_settings.py`
 - detector dry run (Preview impact on the Detection settings tab; scores the saved and a
@@ -574,7 +574,7 @@ If the task is about alerting:
 - `backend/src/tripl/alert_templates.py`
 - `backend/src/tripl/alerting_validation.py`
 - `backend/src/tripl/models/alert_*.py`
-- `backend/src/tripl/tests/test_alerting.py`
+- `backend/src/tripl/tests/test_alert_*.py`
 - `frontend/src/pages/alerting/`
 - `frontend/src/api/alerting.ts`
 
@@ -604,7 +604,7 @@ If the task is about search or AI:
 
 Project-specific expectations:
 - keep FastAPI routers thin; business rules go in services;
-- use Celery for heavy, retryable, or scheduled analytics work;
+- use worker tasks for heavy, retryable, or scheduled analytics work;
 - prefer extending existing adapters/analyzers/tasks rather than inventing parallel paths;
 - preserve async request paths; sync DB access is already used inside worker tasks and is acceptable there;
 - keep frontend API wrappers typed through `frontend/src/types/index.ts`;
@@ -616,10 +616,10 @@ Project-specific expectations:
 - **update the docs when you change files**: any change to behavior, the HTTP API, config/env, or a user-facing feature must update the documentation site under `website/docs/` in the SAME change; run `make sync-types` when the HTTP API changed.
 
 Operational assumptions to preserve unless intentionally changing them:
-- RabbitMQ is the Celery broker.
+- The job queue lives in PostgreSQL (`worker_jobs`); there is no message broker. A job is held under a lease (`worker_lease_seconds`) and re-claimed after a lost one, at most `worker_max_lost_leases` times, so tasks must be safe to re-run.
 - PostgreSQL is the system of record for catalog, metrics, anomalies, and alert deliveries.
 - Warehouses (ClickHouse, BigQuery, Databricks, Snowflake, Redshift, Greenplum, Trino, Athena, PostgreSQL) are read from external data sources and are not the app database.
-- API, worker, and beat should all be runnable together via Compose.
+- API and worker should both be runnable together via Compose.
 
 ## Commands
 
@@ -651,7 +651,7 @@ Frontend:
 Backend tests do **not** touch Postgres. `backend/src/tripl/tests/conftest.py`
 hardcodes an in-memory SQLite engine (`sqlite+aiosqlite:///:memory:`) and
 overrides the app's session dependency, so `uv run pytest` needs no Postgres,
-RabbitMQ, Redis, warehouse, or compose stack — and no `alembic upgrade`
+Redis, warehouse, or compose stack — and no `alembic upgrade`
 beforehand. Frontend Vitest suites likewise mock all HTTP; no backend needs
 to be running.
 

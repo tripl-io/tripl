@@ -83,12 +83,8 @@ def _join_sections(texts: list[str], footer: str) -> str:
     bind=True,
     lane="fast",
 )
-def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object]:
+def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object]:  # noqa: C901, PLR0915
     """Send one message per (destination, message format) for a flushed digest."""
-    # Deferred, like maintenance.py's: celery_app imports this module from its
-    # own bottom-of-file task registration, which can be reached from a
-    # partially-initialized ``tripl.worker.tasks.alerts``, and a module-level
-    # ``from ...alerts import x`` at that moment raises.
     from tripl.worker.tasks.alerts import (
         _assert_destination_enabled,
         _assert_destination_still_enabled,
@@ -130,9 +126,9 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
             .scalars()
             .all()
         )
-        # Same acks-late idempotency as the single-delivery task: a worker
-        # SIGKILLed after a successful send but before its commit gets this task
-        # re-queued, and the members that did commit must not be re-sent.
+        # Same idempotency as the single-delivery task: a child that dies
+        # after a successful send but before its commit loses its lease and the
+        # job is re-claimed, and the members that did commit must not be re-sent.
         pending = [
             delivery for delivery in deliveries if delivery.status != AlertDeliveryStatus.sent.value
         ]
@@ -272,7 +268,7 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
                     snapshot["ai_explanation"] = ai_explanation
                 delivery.payload_snapshot = snapshot
                 groups[(delivery.destination_id, message_format)].append((delivery, text))
-            except Exception as exc:  # noqa: BLE001 — recorded per row below
+            except Exception as exc:  # recorded per row below
                 # NOT finalized here. `_finalize_failed`-style handling starts
                 # with a rollback, which would discard the uncommitted snapshot
                 # writes of every delivery already prepared in this loop and
@@ -388,7 +384,7 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
                         f"Destination type {destination.type} is not combinable; "
                         "it must be dispatched per delivery"
                     )
-            except Exception as exc:  # noqa: BLE001 — recorded per row below
+            except Exception as exc:  # recorded per row below
                 logger.exception(
                     "Failed to send digest to destination %s (%s)", destination_id, message_format
                 )

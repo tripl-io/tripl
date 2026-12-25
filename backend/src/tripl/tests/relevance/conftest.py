@@ -151,7 +151,7 @@ async def relevance_engine() -> AsyncIterator[AsyncEngine]:
             await conn.execute(text("SELECT 1"))
     # Any connect failure at all means "no server here", which is a skip locally
     # and a hard failure in CI — never a test error.
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         await engine.dispose()
         unavailable(f"{_PG_HOST}:{_PG_PORT}/{_PG_DB}: {exc!r}")
 

@@ -27,8 +27,8 @@ from tripl.models.chart_annotation import ChartAnnotation
 from tripl.models.domain_enums import SignalTriageAction
 from tripl.models.signal_triage import SignalTriage
 from tripl.services import project_service, signal_triage_service
+from tripl.tests._signal_triage import _BUCKET, _project_id, _seed
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_signal_triage import _BUCKET, _project_id, _seed
 
 pytestmark = pytest.mark.asyncio
 

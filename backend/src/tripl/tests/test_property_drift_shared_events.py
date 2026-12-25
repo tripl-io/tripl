@@ -7,13 +7,12 @@ alert on it. A config that does not find it leaves another config's row alone.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import create_engine, select
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 import tripl.worker.app  # noqa: F401  (import-order side effect, see test_property_drift_alerts)
 from tripl.core.property_drift import (
@@ -22,7 +21,6 @@ from tripl.core.property_drift import (
     settle_type_findings,
     type_findings,
 )
-from tripl.models import Base
 from tripl.models.data_source import DataSource
 from tripl.models.event import Event
 from tripl.models.event_type import EventType
@@ -31,7 +29,6 @@ from tripl.models.property_drift import PropertyDrift
 from tripl.models.scan_config import ScanConfig
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
-from tripl.tests._sqlite import enable_sqlite_foreign_keys
 from tripl.worker.tasks.metrics.signals import _get_active_property_drift_candidates
 from tripl.worker.tasks.notification_producers import _property_drift_drafts
 
@@ -87,68 +84,63 @@ class _World:
 
 
 @pytest.fixture
-def world() -> Iterator[_World]:
-    engine = create_engine("sqlite:///:memory:")
-    enable_sqlite_foreign_keys(engine)
-    Base.metadata.create_all(engine)
-    with sessionmaker(engine, expire_on_commit=False)() as session:
-        project = Project(id=uuid.uuid4(), name="Shared", slug="shared", description="")
-        source = DataSource(
+def world(sync_session: Session) -> _World:
+    project = Project(id=uuid.uuid4(), name="Shared", slug="shared", description="")
+    source = DataSource(
+        id=uuid.uuid4(),
+        name="wh",
+        db_type="clickhouse",
+        host="localhost",
+        port=9000,
+        database_name="db",
+        username="u",
+    )
+    sync_session.add_all([project, source])
+    sync_session.flush()
+    event_type = EventType(
+        id=uuid.uuid4(), project_id=project.id, name="track", display_name="Track"
+    )
+    scan_a, scan_b = (
+        ScanConfig(
             id=uuid.uuid4(),
-            name="wh",
-            db_type="clickhouse",
-            host="localhost",
-            port=9000,
-            database_name="db",
-            username="u",
+            project_id=project.id,
+            data_source_id=source.id,
+            name=name,
+            base_query="SELECT 1",
         )
-        session.add_all([project, source])
-        session.flush()
-        event_type = EventType(
-            id=uuid.uuid4(), project_id=project.id, name="track", display_name="Track"
+        for name in ("ios", "android")
+    )
+    listed, unlisted = (
+        Variable(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            name=name,
+            source_name=f"payload.{name}",
+            variable_type="number",
+            description="Typed by hand",
+            bindings=[f"payload.{name}"],
+            excluded_from_scans=False,
         )
-        scan_a, scan_b = (
-            ScanConfig(
-                id=uuid.uuid4(),
-                project_id=project.id,
-                data_source_id=source.id,
-                name=name,
-                base_query="SELECT 1",
-            )
-            for name in ("ios", "android")
+        for name in ("seats", "plan")
+    )
+    sync_session.add_all([event_type, scan_a, scan_b, listed, unlisted])
+    sync_session.flush()
+    event = Event(
+        id=uuid.uuid4(), project_id=project.id, event_type_id=event_type.id, name="signup"
+    )
+    sync_session.add(event)
+    sync_session.flush()
+    sync_session.add(
+        VariableEventValueOverride(
+            project_id=project.id,
+            branch_id=listed.branch_id,
+            variable_id=listed.id,
+            event_id=event.id,
+            required=True,
         )
-        listed, unlisted = (
-            Variable(
-                id=uuid.uuid4(),
-                project_id=project.id,
-                name=name,
-                source_name=f"payload.{name}",
-                variable_type="number",
-                description="Typed by hand",
-                bindings=[f"payload.{name}"],
-                excluded_from_scans=False,
-            )
-            for name in ("seats", "plan")
-        )
-        session.add_all([event_type, scan_a, scan_b, listed, unlisted])
-        session.flush()
-        event = Event(
-            id=uuid.uuid4(), project_id=project.id, event_type_id=event_type.id, name="signup"
-        )
-        session.add(event)
-        session.flush()
-        session.add(
-            VariableEventValueOverride(
-                project_id=project.id,
-                branch_id=listed.branch_id,
-                variable_id=listed.id,
-                event_id=event.id,
-                required=True,
-            )
-        )
-        session.commit()
-        yield _World(session, listed, unlisted, event, scan_a, scan_b)
-    engine.dispose()
+    )
+    sync_session.commit()
+    return _World(sync_session, listed, unlisted, event, scan_a, scan_b)
 
 
 # Past the grace a type change waits out, so an agreeing scan may clear it.

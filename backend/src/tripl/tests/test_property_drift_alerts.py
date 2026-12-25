@@ -17,14 +17,12 @@ reaches the same places a value drift does:
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import create_engine, select, update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 import tripl.worker.app  # noqa: F401  (import-order side effect, see test_rule_replay_sources)
@@ -38,7 +36,6 @@ from tripl.alerting_property_drift import (
     property_drift_sample,
     property_drift_scope_name,
 )
-from tripl.models import Base
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination
@@ -291,16 +288,6 @@ def test_an_event_filter_narrows_per_event_drifts_and_passes_type_changes() -> N
 # --- the worker: candidates, dispatch, bell ---------------------------------------
 
 
-@pytest.fixture
-def factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'property_drift_alerts.db'}")
-    Base.metadata.create_all(engine)
-    try:
-        yield sessionmaker(engine, expire_on_commit=False)
-    finally:
-        engine.dispose()
-
-
 def _seed(session: Session, *, include_property_drifts: bool = True) -> dict[str, Any]:
     project = Project(id=uuid.uuid4(), name="Shop", slug=f"shop-{uuid.uuid4().hex[:6]}")
     data_source = DataSource(
@@ -453,8 +440,10 @@ def _seed(session: Session, *, include_property_drifts: bool = True) -> dict[str
     }
 
 
-def test_candidates_are_the_active_rows_of_this_scan(factory: sessionmaker[Session]) -> None:
-    with factory() as session:
+def test_candidates_are_the_active_rows_of_this_scan(
+    sync_session_factory: sessionmaker[Session],
+) -> None:
+    with sync_session_factory() as session:
         world = _seed(session)
         candidates = _get_active_property_drift_candidates(session, world["config"])
         assert list(candidates) == [(SCOPE_PROPERTY_DRIFT, str(world["missing"].id))]
@@ -483,14 +472,14 @@ def _mark_sent(factory: sessionmaker[Session], delivery_ids: list[uuid.UUID]) ->
         session.commit()
 
 
-def test_dispatch_alerts_once_per_drift(factory: sessionmaker[Session]) -> None:
-    with factory() as session:
+def test_dispatch_alerts_once_per_drift(sync_session_factory: sessionmaker[Session]) -> None:
+    with sync_session_factory() as session:
         world = _seed(session)
     config_id = world["config"].id
     for _ in range(3):
-        _mark_sent(factory, _collect(factory, config_id))
+        _mark_sent(sync_session_factory, _collect(sync_session_factory, config_id))
 
-    with factory() as session:
+    with sync_session_factory() as session:
         items = list(
             session.execute(
                 select(AlertDeliveryItem).where(
@@ -508,14 +497,16 @@ def test_dispatch_alerts_once_per_drift(factory: sessionmaker[Session]) -> None:
         assert item.sample_value == "on 40% of rows, required on 95%"
 
 
-def test_rules_without_the_toggle_get_nothing(factory: sessionmaker[Session]) -> None:
-    with factory() as session:
+def test_rules_without_the_toggle_get_nothing(sync_session_factory: sessionmaker[Session]) -> None:
+    with sync_session_factory() as session:
         world = _seed(session, include_property_drifts=False)
-    assert _collect(factory, world["config"].id) == []
+    assert _collect(sync_session_factory, world["config"].id) == []
 
 
-def test_watchers_of_the_event_hear_once_per_drift(factory: sessionmaker[Session]) -> None:
-    with factory() as session:
+def test_watchers_of_the_event_hear_once_per_drift(
+    sync_session_factory: sessionmaker[Session],
+) -> None:
+    with sync_session_factory() as session:
         world = _seed(session)
         anna = User(id=uuid.uuid4(), email="anna@example.com", name="Anna", password_hash="x")
         session.add(anna)

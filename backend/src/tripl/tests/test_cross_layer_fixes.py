@@ -28,22 +28,21 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import create_engine
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.orm import sessionmaker
 
 from tripl.alerting_validation import validate_sender_address
-from tripl.models import Base
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.alert_rule import AlertRule
+from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import MetricScopeType
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.schemas.alerting import AlertDestinationCreate, AlertDestinationUpdate
 from tripl.schemas.app_settings import EmailSettingsUpdate
 from tripl.services import alerting_service
+from tripl.tests._sqlite import add_parents_first, enable_sqlite_foreign_keys
 from tripl.worker.tasks import alerts as alerts_task
 from tripl.worker.tasks.alerts import _claim_delivery
 from tripl.worker.tasks.maintenance import STRANDED_DELIVERY_MINUTES
@@ -59,10 +58,6 @@ def _seed_failed_delivery(session, *, slug: str, claimed_at: datetime) -> uuid.U
     ``get_delivery`` — which ``retry_delivery`` returns through — inner-joins the
     destination, the rule and the scan config, so all three have to exist or the
     retry 404s for a reason that has nothing to do with what is under test.
-
-    Foreign keys are deliberately NOT enforced on this engine (unlike
-    ``conftest``'s), which is what lets ``data_source_id`` be a bare id: a
-    DataSource row would add a fourth table to keep in step for no assertion.
     """
     project = Project(
         id=uuid.uuid4(),
@@ -70,9 +65,19 @@ def _seed_failed_delivery(session, *, slug: str, claimed_at: datetime) -> uuid.U
         slug=slug,
         description="",
     )
+    data_source = DataSource(
+        id=uuid.uuid4(),
+        name="Crosslane DS",
+        db_type="clickhouse",
+        host="localhost",
+        port=8123,
+        database_name="default",
+        username="default",
+        password_encrypted="",
+    )
     scan_config = ScanConfig(
         id=uuid.uuid4(),
-        data_source_id=uuid.uuid4(),
+        data_source_id=data_source.id,
         project_id=project.id,
         name="Crosslane Scan",
         base_query="SELECT * FROM events",
@@ -125,12 +130,16 @@ def _seed_failed_delivery(session, *, slug: str, claimed_at: datetime) -> uuid.U
         percent_delta=200,
         correlation_group_id=uuid.uuid4(),
     )
-    session.add_all([project, scan_config, destination, rule, delivery, item])
+    add_parents_first(
+        session, [project, data_source, scan_config, destination, rule, delivery, item]
+    )
     return delivery.id
 
 
 @pytest.mark.asyncio
-async def test_retry_hands_the_send_task_a_row_it_can_claim(tmp_path, monkeypatch) -> None:
+async def test_retry_hands_the_send_task_a_row_it_can_claim(
+    sync_db_path, sync_session_factory, monkeypatch
+) -> None:
     """Retry must not report success over a send that cannot happen.
 
     ``alerts._claim_delivery`` is a compare-and-set that refuses a `pending` row
@@ -145,7 +154,7 @@ async def test_retry_hands_the_send_task_a_row_it_can_claim(tmp_path, monkeypatc
     ``services/_alerting_deliveries.retry_delivery`` and ``_claim_delivery``
     returns False here, with the two assertions above it still passing — which
     is precisely why this is worth a test. It is the same assertion, on the same
-    line of reasoning, that ``test_alerting`` makes for the reaper's failed arm;
+    line of reasoning, that ``test_alert_delivery_requeue`` makes for the reaper's failed arm;
     the two flips have to agree.
 
     NOT a live bug today, and the fix is not sold as one. Every send path
@@ -160,15 +169,13 @@ async def test_retry_hands_the_send_task_a_row_it_can_claim(tmp_path, monkeypatc
     having run, which is the reason ``maintenance.py`` gives for its own copy.
     """
     slug = "crosslane-retry"
-    db_path = tmp_path / "crosslane_retry.db"
     now = datetime.now(UTC)
     # Comfortably inside the horizon: a lease no send task would be allowed to
     # take. Measured off the constant so a change to it moves this with it.
     held_at = now - timedelta(minutes=max(1, STRANDED_DELIVERY_MINUTES // 3))
 
-    async_engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
-    async with async_engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+    async_engine = create_async_engine(f"sqlite+aiosqlite:///{sync_db_path}")
+    enable_sqlite_foreign_keys(async_engine.sync_engine)
     session_local = async_sessionmaker(async_engine, expire_on_commit=False)
 
     enqueued: list[str] = []
@@ -178,11 +185,12 @@ async def test_retry_hands_the_send_task_a_row_it_can_claim(tmp_path, monkeypatc
         lambda delivery_id: enqueued.append(delivery_id),
     )
 
+    with sync_session_factory() as session:
+        delivery_id = _seed_failed_delivery(session, slug=slug, claimed_at=held_at)
+        session.commit()
+
     try:
         async with session_local() as session:
-            delivery_id = _seed_failed_delivery(session, slug=slug, claimed_at=held_at)
-            await session.commit()
-
             retried = await alerting_service.retry_delivery(session, slug, delivery_id)
 
         assert retried.status == AlertDeliveryStatus.pending
@@ -192,9 +200,7 @@ async def test_retry_hands_the_send_task_a_row_it_can_claim(tmp_path, monkeypatc
         await async_engine.dispose()
 
     # The worker side, on the row Retry actually left behind.
-    engine = create_engine(f"sqlite:///{db_path}")
-    factory = sessionmaker(engine, expire_on_commit=False)
-    with factory() as session:
+    with sync_session_factory() as session:
         delivery = session.get(AlertDelivery, delivery_id)
         assert delivery is not None
         assert delivery.status == AlertDeliveryStatus.pending.value
@@ -207,9 +213,6 @@ async def test_retry_hands_the_send_task_a_row_it_can_claim(tmp_path, monkeypatc
             "Retry left a live lease on the row it re-enqueued, so the send task "
             "it just dispatched returns 'already_claimed' and nothing is sent"
         )
-
-    Base.metadata.drop_all(engine)
-    engine.dispose()
 
 
 # ---------------------------------------------------------------------------

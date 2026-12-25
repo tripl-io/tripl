@@ -41,8 +41,8 @@ from tripl.main import app
 from tripl.middleware import SecurityHeadersMiddleware
 from tripl.services import safe_http, telemetry_service, user_service
 from tripl.services._alerting_test_send import classify_test_send_error
+from tripl.tests._smtp_stub import _install_stub_transport
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_alerts_channels import _install_stub_transport
 from tripl.worker.tasks import alerts_channels
 from tripl.worker.tasks.implementation_tickets import _is_transient_tracker_error
 

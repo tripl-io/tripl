@@ -26,59 +26,12 @@ from tripl.models.alert_rule_state import AlertRuleState
 from tripl.models.event_metric import EventMetric
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.services.demo.builders.plan import _META_FIELD_SPECS
+from tripl.tests._signal_projects import _project_with_scan
 from tripl.tests.conftest import TestSessionLocal
 
 # --------------------------------------------------------------------------- #
 # Shared setup
 # --------------------------------------------------------------------------- #
-
-
-async def _project_with_scan(
-    client: AsyncClient, slug: str, *, interval: str | None = None
-) -> dict[str, str]:
-    """Project + event type + event + scan config; returns their ids."""
-    created = await client.post("/api/v1/projects", json={"name": slug, "slug": slug})
-    assert created.status_code == 201, created.text
-    event_type = await client.post(
-        f"/api/v1/projects/{slug}/event-types",
-        json={"name": "page_view", "display_name": "Page View"},
-    )
-    assert event_type.status_code == 201, event_type.text
-    event_type_id = event_type.json()["id"]
-    event = await client.post(
-        f"/api/v1/projects/{slug}/events",
-        json={"event_type_id": event_type_id, "name": "Landing Viewed", "status": "implemented"},
-    )
-    assert event.status_code == 201, event.text
-    data_source = await client.post(
-        "/api/v1/data-sources",
-        json={
-            "name": f"Warehouse {slug}",
-            "db_type": "clickhouse",
-            "host": "localhost",
-            "port": 8123,
-            "database_name": "analytics",
-            "username": "default",
-            "password": "",
-        },
-    )
-    assert data_source.status_code == 201, data_source.text
-    scan_body: dict[str, object] = {
-        "data_source_id": data_source.json()["id"],
-        "name": "Production scan",
-        "base_query": "SELECT 1",
-    }
-    if interval is not None:
-        scan_body["interval"] = interval
-    scan = await client.post(f"/api/v1/projects/{slug}/scans", json=scan_body)
-    assert scan.status_code == 201, scan.text
-    project = await client.get(f"/api/v1/projects/{slug}")
-    return {
-        "project_id": project.json()["id"],
-        "event_type_id": event_type_id,
-        "event_id": event.json()["id"],
-        "scan_config_id": scan.json()["id"],
-    }
 
 
 async def _destination_and_rule(

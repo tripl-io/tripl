@@ -245,7 +245,7 @@ def _move_superseded_pointers(session: Session, *, source: Event, target: Event)
     ``target.superseded_by_event_id = target.id`` — an event that says "send this
     instead: itself". Nothing at the database level stops it:
     ``models/event.py``'s column is a plain FK with ON DELETE SET NULL and
-    c3a81f6d40b2 adds no CHECK. The damage outlives the merge, because the event
+    no CHECK forbids it. The damage outlives the merge, because the event
     form re-sends ``superseded_by_event_id`` on every save while an event is
     deprecated, so ``_resolve_successor`` then answers 400 on every save until
     the event is un-deprecated. The target's stated successor is being merged

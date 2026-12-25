@@ -10,17 +10,14 @@ completed on read (critique #21).
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime
-from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import create_engine, select
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from tripl.alert_templates import ALERT_MESSAGE_FORMAT_PLAIN, validate_template_configuration
-from tripl.models import Base
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_destination import AlertDestination
 from tripl.models.alert_rule import AlertRule
@@ -123,17 +120,6 @@ def test_org_slug_is_a_template_variable_beside_project_slug() -> None:
     )
     # project_slug is not repurposed: it stays the bare project slug.
     assert message == f"{ACME}|web"
-
-
-@pytest.fixture
-def sync_session(tmp_path: Path) -> Iterator[Session]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'links.db'}")
-    Base.metadata.create_all(engine)
-    try:
-        with sessionmaker(engine, expire_on_commit=False)() as session:
-            yield session
-    finally:
-        engine.dispose()
 
 
 def _acme_project_sync(session: Session, slug: str = "web") -> Project:

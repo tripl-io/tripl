@@ -335,7 +335,7 @@ def _get_visible_signal_scope_keys(
       nothing is right. Passing the re-check's arguments here would make
       ``signals_removed`` stop naming a scope whose signal the page still lists,
       which is the opposite of what this docstring promises above. Pinned by
-      ``test_metrics_tasks.test_an_aged_ongoing_outage_leaves_the_run_delta_but_not_alerting``
+      ``test_an_aged_ongoing_outage_leaves_the_run_delta_but_not_alerting``
       so the next person to "unify" the two has to read this paragraph first.
 
     Within its own scan's event scopes it classifies by exactly the page's rule,

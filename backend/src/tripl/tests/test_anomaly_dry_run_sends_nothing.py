@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.notification import Notification
 from tripl.tests._anomaly_dry_run_support import run_new_job, seeded_database
-from tripl.tests.test_detect_scoring_parity import _Fixture
+from tripl.tests._scoring_series import _Fixture
 from tripl.worker.queue import set_enqueue_observer
 from tripl.worker.tasks import alert_owner_notify, alerts
 from tripl.worker.tasks.metrics import dispatch

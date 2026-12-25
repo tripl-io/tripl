@@ -18,18 +18,11 @@ import pytest
 from sqlalchemy import update
 
 from tripl.models.user import User
+from tripl.tests._password_resets import NEW_PASSWORD, _confirm, _login, _mint, _set_role, _token
+from tripl.tests._people import People
+from tripl.tests._platform_world import PASSWORD
 from tripl.tests._tenancy import use_multi_org
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_prelaunch_password_reset_links import (
-    NEW_PASSWORD,
-    PASSWORD,
-    People,
-    _confirm,
-    _login,
-    _mint,
-    _set_role,
-    _token,
-)
 
 API = "/api/v1"
 

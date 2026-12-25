@@ -23,7 +23,7 @@ from tripl.tests._anomaly_dry_run_support import (
     run_new_job,
     seeded_database,
 )
-from tripl.tests.test_detect_scoring_parity import _Fixture
+from tripl.tests._scoring_series import _Fixture
 from tripl.worker.tasks.metrics import detect as metrics_detect
 from tripl.worker.tasks.metrics import dry_run
 

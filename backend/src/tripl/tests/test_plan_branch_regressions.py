@@ -10,23 +10,25 @@ from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.config import settings
-from tripl.models import Base
 from tripl.models.event import Event
 from tripl.models.event_photo import EventPhoto
 from tripl.models.event_photo_comment import EventPhotoComment
+from tripl.models.project import Project
 from tripl.services._plan_branch_renames import pair_renames
 from tripl.storage.photo_storage import reset_photo_storage
-from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_plan_branches import (
+from tripl.tests._branch_events import _ask, _branch_track_id, _create_event
+from tripl.tests._catalog_seed import add_event
+from tripl.tests._plan_branches import (
     _approve_and_merge,
     _create_branch,
     _main_branch_id,
     _seed_plan,
 )
+from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks import maintenance
 
 # --- a main-side rename is not a branch rename ---------------
@@ -125,30 +127,6 @@ async def test_merging_an_unrelated_branch_keeps_mains_retire_and_promote(
 
 
 # --- deleting a branch row keeps the thread its twin shows ---
-
-
-async def _branch_track_id(client: AsyncClient, slug: str, branch_id: str, name: str) -> str:
-    listed = await client.get(f"/api/v1/projects/{slug}/event-types?branch={branch_id}")
-    return str(next(et["id"] for et in listed.json() if et["name"] == name))
-
-
-async def _create_event(
-    client: AsyncClient, slug: str, et_id: str, name: str, *, branch_id: str | None = None
-) -> str:
-    query = f"?branch={branch_id}" if branch_id else ""
-    created = await client.post(
-        f"/api/v1/projects/{slug}/events{query}", json={"event_type_id": et_id, "name": name}
-    )
-    assert created.status_code == 201, created.text
-    return str(created.json()["id"])
-
-
-async def _ask(client: AsyncClient, slug: str, event_id: str, body: str, **extra: str) -> str:
-    resp = await client.post(
-        f"/api/v1/projects/{slug}/events/{event_id}/comments", json={"body": body, **extra}
-    )
-    assert resp.status_code == 201, resp.text
-    return str(resp.json()["id"])
 
 
 async def _thread_ids(client: AsyncClient, slug: str, event_id: str) -> set[str]:
@@ -307,23 +285,16 @@ async def test_deleting_a_branch_only_event_with_no_twin_still_drops_its_thread(
 
 @pytest.fixture
 def sweep_env(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, sync_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[tuple[Path, sessionmaker[Session]]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'sweep.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
     root = tmp_path / "photos"
     root.mkdir()
-    monkeypatch.setattr(maintenance, "_get_sync_session", factory)
     monkeypatch.setattr(settings, "photo_local_dir", str(root))
     monkeypatch.setattr(settings, "gcs_photo_bucket", "")
     monkeypatch.setattr(settings, "photo_orphan_sweep_grace_hours", 24)
     reset_photo_storage()
-    try:
-        yield root, factory
-    finally:
-        reset_photo_storage()
-        engine.dispose()
+    yield root, sync_session_factory
+    reset_photo_storage()
 
 
 def _write(root: Path, key: str, *, age_hours: float) -> Path:
@@ -339,7 +310,12 @@ def test_the_sweep_deletes_only_old_unreferenced_photo_blobs(
     sweep_env: tuple[Path, sessionmaker[Session]],
 ) -> None:
     root, factory = sweep_env
-    event_id = uuid.uuid4()
+    with factory() as session:
+        project = Project(name="Photos", slug="photos", description="")
+        session.add(project)
+        session.flush()
+        event_id = add_event(session, project.id).id
+        session.commit()
     orphan = _write(root, f"events/{event_id}/orphan.jpg", age_hours=48)
     referenced = _write(root, f"events/{event_id}/kept.jpg", age_hours=48)
     fresh = _write(root, f"events/{event_id}/uploading.jpg", age_hours=1)
@@ -349,7 +325,7 @@ def test_the_sweep_deletes_only_old_unreferenced_photo_blobs(
         session.add(
             EventPhoto(
                 id=uuid.uuid4(),
-                project_id=uuid.uuid4(),
+                project_id=project.id,
                 event_id=event_id,
                 original_filename="kept.jpg",
                 content_type="image/jpeg",
@@ -379,7 +355,9 @@ def test_the_sweep_is_on_the_beat_schedule() -> None:
     assert isinstance(entry.schedule, CronSchedule)
 
 
-def test_orphan_sweep_refuses_when_no_row_references_the_backend(tmp_path, monkeypatch) -> None:
+def test_orphan_sweep_refuses_when_no_row_references_the_backend(
+    tmp_path, sync_session_factory, monkeypatch
+) -> None:
     """An empty or half-restored database must not read as 'every blob is an orphan'."""
     import os
     import time
@@ -402,11 +380,6 @@ def test_orphan_sweep_refuses_when_no_row_references_the_backend(tmp_path, monke
     blob.write_bytes(b"x")
     old = time.time() - 30 * 24 * 3600
     os.utime(blob, (old, old))
-
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    session = sessionmaker(engine)()
-    monkeypatch.setattr(maintenance, "_get_sync_session", lambda: session)
 
     try:
         result = maintenance.sweep_orphan_photo_blobs()

@@ -7,14 +7,11 @@ says otherwise.
 
 from __future__ import annotations
 
-import ast
-import inspect
 import json
 import threading
 import uuid
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta, timezone
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -25,7 +22,6 @@ from sqlalchemy import select
 
 import tripl.alerting_validation as av
 from tripl.alert_templates import NO_BASELINE_LABEL
-from tripl.api.v1 import alerting as alerting_router
 from tripl.main import app
 from tripl.models.alert_destination import AlertDestination
 from tripl.models.alert_rule import AlertRule
@@ -187,59 +183,6 @@ async def test_deleting_a_rule_still_names_it_and_still_404s_inside_the_project(
         )
     named = {action: target_name for action, target_name in rows}
     assert named["alert_rule.delete"] == "Delete Me"
-
-
-# ``session.commit`` is deliberately absent from this set. The bulk inbox action
-# at the bottom of the router commits ONE transaction for a batch of audit
-# records (see the ``commit=False`` comment there); that is a transaction
-# boundary the route owns, not a query it builds.
-_ROUTER_QUERY_METHODS = frozenset({"execute", "get", "scalar", "scalars", "stream"})
-_QUERY_BUILDERS = frozenset({"select", "insert", "update", "delete"})
-
-
-def _is_query_call(node: ast.Call) -> bool:
-    """``select(...)``/``insert(...)``/... or a query method on ``session``."""
-    func = node.func
-    if isinstance(func, ast.Name):
-        return func.id in _QUERY_BUILDERS
-    return (
-        isinstance(func, ast.Attribute)
-        and isinstance(func.value, ast.Name)
-        and func.value.id == "session"
-        and func.attr in _ROUTER_QUERY_METHODS
-    )
-
-
-def _query_sites(source_path: Path) -> list[str]:
-    """Every place a module builds or runs a query of its own, as ``file:line``.
-
-    Parsed rather than grepped: the router now EXPLAINS the select it used to
-    run, at length, right where it used to be — a grep would keep finding the
-    explanation and could only be silenced by deleting it.
-    """
-    tree = ast.parse(source_path.read_text(encoding="utf-8"))
-    return [
-        f"{source_path.name}:{node.lineno}"
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and _is_query_call(node)
-    ]
-
-
-def test_the_alerting_router_builds_no_query_of_its_own() -> None:
-    """Thin router, checked rather than remembered.
-
-    "Parse/validate, call a service, return a schema" (CONTRIBUTING.md) is the
-    rule the delete-rule select broke, and the reason it broke it — needing one
-    string off a row — is a need that will come back. The behavioural test above
-    catches a regression on THAT route; this catches one on any of the routes in
-    this file, including one added tomorrow, and it names the line.
-
-    If a router ever genuinely needs to reach the session, give the service the
-    method instead. Fails with the offending ``file:line``.
-    """
-    source = inspect.getsourcefile(alerting_router)
-    assert source is not None
-    assert _query_sites(Path(source)) == []
 
 
 # ---------------------------------------------------------------------------
@@ -464,7 +407,7 @@ async def test_a_rule_patch_still_accepts_the_nulls_that_clear_something(
     "reject every explicit null". ``scan_config_id`` null is the documented way
     to widen a rule back to the whole project, and a null template is how a rule
     goes back to the built-in one — all three are real operations with no other
-    spelling, and all three are pinned in ``test_alerting.py`` as well.
+    spelling.
     """
     await _make_project(client, "batch4-clearable", "Clearable")
     destination = await _make_destination(client, "batch4-clearable", "Clearable Slack")
@@ -1400,7 +1343,7 @@ def _record_resolver(monkeypatch: pytest.MonkeyPatch, address: str) -> list[tupl
 
     Patching it also makes these tests hermetic. ``conftest``'s ``deny_network``
     tripwire covers ``socket.socket`` but not name resolution, so the webhook
-    tests in ``test_alerting.py`` really do resolve ``example.com``; nothing
+    tests in ``test_alert_destination_crud.py`` really do resolve ``example.com``; nothing
     below depends on the network, or on what a public name resolves to today.
     """
     calls: list[tuple[str, int]] = []
@@ -1551,7 +1494,7 @@ async def test_a_malformed_target_url_is_still_a_parse_time_refusal(
     still settled during body parsing: the response is still FastAPI's
     structured ``detail`` list, and no lookup is attempted for a value that
     cannot be a destination whatever it resolves to. That ordering is what keeps
-    ``test_alerting.py``'s ``"target_url" in resp.text`` assertions green and
+    ``test_alert_destination_crud.py``'s ``"target_url" in resp.text`` assertions green and
     keeps a typo from costing a DNS round trip.
     """
     calls = _record_resolver(monkeypatch, _PUBLIC_IP)

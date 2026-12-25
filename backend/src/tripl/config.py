@@ -247,11 +247,11 @@ class Settings(BaseSettings):
     # website/docs/run/security.md.
     registration_mode: str = REGISTRATION_OPEN
 
-    # Organizations (F20). Stored now, consumed by later releases — see the
-    # comment on DeploymentMode above. DEPLOYMENT_MODE and PLATFORM_ADMIN_EMAILS
-    # are read by the organization migration to decide who becomes a platform
-    # admin: every instance owner when self-hosted, only these addresses when
-    # hosted. PLATFORM_ADMIN_EMAILS is comma-separated.
+    # Organizations. See the comment on DeploymentMode above. DEPLOYMENT_MODE
+    # and PLATFORM_ADMIN_EMAILS are also read by the organization migration to
+    # decide who becomes a platform admin: every instance owner when
+    # self-hosted, only these addresses when hosted. PLATFORM_ADMIN_EMAILS is
+    # comma-separated.
     deployment_mode: DeploymentMode = DEPLOYMENT_SELF_HOSTED
     # Every request the server makes on a URL or host someone configured
     # (warehouses, webhooks, identity providers, AI and embedding endpoints)
@@ -314,7 +314,7 @@ class Settings(BaseSettings):
     # interactive dev; compose / k8s manifests should enable this.
     log_json: bool = False
 
-    # Prometheus `/metrics` endpoint + Celery task instrumentation. Off by
+    # Prometheus `/metrics` endpoint + worker task instrumentation. Off by
     # default so dev runs stay quiet; production / staging should turn it on
     # behind an internal-only ingress path.
     prometheus_metrics_enabled: bool = False
@@ -361,7 +361,7 @@ class Settings(BaseSettings):
     public_demo_search_embeddings: bool = False
 
     # OpenTelemetry tracing. Setting `otel_exporter_otlp_endpoint` to a non-
-    # empty string opts the API + worker into FastAPI/SQLAlchemy/Celery auto-
+    # empty string opts the API + worker into FastAPI/SQLAlchemy/worker auto-
     # instrumentation with an OTLP exporter. No-op when the env is blank.
     # Shipped images include the optional OpenTelemetry dependency group.
     otel_exporter_otlp_endpoint: str = ""
@@ -410,7 +410,7 @@ class Settings(BaseSettings):
     demo_runtime_enabled: bool = True
 
     # The demo warehouse (core/demo_warehouse): a PostgreSQL database every demo
-    # reads, on the server tripl already uses, refreshed by a beat task.
+    # reads, on the server tripl already uses, refreshed by a scheduled task.
     # DEMO_WAREHOUSE_URL overrides the writer's DSN (a database provisioned by
     # hand, e.g. on managed PostgreSQL); empty derives it from SYNC_DATABASE_URL
     # with the database name ``<name>_demo``. DEMO_WAREHOUSE_READER_PASSWORD is

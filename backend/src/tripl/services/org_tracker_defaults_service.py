@@ -152,7 +152,7 @@ async def defaults_for_project(session: AsyncSession, project_id: uuid.UUID) -> 
         if org_id is None:
             return NO_DEFAULTS
         return await get_org_tracker_defaults(session, org_id)
-    except Exception:
+    except Exception:  # noqa: BLE001
         logger.warning("Tracker defaults unreadable for project %s; using none", project_id)
         return NO_DEFAULTS
 
@@ -164,7 +164,7 @@ def defaults_for_project_sync(session: Session, project_id: uuid.UUID) -> OrgTra
         if org_id is None:
             return NO_DEFAULTS
         return defaults_from_stored(_stored(session.scalar(_document(org_id))))
-    except Exception:
+    except Exception:  # noqa: BLE001
         logger.warning("Tracker defaults unreadable for project %s; using none", project_id)
         return NO_DEFAULTS
 

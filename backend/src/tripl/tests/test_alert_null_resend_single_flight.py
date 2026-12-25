@@ -17,31 +17,19 @@ incident a newer delivery to the same destination already carries.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from tripl.models import Base
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_rule_state import AlertRuleState
-from tripl.tests.test_alert_cadence_switch import _collect, _fire_anomaly, _seed
+from tripl.tests._alert_cadence import _collect, _fire_anomaly, _seed
+from tripl.worker.db import set_worker_session_factory
 
 _TRANSIENT = "urlopen error [Errno 101] Network is unreachable"
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'single_flight.db'}")
-    Base.metadata.create_all(engine)
-    try:
-        yield sessionmaker(engine, expire_on_commit=False)
-    finally:
-        engine.dispose()
 
 
 def _fail(factory: sessionmaker[Session], delivery_id: uuid.UUID, *, minutes_ago: int = 0) -> None:
@@ -66,7 +54,7 @@ def _run_reaper(monkeypatch: pytest.MonkeyPatch, factory: sessionmaker[Session])
     from tripl.worker.tasks import alerts as alerts_module
     from tripl.worker.tasks import maintenance
 
-    monkeypatch.setattr(maintenance, "_get_sync_session", factory)
+    set_worker_session_factory(factory)
     enqueued: list[str] = []
     monkeypatch.setattr(alerts_module.send_alert_delivery, "delay", enqueued.append)
     maintenance.requeue_stranded_alert_deliveries.run()

@@ -18,14 +18,15 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy import delete, func, select
 
-from tripl.main import app
 from tripl.models.audit_log import AuditLog
 from tripl.models.organization_group import OrganizationGroup, OrganizationGroupMember
 from tripl.services import org_deletion_service, org_group_service
 from tripl.tests._members import add_org_member
+from tripl.tests._people import People
+from tripl.tests._platform_world import API, new_client
 from tripl.tests._tenancy import use_multi_org
 from tripl.tests.conftest import TestSessionLocal
 
@@ -36,41 +37,10 @@ def _more_organizations(monkeypatch: pytest.MonkeyPatch) -> None:
     use_multi_org(monkeypatch)
 
 
-PASSWORD = "Password123!"
-API = "/api/v1"
 ACME = "acme"
 GLOBEX = "globex"
 ACME_GROUPS = f"{API}/orgs/{ACME}/groups"
 GLOBEX_GROUPS = f"{API}/orgs/{GLOBEX}/groups"
-
-
-def _new_client() -> AsyncClient:
-    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
-
-
-class People:
-    """``root`` registers first: owner of the default org and platform admin."""
-
-    def __init__(self) -> None:
-        self.clients: dict[str, AsyncClient] = {}
-        self.ids: dict[str, uuid.UUID] = {}
-
-    async def register(self, name: str) -> None:
-        client = _new_client()
-        resp = await client.post(
-            f"{API}/auth/register",
-            json={"email": f"{name}@example.com", "password": PASSWORD, "name": name},
-        )
-        assert resp.status_code == 201, resp.text
-        self.clients[name] = client
-        self.ids[name] = uuid.UUID(resp.json()["id"])
-
-    def __getitem__(self, name: str) -> AsyncClient:
-        return self.clients[name]
-
-    async def aclose(self) -> None:
-        for client in self.clients.values():
-            await client.aclose()
 
 
 @pytest.fixture
@@ -337,7 +307,7 @@ async def test_an_api_key_reads_groups_but_never_writes(
     )
     assert minted.status_code == 201, minted.text
     headers = {"Authorization": f"Bearer {minted.json()['token']}"}
-    async with _new_client() as client:
+    async with new_client() as client:
         listed = await client.get(ACME_GROUPS, headers=headers)
         assert listed.status_code == 200, listed.text
         created = await client.post(ACME_GROUPS, json={"name": "Keyed"}, headers=headers)

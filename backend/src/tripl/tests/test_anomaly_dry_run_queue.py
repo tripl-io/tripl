@@ -13,7 +13,8 @@ from tripl.models.anomaly_settings_dry_run_job import AnomalySettingsDryRunJob
 from tripl.models.domain_enums import AnomalyDryRunStatus
 from tripl.models.project import Project
 from tripl.tests._anomaly_dry_run_support import add_job, run_job, seeded_database
-from tripl.tests.test_detect_scoring_parity import _Fixture
+from tripl.tests._scoring_series import _Fixture
+from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks.metrics import dry_run
 
 _PENDING = AnomalyDryRunStatus.pending.value
@@ -78,11 +79,9 @@ def test_a_job_waits_while_another_project_has_one_running(seeded, delays) -> No
     assert delays == []
 
 
-def test_the_finishing_job_dispatches_the_next_one(
-    seeded, delays, monkeypatch: pytest.MonkeyPatch
-) -> None:  # type: ignore[no-untyped-def]
+def test_the_finishing_job_dispatches_the_next_one(seeded, delays) -> None:  # type: ignore[no-untyped-def]
     factory, fixture = seeded
-    monkeypatch.setattr(dry_run, "_get_sync_session", factory)
+    set_worker_session_factory(factory)
     with factory() as session:
         first = add_job(session, fixture.config.project_id)
         _quiet(session, first)
@@ -100,11 +99,9 @@ def test_the_finishing_job_dispatches_the_next_one(
         assert session.get(AnomalySettingsDryRunJob, second_id).status == _PENDING  # type: ignore[union-attr]
 
 
-def test_a_newer_job_does_not_jump_the_queue(
-    seeded, delays, monkeypatch: pytest.MonkeyPatch
-) -> None:  # type: ignore[no-untyped-def]
+def test_a_newer_job_does_not_jump_the_queue(seeded, delays) -> None:  # type: ignore[no-untyped-def]
     factory, fixture = seeded
-    monkeypatch.setattr(dry_run, "_get_sync_session", factory)
+    set_worker_session_factory(factory)
     with factory() as session:
         older = add_job(session, _other_project(session))
         older.created_at = datetime.now(UTC) - timedelta(minutes=5)
@@ -120,11 +117,9 @@ def test_a_newer_job_does_not_jump_the_queue(
         assert session.get(AnomalySettingsDryRunJob, newer_id).status == _PENDING  # type: ignore[union-attr]
 
 
-def test_the_beat_requeue_fails_a_stranded_run_and_starts_the_next(
-    seeded, delays, monkeypatch: pytest.MonkeyPatch
-) -> None:  # type: ignore[no-untyped-def]
+def test_the_beat_requeue_fails_a_stranded_run_and_starts_the_next(seeded, delays) -> None:  # type: ignore[no-untyped-def]
     factory, fixture = seeded
-    monkeypatch.setattr(dry_run, "_get_sync_session", factory)
+    set_worker_session_factory(factory)
     long_ago = datetime.now(UTC) - timedelta(minutes=20)
     with factory() as session:
         stranded = add_job(
@@ -144,11 +139,9 @@ def test_the_beat_requeue_fails_a_stranded_run_and_starts_the_next(
         assert row.error_message == dry_run.STRANDED_MESSAGE
 
 
-def test_the_beat_requeue_leaves_a_live_run_alone(
-    seeded, delays, monkeypatch: pytest.MonkeyPatch
-) -> None:  # type: ignore[no-untyped-def]
+def test_the_beat_requeue_leaves_a_live_run_alone(seeded, delays) -> None:  # type: ignore[no-untyped-def]
     factory, fixture = seeded
-    monkeypatch.setattr(dry_run, "_get_sync_session", factory)
+    set_worker_session_factory(factory)
     with factory() as session:
         live = add_job(
             session, fixture.config.project_id, status=_RUNNING, heartbeat_at=datetime.now(UTC)

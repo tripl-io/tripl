@@ -32,8 +32,7 @@ class AlertDestinationType(enum.StrEnum):
     # locally so Monitors / inbox / delivery history / retry / simulate are all
     # explorable with zero network side effects. It is demo-only (creatable only
     # on ``Project.is_demo`` projects) and is kept out of the user-selectable
-    # "create a real destination" options. Added via ALTER TYPE migration
-    # f1a2b3c4d5e8.
+    # "create a real destination" options.
     demo_sink = "demo_sink"
 
 

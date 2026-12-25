@@ -19,7 +19,7 @@ who has since lost access is not emailed about a project they can no longer
 open, and a platform admin or another organization's admin never is.
 
 The resolution is written ONCE, as a generator that yields statements and
-receives their rows, and driven by a sync runner (the Celery worker) and an
+receives their rows, and driven by a sync runner (the worker) and an
 async one (the API), so the two sides cannot disagree about who an owner is.
 
 Owner emails go out through the same SMTP path an email destination uses
@@ -233,7 +233,7 @@ def _resolution(project_id: uuid.UUID, scopes: Sequence[OwnedScope]) -> _Resolut
 def resolve_owners_sync(
     session: Session, project_id: uuid.UUID, scopes: Sequence[OwnedScope]
 ) -> list[list[OwnerContact]]:
-    """Owners per scope, for the Celery worker."""
+    """Owners per scope, for the worker."""
     steps = _resolution(project_id, scopes)
     try:
         statement = next(steps)

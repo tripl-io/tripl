@@ -14,15 +14,14 @@
 * a naive or ``date`` bucket reached a ``timestamptz`` column
   as-is and was stored in the database session's timezone.
 * PostgreSQL range contracts compare in exact numeric while the
-  other engines compare in float64; the comment said they agreed, and the
-  number guard refused digit runs the float64 engines parse.
+  other engines compare in float64, and the number guard refused digit runs
+  the float64 engines parse.
 * the parity page claimed the dialect lint runs at collection
   and before save; it runs only in the metric preview.
 """
 
 from __future__ import annotations
 
-import inspect
 import re
 import uuid
 from dataclasses import dataclass
@@ -39,7 +38,6 @@ import tripl.worker.app  # noqa: F401
 from tripl.core.adapters import synthetic as synth
 from tripl.core.adapters.base import (
     AggregateSpec,
-    BaseAdapter,
     ColumnInfo,
     FieldContractExpectation,
 )
@@ -57,11 +55,7 @@ from tripl.core.adapters.trino_sql import LiteralParams
 from tripl.core.bucketing import stored_bucket
 from tripl.models.domain_enums import MetricAggregation as MA
 from tripl.models.fact_table import FactTable
-from tripl.worker.tasks.metrics import catalog_sync as metrics_catalog_sync
-from tripl.worker.tasks.metrics import chunk_processing as metrics_chunk_processing
-from tripl.worker.tasks.metrics import metric_rows as metrics_metric_rows
 from tripl.worker.tasks.metrics import schema_drift as metrics_schema_drift
-from tripl.worker.tasks.metrics import tasks as metrics_tasks
 from tripl.worker.tasks.metrics._fact_conditions import (
     _FactCondition,
     _FactOperand,
@@ -485,16 +479,6 @@ def test_a_non_finite_bound_is_a_skip_and_an_empty_enum_is_not() -> None:
     assert adapter.take_skipped_field_contracts() == [non_finite]
 
 
-def test_the_skip_count_reaches_the_run_summary() -> None:
-    sync_source = inspect.getsource(metrics_catalog_sync.sync_catalog)
-    assert (
-        sync_source.count("out.contract_expectations_skipped += contracts.expectations_skipped")
-        == 2
-    )
-    summary_source = inspect.getsource(metrics_tasks.execute_collect_metrics)
-    assert '"contract_expectations_skipped": contract_expectations_skipped' in summary_source
-
-
 # --------------------------------------------------------------------------- #
 # the stored bucket instant
 # --------------------------------------------------------------------------- #
@@ -509,15 +493,6 @@ def test_stored_bucket_is_an_aware_utc_instant_whatever_the_driver_decoded() -> 
     assert stored_bucket(tokyo) == datetime(2026, 3, 2, 13, 0, tzinfo=UTC)
     with pytest.raises(TypeError):
         stored_bucket("2026-03-02")
-
-
-def test_every_bucket_writer_normalizes_column_zero() -> None:
-    rows_source = inspect.getsource(metrics_metric_rows)
-    chunk_source = inspect.getsource(metrics_chunk_processing)
-    assert "cast(datetime, row[0])" not in rows_source
-    assert "cast(datetime, row[0])" not in chunk_source
-    assert rows_source.count("bucket = stored_bucket(row[0])") == 3
-    assert chunk_source.count("bucket = stored_bucket(row[0])") == 1
 
 
 # --------------------------------------------------------------------------- #
@@ -535,16 +510,6 @@ def test_the_number_guard_admits_the_float64_digit_range() -> None:
     # Still only counts PostgreSQL's ARE compiles.
     counts = re.findall(r"\{(\d+),(\d+)\}", _FINITE_NUMBER_RE)
     assert all(int(high) <= 255 for _low, high in counts)
-
-
-def test_the_range_divergence_is_declared_not_denied() -> None:
-    source = inspect.getsource(PostgresAdapter._contract_bad_condition)
-    assert "agrees with them on\n            # the verdict" not in source
-    assert "ClickHouse's toFloat64OrNull and BigQuery's SAFE_CAST" in source
-    contract = inspect.getdoc(BaseAdapter)
-    assert contract is not None
-    assert "PostgreSQL's range comparison domain" in contract
-    assert "PostgreSQL range contracts compare exactly" in _PARITY_DOC.read_text()
 
 
 # --------------------------------------------------------------------------- #

@@ -3,17 +3,14 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime
 
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session
 
 import tripl.worker.app  # noqa: F401
 from tripl.anomaly_context import SPARKLINE_WIDTH, load_recent_metric_points
 from tripl.core.intervals import INTERVALS
-from tripl.models.base import Base
 from tripl.models.data_source import DataSource
 from tripl.models.event import Event
 from tripl.models.event_metric import EventMetric
@@ -23,18 +20,6 @@ from tripl.models.scan_config import ScanConfig
 
 _UNTIL = datetime(2026, 8, 3, tzinfo=UTC)
 _SCOPES = ("project_total", "event_type", "event")
-
-
-@pytest.fixture
-def session() -> Iterator[Session]:
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    db = sessionmaker(engine, expire_on_commit=False)()
-    try:
-        yield db
-    finally:
-        db.close()
-        engine.dispose()
 
 
 def _points(
@@ -101,9 +86,9 @@ def _points(
 
 @pytest.mark.parametrize("scope_type", _SCOPES)
 @pytest.mark.parametrize("interval", sorted(INTERVALS))
-def test_empty_intervals_are_zero(session: Session, scope_type: str, interval: str) -> None:
+def test_empty_intervals_are_zero(sync_session: Session, scope_type: str, interval: str) -> None:
     # Rows 30, 5 and 3 intervals back; nothing since, and nothing 4 back.
-    points = _points(session, scope_type, interval, {30: 9, 5: 7, 3: 6})
+    points = _points(sync_session, scope_type, interval, {30: 9, 5: 7, 3: 6})
 
     expected = [0] * SPARKLINE_WIDTH
     expected[-6] = 7
@@ -113,23 +98,25 @@ def test_empty_intervals_are_zero(session: Session, scope_type: str, interval: s
 
 @pytest.mark.parametrize("scope_type", _SCOPES)
 def test_a_series_quiet_for_the_whole_window_is_all_zeros(
-    session: Session, scope_type: str
+    sync_session: Session, scope_type: str
 ) -> None:
-    assert _points(session, scope_type, "1h", {40: 9}) == [0] * SPARKLINE_WIDTH
+    assert _points(sync_session, scope_type, "1h", {40: 9}) == [0] * SPARKLINE_WIDTH
 
 
 @pytest.mark.parametrize("scope_type", _SCOPES)
-def test_nothing_is_drawn_before_the_first_stored_bucket(session: Session, scope_type: str) -> None:
-    assert _points(session, scope_type, "1h", {2: 4}) == [4, 0, 0]
+def test_nothing_is_drawn_before_the_first_stored_bucket(
+    sync_session: Session, scope_type: str
+) -> None:
+    assert _points(sync_session, scope_type, "1h", {2: 4}) == [4, 0, 0]
 
 
 @pytest.mark.parametrize("scope_type", _SCOPES)
-def test_a_scope_without_rows_has_no_series(session: Session, scope_type: str) -> None:
-    assert _points(session, scope_type, "1h", {}) == []
+def test_a_scope_without_rows_has_no_series(sync_session: Session, scope_type: str) -> None:
+    assert _points(sync_session, scope_type, "1h", {}) == []
 
 
 @pytest.mark.parametrize("scope_type", _SCOPES)
 def test_a_scan_without_an_interval_keeps_the_stored_counts(
-    session: Session, scope_type: str
+    sync_session: Session, scope_type: str
 ) -> None:
-    assert _points(session, scope_type, None, {30: 9, 3: 6}) == [9, 6]
+    assert _points(sync_session, scope_type, None, {30: 9, 3: 6}) == [9, 6]

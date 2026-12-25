@@ -1,31 +1,13 @@
 """Worker regression checks for project-wide variable retirement."""
 
 import uuid
-from collections.abc import Iterator
-from pathlib import Path
 
-import pytest
-from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
-from tripl.models import Base
 from tripl.models.scan_config import ScanConfig
 from tripl.models.variable import Variable
-from tripl.tests.test_metrics_tasks import (
-    _create_scan_config,
-    _seed_scan_created_variable,
-)
+from tripl.tests._metrics_world import _create_scan_config, _seed_scan_created_variable
 from tripl.worker import variable_sweep
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch12_worker.db'}")
-    Base.metadata.create_all(engine)
-    try:
-        yield sessionmaker(engine, expire_on_commit=False)
-    finally:
-        engine.dispose()
 
 
 def test_sibling_config_without_lookback_defers_project_wide_scalar_retirement(

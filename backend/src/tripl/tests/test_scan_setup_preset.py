@@ -14,13 +14,13 @@ from datetime import datetime
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import create_engine, select
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import select
 
 from tripl.core.adapters.base import ColumnInfo
+from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.analyzers.preview import build_preview_payload, summarize_event_properties
 from tripl.core.scan_setup_preset import PRESET_EVENT_TYPE_NAME, apply_setup_preset
-from tripl.models import Base, DataSource, Project, ScanConfig, ScanJob
+from tripl.models import DataSource, Project, ScanConfig, ScanJob
 from tripl.models.event import Event
 from tripl.models.event_type import EventType
 from tripl.models.field_definition import FieldDefinition
@@ -443,147 +443,123 @@ def _seed_preset_scan(session_factory, *, with_event_type: bool) -> tuple[uuid.U
 class TestPresetRun:
     @pytest.mark.parametrize("with_event_type", [True, False])
     def test_run_names_events_by_the_event_column_and_catalogues_every_key(
-        self, tmp_path, monkeypatch, with_event_type: bool
+        self, sync_session_factory, monkeypatch, with_event_type: bool
     ) -> None:
-        engine = create_engine(f"sqlite:///{tmp_path / 'preset_run.db'}")
-        try:
-            Base.metadata.create_all(engine)
-            factory = sessionmaker(engine, expire_on_commit=False)
-            config_id, job_id = _seed_preset_scan(factory, with_event_type=with_event_type)
-            adapter = _PresetAdapter()
-            for name, value in (
-                ("_get_sync_session", factory),
-                ("_build_adapter", lambda ds: adapter),
-                ("reindex_main_branch_from_worker", lambda session, project_id: None),
-            ):
-                monkeypatch.setitem(scan_tasks.run_scan.run.__globals__, name, value)
+        config_id, job_id = _seed_preset_scan(sync_session_factory, with_event_type=with_event_type)
+        adapter = _PresetAdapter()
+        set_adapter_factory(lambda ds: adapter)
+        monkeypatch.setattr(
+            scan_tasks,
+            "reindex_main_branch_from_worker",
+            lambda session, project_id: None,
+        )
 
-            summary = scan_tasks.run_scan.run(str(config_id), str(job_id))
+        summary = scan_tasks.run_scan.run(str(config_id), str(job_id))
 
-            # The JSON column no longer splits events, and the other columns of
-            # ``SELECT *`` never reach the breakdown.
-            assert adapter.breakdown_calls == [(["event"], ["properties"])]
-            assert summary["events_created"] == 2
-            with factory() as session:
-                config = session.get(ScanConfig, config_id)
-                assert config is not None and config.event_type_id is not None
-                event_type = session.get(EventType, config.event_type_id)
-                assert event_type is not None
-                assert event_type.name == ("web" if with_event_type else PRESET_EVENT_TYPE_NAME)
-                fields = {
-                    fd.name: fd.field_type
-                    for fd in session.scalars(
-                        select(FieldDefinition).where(
-                            FieldDefinition.event_type_id == event_type.id
-                        )
-                    )
-                }
-                assert fields == {"event": "string", "properties": "json"}
-                names = set(
-                    session.scalars(select(Event.name).where(Event.event_type_id == event_type.id))
+        # The JSON column no longer splits events, and the other columns of
+        # ``SELECT *`` never reach the breakdown.
+        assert adapter.breakdown_calls == [(["event"], ["properties"])]
+        assert summary["events_created"] == 2
+        with sync_session_factory() as session:
+            config = session.get(ScanConfig, config_id)
+            assert config is not None and config.event_type_id is not None
+            event_type = session.get(EventType, config.event_type_id)
+            assert event_type is not None
+            assert event_type.name == ("web" if with_event_type else PRESET_EVENT_TYPE_NAME)
+            fields = {
+                fd.name: fd.field_type
+                for fd in session.scalars(
+                    select(FieldDefinition).where(FieldDefinition.event_type_id == event_type.id)
                 )
-                assert names == {"page_view", "signup"}
-                variables = set(session.scalars(select(Variable.source_name)))
-                assert {
-                    "properties.url",
-                    "properties.referrer",
-                    "properties.plan",
-                } <= variables
-        finally:
-            engine.dispose()
+            }
+            assert fields == {"event": "string", "properties": "json"}
+            names = set(
+                session.scalars(select(Event.name).where(Event.event_type_id == event_type.id))
+            )
+            assert names == {"page_view", "signup"}
+            variables = set(session.scalars(select(Variable.source_name)))
+            assert {
+                "properties.url",
+                "properties.referrer",
+                "properties.plan",
+            } <= variables
 
     def test_run_fails_with_a_readable_message_on_a_string_properties_column(
-        self, tmp_path, monkeypatch
+        self, sync_session_factory
     ) -> None:
-        engine = create_engine(f"sqlite:///{tmp_path / 'preset_bad.db'}")
-        try:
-            Base.metadata.create_all(engine)
-            factory = sessionmaker(engine, expire_on_commit=False)
-            config_id, job_id = _seed_preset_scan(factory, with_event_type=True)
-            with factory() as session:
-                config = session.get(ScanConfig, config_id)
-                assert config is not None
-                config.properties_column = "user_id"
-                session.commit()
-            for name, value in (
-                ("_get_sync_session", factory),
-                ("_build_adapter", lambda ds: _PresetAdapter()),
-            ):
-                monkeypatch.setitem(scan_tasks.run_scan.run.__globals__, name, value)
+        config_id, job_id = _seed_preset_scan(sync_session_factory, with_event_type=True)
+        with sync_session_factory() as session:
+            config = session.get(ScanConfig, config_id)
+            assert config is not None
+            config.properties_column = "user_id"
+            session.commit()
+        set_adapter_factory(lambda ds: _PresetAdapter())
 
-            with pytest.raises(ScanError):
-                scan_tasks.run_scan.run(str(config_id), str(job_id))
-            with factory() as session:
-                job = session.get(ScanJob, job_id)
-                assert job is not None and job.status == "failed"
-                assert job.error_message is not None
-                assert "not a JSON column" in job.error_message
-        finally:
-            engine.dispose()
+        with pytest.raises(ScanError):
+            scan_tasks.run_scan.run(str(config_id), str(job_id))
+        with sync_session_factory() as session:
+            job = session.get(ScanJob, job_id)
+            assert job is not None and job.status == "failed"
+            assert job.error_message is not None
+            assert "not a JSON column" in job.error_message
 
 
 class TestPresetDryRun:
     def test_draft_without_an_event_type_plans_the_preset_type_and_two_fields(
-        self, tmp_path, monkeypatch
+        self, sync_session_factory, monkeypatch
     ) -> None:
-        engine = create_engine(f"sqlite:///{tmp_path / 'preset_dry.db'}")
-        try:
-            Base.metadata.create_all(engine)
-            factory = sessionmaker(engine, expire_on_commit=False)
-            project_id = uuid.uuid4()
-            data_source_id = uuid.uuid4()
-            job_id = uuid.uuid4()
-            with factory() as session:
-                session.add_all(
-                    [
-                        Project(id=project_id, name="P", slug="p-dry", description=""),
-                        DataSource(
-                            id=data_source_id,
-                            name="DS",
-                            db_type="clickhouse",
-                            host="localhost",
-                            port=8123,
-                            database_name="default",
-                            username="default",
-                            password_encrypted="",
-                        ),
-                    ]
+        project_id = uuid.uuid4()
+        data_source_id = uuid.uuid4()
+        job_id = uuid.uuid4()
+        with sync_session_factory() as session:
+            session.add_all(
+                [
+                    Project(id=project_id, name="P", slug="p-dry", description=""),
+                    DataSource(
+                        id=data_source_id,
+                        name="DS",
+                        db_type="clickhouse",
+                        host="localhost",
+                        port=8123,
+                        database_name="default",
+                        username="default",
+                        password_encrypted="",
+                    ),
+                ]
+            )
+            session.flush()
+            session.add(
+                ScanDryRunJob(
+                    id=job_id,
+                    project_id=project_id,
+                    data_source_id=data_source_id,
+                    base_query="SELECT * FROM events",
+                    time_column="ts",
+                    setup_preset="event_properties",
+                    event_name_column="event",
+                    properties_column="properties",
+                    event_name_format="{event}",
+                    status="pending",
                 )
-                session.flush()
-                session.add(
-                    ScanDryRunJob(
-                        id=job_id,
-                        project_id=project_id,
-                        data_source_id=data_source_id,
-                        base_query="SELECT * FROM events",
-                        time_column="ts",
-                        setup_preset="event_properties",
-                        event_name_column="event",
-                        properties_column="properties",
-                        event_name_format="{event}",
-                        status="pending",
-                    )
-                )
-                session.commit()
+            )
+            session.commit()
 
-            with factory() as session:
-                job = session.get(ScanDryRunJob, job_id)
-                assert job is not None
-                config = dry_run_tasks._dry_run_config(session, job)
-                payload = dry_run_tasks.build_dry_run_payload(
-                    session, _PresetAdapter(), config, sample_row_limit=5000
-                )
+        with sync_session_factory() as session:
+            job = session.get(ScanDryRunJob, job_id)
+            assert job is not None
+            config = dry_run_tasks._dry_run_config(session, job)
+            payload = dry_run_tasks.build_dry_run_payload(
+                session, _PresetAdapter(), config, sample_row_limit=5000
+            )
 
-            assert {event["name"] for event in payload["events"]} == {"page_view", "signup"}
-            assert {event["event_type"] for event in payload["events"]} == {PRESET_EVENT_TYPE_NAME}
-            assert {(field["name"], field["type"]) for field in payload["fields"]} == {
-                ("event", "string"),
-                ("properties", "json"),
-            }
-            assert any("would be added" in warning for warning in payload["warnings"])
-            assert payload["unmapped_columns"] == []
-        finally:
-            engine.dispose()
+        assert {event["name"] for event in payload["events"]} == {"page_view", "signup"}
+        assert {event["event_type"] for event in payload["events"]} == {PRESET_EVENT_TYPE_NAME}
+        assert {(field["name"], field["type"]) for field in payload["fields"]} == {
+            ("event", "string"),
+            ("properties", "json"),
+        }
+        assert any("would be added" in warning for warning in payload["warnings"])
+        assert payload["unmapped_columns"] == []
 
 
 # ---------------------------------------------------------------------------

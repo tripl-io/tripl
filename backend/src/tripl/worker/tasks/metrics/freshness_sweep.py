@@ -3,7 +3,7 @@
 A late warehouse load is reported by the per-run dispatch: the scan still
 collects, ``_prepare_alert_deliveries`` sees the stale ``last_event_at`` and
 emits one ``source_freshness`` candidate. A scan that STOPPED collecting has no
-run to report it — nothing calls the dispatch — so this beat task walks every
+run to report it — nothing calls the dispatch — so this scheduled task walks every
 scheduled scan config on a timer, and for each overdue one pushes a
 ``source_freshness`` candidate through the same rule matcher, the same
 ``AlertRuleState`` send gate and the same delivery minting the dispatch uses.
@@ -340,7 +340,7 @@ def _sweep_overdue_sources(
 
 @worker_task(name="tripl.worker.tasks.metrics.sweep_overdue_sources", lane="fast")
 def sweep_overdue_sources() -> dict[str, int]:
-    """Beat entry point: alert on every scheduled scan that stopped collecting."""
+    """Scheduled entry point: alert on every scheduled scan that stopped collecting."""
     from tripl.worker.tasks.alerts import send_alert_delivery
 
     session = _get_sync_session()

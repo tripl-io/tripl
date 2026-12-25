@@ -46,7 +46,7 @@ def reindex_branch_from_worker(
     slug = project.slug
 
     async def _run() -> None:
-        # A Celery prefork worker is long-lived and reaches this via a fresh
+        # A forked worker child is long-lived and reaches this via a fresh
         # asyncio.run() (a brand-new event loop) on every scan/metrics refresh.
         # asyncpg binds each connection to the loop that opened it, so reusing
         # the module-global pooled async engine would hand a later loop a
@@ -54,7 +54,7 @@ def reindex_branch_from_worker(
         # to a different loop"). Build a throwaway NullPool engine whose
         # connections live and die entirely inside this loop, and dispose it
         # before the loop closes. See tripl.db_config for the documented
-        # async(api)/sync(Celery)/async-NullPool(worker-bridge) split — this is
+        # async(api)/sync(worker)/async-NullPool(worker-bridge) split — this is
         # the worker-bridge case, so it intentionally skips the shared pool
         # constants and uses NullPool.
         engine = create_async_engine(

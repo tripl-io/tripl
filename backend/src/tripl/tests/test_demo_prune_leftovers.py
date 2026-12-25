@@ -20,14 +20,10 @@ A real project's rows of the same age are never touched.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
-import pytest
-from _pytest.monkeypatch import MonkeyPatch
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 # Imported first and for its side effect: the worker task package is
@@ -55,24 +51,12 @@ from tripl.models.scan_job import ScanJobStatus
 from tripl.models.scan_preview_job import ScanPreviewJob
 from tripl.models.signal_triage import SignalTriage
 from tripl.models.user import User
-from tripl.tests._sqlite import enable_sqlite_foreign_keys
 from tripl.worker.tasks import demo_runtime
 
 NOW = datetime(2026, 10, 16, 3, 17, tzinfo=UTC)
 CUTOFF = demo_runtime.demo_retention_cutoff(NOW)
 OLD = CUTOFF - timedelta(days=2)
 RECENT = CUTOFF + timedelta(days=5)
-
-
-@pytest.fixture
-def factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'demo_prune_leftovers.db'}")
-    enable_sqlite_foreign_keys(engine)
-    Base.metadata.create_all(engine)
-    try:
-        yield sessionmaker(engine, expire_on_commit=False)
-    finally:
-        engine.dispose()
 
 
 @dataclass
@@ -406,20 +390,19 @@ def _present(session: Session, rows: dict[str, uuid.UUID]) -> set[str]:
 
 
 def test_the_prune_reaches_every_row_a_demo_accumulates(
-    factory: sessionmaker[Session], monkeypatch: MonkeyPatch
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
-    with factory() as session:
+    with sync_session_factory() as session:
         user = User(id=uuid.uuid4(), email="visitor@example.com", password_hash="!seed")
         session.add(user)
         session.commit()
         demo = _seed_project(session, user, is_demo=True)
         real = _seed_project(session, user, is_demo=False)
 
-    monkeypatch.setattr(demo_runtime, "_get_sync_session", factory)
     result = demo_runtime.prune_demo_history.run(now=NOW)
     assert result == {"pruned": 1, "failed": 0, "cutoff": CUTOFF.isoformat()}
 
-    with factory() as session:
+    with sync_session_factory() as session:
         assert _present(session, demo.pruned) == set(), "older than the horizon, left behind"
         assert _present(session, demo.kept) == set(demo.kept), "still meant to apply, deleted"
         # A real project of the same age is never pruned, by this sweep at least.

@@ -79,7 +79,7 @@ volumes:
   demo-warehouse:
 ```
 
-and, for the api, the worker and beat:
+and, for the api and the worker:
 
 ```bash
 DEMO_WAREHOUSE_URL=postgresql://tripl_demo:<password>@demo-warehouse-db:5432/tripl_demo

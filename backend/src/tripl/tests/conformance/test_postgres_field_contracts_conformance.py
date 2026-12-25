@@ -44,7 +44,7 @@ from tripl.core.adapters.postgres import PostgresAdapter
 # be collected by nothing: it described a server the CI job did not advertise,
 # and the fixture below skipped rather than failed, so the native-validator gate
 # silently never ran.
-from tripl.tests.conformance.conftest import (  # noqa: E402
+from tripl.tests.conformance.conftest import (
     _PG_DB,
     _PG_HOST,
     _PG_PASSWORD,
@@ -450,7 +450,7 @@ def test_certificate_pems_are_materialized_0600_and_cleaned_up_on_close() -> Non
     except Exception as exc:  # noqa: BLE001
         unavailable(f"postgres at {_PG_HOST}:{_PG_PORT}/{_PG_DB}: {exc}")
 
-    directory = adapter._tls_dir  # noqa: SLF001
+    directory = adapter._tls_dir
     assert directory is not None
     root = os.path.join(directory, "sslrootcert.pem")
     assert stat.S_IMODE(os.stat(root).st_mode) == 0o600
@@ -459,7 +459,7 @@ def test_certificate_pems_are_materialized_0600_and_cleaned_up_on_close() -> Non
 
     adapter.close()
     assert not os.path.exists(directory), "the private material outlived the connection"
-    assert adapter._tls_dir is None  # noqa: SLF001
+    assert adapter._tls_dir is None
 
 
 # --- the regex dialect claim, asked of the engine ------------------------------
@@ -483,7 +483,7 @@ def test_a_lookbehind_pattern_is_compiled_rather_than_declined(
     # '^u[0-9]+$' contract catches, reached through a construct RE2 has no answer
     # for. Agreement with the fallback therefore says more than "it compiled".
     pattern = "(?<=u)[0-9]+"
-    if contracts_pg._conn.info.server_version < 90600:  # noqa: SLF001
+    if contracts_pg._conn.info.server_version < 90600:
         # Lookbehind arrived in PostgreSQL 9.6, so Greenplum 6 (9.4) declines it —
         # and declining is the whole contract: no statement is built around it.
         assert not contracts_pg.contract_regex_is_compilable(pattern)

@@ -9,7 +9,7 @@ from tripl.services import plan_revision_service as revisions
 from tripl.services._plan_branch_three_way_model import CHANGE_KEYS
 from tripl.services.plan_branch_conflicts import MAIN_WINS_FIELDS
 from tripl.services.plan_branch_revert_service import _PLAIN_ATTRS
-from tripl.tests.test_plan_branch_revert import _branch, _diff, _revert, _seed
+from tripl.tests._branch_revert import _branch, _diff, _revert, _seed
 
 _DIFF_KEYS: dict[str, tuple[str, ...]] = {
     "event_type": revisions._EVENT_TYPE_CHANGE_KEYS,

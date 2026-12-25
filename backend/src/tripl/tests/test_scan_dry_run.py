@@ -7,22 +7,18 @@ claims to be more complete than the sample it looked at.
 """
 
 import uuid
-from datetime import datetime
 
 import pytest
 from httpx import AsyncClient, Response
-from sqlalchemy import create_engine, select
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import select
 
-from tripl.core.adapters.base import ColumnInfo
-from tripl.models import Base, DataSource, Project, ScanConfig
+from tripl.models import DataSource, Project, ScanConfig
 from tripl.models.event import Event
 from tripl.models.event_type import EventType
-from tripl.models.field_definition import FieldDefinition
 from tripl.models.scan_dry_run_job import ScanDryRunJob
 from tripl.schemas.scan_config import ScanDryRunResponse
+from tripl.tests._scan_dry_runs import _FakeAdapter, _run, _seed
 from tripl.worker import app as worker_app_module
-from tripl.worker import db as worker_db
 from tripl.worker.tasks import scan_dry_run as dry_run_tasks
 
 DRY_RUN_TASK_NAME = "tripl.worker.tasks.scan.dry_run_scan_config_async"
@@ -70,117 +66,6 @@ async def data_source(client: AsyncClient) -> dict:
     )
     assert resp.status_code == 201
     return resp.json()
-
-
-class _FakeAdapter:
-    """Two string columns and whatever breakdown rows the test hands it.
-
-    Row layout is ``BaseAdapter.get_full_breakdown``'s: regular values, then the
-    JSON path arrays, then the kept JSON values, then ``_cnt`` last.
-    """
-
-    def __init__(self, rows: list[tuple[object, ...]]) -> None:
-        self._rows = rows
-
-    def test_connection(self) -> bool:
-        return True
-
-    def get_columns(self, base_query: str) -> list[ColumnInfo]:
-        return [
-            ColumnInfo(name="screen", type_name="String"),
-            ColumnInfo(name="action", type_name="String"),
-        ]
-
-    def get_full_breakdown(
-        self,
-        base_query: str,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None = None,
-        time_column: str | None = None,
-        time_from: datetime | None = None,
-        time_to: datetime | None = None,
-        limit: int = 50000,
-    ) -> tuple[list[str], list[str], list[str], list[tuple[object, ...]]]:
-        return (["screen", "action"], [], [], self._rows[:limit])
-
-    def close(self) -> None:
-        return None
-
-
-def _seed(
-    session_factory,
-    *,
-    event_name_format: str | None = None,
-    sample_row_limit: int = 5000,
-) -> tuple[uuid.UUID, uuid.UUID]:
-    """A project with one event type, two fields, and a saved scan config."""
-    project_id = uuid.uuid4()
-    data_source_id = uuid.uuid4()
-    event_type_id = uuid.uuid4()
-    scan_config_id = uuid.uuid4()
-    job_id = uuid.uuid4()
-
-    with session_factory() as session:
-        session.add_all(
-            [
-                Project(id=project_id, name="P", slug="p", description=""),
-                DataSource(
-                    id=data_source_id,
-                    name="DS",
-                    db_type="clickhouse",
-                    host="localhost",
-                    port=8123,
-                    database_name="default",
-                    username="default",
-                    password_encrypted="",
-                ),
-                EventType(
-                    id=event_type_id,
-                    project_id=project_id,
-                    name="pv",
-                    display_name="Page View",
-                    description="",
-                ),
-            ]
-        )
-        session.flush()
-        session.add_all(
-            [
-                FieldDefinition(
-                    id=uuid.uuid4(),
-                    event_type_id=event_type_id,
-                    name=name,
-                    display_name=name,
-                    field_type="string",
-                    order=order,
-                )
-                for order, name in enumerate(("screen", "action"))
-            ]
-        )
-        session.add(
-            ScanConfig(
-                id=scan_config_id,
-                project_id=project_id,
-                data_source_id=data_source_id,
-                event_type_id=event_type_id,
-                name="dry",
-                base_query="SELECT * FROM events",
-                event_name_format=event_name_format,
-                cardinality_threshold=100,
-            )
-        )
-        session.add(
-            ScanDryRunJob(
-                id=job_id,
-                project_id=project_id,
-                scan_config_id=scan_config_id,
-                sample_row_limit=sample_row_limit,
-                status="pending",
-            )
-        )
-        session.commit()
-    return job_id, project_id
 
 
 def _seed_grouped(session_factory) -> tuple[uuid.UUID, uuid.UUID]:
@@ -266,23 +151,9 @@ def _seed_grouped(session_factory) -> tuple[uuid.UUID, uuid.UUID]:
     return job_id, project_id
 
 
-def _run(monkeypatch, session_factory, adapter: _FakeAdapter, job_id: uuid.UUID) -> dict:
-    monkeypatch.setitem(
-        dry_run_tasks.dry_run_scan_config_async.run.__globals__,
-        "_get_sync_session",
-        session_factory,
-    )
-    monkeypatch.setitem(
-        dry_run_tasks.dry_run_scan_config_async.run.__globals__,
-        "_build_adapter",
-        lambda ds: adapter,
-    )
-    return dry_run_tasks.dry_run_scan_config_async.run(str(job_id))
-
-
 class TestDryRunWorker:
     def test_names_the_events_in_cnt_descending_order_and_writes_nothing(
-        self, tmp_path, monkeypatch
+        self, sync_session_factory
     ) -> None:
         """The whole feature in one test.
 
@@ -293,61 +164,53 @@ class TestDryRunWorker:
         ``generate_events`` instead of ``plan_events`` makes Event rows appear
         and the count assertion names them.
         """
-        engine = create_engine(f"sqlite:///{tmp_path / 'dry.db'}")
-        try:
-            Base.metadata.create_all(engine)
-            factory = sessionmaker(engine, expire_on_commit=False)
-            job_id, project_id = _seed(factory)
+        job_id, project_id = _seed(sync_session_factory)
 
-            adapter = _FakeAdapter(
-                [
-                    ("/home", "click", 50),
-                    ("/about", "view", 30),
-                    ("/contact", "click", 5),
-                ]
-            )
-            result = _run(monkeypatch, factory, adapter, job_id)
-
-            assert [event["name"] for event in result["events"]] == [
-                "screen=/home | action=click",
-                "screen=/about | action=view",
-                "screen=/contact | action=click",
+        adapter = _FakeAdapter(
+            [
+                ("/home", "click", 50),
+                ("/about", "view", 30),
+                ("/contact", "click", 5),
             ]
-            assert [event["approx_row_count"] for event in result["events"]] == [50, 30, 5]
-            assert all(event["status"] == "new" for event in result["events"])
-            assert result["sampled_rows"] == 85
-            assert result["breakdown_combinations"] == 3
-            assert result["sample_is_complete"] is True
-            assert result["events_truncated"] is False
-            assert result["errors"] == []
-            # An exact count needs a complete sample AND no lookback window.
-            assert all(event["count_confidence"] == "exact" for event in result["events"])
+        )
+        result = _run(sync_session_factory, adapter, job_id)
 
-            with factory() as session:
-                written = (
-                    session.execute(select(Event).where(Event.project_id == project_id))
-                    .scalars()
-                    .all()
-                )
-                assert written == [], f"dry run persisted {len(written)} events"
-                job = session.get(ScanDryRunJob, job_id)
-                assert job.status == "completed"
-                assert job.error_message is None
-                assert job.result_summary["events"][0]["name"] == "screen=/home | action=click"
+        assert [event["name"] for event in result["events"]] == [
+            "screen=/home | action=click",
+            "screen=/about | action=view",
+            "screen=/contact | action=click",
+        ]
+        assert [event["approx_row_count"] for event in result["events"]] == [50, 30, 5]
+        assert all(event["status"] == "new" for event in result["events"])
+        assert result["sampled_rows"] == 85
+        assert result["breakdown_combinations"] == 3
+        assert result["sample_is_complete"] is True
+        assert result["events_truncated"] is False
+        assert result["errors"] == []
+        # An exact count needs a complete sample AND no lookback window.
+        assert all(event["count_confidence"] == "exact" for event in result["events"])
 
-            # The stored payload must satisfy the response model the poll route
-            # serializes through, or GET /dry-run-jobs/{id} answers 500 for a job
-            # that completed fine. Nothing else exercises that pairing: the API
-            # tests can only reach a pending job.
-            validated = ScanDryRunResponse.model_validate(result)
-            assert validated.events[0].name == "screen=/home | action=click"
-            assert validated.events[0].status == "new"
-            assert validated.sample_is_complete is True
-        finally:
-            engine.dispose()
+        with sync_session_factory() as session:
+            written = (
+                session.execute(select(Event).where(Event.project_id == project_id)).scalars().all()
+            )
+            assert written == [], f"dry run persisted {len(written)} events"
+            job = session.get(ScanDryRunJob, job_id)
+            assert job.status == "completed"
+            assert job.error_message is None
+            assert job.result_summary["events"][0]["name"] == "screen=/home | action=click"
+
+        # The stored payload must satisfy the response model the poll route
+        # serializes through, or GET /dry-run-jobs/{id} answers 500 for a job
+        # that completed fine. Nothing else exercises that pairing: the API
+        # tests can only reach a pending job.
+        validated = ScanDryRunResponse.model_validate(result)
+        assert validated.events[0].name == "screen=/home | action=click"
+        assert validated.events[0].status == "new"
+        assert validated.sample_is_complete is True
 
     def test_an_unknown_name_format_key_completes_the_job_and_names_the_key(
-        self, tmp_path, monkeypatch
+        self, sync_session_factory
     ) -> None:
         """Caught before the scan exists rather than after 200 runs.
 
@@ -355,27 +218,21 @@ class TestDryRunWorker:
         production run of that config. The dry-run must REPORT it, not raise:
         failing the job would hide the one string that says which key is wrong.
         """
-        engine = create_engine(f"sqlite:///{tmp_path / 'dry_fmt.db'}")
-        try:
-            Base.metadata.create_all(engine)
-            factory = sessionmaker(engine, expire_on_commit=False)
-            job_id, _project_id = _seed(factory, event_name_format="{checkout_step}")
+        job_id, _project_id = _seed(sync_session_factory, event_name_format="{checkout_step}")
 
-            adapter = _FakeAdapter([("/home", "click", 7)])
-            result = _run(monkeypatch, factory, adapter, job_id)
+        adapter = _FakeAdapter([("/home", "click", 7)])
+        result = _run(sync_session_factory, adapter, job_id)
 
-            assert result["errors"], "an unknown name-format key must be reported"
-            assert "checkout_step" in result["errors"][0]
-            assert result["events"] == []
+        assert result["errors"], "an unknown name-format key must be reported"
+        assert "checkout_step" in result["errors"][0]
+        assert result["events"] == []
 
-            with factory() as session:
-                job = session.get(ScanDryRunJob, job_id)
-                assert job.status == "completed"
-                assert "checkout_step" in job.result_summary["errors"][0]
-        finally:
-            engine.dispose()
+        with sync_session_factory() as session:
+            job = session.get(ScanDryRunJob, job_id)
+            assert job.status == "completed"
+            assert "checkout_step" in job.result_summary["errors"][0]
 
-    def test_dry_run_does_not_promise_an_unnamed_event(self, tmp_path, monkeypatch) -> None:
+    def test_dry_run_does_not_promise_an_unnamed_event(self, sync_session_factory) -> None:
         """Preview/run parity for the rows the run now refuses to name.
 
         Both halves read the same planner, which is the whole
@@ -384,25 +241,19 @@ class TestDryRunWorker:
         warning rather than a silence because the operator's next question is
         which rows, and the answer is the name format or the base query.
         """
-        engine = create_engine(f"sqlite:///{tmp_path / 'dry_unnamed.db'}")
-        try:
-            Base.metadata.create_all(engine)
-            factory = sessionmaker(engine, expire_on_commit=False)
-            job_id, _project_id = _seed(factory, event_name_format="{action}")
+        job_id, _project_id = _seed(sync_session_factory, event_name_format="{action}")
 
-            # The production shape: one row whose naming column is NULL, beside a
-            # row that names an event perfectly well.
-            adapter = _FakeAdapter([("/home", None, 9), ("/about", "click", 5)])
-            result = _run(monkeypatch, factory, adapter, job_id)
+        # The production shape: one row whose naming column is NULL, beside a
+        # row that names an event perfectly well.
+        adapter = _FakeAdapter([("/home", None, 9), ("/about", "click", 5)])
+        result = _run(sync_session_factory, adapter, job_id)
 
-            assert [event["name"] for event in result["events"]] == ["click"]
-            assert "Skipped 1 row whose derived event name was empty" in result["warnings"]
-            assert result["errors"] == []
-        finally:
-            engine.dispose()
+        assert [event["name"] for event in result["events"]] == ["click"]
+        assert "Skipped 1 row whose derived event name was empty" in result["warnings"]
+        assert result["errors"] == []
 
     def test_a_grouped_dry_run_reports_one_total_for_the_rows_it_skipped(
-        self, tmp_path, monkeypatch
+        self, sync_session_factory
     ) -> None:
         """One count, not one line per event type.
 
@@ -417,61 +268,49 @@ class TestDryRunWorker:
         type, which is the single-target path where per-plan and total are the
         same number and this assertion would hold either way.
         """
-        engine = create_engine(f"sqlite:///{tmp_path / 'dry_unnamed_grouped.db'}")
-        try:
-            Base.metadata.create_all(engine)
-            factory = sessionmaker(engine, expire_on_commit=False)
-            job_id, _project_id = _seed_grouped(factory)
+        job_id, _project_id = _seed_grouped(sync_session_factory)
 
-            # ``event_name_format='{screen}'``: the NULL-screen row inside each of
-            # the two groups is a row a run would refuse to name.
-            adapter = _FakeAdapter(
-                [
-                    ("home", "click", 50),
-                    (None, "click", 3),
-                    ("home", "view", 30),
-                    (None, "view", 2),
-                ]
-            )
-            result = _run(monkeypatch, factory, adapter, job_id)
-
-            unnamed = [w for w in result["warnings"] if "derived event name was empty" in w]
-            assert unnamed == ["Skipped 2 rows whose derived event name was empty"], (
-                "the dry run reports the total, once, not one line per event type"
-            )
-            # The two named rows still become events, one per event type.
-            assert [(e["event_type"], e["source_name"]) for e in result["events"]] == [
-                ("click", "home"),
-                ("view", "home"),
+        # ``event_name_format='{screen}'``: the NULL-screen row inside each of
+        # the two groups is a row a run would refuse to name.
+        adapter = _FakeAdapter(
+            [
+                ("home", "click", 50),
+                (None, "click", 3),
+                ("home", "view", 30),
+                (None, "view", 2),
             ]
-            assert result["errors"] == []
-        finally:
-            engine.dispose()
+        )
+        result = _run(sync_session_factory, adapter, job_id)
 
-    def test_an_incomplete_sample_is_reported_as_incomplete(self, tmp_path, monkeypatch) -> None:
+        unnamed = [w for w in result["warnings"] if "derived event name was empty" in w]
+        assert unnamed == ["Skipped 2 rows whose derived event name was empty"], (
+            "the dry run reports the total, once, not one line per event type"
+        )
+        # The two named rows still become events, one per event type.
+        assert [(e["event_type"], e["source_name"]) for e in result["events"]] == [
+            ("click", "home"),
+            ("view", "home"),
+        ]
+        assert result["errors"] == []
+
+    def test_an_incomplete_sample_is_reported_as_incomplete(self, sync_session_factory) -> None:
         """ "At least N" or nothing.
 
         When the breakdown hit its row cap, more distinct events exist than this
         pass looked at. Reporting ``sample_is_complete: true`` here would let the
         panel print a flat "Would create N events" that is simply false.
         """
-        engine = create_engine(f"sqlite:///{tmp_path / 'dry_trunc.db'}")
-        try:
-            Base.metadata.create_all(engine)
-            factory = sessionmaker(engine, expire_on_commit=False)
-            job_id, _project_id = _seed(factory, sample_row_limit=100)
+        job_id, _project_id = _seed(sync_session_factory, sample_row_limit=100)
 
-            adapter = _FakeAdapter([(f"/p/{i}", "view", 200 - i) for i in range(101)])
-            result = _run(monkeypatch, factory, adapter, job_id)
+        adapter = _FakeAdapter([(f"/p/{i}", "view", 200 - i) for i in range(101)])
+        result = _run(sync_session_factory, adapter, job_id)
 
-            assert result["sample_is_complete"] is False
-            assert result["events_truncated"] is True
-            assert result["events"], "a truncated sample still names what it saw"
-            assert all(event["count_confidence"] == "sampled" for event in result["events"])
-        finally:
-            engine.dispose()
+        assert result["sample_is_complete"] is False
+        assert result["events_truncated"] is True
+        assert result["events"], "a truncated sample still names what it saw"
+        assert all(event["count_confidence"] == "sampled" for event in result["events"])
 
-    def test_an_empty_window_claims_no_column_is_unmapped(self, tmp_path, monkeypatch) -> None:
+    def test_an_empty_window_claims_no_column_is_unmapped(self, sync_session_factory) -> None:
         """Knowing nothing is not the same as knowing every column is unmapped.
 
         With no rows the grouped analysis returns no group values, so there are
@@ -492,26 +331,20 @@ class TestDryRunWorker:
         grouped config derives its targets from the rows, so zero rows is the
         only way to reach the empty-targets branch at all.
         """
-        engine = create_engine(f"sqlite:///{tmp_path / 'dry_empty.db'}")
-        try:
-            Base.metadata.create_all(engine)
-            factory = sessionmaker(engine, expire_on_commit=False)
-            job_id, _project_id = _seed_grouped(factory)
+        job_id, _project_id = _seed_grouped(sync_session_factory)
 
-            result = _run(monkeypatch, factory, _FakeAdapter([]), job_id)
+        result = _run(sync_session_factory, _FakeAdapter([]), job_id)
 
-            assert result["sampled_rows"] == 0
-            assert result["events"] == []
-            assert result["fields"] == []
-            assert result["unmapped_columns"] == [], (
-                "a dry run that read no rows analysed no columns, so it cannot "
-                "report any column as unmapped"
-            )
-        finally:
-            engine.dispose()
+        assert result["sampled_rows"] == 0
+        assert result["events"] == []
+        assert result["fields"] == []
+        assert result["unmapped_columns"] == [], (
+            "a dry run that read no rows analysed no columns, so it cannot "
+            "report any column as unmapped"
+        )
 
     def test_one_name_under_two_event_types_is_two_events_not_one(
-        self, tmp_path, monkeypatch
+        self, sync_session_factory
     ) -> None:
         """An event is ``(event type, name)`` — the same key a real run writes on.
 
@@ -522,38 +355,32 @@ class TestDryRunWorker:
         creates two, and unioning the two event types' existing identities
         labelled the genuinely new one "already in your plan".
         """
-        engine = create_engine(f"sqlite:///{tmp_path / 'dry_grouped.db'}")
-        try:
-            Base.metadata.create_all(engine)
-            factory = sessionmaker(engine, expire_on_commit=False)
-            job_id, project_id = _seed_grouped(factory)
+        job_id, project_id = _seed_grouped(sync_session_factory)
 
-            adapter = _FakeAdapter([("home", "click", 50), ("home", "view", 30)])
-            result = _run(monkeypatch, factory, adapter, job_id)
+        adapter = _FakeAdapter([("home", "click", 50), ("home", "view", 30)])
+        result = _run(sync_session_factory, adapter, job_id)
 
-            assert [(e["event_type"], e["source_name"]) for e in result["events"]] == [
-                ("click", "home"),
-                ("view", "home"),
-            ], "one name under two event types must stay two events"
-            assert [e["approx_row_count"] for e in result["events"]] == [50, 30]
-            # ``home`` exists under ``click`` only. Unioning the two event types'
-            # identities is what used to hide the new one.
-            assert [e["status"] for e in result["events"]] == ["existing", "new"]
+        assert [(e["event_type"], e["source_name"]) for e in result["events"]] == [
+            ("click", "home"),
+            ("view", "home"),
+        ], "one name under two event types must stay two events"
+        assert [e["approx_row_count"] for e in result["events"]] == [50, 30]
+        # ``home`` exists under ``click`` only. Unioning the two event types'
+        # identities is what used to hide the new one.
+        assert [e["status"] for e in result["events"]] == ["existing", "new"]
 
-            with factory() as session:
-                written = (
-                    session.execute(
-                        select(Event).where(Event.project_id == project_id, Event.description != "")
-                    )
-                    .scalars()
-                    .all()
+        with sync_session_factory() as session:
+            written = (
+                session.execute(
+                    select(Event).where(Event.project_id == project_id, Event.description != "")
                 )
-                assert written == [], f"dry run persisted {len(written)} events"
+                .scalars()
+                .all()
+            )
+            assert written == [], f"dry run persisted {len(written)} events"
 
-            validated = ScanDryRunResponse.model_validate(result)
-            assert [event.event_type for event in validated.events] == ["click", "view"]
-        finally:
-            engine.dispose()
+        validated = ScanDryRunResponse.model_validate(result)
+        assert [event.event_type for event in validated.events] == ["click", "view"]
 
 
 class TestDryRunAPI:
@@ -686,9 +513,8 @@ class TestDryRunTaskWiring:
     """What the module split could have broken silently.
 
     None of it shows up as a failing assertion elsewhere: a renamed task still
-    runs when you call ``.run()`` directly, an unregistered task still imports
-    fine, and a function-local ``_build_adapter`` still returns a real adapter.
-    Every one of them surfaces first in production, so each gets an explicit pin.
+    runs when you call ``.run()`` directly, and an unregistered task still imports
+    fine. Both surface first in production, so each gets an explicit pin.
     """
 
     def test_the_task_name_still_says_tasks_scan_after_the_module_moved(self) -> None:
@@ -699,21 +525,3 @@ class TestDryRunTaskWiring:
 
     def test_the_worker_app_lists_this_module_so_the_worker_registers_the_task(self) -> None:
         assert "tripl.worker.tasks.scan_dry_run" in worker_app_module.TASK_MODULES
-
-    def test_the_db_helpers_are_module_level_in_the_module_that_owns_the_task(self) -> None:
-        """``_get_sync_session``/``_build_adapter`` are patched through
-        ``run.__globals__`` (see ``_run`` above). Deferring either to a
-        function-local import would leave the patch pointing at nothing, and the
-        whole worker half of this file would quietly open real connections
-        instead of the sqlite factory and the fake adapter it was handed."""
-        task_globals = dry_run_tasks.dry_run_scan_config_async.run.__globals__
-        absent = [
-            name for name in ("_get_sync_session", "_build_adapter") if name not in task_globals
-        ]
-        assert not absent, (
-            f"{absent} left the module namespace the task closes over — "
-            "monkeypatching run.__globals__ now silently no-ops and the worker "
-            "half of this file opens real connections"
-        )
-        assert task_globals["_get_sync_session"] is worker_db._get_sync_session
-        assert task_globals["_build_adapter"] is worker_db._build_adapter

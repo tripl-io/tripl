@@ -1,11 +1,10 @@
 """Worker-integration tests: the REAL metric collectors over the SyntheticAdapter.
 
-The sync worker (``_get_sync_session`` reads ``settings.database_url``) cannot see
-the async-test DB and cannot run inside the async provisioning request, so — like
-``test_metric_collection.py`` — this suite builds its OWN sync SQLite engine and
-monkey-patches ``metric_collect._get_sync_session`` / ``_build_adapter`` /
-``_resolve_value_window``. The difference: ``_build_adapter`` returns the REAL
-``SyntheticAdapter`` (no fakes, no network), and the metric definitions are a
+The sync worker cannot see the async-test DB and cannot run inside the async
+provisioning request, so — like ``test_metric_collection.py`` — this suite uses
+the sync SQLite database and monkey-patches ``_resolve_value_window``. The
+difference: the adapter factory returns the REAL ``SyntheticAdapter`` (no fakes,
+no network), and the metric definitions are a
 recipe-4 demo's catalog configs, built through the authoritative ``*Create``
 schemas + ``to_create_values()``.
 
@@ -20,23 +19,21 @@ catalog is collected by the same collectors during provisioning, pinned in
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import pytest
 from _pytest.monkeypatch import MonkeyPatch
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.adapters.synthetic import SyntheticAdapter
 from tripl.core.analyzers.anomaly_detector import (
     AnomalyDetectionSettings,
     SeriesPoint,
     detect_anomalies,
 )
-from tripl.models import Base
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import (
     MetricAggregation,
@@ -63,6 +60,9 @@ from tripl.schemas.metric_definition import (
     SqlConfig,
     SqlMetricCreate,
 )
+from tripl.tests._catalog_seed import add_event
+from tripl.tests._sqlite import add_parents_first
+from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks.metrics import detect, metric_collect
 
 # Fixed anchor so the in-memory synthetic dataset is byte-for-byte deterministic.
@@ -86,18 +86,6 @@ _ORDERS_SQL = "SELECT created_at, amount, currency, user_id, country, status FRO
 _ACTIVE_SESSIONS_SQL = (
     "SELECT toStartOfDay(event_time) AS ts, count(DISTINCT session_id) AS value FROM events"
 )
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'demo_metric_collection.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
 
 
 # ── deterministic synthetic adapters ─────────────────────────────────────────
@@ -129,8 +117,8 @@ def _patch_collectors(
     factory: sessionmaker[Session],
     adapter: SyntheticAdapter,
 ) -> None:
-    monkeypatch.setattr(metric_collect, "_get_sync_session", factory)
-    monkeypatch.setattr(metric_collect, "_build_adapter", lambda ds: adapter)
+    set_worker_session_factory(factory)
+    set_adapter_factory(lambda ds: adapter)
     monkeypatch.setattr(metric_collect, "_resolve_value_window", lambda *a, **k: _WINDOW)
 
 
@@ -168,7 +156,7 @@ def _seed_demo(session: Session) -> _Seeded:
         username="",
         password_encrypted="",
     )
-    session.add_all([project, data_source])
+    add_parents_first(session, [project, data_source])
     session.commit()
 
     # The source scan grid the event_composition metric's values are keyed to.
@@ -187,8 +175,8 @@ def _seed_demo(session: Session) -> _Seeded:
 
     fact_table = _seed_orders_fact_table(session, project.id, data_source.id)
 
-    numerator_event_id = uuid.uuid4()
-    denominator_event_id = uuid.uuid4()
+    numerator_event_id = add_event(session, project.id).id
+    denominator_event_id = add_event(session, project.id).id
     _seed_conversion_event_metrics(session, scan_config, numerator_event_id, denominator_event_id)
 
     metric_ids = _seed_metric_definitions(
@@ -592,7 +580,7 @@ def test_unsupported_sql_metric_records_error(
 
     # The collector stamps the error and re-raises (the scheduler treats a raised
     # task as a failure); the persisted status/error is what the UI surfaces.
-    with pytest.raises(Exception):  # noqa: B017, PT011 - SyntheticCapabilityError re-raised
+    with pytest.raises(Exception):  # noqa: B017 - SyntheticCapabilityError re-raised
         metric_collect.collect_metric_definitions.run(str(unsupported_id), force=True)
 
     with sync_session_factory() as session:

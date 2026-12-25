@@ -20,7 +20,7 @@ subscribers of ``watchers_of``, then filtered, in this order:
    about this entity within the window is dropped (signals: 6h).
 
 Rows are added to the caller's transaction; ``notify`` never commits. The sync
-core :func:`notify_sync` is what Celery workers call with their ``Session``;
+core :func:`notify_sync` is what worker tasks call with their ``Session``;
 :func:`notify` runs the same core on the request's ``AsyncSession``.
 
 Email is not sent here. Rows carry ``emailed_at = NULL`` and the email paths

@@ -7,9 +7,9 @@ from itertools import product
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy import create_engine, func, insert, select
+from sqlalchemy import func, insert, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session
 
 from tripl.core import plan_scope
 from tripl.core.adapters.base import ColumnInfo
@@ -27,7 +27,6 @@ from tripl.core.analyzers.event_generator import (
     generate_events,
     merge_existing_events_for_group_rules,
 )
-from tripl.models import Base
 from tripl.models.alert_destination import AlertDestination
 from tripl.models.alert_rule import AlertRule
 from tripl.models.alert_rule_filter import AlertRuleFilter
@@ -48,7 +47,6 @@ from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
 from tripl.models.variable_value import VariableValue
 from tripl.models.variable_value_drift import VariableValueDrift
-from tripl.tests._sqlite import enable_sqlite_foreign_keys
 
 
 def _make_analysis(
@@ -74,24 +72,6 @@ def _make_analysis(
         reg_names=reg_names,
         json_names=json_names,
     )
-
-
-@pytest.fixture
-def sync_session():
-    engine = create_engine("sqlite:///:memory:")
-    # Before create_all: the pooled connection is opened by the first statement,
-    # and a listener registered after that never fires. Without the pragma the
-    # merge tests below cannot fail — see ``_sqlite``.
-    enable_sqlite_foreign_keys(engine)
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    session = factory()
-    try:
-        yield session
-    finally:
-        session.close()
-        Base.metadata.drop_all(engine)
-        engine.dispose()
 
 
 @pytest.fixture

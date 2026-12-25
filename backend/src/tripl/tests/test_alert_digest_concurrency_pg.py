@@ -23,14 +23,13 @@ Point a local run at any empty database:
 
 from __future__ import annotations
 
-import os
 import threading
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import Engine, create_engine, select, text
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.models import Base
@@ -42,37 +41,17 @@ from tripl.models.data_source import DataSource
 from tripl.models.event_type import EventType
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
+from tripl.tests._pg_url import _engine_or_skip
+from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks import alert_flush
 
 # Module-wide, so the ordinary backend job can drop it with -m and this file
 # is never the reason a local run looks noisy.
 pytestmark = pytest.mark.pg_concurrency
 
-_PG_URL = os.environ.get("TRIPL_TEST_PG_URL")
-_PG_REQUIRED = os.environ.get("TRIPL_TEST_PG_REQUIRED") == "1"
 
 # Fires every minute, so a watermark in the past is always due.
 _ALWAYS_DUE = "* * * * *"
-
-
-def _engine_or_skip() -> Engine:
-    if not _PG_URL:
-        if _PG_REQUIRED:
-            pytest.fail(
-                "TRIPL_TEST_PG_REQUIRED=1 but TRIPL_TEST_PG_URL is unset — the "
-                "PostgreSQL concurrency gate cannot be allowed to skip in CI"
-            )
-        pytest.skip("TRIPL_TEST_PG_URL is not set; PostgreSQL concurrency gate skipped")
-    engine = create_engine(_PG_URL, poolclass=None)
-    try:
-        with engine.connect() as connection:
-            connection.execute(text("SELECT 1"))
-    except Exception as exc:  # noqa: BLE001
-        engine.dispose()
-        if _PG_REQUIRED:
-            pytest.fail(f"TRIPL_TEST_PG_REQUIRED=1 but PostgreSQL is unreachable: {exc}")
-        pytest.skip(f"PostgreSQL unreachable ({exc}); concurrency gate skipped")
-    return engine
 
 
 @pytest.fixture
@@ -198,7 +177,7 @@ def test_a_second_flusher_skips_the_tick_while_the_first_holds_the_advisory_lock
     with pg_session_factory() as session:
         _seed(session, last_flushed_at=datetime.now(UTC) - timedelta(hours=2))
 
-    monkeypatch.setattr(alert_flush, "_get_sync_session", pg_session_factory)
+    set_worker_session_factory(pg_session_factory)
     sent = _stub_dispatch(monkeypatch)
 
     engine = pg_session_factory.kw["bind"]
@@ -246,7 +225,7 @@ def test_the_flush_waits_for_an_in_flight_collection_instead_of_skipping_its_row
     with pg_session_factory() as session:
         _seed(session, last_flushed_at=datetime.now(UTC) - timedelta(hours=2))
 
-    monkeypatch.setattr(alert_flush, "_get_sync_session", pg_session_factory)
+    set_worker_session_factory(pg_session_factory)
     sent = _stub_dispatch(monkeypatch)
 
     finished = threading.Event()
@@ -309,7 +288,7 @@ def test_two_flushes_of_one_window_produce_one_digest_against_real_postgres(
         )
         destination_id = destination.id
 
-    monkeypatch.setattr(alert_flush, "_get_sync_session", pg_session_factory)
+    set_worker_session_factory(pg_session_factory)
     sent = _stub_dispatch(monkeypatch)
 
     first = alert_flush.flush_due_alert_digests.run()

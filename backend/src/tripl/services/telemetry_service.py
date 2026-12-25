@@ -3,7 +3,7 @@
 On by default in Community, off by default in Enterprise; ``TELEMETRY_ENABLED``
 says otherwise, and ``DO_NOT_TRACK`` turns it off whatever that says. The API
 logs at startup that it is on, and how to turn it off. While it is on, the
-``send-telemetry`` beat task POSTs one JSON document a day to
+``send-telemetry`` scheduled task POSTs one JSON document a day to
 ``TELEMETRY_ENDPOINT``. What it holds is everything there is
 (``website/docs/run/telemetry.md`` lists it, and **Settings → Platform →
 Runtime** shows the last one sent):

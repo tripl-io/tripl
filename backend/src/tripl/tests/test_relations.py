@@ -1,28 +1,7 @@
 import pytest
 from httpx import AsyncClient
 
-
-async def _setup_relation(client: AsyncClient, slug: str = "rel-proj"):
-    await client.post("/api/v1/projects", json={"name": "R", "slug": slug})
-    r1 = await client.post(
-        f"/api/v1/projects/{slug}/event-types",
-        json={"name": "pv", "display_name": "PV"},
-    )
-    r2 = await client.post(
-        f"/api/v1/projects/{slug}/event-types",
-        json={"name": "se", "display_name": "SE"},
-    )
-    pv_id = r1.json()["id"]
-    se_id = r2.json()["id"]
-    f1 = await client.post(
-        f"/api/v1/projects/{slug}/event-types/{pv_id}/fields",
-        json={"name": "screen", "display_name": "Screen", "field_type": "string"},
-    )
-    f2 = await client.post(
-        f"/api/v1/projects/{slug}/event-types/{se_id}/fields",
-        json={"name": "screen", "display_name": "Screen", "field_type": "string"},
-    )
-    return pv_id, se_id, f1.json()["id"], f2.json()["id"]
+from tripl.tests._plan_rows import _setup_relation
 
 
 @pytest.mark.asyncio

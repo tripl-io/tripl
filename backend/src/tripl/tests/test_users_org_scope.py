@@ -16,42 +16,17 @@ import uuid
 from collections.abc import AsyncIterator
 
 import pytest
-from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, select
 
-from tripl.main import app
 from tripl.models.organization import DEFAULT_ORG_ID, Organization, OrganizationMember
 from tripl.tests._members import add_org_member
+from tripl.tests._people import People
+from tripl.tests._platform_world import PASSWORD, new_client
 from tripl.tests.conftest import TestSessionLocal
 
-PASSWORD = "Password123!"
 ACME_ID = uuid.UUID("00000000-0000-0000-0000-00000000ac4e")
 ACME_SLUG = "acme-users"
 ACME = f"/api/v1/orgs/{ACME_SLUG}"
-
-
-def _new_client() -> AsyncClient:
-    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
-
-
-class People:
-    def __init__(self) -> None:
-        self.clients: dict[str, AsyncClient] = {}
-        self.ids: dict[str, uuid.UUID] = {}
-
-    async def register(self, name: str) -> AsyncClient:
-        client = _new_client()
-        resp = await client.post(
-            "/api/v1/auth/register",
-            json={"email": f"{name}@example.com", "password": PASSWORD, "name": name},
-        )
-        assert resp.status_code == 201, resp.text
-        self.clients[name] = client
-        self.ids[name] = uuid.UUID(resp.json()["id"])
-        return client
-
-    def __getitem__(self, name: str) -> AsyncClient:
-        return self.clients[name]
 
 
 @pytest.fixture
@@ -185,7 +160,7 @@ async def test_invitations_are_minted_at_an_org_role(people: People) -> None:
     assert created.json()["invitation"]["role"] == "admin"
     token = created.json()["accept_path"].rsplit("/", 1)[-1]
 
-    async with _new_client() as invitee:
+    async with new_client() as invitee:
         preview = await invitee.get(f"/api/v1/auth/invitations/{token}")
         assert preview.status_code == 200, preview.text
         assert preview.json()["role"] == "admin"
@@ -254,7 +229,7 @@ async def test_invitations_stay_inside_their_org(people: People) -> None:
 
     # The accepted invitation joins acme, not the default organization.
     token = abroad.json()["accept_path"].rsplit("/", 1)[-1]
-    async with _new_client() as invitee:
+    async with new_client() as invitee:
         accepted = await invitee.post(
             f"/api/v1/auth/invitations/{token}/accept", json={"password": PASSWORD}
         )

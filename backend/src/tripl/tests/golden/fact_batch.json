@@ -1,0 +1,59 @@
+{
+  "metric_definitions": {
+    "added": [
+      {"aggregation": "count", "breakdown_columns": ["country"], "composition": "single", "display_name": "orders", "fact_table_id": "<fact_tables orders>", "interval": "1h", "kind": "fact", "last_collected_at": "2026-01-14T12:30", "last_collection_status": "success", "last_collection_window_to": "2026-01-14T12:00", "name": "orders", "project_id": "<projects Shop>", "status": "active"},
+      {"aggregation": "count", "composition": "single", "config": {"filter_sql": "is_refund = 1"}, "display_name": "refunds", "fact_table_id": "<fact_tables orders>", "interval": "1h", "kind": "fact", "last_collection_error": "Scan failed due to an internal error.", "last_collection_failed_at": "2026-01-14T12:30", "last_collection_status": "error", "last_collection_window_to": "2026-01-14T11:00", "name": "refunds", "project_id": "<projects Shop>", "status": "active"},
+      {"aggregation": "sum", "breakdown_columns": ["country"], "breakdown_values_limit": 2, "composition": "single", "config": {"measure_column": "amount"}, "display_name": "revenue", "fact_table_id": "<fact_tables orders>", "interval": "1h", "kind": "fact", "last_collected_at": "2026-01-14T12:30", "last_collection_status": "success", "last_collection_window_to": "2026-01-14T12:00", "name": "revenue", "project_id": "<projects Shop>", "status": "active"},
+      {"aggregation": "sum", "composition": "single", "config": {"filter_sql": "country = 'DE'", "measure_column": "amount"}, "display_name": "german_revenue", "fact_table_id": "<fact_tables orders>", "interval": "1h", "kind": "fact", "last_collected_at": "2026-01-14T12:30", "last_collection_status": "success", "last_collection_window_to": "2026-01-14T12:00", "name": "german_revenue", "project_id": "<projects Shop>", "status": "active"},
+      {"breakdown_columns": ["country"], "composition": "ratio", "config": {"denominator": {"aggregation": "count_distinct", "distinct_column": "user_id", "fact_table_id": "<fact_tables orders>"}, "numerator": {"aggregation": "sum", "fact_table_id": "<fact_tables orders>", "measure_column": "amount"}}, "display_name": "revenue_per_buyer", "fact_table_id": "<fact_tables orders>", "interval": "1h", "kind": "fact", "last_collected_at": "2026-01-14T12:30", "last_collection_status": "success", "last_collection_window_to": "2026-01-14T12:00", "name": "revenue_per_buyer", "project_id": "<projects Shop>", "status": "active"}
+    ],
+    "removed": [
+      {"aggregation": "count", "breakdown_columns": ["country"], "composition": "single", "display_name": "orders", "fact_table_id": "<fact_tables orders>", "interval": "1h", "kind": "fact", "last_collection_window_to": "2026-01-14T10:00", "name": "orders", "project_id": "<projects Shop>", "status": "active"},
+      {"aggregation": "count", "composition": "single", "config": {"filter_sql": "is_refund = 1"}, "display_name": "refunds", "fact_table_id": "<fact_tables orders>", "interval": "1h", "kind": "fact", "last_collection_window_to": "2026-01-14T11:00", "name": "refunds", "project_id": "<projects Shop>", "status": "active"},
+      {"aggregation": "sum", "breakdown_columns": ["country"], "breakdown_values_limit": 2, "composition": "single", "config": {"measure_column": "amount"}, "display_name": "revenue", "fact_table_id": "<fact_tables orders>", "interval": "1h", "kind": "fact", "last_collection_window_to": "2026-01-14T11:00", "name": "revenue", "project_id": "<projects Shop>", "status": "active"},
+      {"aggregation": "sum", "composition": "single", "config": {"filter_sql": "country = 'DE'", "measure_column": "amount"}, "display_name": "german_revenue", "fact_table_id": "<fact_tables orders>", "interval": "1h", "kind": "fact", "last_collection_window_to": "2026-01-14T11:00", "name": "german_revenue", "project_id": "<projects Shop>", "status": "active"},
+      {"breakdown_columns": ["country"], "composition": "ratio", "config": {"denominator": {"aggregation": "count_distinct", "distinct_column": "user_id", "fact_table_id": "<fact_tables orders>"}, "numerator": {"aggregation": "sum", "fact_table_id": "<fact_tables orders>", "measure_column": "amount"}}, "display_name": "revenue_per_buyer", "fact_table_id": "<fact_tables orders>", "interval": "1h", "kind": "fact", "last_collection_window_to": "2026-01-14T11:00", "name": "revenue_per_buyer", "project_id": "<projects Shop>", "status": "active"}
+    ]
+  },
+  "metric_value_breakdowns": {
+    "added": [
+      {"breakdown_column": "country", "breakdown_value": "DE", "bucket": "2026-01-14T08:00", "metric_definition_id": "<metric_definitions orders>", "value": 1.0},
+      {"breakdown_column": "country", "breakdown_value": "DE", "bucket": "2026-01-14T09:00", "metric_definition_id": "<metric_definitions orders>", "value": 2.0},
+      {"breakdown_column": "country", "breakdown_value": "DE", "bucket": "2026-01-14T09:00", "metric_definition_id": "<metric_definitions revenue>", "value": 30.0},
+      {"breakdown_column": "country", "breakdown_value": "DE", "bucket": "2026-01-14T09:00", "metric_definition_id": "<metric_definitions revenue_per_buyer>", "value": 15.0},
+      {"breakdown_column": "country", "breakdown_value": "DE", "bucket": "2026-01-14T10:00", "metric_definition_id": "<metric_definitions orders>", "value": 1.0},
+      {"breakdown_column": "country", "breakdown_value": "DE", "bucket": "2026-01-14T10:00", "metric_definition_id": "<metric_definitions revenue>", "value": 40.0},
+      {"breakdown_column": "country", "breakdown_value": "DE", "bucket": "2026-01-14T10:00", "metric_definition_id": "<metric_definitions revenue_per_buyer>", "value": 40.0},
+      {"breakdown_column": "country", "breakdown_value": "FR", "bucket": "2026-01-14T09:00", "metric_definition_id": "<metric_definitions orders>", "value": 1.0},
+      {"breakdown_column": "country", "breakdown_value": "FR", "bucket": "2026-01-14T09:00", "metric_definition_id": "<metric_definitions revenue_per_buyer>", "value": 30.0},
+      {"breakdown_column": "country", "breakdown_value": "FR", "bucket": "2026-01-14T11:00", "metric_definition_id": "<metric_definitions orders>", "value": 1.0},
+      {"breakdown_column": "country", "breakdown_value": "FR", "bucket": "2026-01-14T11:00", "metric_definition_id": "<metric_definitions revenue_per_buyer>", "value": 7.5},
+      {"breakdown_column": "country", "breakdown_value": "Other", "bucket": "2026-01-14T09:00", "is_other": true, "metric_definition_id": "<metric_definitions revenue>", "value": 35.0},
+      {"breakdown_column": "country", "breakdown_value": "Other", "bucket": "2026-01-14T10:00", "is_other": true, "metric_definition_id": "<metric_definitions revenue>", "value": 60.0},
+      {"breakdown_column": "country", "breakdown_value": "Other", "bucket": "2026-01-14T11:00", "is_other": true, "metric_definition_id": "<metric_definitions revenue>", "value": 7.5},
+      {"breakdown_column": "country", "breakdown_value": "US", "bucket": "2026-01-14T09:00", "metric_definition_id": "<metric_definitions orders>", "value": 1.0},
+      {"breakdown_column": "country", "breakdown_value": "US", "bucket": "2026-01-14T09:00", "metric_definition_id": "<metric_definitions revenue_per_buyer>", "value": 5.0},
+      {"breakdown_column": "country", "breakdown_value": "US", "bucket": "2026-01-14T10:00", "metric_definition_id": "<metric_definitions orders>", "value": 1.0},
+      {"breakdown_column": "country", "breakdown_value": "US", "bucket": "2026-01-14T10:00", "metric_definition_id": "<metric_definitions revenue_per_buyer>", "value": 60.0}
+    ]
+  },
+  "metric_values": {
+    "added": [
+      {"bucket": "2026-01-14T08:00", "metric_definition_id": "<metric_definitions orders>", "value": 1.0},
+      {"bucket": "2026-01-14T09:00", "metric_definition_id": "<metric_definitions german_revenue>", "value": 30.0},
+      {"bucket": "2026-01-14T09:00", "metric_definition_id": "<metric_definitions orders>", "value": 4.0},
+      {"bucket": "2026-01-14T09:00", "metric_definition_id": "<metric_definitions revenue>", "value": 65.0},
+      {"bucket": "2026-01-14T09:00", "metric_definition_id": "<metric_definitions revenue_per_buyer>", "value": 16.25},
+      {"bucket": "2026-01-14T10:00", "metric_definition_id": "<metric_definitions german_revenue>", "value": 40.0},
+      {"bucket": "2026-01-14T10:00", "metric_definition_id": "<metric_definitions orders>", "value": 2.0},
+      {"bucket": "2026-01-14T10:00", "metric_definition_id": "<metric_definitions revenue>", "value": 100.0},
+      {"bucket": "2026-01-14T10:00", "metric_definition_id": "<metric_definitions revenue_per_buyer>", "value": 50.0},
+      {"bucket": "2026-01-14T11:00", "metric_definition_id": "<metric_definitions orders>", "value": 1.0},
+      {"bucket": "2026-01-14T11:00", "metric_definition_id": "<metric_definitions revenue>", "value": 7.5},
+      {"bucket": "2026-01-14T11:00", "metric_definition_id": "<metric_definitions revenue_per_buyer>", "value": 7.5}
+    ],
+    "removed": [
+      {"bucket": "2026-01-14T10:00", "metric_definition_id": "<metric_definitions revenue>", "value": 1.0}
+    ]
+  }
+}

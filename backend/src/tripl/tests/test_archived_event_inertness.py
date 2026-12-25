@@ -15,23 +15,22 @@ being broken, and the one thing it deliberately does NOT mean:
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator, Sequence
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.adapters.base import ColumnInfo
+from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.analyzers.cardinality import BreakdownAnalysis, CardinalityResult
 from tripl.core.analyzers.event_generator import (
     GenerationResult,
     generate_events,
     merge_existing_events_for_group_rules,
 )
-from tripl.models import Base
 from tripl.models.coverage_metric import CoverageMetric
 from tripl.models.event import Event, EventStatus
 from tripl.models.event_field_value import EventFieldValue
@@ -39,8 +38,8 @@ from tripl.models.event_type import EventType
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.project import Project
 from tripl.models.shadow_event_candidate import SHADOW_STATUS_NEW, ShadowEventCandidate
-from tripl.tests._sqlite import enable_sqlite_foreign_keys
 from tripl.tests.conftest import TestSessionLocal
+from tripl.worker.db import set_worker_session_factory
 
 NOW = datetime(2026, 6, 10, 12, 0, tzinfo=UTC)
 
@@ -48,25 +47,6 @@ NOW = datetime(2026, 6, 10, 12, 0, tzinfo=UTC)
 # --------------------------------------------------------------------------
 # fixtures
 # --------------------------------------------------------------------------
-
-
-@pytest.fixture
-def sync_session() -> Iterator[Session]:
-    engine = create_engine("sqlite:///:memory:")
-    # Before create_all: the pooled connection is opened by the first statement,
-    # and a listener registered after that never fires. Archival inertness is a
-    # claim about what a merge does NOT delete, which needs a database that
-    # actually deletes — see ``_sqlite``.
-    enable_sqlite_foreign_keys(engine)
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    session = factory()
-    try:
-        yield session
-    finally:
-        session.close()
-        Base.metadata.drop_all(engine)
-        engine.dispose()
 
 
 _ProjectAndType = tuple[Project, EventType, dict[str, FieldDefinition]]
@@ -102,19 +82,6 @@ def project_and_type(sync_session: Session) -> _ProjectAndType:
     sync_session.add_all(field_definitions.values())
     sync_session.commit()
     return project, event_type, field_definitions
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'archived_inertness.db'}")
-    enable_sqlite_foreign_keys(engine)
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
 
 
 def _screen_analysis(*values: str) -> BreakdownAnalysis:
@@ -573,8 +540,8 @@ def _install_collector_fakes(
 ) -> None:
     from tripl.worker.tasks.metrics import tasks as metrics
 
-    monkeypatch.setattr(metrics, "_get_sync_session", session_factory)
-    monkeypatch.setattr(metrics, "_build_adapter", lambda ds: _fake_adapter(rows)())
+    set_worker_session_factory(session_factory)
+    set_adapter_factory(lambda ds: _fake_adapter(rows)())
     monkeypatch.setattr(
         metrics,
         "_resolve_collection_window",
@@ -607,7 +574,7 @@ def _coverage_pct(session: Session, scan_config_id: uuid.UUID) -> float:
 def _seed_collector_project(
     session: Session, *, identities: list[str]
 ) -> tuple[uuid.UUID, uuid.UUID, list[uuid.UUID]]:
-    from tripl.tests.test_metrics_tasks import _create_scan_config
+    from tripl.tests._metrics_world import _create_scan_config
 
     config = _create_scan_config(session, with_event_type=True)
     assert config.event_type_id is not None

@@ -243,7 +243,7 @@ def embed_texts(texts: list[str], *, config: AiConfig, timeout: float = 30) -> l
                 with NO_REDIRECT_OPENER.open(request, timeout=timeout) as response:
                     body = response.read()
             else:
-                with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
+                with urllib.request.urlopen(request, timeout=timeout) as response:
                     body = response.read()
     except safe_http.PrivateHostError:
         logger.warning("Embedding request refused: the organization's host is not public")

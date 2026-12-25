@@ -1,31 +1,15 @@
 """Model-level tests for the FactTable catalog entity."""
 
 import uuid
-from collections.abc import Iterator
-from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from tripl.models import Base
 from tripl.models.domain_enums import MetricKind
 from tripl.models.fact_table import FactTable
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.project import Project
-
-
-@pytest.fixture
-def session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'fact_table.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
 
 
 def _project(session: Session) -> Project:
@@ -40,8 +24,8 @@ def _project(session: Session) -> Project:
     return project
 
 
-def test_fact_table_roundtrips(session_factory: sessionmaker[Session]) -> None:
-    with session_factory() as session:
+def test_fact_table_roundtrips(sync_session_factory: sessionmaker[Session]) -> None:
+    with sync_session_factory() as session:
         project = _project(session)
         fact_table = FactTable(
             project_id=project.id,
@@ -60,7 +44,7 @@ def test_fact_table_roundtrips(session_factory: sessionmaker[Session]) -> None:
         session.commit()
         fact_table_id = fact_table.id
 
-    with session_factory() as session:
+    with sync_session_factory() as session:
         loaded = session.get(FactTable, fact_table_id)
         assert loaded is not None
         assert loaded.sql.startswith("SELECT id, user_id")
@@ -78,8 +62,8 @@ def test_fact_table_roundtrips(session_factory: sessionmaker[Session]) -> None:
         assert loaded.data_source_id is None
 
 
-def test_fact_table_json_defaults_empty(session_factory: sessionmaker[Session]) -> None:
-    with session_factory() as session:
+def test_fact_table_json_defaults_empty(sync_session_factory: sessionmaker[Session]) -> None:
+    with sync_session_factory() as session:
         project = _project(session)
         fact_table = FactTable(
             project_id=project.id,
@@ -92,7 +76,7 @@ def test_fact_table_json_defaults_empty(session_factory: sessionmaker[Session]) 
         session.commit()
         fact_table_id = fact_table.id
 
-    with session_factory() as session:
+    with sync_session_factory() as session:
         loaded = session.get(FactTable, fact_table_id)
         assert loaded is not None
         assert loaded.columns == []
@@ -100,8 +84,8 @@ def test_fact_table_json_defaults_empty(session_factory: sessionmaker[Session]) 
         assert loaded.row_filters == []
 
 
-def test_name_unique_per_project(session_factory: sessionmaker[Session]) -> None:
-    with session_factory() as session:
+def test_name_unique_per_project(sync_session_factory: sessionmaker[Session]) -> None:
+    with sync_session_factory() as session:
         project = _project(session)
         session.add(
             FactTable(
@@ -126,8 +110,8 @@ def test_name_unique_per_project(session_factory: sessionmaker[Session]) -> None
             session.commit()
 
 
-def test_same_name_allowed_across_projects(session_factory: sessionmaker[Session]) -> None:
-    with session_factory() as session:
+def test_same_name_allowed_across_projects(sync_session_factory: sessionmaker[Session]) -> None:
+    with sync_session_factory() as session:
         project_a = _project(session)
         project_b = _project(session)
         session.add_all(
@@ -152,9 +136,9 @@ def test_same_name_allowed_across_projects(session_factory: sessionmaker[Session
 
 
 def test_metric_definition_fact_table_fk_roundtrips(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
-    with session_factory() as session:
+    with sync_session_factory() as session:
         project = _project(session)
         fact_table = FactTable(
             project_id=project.id,
@@ -177,7 +161,7 @@ def test_metric_definition_fact_table_fk_roundtrips(
         metric_id = metric.id
         fact_table_id = fact_table.id
 
-    with session_factory() as session:
+    with sync_session_factory() as session:
         loaded = session.get(MetricDefinition, metric_id)
         assert loaded is not None
         assert loaded.kind == MetricKind.fact

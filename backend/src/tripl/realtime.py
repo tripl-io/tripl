@@ -119,7 +119,7 @@ def _envelope(seq: int, event_type: str, slug: str, payload: dict[str, Any]) -> 
 def publish_project_event(
     project_id: uuid.UUID, slug: str, event_type: str, payload: dict[str, Any]
 ) -> None:
-    """Publish an event to a project's channel (SYNC — Celery workers).
+    """Publish an event to a project's channel (SYNC — worker tasks).
 
     ``project_id`` keys the channel, ring and sequence; ``slug`` is only the
     envelope's ``project_slug``.
@@ -279,7 +279,7 @@ async def subscribed_messages(
         try:
             await pubsub.unsubscribe(channel(project_id))
             await pubsub.aclose()  # type: ignore[no-untyped-call]
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.warning("realtime subscription cleanup failed for %s", project_id, exc_info=True)
 
 

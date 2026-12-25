@@ -55,8 +55,8 @@ from tripl.services.plan_export_service import (
     typed_value,
 )
 from tripl.tests._members import add_member_by_slug
+from tripl.tests._plan_validation import seed_validation_plan
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_plan_validation import seed_validation_plan
 
 PASSWORD = "Password123!"
 

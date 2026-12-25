@@ -16,17 +16,14 @@ exercised through the API.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import create_engine, select, update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
-from tripl.models import Base
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import (
     MetricAggregation,
@@ -48,25 +45,15 @@ from tripl.models.signal_triage import SignalTriage
 from tripl.models.subscription import Subscription
 from tripl.models.user import User
 from tripl.services import subscription_service
+from tripl.tests._event_comments import _create_on_branch, _event_id
 from tripl.tests._members import add_member_by_slug
+from tripl.tests._plan_branches import _approve_and_merge, _create_branch, _seed_plan
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_event_comment_main_twin import _create_on_branch, _event_id
-from tripl.tests.test_plan_branches import _approve_and_merge, _create_branch, _seed_plan
 from tripl.worker.tasks import lifecycle, notification_producers
 from tripl.worker.tasks.lifecycle import LifecycleSweepStats
 from tripl.worker.tasks.metrics import signals as metric_signals
 
 BUCKET = datetime(2026, 9, 27, 9, tzinfo=UTC)
-
-
-@pytest.fixture
-def factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'producers.db'}")
-    Base.metadata.create_all(engine)
-    try:
-        yield sessionmaker(engine, expire_on_commit=False)
-    finally:
-        engine.dispose()
 
 
 @dataclass(frozen=True)
@@ -253,9 +240,9 @@ def _notes(session: Session, **filters: object) -> list[Notification]:
 
 
 def test_event_signal_reaches_event_and_type_watchers_only(
-    factory: sessionmaker[Session], open_signals: list[MetricAnomaly]
+    sync_session_factory: sessionmaker[Session], open_signals: list[MetricAnomaly]
 ) -> None:
-    with factory() as session:
+    with sync_session_factory() as session:
         world = _world(session)
         open_signals.append(_anomaly(session, world, "event"))
 
@@ -276,9 +263,9 @@ def test_event_signal_reaches_event_and_type_watchers_only(
 
 
 def test_metric_and_event_type_signals_reach_their_watchers(
-    factory: sessionmaker[Session], open_signals: list[MetricAnomaly]
+    sync_session_factory: sessionmaker[Session], open_signals: list[MetricAnomaly]
 ) -> None:
-    with factory() as session:
+    with sync_session_factory() as session:
         world = _world(session)
         open_signals.append(_anomaly(session, world, "metric"))
         open_signals.append(_anomaly(session, world, "event_type"))
@@ -292,9 +279,9 @@ def test_metric_and_event_type_signals_reach_their_watchers(
 
 
 def test_the_same_anomaly_notifies_once_even_past_the_throttle(
-    factory: sessionmaker[Session], open_signals: list[MetricAnomaly]
+    sync_session_factory: sessionmaker[Session], open_signals: list[MetricAnomaly]
 ) -> None:
-    with factory() as session:
+    with sync_session_factory() as session:
         world = _world(session)
         open_signals.append(_anomaly(session, world, "event"))
         _produce_signals(session, world)
@@ -309,11 +296,11 @@ def test_the_same_anomaly_notifies_once_even_past_the_throttle(
 
 
 def test_a_pre_upgrade_org_less_url_still_dedupes_the_signal(
-    factory: sessionmaker[Session], open_signals: list[MetricAnomaly]
+    sync_session_factory: sessionmaker[Session], open_signals: list[MetricAnomaly]
 ) -> None:
     """Rows written before F20 PR8 carry ``/p/{slug}/...``; the first run after
     the upgrade must not re-announce every open signal to their readers."""
-    with factory() as session:
+    with sync_session_factory() as session:
         world = _world(session)
         open_signals.append(_anomaly(session, world, "event"))
         _produce_signals(session, world)
@@ -330,11 +317,11 @@ def test_a_pre_upgrade_org_less_url_still_dedupes_the_signal(
 
 
 def test_the_same_anomaly_is_announced_again_after_a_week(
-    factory: sessionmaker[Session], open_signals: list[MetricAnomaly]
+    sync_session_factory: sessionmaker[Session], open_signals: list[MetricAnomaly]
 ) -> None:
     """The per-anomaly dedup is bounded (``ALREADY_TOLD_WINDOW``): a signal
     still open a week later is worth one more reminder."""
-    with factory() as session:
+    with sync_session_factory() as session:
         world = _world(session)
         open_signals.append(_anomaly(session, world, "event"))
         _produce_signals(session, world)
@@ -352,9 +339,9 @@ def test_the_same_anomaly_is_announced_again_after_a_week(
 
 
 def test_a_new_anomaly_is_throttled_for_six_hours_per_entity(
-    factory: sessionmaker[Session], open_signals: list[MetricAnomaly]
+    sync_session_factory: sessionmaker[Session], open_signals: list[MetricAnomaly]
 ) -> None:
-    with factory() as session:
+    with sync_session_factory() as session:
         world = _world(session)
         open_signals.append(_anomaly(session, world, "event"))
         _produce_signals(session, world)
@@ -373,9 +360,9 @@ def test_a_new_anomaly_is_throttled_for_six_hours_per_entity(
 
 @pytest.mark.parametrize("action", ["acknowledged", "expected", "false_positive", "muted"])
 def test_triaged_signals_never_notify(
-    factory: sessionmaker[Session], open_signals: list[MetricAnomaly], action: str
+    sync_session_factory: sessionmaker[Session], open_signals: list[MetricAnomaly], action: str
 ) -> None:
-    with factory() as session:
+    with sync_session_factory() as session:
         world = _world(session)
         anomaly = _anomaly(session, world, "event")
         open_signals.append(anomaly)
@@ -396,9 +383,9 @@ def test_triaged_signals_never_notify(
 
 
 def test_a_lapsed_mute_no_longer_hides_the_signal(
-    factory: sessionmaker[Session], open_signals: list[MetricAnomaly]
+    sync_session_factory: sessionmaker[Session], open_signals: list[MetricAnomaly]
 ) -> None:
-    with factory() as session:
+    with sync_session_factory() as session:
         world = _world(session)
         open_signals.append(_anomaly(session, world, "event"))
         session.add(
@@ -418,13 +405,13 @@ def test_a_lapsed_mute_no_longer_hides_the_signal(
 
 
 def test_a_failing_producer_never_raises_and_writes_nothing(
-    factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+    sync_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def _boom(*_args: object, **_kwargs: object) -> dict[tuple[str, str], MetricAnomaly]:
         raise RuntimeError("signals unavailable")
 
     monkeypatch.setattr(metric_signals, "_get_latest_active_anomalies", _boom)
-    with factory() as session:
+    with sync_session_factory() as session:
         world = _world(session)
         assert _produce_signals(session, world) == 0
         assert _notes(session) == []
@@ -432,16 +419,18 @@ def test_a_failing_producer_never_raises_and_writes_nothing(
         assert session.get(Project, world.project_id) is not None
 
 
-def test_unknown_source_is_a_no_op(factory: sessionmaker[Session]) -> None:
-    with factory() as session:
+def test_unknown_source_is_a_no_op(sync_session_factory: sessionmaker[Session]) -> None:
+    with sync_session_factory() as session:
         assert notification_producers.produce_notifications(session, "nope", None) == 0
 
 
 # --- lifecycle findings --------------------------------------------------------------
 
 
-def test_lifecycle_finding_reaches_event_watchers(factory: sessionmaker[Session]) -> None:
-    with factory() as session:
+def test_lifecycle_finding_reaches_event_watchers(
+    sync_session_factory: sessionmaker[Session],
+) -> None:
+    with sync_session_factory() as session:
         world = _world(session)
 
         written = notification_producers.produce_notifications(
@@ -456,9 +445,9 @@ def test_lifecycle_finding_reaches_event_watchers(factory: sessionmaker[Session]
 
 
 def test_the_lifecycle_sweep_hands_its_opened_findings_over(
-    factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+    sync_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    with factory() as session:
+    with sync_session_factory() as session:
         world = _world(session)
     opened = [(world.project_id, world.event_id, "successor_silent")]
 
@@ -468,7 +457,6 @@ def test_the_lifecycle_sweep_hands_its_opened_findings_over(
         return stats
 
     seen: list[tuple[str, object]] = []
-    monkeypatch.setattr(lifecycle, "_get_sync_session", factory)
     monkeypatch.setattr(lifecycle, "compute_lifecycle_findings", _compute)
     monkeypatch.setattr(
         lifecycle,
@@ -484,10 +472,10 @@ def test_the_lifecycle_sweep_hands_its_opened_findings_over(
 
 
 def test_a_failing_producer_never_fails_the_lifecycle_sweep(
-    factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+    sync_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Even a producer that breaks its never-raise contract cannot fail the sweep."""
-    with factory() as session:
+    with sync_session_factory() as session:
         world = _world(session)
 
     def _compute(_session: Session, *, now: datetime) -> LifecycleSweepStats:
@@ -498,7 +486,6 @@ def test_a_failing_producer_never_fails_the_lifecycle_sweep(
     def _boom(_session: Session, _source: str, _subject: object) -> int:
         raise RuntimeError("notifications unavailable")
 
-    monkeypatch.setattr(lifecycle, "_get_sync_session", factory)
     monkeypatch.setattr(lifecycle, "compute_lifecycle_findings", _compute)
     monkeypatch.setattr(lifecycle, "produce_notifications", _boom)
 
@@ -589,8 +576,10 @@ async def test_merge_notifies_reviewers_but_not_the_merger(client: AsyncClient) 
 # --- subscriptions follow a branch-only event to main ----------------------------------
 
 
-def test_rekeying_merges_into_an_existing_subscription(factory: sessionmaker[Session]) -> None:
-    with factory() as session:
+def test_rekeying_merges_into_an_existing_subscription(
+    sync_session_factory: sessionmaker[Session],
+) -> None:
+    with sync_session_factory() as session:
         world = _world(session)
         branch_copy = Event(
             id=uuid.uuid4(),
@@ -670,9 +659,9 @@ async def test_merge_moves_a_branch_only_events_watchers_to_main(client: AsyncCl
 
 
 def test_subscriptions_are_independent_of_rule_confirmation(
-    factory: sessionmaker[Session], open_signals: list[MetricAnomaly]
+    sync_session_factory: sessionmaker[Session], open_signals: list[MetricAnomaly]
 ) -> None:
-    with factory() as session:
+    with sync_session_factory() as session:
         world = _world(session)
         anomaly = _anomaly(session, world, "event")
         open_signals.append(anomaly)

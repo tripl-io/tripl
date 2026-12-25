@@ -41,12 +41,9 @@ sqlite fixture with the channel transport recorded instead of performed.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 # Imported first, and for its side effect. The worker task package is
@@ -67,84 +64,41 @@ from tripl.alert_templates import (
     build_drift_line,
     get_default_items_template,
 )
-from tripl.models import Base
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.alert_rule import AlertRule
-from tripl.models.data_source import DataSource
-from tripl.models.domain_enums import MetricKind, MetricScopeType, MetricStatus
+from tripl.models.domain_enums import MetricScopeType
 from tripl.models.event import Event, EventStatus
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
-from tripl.schemas.alerting import SimulatedRuleFiring
 from tripl.services import app_settings_service
-from tripl.services.alerting_rendering import render_firing_item, render_firings_message
+from tripl.services.alerting_rendering import render_firings_message
+from tripl.tests._alert_messages import (
+    _BUCKET,
+    _NOW,
+    _add_catalog_metric,
+    _pair,
+    _previewed,
+    _seed_digest_project,
+    _top_anomaly_lines,
+)
+from tripl.tests._catalog_seed import add_event_type
+from tripl.tests._sqlite import add_parents_first
 from tripl.tests._sunset_findings import open_sunset_finding
 
 # Both digest tasks are taken from ``alerts``, which re-exports them in its
-# ``__all__``, the way the existing sunset coverage in test_alerting.py does.
+# ``__all__``, the way the existing sunset coverage in test_deprecated_sunset_check.py does.
 from tripl.worker.tasks.alerts import check_deprecated_sunset_events, send_weekly_plan_digest
 from tripl.worker.tasks.alerts_digest import _send_digest_to_destination
 from tripl.worker.tasks.alerts_messages import _build_items_text, _build_plan_digest_message
 
-_BUCKET = datetime(2026, 8, 4, 19, tzinfo=UTC)
 _EVENT_ID = uuid.UUID("c36b3ba0-0000-4000-8000-00000000165a")
 # Monkeypatch targets are spelled as strings for the same reason: resolving the
 # digest module at patch time, by which point it is fully imported, rather than
 # naming it in the import block above.
 _DIGEST = "tripl.worker.tasks.alerts_digest"
-
-
-def _pair(
-    *,
-    scope_type: str,
-    scope_name: str,
-    drift_field: str | None = None,
-    drift_type: str | None = None,
-    sample_value: str | None = None,
-    actual_count: float = 1,
-    expected_count: float = 0,
-    absolute_delta: float = 1,
-    percent_delta: float = 0.0,
-    event_id: uuid.UUID | None = None,
-    window_from: datetime | None = None,
-) -> tuple[AlertDeliveryItem, SimulatedRuleFiring]:
-    """One firing described twice: as a delivered row, and as a replayed one.
-
-    Every field the two models share is set from the same argument — including
-    ``window_from``, which both of them carry — so any difference in the
-    rendered text is the two renderers disagreeing and cannot be the fixture
-    feeding them different facts.
-    """
-    shared = {
-        "scope_type": scope_type,
-        "scope_ref": "scope-ref",
-        "scope_name": scope_name,
-        "event_id": event_id,
-        "event_type_id": None,
-        "drift_field": drift_field,
-        "drift_type": drift_type,
-        "sample_value": sample_value,
-        "bucket": _BUCKET,
-        # The window's START, where there is one; ``bucket`` is its end. Only a
-        # release regression has one, so it defaults to None and every other
-        # scope below leaves it there. It is shared rather than set on the item
-        # alone because ``SimulatedRuleFiring`` grew the field in
-        # the replay loads ``ReleaseRegression`` rows, which
-        # record both ends of the rollout overlap. Giving it to one side only
-        # would fake a divergence the renderers no longer have.
-        "window_from": window_from,
-        "direction": "spike",
-        "actual_count": actual_count,
-        "expected_count": expected_count,
-        "absolute_delta": absolute_delta,
-        "percent_delta": percent_delta,
-    }
-    item = AlertDeliveryItem(id=uuid.uuid4(), delivery_id=uuid.uuid4(), **shared)
-    firing = SimulatedRuleFiring(anomaly_id=uuid.uuid4(), **shared)
-    return item, firing
 
 
 # The scopes that put anything in ${drift_line}, with the fields each one packs
@@ -193,10 +147,6 @@ _DRIFT_SCOPES: dict[str, dict[str, object]] = {
         "event_id": _EVENT_ID,
     },
 }
-
-
-def _previewed(firing: SimulatedRuleFiring, *, message_format: str, items_template: str) -> str:
-    return render_firing_item(firing, message_format=message_format, items_template=items_template)
 
 
 def _delivered(item: AlertDeliveryItem, *, message_format: str, items_template: str) -> str:
@@ -446,78 +396,6 @@ def test_the_release_line_names_the_rollout_window_on_both_sides() -> None:
 # what the WEEKLY PLAN DIGEST counts, and what it names.
 # ---------------------------------------------------------------------------
 
-# A fixed "now" so the seven-day window and the rows placed either side of it are
-# stated as dates rather than as offsets from whenever the suite happens to run.
-_NOW = datetime(2026, 9, 14, 9, tzinfo=UTC)
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch4_messages.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
-
-
-def _seed_digest_project(session: Session, *, name: str) -> tuple[Project, ScanConfig]:
-    """A project with one scan config — the two anchors the digest reads from."""
-    project = Project(
-        id=uuid.uuid4(),
-        name=name,
-        slug=f"{name.lower()}-{uuid.uuid4().hex[:8]}",
-        description="",
-    )
-    data_source = DataSource(
-        id=uuid.uuid4(),
-        name=f"DS {uuid.uuid4().hex[:8]}",
-        db_type="clickhouse",
-        host="localhost",
-        port=8123,
-        database_name="default",
-        username="default",
-        password_encrypted="",
-    )
-    scan = ScanConfig(
-        id=uuid.uuid4(),
-        data_source_id=data_source.id,
-        project_id=project.id,
-        name=f"{name} scan",
-        base_query="SELECT time, event_name FROM events",
-        time_column="time",
-        cardinality_threshold=100,
-        interval="1h",
-    )
-    session.add_all([project, data_source, scan])
-    session.commit()
-    return project, scan
-
-
-def _add_catalog_metric(
-    session: Session, project: Project, *, display_name: str
-) -> MetricDefinition:
-    """One catalog metric. Its ``display_name`` is what the digest must print.
-
-    ``name`` is deliberately different from ``display_name`` so a line built
-    from the wrong column is visible rather than coincidentally right.
-    """
-    metric = MetricDefinition(
-        id=uuid.uuid4(),
-        project_id=project.id,
-        name=display_name.lower().replace(" ", "_"),
-        display_name=display_name,
-        kind=MetricKind.sql.value,
-        config={},
-        interval="1d",
-        status=MetricStatus.active.value,
-    )
-    session.add(metric)
-    session.commit()
-    return metric
-
 
 def _add_scan_anomaly(
     session: Session,
@@ -582,13 +460,6 @@ def _add_catalog_metric_anomaly(
         )
     )
     session.commit()
-
-
-def _top_anomaly_lines(message: str) -> list[str]:
-    lines = message.splitlines()
-    if "Top anomalies:" not in lines:
-        return []
-    return lines[lines.index("Top anomalies:") + 1 :]
 
 
 def test_the_weekly_digest_counts_catalog_metric_anomalies(
@@ -736,7 +607,7 @@ def _seed_egress_project(
         enabled=True,
         webhook_url_encrypted="fake-secret",
     )
-    session.add_all([project, destination])
+    add_parents_first(session, [project, destination])
     session.commit()
     return project, destination
 
@@ -751,8 +622,7 @@ def _add_overdue_deprecated_event(session: Session, project: Project, *, name: s
     event = Event(
         id=uuid.uuid4(),
         project_id=project.id,
-        # FK not enforced under sqlite, and the sunset query never joins it.
-        event_type_id=uuid.uuid4(),
+        event_type_id=add_event_type(session, project.id).id,
         name=name,
         description="",
         status=EventStatus.deprecated,
@@ -768,7 +638,7 @@ def _add_overdue_deprecated_event(session: Session, project: Project, *, name: s
 def _capture_digest_sends(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
     """Record (project name, message) at the CHANNEL, one level below the guard.
 
-    The existing sunset tests in test_alerting.py stub the module-local
+    The tests in test_deprecated_sunset_check.py stub the module-local
     ``_send_digest_to_destination`` wrapper, which is where the egress guard now
     lives — stubbing it here would remove the thing under test. Patching the
     channel function that wrapper delegates to leaves the guard in the path and
@@ -813,7 +683,6 @@ def test_the_weekly_digest_never_reaches_a_demo_projects_slack(
         _seed_egress_project(session, name="Demo", is_demo=True)
 
     sends = _capture_digest_sends(monkeypatch)
-    monkeypatch.setattr(f"{_DIGEST}._get_sync_session", sync_session_factory)
 
     result = send_weekly_plan_digest.run()
 
@@ -842,7 +711,6 @@ def test_the_sunset_alert_never_reaches_a_demo_projects_slack(
         _add_overdue_deprecated_event(session, demo, name="demo:old_signup")
 
     sends = _capture_digest_sends(monkeypatch)
-    monkeypatch.setattr(f"{_DIGEST}._get_sync_session", sync_session_factory)
 
     result = check_deprecated_sunset_events.run()
 

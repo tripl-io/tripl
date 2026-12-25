@@ -3,21 +3,18 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import timedelta
-from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from tripl.models import Base
 from tripl.models.domain_enums import MetricAggregation, MetricKind, MetricStatus, ScanInterval
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.metric_value import MetricValue
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
-from tripl.tests.test_fact_metric_batched_collector import (
+from tripl.tests._fact_metrics import (
     B10,
     B10_UTC,
     B11,
@@ -29,28 +26,18 @@ from tripl.tests.test_fact_metric_batched_collector import (
     _seed_project_and_ds,
     _values_for,
 )
-from tripl.tests.test_metric_collection import _SqlAdapter
+from tripl.tests._fake_warehouse import FakeWarehouse
 from tripl.worker.exceptions import SoftTimeLimitExceeded
 from tripl.worker.tasks.metrics import metric_collect
 
 _KINDS = ["fact batch", "sql"]
 
 
-@pytest.fixture
-def factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'collection_scores.db'}")
-    Base.metadata.create_all(engine)
-    try:
-        yield sessionmaker(engine, expire_on_commit=False)
-    finally:
-        engine.dispose()
-
-
 def _seed(factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch, kind: str) -> uuid.UUID:
     """A metric with a flat history whose next collection brings a spike at 11:00."""
     with factory() as session:
         project, source = _seed_project_and_ds(session)
-        adapter: _BatchAdapter | _SqlAdapter
+        adapter: _BatchAdapter | FakeWarehouse
         if kind == "sql":
             metric = MetricDefinition(
                 id=uuid.uuid4(),
@@ -64,7 +51,7 @@ def _seed(factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch, kind:
                 status=MetricStatus.active,
             )
             session.add(metric)
-            adapter = _SqlAdapter(["bucket_ts", "value"], [(B10, 20), (B11, 400)])
+            adapter = FakeWarehouse(preview=(["bucket_ts", "value"], [(B10, 20), (B11, 400)]))
         else:
             table = _seed_fact_table(session, project, source)
             metric = _make_single_metric(
@@ -115,13 +102,13 @@ def _assert_collected(session: Session, metric_id: uuid.UUID) -> None:
 
 @pytest.mark.parametrize("kind", _KINDS)
 def test_a_spike_is_an_anomaly_as_soon_as_it_is_collected(
-    factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch, kind: str
+    sync_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
-    metric_id = _seed(factory, monkeypatch, kind)
+    metric_id = _seed(sync_session_factory, monkeypatch, kind)
 
     _collect(kind, metric_id)
 
-    with factory() as session:
+    with sync_session_factory() as session:
         _assert_collected(session, metric_id)
         [anomaly] = session.scalars(select(MetricAnomaly)).all()
         assert (anomaly.scope_type, anomaly.scope_ref) == ("metric", str(metric_id))
@@ -131,9 +118,12 @@ def test_a_spike_is_an_anomaly_as_soon_as_it_is_collected(
 @pytest.mark.parametrize("error", [RuntimeError("scorer"), SoftTimeLimitExceeded()])
 @pytest.mark.parametrize("kind", _KINDS)
 def test_a_failed_scoring_never_fails_the_collection(
-    factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch, kind: str, error: Exception
+    sync_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    error: Exception,
 ) -> None:
-    metric_id = _seed(factory, monkeypatch, kind)
+    metric_id = _seed(sync_session_factory, monkeypatch, kind)
 
     def _fail(*_args: object) -> int:
         raise error
@@ -147,6 +137,6 @@ def test_a_failed_scoring_never_fails_the_collection(
     else:
         _collect(kind, metric_id)
 
-    with factory() as session:
+    with sync_session_factory() as session:
         _assert_collected(session, metric_id)
         assert session.scalars(select(MetricAnomaly)).all() == []

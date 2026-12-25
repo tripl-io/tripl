@@ -33,15 +33,9 @@ from tripl.models.organization import DEFAULT_ORG_ID
 from tripl.models.user import User
 from tripl.services import project_access, project_permissions
 from tripl.tests._members import add_member_by_slug
+from tripl.tests._org_roles import _create_project, _leave_org, _project_id, _set_org_role, _user
+from tripl.tests._people import People
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_org_roles_matrix import (
-    People,
-    _create_project,
-    _leave_org,
-    _project_id,
-    _set_org_role,
-    _user,
-)
 from tripl.tests.test_rbac import iter_api_routes
 
 API = "/api/v1"

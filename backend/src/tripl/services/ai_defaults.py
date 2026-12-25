@@ -2,7 +2,7 @@
 
 These are the fallbacks used when no service-wide override is stored in
 ``app_settings`` (see :mod:`tripl.services.app_settings_service`). Kept in a
-dependency-free module so both API services and Celery tasks can import them
+dependency-free module so both API services and worker tasks can import them
 without circular imports.
 """
 

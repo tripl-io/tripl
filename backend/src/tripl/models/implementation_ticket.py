@@ -20,7 +20,7 @@ class ImplementationTicket(UUIDMixin, Base):
     The worker commits the row BEFORE it calls the tracker, so a ticket whose
     ``external_id`` is NULL is a claim on the branch that has not come back from
     the tracker yet. ``uq_implementation_ticket_branch`` is what makes that claim
-    binding: at most one ticket per branch, so a redelivered or concurrent task
+    binding: at most one ticket per branch, so a re-claimed or concurrent job
     can never open a second tracker issue for the same merge.
     """
 

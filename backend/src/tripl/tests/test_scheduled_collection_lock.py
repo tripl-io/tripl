@@ -3,39 +3,27 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
-from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import create_engine, event, insert, select
+from sqlalchemy import event, insert, select
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import ORMExecuteState, Session, sessionmaker
 
-from tripl.models import Base
 from tripl.models.scan_job import ScanJob, ScanJobStatus
-from tripl.tests.test_metrics_tasks import _create_scan_config
+from tripl.tests._metrics_world import _create_scan_config
 from tripl.worker.tasks.metrics import schedule
-
-
-@pytest.fixture
-def factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'schedule_lock.db'}")
-    Base.metadata.create_all(engine)
-    try:
-        yield sessionmaker(engine, expire_on_commit=False)
-    finally:
-        engine.dispose()
 
 
 @pytest.mark.parametrize("status", [None, ScanJobStatus.pending, ScanJobStatus.running])
 def test_a_job_created_before_the_lock_was_granted_stops_the_dispatch(
-    factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch, status: ScanJobStatus | None
+    sync_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+    status: ScanJobStatus | None,
 ) -> None:
-    with factory() as session:
+    with sync_session_factory() as session:
         config_id = _create_scan_config(session).id
     dispatched: list[object] = []
-    monkeypatch.setattr(schedule, "_get_sync_session", factory)
     monkeypatch.setattr(
         schedule.collect_metrics, "apply_async", lambda **kwargs: dispatched.append(kwargs)
     )
@@ -61,5 +49,5 @@ def test_a_job_created_before_the_lock_was_granted_stops_the_dispatch(
     expected = 1 if status is None else 0
     assert locks == 1
     assert (result, len(dispatched)) == ({"checked": 1, "dispatched": expected}, expected)
-    with factory() as session:
+    with sync_session_factory() as session:
         assert len(session.scalars(select(ScanJob)).all()) == 1

@@ -2,7 +2,7 @@
 
 A note can carry one translation per language (``lang``, a lowercase BCP 47
 tag such as ``en`` or ``pt-br``). A translation is made once by the
-organization's AI model, in a Celery task, and stored; after that it is an
+organization's AI model, in a worker task, and stored; after that it is an
 ordinary text that people may edit. It never changes on its own: when the
 original moves past ``source_revision`` the translation is OUTDATED, and the
 reader is told so until someone translates it again or marks it current.

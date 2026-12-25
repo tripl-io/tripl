@@ -19,14 +19,14 @@ import pytest
 from google.cloud import bigquery
 from httpx import AsyncClient
 from pydantic import ValidationError
-from sqlalchemy import create_engine, select
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import select
 
 from tripl.core.adapters.base import ColumnInfo, FieldContractExpectation
 from tripl.core.adapters.bigquery import BigQueryAdapter
 from tripl.core.adapters.clickhouse import ClickHouseAdapter
 from tripl.core.adapters.errors import WarehouseCapabilityError
 from tripl.core.adapters.postgres import PostgresAdapter
+from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.adapters.synthetic import SyntheticAdapter
 from tripl.core.json_string_columns import (
     MAX_JSON_STRING_COLUMNS,
@@ -34,7 +34,7 @@ from tripl.core.json_string_columns import (
     scan_source_query,
 )
 from tripl.core.warehouse_types import is_string_type
-from tripl.models import Base, DataSource, Project, ScanConfig, ScanJob
+from tripl.models import DataSource, Project, ScanConfig, ScanJob
 from tripl.models.event import Event
 from tripl.models.event_type import EventType
 from tripl.models.field_definition import FieldDefinition
@@ -641,63 +641,57 @@ def _seed(factory, *, preset: bool, json_string_columns: list[str]) -> tuple[uui
     return config_id, job_id
 
 
-def _run(tmp_path, monkeypatch, name: str, adapter: _TextJsonAdapter, **seed: object):
-    engine = create_engine(f"sqlite:///{tmp_path / name}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    config_id, job_id = _seed(factory, **seed)  # type: ignore[arg-type]
-    for key, value in (
-        ("_get_sync_session", factory),
-        ("_build_adapter", lambda ds: adapter),
-        ("reindex_main_branch_from_worker", lambda session, project_id: None),
-    ):
-        monkeypatch.setitem(scan_tasks.run_scan.run.__globals__, key, value)
-    return engine, factory, config_id, job_id
+def _run(sync_session_factory, monkeypatch, adapter: _TextJsonAdapter, **seed: object):
+    config_id, job_id = _seed(sync_session_factory, **seed)  # type: ignore[arg-type]
+    set_adapter_factory(lambda ds: adapter)
+    monkeypatch.setattr(
+        scan_tasks,
+        "reindex_main_branch_from_worker",
+        lambda session, project_id: None,
+    )
+    return config_id, job_id
 
 
 class TestScanOverText:
     @pytest.mark.parametrize("preset", [False, True])
     def test_run_catalogues_the_keys_of_a_text_column(
-        self, tmp_path, monkeypatch, preset: bool
+        self, sync_session_factory, monkeypatch, preset: bool
     ) -> None:
         adapter = _TextJsonAdapter()
-        engine, factory, config_id, job_id = _run(
-            tmp_path, monkeypatch, "text.db", adapter, preset=preset, json_string_columns=["props"]
+        config_id, job_id = _run(
+            sync_session_factory, monkeypatch, adapter, preset=preset, json_string_columns=["props"]
         )
-        try:
-            summary = scan_tasks.run_scan.run(str(config_id), str(job_id))
-            assert adapter.breakdown_sources == ["PARSED[props](SELECT * FROM events)"]
-            assert summary["events_created"] == 2
-            with factory() as session:
-                events = {event.name: event.id for event in session.scalars(select(Event))}
-                assert set(events) == {"page_view", "signup"}
-                variables = {
-                    variable.source_name: variable.id
-                    for variable in session.scalars(select(Variable))
-                }
-                assert {"props.url", "props.plan"} <= set(variables)
-                presence = session.scalar(
-                    select(VariableValue.presence_rate).where(
-                        VariableValue.variable_id == variables["props.url"],
-                        VariableValue.event_id == events["page_view"],
-                    )
+        summary = scan_tasks.run_scan.run(str(config_id), str(job_id))
+        assert adapter.breakdown_sources == ["PARSED[props](SELECT * FROM events)"]
+        assert summary["events_created"] == 2
+        with sync_session_factory() as session:
+            events = {event.name: event.id for event in session.scalars(select(Event))}
+            assert set(events) == {"page_view", "signup"}
+            variables = {
+                variable.source_name: variable.id for variable in session.scalars(select(Variable))
+            }
+            assert {"props.url", "props.plan"} <= set(variables)
+            presence = session.scalar(
+                select(VariableValue.presence_rate).where(
+                    VariableValue.variable_id == variables["props.url"],
+                    VariableValue.event_id == events["page_view"],
                 )
-                # 5 of page_view's 20 rows held no JSON object: missing the key.
-                assert presence == pytest.approx(0.75)
-        finally:
-            engine.dispose()
+            )
+            # 5 of page_view's 20 rows held no JSON object: missing the key.
+            assert presence == pytest.approx(0.75)
 
     def test_preset_without_the_opt_in_says_how_to_parse_the_text(
-        self, tmp_path, monkeypatch
+        self, sync_session_factory, monkeypatch
     ) -> None:
-        engine, factory, config_id, job_id = _run(
-            tmp_path, monkeypatch, "raw.db", _TextJsonAdapter(), preset=True, json_string_columns=[]
+        config_id, job_id = _run(
+            sync_session_factory,
+            monkeypatch,
+            _TextJsonAdapter(),
+            preset=True,
+            json_string_columns=[],
         )
-        try:
-            with pytest.raises(ScanError, match="Parse as JSON"):
-                scan_tasks.run_scan.run(str(config_id), str(job_id))
-        finally:
-            engine.dispose()
+        with pytest.raises(ScanError, match="Parse as JSON"):
+            scan_tasks.run_scan.run(str(config_id), str(job_id))
 
     def test_preset_columns_of_a_parsed_source(self) -> None:
         config = ScanConfig(
@@ -713,113 +707,97 @@ class TestScanOverText:
         assert [c.name for c in preset_scan_columns(config, parsed[:2])] == ["event", "props"]
 
 
-def test_dry_run_reads_the_parsed_source(tmp_path) -> None:
-    engine = create_engine(f"sqlite:///{tmp_path / 'dry.db'}")
-    try:
-        Base.metadata.create_all(engine)
-        factory = sessionmaker(engine, expire_on_commit=False)
-        project_id, data_source_id, job_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-        with factory() as session:
-            session.add(Project(id=project_id, name="P", slug="p-dry-text", description=""))
-            session.add(
-                DataSource(
-                    id=data_source_id,
-                    name="DS",
-                    db_type="clickhouse",
-                    host="localhost",
-                    port=8123,
-                    database_name="default",
-                    username="default",
-                    password_encrypted="",
-                )
+def test_dry_run_reads_the_parsed_source(sync_session_factory) -> None:
+    project_id, data_source_id, job_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    with sync_session_factory() as session:
+        session.add(Project(id=project_id, name="P", slug="p-dry-text", description=""))
+        session.add(
+            DataSource(
+                id=data_source_id,
+                name="DS",
+                db_type="clickhouse",
+                host="localhost",
+                port=8123,
+                database_name="default",
+                username="default",
+                password_encrypted="",
             )
-            session.flush()
-            session.add(
-                ScanDryRunJob(
-                    id=job_id,
-                    project_id=project_id,
-                    data_source_id=data_source_id,
-                    base_query="SELECT * FROM events",
-                    time_column="ts",
-                    setup_preset="event_properties",
-                    event_name_column="event",
-                    properties_column="props",
-                    event_name_format="{event}",
-                    json_string_columns=["props"],
-                    status="pending",
-                )
+        )
+        session.flush()
+        session.add(
+            ScanDryRunJob(
+                id=job_id,
+                project_id=project_id,
+                data_source_id=data_source_id,
+                base_query="SELECT * FROM events",
+                time_column="ts",
+                setup_preset="event_properties",
+                event_name_column="event",
+                properties_column="props",
+                event_name_format="{event}",
+                json_string_columns=["props"],
+                status="pending",
             )
-            session.commit()
-        adapter = _TextJsonAdapter()
-        with factory() as session:
-            job = session.get(ScanDryRunJob, job_id)
-            assert job is not None
-            config = dry_run_tasks._dry_run_config(session, job)
-            assert config.json_string_columns == ["props"]
-            payload = dry_run_tasks.build_dry_run_payload(
-                session,
-                adapter,  # type: ignore[arg-type]
-                config,
-                sample_row_limit=5000,
-            )
-        assert payload["errors"] == []
-        assert {event["name"] for event in payload["events"]} == {"page_view", "signup"}
-        assert ("props", "json") in {(f["name"], f["type"]) for f in payload["fields"]}
-        assert adapter.breakdown_sources == ["PARSED[props](SELECT * FROM events)"]
-    finally:
-        engine.dispose()
+        )
+        session.commit()
+    adapter = _TextJsonAdapter()
+    with sync_session_factory() as session:
+        job = session.get(ScanDryRunJob, job_id)
+        assert job is not None
+        config = dry_run_tasks._dry_run_config(session, job)
+        assert config.json_string_columns == ["props"]
+        payload = dry_run_tasks.build_dry_run_payload(
+            session,
+            adapter,  # type: ignore[arg-type]
+            config,
+            sample_row_limit=5000,
+        )
+    assert payload["errors"] == []
+    assert {event["name"] for event in payload["events"]} == {"page_view", "signup"}
+    assert ("props", "json") in {(f["name"], f["type"]) for f in payload["fields"]}
+    assert adapter.breakdown_sources == ["PARSED[props](SELECT * FROM events)"]
 
 
-def test_preview_job_reads_the_parsed_source(tmp_path, monkeypatch) -> None:
-    engine = create_engine(f"sqlite:///{tmp_path / 'preview.db'}")
-    try:
-        Base.metadata.create_all(engine)
-        factory = sessionmaker(engine, expire_on_commit=False)
-        project_id, data_source_id, job_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-        with factory() as session:
-            session.add(Project(id=project_id, name="P", slug="p-prev-text", description=""))
-            session.add(
-                DataSource(
-                    id=data_source_id,
-                    name="DS",
-                    db_type="clickhouse",
-                    host="localhost",
-                    port=8123,
-                    database_name="default",
-                    username="default",
-                    password_encrypted="",
-                )
+def test_preview_job_reads_the_parsed_source(sync_session_factory) -> None:
+    project_id, data_source_id, job_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    with sync_session_factory() as session:
+        session.add(Project(id=project_id, name="P", slug="p-prev-text", description=""))
+        session.add(
+            DataSource(
+                id=data_source_id,
+                name="DS",
+                db_type="clickhouse",
+                host="localhost",
+                port=8123,
+                database_name="default",
+                username="default",
+                password_encrypted="",
             )
-            session.flush()
-            session.add(
-                ScanPreviewJob(
-                    id=job_id,
-                    project_id=project_id,
-                    data_source_id=data_source_id,
-                    base_query="SELECT * FROM events",
-                    json_value_paths=[],
-                    row_limit=5,
-                    event_name_column="event",
-                    properties_column="props",
-                    json_string_columns=["props"],
-                    status="pending",
-                )
+        )
+        session.flush()
+        session.add(
+            ScanPreviewJob(
+                id=job_id,
+                project_id=project_id,
+                data_source_id=data_source_id,
+                base_query="SELECT * FROM events",
+                json_value_paths=[],
+                row_limit=5,
+                event_name_column="event",
+                properties_column="props",
+                json_string_columns=["props"],
+                status="pending",
             )
-            session.commit()
-        for key, value in (
-            ("_get_sync_session", factory),
-            ("_build_adapter", lambda ds: _TextJsonAdapter()),
-        ):
-            monkeypatch.setitem(scan_tasks.preview_scan_config_async.run.__globals__, key, value)
+        )
+        session.commit()
+    set_adapter_factory(lambda ds: _TextJsonAdapter())
 
-        result = scan_tasks.preview_scan_config_async.run(str(job_id))
+    result = scan_tasks.preview_scan_config_async.run(str(job_id))
 
-        types = {column["name"]: column["type_name"] for column in result["columns"]}
-        assert types["props"] == "JSON"
-        summary = result["event_properties"]
-        assert summary["error"] is None
-        [page_view] = summary["events"]
-        assert page_view["properties"][0]["path"] == "url"
-        assert page_view["properties"][0]["presence"] == 0.5
-    finally:
-        engine.dispose()
+    types = {column["name"]: column["type_name"] for column in result["columns"]}
+    assert types["props"] == "JSON"
+    summary = result["event_properties"]
+    assert summary["error"] is None
+    [page_view] = summary["events"]
+    assert page_view["properties"][0]["path"] == "url"
+    assert page_view["properties"][0]["presence"] == 0.5

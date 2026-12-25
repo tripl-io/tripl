@@ -218,7 +218,7 @@ async def test_a_project_bound_row_cannot_name_another_organization() -> None:
 def test_only_rows_built_by_test_code_get_the_test_default() -> None:
     """The suite's fallback (``_default_org``) must not cover application code."""
     service_file = str(Path(__file__).resolve().parents[1] / "services" / "not_a_real_module.py")
-    built = eval(  # noqa: S307 - a fixed expression, compiled under a service path
+    built = eval(  # a fixed expression, compiled under a service path
         compile("Project(name='x', slug='x')", service_file, "eval"), {"Project": Project}
     )
     assert built.organization_id is None

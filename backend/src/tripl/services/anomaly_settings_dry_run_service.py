@@ -152,7 +152,7 @@ async def start_dry_run(
             str(job.id),
             organization_id=org_id,
         )
-    except Exception:
+    except Exception:  # noqa: BLE001
         job.status = AnomalyDryRunStatus.failed.value
         job.completed_at = datetime.now(UTC)
         job.error_message = "Failed to dispatch task to worker (broker unavailable)"

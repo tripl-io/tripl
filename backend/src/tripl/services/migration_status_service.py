@@ -68,7 +68,7 @@ def head_revision() -> str | None:
     ``--reload`` that gains a new migration keeps reporting the old head until
     the process restarts.
 
-    Lazy rather than computed at import: Celery workers import this package and
+    Lazy rather than computed at import: worker processes import this package and
     never ask the question, and an import-time raise is precisely the failure
     mode ``apply_startup_service_overrides`` exists to avoid.
 
@@ -78,7 +78,7 @@ def head_revision() -> str | None:
     """
     try:
         heads = ScriptDirectory(str(_ALEMBIC_DIR)).get_heads()
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.warning(
             "Could not read the alembic script directory at %s", _ALEMBIC_DIR, exc_info=True
         )
@@ -118,7 +118,7 @@ async def get_migration_status(session: AsyncSession) -> MigrationStatus:
     """
     try:
         applied = await session.run_sync(_read_applied)
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.warning("Could not read the applied alembic revision", exc_info=True)
         applied = None
     return _status(applied, await asyncio.to_thread(head_revision))

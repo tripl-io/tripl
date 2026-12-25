@@ -14,8 +14,7 @@ from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.metric_value import MetricValue
 from tripl.models.planned_event import PlannedEvent
-from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_signal_count_parity import (
+from tripl.tests._signal_counts import (
     _BUCKET,
     _DAILY_BUCKET,
     _create_data_source,
@@ -25,6 +24,7 @@ from tripl.tests.test_signal_count_parity import (
     _metric_signal_surfaces,
     _seed_daily_catalog_metric,
 )
+from tripl.tests.conftest import TestSessionLocal
 
 _SCOPES = ("event", "event_type", "project_total")
 

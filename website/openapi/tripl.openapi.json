@@ -58415,7 +58415,7 @@
           "metric_id"
         ],
         "title": "MetricCollectNowResponse",
-        "description": "202 payload for a manual ``POST /metrics/{id}/collect`` trigger.\n\n``window_from`` / ``window_to`` describe the backfilled [from, to) window for\n``fact`` / ``sql`` metrics; they are ``None`` for ``event_composition``\nmetrics, which have no interval and recompute from the full event-metric\nseries. ``task_id`` is the dispatched Celery task id when the broker returns\none, else ``None``. For a fact metric the task is a shared dependency batch:\nthe response window describes the clicked metric, while each\ndifferent-interval dependent receives its own bounded window in that task.\n``metric_count`` is how many metrics that batch refreshes (1 for a metric\nwith no active siblings), so a click can say what it set in motion instead of\nsilently refreshing a dozen other metrics."
+        "description": "202 payload for a manual ``POST /metrics/{id}/collect`` trigger.\n\n``window_from`` / ``window_to`` describe the backfilled [from, to) window for\n``fact`` / ``sql`` metrics; they are ``None`` for ``event_composition``\nmetrics, which have no interval and recompute from the full event-metric\nseries. ``task_id`` is the dispatched worker job id when the enqueue returns\none, else ``None``. For a fact metric the task is a shared dependency batch:\nthe response window describes the clicked metric, while each\ndifferent-interval dependent receives its own bounded window in that task.\n``metric_count`` is how many metrics that batch refreshes (1 for a metric\nwith no active siblings), so a click can say what it set in motion instead of\nsilently refreshing a dozen other metrics."
       },
       "MetricComposition": {
         "type": "string",
@@ -62790,7 +62790,7 @@
           "suspended"
         ],
         "title": "OrganizationStatus",
-        "description": "Lifecycle of an organization row (``organizations.status``, F20 PR6).\n\n``deleting`` is set the moment an owner asks to delete the organization; a\nCelery job then purges it. From that moment every read of it answers 404\n(``services.org_resolution``), so nothing new lands in an organization that\nis on its way out.\n\n``suspended`` is set by a platform admin from the platform console (F20\nPR14). The organization stays listed for its members, with its status, but\nevery org-scoped request of theirs answers 403 \"This organization is\nsuspended\", and the scheduled worker jobs skip its projects\n(``services.active_org_scope``). Unsuspending restores it untouched."
+        "description": "Lifecycle of an organization row (``organizations.status``, F20 PR6).\n\n``deleting`` is set the moment an owner asks to delete the organization; a\nworker job then purges it. From that moment every read of it answers 404\n(``services.org_resolution``), so nothing new lands in an organization that\nis on its way out.\n\n``suspended`` is set by a platform admin from the platform console (F20\nPR14). The organization stays listed for its members, with its status, but\nevery org-scoped request of theirs answers 403 \"This organization is\nsuspended\", and the scheduled worker jobs skip its projects\n(``services.active_org_scope``). Unsuspending restores it untouched."
       },
       "OverviewKpiSeriesResponse": {
         "properties": {
@@ -68874,7 +68874,7 @@
           "monitoring_enabled": {
             "type": "boolean",
             "title": "Monitoring Enabled",
-            "description": "Whether the scheduler collects metrics for this scan.\n\nDerived, never stored: the beat schedule and every monitoring read path\nselect on ``interval IS NOT NULL``, so this is that test said out loud\nrather than a second switch that could disagree with it.",
+            "description": "Whether the scheduler collects metrics for this scan.\n\nDerived, never stored: the scheduler and every monitoring read path\nselect on ``interval IS NOT NULL``, so this is that test said out loud\nrather than a second switch that could disagree with it.",
             "readOnly": true
           }
         },
@@ -69317,7 +69317,7 @@
           "monitoring_enabled": {
             "type": "boolean",
             "title": "Monitoring Enabled",
-            "description": "Whether the scheduler collects metrics for this scan.\n\nDerived, never stored: the beat schedule and every monitoring read path\nselect on ``interval IS NOT NULL``, so this is that test said out loud\nrather than a second switch that could disagree with it.",
+            "description": "Whether the scheduler collects metrics for this scan.\n\nDerived, never stored: the scheduler and every monitoring read path\nselect on ``interval IS NOT NULL``, so this is that test said out loud\nrather than a second switch that could disagree with it.",
             "readOnly": true
           }
         },

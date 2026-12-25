@@ -1,17 +1,14 @@
 """Model-level tests for MetricValue / MetricValueBreakdown storage."""
 
 import uuid
-from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from tripl.models import Base
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import MetricKind
 from tripl.models.metric_definition import MetricDefinition
@@ -25,18 +22,6 @@ from tripl.worker.tasks.metrics.metric_rows import (
     _upsert_metric_value_breakdown_rows,
     _upsert_metric_values_rows,
 )
-
-
-@pytest.fixture
-def session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'metric_value.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
 
 
 @dataclass(frozen=True)
@@ -63,6 +48,7 @@ def _seed(session: Session) -> _Fixture:
         password_encrypted="",
     )
     session.add_all([project, data_source])
+    session.flush()
     scan_config = ScanConfig(
         id=uuid.uuid4(),
         data_source_id=data_source.id,
@@ -85,9 +71,9 @@ def _seed(session: Session) -> _Fixture:
     return _Fixture(metric_id=metric.id, scan_config_id=scan_config.id)
 
 
-def test_metric_value_roundtrips(session_factory: sessionmaker[Session]) -> None:
+def test_metric_value_roundtrips(sync_session_factory: sessionmaker[Session]) -> None:
     bucket = datetime(2026, 1, 1, 12, tzinfo=UTC)
-    with session_factory() as session:
+    with sync_session_factory() as session:
         ctx = _seed(session)
         # One row bound to a scan grid, one unscoped (sql/fact).
         session.add_all(
@@ -108,7 +94,7 @@ def test_metric_value_roundtrips(session_factory: sessionmaker[Session]) -> None
         )
         session.commit()
 
-    with session_factory() as session:
+    with sync_session_factory() as session:
         rows = session.execute(select(MetricValue).order_by(MetricValue.value)).scalars().all()
         assert [row.value for row in rows] == [7.0, 12.5]
         scoped = next(row for row in rows if row.scan_config_id is not None)
@@ -118,9 +104,9 @@ def test_metric_value_roundtrips(session_factory: sessionmaker[Session]) -> None
         assert unscoped.scan_config_id is None
 
 
-def test_metric_value_breakdown_roundtrips(session_factory: sessionmaker[Session]) -> None:
+def test_metric_value_breakdown_roundtrips(sync_session_factory: sessionmaker[Session]) -> None:
     bucket = datetime(2026, 1, 1, 12, tzinfo=UTC)
-    with session_factory() as session:
+    with sync_session_factory() as session:
         ctx = _seed(session)
         session.add(
             MetricValueBreakdown(
@@ -135,7 +121,7 @@ def test_metric_value_breakdown_roundtrips(session_factory: sessionmaker[Session
         session.commit()
         metric_id = ctx.metric_id
 
-    with session_factory() as session:
+    with sync_session_factory() as session:
         loaded = (
             session.execute(
                 select(MetricValueBreakdown).where(
@@ -153,9 +139,9 @@ def test_metric_value_breakdown_roundtrips(session_factory: sessionmaker[Session
         assert loaded.created_at is not None
 
 
-def test_metric_value_unique_constraint(session_factory: sessionmaker[Session]) -> None:
+def test_metric_value_unique_constraint(sync_session_factory: sessionmaker[Session]) -> None:
     bucket = datetime(2026, 1, 1, 12, tzinfo=UTC)
-    with session_factory() as session:
+    with sync_session_factory() as session:
         ctx = _seed(session)
         session.add(
             MetricValue(
@@ -179,10 +165,10 @@ def test_metric_value_unique_constraint(session_factory: sessionmaker[Session]) 
 
 
 def test_metric_value_breakdown_unique_constraint(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     bucket = datetime(2026, 1, 1, 12, tzinfo=UTC)
-    with session_factory() as session:
+    with sync_session_factory() as session:
         ctx = _seed(session)
         session.add(
             MetricValueBreakdown(
@@ -209,9 +195,9 @@ def test_metric_value_breakdown_unique_constraint(
             session.commit()
 
 
-def test_upsert_metric_values_is_idempotent(session_factory: sessionmaker[Session]) -> None:
+def test_upsert_metric_values_is_idempotent(sync_session_factory: sessionmaker[Session]) -> None:
     bucket = datetime(2026, 1, 1, 12, tzinfo=UTC)
-    with session_factory() as session:
+    with sync_session_factory() as session:
         ctx = _seed(session)
         session.commit()
 
@@ -256,10 +242,10 @@ def test_upsert_metric_values_is_idempotent(session_factory: sessionmaker[Sessio
 
 
 def test_upsert_unscoped_metric_values_uses_partial_unique_index(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     bucket = datetime(2026, 1, 1, 12, tzinfo=UTC)
-    with session_factory() as session:
+    with sync_session_factory() as session:
         ctx = _seed(session)
         session.commit()
         base_row = {
@@ -286,10 +272,10 @@ def test_upsert_unscoped_metric_values_uses_partial_unique_index(
 
 
 def test_upsert_metric_value_breakdown_is_idempotent(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     bucket = datetime(2026, 1, 1, 12, tzinfo=UTC)
-    with session_factory() as session:
+    with sync_session_factory() as session:
         ctx = _seed(session)
         session.commit()
 
@@ -327,10 +313,10 @@ def test_upsert_metric_value_breakdown_is_idempotent(
 
 
 def test_upsert_unscoped_breakdown_uses_partial_unique_index(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     bucket = datetime(2026, 1, 1, 12, tzinfo=UTC)
-    with session_factory() as session:
+    with sync_session_factory() as session:
         ctx = _seed(session)
         session.commit()
         base_row = {
@@ -362,10 +348,10 @@ def test_upsert_unscoped_breakdown_uses_partial_unique_index(
 
 
 def test_unscoped_breakdown_preserves_literal_and_folded_other_rows(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     bucket = datetime(2026, 1, 1, 12, tzinfo=UTC)
-    with session_factory() as session:
+    with sync_session_factory() as session:
         ctx = _seed(session)
         session.commit()
         common = {
@@ -393,8 +379,8 @@ def test_unscoped_breakdown_preserves_literal_and_folded_other_rows(
         assert {(row.is_other, row.value) for row in rows} == {(False, 2.0), (True, 5.0)}
 
 
-def test_delete_metric_values_window(session_factory: sessionmaker[Session]) -> None:
-    with session_factory() as session:
+def test_delete_metric_values_window(sync_session_factory: sessionmaker[Session]) -> None:
+    with sync_session_factory() as session:
         ctx = _seed(session)
         for hour in range(4):
             session.add(
@@ -428,9 +414,9 @@ def test_delete_metric_values_window(session_factory: sessionmaker[Session]) -> 
 
 
 def test_delete_metric_value_breakdowns_window(
-    session_factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
-    with session_factory() as session:
+    with sync_session_factory() as session:
         ctx = _seed(session)
         for hour in range(3):
             session.add(

@@ -78,8 +78,7 @@ EMAIL_FIELDS = (
     # implicit TLS and so left a 465 relay unreachable. The boolean
     # survives as a deprecated ENV default only — it is deliberately absent
     # here, so it is neither reported nor editable and exactly one field decides
-    # the transport. Stored overrides carrying the old key are rewritten by
-    # migration a3f7c21e9b64.
+    # the transport.
     "smtp_security",
     "smtp_from_address",
 )

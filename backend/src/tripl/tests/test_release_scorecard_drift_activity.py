@@ -13,9 +13,8 @@ from tripl.models.property_drift import PropertyDrift
 from tripl.models.schema_drift import SchemaDrift
 from tripl.models.variable import Variable
 from tripl.models.variable_value_drift import VariableValueDrift
-from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_plan_branches import _seed_plan
-from tripl.tests.test_release_scorecard_service import (
+from tripl.tests._plan_branches import _seed_plan
+from tripl.tests._release_scorecard import (
     GO_LIVE_HOUR,
     HOURS,
     _main_variable,
@@ -25,6 +24,7 @@ from tripl.tests.test_release_scorecard_service import (
     seed_events,
     seed_scan,
 )
+from tripl.tests.conftest import TestSessionLocal
 
 _DAY = timedelta(days=1)
 # name: (status, snooze ends in, detected ago, property excluded, shown)

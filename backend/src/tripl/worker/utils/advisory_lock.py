@@ -1,7 +1,7 @@
-"""Postgres advisory locks that keep a beat task single-flight across workers.
+"""Postgres advisory locks that keep a scheduled task single-flight across workers.
 
-A dispatcher takes its lock for the length of a run, so a redelivered or
-overlapping beat message finds it taken and skips the tick instead of doing the
+A dispatcher takes its lock for the length of a run, so a re-claimed or
+overlapping tick finds it taken and skips the tick instead of doing the
 same work twice. Each task has its own key, so no two of them contend.
 
 The lock is held on its own AUTOCOMMIT connection, apart from the task's

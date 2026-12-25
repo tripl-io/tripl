@@ -9,15 +9,11 @@ population, across the whole status x flag matrix.
 """
 
 import uuid
-from collections.abc import Iterator
-from pathlib import Path
 
-import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.metric_monitoring import is_metric_monitored, monitored_metric_criteria
-from tripl.models import Base
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import MetricAggregation, MetricKind, MetricStatus
 from tripl.models.metric_definition import MetricDefinition
@@ -31,18 +27,6 @@ _MATRIX = [
     for status in MetricStatus
     for flag in (True, False)  # 3 x 2
 ]
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'metric_monitoring.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
 
 
 def _seed_matrix(session: Session) -> tuple[uuid.UUID, dict[tuple[MetricStatus, bool], uuid.UUID]]:
@@ -64,6 +48,7 @@ def _seed_matrix(session: Session) -> tuple[uuid.UUID, dict[tuple[MetricStatus, 
         password_encrypted="",
     )
     session.add_all([project, data_source])
+    session.flush()
 
     by_case: dict[tuple[MetricStatus, bool], uuid.UUID] = {}
     for status, flag in _MATRIX:

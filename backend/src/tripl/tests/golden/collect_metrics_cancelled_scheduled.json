@@ -1,0 +1,80 @@
+{
+  "coverage_metrics": {
+    "added": [
+      {"bucket": "2026-01-14T09:00", "matched_count": 130, "scan_config_id": "<scan_configs Runtime Scan>", "total_count": 130},
+      {"bucket": "2026-01-14T10:00", "matched_count": 910, "scan_config_id": "<scan_configs Runtime Scan>", "total_count": 910}
+    ]
+  },
+  "event_changes": {
+    "added": [
+      {"event_id": "<events Login>", "field": "status", "new_value": "live", "old_value": "implemented", "source": "scan"}
+    ]
+  },
+  "event_field_values": {
+    "added": [
+      {"event_id": "<events Checkout>", "field_definition_id": "<field_definitions event_name>", "value": "Checkout"},
+      {"event_id": "<events Checkout>", "field_definition_id": "<field_definitions user_id>", "value": "${user_id}"},
+      {"event_id": "<events Login>", "field_definition_id": "<field_definitions event_name>", "value": "Login"},
+      {"event_id": "<events Login>", "field_definition_id": "<field_definitions user_id>", "value": "${user_id}"},
+      {"event_id": "<events Promo>", "field_definition_id": "<field_definitions event_name>", "value": "Promo"},
+      {"event_id": "<events Promo>", "field_definition_id": "<field_definitions user_id>", "value": "${user_id}"}
+    ]
+  },
+  "event_metric_breakdowns": {
+    "added": [
+      {"breakdown_column": "platform", "breakdown_value": "ios", "bucket": "2026-01-14T09:00", "count": 90, "event_id": "<events Login>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"breakdown_column": "platform", "breakdown_value": "ios", "bucket": "2026-01-14T09:00", "count": 90, "event_type_id": "<event_types app>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"breakdown_column": "platform", "breakdown_value": "ios", "bucket": "2026-01-14T10:00", "count": 500, "event_id": "<events Login>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"breakdown_column": "platform", "breakdown_value": "ios", "bucket": "2026-01-14T10:00", "count": 500, "event_type_id": "<event_types app>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"breakdown_column": "platform", "breakdown_value": "web", "bucket": "2026-01-14T09:00", "count": 40, "event_id": "<events Login>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"breakdown_column": "platform", "breakdown_value": "web", "bucket": "2026-01-14T09:00", "count": 40, "event_type_id": "<event_types app>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"breakdown_column": "platform", "breakdown_value": "web", "bucket": "2026-01-14T10:00", "count": 3, "event_id": "<events Promo>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"breakdown_column": "platform", "breakdown_value": "web", "bucket": "2026-01-14T10:00", "count": 400, "event_id": "<events Login>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"breakdown_column": "platform", "breakdown_value": "web", "bucket": "2026-01-14T10:00", "count": 415, "event_type_id": "<event_types app>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"breakdown_column": "platform", "breakdown_value": "web", "bucket": "2026-01-14T10:00", "count": 7, "event_id": "<events Checkout>", "scan_config_id": "<scan_configs Runtime Scan>"}
+    ]
+  },
+  "event_metrics": {
+    "added": [
+      {"bucket": "2026-01-14T09:00", "count": 130, "event_id": "<events Login>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"bucket": "2026-01-14T09:00", "count": 130, "event_type_id": "<event_types app>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"bucket": "2026-01-14T10:00", "count": 3, "event_id": "<events Promo>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"bucket": "2026-01-14T10:00", "count": 7, "event_id": "<events Checkout>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"bucket": "2026-01-14T10:00", "count": 900, "event_id": "<events Login>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"bucket": "2026-01-14T10:00", "count": 915, "event_type_id": "<event_types app>", "scan_config_id": "<scan_configs Runtime Scan>"}
+    ],
+    "removed": [
+      {"bucket": "2026-01-14T09:00", "count": 100, "event_id": "<events Login>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"bucket": "2026-01-14T09:00", "count": 100, "event_type_id": "<event_types app>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"bucket": "2026-01-14T10:00", "count": 40, "event_id": "<events Login>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"bucket": "2026-01-14T10:00", "count": 40, "event_type_id": "<event_types app>", "scan_config_id": "<scan_configs Runtime Scan>"}
+    ]
+  },
+  "events": {
+    "added": [
+      {"branch_id": "<plan_branches main>", "description": "Auto-generated from data source scan", "event_type_id": "<event_types app>", "first_seen_at": "2026-01-14T10:00", "last_seen_at": "2026-01-14T10:00", "name": "Checkout", "order": 1, "project_id": "<projects Shop>", "source_name": "Checkout", "status": "in_review"},
+      {"branch_id": "<plan_branches main>", "description": "Auto-generated from data source scan", "event_type_id": "<event_types app>", "first_seen_at": "2026-01-14T10:00", "last_seen_at": "2026-01-14T10:00", "name": "Promo", "order": 2, "project_id": "<projects Shop>", "source_name": "Promo", "status": "in_review"},
+      {"branch_id": "<plan_branches main>", "event_type_id": "<event_types app>", "first_seen_at": "2026-01-14T09:00", "last_seen_at": "2026-01-14T10:00", "name": "Login", "project_id": "<projects Shop>", "source_name": "Login", "status": "live"}
+    ],
+    "removed": [
+      {"branch_id": "<plan_branches main>", "event_type_id": "<event_types app>", "name": "Login", "project_id": "<projects Shop>", "source_name": "Login", "status": "implemented"}
+    ]
+  },
+  "scan_jobs": {
+    "added": [
+      {"scan_config_id": "<scan_configs Runtime Scan>", "started_at": "2026-01-14T12:30", "status": "cancelled"}
+    ]
+  },
+  "variable_values": {
+    "added": [
+      {"branch_id": "<plan_branches main>", "event_id": "<events Checkout>", "field_definition_id": "<field_definitions user_id>", "observed_count": 8, "project_id": "<projects Shop>", "source_column": "user_id", "values": ["u1", "u2", "u3", "u4", "u5", "u7", "u8", "u9"], "variable_id": "<variables user_id>"},
+      {"branch_id": "<plan_branches main>", "event_id": "<events Login>", "field_definition_id": "<field_definitions user_id>", "observed_count": 8, "project_id": "<projects Shop>", "source_column": "user_id", "values": ["u1", "u2", "u3", "u4", "u5", "u7", "u8", "u9"], "variable_id": "<variables user_id>"},
+      {"branch_id": "<plan_branches main>", "event_id": "<events Promo>", "field_definition_id": "<field_definitions user_id>", "observed_count": 8, "project_id": "<projects Shop>", "source_column": "user_id", "values": ["u1", "u2", "u3", "u4", "u5", "u7", "u8", "u9"], "variable_id": "<variables user_id>"}
+    ]
+  },
+  "variables": {
+    "added": [
+      {"bindings": ["user_id"], "branch_id": "<plan_branches main>", "description": "Auto-detected variable from data source scan", "name": "user_id", "project_id": "<projects Shop>", "source_name": "user_id"}
+    ]
+  }
+}

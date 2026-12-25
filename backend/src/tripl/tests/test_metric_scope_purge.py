@@ -25,14 +25,13 @@ import ast
 import importlib
 import inspect
 import uuid
-from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.alert_templates import (
@@ -57,7 +56,6 @@ from tripl.core.analyzers.anomaly_detector import (
     _detect_trend_shift,
     detect_anomalies,
 )
-from tripl.models import Base
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination
@@ -80,6 +78,7 @@ from tripl.models.project import Project
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
 from tripl.services._alerting_deliveries import _build_inbox_group_response
+from tripl.tests._sqlite import add_parents_first
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks.alerts_messages import _digest_groups, _digest_headline
 from tripl.worker.tasks.metrics import detect as metrics_detect
@@ -95,18 +94,6 @@ _DAY_END = _BASE.replace(hour=0, minute=0, second=0, microsecond=0)
 # The scan-grid window ``collect_metrics`` computes for a 1h config: 30 buckets
 # of the SCAN's grid, which is 30 hours however coarse the metric is.
 _SCAN_WINDOW = timedelta(hours=30)
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch3_a2.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
 
 
 def _seed_project(
@@ -1414,7 +1401,7 @@ def _seed_event_scope_alerting(
         hours=2
     )
     # Dispatch only treats a scope as live while the scan has metrics for it.
-    session.add_all([event, destination, rule])
+    add_parents_first(session, [event, destination, rule])
     session.add(
         EventMetric(
             id=uuid.uuid4(),

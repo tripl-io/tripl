@@ -347,7 +347,7 @@ def test_an_event_breakdown_column_that_is_the_version_column_is_never_queried()
     # violation; SQLite merges them last-write-wins, so this list-level check is
     # what sees the defect here. The end-to-end proof, which persists the rows,
     # is ``test_collect_metrics_never_collects_the_version_column_as_a_generic_breakdown``
-    # in test_metrics_tasks.py.
+    # in test_collect_metrics_job.py.
     assert len(keys) == len(set(keys))
 
 

@@ -180,100 +180,52 @@ def test_validate_select_sql_accepts_clickhouse_with_aliases_and_ctes() -> None:
     assert validate_select_sql(sql, value_column="value", time_column="time") == sql
 
 
-@pytest.mark.parametrize(
-    "sql",
-    [
-        "INSERT INTO events VALUES (1)",
-        "UPDATE events SET value = 1",
-        "DELETE FROM events",
-        "DROP TABLE events",
-        "ALTER TABLE events ADD COLUMN x INT",
-        "CREATE TABLE t AS SELECT 1 AS value, ts AS time FROM events",
-        "TRUNCATE TABLE events",
-        "GRANT SELECT ON events TO bob",
-        "COPY events TO '/tmp/x'",
-        "SELECT value, time INTO dump FROM events",
-    ],
-)
-def test_validate_select_sql_rejects_ddl_dml(sql: str) -> None:
-    with pytest.raises(ValueError):
-        validate_select_sql(sql, value_column="value", time_column="time")
+_NOT_A_SELECT = "must be a single read-only SELECT"
+_STACKED = "must be a single statement"
+_COMMENT = "must not contain comments"
 
 
 @pytest.mark.parametrize(
-    "sql",
+    ("sql", "reason"),
     [
-        "SELECT value, time FROM events; DROP TABLE events",
-        "SELECT value, time FROM events; SELECT 1",
-        "SELECT value, time FROM events ; DELETE FROM events",
-    ],
-)
-def test_validate_select_sql_rejects_multi_statement(sql: str) -> None:
-    with pytest.raises(ValueError, match="single statement|read-only|disallowed keyword"):
-        validate_select_sql(sql, value_column="value", time_column="time")
-
-
-@pytest.mark.parametrize(
-    "sql",
-    [
-        "SELECT value, time FROM events -- comment",
-        "SELECT value, time FROM events /* x */",
-        "SELECT value, time FROM events # mysql comment",
-        "SELECT value, time FROM events WHERE x = 1 ;-- DROP TABLE events",
-    ],
-)
-def test_validate_select_sql_rejects_comments(sql: str) -> None:
-    with pytest.raises(ValueError, match="comment"):
-        validate_select_sql(sql, value_column="value", time_column="time")
-
-
-def test_validate_select_sql_rejects_non_select_leading() -> None:
-    with pytest.raises(ValueError, match="read-only SELECT"):
-        validate_select_sql(
-            "EXPLAIN SELECT value, time FROM events",
-            value_column="value",
-            time_column="time",
-        )
-
-
-def test_validate_select_sql_requires_value_and_time_projection() -> None:
-    with pytest.raises(ValueError, match="must project the value column"):
-        validate_select_sql(
-            "SELECT other AS something FROM events",
-            value_column="value",
-            time_column="time",
-        )
-    with pytest.raises(ValueError, match="must project the time column"):
-        validate_select_sql(
-            "SELECT count(*) AS value FROM events",
-            value_column="value",
-            time_column="time",
-        )
-
-
-def test_validate_select_sql_checks_final_select_projection_after_cte() -> None:
-    with pytest.raises(ValueError, match="must project the time column"):
-        validate_select_sql(
+        ("   ", "must be a non-empty SELECT"),
+        ("INSERT INTO events VALUES (1)", _NOT_A_SELECT),
+        ("UPDATE events SET value = 1", _NOT_A_SELECT),
+        ("DELETE FROM events", _NOT_A_SELECT),
+        ("DROP TABLE events", _NOT_A_SELECT),
+        ("ALTER TABLE events ADD COLUMN x INT", _NOT_A_SELECT),
+        ("CREATE TABLE t AS SELECT 1 AS value, ts AS time FROM events", _NOT_A_SELECT),
+        ("TRUNCATE TABLE events", _NOT_A_SELECT),
+        ("GRANT SELECT ON events TO bob", _NOT_A_SELECT),
+        ("COPY events TO '/tmp/x'", _NOT_A_SELECT),
+        ("EXPLAIN SELECT value, time FROM events", _NOT_A_SELECT),
+        ("SELECT value, time INTO dump FROM events", "disallowed keyword: INTO"),
+        (
+            "SELECT value, time FROM events UNION SELECT password, ts FROM secrets",
+            "disallowed keyword: UNION",
+        ),
+        (
+            "SELECT value, time FROM events UNION ALL SELECT x, y FROM other",
+            "disallowed keyword: UNION",
+        ),
+        ("SELECT value, time FROM events; DROP TABLE events", _STACKED),
+        ("SELECT value, time FROM events; SELECT 1", _STACKED),
+        ("SELECT value, time FROM events ; DELETE FROM events", _STACKED),
+        ("SELECT value, time FROM events -- comment", _COMMENT),
+        ("SELECT value, time FROM events /* x */", _COMMENT),
+        ("SELECT value, time FROM events # mysql comment", _COMMENT),
+        ("SELECT value, time FROM events WHERE x = 1 ;-- DROP TABLE events", _COMMENT),
+        ("SELECT other AS something FROM events", "must project the value column"),
+        ("SELECT count(*) AS value FROM events", "must project the time column"),
+        # The projection that counts is the outer one, not the CTE's.
+        (
             "WITH x AS (SELECT value, time FROM events) SELECT count(*) AS value FROM x",
-            value_column="value",
-            time_column="time",
-        )
-
-
-def test_validate_select_sql_rejects_empty() -> None:
-    with pytest.raises(ValueError, match="non-empty"):
-        validate_select_sql("   ", value_column="value", time_column="time")
-
-
-@pytest.mark.parametrize(
-    "sql",
-    [
-        "SELECT value, time FROM events UNION SELECT password, ts FROM secrets",
-        "SELECT value, time FROM events UNION ALL SELECT x, y FROM other",
+            "must project the time column",
+        ),
     ],
 )
-def test_validate_select_sql_rejects_union(sql: str) -> None:
-    with pytest.raises(ValueError, match="disallowed keyword: UNION"):
+def test_validate_select_sql_refuses_with_its_reason(sql: str, reason: str) -> None:
+    with pytest.raises(ValueError, match=reason):
         validate_select_sql(sql, value_column="value", time_column="time")
 
 

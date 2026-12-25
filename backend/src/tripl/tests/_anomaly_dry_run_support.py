@@ -23,12 +23,8 @@ from tripl.models.anomaly_settings_dry_run_job import AnomalySettingsDryRunJob
 from tripl.models.domain_enums import AnomalyDryRunStatus
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.services.project_anomaly_settings_service import DRY_RUN_KNOBS
-from tripl.tests.test_detect_scoring_parity import (
-    _EVAL_END,
-    _EVAL_START,
-    _Fixture,
-    _seed,
-)
+from tripl.tests._scoring_series import _EVAL_END, _EVAL_START, _Fixture, _seed
+from tripl.tests._sqlite import enable_sqlite_foreign_keys
 from tripl.worker.tasks.metrics import dry_run
 
 EVAL_START: datetime = _EVAL_START
@@ -41,6 +37,7 @@ LIVE_COUNTS = {"project_total": 8, "event_type": 2, "event": 2, "metric": 2}
 
 def make_factory(path: Path) -> Iterator[sessionmaker[Session]]:
     engine = create_engine(f"sqlite:///{path}")
+    enable_sqlite_foreign_keys(engine)
     Base.metadata.create_all(engine)
     try:
         yield sessionmaker(engine, expire_on_commit=False)

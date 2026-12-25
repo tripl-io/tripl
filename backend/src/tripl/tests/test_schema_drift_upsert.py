@@ -21,17 +21,13 @@ Two defects on the same write path, both in
 """
 
 import uuid
-from collections.abc import Iterator
-from pathlib import Path
 from typing import Any, cast
 
-import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.adapters.base import ColumnInfo
-from tripl.models import Base
 from tripl.models.data_source import DataSource
 from tripl.models.event_type import EventType
 from tripl.models.field_definition import FieldDefinition
@@ -42,18 +38,6 @@ from tripl.services.schema_drift_service import _logical_type_from_observed
 from tripl.worker.tasks.metrics import schema_drift as metrics_schema_drift
 
 _OBSERVED_TYPE_WIDTH = cast(Any, SchemaDrift.__table__.c.observed_type.type).length
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch3_d1.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
 
 
 def _create_scan_config(session: Session) -> ScanConfig:

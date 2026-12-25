@@ -505,7 +505,7 @@ not ask again for the life of that API process.
 Branches nobody writes to — archived plan branches, projects kept for reference
 — used to keep the old documents indefinitely. They no longer do when the change
 was to how documents are BUILT: each row carries the generation of the builders
-that wrote it, and the `reindex-stale-search-documents` beat task rebuilds a
+that wrote it, and the `reindex-stale-search-documents` scheduled task rebuilds a
 couple of lagging branches every ten minutes until the whole instance is current.
 A ten-branch instance converts inside an hour. Rows whose text did not actually
 change keep their vector and their embedding and only have their stamp
@@ -532,8 +532,8 @@ branch you named, reporting success either way. If you are repairing a specific
 plan branch, check `documents_indexed` against that branch's size before
 believing it.
 
-`embeddings_scheduled` reports whether a refresh task was actually handed to the
-broker, so `false` while `SEARCH_EMBEDDINGS_ENABLED=true` means the enqueue
+`embeddings_scheduled` reports whether a refresh task was actually queued for the
+worker, so `false` while `SEARCH_EMBEDDINGS_ENABLED=true` means the enqueue
 failed and the rebuilt rows are sitting at `embedding_status='pending'` with
 nothing coming for them.
 

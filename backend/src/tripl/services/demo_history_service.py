@@ -149,14 +149,14 @@ async def finish_demo_history(
 
     Returns ``complete``, ``continued``, ``failed``, ``busy`` or ``skipped``.
     ``skipped`` when there is nothing to fill: the project is gone, is not a
-    ready demo, or is not ``filling`` (a redelivered task after the fill ended).
+    ready demo, or is not ``filling`` (a re-claimed job after the fill ended).
     ``busy`` when another task of the project's fill holds its lock: that one
-    goes on. A redelivered task while it is still ``filling`` resumes it: the
+    goes on. A re-claimed job while it is still ``filling`` resumes it: the
     replay windows a completed job already covers are not replayed again.
 
     With a ``budget`` (the worker passes :data:`FILL_SLICE`), the first replay
     job to end past it queues the rest of the fill as a task of its own and
-    the call returns ``continued``; a broker that refuses it leaves this call
+    the call returns ``continued``; a failed enqueue leaves this call
     to finish the fill itself.
 
     Any error marks the fill ``failed`` (unless the demo went away meanwhile),
@@ -231,7 +231,7 @@ async def _fill(
         await pipeline.fill_history(session, ctx, deliveries=deliveries, between_jobs=between_jobs)
     if not await set_fill_status(session, project_id, DemoHistoryStatus.complete):
         return "skipped"
-    # Looked up at call time: the seam a suite without a broker replaces.
+    # Looked up at call time: the seam a suite without a queue replaces.
     from tripl.services import demo_service
 
     await demo_service.enqueue_alert_deliveries(deliveries)
@@ -317,8 +317,8 @@ async def _raise_if_gone(session: AsyncSession, project_id: uuid.UUID) -> None:
 
 
 async def _queue_the_rest(session: AsyncSession, project_id: uuid.UUID) -> bool:
-    """Hand the rest of the fill to a task of its own; False if the broker refuses."""
-    # Looked up at call time: the seam a suite without a broker replaces.
+    """Hand the rest of the fill to a task of its own; False if the enqueue fails."""
+    # Looked up at call time: the seam a suite without a queue replaces.
     from tripl.services import demo_service
 
     try:

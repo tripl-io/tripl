@@ -24,16 +24,10 @@ from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
 from tripl.services._plan_branch_transfer_deps import Sides, Unit, build_units, transfer_closure
 from tripl.services.plan_revision_service import compute_plan_diff_entries
-from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_analyst_feedback_branch_transfer import (
+from tripl.tests._branch_transfer import (
     _add_event,
     _add_field,
     _branch,
-    _ref,
-    _rows,
-    _transfer,
-)
-from tripl.tests.test_analyst_feedback_branch_transfer_deps import (
     _copy,
     _et,
     _ev,
@@ -42,9 +36,13 @@ from tripl.tests.test_analyst_feedback_branch_transfer_deps import (
     _names,
     _pick,
     _plan,
+    _ref,
+    _rows,
+    _transfer,
     _var,
 )
-from tripl.tests.test_plan_branch_update_from_main import EVENT, _edit, _ids, _one, _seed
+from tripl.tests._branch_update import EVENT, _edit, _ids, _one, _seed
+from tripl.tests.conftest import TestSessionLocal
 
 # (the added row that moves, the renamed row's type, what of it uses the row)
 _USES: list[tuple[str, str, str, dict[str, Any]]] = [

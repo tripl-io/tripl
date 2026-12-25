@@ -1,7 +1,7 @@
 """Daily reminders for plan-branch reviews that have waited too long.
 
 Who is due, and the text, live in ``notification_producers`` (source
-``"review_reminders"``); this is only the beat entry point. The rows go through
+``"review_reminders"``); this is only the scheduled entry point. The rows go through
 the normal notification path, so the bell shows them and the instant sweep or
 the daily/weekly digest mails them according to each user's ``email_mode``.
 """

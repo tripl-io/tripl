@@ -17,7 +17,7 @@ from tripl.services._id_chunks import chunked
 
 logger = logging.getLogger(__name__)
 
-# The Celery task the tracker integration exposes for "seen in data" comments
+# The worker task the tracker integration exposes for "seen in data" comments
 # (#258): ``args=[ticket_id, [event_id, ...], seen_at_iso]``. It posts ONE
 # comment per ticket — "Seen in production data at <time>; marked live." — on
 # Jira or Linear, whichever the ticket was opened on. Published by name so this

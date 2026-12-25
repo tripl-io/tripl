@@ -1,4 +1,4 @@
-"""Celery task for the detector settings dry run (tripl-1m41, v1).
+"""Worker task for the detector settings dry run (tripl-1m41, v1).
 
 "What would the Anomalies page show for the last N weeks under these settings?"
 Each scope is scored once, as of now, under the saved settings and again under
@@ -97,8 +97,8 @@ _CLAIM_ADVISORY_LOCK_KEY = 4_021_968_022
 _REQUEUE_ADVISORY_LOCK_KEY = 4_021_968_023
 
 # A running job whose heartbeat is older than this has lost its worker: a
-# redelivery of its task may take it over. Past ``STRANDED_AFTER`` with nobody
-# having done so, the beat entry fails it.
+# re-claim of its job may take it over. Past ``STRANDED_AFTER`` with nobody
+# having done so, the scheduled entry fails it.
 HEARTBEAT_STALE = timedelta(minutes=5)
 STRANDED_AFTER = timedelta(minutes=10)
 STRANDED_MESSAGE = "The worker stopped; run it again."
@@ -141,7 +141,7 @@ def claim_job(session: Session, job_id: uuid.UUID, *, now: datetime | None = Non
 
     The advisory lock covers only this check-and-claim, so two workers cannot both
     see "nothing running". A pending job is claimed; so is a running one whose
-    heartbeat went stale (a redelivery after the worker died). Anything else
+    heartbeat went stale (a re-claim after the worker died). Anything else
     leaves the row alone: ``BUSY`` when a run is in flight or the job is not
     claimable, ``NOT_FIRST`` when an older job is still waiting its turn.
     """
@@ -564,7 +564,7 @@ def _progress(
     """Write job columns; every write is also a heartbeat.
 
     ``only_running`` leaves a job alone once something else (the stranded-job
-    beat) has ended it, so a late write cannot flip it back.
+    sweep) has ended it, so a late write cannot flip it back.
     """
     values.setdefault("heartbeat_at", datetime.now(UTC))
     stmt = update(Job).where(Job.id == job_id)
@@ -807,9 +807,9 @@ def run_anomaly_settings_dry_run(self: object, job_id: str) -> dict[str, object]
 def requeue_stranded_anomaly_dry_runs() -> dict[str, int]:
     """Fail dry runs whose worker is gone and start the next waiting one.
 
-    A redelivered task takes over a stale job by itself (:func:`claim_job`); this
+    A re-claimed job takes over a stale job by itself (:func:`claim_job`); this
     covers the rest: a job nobody picked up in ``STRANDED_AFTER`` is failed, and
-    pending jobs are dispatched when nothing is running (a lost broker message
+    pending jobs are dispatched when nothing is running (a lost enqueue
     would otherwise leave them waiting for ever).
     """
     session = _get_sync_session()

@@ -17,7 +17,7 @@ class EventFieldValueIn(BaseModel):
 
 
 # The most a meta value may weigh ONCE STORED.
-# ``uq_event_meta_value_event_meta_value`` (b7f4d02a91c6) took the stored value
+# ``uq_event_meta_value_event_meta_value`` takes the stored value
 # into a btree, and a btree entry cannot exceed 2704 bytes on the default 8 KiB
 # page. Nothing bounded it, so a pasted note or blob reached Postgres and came
 # back as ProgramLimitExceeded ("index row size ... exceeds btree version 4

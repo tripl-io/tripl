@@ -262,8 +262,8 @@ def rank_top_n_once(
 class BaseAdapter(abc.ABC):
     """What every warehouse adapter must implement, and what callers may assume.
 
-    Four implementations exist: ClickHouse, PostgreSQL and BigQuery emit SQL,
-    while the in-memory synthetic adapter answers from Python lists. These
+    ``core/adapters/registry.py`` lists the implementations: SQL dialects plus
+    the in-memory synthetic adapter, which answers from Python lists. These
     docstrings are the entire specification an adapter author reads, so a wrong
     one here is a defect rather than a typo.
 
@@ -491,11 +491,11 @@ class BaseAdapter(abc.ABC):
     _timeout_seconds: float | None = None
     #: The columns ``get_columns`` read for the base query: the allowlist every
     #: identifier is held to. Empty means nothing was read yet, and holds none.
-    _allowed_columns: set[str] = set()  # noqa: RUF012 - replaced per instance, never mutated
+    _allowed_columns: set[str] = set()  # replaced per instance, never mutated
     #: Each of those columns' type as the warehouse reported it, for an engine
     #: whose SQL follows a column's declared type (bucket, window literal,
     #: nested shape). Empty means nothing was read yet.
-    _column_types: dict[str, str] = {}  # noqa: RUF012 - replaced per instance, never mutated
+    _column_types: dict[str, str] = {}  # replaced per instance, never mutated
 
     @classmethod
     def primed(cls, column_types: Mapping[str, str]) -> Self:
@@ -949,7 +949,7 @@ class BaseAdapter(abc.ABC):
         """
         safe_regex.compile_pattern(pattern)
 
-    def validate_field_contracts(
+    def validate_field_contracts(  # noqa: C901
         self,
         base_query: str,
         expectations: list[FieldContractExpectation],

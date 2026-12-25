@@ -3,31 +3,16 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime
-from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl import realtime
-from tripl.models import Base
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.observability.metrics import alert_deliveries_total
-from tripl.tests.test_alert_digest_delivery import _run_digest, _seed
-from tripl.tests.test_alert_send_path import _digest_member
+from tripl.tests._alert_digests import _digest_member, _run_digest, _seed
 from tripl.worker.tasks import alerts
-
-
-@pytest.fixture
-def factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'delivery_outcomes.db'}")
-    Base.metadata.create_all(engine)
-    try:
-        yield sessionmaker(engine, expire_on_commit=False)
-    finally:
-        engine.dispose()
 
 
 def _count(status: str) -> float:
@@ -49,13 +34,13 @@ def _refuse(*_args: object) -> None:
     ],
 )
 def test_each_finish_is_counted_and_published(
-    factory: sessionmaker[Session],
+    sync_session_factory: sessionmaker[Session],
     monkeypatch: pytest.MonkeyPatch,
     task: str,
     path: str,
     status: str,
 ) -> None:
-    with factory() as session:
+    with sync_session_factory() as session:
         config, destination, rule, _event_type = _seed(session, cron=None)
         if path == "destination_off_before_render":
             destination.enabled = False
@@ -76,7 +61,7 @@ def test_each_finish_is_counted_and_published(
         _project_id: uuid.UUID, _slug: str, event_type: str, payload: dict[str, object]
     ) -> None:
         # Announced only once the outcome is readable by whoever refreshes.
-        with factory() as session:
+        with sync_session_factory() as session:
             row = session.get(AlertDelivery, uuid.UUID(str(payload["delivery_id"])))
             assert row is not None
             assert row.status == payload["status"]
@@ -89,14 +74,13 @@ def test_each_finish_is_counted_and_published(
     before = _count(status)
 
     if task == "digest":
-        _run_digest(monkeypatch, factory, [delivery_id], fail_with=error)
+        _run_digest(monkeypatch, sync_session_factory, [delivery_id], fail_with=error)
     else:
 
         def send(*_args: object, **_kwargs: object) -> None:
             if error is not None:
                 raise error
 
-        monkeypatch.setattr(alerts, "_get_sync_session", factory)
         monkeypatch.setattr(alerts, "_send_slack_message", send)
         monkeypatch.setattr(alerts, "_resolve_slack_webhook", lambda _destination: "https://x")
         alerts.send_alert_delivery.run(delivery_id)

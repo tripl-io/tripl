@@ -455,8 +455,7 @@ def _touch_correlation_state(
     BOTH directions inside one day, recorded at ``_buffer_pending_items``.
 
     ``uq_alert_correlation_state_project_group`` is a plain, non-deferrable
-    unique constraint — ``f4a8d3c72e19._move_correlation_states`` leans on
-    exactly that when it merges rekeyed rows — so the loser of that race raised
+    unique constraint, so the loser of that race raised
     IntegrityError at the next flush, inside ``_prepare_alert_deliveries``, which
     nothing wraps in a savepoint. That took the whole ``collect_metrics`` run
     down with it: the anomaly recalculation, the cooldown updates and every
@@ -631,8 +630,8 @@ def _retire_config_anchored_metric_states(
     Nothing in this tree writes one: ``_scope_partition_id`` answers NULL for a
     ``metric`` scope, so every path that creates a state stores NULL. Such a row
     can only arrive during a rolling deploy. ``migrate`` is a one-shot that app,
-    celery-worker and celery-beat merely WAIT on, so the previous release's worker
-    is still collecting while c9e2a71b4d38 commits, and one more collection under
+    the worker merely WAITs on, so the previous release's worker
+    is still collecting while the migration commits, and one more collection under
     the old code inserts a state anchored on ``min(config id)`` — legal, because
     the partial unique index only covers the NULL space. The migration cannot
     clear a row created after it ran.
@@ -804,7 +803,7 @@ def _claim_rule_state(
     return state, created
 
 
-def _prepare_alert_deliveries(
+def _prepare_alert_deliveries(  # noqa: C901
     session: Session,
     config: ScanConfig,
     *,

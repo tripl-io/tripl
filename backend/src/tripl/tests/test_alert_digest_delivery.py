@@ -16,16 +16,13 @@ Sync sqlite fixtures mirror ``test_metric_anomaly_scope.py``.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from tripl.models import Base
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination
@@ -35,188 +32,21 @@ from tripl.models.data_source import DataSource
 from tripl.models.event_metric import EventMetric
 from tripl.models.event_type import EventType
 from tripl.models.metric_anomaly import MetricAnomaly
-from tripl.models.project import Project
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
+from tripl.tests._alert_digests import (
+    _ALWAYS_DUE,
+    _BUCKET,
+    _DAILY,
+    _add_rule,
+    _fire_anomaly,
+    _run_digest,
+    _run_flush,
+    _seed,
+)
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks import alert_flush
 from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
-
-# Recent, hour-aligned UTC bucket matching persisted values.
-_BUCKET = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - timedelta(hours=2)
-# Fires every minute, so any flush with a watermark in the past is due. Used
-# wherever the test is about the flush mechanism rather than about cron itself.
-_ALWAYS_DUE = "* * * * *"
-# Fires once a day at 09:00; with a watermark of "just now" nothing is due.
-_DAILY = "0 9 * * *"
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'alert_digest.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
-
-
-def _seed(
-    session: Session,
-    *,
-    cron: str | None,
-    last_flushed_at: datetime | None = None,
-    timezone: str = "UTC",
-) -> tuple[ScanConfig, AlertDestination, AlertRule, EventType]:
-    """A project with one scan, one destination, one rule and one event type."""
-    project = Project(
-        id=uuid.uuid4(),
-        name="Digest",
-        slug=f"digest-{uuid.uuid4().hex[:8]}",
-        description="",
-        timezone=timezone,
-    )
-    data_source = DataSource(
-        id=uuid.uuid4(),
-        name=f"DS {uuid.uuid4().hex[:8]}",
-        db_type="clickhouse",
-        host="localhost",
-        port=8123,
-        database_name="default",
-        username="default",
-        password_encrypted="",
-    )
-    config = ScanConfig(
-        id=uuid.uuid4(),
-        data_source_id=data_source.id,
-        project_id=project.id,
-        name="Scan",
-        base_query="SELECT time, event_name FROM events",
-        time_column="time",
-        cardinality_threshold=100,
-        interval="1h",
-    )
-    settings = ProjectAnomalySettings(
-        project_id=project.id,
-        anomaly_detection_enabled=True,
-        sigma_threshold=3.0,
-        min_expected_count=10,
-    )
-    event_type = EventType(
-        id=uuid.uuid4(),
-        project_id=project.id,
-        name="page",
-        display_name="Page",
-        description="",
-    )
-    destination = AlertDestination(
-        id=uuid.uuid4(),
-        project_id=project.id,
-        type="slack",
-        name="Main Slack",
-        enabled=True,
-        webhook_url_encrypted="secret",
-        delivery_schedule_cron=cron,
-        last_flushed_at=last_flushed_at,
-    )
-    rule = AlertRule(
-        id=uuid.uuid4(),
-        destination_id=destination.id,
-        name="Everything",
-        enabled=True,
-        include_project_total=False,
-        include_event_types=True,
-        include_events=False,
-        notify_on_spike=True,
-        notify_on_drop=True,
-        min_percent_delta=0,
-        min_absolute_delta=0,
-        min_expected_count=0,
-        cooldown_minutes=1440,
-    )
-    session.add_all([project, data_source, config, settings, event_type, destination, rule])
-    session.commit()
-    return config, destination, rule, event_type
-
-
-def _fire_anomaly(
-    session: Session,
-    config: ScanConfig,
-    event_type: EventType,
-    *,
-    actual: float,
-    bucket: datetime | None = None,
-) -> None:
-    """Replace the scope's live anomaly, the way a recalculation would.
-
-    The stored bucket goes in too: dispatch only treats a scope as a live
-    candidate while the scan has metrics for it, so an anomaly with no
-    EventMetric behind it is invisible to the alert path.
-    """
-    at = bucket or _BUCKET
-    session.execute(
-        MetricAnomaly.__table__.delete().where(MetricAnomaly.scan_config_id == config.id)
-    )
-    session.add(
-        EventMetric(
-            id=uuid.uuid4(),
-            scan_config_id=config.id,
-            event_id=None,
-            event_type_id=event_type.id,
-            bucket=at,
-            count=int(actual),
-        )
-    )
-    session.add(
-        MetricAnomaly(
-            id=uuid.uuid4(),
-            scan_config_id=config.id,
-            event_type_id=event_type.id,
-            event_id=None,
-            scope_type="event_type",
-            scope_ref=str(event_type.id),
-            bucket=at,
-            direction="spike",
-            actual_count=actual,
-            expected_count=10.0,
-            stddev=1.0,
-            z_score=10.0,
-        )
-    )
-    session.commit()
-
-
-def _run_flush(
-    monkeypatch: pytest.MonkeyPatch,
-    factory: sessionmaker[Session],
-    digests: list[list[str]] | None = None,
-) -> tuple[dict[str, int], list[str]]:
-    """Run one flush tick, capturing BOTH dispatch routes.
-
-    `digests` collects the combined `send_alert_digest` calls. Every caller
-    that does not pass one still asserts on the per-delivery list, so an
-    accidental change of routing fails loudly instead of silently emptying it.
-    """
-    enqueued: list[str] = []
-    from tripl.worker.tasks import alert_digest_send as digest_module
-    from tripl.worker.tasks import alerts as alerts_module
-
-    monkeypatch.setattr(alert_flush, "_get_sync_session", factory)
-    monkeypatch.setattr(
-        alerts_module.send_alert_delivery,
-        "delay",
-        lambda delivery_id: enqueued.append(delivery_id),
-    )
-    sink = digests if digests is not None else []
-    monkeypatch.setattr(
-        digest_module.send_alert_digest,
-        "delay",
-        lambda delivery_ids: sink.append(list(delivery_ids)),
-    )
-    return alert_flush.flush_due_alert_digests.run(), enqueued
-
 
 # ── buffering ─────────────────────────────────────────────────────────────
 
@@ -800,56 +630,6 @@ def test_the_buffered_incident_handle_is_the_one_the_digest_will_deliver(
 
 
 # ── one message per destination ──────────────────────────────
-
-
-def _add_rule(session: Session, destination: AlertDestination, name: str) -> AlertRule:
-    rule = AlertRule(
-        id=uuid.uuid4(),
-        destination_id=destination.id,
-        name=name,
-        enabled=True,
-        include_project_total=False,
-        include_event_types=True,
-        include_events=False,
-        notify_on_spike=True,
-        notify_on_drop=True,
-        min_percent_delta=0,
-        min_absolute_delta=0,
-        min_expected_count=0,
-        cooldown_minutes=1440,
-    )
-    session.add(rule)
-    session.commit()
-    return rule
-
-
-def _run_digest(
-    monkeypatch: pytest.MonkeyPatch,
-    factory: sessionmaker[Session],
-    delivery_ids: list[str],
-    *,
-    fail_with: Exception | None = None,
-) -> tuple[dict[str, object], list[tuple[str, str]]]:
-    """Run the combined send, capturing the outbound Slack calls."""
-    from tripl.worker.tasks import alert_digest_send as digest_module
-    from tripl.worker.tasks import alerts as alerts_module
-
-    posts: list[tuple[str, str]] = []
-
-    def fake_slack(webhook_url: str, text: str, *, message_format: str) -> None:
-        if fail_with is not None:
-            raise fail_with
-        posts.append((text, message_format))
-
-    monkeypatch.setattr(digest_module, "_get_sync_session", factory)
-    monkeypatch.setattr(alerts_module, "_send_slack_message", fake_slack)
-    # The fixture stores a placeholder rather than a real encrypted webhook;
-    # credential resolution is `send_alert_delivery`'s contract and is covered
-    # there, so it is stubbed out of the way here.
-    monkeypatch.setattr(
-        alerts_module, "_resolve_slack_webhook", lambda destination: "https://hooks.slack.com/x"
-    )
-    return digest_module.send_alert_digest.run(delivery_ids), posts
 
 
 def test_two_rules_on_one_destination_become_one_message(

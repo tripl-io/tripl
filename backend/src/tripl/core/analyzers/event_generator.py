@@ -280,7 +280,7 @@ def generate_events(
         existing_events_query = existing_events_query.where(Event.branch_id == main_branch_id)
     # ``uq_event_scan_identity`` guarantees one row per identity, so the map is
     # no longer choosing between twins — production carried two acme-web
-    # pageview pairs written 94 ms apart before the constraint, and 340d91a8825a
+    # pageview pairs written 94 ms apart before the constraint, and the repair
     # moved the frozen twin of each to an identity no scan derives. What the
     # order still decides is which of several rows with NO identity and one
     # shared name gets to adopt it. The order and the adoption rule live in

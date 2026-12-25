@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from tripl.tests.test_databricks_adapter import make_adapter
+from tripl.tests._databricks_fake import make_adapter
 
 
 @pytest.mark.parametrize(

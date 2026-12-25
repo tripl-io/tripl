@@ -26,12 +26,9 @@ that could each invent a subject SHAPE would eventually disagree about one.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 # Enter the worker package through ``celery_app``. It is what binds the task
@@ -42,12 +39,13 @@ import tripl.worker.app  # noqa: F401
 from tripl.alert_templates import ALERT_MESSAGE_FORMAT_PLAIN
 from tripl.config import SMTP_SECURITY_STARTTLS
 from tripl.crypto import encrypt_value
-from tripl.models import Base
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.event import Event, EventStatus
 from tripl.models.plan_branch import BranchKind, BranchStatus, PlanBranch
 from tripl.models.project import Project
 from tripl.services import app_settings_service
+from tripl.tests._catalog_seed import add_event_type
+from tripl.tests._sqlite import add_parents_first
 from tripl.tests._sunset_findings import open_sunset_finding
 from tripl.worker.tasks import alerts_channels
 from tripl.worker.tasks.alerts_channels import DIGEST_SUBJECT_TITLE
@@ -67,18 +65,6 @@ _WEEKLY_SUBJECT = "[Checkout] Weekly tripl digest"
 _SLACK_WEBHOOK = "https://hooks.slack.com/services/T00000000/B00000000/abcdefghijklmnop"
 
 NOW = datetime.now(UTC)
-
-
-@pytest.fixture
-def sync_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = create_engine(f"sqlite:///{tmp_path / 'batch4_sunset_email.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    try:
-        yield factory
-        Base.metadata.drop_all(engine)
-    finally:
-        engine.dispose()
 
 
 def _email_config() -> app_settings_service.EmailConfig:
@@ -149,19 +135,20 @@ def _seed_overdue_project(session: Session) -> Project:
         status=BranchStatus.merged.value,
         description="",
     )
+    add_parents_first(session, [project, main, _email_destination(project.id)])
+    event_type = add_event_type(session, project.id)
     event = Event(
         id=uuid.uuid4(),
         project_id=project.id,
         branch_id=main.id,
-        # FK not enforced under sqlite, and the sunset query never joins it.
-        event_type_id=uuid.uuid4(),
+        event_type_id=event_type.id,
         name="app:old_purchase",
         description="",
         status=EventStatus.deprecated,
         sunset_at=NOW - timedelta(days=60),
         last_seen_at=NOW - timedelta(days=1),
     )
-    session.add_all([project, main, _email_destination(project.id), event])
+    session.add(event)
     session.flush()
     session.add(open_sunset_finding(event, at=NOW))
     session.commit()
@@ -213,7 +200,6 @@ def test_the_sunset_alert_does_not_arrive_titled_weekly_tripl_digest(
         _seed_overdue_project(session)
 
     sent: list[dict[str, object]] = []
-    monkeypatch.setattr(f"{_DIGEST}._get_sync_session", sync_session_factory)
     monkeypatch.setattr(
         app_settings_service,
         "get_email_config_sync",
@@ -245,7 +231,7 @@ def test_slack_is_untouched_by_the_subject(monkeypatch: pytest.MonkeyPatch) -> N
     negative one: the new parameter must not reach the Slack arm, and nothing
     about the text or the format may move with it. The webhook is decrypted and
     validated for real; only the send-time DNS re-check is stubbed, the way
-    test_alerting.py's channel tests stub it — resolving a hostname is not what
+    test_alert_channel_sends.py stub it — resolving a hostname is not what
     this asserts and would put the suite on the network.
     """
     posted: list[tuple[str, str, str]] = []

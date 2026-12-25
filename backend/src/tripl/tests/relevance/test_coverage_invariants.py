@@ -80,7 +80,7 @@ _MATCHES = text(
                 CAST('' AS text) AS keywords
         ) AS d
     ) @@ ({TEXT_QUERY_EXPRESSION}) AS matched
-    """  # noqa: S608 - both operands are module constants, not user input
+    """  # both operands are module constants, not user input
 )
 
 #: What each leg makes of one text. Used only to build failure messages, so a red

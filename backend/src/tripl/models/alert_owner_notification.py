@@ -9,7 +9,7 @@ them.
 
 Idempotency is the ``(delivery_id, user_id)`` unique key: the follow-up task
 inserts (or re-claims) the row as ``pending`` BEFORE it sends, so a second run
-for the same delivery (a redelivered Celery message, a retried main delivery)
+for the same delivery (a re-claimed job, a retried main delivery)
 finds the row and sends nothing. Only a ``sent`` row and a FRESH ``pending`` row
 (younger than :data:`OWNER_NOTIFICATION_PENDING_LEASE`) count as claimed: a
 later run re-claims a ``skipped`` row (SMTP configured since), a ``failed`` row

@@ -14249,7 +14249,7 @@ export interface components {
          *     ``window_from`` / ``window_to`` describe the backfilled [from, to) window for
          *     ``fact`` / ``sql`` metrics; they are ``None`` for ``event_composition``
          *     metrics, which have no interval and recompute from the full event-metric
-         *     series. ``task_id`` is the dispatched Celery task id when the broker returns
+         *     series. ``task_id`` is the dispatched worker job id when the enqueue returns
          *     one, else ``None``. For a fact metric the task is a shared dependency batch:
          *     the response window describes the clicked metric, while each
          *     different-interval dependent receives its own bounded window in that task.
@@ -15789,7 +15789,7 @@ export interface components {
          * @description Lifecycle of an organization row (``organizations.status``, F20 PR6).
          *
          *     ``deleting`` is set the moment an owner asks to delete the organization; a
-         *     Celery job then purges it. From that moment every read of it answers 404
+         *     worker job then purges it. From that moment every read of it answers 404
          *     (``services.org_resolution``), so nothing new lands in an organization that
          *     is on its way out.
          *
@@ -18193,7 +18193,7 @@ export interface components {
              * Monitoring Enabled
              * @description Whether the scheduler collects metrics for this scan.
              *
-             *     Derived, never stored: the beat schedule and every monitoring read path
+             *     Derived, never stored: the scheduler and every monitoring read path
              *     select on ``interval IS NOT NULL``, so this is that test said out loud
              *     rather than a second switch that could disagree with it.
              */
@@ -18329,7 +18329,7 @@ export interface components {
              * Monitoring Enabled
              * @description Whether the scheduler collects metrics for this scan.
              *
-             *     Derived, never stored: the beat schedule and every monitoring read path
+             *     Derived, never stored: the scheduler and every monitoring read path
              *     select on ``interval IS NOT NULL``, so this is that test said out loud
              *     rather than a second switch that could disagree with it.
              */

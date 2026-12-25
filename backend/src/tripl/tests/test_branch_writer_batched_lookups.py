@@ -26,9 +26,9 @@ from tripl.services._plan_branch_three_way_model import Op
 from tripl.services._plan_branch_transfer_apply import _TransferApplier
 from tripl.services._plan_branch_update_apply import _Applier, apply_update_plan
 from tripl.services.plan_revision_service import build_plan_snapshot
+from tripl.tests._branch_transfer import _branch
+from tripl.tests._branch_update import MainHook, _ids, _seed
 from tripl.tests.conftest import TestSessionLocal, engine
-from tripl.tests.test_analyst_feedback_branch_transfer import _branch
-from tripl.tests.test_plan_branch_update_from_main import MainHook, _ids, _seed
 
 
 async def _track(session: AsyncSession, branch_id: uuid.UUID) -> EventType:

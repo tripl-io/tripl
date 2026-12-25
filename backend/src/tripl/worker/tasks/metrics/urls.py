@@ -229,10 +229,9 @@ def _build_alert_audit_url(
     # over the scope's partition, rule, scope_type, scope_ref and direction
     # (``dispatch._correlation_group_id``), so re-defining any of those inputs
     # re-keys every live incident — and this string is then a SECOND, untyped
-    # copy of the handle, one no schema knows about. It has happened once
-    # already: f4a8d3c72e19 moves catalog metrics onto a project-global
-    # partition, and it rewrites this substring alongside the column for exactly
-    # the rows it re-keys, because ``get_alert_inbox_group`` answers a retired
+    # copy of the handle, one no schema knows about. A re-key must rewrite this
+    # substring alongside the column for exactly the rows it re-keys,
+    # because ``get_alert_inbox_group`` answers a retired
     # handle with 404 and nothing records old -> new. A link is the right thing
     # to send — the reader has to land on the card that holds the actions — but
     # any future revision that re-keys the handle owes ``details_path`` the same

@@ -26,8 +26,8 @@ if TYPE_CHECKING:
 # 0, 267/32 at 50 and 37/7 at 100), but it also meant the obvious "tell me when
 # X drops" rule ignored a 50 % or a 90 % fall. 30 is a move worth hearing
 # about in either direction, and the rule editor starts new rules there too
-# (``DEFAULT_RULE_MIN_PERCENT_DELTA`` in the frontend). Migration a4c8e2f61b93
-# moved the server default; stored rows keep the value they were saved with.
+# (``DEFAULT_RULE_MIN_PERCENT_DELTA`` in the frontend). Stored rows
+# keep the value they were saved with.
 #
 # A scope going dark still passes: actual 0 against any positive expectation is
 # exactly 100%, and the comparison is strict.

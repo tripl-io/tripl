@@ -39,8 +39,8 @@ from sqlalchemy import update
 from tripl.models.data_source import DataSource
 from tripl.models.scan_config import ScanConfig
 from tripl.models.shadow_event_candidate import SHADOW_STATUS_NEW, ShadowEventCandidate
+from tripl.tests._plan_branches import _approve_and_merge, _create_branch
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_plan_branches import _approve_and_merge, _create_branch
 
 # A first-seen stamp no test in this file writes at, so "observed long ago" can
 # never be confused with something this suite created a second ago.

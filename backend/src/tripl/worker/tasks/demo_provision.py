@@ -9,7 +9,7 @@ seed is written on the async services, so the task bridges into them with a
 throwaway async engine per run; the scan and the replay run on that session's
 sync facade.
 
-Idempotent: a redelivered task, or one whose shell a cancel already removed,
+Idempotent: a re-claimed job, or one whose shell a cancel already removed,
 finds no seeding shell and does nothing; one whose worker died mid-build finds
 the shell part-built and starts it over.
 

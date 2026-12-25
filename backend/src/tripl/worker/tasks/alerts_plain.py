@@ -48,9 +48,8 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
 # The senders import ``worker.tasks.alerts`` and what it uses when they run: a
-# service (``_alerting_test_send``) imports this module at load time, and
-# ``alerts`` is in an import cycle with the Celery app that resolves only when
-# the Celery app loads first.
+# service (``_alerting_test_send``) imports this module at load time, and the
+# request path must not pull in the worker task graph.
 
 
 def _decrypt(encrypted: str | None) -> str | None:

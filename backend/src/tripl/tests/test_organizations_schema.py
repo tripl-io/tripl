@@ -3,17 +3,15 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from typing import Any
 
 import pytest
 import sqlalchemy as sa
 from httpx import AsyncClient
-from sqlalchemy import Engine, create_engine, select
+from sqlalchemy import Engine, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from tripl.models import Base
 from tripl.models.api_key import ApiKey
 from tripl.models.app_setting import SERVICE_SETTINGS_KEY, AppSetting
 from tripl.models.data_source import DataSource
@@ -26,22 +24,7 @@ from tripl.models.organization import (
 from tripl.models.project import Project
 from tripl.models.user import User
 from tripl.services import app_settings_service
-from tripl.tests._default_org import seed_default_organization
-from tripl.tests._sqlite import enable_sqlite_foreign_keys
 from tripl.tests.conftest import TestSessionLocal
-
-
-@pytest.fixture
-def engine() -> Iterator[Engine]:
-    engine = create_engine("sqlite://")
-    enable_sqlite_foreign_keys(engine)
-    Base.metadata.create_all(engine)
-    with engine.begin() as connection:
-        seed_default_organization(connection)
-    try:
-        yield engine
-    finally:
-        engine.dispose()
 
 
 def _user(session: Session, email: str) -> uuid.UUID:
@@ -54,30 +37,30 @@ def _user(session: Session, email: str) -> uuid.UUID:
 # --- the schema -----------------------------------------------------------------
 
 
-def test_organization_membership_is_unique_per_user(engine: Engine) -> None:
-    with Session(engine) as session, session.begin():
+def test_organization_membership_is_unique_per_user(sync_engine: Engine) -> None:
+    with Session(sync_engine) as session, session.begin():
         user = _user(session, "u@example.com")
         session.add(OrganizationMember(organization_id=DEFAULT_ORG_ID, user_id=user, role="member"))
-    with pytest.raises(IntegrityError), Session(engine) as session, session.begin():
+    with pytest.raises(IntegrityError), Session(sync_engine) as session, session.begin():
         session.add(OrganizationMember(organization_id=DEFAULT_ORG_ID, user_id=user, role="admin"))
 
 
-def test_an_organization_that_owns_projects_cannot_be_deleted(engine: Engine) -> None:
-    with Session(engine) as session, session.begin():
+def test_an_organization_that_owns_projects_cannot_be_deleted(sync_engine: Engine) -> None:
+    with Session(sync_engine) as session, session.begin():
         session.add(Project(name="p", slug="p"))
-    with pytest.raises(IntegrityError), engine.begin() as connection:
+    with pytest.raises(IntegrityError), sync_engine.begin() as connection:
         connection.execute(sa.delete(Organization.__table__))
 
 
-def test_app_settings_are_unique_per_scope(engine: Engine) -> None:
-    with Session(engine) as session, session.begin():
+def test_app_settings_are_unique_per_scope(sync_engine: Engine) -> None:
+    with Session(sync_engine) as session, session.begin():
         session.add(AppSetting(key="k", value={}))
         # Same key at organization scope is a different row, not a duplicate.
         session.add(AppSetting(key="k", value={}, organization_id=DEFAULT_ORG_ID))
 
-    with pytest.raises(IntegrityError), Session(engine) as session, session.begin():
+    with pytest.raises(IntegrityError), Session(sync_engine) as session, session.begin():
         session.add(AppSetting(key="k", value={}))
-    with pytest.raises(IntegrityError), Session(engine) as session, session.begin():
+    with pytest.raises(IntegrityError), Session(sync_engine) as session, session.begin():
         session.add(AppSetting(key="k", value={}, organization_id=DEFAULT_ORG_ID))
 
 

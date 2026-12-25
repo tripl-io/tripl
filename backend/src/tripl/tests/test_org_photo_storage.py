@@ -31,7 +31,7 @@ from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import create_engine, delete, select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.applications import Starlette
 from starlette.responses import PlainTextResponse
@@ -42,12 +42,12 @@ from tripl.config import settings
 from tripl.main import app
 from tripl.middleware import security_headers
 from tripl.middleware.org_context import OrgRef, bind_org, bound_org, reset_org
-from tripl.models import Base
 from tripl.models.app_setting import SERVICE_SETTINGS_KEY, AppSetting
 from tripl.models.domain_enums import OrganizationStatus
 from tripl.models.event_photo import EventPhoto
 from tripl.models.organization import DEFAULT_ORG_ID, Organization, OrganizationMember
 from tripl.models.photo_storage_config import PhotoStorageConfig
+from tripl.models.project import Project
 from tripl.models.user import User
 from tripl.services import (
     org_deletion_service,
@@ -67,10 +67,12 @@ from tripl.storage.photo_storage import (
     reset_photo_storage,
 )
 from tripl.tests._accounts import sign_up
+from tripl.tests._catalog_seed import add_event
 from tripl.tests._members import add_org_member
+from tripl.tests._plan_branches import _seed_plan
+from tripl.tests._sqlite import add_parents_first
 from tripl.tests._tenancy import use_multi_tenant
 from tripl.tests.conftest import TestSessionLocal
-from tripl.tests.test_plan_branches import _seed_plan
 from tripl.worker.tasks import maintenance
 
 API = "/api/v1"
@@ -654,26 +656,24 @@ def _write(root: Path, key: str) -> Path:
 
 
 def test_the_sweep_lists_only_prefixes_tripl_writes(
-    _env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    _env: Path, sync_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    engine = create_engine(f"sqlite:///{tmp_path / 'sweep.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    monkeypatch.setattr(maintenance, "_get_sync_session", factory)
     monkeypatch.setattr(settings, "photo_orphan_sweep_grace_hours", 24)
-    event_id = uuid.uuid4()
+    with sync_session_factory() as session:
+        project = Project(name="Alpha", slug="alpha-p", organization_id=ORG_A_ID)
+        add_parents_first(session, [Organization(id=ORG_A_ID, slug="alpha", name="Alpha"), project])
+        event_id = add_event(session, project.id).id
+        session.commit()
     kept_key = f"orgs/{ORG_A_ID}/events/{event_id}/kept.png"
     kept = _write(_env, kept_key)
     orphan = _write(_env, f"orgs/{ORG_A_ID}/events/{event_id}/orphan.png")
     unknown_org = _write(_env, f"orgs/{uuid.uuid4()}/events/{event_id}/x.png")
     foreign = _write(_env, "orgs/notes.txt")
-    session: Session
-    with factory() as session:
-        session.add(Organization(id=ORG_A_ID, slug="alpha", name="Alpha"))
+    with sync_session_factory() as session:
         session.add(
             EventPhoto(
                 id=uuid.uuid4(),
-                project_id=uuid.uuid4(),
+                project_id=project.id,
                 event_id=event_id,
                 storage_backend="local",
                 storage_key=kept_key,
@@ -681,10 +681,7 @@ def test_the_sweep_lists_only_prefixes_tripl_writes(
             )
         )
         session.commit()
-    try:
-        result = maintenance.sweep_orphan_photo_blobs()
-    finally:
-        engine.dispose()
+    result = maintenance.sweep_orphan_photo_blobs()
     assert kept.exists()
     assert not orphan.exists()
     # Not a prefix tripl wrote for any organization it knows of.
@@ -698,23 +695,18 @@ def _old(key: str) -> StoredObject:
 
 
 def test_the_sweep_lists_an_org_bucket_with_its_newest_key(
-    _env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    _env: Path, sync_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An older version of the same bucket holds a revoked key; the sweep still runs."""
-    engine = create_engine(f"sqlite:///{tmp_path / 'sweep.db'}")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    monkeypatch.setattr(maintenance, "_get_sync_session", factory)
     monkeypatch.setattr(settings, "photo_orphan_sweep_grace_hours", 24)
     revoked = _variant(client_email="old@alpha-project.iam.gserviceaccount.com")
     FakeGcs.revoked = {"old@alpha-project.iam.gserviceaccount.com"}
     prefix = f"orgs/{ORG_A_ID}/events/{uuid.uuid4()}/"
     FakeGcs.listing = {"alpha-photos": [_old(prefix + "kept.png"), _old(prefix + "orphan.png")]}
     old_id, new_id = uuid.uuid4(), uuid.uuid4()
-    session: Session
-    with factory() as session:
-        session.add(Organization(id=ORG_A_ID, slug="alpha", name="Alpha"))
-        session.flush()
+    with sync_session_factory() as session:
+        project = Project(name="Alpha", slug="alpha-p", organization_id=ORG_A_ID)
+        add_parents_first(session, [Organization(id=ORG_A_ID, slug="alpha", name="Alpha"), project])
         # The revoked version first, as an unordered scan would return it.
         for version_id, key, when in (
             (old_id, revoked, datetime(2026, 1, 1, tzinfo=UTC)),
@@ -735,8 +727,8 @@ def test_the_sweep_lists_an_org_bucket_with_its_newest_key(
         session.add(
             EventPhoto(
                 id=uuid.uuid4(),
-                project_id=uuid.uuid4(),
-                event_id=uuid.uuid4(),
+                project_id=project.id,
+                event_id=add_event(session, project.id).id,
                 storage_backend="gcs",
                 storage_key=prefix + "kept.png",
                 storage_org_id=ORG_A_ID,
@@ -744,10 +736,7 @@ def test_the_sweep_lists_an_org_bucket_with_its_newest_key(
             )
         )
         session.commit()
-    try:
-        result = maintenance.sweep_orphan_photo_blobs()
-    finally:
-        engine.dispose()
+    result = maintenance.sweep_orphan_photo_blobs()
     assert result["skipped_backends"] == []
     assert result["deleted"] == [f"org:{ORG_A_ID}:gcs:{prefix}orphan.png"]
     assert FakeGcs.deleted == [prefix + "orphan.png"]

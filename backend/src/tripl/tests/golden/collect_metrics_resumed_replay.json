@@ -1,0 +1,99 @@
+{
+  "coverage_metrics": {
+    "added": [
+      {"bucket": "2026-01-14T09:00", "matched_count": 130, "scan_config_id": "<scan_configs Runtime Scan>", "total_count": 130},
+      {"bucket": "2026-01-14T10:00", "matched_count": 907, "scan_config_id": "<scan_configs Runtime Scan>", "total_count": 910},
+      {"bucket": "2026-01-14T11:00", "matched_count": 100, "scan_config_id": "<scan_configs Runtime Scan>", "total_count": 102}
+    ],
+    "removed": [
+      {"bucket": "2026-01-14T09:00", "matched_count": 100, "scan_config_id": "<scan_configs Runtime Scan>", "total_count": 100},
+      {"bucket": "2026-01-14T10:00", "matched_count": 907, "scan_config_id": "<scan_configs Runtime Scan>", "total_count": 907},
+      {"bucket": "2026-01-14T11:00", "matched_count": 100, "scan_config_id": "<scan_configs Runtime Scan>", "total_count": 100}
+    ]
+  },
+  "event_metric_breakdowns": {
+    "added": [
+      {"breakdown_column": "platform", "breakdown_value": "ios", "bucket": "2026-01-14T09:00", "count": 90, "event_id": "<events Login>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"breakdown_column": "platform", "breakdown_value": "ios", "bucket": "2026-01-14T09:00", "count": 90, "event_type_id": "<event_types app>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"breakdown_column": "platform", "breakdown_value": "ios", "bucket": "2026-01-14T11:00", "count": 62, "event_type_id": "<event_types app>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"breakdown_column": "platform", "breakdown_value": "web", "bucket": "2026-01-14T10:00", "count": 415, "event_type_id": "<event_types app>", "scan_config_id": "<scan_configs Runtime Scan>"}
+    ],
+    "removed": [
+      {"breakdown_column": "platform", "breakdown_value": "ios", "bucket": "2026-01-14T09:00", "count": 60, "event_id": "<events Login>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"breakdown_column": "platform", "breakdown_value": "ios", "bucket": "2026-01-14T09:00", "count": 60, "event_type_id": "<event_types app>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"breakdown_column": "platform", "breakdown_value": "ios", "bucket": "2026-01-14T11:00", "count": 60, "event_type_id": "<event_types app>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"breakdown_column": "platform", "breakdown_value": "web", "bucket": "2026-01-14T10:00", "count": 412, "event_type_id": "<event_types app>", "scan_config_id": "<scan_configs Runtime Scan>"}
+    ]
+  },
+  "event_metrics": {
+    "added": [
+      {"bucket": "2026-01-14T09:00", "count": 130, "event_id": "<events Login>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"bucket": "2026-01-14T09:00", "count": 130, "event_type_id": "<event_types app>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"bucket": "2026-01-14T10:00", "count": 915, "event_type_id": "<event_types app>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"bucket": "2026-01-14T11:00", "count": 102, "event_type_id": "<event_types app>", "scan_config_id": "<scan_configs Runtime Scan>"}
+    ],
+    "removed": [
+      {"bucket": "2026-01-14T09:00", "count": 100, "event_id": "<events Login>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"bucket": "2026-01-14T09:00", "count": 100, "event_type_id": "<event_types app>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"bucket": "2026-01-14T10:00", "count": 912, "event_type_id": "<event_types app>", "scan_config_id": "<scan_configs Runtime Scan>"},
+      {"bucket": "2026-01-14T11:00", "count": 100, "event_type_id": "<event_types app>", "scan_config_id": "<scan_configs Runtime Scan>"}
+    ]
+  },
+  "metric_anomalies": {
+    "added": [
+      {"actual_count": 900.0, "bucket": "2026-01-14T10:00", "detector_kind": "rolling", "direction": "spike", "effective_stddev": 10.148892, "event_id": "<events Login>", "expected_count": 103.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<events Login>", "scope_type": "event", "stddev": 9.0, "z_score": 78.530743},
+      {"actual_count": 915.0, "bucket": "2026-01-14T10:00", "detector_kind": "rolling", "direction": "spike", "effective_stddev": 10.148892, "event_type_id": "<event_types app>", "expected_count": 103.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<event_types app>", "scope_type": "event_type", "stddev": 9.0, "z_score": 80.008737},
+      {"actual_count": 915.0, "bucket": "2026-01-14T10:00", "detector_kind": "rolling", "direction": "spike", "effective_stddev": 10.148892, "expected_count": 103.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<scan_configs Runtime Scan>", "scope_type": "project_total", "stddev": 9.0, "z_score": 80.008737}
+    ],
+    "removed": [
+      {"actual_count": 900.0, "bucket": "2026-01-14T10:00", "detector_kind": "rolling", "direction": "spike", "effective_stddev": 10.0, "event_id": "<events Login>", "expected_count": 100.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<events Login>", "scope_type": "event", "stddev": 0.0, "z_score": 80.0},
+      {"actual_count": 912.0, "bucket": "2026-01-14T10:00", "detector_kind": "rolling", "direction": "spike", "effective_stddev": 10.0, "event_type_id": "<event_types app>", "expected_count": 100.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<event_types app>", "scope_type": "event_type", "stddev": 0.0, "z_score": 81.2},
+      {"actual_count": 912.0, "bucket": "2026-01-14T10:00", "detector_kind": "rolling", "direction": "spike", "effective_stddev": 10.0, "expected_count": 100.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<scan_configs Runtime Scan>", "scope_type": "project_total", "stddev": 0.0, "z_score": 81.2}
+    ]
+  },
+  "metric_anomaly_attributions": {
+    "added": [
+      {"anomaly_id": "<metric_anomalies>", "columns": [{"column": "platform", "explained_share": 1.0, "gross_movement": 797.0, "values": [{"actual": 500.0, "delta": 428.692308, "expected": 71.307692, "share": 0.537882, "value": "ios"}, {"actual": 400.0, "delta": 368.307692, "expected": 31.692308, "share": 0.462118, "value": "web"}]}], "delta": 797.0},
+      {"anomaly_id": "<metric_anomalies>", "columns": [{"column": "platform", "explained_share": 1.0, "gross_movement": 812.0, "values": [{"actual": 500.0, "delta": 428.692308, "expected": 71.307692, "share": 0.527946, "value": "ios"}, {"actual": 415.0, "delta": 383.307692, "expected": 31.692308, "share": 0.472054, "value": "web"}]}], "delta": 812.0},
+      {"anomaly_id": "<metric_anomalies>", "columns": [{"column": "platform", "explained_share": 1.0, "gross_movement": 812.0, "values": [{"actual": 500.0, "delta": 428.692308, "expected": 71.307692, "share": 0.527946, "value": "ios"}, {"actual": 415.0, "delta": 383.307692, "expected": 31.692308, "share": 0.472054, "value": "web"}]}], "delta": 812.0}
+    ],
+    "removed": [
+      {"anomaly_id": "<metric_anomalies>", "columns": [{"column": "platform", "explained_share": 1.0, "gross_movement": 800.0, "values": [{"actual": 500.0, "delta": 440.0, "expected": 60.0, "share": 0.55, "value": "ios"}, {"actual": 400.0, "delta": 360.0, "expected": 40.0, "share": 0.45, "value": "web"}]}], "delta": 800.0},
+      {"anomaly_id": "<metric_anomalies>", "columns": [{"column": "platform", "explained_share": 1.0, "gross_movement": 812.0, "values": [{"actual": 500.0, "delta": 440.0, "expected": 60.0, "share": 0.541872, "value": "ios"}, {"actual": 412.0, "delta": 372.0, "expected": 40.0, "share": 0.458128, "value": "web"}]}], "delta": 812.0},
+      {"anomaly_id": "<metric_anomalies>", "columns": [{"column": "platform", "explained_share": 1.0, "gross_movement": 812.0, "values": [{"actual": 500.0, "delta": 440.0, "expected": 60.0, "share": 0.541872, "value": "ios"}, {"actual": 412.0, "delta": 372.0, "expected": 40.0, "share": 0.458128, "value": "web"}]}], "delta": 812.0}
+    ]
+  },
+  "metric_baselines": {
+    "added": [
+      {"bucket": "2026-01-14T10:00", "effective_stddev": 10.148892, "expected_count": 103.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<event_types app>", "scope_type": "event_type"},
+      {"bucket": "2026-01-14T10:00", "effective_stddev": 10.148892, "expected_count": 103.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<events Login>", "scope_type": "event"},
+      {"bucket": "2026-01-14T10:00", "effective_stddev": 10.148892, "expected_count": 103.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<scan_configs Runtime Scan>", "scope_type": "project_total"},
+      {"bucket": "2026-01-14T11:00", "effective_stddev": 229.282027, "expected_count": 175.454545, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<events Login>", "scope_type": "event"},
+      {"bucket": "2026-01-14T11:00", "effective_stddev": 233.591258, "expected_count": 176.818182, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<event_types app>", "scope_type": "event_type"},
+      {"bucket": "2026-01-14T11:00", "effective_stddev": 233.591258, "expected_count": 176.818182, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<scan_configs Runtime Scan>", "scope_type": "project_total"}
+    ],
+    "removed": [
+      {"bucket": "2026-01-14T10:00", "effective_stddev": 10.0, "expected_count": 100.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<event_types app>", "scope_type": "event_type"},
+      {"bucket": "2026-01-14T10:00", "effective_stddev": 10.0, "expected_count": 100.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<events Login>", "scope_type": "event"},
+      {"bucket": "2026-01-14T10:00", "effective_stddev": 10.0, "expected_count": 100.0, "scan_config_id": "<scan_configs Runtime Scan>", "scope_ref": "<scan_configs Runtime Scan>", "scope_type": "project_total"}
+    ]
+  },
+  "scan_jobs": {
+    "added": [
+      {"completed_at": "2026-01-14T12:30", "result_summary": {"alerts_buffered": 0, "alerts_queued": 0, "anomalies_detected": 3, "anomaly_attributions_computed": 3, "archived_event_volume": 0, "archived_events_still_arriving": 0, "breakdown_anomalies_detected": 0, "breakdown_event_metrics": 2, "breakdown_metrics_deleted": 4, "breakdown_type_metrics": 2, "catalog_scan_window_from": "2026-01-14T09:00:00+00:00", "catalog_scan_window_to": "2026-01-14T12:00:00+00:00", "catalog_sync_skipped": true, "columns_analyzed": 2, "contract_checks_failed": 0, "contract_expectations_skipped": 0, "contract_violations_detected": 0, "details": [], "distribution_drifts": 0, "distribution_drifts_deleted": 0, "event_metrics": 1, "events_created": 0, "events_grouped": 0, "events_merged": 0, "events_skipped": 0, "freshness_status": "fresh", "metrics_deleted": 2, "metrics_row_limit": 100000, "mode": "metrics_replay", "query_rows_scanned": 3, "release_annotations_created": 0, "release_regressions_detected": 0, "replay_chunk_interval": "1h", "replay_chunks_completed": 3, "replay_chunks_total": 3, "replay_current_chunk_from": null, "replay_current_chunk_index": null, "replay_current_chunk_to": null, "replay_progress_percent": 100.0, "replay_progress_phase": "completed", "scan_lookback_hours": null, "scan_row_limit": 50000, "signals_added": 0, "signals_held": 0, "signals_removed": 0, "significant_distribution_drifts": 0, "time_from": "2026-01-14T09:00:00+00:00", "time_to": "2026-01-14T12:00:00+00:00", "type_metrics": 1, "variable_values_touched": 0, "variables_created": 0}, "scan_config_id": "<scan_configs Runtime Scan>", "started_at": "2026-01-14T12:30", "status": "completed"}
+    ]
+  },
+  "shadow_event_candidates": {
+    "added": [
+      {"event_name": "Promo", "event_type_id": "<event_types app>", "first_seen_at": "2026-01-14T10:00", "last_seen_at": "2026-01-14T11:00", "observed_count": 2, "project_id": "<projects Shop>", "sample_properties": [{"event_name": "Promo", "platform": "ios", "user_id": "u8"}], "scan_config_id": "<scan_configs Runtime Scan>"}
+    ]
+  },
+  "variable_values": {
+    "added": [
+      {"branch_id": "<plan_branches main>", "event_id": "<events Login>", "field_definition_id": "<field_definitions user_id>", "observed_count": 6, "project_id": "<projects Shop>", "source_column": "user_id", "values": ["u1", "u2", "u3", "u4", "u5", "u9"], "variable_id": "<variables user_id>"}
+    ],
+    "removed": [
+      {"branch_id": "<plan_branches main>", "event_id": "<events Login>", "field_definition_id": "<field_definitions user_id>", "observed_count": 5, "project_id": "<projects Shop>", "source_column": "user_id", "values": ["u1", "u2", "u3", "u4", "u5"], "variable_id": "<variables user_id>"}
+    ]
+  }
+}

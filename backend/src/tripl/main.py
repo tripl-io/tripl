@@ -400,7 +400,7 @@ async def health() -> JSONResponse:
         async with asyncio.timeout(1.0):
             async with engine.connect() as conn:
                 await conn.execute(text("SELECT 1"))
-    except Exception:  # noqa: BLE001  — any DB failure should down the probe
+    except Exception:  # any DB failure should down the probe
         # Log the underlying error server-side, but return a generic body: the
         # /health probe is unauthenticated and the exception text can leak the
         # DSN, driver, and host details.
