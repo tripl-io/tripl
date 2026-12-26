@@ -7,7 +7,7 @@ from typing import Any, NamedTuple
 
 from fastapi import HTTPException
 from sqlalchemy import select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl import cache, extensions
@@ -30,18 +30,23 @@ from tripl.schemas.plan_branch import PlanBranchDetailResponse
 from tripl.services import project_access, subscription_service
 from tripl.services._branch_counterparts import main_counterparts
 from tripl.services._branch_event_threads import move_event_threads
-from tripl.services._plan_branch_locks import lock_branch_for_update, lock_main_plan_for_merge
-from tripl.services._plan_branch_merge_events import apply_event_types, apply_events
-from tripl.services._plan_branch_merge_fields import (
-    apply_field_definitions,
-    apply_meta_fields,
-    apply_relations,
+from tripl.services._plan_branch_landing import plan_merge
+from tripl.services._plan_branch_locks import (
+    is_retryable,
+    lock_branch_for_update,
+    lock_main_plan_for_merge,
+    lock_variables_for_merge,
 )
-from tripl.services._plan_branch_merge_photos import apply_photos
-from tripl.services._plan_branch_merge_state import MergeContext, MergedEvents
-from tripl.services._plan_branch_merge_variables import apply_value_overrides, apply_variables
+from tripl.services._plan_branch_merge_apply import (
+    _MergeApplier,
+    constraint_violation,
+    in_row_order,
+    refuse_merge,
+    row_places,
+)
 from tripl.services._plan_branch_sides import Sides, read_base, read_sides, require_complete_base
 from tripl.services._plan_branch_three_way_model import ThreeWay
+from tripl.services._plan_branch_update_apply import apply_update_plan
 from tripl.services.event_photo_service import BlobRef, delete_unreferenced_blobs
 from tripl.services.event_type_owner_service import load_owner_user_ids
 from tripl.services.plan_branch_conflicts import (
@@ -222,9 +227,13 @@ async def _hand_over_event_discussions(
     session: AsyncSession,
     *,
     thread_twins: dict[uuid.UUID, uuid.UUID | None],
-    events: MergedEvents,
+    landed: dict[uuid.UUID, uuid.UUID],
+    deleted: set[uuid.UUID],
 ) -> None:
-    """The merge's arm for each branch event's own discussion and its watchers.
+    """Hand each branch event's own discussion and its watchers over to main.
+
+    ``landed`` is the main row each branch event is after the merge, ``deleted``
+    the main events the merge removed.
 
     Not plan content, so ungated by any diff. A thread goes to the twin the
     branch row reads through today when the merge kept it, else to the main row
@@ -232,22 +241,15 @@ async def _hand_over_event_discussions(
     it, or it is one of several namesakes nothing tells apart — keeps its
     thread, as one whose event main deleted always has. Threads are moved, not
     copied: none came from main, so there is no base to merge three ways
-    against. The landing is the slot
-    the attribute writes used, so a thread about one namesake can no longer
-    move onto the other.
-
-    It lives here rather than beside the plan arms: what it moves is not plan
-    content, and the helpers it calls are this module's.
+    against. The landing is the slot the field writes used, so a thread about
+    one namesake cannot move onto the other.
     """
-    main_target_by_branch_id = events.main_target_by_branch_id
-    surviving_main_ids = events.surviving_main_ids
     thread_targets: dict[uuid.UUID, uuid.UUID] = {}
     for branch_event_id, twin_id in thread_twins.items():
-        landed = main_target_by_branch_id.get(branch_event_id)
-        if twin_id is not None and twin_id in surviving_main_ids:
+        if twin_id is not None and twin_id not in deleted:
             thread_targets[branch_event_id] = twin_id
-        elif landed is not None and landed.id in surviving_main_ids:
-            thread_targets[branch_event_id] = landed.id
+        elif branch_event_id in landed:
+            thread_targets[branch_event_id] = landed[branch_event_id]
     await move_event_threads(session, target_by_event_id=thread_targets)
     # Watchers of a branch-only event with no thread of its own (its author
     # and owner, subscribed at creation) follow it to the main row it landed
@@ -255,10 +257,26 @@ async def _hand_over_event_discussions(
     await _move_event_subscriptions_to_main(
         session,
         landed_by_branch_event_id={
-            branch_event_id: landed.id
-            for branch_event_id, landed in main_target_by_branch_id.items()
-            if branch_event_id not in thread_targets and landed.id in surviving_main_ids
+            branch_event_id: main_event_id
+            for branch_event_id, main_event_id in landed.items()
+            if branch_event_id not in thread_targets
         },
+    )
+
+
+async def _lock_written_variables(
+    session: AsyncSession,
+    base: dict[str, Any],
+    main: dict[str, Any],
+    branch: dict[str, Any],
+) -> None:
+    """Wait for a scan updating a variable this merge writes, before any event is held."""
+    sides = [{"variables": side.get("variables", [])} for side in (base, main, branch)]
+    ops = [op for op in plan_merge(*sides, origins_complete=True).ops if op.branch is not None]
+    await lock_variables_for_merge(
+        session,
+        [uuid.UUID(op.branch["id"]) for op in ops if op.branch is not None],
+        moves_keys=any(op.kind == "delete" or {"name", "source_name"} & {*op.fields} for op in ops),
     )
 
 
@@ -268,61 +286,44 @@ async def _apply_merge(
     main_branch_id: uuid.UUID,
     branch_id: uuid.UUID,
     *,
-    base_payload: dict[str, Any] | None = None,
+    base_payload: dict[str, Any],
+    checked_main: dict[str, Any],
+    branch_payload: dict[str, Any],
+    origins_complete: bool,
 ) -> frozenset[BlobRef]:
-    """Apply the branch's plan onto main with upsert-by-natural-key.
+    """Apply the branch's plan onto main; the uploads whose photos main lost.
 
-    Matched event_type/event rows are updated in place (id preserved) so
-    runtime rows linked by id (metrics, photos, alerts) survive the merge.
-    Each entity and child collection is applied only when the branch changed it
-    from the recorded base. This preserves one-sided main edits and deletions;
-    ``merge_branch`` lets no divergent edit through to here: one without a
-    choice is refused, and one with a choice is settled on the branch first
-    (``_commit_merged_plan``).
+    Matched rows are updated in place, so what is linked to them by id
+    (metrics, photos, alerts) survives. Only what the branch changed from the
+    base is written: ``merge_branch`` lets no divergent edit through to here.
 
-    ``MAIN_WINS_FIELDS`` (catalog ``order``) are the exception on every entity:
-    where main moved the value off the base too, or both sides added the row,
-    main's stays (``main_keeps``); a move on the branch alone still lands.
-
-    Each entity kind is applied by an arm of its own, in a
-    ``_plan_branch_merge_*`` module (``_plan_branch_merge_state`` lists them).
-    They run in the order below, which is part of the behaviour: each arm reads
-    what the ones before it wrote, and what one leaves for the next is passed
-    on explicitly.
-
-    Returns the ``(storage_backend, storage_key, storage_config_id)`` of every
-    uploaded photo the merge deleted from main, for ``merge_branch`` to release
-    once the merge has committed.
+    Main is read again rather than taken from the gate (``checked_main``): a scan
+    writes main's events without waiting for the merge's lock, and a row it added
+    or a status it raised since must be matched, not duplicated or lowered. That
+    read follows the wait for the variables, which can be a scan's whole run.
     """
-    # Read before anything below writes: the twin each thread-holding branch
-    # row reads its discussion through today, which the thread move at the end
-    # prefers over the row the merge lands its key on.
+    await _lock_written_variables(session, base_payload, checked_main, branch_payload)
+    # Before any write: the twin each thread-holding branch row reads its
+    # discussion through today, preferred over the row the merge lands it on.
     thread_twins = await _event_thread_twins(session, project_id=project_id, branch_id=branch_id)
-    branch_origins_complete = bool(
-        await session.scalar(
-            select(PlanBranch.origin_ids_complete).where(PlanBranch.id == branch_id)
-        )
+    main_payload = await build_plan_snapshot(session, project_id, branch_id=main_branch_id)
+    if not origins_complete:
+        places = await row_places(session, project_id, branch_id)
+        branch_payload = in_row_order(branch_payload, places)
+    landing = plan_merge(
+        base_payload, main_payload, branch_payload, origins_complete=origins_complete
     )
-    branch_snapshot_payload = await build_plan_snapshot(session, project_id, branch_id=branch_id)
-    ctx = MergeContext(
-        session=session,
-        project_id=project_id,
-        main_branch_id=main_branch_id,
-        branch_id=branch_id,
-        base_payload=base_payload or {},
-        branch_origins_complete=branch_origins_complete,
-        branch_snapshot_payload=branch_snapshot_payload,
+    await refuse_merge(session, project_id, branch_id, landing, main_payload, branch_payload)
+    applier = _MergeApplier(
+        session, project_id, main_branch_id, branch_payload, branch_id=branch_id, landing=landing
     )
-    event_types = await apply_event_types(ctx)
-    fields = await apply_field_definitions(ctx, event_types)
-    meta_fields = await apply_meta_fields(ctx)
-    variables = await apply_variables(ctx)
-    events = await apply_events(ctx, event_types, fields, meta_fields)
-    await apply_photos(ctx, events)
-    await _hand_over_event_discussions(session, thread_twins=thread_twins, events=events)
-    await apply_value_overrides(ctx, variables, events)
-    await apply_relations(ctx, event_types, fields)
-    return frozenset(ctx.released_blobs)
+    await apply_update_plan(
+        session, project_id, main_branch_id, landing.ops, branch_payload, applier=applier
+    )
+    await _hand_over_event_discussions(
+        session, thread_twins=thread_twins, landed=applier.landed, deleted=applier.deleted
+    )
+    return frozenset(applier.released_blobs)
 
 
 def _touched_event_type_names(
@@ -672,7 +673,7 @@ async def _commit_merged_plan(
 
     Where both sides changed something, the chosen sides land by "Update from
     main" first, in this transaction: ``plan.ops`` are written onto the branch
-    and main becomes its base, so what the arms then find changed on the branch
+    and main becomes its base, so what the merge then finds changed on the branch
     is what was chosen, for every entity type. Approvals that counted for this
     merge move to the content it landed.
 
@@ -682,15 +683,11 @@ async def _commit_merged_plan(
     and the caller got a bare 500 naming nothing, on a branch that would keep
     failing the same way until someone renamed a row by hand.
 
-    The known cause — a rename cycle colliding on
-    ``uq_variable_project_name`` / ``uq_variable_project_source_name``, or on
-    ``uq_event_scan_identity`` now that an event's identity is unique per type
-     — is settled by the pairing in ``_apply_merge``. What still
-    arrives here is either a shape the pairing declines on purpose — a branch
-    that deletes a row and moves another onto its name, where the write of the
-    freed identity runs ahead of the removal (the removal-order note in
-    ``_plan_branch_merge_variables.apply_variables`` says why that is the
-    better failure) — or one we have not modelled. It is still the user's
+    A rename cycle, or a scan identity moving between rows, is settled by the
+    order the writes go out in (``apply_update_plan``), and a row taking the
+    identity of one the merge deletes is refused before any write
+    (``takes_deleted_identity``). What still arrives here is a shape not
+    modelled, such as a row a scan added in the meantime. It is still the user's
     merge that cannot proceed, and 409 says that; the constraint's own text
     stays in the log, where an operator can read it against the request id,
     rather than in a response body that would leak the schema.
@@ -708,6 +705,7 @@ async def _commit_merged_plan(
     # this function exists to replace.
     branch_id = branch.id
     branch_name = branch.name
+    origins_complete = branch.origin_ids_complete
     base_payload, branch_payload = sides.base or {}, sides.branch
     try:
         if plan.rows:
@@ -730,6 +728,9 @@ async def _commit_merged_plan(
             main_branch_id,
             branch_id,
             base_payload=base_payload,
+            checked_main=sides.main,
+            branch_payload=branch_payload,
+            origins_complete=origins_complete,
         )
         # Post-merge snapshot of the live plan.
         post_payload = await build_plan_snapshot(session, project_id, branch_id=main_branch_id)
@@ -759,16 +760,16 @@ async def _commit_merged_plan(
         await session.rollback()
         # ``branch_id``, never ``branch.id`` — see the note above the try.
         logger.exception("Merge of branch %s was rejected by a database constraint", branch_id)
+        raise constraint_violation() from exc
+    except DBAPIError as exc:
+        await session.rollback()
+        if not is_retryable(exc):
+            raise
         raise HTTPException(
             status_code=409,
             detail={
-                "merge_constraint_violation": True,
-                "message": (
-                    "Merging this branch would break a uniqueness rule on main — "
-                    "most often two rows ending up with the same name or the same "
-                    "scan identity. Rename the clashing entity on the branch and "
-                    "merge again."
-                ),
+                "merge_retry": True,
+                "message": "A scan was writing main at the same time. Merge again.",
             },
         ) from exc
     return _MergeOutcome(

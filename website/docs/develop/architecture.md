@@ -676,8 +676,8 @@ or create a normal anomaly delivery.
    (`plan_branch_conflicts.py`, today only catalog `order`) are never a
    conflict: where both sides changed one, main's value stands. The three-way
    plan behind the merge's gate, the conflicts list and "Update from main"
-   (`_Planner._evaluate`) and the merge's apply
-   (`_apply_merge`, through `main_keeps`) all read the set, so they agree.
+   (`_Planner._evaluate`) and the merge's own
+   plan (`plan_merge`, through `main_keeps`) all read the set, so they agree.
    `order` stays in the change keys all the same: "Update from main" writes
    main's reorders onto the branch only for fields it compares, a main-only
    reorder still makes a branch behind, and an event-type reorder on the branch
@@ -694,23 +694,35 @@ or create a normal anomaly delivery.
    `unresolved` rows and on `merge_refusals`, what no choice settles. The
    conflicts list, the update preview and the "As merged" preview read the same
    plan. Where there are choices, the merge first plays the plan onto the branch
-   (`rebase_onto_main`, the update's own writer) in its transaction, so the arms
-   below then find only the chosen changes; `merged_plan` predicts the result,
+   (`rebase_onto_main`, the update's own writer) in its transaction, so
+   `plan_merge` then finds only the chosen changes; `merged_plan` predicts the result,
    and `test_merge_applies_stored_choices` compares the two for every entity
    type and kind of overlap. `conflicting_fields` names which keys
    of a row clash and `require_complete_base` (`_plan_branch_sides.py`) the
    merge's refusal of an old base. `_plan_merge_preview.py` is a pure projection
-   of one event through `_apply_merge`'s apply rules (`merge_slots` pairing,
-   whole-key takes, the status rank, the successor through the landings, the
-   variables' `pair_renames`); a parity test merges a previewed branch and
-   compares `main` with the preview, so the two cannot drift apart unnoticed.
-   `_apply_merge` (`plan_branch_merge_service.py`) is a thin orchestrator. Each
-   entity kind has an arm of its own (`_plan_branch_merge_events.py`,
-   `_plan_branch_merge_fields.py`, `_plan_branch_merge_variables.py`,
-   `_plan_branch_merge_photos.py`), and the arms run in a fixed order over one
-   `MergeContext` (`_plan_branch_merge_state.py`, which lists that order). The
-   event discussions and their watchers are not plan content and are handed
-   over by the service itself (`_hand_over_event_discussions`).
+   of one event: it plays the merge's own ops (`plan_merge`) onto `main`'s
+   snapshot with `apply_ops`, the function `merged_plan` uses for the update,
+   and adds what a reader needs beside the result: the conflicting keys, what
+   `main` changed since the cut, and notes on what does not land. A parity test
+   merges a previewed branch and compares `main` with the preview.
+   A merge and "Update from main" write through one applier. Each is a list of
+   `Op`s over the same row pairing (`build_slots`): `plan_three_way` plans the
+   update, `plan_merge` (`_plan_branch_landing.py`) the merge, which lands only
+   what the branch changed. `apply_update_plan` (`_plan_branch_update_apply.py`)
+   plays the list in the order that keeps names and scan identities free.
+   `_MergeApplier` (`_plan_branch_merge_apply.py`) overrides what a write onto
+   `main` does differently: photos and their comments merge three ways
+   (`_plan_branch_merge_photos.py`), `main`'s rows get no origin id, and the
+   blobs of deleted photos are collected for release after the commit.
+   `refuse_merge` refuses before the merge's own writes to `main`; a clash only
+   the database sees is a `409` that rolls everything back. `_apply_merge`
+   (`plan_branch_merge_service.py`) reads `main` again before it plans, because
+   scans do not wait for the merge's lock. Before that it locks the variables it
+   will write, in the order a scan writes them: variables, then events
+   (`_plan_branch_locks.py`). The event discussions and their
+   watchers are not plan content and are handed over by the service itself
+   (`_hand_over_event_discussions`). `test_branch_merge_rules` states the rules as
+   cases: the edits of both sides, and every change the merge then makes to `main`.
 3. Search is reindexed after merge. If a project tracker is enabled, creating a
    Jira or Linear implementation ticket is best-effort and cannot roll back the merge.
 4. A periodic worker polls open tickets; a done issue (Jira's Done category, a

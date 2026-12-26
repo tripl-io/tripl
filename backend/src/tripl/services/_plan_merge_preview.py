@@ -5,30 +5,22 @@ its row, its properties in the variables' ``event_value_overrides`` rows — and
 "Show full event" shows the branch copy, which is stale once main has moved.
 This puts the pieces back together the way the merge would.
 
-Two sources of truth, and the parity test in
-``tests/test_analyst_feedback_merge_preview.py`` pins this module to both:
-
 * **Whether it merges** is the merge's own gate (the plan's open conflict rows
   and ``merge_refusals``), passed in as ``blocking``. Nothing here decides a
   conflict on its own; the per-key ``conflicting_fields`` only says WHICH keys
   of a gated event clash.
-* **What it merges to** re-states ``_apply_merge``'s apply rules for one
-  event: rows paired by ``merge_slots`` with the merge's own arguments, each
-  change key taken whole from the side that changed it (``main_keeps`` first,
-  for catalog order), the status arm's rank rule, the rename condition, the
-  successor pointer resolved through the landings, and each variable's
-  override list taken whole from the side that changed it, after the
-  variables' own ``pair_renames``. A change to either side of the merge must
-  change this module too; the parity test fails when they drift.
+* **What it merges to** is the merge's own ops (``plan_merge``) played onto
+  main's snapshot (``apply_ops``), and the rows are the slots those ops were
+  planned from.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Literal, NamedTuple
 
-from tripl.models.event import EventStatus, event_status_rank
+from tripl.models.event import EventStatus
 from tripl.schemas.plan_branch import (
     MergedEventPreview,
     MergedProperty,
@@ -36,14 +28,13 @@ from tripl.schemas.plan_branch import (
     MergedState,
     MergedValue,
 )
-from tripl.services._plan_branch_renames import pair_renames, rekey_in_place
-from tripl.services._plan_branch_three_way_model import conflict_name
-from tripl.services._plan_merge_slots import merge_slots
+from tripl.services._plan_branch_landing import merged_status, plan_merge
+from tripl.services._plan_branch_three_way_apply import apply_ops
+from tripl.services._plan_branch_three_way_model import Slot, conflict_name
 from tripl.services.plan_branch_conflicts import (
     _decided_keys,
     comparable_field,
     conflicting_fields,
-    main_keeps,
 )
 from tripl.services.plan_entity_columns import CONFLICT_KEYS
 
@@ -96,120 +87,58 @@ class MergedEventProjection(NamedTuple):
     matched_blocking: list[dict[str, Any]]
 
 
-@dataclass
-class _View:
-    """One event as each side holds it, paired the way the merge pairs it."""
-
-    base: Snapshot | None
-    main: Snapshot | None
-    branch: Snapshot | None
-    branch_known: bool = True
-    # Placed by ``merge_slots`` (a slot or a created row), not main's alone.
-    placed: bool = True
-    sides: list[Snapshot] = field(default_factory=list)
-
-    def __post_init__(self) -> None:
-        self.sides = [side for side in (self.branch, self.main, self.base) if side is not None]
-
-
 def _event_key(event: Snapshot) -> EventKey:
     return (event["event_type_name"], event["name"])
 
 
-def _display(event: Snapshot) -> str:
-    return f"{event['event_type_name']}.{event['name']}"
+def _sides_of(slot: Slot) -> list[Snapshot]:
+    """The sides that hold the entity, in the order one speaks for it."""
+    return [side for side in (slot.branch, slot.main, slot.base) if side is not None]
 
 
-def _views(
-    base: Snapshot, main: Snapshot, branch: Snapshot, *, origins_complete: bool
-) -> tuple[list[_View], list[Snapshot]]:
-    """Every event the merge sees, and the branch rows it leaves unplaced."""
-    main_events = list(main.get("events", []))
-    branch_events = list(branch.get("events", []))
-    slots = merge_slots(
-        list(base.get("events", [])),
-        main_events,
-        branch_events,
-        base_key=_event_key,
-        main_key=_event_key,
-        branch_key=_event_key,
-        main_ref=lambda event: event["id"],
-        branch_ref=lambda event: event.get("origin_id") or event["id"],
-        follows_rename=lambda old_key, new_key: old_key[0] == new_key[0],
-        branch_origins_complete=origins_complete,
-        identities=(
-            lambda event: event.get("source_name"),
-            lambda event: event.get("source_name"),
-            lambda event: event.get("source_name"),
-        ),
-    )
-    views = [
-        _View(base=slot.base, main=slot.main, branch=slot.branch, branch_known=slot.branch_known)
-        for slot in slots.slots
+def _unplaced(rows: list[Snapshot], slots: list[Slot], side: str) -> list[Snapshot]:
+    placed = {id(getattr(slot, side)) for slot in slots}
+    return [row for row in rows if id(row) not in placed]
+
+
+def _resolve(
+    slots: list[Slot], base: Snapshot, main: Snapshot, branch: Snapshot, target: EventTarget
+) -> Slot:
+    """The slot of ``target``. A base or branch row in no slot is a namesake nothing places."""
+    # The merge leaves main's own row alone under a name it cannot place.
+    slots = slots + [
+        Slot("event", None, main=row) for row in _unplaced(main.get("events", []), slots, "main")
     ]
-    views.extend(_View(base=None, main=None, branch=row) for row in slots.created)
-    placed_main = {id(view.main) for view in views if view.main is not None}
-    placed_branch = {id(view.branch) for view in views if view.branch is not None}
-    # Main rows added after the cut that no branch row matched: the merge
-    # leaves them alone, so they are on main afterwards exactly as they are.
-    views.extend(
-        _View(base=None, main=row, branch=None, placed=False)
-        for row in main_events
-        if id(row) not in placed_main
-    )
-    unplaced = [row for row in branch_events if id(row) not in placed_branch]
-    return views, unplaced
 
+    def match(side: Snapshot | None) -> bool:
+        if side is None:
+            return False
+        return str(side.get("id")) == target.id if target.id else _event_key(side) == target.key
 
-def _resolve(views: list[_View], unplaced: list[Snapshot], target: EventTarget) -> _View:
-    if target.id is not None:
-
-        def match(side: Snapshot | None) -> bool:
-            return side is not None and str(side.get("id")) == target.id
-
-        unplaced_hit = any(str(row.get("id")) == target.id for row in unplaced)
-    else:
-        assert target.key is not None
-        key = target.key
-
-        def match(side: Snapshot | None) -> bool:
-            return side is not None and _event_key(side) == key
-
-        unplaced_hit = any(_event_key(row) == key for row in unplaced)
-
+    if any(match(row) for row in _unplaced(branch.get("events", []), slots, "branch")):
+        raise AmbiguousEvent(
+            "This event is one of several with the same type and name, and the "
+            "merge cannot tell which main event it lands on. Rename one of them "
+            "to see it as merged."
+        )
+    lost_base = [row for row in _unplaced(base.get("events", []), slots, "base") if match(row)]
     for side in ("branch", "base", "main"):
-        hits = [view for view in views if match(getattr(view, side))]
-        if side == "branch" and unplaced_hit:
-            raise AmbiguousEvent(
-                "This event is one of several with the same type and name, and the "
-                "merge cannot tell which main event it lands on. Rename one of them "
-                "to see it as merged."
-            )
-        if len(hits) > 1:
+        hits = [slot for slot in slots if match(getattr(slot, side))]
+        lost = lost_base if side == "base" else []
+        if len(hits) + len(lost) > 1:
             raise AmbiguousEvent(
                 "Several events share this type and name, so this view cannot tell "
                 "them apart. Open it from the event's own row in the diff."
             )
+        if lost:
+            raise AmbiguousEvent(
+                "This event is one of several with the same type and name on a "
+                "branch opened before origin ids, and the merge leaves it as it "
+                "is on main without telling which copy is which."
+            )
         if hits:
-            view = hits[0]
-            if not view.branch_known:
-                raise AmbiguousEvent(
-                    "This event is one of several with the same type and name on a "
-                    "branch opened before origin ids, and the merge leaves it as it "
-                    "is on main without telling which copy is which."
-                )
-            return view
+            return hits[0]
     raise EventNotFound("Event not found on this branch, its base or main")
-
-
-def _types_after_merge(base: Snapshot, main: Snapshot, branch: Snapshot) -> set[str]:
-    """The event-type names main holds once the merge's type arm has run."""
-    base_types = {et["name"] for et in base.get("event_types", [])}
-    main_types = {et["name"] for et in main.get("event_types", [])}
-    branch_types = {et["name"] for et in branch.get("event_types", [])}
-    kept = {name for name in main_types if not (name in base_types and name not in branch_types)}
-    added = {name for name in branch_types if name not in main_types and name not in base_types}
-    return kept | added
 
 
 def _empty(value: Any) -> bool:
@@ -224,36 +153,6 @@ def _state(value: Any, previous: Any) -> MergedState:
     if _empty(value):
         return "removed"
     return "changed"
-
-
-def _status_after(
-    base_event: Snapshot | None, main_event: Snapshot, branch_event: Snapshot
-) -> tuple[str, bool]:
-    """``_apply_merge``'s status arm: (status on main, whether the branch's was dropped)."""
-    # Every snapshot event carries a status: the event column is NOT NULL.
-    branch_status = str(branch_event["status"])
-    main_status = str(main_event["status"])
-    if base_event is not None and branch_status == base_event.get("status"):
-        return main_status, False
-    b_status = EventStatus(branch_status)
-    m_status = EventStatus(main_status)
-    if b_status == EventStatus.archived:
-        return main_status, branch_status != main_status
-    if event_status_rank(b_status) >= event_status_rank(m_status):
-        return branch_status, False
-    return main_status, True
-
-
-def _taken(
-    key: str, base_event: Snapshot | None, main_event: Snapshot, branch_event: Snapshot
-) -> Any:
-    """The value ``_apply_merge`` leaves on main for one change key."""
-    main_value = main_event.get(key)
-    if main_keeps(key, base_event, main_value):
-        return main_value
-    if base_event is None or branch_event.get(key) != base_event.get(key):
-        return branch_event.get(key)
-    return main_value
 
 
 def _main_moved(
@@ -379,76 +278,55 @@ def _value_rows(after: list[str] | None, before: list[str] | None) -> list[Merge
     return rows
 
 
-class _VariableSides(NamedTuple):
-    base: Snapshot | None
-    main: Snapshot | None
-    branch: Snapshot | None
+class _OwnVariable(NamedTuple):
+    """A variable some side's event holds as a property, with each side's entry of it."""
+
+    slot: Slot
     # What main holds after the merge: None when the variable is gone.
-    attrs: dict[str, Any] | None
-    overrides_from: str  # "branch" | "main" | "none"
-    names: set[str]
+    after: Snapshot | None
+    base_entry: Snapshot | None
+    main_entry: Snapshot | None
+    branch_entry: Snapshot | None
+
+    @property
+    def name(self) -> str:
+        return str((self.after or _sides_of(self.slot)[0])["name"])
+
+    def main_moved(self) -> bool:
+        """Whether main renamed the variable or changed the entry, and the branch did neither."""
+        base, main, branch = self.slot.base, self.slot.main, self.slot.branch
+        if base is None or main is None or branch is None:
+            return False
+        if branch.get("event_value_overrides") != base.get("event_value_overrides"):
+            return False
+        renamed = main["name"] != base["name"] == branch["name"]
+        return renamed or _content(self.main_entry) != _content(self.base_entry)
 
 
-def _variable_sides(base: Snapshot, main: Snapshot, branch: Snapshot) -> dict[str, _VariableSides]:
-    """Each variable after ``_apply_merge``'s variable arm, keyed by its merged name."""
-    base_by = {v["name"]: v for v in base.get("variables", [])}
-    main_by = {v["name"]: v for v in main.get("variables", [])}
-    branch_by = {v["name"]: v for v in branch.get("variables", [])}
-    original_main_name = {id(v): name for name, v in main_by.items()}
-    original_base_name = {id(v): name for name, v in base_by.items()}
-    renames = {
-        old_key[0]: new_key[0]
-        for old_key, new_key in pair_renames(
-            {(name,): v.get("source_name") for name, v in base_by.items()},
-            {(name,): v.get("source_name") for name, v in main_by.items()},
-            {(name,): v.get("source_name") for name, v in branch_by.items()},
-            vacate_removed=True,
-        ).items()
-    }
-    main_re = dict(main_by)
-    base_re = dict(base_by)
-    for new_name in renames.values():
-        if new_name in main_re and new_name not in renames:
-            main_re.pop(new_name)
-    if renames:
-        rekey_in_place(main_re, renames)
-        rekey_in_place(base_re, renames)
+def _content(entry: Snapshot | None) -> tuple[Any, bool] | None:
+    """What an entry says, without the event's name: a rename of the event is no change of it."""
+    return None if entry is None else (entry.get("values"), bool(entry.get("required")))
 
-    out: dict[str, _VariableSides] = {}
-    for name in {*branch_by, *main_re, *base_re}:
-        b_v = branch_by.get(name)
-        m_v = main_re.get(name)
-        base_v = base_re.get(name)
-        names = {name}
-        if m_v is not None:
-            names.add(original_main_name[id(m_v)])
-        if base_v is not None:
-            names.add(original_base_name[id(base_v)])
-        if b_v is not None and m_v is not None:
-            attrs = {
-                attr: b_v.get(attr)
-                if base_v is None or b_v.get(attr) != base_v.get(attr)
-                else m_v.get(attr)
-                for attr in _VARIABLE_ATTRIBUTES
-            }
-            changed = base_v is None or b_v.get("event_value_overrides") != base_v.get(
-                "event_value_overrides"
-            )
-            out[name] = _VariableSides(
-                base_v, m_v, b_v, attrs, "branch" if changed else "main", names
-            )
-        elif b_v is not None:
-            # Main deleted it after the cut: main's deletion stands. Else new.
-            if base_v is not None:
-                out[name] = _VariableSides(base_v, None, b_v, None, "none", names)
-            else:
-                out[name] = _VariableSides(None, None, b_v, _var_attrs(b_v), "branch", names)
-        elif m_v is not None:
-            if base_v is not None:
-                # The branch removed it: the merge deletes main's row.
-                out[name] = _VariableSides(base_v, m_v, None, None, "none", names)
-            else:
-                out[name] = _VariableSides(None, m_v, None, _var_attrs(m_v), "main", names)
+
+def _after(rows: dict[str, Snapshot], slot: Slot) -> Snapshot | None:
+    """The row main holds for ``slot`` after the merge: its own, or the one created for it."""
+    landed = slot.main or (slot.branch if slot.base is None else None)
+    return rows.get(landed["id"]) if landed is not None else None
+
+
+def _own_variables(
+    slots: list[Slot], after: dict[str, Snapshot], event: Slot
+) -> list[_OwnVariable]:
+    keys = [
+        _event_key(side) if side is not None else None
+        for side in (event.base, event.main, event.branch)
+    ]
+    out: list[_OwnVariable] = []
+    for slot in slots:
+        sides = (slot.base, slot.main, slot.branch)
+        entries = [_entry_for(side, key) for side, key in zip(sides, keys, strict=True)]
+        if any(entries):
+            out.append(_OwnVariable(slot, _after(after, slot), *entries))
     return out
 
 
@@ -470,19 +348,18 @@ def project_merged_event(  # noqa: C901, PLR0915
     ``blocking`` the entities the merge refuses for these sides.
     Raises ``EventNotFound`` and ``AmbiguousEvent``.
     """
-    views, unplaced = _views(base, main, branch, origins_complete=origins_complete)
-    view = _resolve(views, unplaced, target)
-    base_ev, main_ev, branch_ev = view.base, view.main, view.branch
-    types_after = _types_after_merge(base, main, branch)
+    landing = plan_merge(base, main, branch, origins_complete=origins_complete)
+    after = apply_ops(main, branch, landing.ops, placed=landing.placed)
+    event = _resolve(landing.slots["event"], base, main, branch, target)
+    base_ev, main_ev, branch_ev = event.base, event.main, event.branch
+    after_ev = _after({row["id"]: row for row in after["events"]}, event)
     notes: list[str] = []
-
-    reference = branch_ev or main_ev or base_ev
-    assert reference is not None
+    reference = _sides_of(event)[0]
     type_name = reference["event_type_name"]
 
     outcome: Outcome
     if branch_ev is not None and main_ev is None and base_ev is None:
-        outcome = "added" if type_name in types_after else "skipped"
+        outcome = "added" if after_ev is not None else "skipped"
         if outcome == "skipped":
             notes.append("This event's type is not on main; the merge will not create it.")
     elif main_ev is None:
@@ -490,42 +367,31 @@ def project_merged_event(  # noqa: C901, PLR0915
         notes.append(
             "Main deleted this event after the branch was cut; the merge leaves it deleted."
         )
-    elif branch_ev is None and base_ev is not None and view.placed:
+    elif branch_ev is None and base_ev is not None:
         outcome = "removed"
         notes.append("This branch deletes the event; the merge removes it from main.")
-    elif type_name not in types_after:
+    elif after_ev is None:
         outcome = "removed"
         notes.append("This branch deletes the event's type, and the event goes with it.")
     else:
         outcome = "changed"  # settled below against main's values
 
     # --- the merge's gate, filtered to this event
-    event_names = {conflict_name("event", side) for side in view.sides}
+    event_names = {conflict_name("event", side) for side in _sides_of(event)}
     field_names = {
         conflict_name("field_definition", {"_et": type_name, "name": value.get("field_name")})
-        for side in view.sides
+        for side in _sides_of(event)
         for value in side.get("field_values") or []
     }
     meta_names = {
         str(value.get("meta_field_name"))
-        for side in view.sides
+        for side in _sides_of(event)
         for value in side.get("meta_values") or []
     }
-    variables = _variable_sides(base, main, branch)
-    side_keys = {
-        "base": _event_key(base_ev) if base_ev is not None else None,
-        "main": _event_key(main_ev) if main_ev is not None else None,
-        "branch": _event_key(branch_ev) if branch_ev is not None else None,
-    }
-
-    def holds_event(var: _VariableSides) -> bool:
-        return any(
-            _entry_for(variable, side_keys[side]) is not None
-            for side, variable in (("base", var.base), ("main", var.main), ("branch", var.branch))
-        )
-
-    own_variables = {name: var for name, var in variables.items() if holds_event(var)}
-    variable_names = {n for var in own_variables.values() for n in var.names}
+    own_variables = _own_variables(
+        landing.slots["variable"], {row["id"]: row for row in after["variables"]}, event
+    )
+    variable_names = {side["name"] for own in own_variables for side in _sides_of(own.slot)}
 
     def is_own(row: dict[str, Any]) -> bool:
         kind, name = row.get("entity_type"), row.get("name")
@@ -566,8 +432,7 @@ def project_merged_event(  # noqa: C901, PLR0915
                 conflicting_fields(base_ev, main_ev, branch_ev, CONFLICT_KEYS["event"])
             )
         else:
-            # Added on both sides (``merge_slots`` paired the two new rows):
-            # the gate compares the copies on the keys a choice is asked for.
+            # The gate compares two added copies on the keys a choice is asked for.
             conflict_keys = {
                 key
                 for key in _decided_keys(CONFLICT_KEYS["event"])
@@ -584,27 +449,15 @@ def project_merged_event(  # noqa: C901, PLR0915
         notes.append("Photos changed on both sides; the merge refuses until that is settled.")
 
     # --- name
-    name = reference["name"]
-    previous_name: str | None = None
-    if main_ev is not None and branch_ev is not None:
-        renamed = (
-            base_ev is not None
-            and _event_key(branch_ev) != _event_key(base_ev)
-            and _event_key(main_ev) == _event_key(base_ev)
-        )
-        name = branch_ev["name"] if renamed else main_ev["name"]
-        if name != main_ev["name"]:
-            previous_name = main_ev["name"]
-    elif main_ev is not None:
-        name = main_ev["name"]
+    name = (after_ev or main_ev or reference)["name"]
+    previous_name = main_ev["name"] if main_ev is not None and main_ev["name"] != name else None
 
     # --- attributes and collections
     attributes: list[MergedValue] = []
     collections: dict[str, list[MergedValue]] = {"field_values": [], "meta_values": [], "tags": []}
     differs = previous_name is not None
-    if outcome in ("removed", "skipped") or presence_conflict:
-        shown = main_ev or branch_ev or base_ev
-        assert shown is not None
+    if after_ev is None or presence_conflict:
+        shown = main_ev or reference
         state: MergedState = "conflict" if presence_conflict else "removed"
         for key in _SHOWN_ATTRIBUTES:
             attributes.append(
@@ -638,130 +491,81 @@ def project_merged_event(  # noqa: C901, PLR0915
                 )
                 for member, value in sorted(_members(key, shown.get(key)).items())
             ]
-    elif main_ev is None or branch_ev is None:
-        # Added on the branch, or main's alone: the row lands as that side has it.
-        only = branch_ev if main_ev is None else main_ev
-        assert only is not None
-        for key in _SHOWN_ATTRIBUTES:
-            value = only.get(key)
-            attributes.append(
-                MergedValue(
-                    key=key,
-                    value=value,
-                    previous=None if main_ev is None else value,
-                    state=("unchanged" if _empty(value) else "added")
-                    if main_ev is None
-                    else "unchanged",
-                )
-            )
-        for key in collections:
-            collections[key] = _member_rows(
-                key,
-                only.get(key),
-                None if main_ev is None else only.get(key),
-                conflict=False,
-                branch_value=None,
-                base_value=None,
-                main_moved=False,
-            )
-        if main_ev is None:
-            differs = True
     else:
         for key in _SHOWN_ATTRIBUTES:
-            previous = main_ev.get(key)
-            note: str | None = None
+            value = after_ev.get(key)
+            previous = main_ev.get(key) if main_ev is not None else None
             if key in conflict_keys:
                 attributes.append(
                     MergedValue(
                         key=key,
                         value=None,
                         previous=previous,
-                        branch_value=branch_ev.get(key),
+                        branch_value=branch_ev.get(key) if branch_ev is not None else None,
                         state="conflict",
                     )
                 )
                 continue
-            if key == "status":
-                value, dropped = _status_after(base_ev, main_ev, branch_ev)
-                if dropped:
-                    note = (
-                        "The merge does not carry an archive to main."
-                        if branch_ev.get("status") == EventStatus.archived.value
-                        else "The merge does not carry a lower status to main."
-                    )
-                attributes.append(
-                    MergedValue(
-                        key=key,
-                        value=value,
-                        previous=previous,
-                        branch_value=branch_ev.get(key) if dropped else None,
-                        state="unchanged" if dropped else _state(value, previous),
-                        main_moved=_main_moved(key, base_ev, main_ev, branch_ev),
-                        note=note,
-                    )
-                )
-                if note:
-                    notes.append(note)
-                differs = differs or value != previous
-                continue
-            if key == "superseded_by":
-                value, note = _successor_after(views, base_ev, main_ev, branch_ev, types_after)
-                if note:
-                    notes.append(note)
-            else:
-                value = _taken(key, base_ev, main_ev, branch_ev)
+            note = _dropped_note(key, base_ev, main_ev, branch_ev, value)
+            if note:
+                notes.append(note)
             differs = differs or value != previous
             attributes.append(
                 MergedValue(
                     key=key,
                     value=value,
                     previous=previous,
-                    state=_state(value, previous),
+                    branch_value=branch_ev["status"]
+                    if note and branch_ev and key == "status"
+                    else None,
+                    state="unchanged"
+                    if main_ev is None and _empty(value)
+                    else _state(value, previous),
                     main_moved=_main_moved(key, base_ev, main_ev, branch_ev),
                     note=note,
                 )
             )
         for key in collections:
             conflict = key in conflict_keys
-            merged = None if conflict else _taken(key, base_ev, main_ev, branch_ev)
-            main_moved = _main_moved(key, base_ev, main_ev, branch_ev)
+            previous = main_ev.get(key) if main_ev is not None else None
             collections[key] = _member_rows(
                 key,
-                merged,
-                main_ev.get(key),
+                after_ev.get(key),
+                previous,
                 conflict=conflict,
-                branch_value=branch_ev.get(key),
+                branch_value=branch_ev.get(key) if branch_ev is not None else None,
                 base_value=base_ev.get(key) if base_ev is not None else None,
-                main_moved=main_moved,
+                main_moved=_main_moved(key, base_ev, main_ev, branch_ev),
             )
-            differs = differs or (not conflict and merged != main_ev.get(key))
-        if _taken("order", base_ev, main_ev, branch_ev) != main_ev.get("order"):
+            differs = differs or (not conflict and after_ev.get(key) != previous)
+        if main_ev is not None and after_ev.get("order") != main_ev.get("order"):
             differs = True
             notes.append("The merge also moves this event's display order.")
-        if "photos" not in conflict_keys and comparable_field(
-            {"photos": _taken("photos", base_ev, main_ev, branch_ev)}, "photos"
-        ) != comparable_field(main_ev, "photos"):
+        if (
+            main_ev is not None
+            and "photos" not in conflict_keys
+            and comparable_field(after_ev, "photos") != comparable_field(main_ev, "photos")
+        ):
             differs = True
             notes.append("The merge changes this event's photos; this view does not show them.")
 
     # --- properties
-    lands_on_main = outcome not in ("removed", "skipped") and not presence_conflict
     properties: list[MergedProperty] = []
-    if lands_on_main:
+    if after_ev is not None and not presence_conflict:
         blocked_variable_names = {
             row["name"] for row in matched if row.get("entity_type") == "variable"
         }
-        for var_name, var in sorted(own_variables.items()):
-            gated = bool(var.names & blocked_variable_names)
-            clash = _variable_clash(var) if gated else set()
+        for own in sorted(own_variables, key=lambda own: own.name):
+            gated = any(side["name"] in blocked_variable_names for side in _sides_of(own.slot))
+            clash = _variable_clash(own.slot) if gated else set()
             # A clash on presence, on no named key, or on the property's own
             # keys makes the whole property a conflict.
             whole = gated and (not clash or bool(clash & _PROPERTY_KEYS))
-            prop = _property(var_name, var, side_keys, blocked=whole)
+            prop = _property(own, _event_key(after_ev), blocked=whole)
             if prop is not None and clash and not whole:
                 prop = prop.model_copy(update={"variable_state": "conflict"})
                 notes.append(
-                    f"The variable '{var_name}' conflicts with main on "
+                    f"The variable '{own.name}' conflicts with main on "
                     f"{', '.join(sorted(clash))}; the merge refuses until it is settled."
                 )
             if prop is not None:
@@ -782,12 +586,10 @@ def project_merged_event(  # noqa: C901, PLR0915
         # blocked event never reads as clean.
         notes.append("This event conflicts with main; the merge refuses until it is settled.")
 
-    ref = branch_ev or main_ev or base_ev
-    assert ref is not None
     preview = MergedEventPreview(
         event_id=branch_ev["id"] if branch_ev is not None else None,
         main_event_id=main_ev["id"] if main_ev is not None else None,
-        ref_id=str(ref["id"]),
+        ref_id=str(reference["id"]),
         event_type_name=type_name,
         name=name,
         previous_name=previous_name,
@@ -813,135 +615,93 @@ def _unique(items: Iterable[str]) -> list[str]:
     return out
 
 
-def _successor_after(
-    views: list[_View],
+def _dropped_note(
+    key: str,
     base_ev: Snapshot | None,
-    main_ev: Snapshot,
-    branch_ev: Snapshot,
-    types_after: set[str],
-) -> tuple[Any, str | None]:
-    """``_apply_merge``'s successor pass: the pointer re-resolved through the landings."""
-    if base_ev is not None and branch_ev.get("superseded_by") == base_ev.get("superseded_by"):
-        return main_ev.get("superseded_by"), None
-    pointer = branch_ev.get("superseded_by")
-    if pointer is None:
-        return None, None
-    landed = [
-        view
-        for view in views
-        if view.branch is not None
-        and _display(view.branch) == pointer
-        and view.branch["event_type_name"] in types_after
-        and (view.main is not None or view.base is None)
-    ]
-    if not landed:
-        return None, (
-            f"The replacement '{pointer}' does not land on main, so the merge clears the pointer."
-        )
-    target = landed[-1]
-    if target.main is None:
-        return pointer, None
-    # It lands on main's row, under the name the merge leaves that row with.
-    renamed = (
-        target.base is not None
-        and target.branch is not None
-        and _event_key(target.branch) != _event_key(target.base)
-        and _event_key(target.main) == _event_key(target.base)
-    )
-    landed_name = target.branch["name"] if renamed and target.branch else target.main["name"]
-    return f"{target.main['event_type_name']}.{landed_name}", None
+    main_ev: Snapshot | None,
+    branch_ev: Snapshot | None,
+    value: Any,
+) -> str | None:
+    """Why the branch's change of ``key`` does not land, for the keys it can happen to."""
+    if branch_ev is None:
+        return None
+    if key == "status" and main_ev is not None and merged_status(base_ev, main_ev, branch_ev)[1]:
+        if branch_ev["status"] == EventStatus.archived.value:
+            return "The merge does not carry an archive to main."
+        return "The merge does not carry a lower status to main."
+    if key == "superseded_by" and value is None:
+        pointer = branch_ev.get(key)
+        if pointer is not None and (base_ev is None or pointer != base_ev.get(key)):
+            return (
+                f"The replacement '{pointer}' does not land on main, "
+                "so the merge clears the pointer."
+            )
+    return None
 
 
-def _variable_clash(var: _VariableSides) -> set[str] | None:
+def _variable_clash(slot: Slot) -> set[str] | None:
     """The keys a gated variable clashes on, or None when its presence does.
 
     An empty set means the gate refuses for a reason no key names (the copies
     added on both sides, say): the caller treats it like a presence clash.
     """
-    if var.base is None or var.main is None or var.branch is None:
+    if slot.base is None or slot.main is None or slot.branch is None:
         return None
-    return set(conflicting_fields(var.base, var.main, var.branch, CONFLICT_KEYS["variable"]))
+    return set(conflicting_fields(slot.base, slot.main, slot.branch, CONFLICT_KEYS["variable"]))
 
 
-def _property(
-    var_name: str,
-    var: _VariableSides,
-    side_keys: dict[str, EventKey | None],
-    *,
-    blocked: bool,
-) -> MergedProperty | None:
-    main_entry = _entry_for(var.main, side_keys["main"])
-    main_attrs = _var_attrs(var.main)
+def _property(own: _OwnVariable, event_key: EventKey, *, blocked: bool) -> MergedProperty | None:
+    slot, main_entry = own.slot, own.main_entry
+    main_attrs = _var_attrs(slot.main)
     previous_values = _effective(main_entry, main_attrs)
+    previous_required = None if main_entry is None else bool(main_entry.get("required"))
     if blocked:
-        branch_entry = _entry_for(var.branch, side_keys["branch"])
-        entry = branch_entry or main_entry
-        attrs = _var_attrs(var.branch) or main_attrs or {}
+        entry = own.branch_entry or main_entry
+        attrs = _var_attrs(slot.branch) or main_attrs or {}
         return MergedProperty(
-            name=var_name,
+            name=own.name,
             variable_type=str(attrs.get("variable_type") or ""),
             required=bool((entry or {}).get("required")),
-            previous_required=None if main_entry is None else bool(main_entry.get("required")),
+            previous_required=previous_required,
             override=(entry or {}).get("values") is not None,
             values=[
                 MergedPropertyValue(value=value, state="conflict")
                 for value in sorted(
-                    {*(_effective(branch_entry, attrs) or []), *(previous_values or [])}
+                    {*(_effective(own.branch_entry, attrs) or []), *(previous_values or [])}
                 )
             ],
             state="conflict",
             variable_state="conflict",
         )
-    if var.attrs is None:
-        # The variable does not survive the merge.
-        if main_entry is None:
-            return None
-        return MergedProperty(
-            name=var_name,
-            variable_type=str((main_attrs or {}).get("variable_type") or ""),
-            required=False,
-            previous_required=bool(main_entry.get("required")),
-            override=main_entry.get("values") is not None,
-            values=[MergedPropertyValue(value=v, state="removed") for v in previous_values or []],
-            state="removed",
-            variable_state="removed",
-        )
-    if var.overrides_from == "branch":
-        entry = _entry_for(var.branch, side_keys["branch"])
-        main_moved = False
-    else:
-        entry = main_entry
-        base_entry = _entry_for(var.base, side_keys["base"])
-        main_moved = var.base is not None and main_entry != base_entry
+    entry, after_attrs = _entry_for(own.after, event_key), _var_attrs(own.after)
     if entry is None and main_entry is None:
         return None
-    values = _effective(entry, var.attrs)
+    values = _effective(entry, after_attrs)
+    state: MergedState
     if entry is None:
-        state: MergedState = "removed"
+        state = "removed"
     elif main_entry is None:
         state = "added"
-    elif (
-        bool(entry.get("required")) != bool(main_entry.get("required")) or values != previous_values
-    ):
+    elif bool(entry.get("required")) != previous_required or values != previous_values:
         state = "changed"
     else:
         state = "unchanged"
-    if var.main is None:
-        variable_state: MergedState = "added"
-    elif var.attrs != main_attrs:
+    variable_state: MergedState = "unchanged"
+    if after_attrs is None:
+        variable_state = "removed"
+    elif main_attrs is None:
+        variable_state = "added"
+    elif after_attrs != main_attrs:
         variable_state = "changed"
-    else:
-        variable_state = "unchanged"
     return MergedProperty(
-        name=var_name,
-        variable_type=str(var.attrs.get("variable_type") or ""),
+        name=own.name,
+        variable_type=str((after_attrs or main_attrs or {}).get("variable_type") or ""),
         required=bool((entry or {}).get("required")),
-        previous_required=None if main_entry is None else bool(main_entry.get("required")),
-        override=(entry or {}).get("values") is not None,
-        values=_value_rows(values, previous_values)
-        if entry is not None
-        else [MergedPropertyValue(value=v, state="removed") for v in previous_values or []],
+        previous_required=previous_required,
+        # A removed property is shown as main has it.
+        override=((entry if after_attrs else main_entry) or {}).get("values") is not None,
+        values=_value_rows(values, previous_values),
         state=state,
         variable_state=variable_state,
-        main_moved=main_moved,
+        main_moved=own.main_moved(),
     )

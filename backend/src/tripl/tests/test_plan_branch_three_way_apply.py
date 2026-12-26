@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.models.event import Event
 from tripl.models.event_field_value import EventFieldValue
@@ -25,12 +26,22 @@ from tripl.models.meta_field_definition import MetaFieldDefinition
 from tripl.models.plan_branch import PlanBranch
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
+from tripl.services._plan_branch_landing import plan_merge
 from tripl.services._plan_branch_sides import read_sides
 from tripl.services._plan_branch_three_way import plan_three_way
 from tripl.services._plan_branch_three_way_apply import apply_ops
 from tripl.services._plan_branch_three_way_model import Op
 from tripl.services.plan_revision_service import build_plan_snapshot
-from tripl.tests._branch_update import EVENT, _edit, _ids, _one, _rename_variable, _seed, _url
+from tripl.tests._branch_update import (
+    EVENT,
+    _approve_and_merge,
+    _edit,
+    _ids,
+    _one,
+    _rename_variable,
+    _seed,
+    _url,
+)
 from tripl.tests.conftest import TestSessionLocal
 
 # Keys that name WHICH row, never what it says: the real update makes new
@@ -266,6 +277,108 @@ async def test_parity_overlaps_keep_the_branch(client: AsyncClient) -> None:
     assert {event["name"] for event in merged["events"]} == {"refund"}
     fields = {fd["name"] for fd in merged["event_types"][0]["field_definitions"]}
     assert fields == {"name", "screen"}
+
+
+@pytest.mark.asyncio
+async def test_a_merges_own_ops_predict_main(client: AsyncClient) -> None:
+    """The branch renames an event and a variable its values name, and adds rows
+    pointing at both; main renames the event the branch's new successor names."""
+    slug = "twa-merge"
+
+    async def second(session: AsyncSession, project_id: uuid.UUID, main_id: uuid.UUID) -> None:
+        first = await session.scalar(select(Event).where(Event.branch_id == main_id))
+        assert first is not None
+        session.add(
+            Event(
+                project_id=project_id,
+                branch_id=main_id,
+                event_type_id=first.event_type_id,
+                name="refund",
+            )
+        )
+
+    branch_id = await _seed(client, slug, second)
+    project_id, main_id = await _ids(slug)
+    branch_uuid = uuid.UUID(branch_id)
+    await _rename_variable(project_id, branch_uuid, "currency", "money")
+    await _edit(Event, branch_id, {"name": EVENT}, name="purchase:done")
+    refund = await _one(Event, branch_id, name="refund")
+    await _add_main_event(project_id, branch_uuid, "refund:old", superseded_by_event_id=refund.id)
+    for event in ("purchase:done", "refund:old"):
+        await _add_override(project_id, branch_uuid, "country", event, ["de"])
+    await _edit(Event, main_id, {"name": "refund"}, name="refund:main")
+
+    async with TestSessionLocal() as session:
+        branch = await session.get(PlanBranch, branch_uuid)
+        assert branch is not None
+        sides = await read_sides(session, project_id, branch, main_id)
+    assert sides.base is not None
+    landing = plan_merge(sides.base, sides.main, sides.branch, origins_complete=True)
+    predicted = apply_ops(sides.main, sides.branch, landing.ops, placed=landing.placed)
+    merged = await _approve_and_merge(client, slug, branch_id)
+    assert merged.status_code == 200, merged.text
+    async with TestSessionLocal() as session:
+        actual = await build_plan_snapshot(session, project_id, branch_id=main_id)
+
+    assert _strip(predicted) == _strip(actual)
+    events = {event["name"]: event for event in predicted["events"]}
+    assert events["refund:old"]["superseded_by"] == "track.refund:main"
+    assert events["purchase:done"]["field_values"][0]["value"] == "${money}"
+    assert not any("origin_id" in event for event in predicted["events"])
+
+
+def test_a_merge_keeps_a_reference_to_namesakes_as_it_is_spelled() -> None:
+    """No snapshot tells which namesake the row's id means, so nothing is dropped."""
+
+    def event(event_id: str, name: str) -> dict[str, Any]:
+        return {
+            "id": event_id,
+            "event_type_id": "t1",
+            "event_type_name": "track",
+            "name": name,
+            "superseded_by": None,
+        }
+
+    main: dict[str, Any] = {
+        "event_types": [{"id": "t1", "name": "track", "field_definitions": []}],
+        "events": [event("m1", "twin"), event("m2", "twin"), event("m3", "old")],
+        "variables": [{"id": "v1", "name": "kind", "event_value_overrides": []}],
+    }
+    override = {"event_type_name": "track", "event_name": "twin", "values": ["x"], "required": True}
+    branch = {
+        **main,
+        "events": [
+            event("b1", "twin"),
+            event("b2", "twin"),
+            {**event("b3", "old"), "superseded_by": "track.twin"},
+        ],
+        "variables": [{"id": "w1", "name": "kind", "event_value_overrides": [override]}],
+    }
+    ops = [
+        Op(
+            "write",
+            "event",
+            branch=main["events"][2],
+            main=branch["events"][2],
+            fields=("superseded_by",),
+        ),
+        Op(
+            "write",
+            "variable",
+            branch=main["variables"][0],
+            main=branch["variables"][0],
+            fields=("event_value_overrides",),
+        ),
+    ]
+
+    after = apply_ops(main, branch, ops, placed={"b1": "m1", "b2": "m2", "b3": "m3"})
+
+    assert {row["id"]: row["superseded_by"] for row in after["events"]} == {
+        "m1": None,
+        "m2": None,
+        "m3": "track.twin",
+    }
+    assert after["variables"][0]["event_value_overrides"] == [override]
 
 
 def test_apply_ops_does_not_touch_its_inputs() -> None:

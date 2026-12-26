@@ -30,12 +30,11 @@ from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
 from tripl.models.variable_value import VariableValue
 from tripl.schemas.plan_branch import PlanBranchCreate
-from tripl.services._plan_branch_merge_variables import _RENAME_STAGING_PREFIX
 from tripl.services._plan_branch_renames import (
     pair_renames,
-    rekey_in_place,
     snapshot_rename_pairs,
 )
+from tripl.services._plan_branch_update_apply import _RENAME_STAGING_PREFIX
 from tripl.services.plan_revision_service import (
     build_plan_snapshot,
     plan_snapshot_hash,
@@ -2258,11 +2257,8 @@ async def test_merge_of_a_renamed_event_keeps_its_id_and_its_variable_values(
 ) -> None:
     """A branch rename must move main's event, not replace it.
 
-    Upsert-by-natural-key keys events on (event type, name), and Event has no
-    display_name — its machine name is the displayed one — so renaming one used
-    to read as a removal plus an unrelated addition. Main's row was deleted, a
-    fresh uuid inserted, and the FK cascade took ``variable_values`` with it.
-    Nothing diffed the loss: VariableValue is not in the plan snapshot.
+    A new row in its place would lose ``variable_values`` to the FK cascade, and
+    no diff would show it: VariableValue is not in the plan snapshot.
     """
     await _seed_plan(client, "merge-rename-event")
     main_branch_id = await _main_branch_id()
@@ -2369,14 +2365,11 @@ async def test_merge_of_a_renamed_event_keeps_its_id_and_its_variable_values(
 async def test_merge_of_a_renamed_variable_succeeds_and_keeps_its_contexts(
     client: AsyncClient,
 ) -> None:
-    """A renamed branch variable used to fail the merge outright.
+    """Main's row is renamed in place, so its id and ``variable_values`` stay.
 
     ``uq_variable_project_source_name`` is unique on (project, branch,
-    source_name) and no rename writes source_name, so the insert arm added a
-    main variable carrying main's own source_name while the delete of the row it
-    replaced was still pending in the same flush — SQLAlchemy runs a mapper's
-    saves before its deletes — and the merge raised IntegrityError. Renaming in
-    place removes both the failure and the id churn under ``variable_values``.
+    source_name) and no rename writes source_name: a deletion beside a creation
+    would put two rows under one identity.
     """
     await _seed_plan(client, "merge-rename-variable")
     main_branch_id = await _main_branch_id()
@@ -2511,13 +2504,8 @@ async def test_merge_of_two_variables_whose_names_were_swapped(client: AsyncClie
     has no such field — while the branch deep copy carries main's ``source_name``
     onto the branch row. So a branch can legitimately hold two variables whose
     NAMES are swapped relative to their SOURCE_NAMES, and by name nothing was
-    added and nothing removed: the pairing had no would-delete and no
-    would-insert to work from, and paired nothing. The upsert then matched each
-    branch row to the main row already wearing its new name and wrote that row's
-    ``source_name`` onto it, inside one flush, against a non-deferrable
-    ``UNIQUE (project_id, branch_id, source_name)``. The IntegrityError reached
-    the client as a bare 500 and the branch stayed unmergeable until someone
-    renamed a row by hand.
+    added and nothing removed. The merge pairs the rows by ``source_name`` and
+    parks the names, which are unique per branch, while it swaps them.
     """
     await _seed_plan(client, "merge-swap-variables")
     main_ids = await _seed_main_variables(
@@ -2594,24 +2582,13 @@ async def test_merge_moving_a_rename_onto_a_deleted_variables_name_is_a_409(
     RENAMES ``cart_total`` into the name it vacated. With an identity on the
     occupant that shape now merges (pinned in
     ``test_variable_regressions``); without one nothing proves the branch's
-    ``cart_count`` is not the occupant edited, so ``pair_renames`` still drops
-    the move, the merge's two arms disagree about who owns ``cart_total_raw``,
-    and SQLAlchemy — which runs a mapper's saves ahead of its deletes inside one
-    flush — turns that into an IntegrityError. Losing nothing while telling the
-    user to rename the clashing entity is the answer.
+    ``cart_count`` is not the occupant edited, so the merge is refused before it
+    writes (``takes_deleted_identity``). Losing nothing while telling the user
+    to rename the clashing entity is the answer.
 
-    Two separate failures hide behind this 409 and both are asserted here.
-
-    Run the removals BEFORE the upsert and the merge succeeds instead: main's
-    ``cart_total`` is deleted with its ``variable_values``, and the row the user
-    DELETED survives wearing the kept row's scan identity — which is what the
-    next scan matches warehouse data on. No diff shows either half.
-
-    Log ``branch.id`` rather than a plain local in the handler and the 409 is
-    never built at all: the failed flush has already rolled back to the root
-    transaction and expired every state in the identity map, so reading the
-    primary key back is implicit IO on the sync Session from async code and the
-    client gets the bare 500 the handler exists to replace.
+    Landed, main's ``cart_total`` would take the name of a row the user DELETED,
+    with nothing to say which of the two the branch's row really is — and no
+    diff would show which row's ``variable_values`` survived.
     """
     await _seed_plan(client, "merge-delete-then-rename")
     main_ids = await _seed_main_variables(
@@ -2676,21 +2653,11 @@ async def test_merge_moving_a_rename_onto_a_deleted_events_name_lands_row_by_row
     Base and main both hold ``purchase:success``/``purchase_success_raw`` and
     ``purchase:completed``/``purchase_completed_raw`` under ``track``. The branch
     DELETES ``purchase:completed`` and RENAMES ``purchase:success`` into the name
-    it vacated. ``pair_renames`` proposes that move and drops it — main's own
-    ``purchase:completed`` is not itself moving away — so the upsert, keyed by
-    name, writes ``purchase_success_raw`` onto main's ``purchase:completed``
-    while main's ``purchase:success`` still holds it and only goes in the
-    removal arm afterwards. Until events had a constraint that flush SUCCEEDED:
-    the row the user kept was deleted with everything hanging off it, the row
-    the user deleted survived wearing the kept row's scan identity, and no
-    snapshot diff showed either half. ``uq_event_scan_identity`` then turned
-    the two arms' disagreement into a 409 that lost nothing.
-
-    The branch copies now name the main rows they came from (``origin_id``),
-    so there is nothing left to disagree about: the copy of ``purchase:success``
-    was renamed, the copy of ``purchase:completed`` was deleted, and the merge
-    does exactly that to exactly those rows — the kept row keeps its id and its
-    identity under the new name, the deleted one goes.
+    it vacated. The branch copies name the main rows they came from
+    (``origin_id``): the copy of ``purchase:success`` was renamed, the copy of
+    ``purchase:completed`` was deleted, and the merge does exactly that to
+    exactly those rows — the kept row keeps its id and its identity under the
+    new name, the deleted one goes.
     """
     slug = "merge-delete-then-rename-event"
     et_id = await _seed_plan(client, slug)
@@ -2983,13 +2950,6 @@ def test_pair_renames_still_refuses_two_base_rows_sharing_one_identity() -> None
     """
     both = {("track", "purchase"): "purchase_raw", ("track", "purchase_2"): "purchase_raw"}
     assert pair_renames(both, both, {("track", "checkout"): "purchase_raw"}) == {}
-
-
-def test_rekey_in_place_moves_a_whole_cycle_without_fusing_two_rows() -> None:
-    """One pair at a time, the first move's row is read straight back as the second's."""
-    rows = {"variant": "row_for_variant", "bucket": "row_for_bucket"}
-    rekey_in_place(rows, {"variant": "bucket", "bucket": "variant"})
-    assert rows == {"bucket": "row_for_variant", "variant": "row_for_bucket"}
 
 
 # --- merge policy: min approvals + self-approval guard ---------

@@ -1,9 +1,9 @@
-"""The vocabulary of "Update from main": sides, slots, ops, row names.
+"""The vocabulary of a merge and "Update from main": sides, slots, ops, row names.
 
-What ``_plan_branch_three_way`` plans in: the entity types in the order they
-are visited, the fields each one compares, the ``Slot`` that lines one entity
-up across base, main and the branch, the ``Op`` a plan writes, and how an
-entity is keyed and named in conflict rows.
+What ``_plan_branch_three_way`` and ``_plan_branch_landing`` plan in: the
+entity types in the order they are visited, the fields each one compares, the
+``Slot`` that lines one entity up across base, main and the branch, the ``Op``
+a plan writes, and how an entity is keyed and named in conflict rows.
 
 Pure, like ``_plan_branch_three_way``.
 """
@@ -78,7 +78,11 @@ class Slot:
 
 @dataclass(frozen=True)
 class Op:
-    """One write "Update from main" makes on the branch.
+    """One write "Update from main" makes on the branch, or a merge on main.
+
+    ``branch`` is the row written to and ``main`` the item written. A merge
+    writes the other way: its ``branch`` is main's row, its ``main`` the
+    branch's item, and it uses the first three kinds only.
 
     * ``delete`` — remove ``branch`` (``cascade``: an event type or field with
       everything hanging off it on the branch);

@@ -57,7 +57,7 @@ def pair_renames[KeyT: NaturalKey](
     Returns ``old_key -> new_key`` for every pair proven to be a single row the
     branch renamed, so the caller can UPDATE main's row instead of replacing it.
 
-    ``_apply_merge`` upserts by natural key, and for an Event that key contains
+    Rows are otherwise matched by natural key, and for an Event that key contains
     the very name the user edited — Event has no ``display_name``, so its
     machine name IS the displayed one and editing it is routine. Left unpaired,
     a rename reads as a removal plus an unrelated addition: main's row is
@@ -65,9 +65,9 @@ def pair_renames[KeyT: NaturalKey](
     ``variable_values.event_id``, their drift rows and ``event_changes`` with
     it, and the ``event_metrics`` series is left holding a NULL ``event_id``.
     None of those are in ``build_plan_snapshot``, so no diff shows the loss and
-    no arm of the merge carries them across. Photos cascade as well but do not
-    belong on that list — they are snapshotted and the merge has an arm that
-    re-creates them — and alerting holds no FK to an event at all; what makes
+    the merge does not carry them across. Photos cascade as well but do not
+    belong on that list — they are snapshotted and the merge re-creates them —
+    and alerting holds no FK to an event at all; what makes
     the losses above worth a rename is that nothing sees them go.
 
     ``source_name`` is what survives a rename, and that is the repo's own rule
@@ -78,14 +78,9 @@ def pair_renames[KeyT: NaturalKey](
     the branch copy so a branch row still answers to main's identity.
 
     So the pairing reads the identity directly on both sides and never the name
-    key sets. That is the whole point: derived from the key sets, a
-    rename was only visible when its name VANISHED from the branch, and in a
-    cycle no name vanishes. A plain swap — A renamed to B while B is renamed to
-    A, reachable through a temporary name — left both sets empty and paired
-    nothing, and a longer rotation put mismatched rows in them. The upsert then
-    matched each branch row to the main row wearing its new name and wrote that
-    row's ``source_name`` onto it, which for a Variable is a non-deferrable
-    ``UNIQUE (project_id, branch_id, source_name)`` violated inside one flush.
+    key sets: in a cycle no name vanishes. A plain swap — A renamed to B while B
+    is renamed to A, reachable through a temporary name — leaves both sets empty,
+    and a longer rotation puts mismatched rows in them.
 
     A pair is still made only when the identity is unambiguous, and the shapes
     that must keep merging as a delete plus an insert still do:
@@ -115,13 +110,10 @@ def pair_renames[KeyT: NaturalKey](
     no branch row carries it any more. Anything short of that — an occupant with
     no ``source_name``, one main re-identified since the cut, one main grew after
     it, or an identity the branch still holds — stays blocked, because there the
-    branch row at that name could just as well be the occupant edited. A caller
-    that passes it MUST delete, and flush, every displaced occupant (a
-    destination main holds that is not itself moving) before writing the moves.
+    branch row at that name could just as well be the occupant edited.
 
     The key type is the caller's own, not widened to ``NaturalKey``, so the
-    result can be used to re-key the very maps it was derived from — with
-    ``rekey_in_place``, because the result may now be a permutation.
+    result can index the very maps it was derived from. It may be a permutation.
 
     Pure by construction — three plain mappings in, one mapping out — because
     the caller is the merge engine, where a wrongly matched id is unrecoverable,
@@ -208,11 +200,9 @@ def _event_identities(payload: Mapping[str, Any]) -> dict[tuple[str, ...], str |
     }
 
 
-# The two entity kinds the merge pairs, and only those: ``_apply_merge`` calls
-# ``pair_renames`` for variables and for events and for nothing else, because
-# ``source_name`` is the only identity a rename cannot move and it is the only
-# thing ``build_plan_snapshot`` records it on. Event types, fields, meta fields
-# and relations therefore keep merging — and keep reporting — as a removal plus
+# The two entity kinds a merge follows through a rename, and only those: they
+# alone have a ``source_name``, the identity a rename cannot move. Event types,
+# fields, meta fields and relations merge — and are reported — as a removal plus
 # an addition, which is what they are.
 #
 # The keys built above are the keys ``compute_plan_diff_entries`` uses for the
@@ -238,11 +228,10 @@ def snapshot_rename_pairs(
     A branch diff compares the base snapshot with the branch, and keys entities
     by name, so a rename arrives as a removal of the old name plus an addition of
     the new one — two rows that look like a deletion and an unrelated creation.
-    The merge knows better, and this says what the merge knows, from the same
-    ``pair_renames`` the merge itself calls. A second implementation
-    would be free to drift, and the cost of drift here is a UI that promises a
-    rename the merge then performs as a delete-plus-insert, cascading the
-    variable's observed values and drift rows on the way through.
+    The merge knows better: ``build_slots`` pairs a row by its id or its
+    ``source_name``. This says the same from the identities alone, and must not
+    promise a rename the merge would write as a delete plus an insert, taking
+    the variable's observed values and drift rows with it.
 
     Only pairs the diff actually SPLIT are returned. ``pair_renames`` also pairs
     a swap and a longer rotation, where every name is present on both sides and
@@ -266,8 +255,8 @@ def snapshot_rename_pairs(
     for entity_type, identities_of in _PAIRED_ENTITY_TYPES:
         base = identities_of(base_payload)
         branch = identities_of(branch_payload)
-        # Same pairing the merge performs, including its variable-only vacating
-        # rule, so the diff never promises what the merge refuses.
+        # The merge moves a variable onto the name of one the branch deleted;
+        # onto a deleted event's it needs no such rule, names being free there.
         renames = pair_renames(
             base,
             identities_of(main_payload),
@@ -290,22 +279,3 @@ def snapshot_rename_pairs(
     # Sorted so the response does not reorder between two identical requests
     # merely because a dict was built in a different order.
     return sorted(pairs, key=lambda pair: (pair.entity_type, pair.parent or "", pair.removed_name))
-
-
-def rekey_in_place[KeyT, ValueT](mapping: dict[KeyT, ValueT], renames: Mapping[KeyT, KeyT]) -> None:
-    """Move every ``old_key -> new_key`` of ``renames`` at once.
-
-    ``pair_renames`` can return a permutation — a two-row swap, or a longer
-    rotation — so one pair's new key is another pair's old key. Re-keying a pair
-    at a time would file the first row under the second pair's OLD key and then
-    read it straight back as the second row, quietly fusing two identities.
-    Lifting every moving entry out before putting any back cannot.
-
-    ``mapping`` must hold every old key. ``pair_renames`` only proposes a move
-    for a key that is on main and in the base, which is exactly what the merge
-    engine passes here — a ``KeyError`` means that invariant broke, and is a
-    better answer than a half-applied permutation.
-    """
-    lifted = {old: mapping.pop(old) for old in renames}
-    for old, new in renames.items():
-        mapping[new] = lifted[old]

@@ -1,7 +1,7 @@
 """ "As merged": one event as main will hold it after the merge (tripl-4zzc.3).
 
-Three layers. The pure projection over hand-built snapshots pins each apply
-rule of ``_apply_merge`` it re-states. The gate half pins that the per-key
+Three layers. The pure projection over hand-built snapshots pins how each apply
+rule of the merge is shown. The gate half pins that the per-key
 check and the merge's gate name the same events. The route and parity tests
 run real branches: a clean branch is previewed, merged, and main afterwards is
 compared with the preview field by field; a conflicting one is previewed as
@@ -296,6 +296,38 @@ def test_a_branch_only_override_change_shows_the_branch_entry() -> None:
     assert plan.override is True
     assert [(v.value, v.state) for v in plan.values] == [("free", "unchanged"), ("pro", "added")]
     assert preview.blocked is False
+
+
+def test_main_renaming_the_event_does_not_mark_its_properties() -> None:
+    base, main, branch = _sides(
+        _base(
+            [_ev("e1", "start")],
+            [_var("v1", "plan", _ov("start", ["free"])), _var("v2", "tier", _ov("start", ["a"]))],
+        )
+    )
+    main["events"][0]["name"] = "begin"
+    main["variables"][0]["event_value_overrides"] = [_ov("begin", ["free"])]
+    main["variables"][1]["event_value_overrides"] = [_ov("begin", ["a", "b"])]
+
+    preview = _project(base, main, branch, id_="b-e1")
+
+    assert preview.name == "begin"
+    assert {prop.name: prop.main_moved for prop in preview.properties} == {
+        "plan": False,
+        "tier": True,
+    }
+
+
+def test_a_variable_main_renamed_is_marked_as_moved() -> None:
+    base, main, branch = _sides(
+        _base([_ev("e1", "start")], [_var("v1", "plan", _ov("start", ["free"]), source_name="S")])
+    )
+    main["variables"][0]["name"] = "plan_v2"
+
+    [plan] = _project(base, main, branch, id_="b-e1").properties
+
+    assert (plan.name, plan.state, plan.variable_state) == ("plan_v2", "unchanged", "unchanged")
+    assert plan.main_moved is True
 
 
 def test_a_new_variable_with_an_entry_for_the_event_is_added() -> None:

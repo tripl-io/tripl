@@ -1,9 +1,12 @@
-"""The writes of "Update from main", split out of ``plan_branch_update_service``.
+"""The one writer of planned plan changes onto a branch's rows, main's included.
 
-``_plan_branch_three_way`` decides WHAT to write — a list of ``Op`` — and this
-module writes it onto the branch's rows in the order that keeps every identity
-free when it is needed. Nothing here commits: the caller owns the transaction,
-the new base revision and the answer to a constraint the database refuses.
+``_plan_branch_three_way`` decides what "Update from main" writes and
+``_plan_branch_landing`` what a merge does — each a list of ``Op`` — and this
+module writes the list in the order that keeps every identity free when it is
+needed. A transfer (``_plan_branch_transfer_apply``) and the merge
+(``_plan_branch_merge_apply``) subclass ``_Applier`` for what differs. Nothing
+here commits: the caller owns the transaction, the new revision and the answer
+to a constraint the database refuses.
 
 ``_plan_branch_three_way_apply.apply_ops`` plays the same ops onto a branch
 SNAPSHOT (the merged plan a branch check reads), step for step in this order.
@@ -15,19 +18,22 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Collection, Iterable
+from dataclasses import dataclass
 from functools import partial
 from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased, lazyload
+from sqlalchemy.orm import InstrumentedAttribute, aliased, lazyload
 
+from tripl.core.id_chunks import chunked
 from tripl.models.event import Event
 from tripl.models.event_field_value import EventFieldValue
 from tripl.models.event_meta_value import EventMetaValue
 from tripl.models.event_photo import EventPhoto
 from tripl.models.event_photo_comment import EventPhotoComment
+from tripl.models.event_tag import EventTag
 from tripl.models.event_type import EventType
 from tripl.models.event_type_relation import EventTypeRelation
 from tripl.models.field_definition import FieldDefinition
@@ -38,14 +44,13 @@ from tripl.models.variable_event_value_override import (
     copy_override_values,
 )
 from tripl.schemas.plan_branch import EntityChangeCount
-from tripl.services._plan_branch_merge_variables import rename_variables_with_parking
 from tripl.services._plan_branch_three_way_model import ENTITY_TYPES, Op
 from tripl.services._plan_branch_update_contexts import copy_value_contexts
 from tripl.services.plan_branch_revert_service import (
-    delete_branch_entity,
-    recreate_from_snapshot,
+    delete_branch_entities,
     write_snapshot_fields,
 )
+from tripl.services.plan_entity_columns import columns_from_snapshot
 from tripl.services.variable_service import rewrite_variable_token_references
 
 _MODELS: dict[str, Any] = {
@@ -60,6 +65,18 @@ _MODELS: dict[str, Any] = {
 # Written after every creation has landed: a successor or an override may name
 # an event this very update creates.
 _DEFERRED_FIELDS = frozenset({"superseded_by", "event_value_overrides"})
+
+# An event's child collections, each written whole.
+_CHILDREN: dict[str, Any] = {
+    "field_values": EventFieldValue,
+    "meta_values": EventMetaValue,
+    "tags": EventTag,
+}
+
+# A name parked here exists only between two flushes of one transaction. Outside
+# what ``VariableCreate`` admits (``^[a-z][a-z0-9_]*$``), so a value that ever
+# escaped would be unmistakable.
+_RENAME_STAGING_PREFIX = "__merge_rename_"
 
 # A ``${token}`` parked between the two passes of a rename cycle. Outside what a
 # variable name admits, so a value that ever escaped would be unmistakable, and
@@ -86,6 +103,15 @@ def entity_change_counts(counts: dict[str, dict[str, int]]) -> list[EntityChange
 # --- apply --------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class _Definitions:
+    """The branch's event types, fields and meta fields: name (or key) to id."""
+
+    event_types: dict[str, uuid.UUID]
+    fields: dict[tuple[str, str], uuid.UUID]
+    meta_fields: dict[str, uuid.UUID]
+
+
 class _Applier:
     def __init__(
         self,
@@ -101,6 +127,8 @@ class _Applier:
         self.main_payload = main_payload
         self.origins_complete = origins_complete
         self.counts: dict[str, dict[str, int]] = {}
+        self._held: dict[tuple[str, uuid.UUID], Any] = {}
+        self._definitions: _Definitions | None = None
 
     def bump(self, entity_type: str, kind: str) -> None:
         counts = self.counts.setdefault(
@@ -108,95 +136,136 @@ class _Applier:
         )
         counts[kind] += 1
 
-    async def row(self, entity_type: str, item: dict[str, Any] | None) -> Any:
-        if item is None or item.get("id") is None:
+    async def hold(self, ops: Iterable[Op]) -> None:
+        """Read the branch rows ``ops`` name, one query per type; ``row`` answers from them."""
+        wanted: dict[str, set[uuid.UUID]] = {}
+        for op in ops:
+            if op.branch is not None and op.branch.get("id") is not None:
+                wanted.setdefault(op.entity_type, set()).add(uuid.UUID(str(op.branch["id"])))
+        self._held = {}
+        for entity_type, ids in wanted.items():
+            model = _MODELS[entity_type]
+            for chunk in chunked(sorted(ids)):
+                rows = await self.session.execute(
+                    select(model)
+                    .where(model.id.in_(chunk))
+                    .execution_options(populate_existing=True)
+                )
+                for row in rows.scalars().all():
+                    if getattr(row, "branch_id", self.branch_id) == self.branch_id:
+                        self._held[(entity_type, row.id)] = row
+
+    def row(self, op: Op) -> Any:
+        """The held branch row ``op`` names, or None when the branch has none."""
+        if op.branch is None or op.branch.get("id") is None:
             return None
-        row = await self.session.get(_MODELS[entity_type], uuid.UUID(str(item["id"])))
-        if row is None or getattr(row, "branch_id", self.branch_id) != self.branch_id:
-            return None
-        return row
+        return self._held.get((op.entity_type, uuid.UUID(str(op.branch["id"]))))
+
+    async def definitions(self) -> _Definitions:
+        """Read once; ``forget_definitions`` after creating any."""
+        if self._definitions is None:
+            event_types: dict[str, uuid.UUID] = {}
+            fields: dict[tuple[str, str], uuid.UUID] = {}
+            for type_id, type_name, field_id, field_name in (
+                await self.session.execute(
+                    select(EventType.id, EventType.name, FieldDefinition.id, FieldDefinition.name)
+                    .outerjoin(FieldDefinition, FieldDefinition.event_type_id == EventType.id)
+                    .where(EventType.branch_id == self.branch_id)
+                )
+            ).all():
+                event_types[type_name] = type_id
+                if field_id is not None:
+                    fields[(type_name, field_name)] = field_id
+            metas = await self.session.execute(
+                select(MetaFieldDefinition.name, MetaFieldDefinition.id).where(
+                    MetaFieldDefinition.branch_id == self.branch_id
+                )
+            )
+            self._definitions = _Definitions(
+                event_types, fields, {name: meta_id for name, meta_id in metas.all()}
+            )
+        return self._definitions
+
+    def forget_definitions(self) -> None:
+        self._definitions = None
 
     # -- deletions -----------------------------------------------------------
 
     async def delete_events(self, events: Iterable[Event]) -> None:
         events = list(events)
-        if not events:
-            return
-        event_ids = [event.id for event in events]
         # Photos carry no ORM relationship, so SQLite (no FK cascade) would
-        # keep them. Their blobs stay: main's rows point at the same objects.
-        photo_ids = select(EventPhoto.id).where(EventPhoto.event_id.in_(event_ids))
-        await self.session.execute(
-            delete(EventPhotoComment).where(EventPhotoComment.photo_id.in_(photo_ids))
-        )
-        await self.session.execute(delete(EventPhoto).where(EventPhoto.event_id.in_(event_ids)))
-        await self.session.execute(
-            delete(VariableEventValueOverride).where(
-                VariableEventValueOverride.event_id.in_(event_ids)
-            )
-        )
-        for event in events:
-            await delete_branch_entity(
-                self.session, project_id=self.project_id, entity_type="event", entity=event
-            )
-
-    async def relations_touching(
-        self, *, event_type_id: uuid.UUID | None = None, field_id: uuid.UUID | None = None
-    ) -> list[EventTypeRelation]:
-        clause = (
-            or_(
-                EventTypeRelation.source_event_type_id == event_type_id,
-                EventTypeRelation.target_event_type_id == event_type_id,
-            )
-            if event_type_id is not None
-            else or_(
-                EventTypeRelation.source_field_id == field_id,
-                EventTypeRelation.target_field_id == field_id,
-            )
-        )
-        rows = await self.session.execute(
-            select(EventTypeRelation).where(EventTypeRelation.branch_id == self.branch_id, clause)
-        )
-        return list(rows.scalars().all())
-
-    async def delete(self, op: Op) -> None:
-        entity_type = op.entity_type
-        row = await self.row(entity_type, op.branch)
-        if row is None:
-            return
-        self.bump(entity_type, "removed")
-        if entity_type == "event_type":
-            for relation in await self.relations_touching(event_type_id=row.id):
-                await self.session.delete(relation)
-            events = await self.session.execute(select(Event).where(Event.event_type_id == row.id))
-            await self.delete_events(events.scalars().all())
-            await self.session.flush()
-            await delete_branch_entity(
-                self.session, project_id=self.project_id, entity_type="event_type", entity=row
-            )
-        elif entity_type == "field_definition":
-            for relation in await self.relations_touching(field_id=row.id):
-                await self.session.delete(relation)
+        # keep them. Their blobs stay: other rows may point at the same objects.
+        for chunk in chunked([event.id for event in events]):
+            photo_ids = select(EventPhoto.id).where(EventPhoto.event_id.in_(chunk))
             await self.session.execute(
-                delete(EventFieldValue).where(EventFieldValue.field_definition_id == row.id)
+                delete(EventPhotoComment).where(EventPhotoComment.photo_id.in_(photo_ids))
             )
-            await self.session.delete(row)
-        elif entity_type == "meta_field":
-            await self.session.execute(
-                delete(EventMetaValue).where(EventMetaValue.meta_field_definition_id == row.id)
-            )
-            await self.session.delete(row)
-        elif entity_type == "event":
-            await self.delete_events([row])
-        elif entity_type == "variable":
+            await self.session.execute(delete(EventPhoto).where(EventPhoto.event_id.in_(chunk)))
             await self.session.execute(
                 delete(VariableEventValueOverride).where(
-                    VariableEventValueOverride.variable_id == row.id
+                    VariableEventValueOverride.event_id.in_(chunk)
                 )
             )
-            await self.session.delete(row)
-        else:
-            await self.session.delete(row)
+        await delete_branch_entities(
+            self.session, project_id=self.project_id, entity_type="event", entities=events
+        )
+
+    async def delete(self, entity_type: str, ops: list[Op]) -> None:
+        """Delete every row of one type that ``ops`` name, with what hangs off them."""
+        await self.hold(ops)
+        rows = [row for op in ops if (row := self.row(op)) is not None]
+        for _ in rows:
+            self.bump(entity_type, "removed")
+        if entity_type == "event":
+            await self.delete_events(rows)
+            return
+        for chunk in chunked([row.id for row in rows]):
+            if entity_type == "event_type":
+                await self.delete_relations_touching(
+                    EventTypeRelation.source_event_type_id,
+                    EventTypeRelation.target_event_type_id,
+                    chunk,
+                )
+                events = await self.session.execute(
+                    select(Event).where(Event.event_type_id.in_(chunk))
+                )
+                await self.delete_events(events.scalars().all())
+                await self.session.flush()
+            elif entity_type == "field_definition":
+                await self.delete_relations_touching(
+                    EventTypeRelation.source_field_id, EventTypeRelation.target_field_id, chunk
+                )
+                await self.session.execute(
+                    delete(EventFieldValue).where(EventFieldValue.field_definition_id.in_(chunk))
+                )
+            elif entity_type == "meta_field":
+                await self.session.execute(
+                    delete(EventMetaValue).where(EventMetaValue.meta_field_definition_id.in_(chunk))
+                )
+            elif entity_type == "variable":
+                await self.session.execute(
+                    delete(VariableEventValueOverride).where(
+                        VariableEventValueOverride.variable_id.in_(chunk)
+                    )
+                )
+        await delete_branch_entities(
+            self.session, project_id=self.project_id, entity_type=entity_type, entities=rows
+        )
+
+    async def delete_relations_touching(
+        self,
+        source: InstrumentedAttribute[uuid.UUID],
+        target: InstrumentedAttribute[uuid.UUID],
+        ids: list[uuid.UUID],
+    ) -> None:
+        relations = await self.session.execute(
+            select(EventTypeRelation).where(
+                EventTypeRelation.branch_id == self.branch_id,
+                or_(source.in_(ids), target.in_(ids)),
+            )
+        )
+        for relation in relations.scalars().all():
+            await self.session.delete(relation)
 
     # -- item fitting ----------------------------------------------------------
 
@@ -208,105 +277,107 @@ class _Applier:
         refuse such values outright, which here would make the kept choice
         impossible to apply.
         """
-        field_names = set(
-            (
-                await self.session.execute(
-                    select(FieldDefinition.name)
-                    .join(EventType, EventType.id == FieldDefinition.event_type_id)
-                    .where(
-                        EventType.branch_id == self.branch_id,
-                        EventType.name == event_type_name,
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-        meta_names = set(
-            (
-                await self.session.execute(
-                    select(MetaFieldDefinition.name).where(
-                        MetaFieldDefinition.branch_id == self.branch_id
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
+        known = await self.definitions()
         return {
             **item,
             "field_values": [
                 value
                 for value in item.get("field_values") or []
-                if value.get("field_name") in field_names
+                if (event_type_name, value.get("field_name")) in known.fields
             ],
             "meta_values": [
                 value
                 for value in item.get("meta_values") or []
-                if value.get("meta_field_name") in meta_names
+                if value.get("meta_field_name") in known.meta_fields
             ],
         }
-
-    async def relation_ends_exist(self, item: dict[str, Any]) -> bool:
-        wanted = {
-            (item["source_event_type_name"], item["source_field_name"]),
-            (item["target_event_type_name"], item["target_field_name"]),
-        }
-        rows = await self.session.execute(
-            select(EventType.name, FieldDefinition.name)
-            .join(FieldDefinition, FieldDefinition.event_type_id == EventType.id)
-            .where(
-                EventType.branch_id == self.branch_id,
-                EventType.name.in_([name for name, _ in wanted]),
-            )
-        )
-        return wanted <= {(et_name, fd_name) for et_name, fd_name in rows.all()}
-
-    async def event_type_exists(self, name: str) -> bool:
-        found = await self.session.scalar(
-            select(EventType.id).where(
-                EventType.branch_id == self.branch_id, EventType.name == name
-            )
-        )
-        return found is not None
 
     # -- creations ---------------------------------------------------------
 
     async def create(self, op: Op) -> Any:
+        """Add the row ``op`` describes, or None when the branch lacks what it hangs off.
+
+        Overrides and a successor name events this plan may still create: they
+        are written with the deferred fields, by the source row's ids.
+        """
         entity_type = op.entity_type
         item = op.main
         assert item is not None
-        parent: str | None = None
-        if entity_type == "variable":
-            # Overrides name events, and an event this update creates may not
-            # exist yet: they are written with the deferred fields.
-            item = {**item, "event_value_overrides": []}
-        elif entity_type == "field_definition":
-            parent = str(item["_et"])
-            if not await self.event_type_exists(parent):
+        columns = {"id": uuid.uuid4(), **columns_from_snapshot(entity_type, item)}
+        if entity_type != "field_definition":
+            columns |= {"project_id": self.project_id, "branch_id": self.branch_id}
+        if entity_type in ("field_definition", "event"):
+            type_name = str(item["_et" if entity_type == "field_definition" else "event_type_name"])
+            type_id = (await self.definitions()).event_types.get(type_name)
+            if type_id is None:
                 return None
-        elif entity_type == "event":
-            parent = str(item["event_type_name"])
-            if not await self.event_type_exists(parent):
-                return None
-            item = await self.fit_values(item, parent)
-            # The successor is written with the deferred fields, by main's id:
-            # the rebuild's own lookup reads the dotted name, which a rename
-            # or a namesake on the branch sends astray.
-            item = {**item, "superseded_by": None}
-        elif entity_type == "relation" and not await self.relation_ends_exist(item):
-            return None
-        row = await recreate_from_snapshot(
-            self.session,
-            project_id=self.project_id,
-            branch_id=self.branch_id,
-            entity_type=entity_type,
-            item=item,
-            payload=self.main_payload,
-            parent=parent,
-        )
+            columns["event_type_id"] = type_id
+        elif entity_type == "relation":
+            known = await self.definitions()
+            for end in ("source", "target"):
+                type_name = str(item[f"{end}_event_type_name"])
+                field_id = known.fields.get((type_name, str(item[f"{end}_field_name"])))
+                if field_id is None:
+                    return None
+                columns[f"{end}_event_type_id"] = known.event_types[type_name]
+                columns[f"{end}_field_id"] = field_id
+        if entity_type in ("event", "relation"):
+            columns["origin_id"] = self.origin_of(item)
+        row = _MODELS[entity_type](**columns)
+        if entity_type == "event":
+            item = await self.fit_values(item, type_name)
+            self.session.add(row)
+            await self.add_children(row.id, item, _CHILDREN)
+        else:
+            self.session.add(row)
         self.bump(entity_type, "added")
         return row
+
+    def origin_of(self, item: dict[str, Any]) -> uuid.UUID | None:
+        """The main row a new event or relation stands for: here the item itself."""
+        return uuid.UUID(str(item["id"]))
+
+    async def add_children(
+        self, event_id: uuid.UUID, item: dict[str, Any], collections: Iterable[str]
+    ) -> None:
+        """Rows for the ``collections`` of an item ``fit_values`` has fitted."""
+        known = await self.definitions()
+        if "field_values" in collections:
+            for value in item["field_values"]:
+                self.session.add(
+                    EventFieldValue(
+                        id=uuid.uuid4(),
+                        event_id=event_id,
+                        field_definition_id=known.fields[
+                            (item["event_type_name"], value["field_name"])
+                        ],
+                        value=value["value"],
+                        is_authored=value.get("is_authored", False),
+                    )
+                )
+        if "meta_values" in collections:
+            for value in item["meta_values"]:
+                self.session.add(
+                    EventMetaValue(
+                        id=uuid.uuid4(),
+                        event_id=event_id,
+                        meta_field_definition_id=known.meta_fields[value["meta_field_name"]],
+                        value=value["value"],
+                    )
+                )
+        if "tags" in collections:
+            for tag in item.get("tags") or []:
+                self.session.add(EventTag(id=uuid.uuid4(), event_id=event_id, name=tag))
+
+    async def copy_contexts(self, created: dict[str, list[tuple[Any, dict[str, Any]]]]) -> None:
+        """The values scans observed for the created rows, which no snapshot holds."""
+        await copy_value_contexts(
+            self.session,
+            self.project_id,
+            self.branch_id,
+            created,
+            partial(self.branch_events_for, skip_ambiguous=True),
+        )
 
     async def copy_photos(self, target_event_id: uuid.UUID, source_event_id: uuid.UUID) -> None:
         """Make the branch event's attachments main's, keeping the branch's discussion.
@@ -578,7 +649,7 @@ class _Applier:
                 or op.entity_type not in ("event", "variable")
             ):
                 continue
-            row = await self.row(op.entity_type, op.branch)
+            row = self.row(op)
             if row is not None and row.source_name is not None:
                 row.source_name = None
                 parked = True
@@ -588,15 +659,25 @@ class _Applier:
     # -- renames -------------------------------------------------------------
 
     async def rename_variables(self, renames: dict[str, str]) -> None:
+        """Write the new names, swaps and rotations included.
+
+        ``uq_variable_project_name`` is immediate, so no order of UPDATEs frees
+        a name in a cycle: where a new name is taken, every mover is parked on
+        a third value and flushed first.
+        """
         rows = await self.session.execute(
             select(Variable).where(
                 Variable.project_id == self.project_id, Variable.branch_id == self.branch_id
             )
         )
         by_name = {variable.name: variable for variable in rows.scalars().all()}
-        renames = {old: new for old, new in renames.items() if old in by_name}
-        if renames:
-            await rename_variables_with_parking(self.session, by_name, renames)
+        movers = [(by_name[old], new) for old, new in renames.items() if old in by_name]
+        if any(new in by_name for _, new in movers):
+            for variable, _ in movers:
+                variable.name = f"{_RENAME_STAGING_PREFIX}{uuid.uuid4().hex}"
+            await self.session.flush()
+        for variable, new in movers:
+            variable.name = new
 
     async def rewrite_tokens(self, renames: dict[str, str]) -> None:
         """Carry ``${old}`` to ``${new}`` in the branch's values, cycles included.
@@ -638,8 +719,9 @@ async def apply_update_plan(  # noqa: C901
     """Write the plan onto the branch; commit nothing.
 
     ``applier`` stands in for the default writer: moving changes between
-    branches (``_plan_branch_transfer_apply``) writes another branch's items,
-    whose ids are that branch's rather than main's. Omitted, the update's own.
+    branches (``_plan_branch_transfer_apply``) and a merge onto main
+    (``_plan_branch_merge_apply``) write another branch's items, whose ids are
+    that branch's rather than main's. Omitted, the update's own.
 
     In the order that keeps every identity free when it is needed (design §2):
     main's deletions first and flushed — SQLAlchemy saves before it deletes, so
@@ -653,15 +735,20 @@ async def apply_update_plan(  # noqa: C901
         applier = _Applier(session, project_id, branch_id, main_payload, origins_complete)
 
     # 1. Deletions, children first.
-    for entity_type in ("relation", "event", "field_definition", "meta_field", "variable"):
-        for op in ops:
-            if op.kind == "delete" and op.entity_type == entity_type:
-                await applier.delete(op)
-        await session.flush()
-    for op in ops:
-        if op.kind == "delete" and op.entity_type == "event_type":
-            await applier.delete(op)
-    await session.flush()
+    for entity_type in (
+        "relation",
+        "event",
+        "field_definition",
+        "meta_field",
+        "variable",
+        "event_type",
+    ):
+        doomed = [op for op in ops if op.kind == "delete" and op.entity_type == entity_type]
+        if doomed:
+            await applier.delete(entity_type, doomed)
+            await session.flush()
+
+    await applier.hold(op for op in ops if op.kind in ("write", "origin", "link"))
 
     # 2. Renames.
     variable_renames: dict[str, str] = {}
@@ -672,7 +759,7 @@ async def apply_update_plan(  # noqa: C901
         if op.entity_type == "variable":
             variable_renames[str(op.branch["name"])] = str(op.main["name"])
         else:
-            row = await applier.row(op.entity_type, op.branch)
+            row = applier.row(op)
             if row is None:
                 continue
             row.name = op.main["name"]
@@ -709,36 +796,44 @@ async def apply_update_plan(  # noqa: C901
             item = op.main
             if op.entity_type in created:
                 created[op.entity_type].append((row, item))
-            if op.entity_type == "event":
-                await session.flush()
-                await applier.copy_photos(row.id, uuid.UUID(str(item["id"])))
-                if item.get("superseded_by"):
-                    deferred.append(("event", row, item, ["superseded_by"], ()))
+            if op.entity_type == "event" and item.get("superseded_by"):
+                deferred.append(("event", row, item, ["superseded_by"], ()))
             elif op.entity_type == "variable" and item.get("event_value_overrides"):
                 deferred.append(("variable", row, item, ["event_value_overrides"], ()))
         await session.flush()
-    await copy_value_contexts(
-        session,
-        project_id,
-        branch_id,
-        created,
-        partial(applier.branch_events_for, skip_ambiguous=True),
-    )
+        applier.forget_definitions()
+    for row, item in created["event"]:
+        if item.get("photos"):
+            await applier.copy_photos(row.id, uuid.UUID(str(item["id"])))
+    await applier.copy_contexts(created)
 
     # 4. Field writes on paired rows, and the origin links.
+    for collection, model in _CHILDREN.items():
+        rewritten = [
+            row.id
+            for op in ops
+            if op.kind == "write"
+            and op.main is not None
+            and collection in op.fields
+            and (row := applier.row(op)) is not None
+        ]
+        for chunk in chunked(rewritten):
+            await session.execute(delete(model).where(model.event_id.in_(chunk)))
     for op in ops:
         if op.kind != "write" or op.main is None:
             continue
         fields = [field for field in op.fields if field != "name"]
         if not fields:
             continue
-        row = await applier.row(op.entity_type, op.branch)
+        row = applier.row(op)
         if row is None:
             continue
         item = op.main
         if op.entity_type == "event":
             item = await applier.fit_values(item, str(item["event_type_name"]))
-        now = [field for field in fields if field not in _DEFERRED_FIELDS and field != "photos"]
+            await applier.add_children(row.id, item, fields)
+        elsewhere = {*_DEFERRED_FIELDS, *_CHILDREN, "photos"}
+        now = [field for field in fields if field not in elsewhere]
         if now:
             await write_snapshot_fields(
                 session,
@@ -759,7 +854,7 @@ async def apply_update_plan(  # noqa: C901
     for op in ops:
         if op.kind != "origin":
             continue
-        row = await applier.row(op.entity_type, op.branch)
+        row = applier.row(op)
         if row is not None:
             row.origin_id = uuid.UUID(str(op.main["id"])) if op.main is not None else None
     await session.flush()
@@ -771,7 +866,7 @@ async def apply_update_plan(  # noqa: C901
     for op in ops:
         if op.kind != "link" or op.main is None:
             continue
-        row = await applier.row(op.entity_type, op.branch)
+        row = applier.row(op)
         if row is None:
             continue
         if op.entity_type == "variable":

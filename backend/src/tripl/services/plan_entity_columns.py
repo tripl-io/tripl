@@ -150,15 +150,6 @@ CONFLICT_KEYS: dict[str, tuple[str, ...]] = {
 }
 
 
-def columns_to_merge(entity_type: str, *, apart: tuple[str, ...] = ()) -> list[Column]:
-    """The columns a merge writes onto a matched row: all but the name and ``apart``."""
-    return [
-        column
-        for name, column in COLUMNS[entity_type].items()
-        if name != "name" and name not in apart
-    ]
-
-
 def copied(column: Column, value: Any) -> Any:
     """``value`` as another row can hold it, sharing no mutable state with its source."""
     if column.kind == "list":

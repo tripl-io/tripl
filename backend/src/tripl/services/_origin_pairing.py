@@ -21,8 +21,8 @@ side records every origin it has (``unplaced_are_new``): then an unplaced old
 row is one the new side deleted and an unplaced new row one it created, and
 nothing is left to guess.
 
-Pure: no I/O, no ORM, so the diff (snapshot dicts), the conflict scan and the
-merge (ORM rows) share one definition of "the same row".
+Pure: snapshot dicts in, no I/O, so the diff, the conflict check and the merge
+share one definition of "the same row".
 """
 
 from __future__ import annotations

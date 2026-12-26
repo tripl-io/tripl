@@ -43,9 +43,9 @@ if TYPE_CHECKING:
 # theirs = current branch snapshot
 #
 # A conflict is "same entity changed on both sides" (vs base), and each needs a
-# choice of side. The merge then applies theirs onto main *by natural key* —
-# matched event_types/events keep their live ids, so attached runtime rows
-# (metrics/photos/alerts) survive.
+# choice of side. The merge then applies theirs onto the main rows ``build_slots``
+# pairs them with, by id first and by name second: a matched row keeps its live
+# id, so attached runtime rows (metrics/photos/alerts) survive.
 
 MAIN_WINS_FIELDS: frozenset[str] = frozenset({"order"})
 """Fields no one is asked about: where both sides changed one, main's stands.
