@@ -17,16 +17,17 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Query, Request, status
 
 from tripl import tenancy
+from tripl.api.audit import AuditDep
 from tripl.api.deps import (
     OrgMemberUserDep,
     OwnerUserDep,
     SessionDep,
     request_org_role,
 )
-from tripl.api.v1._members import OWNER_MANAGEMENT_REQUIRED, change_member_role
+from tripl.api.v1._members import change_member_role
 from tripl.middleware.org_context import require_org_id
 from tripl.models.domain_enums import OrganizationRole
 from tripl.schemas.auth import UserListItem, UserRoleUpdate
@@ -37,7 +38,6 @@ from tripl.schemas.invitation import (
 )
 from tripl.schemas.pagination import Offset
 from tripl.services import (
-    audit_service,
     invitation_email,
     invitation_project,
     invitation_service,
@@ -90,7 +90,7 @@ async def create_invitation(
         data.role == OrganizationRole.owner
         and await request_org_role(request, session, current_user) != OrganizationRole.owner
     ):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=OWNER_MANAGEMENT_REQUIRED)
+        raise user_service.OwnerManagementError
     invitation, raw_token = await invitation_service.create_invitation(
         session,
         email=data.email,
@@ -139,18 +139,16 @@ async def list_invitations(
 async def revoke_invitation(
     session: SessionDep,
     invitation_id: uuid.UUID,
-    current_user: OwnerUserDep,
+    _current_user: OwnerUserDep,
+    audit: AuditDep,
 ) -> None:
     """Revoke an invitation into the organization; its link stops working immediately."""
     await invitation_service.revoke_invitation(session, invitation_id, require_org_id())
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="user.invite_revoke",
+    await audit(
+        "user.invite_revoke",
         target_type="invitation",
         target_id=invitation_id,
         target_name=str(invitation_id),
-        payload={},
     )
 
 
@@ -177,6 +175,7 @@ async def update_user_role(
     user_id: uuid.UUID,
     data: UserRoleUpdate,
     current_user: OwnerUserDep,
+    audit: AuditDep,
 ) -> UserListItem:
     """Change a member's ORGANIZATION role (owner | admin | member).
 
@@ -187,5 +186,5 @@ async def update_user_role(
     as ``PATCH /orgs/{org}/members/{id}``.
     """
     return await change_member_role(
-        session, org_id=require_org_id(), user_id=user_id, role=data.role, actor=current_user
+        session, audit, org_id=require_org_id(), user_id=user_id, role=data.role, actor=current_user
     )

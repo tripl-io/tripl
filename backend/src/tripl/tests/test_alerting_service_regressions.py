@@ -21,6 +21,7 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import select
 
 import tripl.alerting_validation as av
+from tripl.alert_channel_fields import CHANNEL_FIELD_BY_NAME
 from tripl.alert_templates import NO_BASELINE_LABEL
 from tripl.main import app
 from tripl.models.alert_destination import AlertDestination
@@ -39,8 +40,6 @@ from tripl.models.project_anomaly_settings import (
 from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_dry_run_job import ScanDryRunJob
 from tripl.schemas.alerting import (
-    _DESTINATION_NOT_NULLABLE_ON_UPDATE,
-    _RULE_NOT_NULLABLE_ON_UPDATE,
     AlertDestinationCreate,
     AlertDestinationUpdate,
     AlertInboxActionRequest,
@@ -49,8 +48,6 @@ from tripl.schemas.alerting import (
     AlertRuleUpdate,
     MonitorMuteRequest,
     SimulatedRuleFiring,
-    _validate_jira_base_url_format,
-    _validate_webhook_target_url_format,
 )
 from tripl.schemas.data_source import DataSourceCreate, DataSourceUpdate
 from tripl.schemas.event_photo import EventCommentActionRequest
@@ -544,33 +541,27 @@ def _not_null_columns(model: type, fields: Iterable[str]) -> set[str]:
     return {name for name in fields if name in columns and not columns[name].nullable}
 
 
-def test_the_null_rejection_sets_still_match_the_columns_behind_them() -> None:
-    """The two frozensets are a copy of the schema; this is what keeps them one.
+def test_a_patch_refuses_null_for_every_not_null_column_and_only_for_those() -> None:
+    """Every field, both schemas: a null either is refused by name or clears the value.
 
-    Both sets are written out by hand in ``schemas/alerting.py`` on purpose — the
-    422 they produce is a published contract and should not silently change shape
-    because a column was added — but a hand-written copy of the database schema
-    rots. Adding a NOT NULL column to ``alert_rules`` and a matching Optional
-    field to ``AlertRuleUpdate`` without extending the set reddens this test,
-    which is the only warning anyone gets before that field starts 500ing.
-
-    ``filters`` is added on the right-hand side rather than derived: it is a
-    relationship, not a column, and belongs to the set for the other reason the
-    comment in ``schemas/alerting.py`` gives.
+    ``filters`` is a relationship, not a column, and is refused all the same.
     """
-    rule_columns = _not_null_columns(AlertRule, AlertRuleUpdate.model_fields)
-    assert rule_columns | {"filters"} == _RULE_NOT_NULLABLE_ON_UPDATE
-    destination_columns = _not_null_columns(AlertDestination, AlertDestinationUpdate.model_fields)
-    assert destination_columns == _DESTINATION_NOT_NULLABLE_ON_UPDATE
+    for schema, model, extra in (
+        (AlertRuleUpdate, AlertRule, {"filters"}),
+        (AlertDestinationUpdate, AlertDestination, set[str]()),
+    ):
+        refused = set()
+        for name in schema.model_fields:
+            try:
+                schema.model_validate({name: None})
+            except ValidationError as exc:
+                assert f"Cannot be set to null: {name}." in str(exc)
+                refused.add(name)
+        assert refused == _not_null_columns(model, schema.model_fields) | extra
 
-    # Named individually as well, because the derivation above would happily
-    # agree with itself if one of these columns were ever made NOT NULL: each is
-    # a field whose null is a documented operation with no other spelling.
-    clearable = {"scan_config_id", "message_template", "items_template"}
-    assert clearable <= set(AlertRuleUpdate.model_fields)
-    assert not (clearable & _RULE_NOT_NULLABLE_ON_UPDATE)
-    assert "delivery_schedule_cron" in AlertDestinationUpdate.model_fields
-    assert "delivery_schedule_cron" not in _DESTINATION_NOT_NULLABLE_ON_UPDATE
+    # Fields whose null is a documented operation with no other spelling.
+    AlertRuleUpdate(scan_config_id=None, message_template=None, items_template=None)
+    AlertDestinationUpdate(delivery_schedule_cron=None)
 
 
 # ---------------------------------------------------------------------------
@@ -1402,10 +1393,10 @@ async def test_creating_a_destination_resolves_its_host_off_the_event_loop(
     loop, so saving a destination whose host resolved slowly stalled the entire
     uvicorn worker and every unrelated request already in flight on it.
 
-    Give ``schemas.alerting._validate_webhook_target_url_format`` (or its Jira
-    twin) back its ``block_private_hosts=True`` and the recorded thread becomes
-    the loop's own, reddening the last assertion. The 201 does not move — which
-    is precisely why the thread id has to be the assertion.
+    Give ``alert_channel_fields._free_url`` a ``block_private_hosts=True`` and
+    the recorded thread becomes the loop's own, reddening the last assertion. The
+    201 does not move — which is precisely why the thread id has to be the
+    assertion.
     """
     loop_thread = threading.get_ident()
     calls = _record_resolver(monkeypatch, _PUBLIC_IP)
@@ -1426,7 +1417,7 @@ async def test_repointing_a_webhook_destination_resolves_the_new_host_off_the_lo
 ) -> None:
     """The PATCH path had its own copy of the defect and needs its own proof.
 
-    ``AlertDestinationUpdate.validate_target_url`` is a *field* validator, so a
+    ``AlertDestinationUpdate`` checks the URL in a *field* validator, so a
     repoint blocked the loop exactly as a create did. ``update_destination``
     now runs the guard itself, before it assigns anything.
     """
@@ -1514,9 +1505,9 @@ async def test_a_malformed_target_url_is_still_a_parse_time_refusal(
 def test_the_format_only_guards_refuse_in_the_same_words_as_the_resolving_ones() -> None:
     """One rule, two call sites, one sentence — pinned so they cannot drift.
 
-    ``_validate_webhook_target_url_format`` restates the arguments that
-    ``alerting_validation.validate_webhook_target_url`` passes to the shared
-    ``_validate_https_url``, minus ``block_private_hosts``. That duplication is
+    ``alert_channel_fields._free_url`` restates the arguments that
+    ``alerting_validation.validate_webhook_target_url`` and its twins pass to the
+    shared ``_validate_https_url``, minus ``block_private_hosts``. That duplication is
     the price of keeping the resolver out of the schema, and this is the guard
     on it: change the field label on either side — "Webhook target_url" to
     "Webhook URL", say — and the two halves start describing one rule in two
@@ -1532,16 +1523,16 @@ def test_the_format_only_guards_refuse_in_the_same_words_as_the_resolving_ones()
         return str(excinfo.value)
 
     for bad in (None, "", "   ", "http://example.com/hook", "https://", "https://a b"):
-        assert refusal(_validate_webhook_target_url_format, bad) == refusal(
-            av.validate_webhook_target_url, bad
-        )
-        assert refusal(_validate_jira_base_url_format, bad) == refusal(
-            av.validate_jira_base_url, bad
-        )
+        for name, resolving in (
+            ("target_url", av.validate_webhook_target_url),
+            ("jira_base_url", av.validate_jira_base_url),
+            ("teams_webhook_url", av.validate_teams_webhook_url),
+        ):
+            assert refusal(CHANNEL_FIELD_BY_NAME[name].validate, bad) == refusal(resolving, bad)
 
     # The normalization the schema owes the service also survived the split: the
     # service stores what this returns, and a Jira base URL is stored unslashed.
-    assert _validate_jira_base_url_format("https://acme.atlassian.net/") == (
+    assert CHANNEL_FIELD_BY_NAME["jira_base_url"].validate("https://acme.atlassian.net/") == (
         "https://acme.atlassian.net"
     )
 

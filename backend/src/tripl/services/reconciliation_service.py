@@ -41,7 +41,7 @@ from tripl.schemas.reconciliation import (
 from tripl.services import event_service
 from tripl.services.plan_branch_service import resolve_branch_id
 from tripl.services.project_lookup import resolve_project_id
-from tripl.services.shadow_identity import held_by_catalog_event
+from tripl.services.shadow_identity import held_by_catalog_event, scan_identity_column
 
 # The Dead events page's default window: the one the weekly digest counts with.
 DEFAULT_DEAD_EVENT_DAYS = DEAD_EVENT_DAYS
@@ -115,7 +115,7 @@ def _not_an_archived_identity(project_id: uuid.UUID) -> ColumnElement[bool]:
             # most likely to archive by hand: the two halves of one rule have to
             # agree, or the inbox keeps showing a candidate the collector has
             # already stopped writing.
-            func.coalesce(Event.source_name, Event.name) == ShadowEventCandidate.event_name,
+            scan_identity_column() == ShadowEventCandidate.event_name,
         )
         .exists()
     )
@@ -371,7 +371,7 @@ async def accept_shadow_event(
         )
     main_branch_id = await resolve_branch_id(session, project_id, None)
     # Per event type, like every other statement of the identity rule
-    # (``uq_event_scan_identity``, ``_guard_scan_identity``): a type-A event
+    # (``uq_event_scan_identity``, ``_guard_scan_identities``): a type-A event
     # holding identity X does not stop a type-B event from taking it.
     existing = await _identity_holder(
         session,
@@ -522,13 +522,15 @@ async def _identity_holder(
         Event.branch_id == branch_id,
         # ``source_name``, or the name an authored event adopts as its
         # identity — the rule ``shadow_identity`` holds candidates by.
-        func.coalesce(Event.source_name, Event.name) == identity,
+        scan_identity_column() == identity,
     )
     if event_type_id is not None:
         query = query.where(Event.event_type_id == event_type_id)
     # An event carrying the identity outright wins over one that adopts it.
     return await session.scalar(
-        query.order_by(Event.source_name.is_(None), Event.created_at, Event.id).limit(1)
+        query.order_by(
+            Event.source_name.is_distinct_from(identity), Event.created_at, Event.id
+        ).limit(1)
     )
 
 

@@ -91,9 +91,9 @@ INBOX_MAX_SOURCE_ITEMS = 2000
 #:
 #: PER STATUS, not one shared budget, and that is why this is a rule and not just
 #: a number. The orphan population is dominated by ``resolved`` and
-#: ``acknowledged`` groups whose scope stopped existing — those never reach
-#: ``_reopen_closed_incidents``'s ``closed_keys``, so they accumulate without
-#: bound. One shared budget would let them starve every muted one, and
+#: ``acknowledged`` groups whose scope stopped existing — those never fire
+#: again, so ``_release_incident_decisions`` never sees them and they accumulate
+#: without bound. One shared budget would let them starve every muted one, and
 #: ``?status=muted`` would answer "nothing" with an indefinite mute still in
 #: force: the filed bug surviving its own fix.
 #:
@@ -276,9 +276,8 @@ async def list_deliveries(
             .join(ScanConfig, ScanConfig.id == AlertDelivery.scan_config_id)
             .where(*page_filters)
             # `id` is the tie-break, and it is load-bearing rather than tidy:
-            # `created_at` is NOT unique. `_delivery_chunks` mints several
-            # deliveries inside one transaction on the immediate path, and a
-            # scheduled digest mints one per rule in a single commit, so a page
+            # `created_at` is NOT unique. A collection and a scheduled digest
+            # each mint one delivery per rule in a single commit, so a page
             # boundary can fall inside a tied group — where OFFSET/LIMIT over an
             # unstable sort silently repeats one row on page 2 and drops
             # another. Any deterministic second key fixes it; `id` is the one

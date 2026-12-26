@@ -40,6 +40,7 @@ from tripl.models.project import Project
 from tripl.models.shadow_event_candidate import SHADOW_STATUS_NEW, ShadowEventCandidate
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.db import set_worker_session_factory
+from tripl.worker.tasks.metrics import catalog_sync as metrics_catalog_sync
 
 NOW = datetime(2026, 6, 10, 12, 0, tzinfo=UTC)
 
@@ -547,14 +548,16 @@ def _install_collector_fakes(
         "_resolve_collection_window",
         lambda *args, **kwargs: (datetime(2026, 1, 1, 10), datetime(2026, 1, 1, 11), False),
     )
-    monkeypatch.setattr(metrics, "analyze_cardinality", lambda *args, **kwargs: object())
+    monkeypatch.setattr(
+        metrics_catalog_sync, "analyze_cardinality", lambda *args, **kwargs: object()
+    )
 
     def fake_generate_events(*args: object, **kwargs: object) -> GenerationResult:
         with session_factory() as session:
             events = [session.get(Event, event_id) for event_id in event_ids]
             return _generation_result_for([event for event in events if event is not None])
 
-    monkeypatch.setattr(metrics, "generate_events", fake_generate_events)
+    monkeypatch.setattr(metrics_catalog_sync, "generate_events", fake_generate_events)
 
 
 def _coverage_pct(session: Session, scan_config_id: uuid.UUID) -> float:

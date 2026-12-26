@@ -18,12 +18,12 @@ from typing import Any
 
 import pytest
 
+from tripl.outbound import safe_http
 from tripl.services import (
     _settings_probe,
     embedding_service,
     llm_service,
     org_settings_service,
-    safe_http,
 )
 from tripl.services.app_settings_service import AiConfig
 

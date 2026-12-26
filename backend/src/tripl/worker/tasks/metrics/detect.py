@@ -15,8 +15,6 @@ from sqlalchemy import not_ as sa_not
 from sqlalchemy import or_ as sa_or
 from sqlalchemy import text as sa_text
 from sqlalchemy import tuple_ as sa_tuple
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import InstrumentedAttribute, Session
 
 from tripl.alert_confirmation import IMMEDIATE, notification_timings
@@ -37,6 +35,7 @@ from tripl.core.analyzers.anomaly_detector import (
     settling_buckets_for,
 )
 from tripl.core.bucketing import floor_to_bucket, to_utc
+from tripl.core.bulk_rows import delete_window, upsert
 from tripl.core.intervals import get_interval
 from tripl.event_monitoring import events_are_scored
 from tripl.metric_grid import MetricGrid, grid_population_filter, metric_grid_stmt, metric_grids
@@ -91,7 +90,7 @@ _FRACTIONAL_MIN_EXPECTED_COUNT = 1e-6
 ANOMALY_TRAILING_REEVAL_BUCKETS = 30
 # Default ingestion-settling allowance for the recalculation entrypoints: none.
 # The scan orchestrator owns the policy and passes its own allowance (see
-# ``tasks.ANOMALY_INGESTION_SETTLING``); callers that hand in an explicit,
+# ``source_freshness.load_settling_delay``); callers that hand in an explicit,
 # already-settled window (replays, tests, conformance harnesses) get the
 # historical behavior of scoring every bucket they asked for.
 NO_INGESTION_SETTLING = timedelta(0)
@@ -466,8 +465,6 @@ def _replace_scope_anomalies(
     delete_filters = [
         MetricAnomaly.scope_type == scope_type,
         MetricAnomaly.scope_ref == scope_ref,
-        MetricAnomaly.bucket >= evaluation_start,
-        MetricAnomaly.bucket < evaluation_end,
     ]
     # Ranges the detector declined to score rather than found clean.
     # An outage is announced ONCE, at the first flagged bucket at or after its
@@ -494,7 +491,7 @@ def _replace_scope_anomalies(
     )
     if hold_filter is not None:
         delete_filters.append(hold_filter)
-    session.execute(delete(MetricAnomaly).where(*delete_filters))
+    delete_window(session, MetricAnomaly, evaluation_start, evaluation_end, *delete_filters)
 
     rows: list[dict[str, object]] = []
     for anomaly in anomalies:
@@ -536,48 +533,30 @@ def _replace_scope_anomalies(
     # insert. We instead target the partial unique index
     # ``uq_metric_anomaly_metric_scope`` (scope_type, scope_ref, bucket) WHERE
     # scan_config_id IS NULL, which excludes the NULL column and so does conflict.
-    _updatable = [
-        "event_id",
-        "event_type_id",
-        "actual_count",
-        "expected_count",
-        "stddev",
-        "z_score",
-        "direction",
-        "effective_stddev",
-        "detector_kind",
-        "notification_timing",
-    ]
     null_scope = scan_config_id is None
-    if rows:
-        if session.bind is not None and session.bind.dialect.name == "sqlite":
-            sqlite_stmt = sqlite_insert(MetricAnomaly).values(rows)
-            if null_scope:
-                sqlite_stmt = sqlite_stmt.on_conflict_do_update(
-                    index_elements=["scope_type", "scope_ref", "bucket"],
-                    index_where=MetricAnomaly.scan_config_id.is_(None),
-                    set_={col: getattr(sqlite_stmt.excluded, col) for col in _updatable},
-                )
-            else:
-                sqlite_stmt = sqlite_stmt.on_conflict_do_update(
-                    index_elements=["scan_config_id", "scope_type", "scope_ref", "bucket"],
-                    set_={col: getattr(sqlite_stmt.excluded, col) for col in _updatable},
-                )
-            session.execute(sqlite_stmt)
-        else:
-            pg_stmt = pg_insert(MetricAnomaly).values(rows)
-            if null_scope:
-                pg_stmt = pg_stmt.on_conflict_do_update(
-                    index_elements=["scope_type", "scope_ref", "bucket"],
-                    index_where=MetricAnomaly.scan_config_id.is_(None),
-                    set_={col: getattr(pg_stmt.excluded, col) for col in _updatable},
-                )
-            else:
-                pg_stmt = pg_stmt.on_conflict_do_update(
-                    constraint="uq_metric_anomaly_scope_bucket",
-                    set_={col: getattr(pg_stmt.excluded, col) for col in _updatable},
-                )
-            session.execute(pg_stmt)
+    upsert(
+        session,
+        MetricAnomaly,
+        rows,
+        keys=(
+            ["scope_type", "scope_ref", "bucket"]
+            if null_scope
+            else ["scan_config_id", "scope_type", "scope_ref", "bucket"]
+        ),
+        index_where=MetricAnomaly.scan_config_id.is_(None) if null_scope else None,
+        update=[
+            "event_id",
+            "event_type_id",
+            "actual_count",
+            "expected_count",
+            "stddev",
+            "z_score",
+            "direction",
+            "effective_stddev",
+            "detector_kind",
+            "notification_timing",
+        ],
+    )
 
     return len(anomalies)
 
@@ -599,14 +578,14 @@ def _replace_scope_baselines(
     it has no band for. Upserted for the same reason the anomaly rows are — a
     manual replay can overlap a scheduled collection over the same window.
     """
-    session.execute(
-        delete(MetricBaseline).where(
-            MetricBaseline.scan_config_id == scan_config_id,
-            MetricBaseline.scope_type == scope_type,
-            MetricBaseline.scope_ref == scope_ref,
-            MetricBaseline.bucket >= evaluation_start,
-            MetricBaseline.bucket < evaluation_end,
-        )
+    delete_window(
+        session,
+        MetricBaseline,
+        evaluation_start,
+        evaluation_end,
+        MetricBaseline.scan_config_id == scan_config_id,
+        MetricBaseline.scope_type == scope_type,
+        MetricBaseline.scope_ref == scope_ref,
     )
     rows = [
         {
@@ -622,23 +601,13 @@ def _replace_scope_baselines(
         for baseline in baselines
         if evaluation_start <= baseline.bucket < evaluation_end
     ]
-    if not rows:
-        return
-    updatable = ["expected_count", "effective_stddev", "unflagged_reason"]
-    if session.bind is not None and session.bind.dialect.name == "sqlite":
-        sqlite_stmt = sqlite_insert(MetricBaseline).values(rows)
-        sqlite_stmt = sqlite_stmt.on_conflict_do_update(
-            index_elements=["scan_config_id", "scope_type", "scope_ref", "bucket"],
-            set_={col: getattr(sqlite_stmt.excluded, col) for col in updatable},
-        )
-        session.execute(sqlite_stmt)
-    else:
-        pg_stmt = pg_insert(MetricBaseline).values(rows)
-        pg_stmt = pg_stmt.on_conflict_do_update(
-            constraint="uq_metric_baseline_scope_bucket",
-            set_={col: getattr(pg_stmt.excluded, col) for col in updatable},
-        )
-        session.execute(pg_stmt)
+    upsert(
+        session,
+        MetricBaseline,
+        rows,
+        keys=["scan_config_id", "scope_type", "scope_ref", "bucket"],
+        update=["expected_count", "effective_stddev", "unflagged_reason"],
+    )
 
 
 # (scope_ref, breakdown column, breakdown value, is_other)
@@ -744,8 +713,6 @@ def _replace_scope_breakdown_anomalies(
         MetricBreakdownAnomaly.breakdown_value == breakdown_value,
         MetricBreakdownAnomaly.is_other.is_(is_other),
         MetricBreakdownAnomaly.kind == kind,
-        MetricBreakdownAnomaly.bucket >= evaluation_start,
-        MetricBreakdownAnomaly.bucket < evaluation_end,
     ]
     # Same exclusion, same reason as ``_replace_scope_anomalies``:
     # a count-shaped breakdown series goes through the identical outage collapse,
@@ -767,7 +734,9 @@ def _replace_scope_breakdown_anomalies(
     )
     if hold_filter is not None:
         delete_filters.append(hold_filter)
-    session.execute(delete(MetricBreakdownAnomaly).where(*delete_filters))
+    delete_window(
+        session, MetricBreakdownAnomaly, evaluation_start, evaluation_end, *delete_filters
+    )
 
     rows: list[dict[str, object]] = []
     for anomaly in anomalies:
@@ -801,41 +770,32 @@ def _replace_scope_breakdown_anomalies(
 
     # Idempotent insert — see _replace_scope_anomalies: concurrent runs over the
     # same window must not crash on uq_metric_breakdown_anomaly_scope_bucket_value.
-    _updatable = [
-        "event_id",
-        "event_type_id",
-        "actual_count",
-        "expected_count",
-        "stddev",
-        "z_score",
-        "direction",
-        "effective_stddev",
-        "detector_kind",
-    ]
-    if rows:
-        if session.bind is not None and session.bind.dialect.name == "sqlite":
-            sqlite_stmt = sqlite_insert(MetricBreakdownAnomaly).values(rows)
-            sqlite_stmt = sqlite_stmt.on_conflict_do_update(
-                index_elements=[
-                    "scan_config_id",
-                    "scope_type",
-                    "scope_ref",
-                    "breakdown_column",
-                    "breakdown_value",
-                    "is_other",
-                    "bucket",
-                    "kind",
-                ],
-                set_={col: getattr(sqlite_stmt.excluded, col) for col in _updatable},
-            )
-            session.execute(sqlite_stmt)
-        else:
-            pg_stmt = pg_insert(MetricBreakdownAnomaly).values(rows)
-            pg_stmt = pg_stmt.on_conflict_do_update(
-                constraint="uq_metric_breakdown_anomaly_scope_bucket_value",
-                set_={col: getattr(pg_stmt.excluded, col) for col in _updatable},
-            )
-            session.execute(pg_stmt)
+    upsert(
+        session,
+        MetricBreakdownAnomaly,
+        rows,
+        keys=[
+            "scan_config_id",
+            "scope_type",
+            "scope_ref",
+            "breakdown_column",
+            "breakdown_value",
+            "is_other",
+            "bucket",
+            "kind",
+        ],
+        update=[
+            "event_id",
+            "event_type_id",
+            "actual_count",
+            "expected_count",
+            "stddev",
+            "z_score",
+            "direction",
+            "effective_stddev",
+            "detector_kind",
+        ],
+    )
 
     return len(anomalies)
 
@@ -1975,6 +1935,17 @@ def _metric_current_grid_history_from(
     return max([to_utc(history_from), *starts])
 
 
+def _scope_switches(
+    project_settings: ProjectAnomalySettings, *, events: bool
+) -> tuple[tuple[str, bool], ...]:
+    """Each scan scope type with whether it is scored; ``events`` differs by pass."""
+    return (
+        (SCOPE_PROJECT_TOTAL, project_settings.detect_project_total),
+        (SCOPE_EVENT_TYPE, project_settings.detect_event_types),
+        (SCOPE_EVENT, events),
+    )
+
+
 def _recalculate_metric_anomalies(
     session: Session,
     config: ScanConfig,
@@ -2033,10 +2004,8 @@ def _recalculate_metric_anomalies(
     )
     anomalies_detected = 0
 
-    for scope_type, enabled in (
-        (SCOPE_PROJECT_TOTAL, project_settings.detect_project_total),
-        (SCOPE_EVENT_TYPE, project_settings.detect_event_types),
-        (SCOPE_EVENT, events_are_scored(project_settings)),
+    for scope_type, enabled in _scope_switches(
+        project_settings, events=events_are_scored(project_settings)
     ):
         if not enabled:
             stored: tuple[type[MetricAnomaly] | type[MetricBaseline], ...] = (
@@ -2044,13 +2013,13 @@ def _recalculate_metric_anomalies(
                 MetricBaseline,
             )
             for model in stored:
-                session.execute(
-                    delete(model).where(
-                        model.scan_config_id == config.id,
-                        model.scope_type == scope_type,
-                        model.bucket >= evaluation_start,
-                        model.bucket < evaluation_end,
-                    )
+                delete_window(
+                    session,
+                    model,
+                    evaluation_start,
+                    evaluation_end,
+                    model.scan_config_id == config.id,
+                    model.scope_type == scope_type,
                 )
             continue
 
@@ -2218,22 +2187,11 @@ def _recalculate_platform_parity_anomalies(
     history_from = _current_grid_history_from(config, history_from)
     detected = 0
 
-    scope_settings = (
-        (SCOPE_PROJECT_TOTAL, project_settings.detect_project_total),
-        (SCOPE_EVENT_TYPE, project_settings.detect_event_types),
-        (SCOPE_EVENT, project_settings.detect_events),
-    )
-    for scope_type, enabled in scope_settings:
+    for scope_type, enabled in _scope_switches(
+        project_settings, events=project_settings.detect_events
+    ):
+        # The breakdown pass has cleared a disabled scope's window, both kinds.
         if not enabled:
-            session.execute(
-                delete(MetricBreakdownAnomaly).where(
-                    MetricBreakdownAnomaly.scan_config_id == config.id,
-                    MetricBreakdownAnomaly.scope_type == scope_type,
-                    MetricBreakdownAnomaly.kind == MetricBreakdownAnomalyKind.parity,
-                    MetricBreakdownAnomaly.bucket >= evaluation_start,
-                    MetricBreakdownAnomaly.bucket < evaluation_end,
-                )
-            )
             continue
 
         keys = _breakdown_keys(
@@ -2376,19 +2334,17 @@ def _recalculate_metric_breakdown_anomalies(
     history_from = _current_grid_history_from(config, history_from)
     anomalies_detected = 0
 
-    for scope_type, enabled in (
-        (SCOPE_PROJECT_TOTAL, project_settings.detect_project_total),
-        (SCOPE_EVENT_TYPE, project_settings.detect_event_types),
-        (SCOPE_EVENT, project_settings.detect_events),
+    for scope_type, enabled in _scope_switches(
+        project_settings, events=project_settings.detect_events
     ):
         if not enabled:
-            session.execute(
-                delete(MetricBreakdownAnomaly).where(
-                    MetricBreakdownAnomaly.scan_config_id == config.id,
-                    MetricBreakdownAnomaly.scope_type == scope_type,
-                    MetricBreakdownAnomaly.bucket >= evaluation_start,
-                    MetricBreakdownAnomaly.bucket < evaluation_end,
-                )
+            delete_window(
+                session,
+                MetricBreakdownAnomaly,
+                evaluation_start,
+                evaluation_end,
+                MetricBreakdownAnomaly.scan_config_id == config.id,
+                MetricBreakdownAnomaly.scope_type == scope_type,
             )
             continue
 

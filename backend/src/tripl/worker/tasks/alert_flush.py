@@ -77,11 +77,11 @@ from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.services.active_org_scope import in_active_org
+from tripl.services.alerting.candidates import build_event_type_by_event_id
 from tripl.worker.db import _get_sync_session
 from tripl.worker.registry import worker_task
-from tripl.worker.tasks.metrics.alert_payload import _build_event_type_by_event_id
 from tripl.worker.tasks.metrics.dispatch import (
-    _create_deliveries,
+    _create_delivery,
     _suppressed_correlation_group_ids,
 )
 from tripl.worker.tasks.metrics.urls import _get_project_slug
@@ -303,7 +303,7 @@ def _build_digest(
         # the rest and a mute silences what it caught instead of releasing it in
         # the first digest after the mute lapses.
         #
-        # ``dispatch._prepare_alert_deliveries`` holds the immediate path's twin
+        # ``dispatch.dispatch_candidates_for_rule`` holds the immediate path's twin
         # of the mute check; between them they are the worker's only readers of
         # ``AlertRule.muted_until``.
         if not rule.enabled:
@@ -347,7 +347,7 @@ def _build_digest(
             )
             for row in live
         ]
-        event_type_by_event_id = _build_event_type_by_event_id(session, list(latest))
+        event_type_by_event_id = build_event_type_by_event_id(session, latest)
         before = len(live)
         live = [
             row
@@ -367,8 +367,8 @@ def _build_digest(
             continue
 
         candidates: list[AlertMatchCandidate] = [_rehydrate(row) for row in live]
-        delivery_ids.extend(
-            _create_deliveries(
+        delivery_ids.append(
+            _create_delivery(
                 session,
                 config,
                 project_slug=project_slug,
@@ -384,8 +384,7 @@ def _build_digest(
                 # come from however many collections happened in the window —
                 # so it claims none.
                 scan_job_id=None,
-                # One delivery, so one message and one AI note over everything.
-                chunk_items=False,
+                digest=True,
                 # The collection that last wrote each line's numbers scored
                 # them; the flush only ships them. ``updated_at`` is stamped
                 # by hand on every upsert that changes the row, and on insert
@@ -417,12 +416,10 @@ def _dispatch_digest(
     """Send this destination's flushed deliveries as one message, or as N.
 
     Combining is decided by the number of DISTINCT RULES, never by the number
-    of deliveries. ``_delivery_chunks`` already splits ONE rule's matches into
-    several AlertDelivery rows for a channel with a per-message item cap, and
-    bundling those back together would stack two "N alerts" banners for the
-    same rule in one message — while re-doing the split the chunking exists to
-    avoid. One rule therefore always keeps the ordinary per-delivery path,
-    byte-identical to an immediate send.
+    of deliveries. The flush mints one AlertDelivery per (rule, scan config), so
+    one rule watching two scans has two, and bundling those would stack two
+    "N alerts" banners for the same rule in one message. One rule therefore
+    always keeps the ordinary per-delivery path.
     """
     destination = session.get(AlertDestination, destination_id)
     rule_ids = set(

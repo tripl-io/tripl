@@ -20,17 +20,17 @@ the same defect as loading too little pointed the other way: a replay that is
 louder than the pipeline is just as unusable as one that is quieter.
 
 One family here was never about loading. ``project_total`` always reached the
-replay and was never NAMED in it: ``_build_scope_name_map`` resolved every other
+replay and was never NAMED in it: ``build_alert_scope_names`` resolved every other
 scope and had no branch for the one nearly every rule carries, so the preview
 labelled those rows with a raw scan-config uuid where the delivered message says
-"All events". Its two tests sit between the loading tests and the renderer ones
+"All events". Its test sits between the loading tests and the renderer ones
 because the defect belongs to neither group.
 
 The last three tests are not about loading at all. They are about what the two
 newly reachable families SAY, and they render one release regression through
 both production renderers and compare the whole item. That is where the
 preview's hard-coded ``"expected_basis": ""`` shows up, and with it the LAST of
-``window_from``'s three hops, ``alerting_rendering._drift_facts`` — those were
+``window_from``'s three hops, ``alerting_rendering.drift_facts`` — those were
 the last two places the preview and the send disagreed about a firing
 (a later fix closed the other two). They cannot show the first two hops:
 they hand-build both objects, so that a firing the service ACTUALLY emits
@@ -43,7 +43,6 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Any
 
 import pytest
 from httpx import AsyncClient
@@ -79,10 +78,8 @@ from tripl.models.variable import Variable
 from tripl.models.variable_value_drift import VariableValueDrift
 from tripl.schemas.alerting import SimulatedRuleFiring
 from tripl.services.alerting_rendering import render_firing_item
-from tripl.services.alerting_service import _build_scope_name_map
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks.alerts_messages import _build_items_text
-from tripl.worker.tasks.metrics.alert_payload import _build_alert_scope_names
 
 _EVENT_NAME = "checkout:completed"
 _VARIABLE_NAME = "tier"
@@ -312,7 +309,7 @@ async def _replay(
 
 # ---------------------------------------------------------------------------
 # Variable-value drift: the family that reaches the replay through
-# ``_load_variable_value_drift_candidates``.
+# ``load_variable_value_drift_candidates``.
 # ---------------------------------------------------------------------------
 
 
@@ -322,7 +319,7 @@ async def test_a_value_drift_the_pipeline_delivers_now_reaches_the_replay(
 ) -> None:
     """The headline case, asserted through every number the response reports.
 
-    Live dispatch delivers this row: ``signals._get_active_variable_value_drift_candidates``
+    Live dispatch delivers this row: ``candidates.load_variable_value_drift_candidates``
     selects it, and ``rule_matches_anomaly`` admits it because
     ``include_variable_value_drifts`` is on and the drift scopes bypass the
     numeric thresholds. The replay returned nothing at all about it.
@@ -333,7 +330,7 @@ async def test_a_value_drift_the_pipeline_delivers_now_reaches_the_replay(
     that moved only ``firings`` would be a different bug.
 
     ``scope_name`` reverts separately. Drop the ``SCOPE_VARIABLE_VALUE_DRIFT``
-    branch from ``_build_scope_name_map`` and the caller's fallback names the
+    branch from ``build_alert_scope_names`` and the caller's fallback names the
     firing after its ``scope_ref``, which is the drift ROW's uuid — the
     "variable_value_drift <uuid>" the operator would have had to decode.
     """
@@ -421,7 +418,7 @@ async def test_a_value_drift_no_scan_can_reach_stays_out_of_the_replay(
     a row behind.
 
     Drop ``VariableValueDrift.scan_config_id.is_not(None)`` from
-    ``_load_variable_value_drift_candidates`` and ``anomalies_considered``
+    ``load_variable_value_drift_candidates`` and ``anomalies_considered``
     becomes 1 and the firing appears — a replay LOUDER than the pipeline it
     predicts, which fails the operator the same way the silence did.
     """
@@ -471,7 +468,7 @@ async def test_an_excluded_variable_replays_as_quietly_as_it_alerts(
 # ---------------------------------------------------------------------------
 # Schema drift: the family the replay could always LOAD, and loaded too much of.
 #
-# Nothing here is about reachability — ``_load_schema_drift_candidates`` has
+# Nothing here is about reachability — ``load_schema_drift_candidates`` has
 # shipped since the schema scope did. It is about the one predicate it lacked:
 # the live loader selects ``SchemaDrift.scan_config_id == config.id``, so the
 # orphan rows a scan deletion leaves behind (``ondelete="SET NULL"``) are
@@ -488,8 +485,8 @@ async def test_a_schema_drift_the_pipeline_delivers_now_reaches_the_replay(
     """The control that keeps the orphan test below from passing vacuously.
 
     Identical seed, one field flipped: this drift still points at its scan, so
-    ``signals._get_active_schema_drift_candidates`` selects it and the replay
-    must too. It also pins the scope NAME, because ``_build_scope_name_map``
+    ``candidates.load_schema_drift_candidates`` selects it and the replay
+    must too. It also pins the scope NAME, because ``build_alert_scope_names``
     resolves a schema drift through the event TYPE the drift row carries — the
     ref is the drift's own id, which would be an unreadable uuid on its own.
     """
@@ -529,7 +526,7 @@ async def test_a_schema_drift_no_scan_can_reach_stays_out_of_the_replay(
     ``status="open"`` until the 30-day prune.
 
     Drop ``SchemaDrift.scan_config_id.is_not(None)`` from
-    ``_load_schema_drift_candidates`` and ``anomalies_considered`` becomes 1 and
+    ``load_schema_drift_candidates`` and ``anomalies_considered`` becomes 1 and
     the firing reappears — the operator tunes a rule against pages the pipeline
     will never send, which is the same defect as the silence already
     filed, pointed the other way. The test above is the proof this one is not
@@ -554,7 +551,7 @@ async def test_a_schema_drift_no_scan_can_reach_stays_out_of_the_replay(
 
 # ---------------------------------------------------------------------------
 # Release regressions: the family that reaches the replay through
-# ``_load_release_regression_candidates``.
+# ``load_release_regression_candidates``.
 # ---------------------------------------------------------------------------
 
 
@@ -574,7 +571,7 @@ async def test_a_release_regression_the_pipeline_delivers_now_reaches_the_replay
       ``expected=715.7 (adoption-adjusted)`` about the same firing;
     * drop ``window_from`` at ANY of its three hops — the loader's candidate,
       ``simulate_rule``'s ``SimulatedRuleFiring(...)``, or
-      ``alerting_rendering._drift_facts`` — and the rollout-overlap clause
+      ``alerting_rendering.drift_facts`` — and the rollout-overlap clause
       vanishes from the preview alone, because
       ``alert_templates._format_window_span`` is written to return None rather
       than to fail. The middle hop is the only one no other test covers:
@@ -583,7 +580,7 @@ async def test_a_release_regression_the_pipeline_delivers_now_reaches_the_replay
 
     ``scope_name`` is the fourth: a release regression's ``scope_ref`` IS the
     underlying event's id, so without the borrow branch in
-    ``_build_scope_name_map`` the row is named by a raw uuid.
+    ``build_alert_scope_names`` the row is named by a raw uuid.
     """
     slug = "b4-158-release-regression"
     ids = await _seed_replay_project(client, slug, seed_value_drift=False)
@@ -638,7 +635,7 @@ async def test_a_scan_with_no_version_column_replays_no_regressions(
 ) -> None:
     """The live short-circuit, mirrored rather than assumed.
 
-    ``signals._get_active_release_regression_candidates`` returns ``{}`` before
+    ``candidates.load_release_regression_candidates`` returns nothing before
     it queries when the scan has no ``app_version_column``, and rows OUTLIVE the
     setting: nothing purges them when an operator clears the column, so "no rows
     exist anyway" is not a substitute for asking. Drop the two
@@ -851,7 +848,7 @@ async def test_the_replay_names_a_project_total_firing_the_way_the_send_does(
 ) -> None:
     """The scope most rules carry, and the one the name map never resolved.
 
-    ``_build_scope_name_map`` resolved event, event type, schema drift,
+    ``build_alert_scope_names`` resolved event, event type, schema drift,
     distribution drift, value drift, release regression and metric — every
     family except this one. Its ``scope_ref`` is the scan config's uuid, so with
     no branch for it the caller's ``scope_names.get(..., anomaly.scope_ref)``
@@ -863,7 +860,7 @@ async def test_the_replay_names_a_project_total_firing_the_way_the_send_does(
     unreadable — the Scope column asked them to decode a uuid to know which scan
     a row was about.
 
-    Delete the project-total seed from ``_build_scope_name_map`` and the two
+    Delete the project-total seed from ``build_alert_scope_names`` and the two
     assertions redden together: ``scope_name`` reads back the scan uuid, and that
     uuid appears in ``rendered_message`` where "All events" belongs.
     """
@@ -892,55 +889,6 @@ async def test_the_replay_names_a_project_total_firing_the_way_the_send_does(
     assert str(scan_id) not in message
 
 
-@pytest.mark.asyncio
-async def test_both_scope_name_builders_spell_the_project_total_label_alike() -> None:
-    """The literal is written twice, so it is pinned in one place.
-
-    ``alert_payload._build_alert_scope_names`` (send) and
-    ``alerting_service._build_scope_name_map`` (preview) each carry their own
-    ``"All events"``: the live one lives in the worker package and the two share
-    no leaf to import a constant from, the same situation
-    ``alerting_rendering._ADOPTION_ADJUSTED_LABEL`` is in and is pinned the same
-    way. One candidate through both builders, whole maps compared — retype
-    either spelling and this reddens instead of production.
-
-    Neither builder queries anything for a candidate with no event, no event type
-    and a non-metric scope, which is what lets both run without a session.
-    ``_NoSession`` turns a query added later into a stated failure rather than an
-    ``AttributeError`` on ``None``.
-    """
-
-    class _NoSession:
-        def __getattr__(self, name: str) -> object:
-            raise AssertionError(
-                f"a project-total candidate must not need session.{name}: it is named "
-                "by a constant, not resolved from a row"
-            )
-
-    scope_ref = str(uuid.uuid4())
-    anomaly = MetricAnomaly(
-        id=uuid.uuid4(),
-        scan_config_id=uuid.uuid4(),
-        scope_type=MetricScopeType.project_total.value,
-        scope_ref=scope_ref,
-        event_id=None,
-        event_type_id=None,
-        bucket=datetime(2026, 9, 12, 19, tzinfo=UTC),
-        actual_count=4800.0,
-        expected_count=1200.0,
-        stddev=120.0,
-        z_score=6.0,
-        direction="spike",
-    )
-    session: Any = _NoSession()
-
-    previewed = await _build_scope_name_map(session, [anomaly])
-    delivered = _build_alert_scope_names(session, [anomaly])
-
-    assert previewed == delivered
-    assert previewed == {(MetricScopeType.project_total.value, scope_ref): "All events"}
-
-
 # ---------------------------------------------------------------------------
 # What the newly reachable families SAY. Pure renderers — no DB, no network.
 # ---------------------------------------------------------------------------
@@ -961,7 +909,7 @@ def _release_regression_pair(
 
     Setting it by hand is also the LIMIT of what the three renderer tests below
     can prove. None of them calls ``simulate_rule`` at all, so the only hop they
-    exercise is ``alerting_rendering._drift_facts``: revert
+    exercise is ``alerting_rendering.drift_facts``: revert
     ``SimulatedRuleFiring(window_from=...)`` in ``simulate_rule`` and every one
     of them still prints the clause. The API test above is what covers that hop
     and the loader's.
@@ -1011,8 +959,8 @@ def test_the_preview_words_a_release_regression_the_way_the_send_does(
 
     * restore ``"expected_basis": ""`` and the delivered side carries
       "(adoption-adjusted)" while the preview does not;
-    * remove ``window_from=firing.window_from`` from
-      ``alerting_rendering._drift_facts`` and the delivered side carries "over
+    * remove ``window_from=line.window_from`` from
+      ``alerting_rendering.drift_facts`` and the delivered side carries "over
       the 51h rollout overlap" while the preview does not.
 
     MarkdownV2 rides along because both strings are escaped as a WHOLE, once, on

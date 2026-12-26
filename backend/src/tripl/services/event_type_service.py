@@ -188,7 +188,8 @@ async def delete_event_type(
     slug: str,
     event_type_id: uuid.UUID,
     branch_id: uuid.UUID | None = None,
-) -> None:
+) -> str:
+    """Returns the deleted row's name, for the audit trail."""
     is_main = branch_id is None
     et = await get_event_type(session, slug, event_type_id, branch_id)
     project_id = et.project_id
@@ -236,6 +237,7 @@ async def delete_event_type(
     # Same door for the events' discussions: on a branch, a row whose main twin
     # shows its thread hands it over before the cascade.
     await rescue_branch_event_threads(session, project_id=project_id, event_ids=doomed_event_ids)
+    name = et.name
     await session.delete(et)
     await session.commit()
     await reindex_project_branch(
@@ -247,3 +249,4 @@ async def delete_event_type(
     if is_main:
         await cache.delete_prefix(cache.prefix_event_types(project_id))
         await cache.delete_prefix(cache.prefix_projects())
+    return name

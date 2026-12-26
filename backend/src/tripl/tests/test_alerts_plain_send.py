@@ -1,24 +1,23 @@
-"""The plain send (``worker.tasks.alerts_plain``): one message, no alert behind it.
+"""The plain send (``outbound.plain``): one message, no alert behind it.
 
 The destination's Test button and an extension's notices (Enterprise
 escalations) share it, so a channel added to tripl reaches both, and the checks
 a delivery makes before the request (validators, the private-host re-check)
-hold for both. Nothing here opens a socket: the channel wrappers on
-``worker.tasks.alerts`` are replaced, which is the seam this send uses too.
+hold for both. Nothing here opens a socket: ``outbound.http`` and
+``outbound.smtp.send`` are replaced.
 """
 
 from __future__ import annotations
 
-import uuid
 from typing import Any
 
 import pytest
 
 from tripl.crypto import encrypt_value
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
-from tripl.worker.tasks import alerts, alerts_plain
-from tripl.worker.tasks.alerts_plain import ChannelTarget, PlainMessage, send_plain_message
-from tripl.worker.tasks.alerts_teams import build_teams_plain_message
+from tripl.outbound import plain
+from tripl.outbound.plain import ChannelTarget, PlainMessage, send_plain_message
+from tripl.outbound.teams import build_teams_plain_message
 
 ROUTING_KEY = "R0uT1nGkEy0123456789abcdefABCDEF"
 
@@ -37,9 +36,7 @@ def _message(**overrides: Any) -> PlainMessage:
 def test_every_outside_channel_has_a_sender() -> None:
     # A new destination type must be wired here, or the Test button and every
     # extension notice refuse it; only the local demo sink has nothing to reach.
-    assert set(alerts_plain._SENDERS) == set(AlertDestinationType) - {
-        AlertDestinationType.demo_sink
-    }
+    assert set(plain._SENDERS) == set(AlertDestinationType) - {AlertDestinationType.demo_sink}
 
 
 def test_a_demo_sink_is_refused() -> None:
@@ -50,7 +47,6 @@ def test_a_demo_sink_is_refused() -> None:
 
 
 def test_from_destination_decrypts_the_stored_secrets() -> None:
-    org_id = uuid.uuid4()
     destination = AlertDestination(
         type=AlertDestinationType.webhook,
         name="Hook",
@@ -60,7 +56,7 @@ def test_from_destination_decrypts_the_stored_secrets() -> None:
         pagerduty_routing_key_encrypted=None,
     )
 
-    target = ChannelTarget.from_destination(destination, organization_id=org_id)
+    target = ChannelTarget.from_destination(destination)
 
     assert target.destination_type == "webhook"
     assert target.destination_name == "Hook"
@@ -68,18 +64,18 @@ def test_from_destination_decrypts_the_stored_secrets() -> None:
     assert target.webhook_header_name == "X-Secret"
     assert target.webhook_header_value == "s3cret"
     assert target.pagerduty_routing_key is None
-    assert target.organization_id == org_id
 
 
 def test_pagerduty_events_go_out_in_order_with_the_destinations_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    sent: list[tuple[dict[str, object], str]] = []
-    monkeypatch.setattr(
-        alerts,
-        "_send_pagerduty_event",
-        lambda body, *, routing_key: sent.append((body, routing_key)),
-    )
+    sent: list[dict[str, object]] = []
+
+    def accept(_url: str, body: dict[str, object]) -> tuple[int, None]:
+        sent.append(body)
+        return 202, None
+
+    monkeypatch.setattr("tripl.outbound.http.post_json_with_status", accept)
     target = ChannelTarget(
         destination_type="pagerduty", destination_name="On call", pagerduty_routing_key=ROUTING_KEY
     )
@@ -91,23 +87,16 @@ def test_pagerduty_events_go_out_in_order_with_the_destinations_key(
 
     send_plain_message(target, _message(pagerduty_events=events))
 
-    assert [(body["event_action"], body["routing_key"], key) for body, key in sent] == [
-        ("trigger", ROUTING_KEY, ROUTING_KEY),
-        ("resolve", ROUTING_KEY, ROUTING_KEY),
+    assert [(body["event_action"], body["routing_key"]) for body in sent] == [
+        ("trigger", ROUTING_KEY),
+        ("resolve", ROUTING_KEY),
     ]
 
 
 def test_each_channel_gets_its_own_shape_of_the_message(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[tuple[str, Any]] = []
+    posted: list[dict[str, Any]] = []
     monkeypatch.setattr(
-        alerts,
-        "_send_slack_message",
-        lambda url, text, *, message_format: calls.append(("slack", text)),
-    )
-    monkeypatch.setattr(
-        alerts,
-        "_send_linear_issue",
-        lambda **kwargs: calls.append(("linear", (kwargs["title"], kwargs["label_ids"]))),
+        "tripl.outbound.http.post_json", lambda _url, body, headers=None: posted.append(body)
     )
     message = _message()
 
@@ -130,12 +119,15 @@ def test_each_channel_gets_its_own_shape_of_the_message(monkeypatch: pytest.Monk
         message,
     )
 
-    assert calls == [("slack", "Body"), ("linear", ("Subject", ["l-1", "l-2"]))]
+    slack, linear = posted
+    assert slack == {"text": "Body", "mrkdwn": False}
+    issue = linear["variables"]["input"]
+    assert (issue["title"], issue["labelIds"]) == ("Subject", ["l-1", "l-2"])
 
 
 def test_a_validators_own_message_comes_through(monkeypatch: pytest.MonkeyPatch) -> None:
     # The Test dialog shows it as it is, so it is not wrapped.
-    monkeypatch.setattr(alerts, "_send_slack_message", lambda *a, **k: pytest.fail("sent"))
+    monkeypatch.setattr("tripl.outbound.http.post_json", lambda *a, **k: pytest.fail("sent"))
     target = ChannelTarget(
         destination_type="slack", destination_name="Ops", webhook_url="http://example.com/hook"
     )
@@ -144,8 +136,8 @@ def test_a_validators_own_message_comes_through(monkeypatch: pytest.MonkeyPatch)
         send_plain_message(target, _message())
 
 
-def test_an_email_with_no_organization_borrows_no_relay(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(alerts, "_send_email_message", lambda **_k: pytest.fail("sent"))
+def test_an_email_with_no_relay_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("tripl.outbound.smtp.send", lambda **_k: pytest.fail("sent"))
     target = ChannelTarget(
         destination_type="email", destination_name="Ops", email_recipients="ops@example.com"
     )

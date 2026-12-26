@@ -23,7 +23,7 @@ warehouse.
   the worker's OWN ``_resolve_fact_operand_query`` (fed the very config dict a
   save would persist) and executes the result, bounded to one row.
 * ``preview_metric_series`` is the series dry run for the two kinds that have
-  no SELECT of their own: a ``fact`` draft runs the collector's own
+  no SELECT of their own: a ``fact`` draft runs one
   ``_aggregate_fact_window`` per operand over the last closed buckets
   (``fact_series_preview_window``), and an ``event_composition`` draft
   composes the already-collected event counts of one scan grid with the
@@ -669,11 +669,10 @@ def _run_fact_series(
     time_from: datetime,
     time_to: datetime,
 ) -> list[dict[datetime, float]]:
-    """Aggregate each operand over one window with the collector's own function.
+    """Aggregate each operand over one window with the collector's guards.
 
     Runs in a worker thread (sync warehouse drivers). Each operand gets its own
-    adapter and its own introspection of the RAW fact SQL, exactly as
-    ``_collect_fact_single`` / ``_collect_fact_ratio`` arm theirs, so the
+    adapter and its own introspection of the RAW fact SQL, so the
     measure and condition columns are checked against what the warehouse
     returns today rather than what was recorded when the table was saved.
     """
@@ -684,7 +683,7 @@ def _run_fact_series(
         adapter = _connect(ds)
         try:
             allowed_columns = {column.name for column in adapter.get_columns(fact_table.sql)}
-            values, _base_query, _measure = _aggregate_fact_window(
+            values = _aggregate_fact_window(
                 adapter,
                 fact_table=fact_table,
                 operand=operand,

@@ -30,6 +30,7 @@ from tripl.services._plan_branch_merge_state import (
 from tripl.services._plan_merge_slots import merge_slots
 from tripl.services.plan_branch_conflicts import main_keeps
 from tripl.services.plan_branch_service import _load_for_branch
+from tripl.services.plan_entity_columns import columns_from_row, columns_to_merge, copied
 from tripl.services.scan_config_lookup import (
     name_format_conflict_detail,
     scan_configs_blocking_field_removals,
@@ -116,20 +117,6 @@ async def apply_field_definitions(ctx: MergeContext, event_types: MergedEventTyp
     main_et_name_to_id = event_types.main_et_name_to_id
     branch_et_id_to_name = event_types.branch_et_id_to_name
     main_field_by_key: dict[tuple[str, str], uuid.UUID] = {}
-    field_attrs = (
-        "display_name",
-        "field_type",
-        "is_required",
-        "enum_options",
-        "description",
-        "order",
-        "sensitivity",
-        "contract_required_max_null_rate",
-        "contract_regex",
-        "contract_min_value",
-        "contract_max_value",
-        "contract_max_bad_rate",
-    )
     main_et_by_id = {event_type.id: event_type for event_type in main_ets_after}
     main_fields = list(
         (
@@ -168,14 +155,13 @@ async def apply_field_definitions(ctx: MergeContext, event_types: MergedEventTyp
                 m_fd = FieldDefinition(id=uuid.uuid4(), event_type_id=m_et_id, name=field_name)
                 session.add(m_fd)
                 main_fields_by_key[key] = m_fd
-            for attr in field_attrs:
+            for column in columns_to_merge("field_definition"):
+                attr = column.name
                 if main_existed and main_keeps(attr, base_fd, getattr(m_fd, attr)):
                     continue
                 branch_value = getattr(b_fd, attr)
                 if base_fd is None or branch_value != base_fd.get(attr):
-                    if attr == "enum_options":
-                        branch_value = list(branch_value) if branch_value else None
-                    setattr(m_fd, attr, branch_value)
+                    setattr(m_fd, attr, copied(column, branch_value))
         for field_name in set(base_fields) - set(branch_fields):
             m_fd = main_fields_by_key.pop((et_name, field_name), None)
             if m_fd is not None:
@@ -209,29 +195,17 @@ async def apply_meta_fields(ctx: MergeContext) -> MergedMetaFields:
     main_mf_by_name = {mf.name: mf for mf in main_mfs}
     branch_mf_by_name = {mf.name: mf for mf in branch_mfs}
     base_mf_by_name = {mf["name"]: mf for mf in ctx.base_payload.get("meta_fields", [])}
-    meta_attrs = (
-        "display_name",
-        "field_type",
-        "is_required",
-        "allow_multiple",
-        "enum_options",
-        "default_value",
-        "link_template",
-        "order",
-        "sensitivity",
-    )
     for name, b_mf in branch_mf_by_name.items():
         m_mf = main_mf_by_name.get(name)
         if m_mf is not None:
             base_mf = base_mf_by_name.get(name)
-            for attr in meta_attrs:
+            for column in columns_to_merge("meta_field"):
+                attr = column.name
                 if main_keeps(attr, base_mf, getattr(m_mf, attr)):
                     continue
                 branch_value = getattr(b_mf, attr)
                 if base_mf is None or branch_value != base_mf.get(attr):
-                    if attr == "enum_options":
-                        branch_value = list(branch_value) if branch_value else None
-                    setattr(m_mf, attr, branch_value)
+                    setattr(m_mf, attr, copied(column, branch_value))
         else:
             if name in base_mf_by_name:
                 continue
@@ -240,16 +214,7 @@ async def apply_meta_fields(ctx: MergeContext) -> MergedMetaFields:
                     id=uuid.uuid4(),
                     project_id=project_id,
                     branch_id=main_branch_id,
-                    name=b_mf.name,
-                    display_name=b_mf.display_name,
-                    field_type=b_mf.field_type,
-                    is_required=b_mf.is_required,
-                    allow_multiple=b_mf.allow_multiple,
-                    enum_options=list(b_mf.enum_options) if b_mf.enum_options else None,
-                    default_value=b_mf.default_value,
-                    link_template=b_mf.link_template,
-                    order=b_mf.order,
-                    sensitivity=b_mf.sensitivity,
+                    **columns_from_row("meta_field", b_mf),
                 )
             )
     for name, m_mf in list(main_mf_by_name.items()):
@@ -366,10 +331,10 @@ async def apply_relations(
             if base_relation is not None and relation_slot.branch_known:
                 await session.delete(m_rel)
             continue
-        if base_relation is None or b_rel.relation_type != base_relation.get("relation_type"):
-            m_rel.relation_type = b_rel.relation_type
-        if base_relation is None or b_rel.description != base_relation.get("description"):
-            m_rel.description = b_rel.description
+        for column in columns_to_merge("relation"):
+            branch_value = getattr(b_rel, column.name)
+            if base_relation is None or branch_value != base_relation.get(column.name):
+                setattr(m_rel, column.name, copied(column, branch_value))
     for b_rel in relation_slots.created:
         src_et_name, _src_field_name, tgt_et_name, _tgt_field_name = relation_key(
             b_rel, branch_et_id_to_name, branch_fd_id_to_key
@@ -383,7 +348,6 @@ async def apply_relations(
                 target_event_type_id=main_et_name_to_id[tgt_et_name],
                 source_field_id=main_field_by_key[branch_fd_id_to_key[b_rel.source_field_id]],
                 target_field_id=main_field_by_key[branch_fd_id_to_key[b_rel.target_field_id]],
-                relation_type=b_rel.relation_type,
-                description=b_rel.description,
+                **columns_from_row("relation", b_rel),
             )
         )

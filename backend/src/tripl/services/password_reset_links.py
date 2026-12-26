@@ -48,6 +48,7 @@ from tripl.models.domain_enums import OrganizationRole
 from tripl.models.organization import OrganizationMember
 from tripl.models.user import User
 from tripl.services import audit_service, auth_service, platform_admins, user_service
+from tripl.services.domain_errors import DomainError
 
 OWN_ACCOUNT = (
     "You can't create a password reset link for your own account. Ask another owner or admin."
@@ -57,17 +58,22 @@ ANOTHER_ORGANIZATION = (
     "password reset link for it."
 )
 PLATFORM_ADMIN = "Only a platform admin can create a password reset link for a platform admin."
-UNVERIFIED = (
-    "This account has not verified its email address, so its password can only be reset by email."
-)
 
 
-class ResetLinkForbiddenError(Exception):
+class ResetLinkForbiddenError(DomainError):
     """The caller may not hand this account a reset link; the message says why."""
 
+    status_code = 403
 
-class UnverifiedAccountError(Exception):
+
+class UnverifiedAccountError(DomainError):
     """The account has not verified its address, so no link is handed over for it."""
+
+    status_code = 409
+    detail = (
+        "This account has not verified its email address, so its password can only be reset "
+        "by email."
+    )
 
 
 @dataclass(frozen=True)
@@ -120,7 +126,7 @@ async def issue_for_member(
 ) -> IssuedResetLink:
     """Mint a reset link for ``user_id``, a member of ``org_id``, on ``actor``'s word. Commits.
 
-    Raises :class:`LookupError` when ``user_id`` is not a member of ``org_id``,
+    Raises ``user_service.MemberNotFoundError`` when ``user_id`` is not a member of ``org_id``,
     ``user_service.OwnerManagementError`` when the actor does not manage them
     there (no longer an owner or admin, or an admin and the member an owner),
     :class:`ResetLinkForbiddenError` for the actor's own account, a member of an
@@ -136,7 +142,7 @@ async def issue_for_member(
 
     target_role = target_roles.get(org_id)
     if target_role is None:
-        raise LookupError(user_id)
+        raise user_service.MemberNotFoundError
     if user_id == actor.id:
         raise ResetLinkForbiddenError(OWN_ACCOUNT)
     if not _manages(actor_roles.get(org_id), target_role):
@@ -146,11 +152,11 @@ async def issue_for_member(
 
     target = await session.get(User, user_id)
     if target is None:  # pragma: no cover - the membership row references the user
-        raise LookupError(user_id)
+        raise user_service.MemberNotFoundError
     if target.is_platform_admin and not actor.is_platform_admin:
         raise ResetLinkForbiddenError(PLATFORM_ADMIN)
     if target.email_verified_at is None:
-        raise UnverifiedAccountError(UNVERIFIED)
+        raise UnverifiedAccountError
 
     raw_token, expires_at = await session.run_sync(
         auth_service.stage_password_reset_token, target.id, issued_by_id=actor.id

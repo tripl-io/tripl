@@ -26,7 +26,7 @@ from tripl.models.project_member import ProjectMember
 from tripl.models.user import User
 from tripl.models.user_notification_prefs import UserNotificationPrefs
 from tripl.services import app_settings_service
-from tripl.worker.tasks import alerts, notification_email
+from tripl.worker.tasks import notification_email
 
 BASE_URL = "https://tripl.example.com"
 
@@ -65,7 +65,7 @@ def outbox(monkeypatch: pytest.MonkeyPatch, sync_session_factory: sessionmaker[S
             raise OSError("relay refused")
         box.emails.append(kwargs)
 
-    monkeypatch.setattr(alerts, "_send_email_message", _send)
+    monkeypatch.setattr("tripl.outbound.smtp.send", _send)
     monkeypatch.setattr(
         app_settings_service,
         "get_email_config_sync",
@@ -374,7 +374,7 @@ def test_digest_mails_each_organization_through_its_own_relay(
     result = notification_email.send_notification_digest.run("daily")
 
     assert result["sent"] == 1
-    assert [mail["smtp_host"] for mail in outbox.emails] == ["default-relay.example.com"]
+    assert [mail["relay"].smtp_host for mail in outbox.emails] == ["default-relay.example.com"]
     assert "Here" in str(outbox.emails[0]["body"])
     assert "There" not in str(outbox.emails[0]["body"])
     assert _emailed(sync_session_factory, here) is not None
@@ -383,7 +383,7 @@ def test_digest_mails_each_organization_through_its_own_relay(
     # The other organization sets its relay: its row goes out through it, alone.
     relays[other_org] = "other-relay.example.com"
     notification_email.send_notification_digest.run("daily")
-    assert [mail["smtp_host"] for mail in outbox.emails] == [
+    assert [mail["relay"].smtp_host for mail in outbox.emails] == [
         "default-relay.example.com",
         "other-relay.example.com",
     ]

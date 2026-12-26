@@ -22,9 +22,8 @@ DEFAULT_MIN_EXPECTED_COUNT = 50
 DEFAULT_RECENT_SIGNAL_WINDOW_HOURS = 24
 
 # Wall-clock allowance for the warehouse to finish delivering a bucket before
-# its value is scored. 120 minutes is the historical module constant
-# ``worker.tasks.metrics.tasks.ANOMALY_INGESTION_SETTLING``, kept as the default
-# so behaviour is unchanged until a project opts into a different allowance.
+# its value is scored. ``services.source_freshness.DEFAULT_SETTLING`` is built
+# from it, for a project that stores no allowance of its own.
 # 0 disables the hold-back entirely (score every collected bucket immediately).
 DEFAULT_ANOMALY_INGESTION_SETTLING_MINUTES = 120
 

@@ -19,11 +19,14 @@ from tripl.models.metric_breakdown_anomaly import MetricBreakdownAnomaly
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob, ScanJobStatus
+from tripl.services.source_freshness import DEFAULT_SETTLING, load_settling_delay
 from tripl.tests._catalog_seed import add_event
 from tripl.tests._fake_warehouse import FakeWarehouse
 from tripl.tests._metrics_world import _ANOMALY_BASE, _create_scan_config, _seed_anomaly_scan_state
 from tripl.tests._metrics_world import source_never_late as source_never_late
+from tripl.worker.tasks.metrics import catalog_sync as metrics_catalog_sync
 from tripl.worker.tasks.metrics import tasks as metrics
+from tripl.worker.tasks.metrics.coverage import covered_buckets_from_scan_jobs
 
 
 def test_replace_scope_anomalies_upserts_on_conflict(
@@ -118,13 +121,15 @@ def test_collect_metrics_recalculates_and_clears_metric_anomalies(
     )
 
     set_adapter_factory(lambda ds: adapter)
-    # The window head is held back by ANOMALY_INGESTION_SETTLING,
+    # The window head is held back by DEFAULT_SETTLING,
     # so end it two buckets PAST the hour-10 drop for that drop to be settled and
     # scored on this run rather than deferred to the next one.
     monkeypatch.setattr(
-        metrics, "_floor_to_interval", lambda dt, delta: _ANOMALY_BASE + timedelta(hours=13)
+        metrics, "_latest_complete_boundary", lambda delta: _ANOMALY_BASE + timedelta(hours=13)
     )
-    monkeypatch.setattr(metrics, "analyze_cardinality", lambda *args, **kwargs: object())
+    monkeypatch.setattr(
+        metrics_catalog_sync, "analyze_cardinality", lambda *args, **kwargs: object()
+    )
 
     def fake_generate_events(*args: object, **kwargs: object) -> GenerationResult:
         with sync_session_factory() as session:
@@ -136,7 +141,7 @@ def test_collect_metrics_recalculates_and_clears_metric_anomalies(
                 events_by_name={"event_name=Login": persisted_event},
             )
 
-    monkeypatch.setattr(metrics, "generate_events", fake_generate_events)
+    monkeypatch.setattr(metrics_catalog_sync, "generate_events", fake_generate_events)
 
     first_result = metrics.collect_metrics.run(config_id)
     assert first_result["anomalies_detected"] == 3
@@ -1082,7 +1087,7 @@ def test_covered_buckets_from_scan_jobs_unions_completed_windows(
         # detector pass can consult, and both reads are over the config's whole
         # lifetime without it. Both seeded jobs carry a server-defaulted
         # ``created_at`` of now, far above this horizon.
-        covered = metrics._covered_buckets_from_scan_jobs(
+        covered = covered_buckets_from_scan_jobs(
             session,
             scan_config_id=config.id,
             delta=delta,
@@ -1091,7 +1096,7 @@ def test_covered_buckets_from_scan_jobs_unions_completed_windows(
         )
         # The same config asked about as a FOREIGN one: no window was claimed,
         # so ``presence_before`` bounds the stored-bucket read on its own.
-        foreign_covered = metrics._covered_buckets_from_scan_jobs(
+        foreign_covered = covered_buckets_from_scan_jobs(
             session,
             scan_config_id=config.id,
             delta=delta,
@@ -1166,10 +1171,7 @@ def test_ingestion_settling_delay_reads_the_project_setting(
     with sync_session_factory() as session:
         config = _create_scan_config(session)
 
-        assert (
-            metrics._ingestion_settling_delay(session, config.project_id)
-            == metrics.ANOMALY_INGESTION_SETTLING
-        )
+        assert load_settling_delay(session, config.project_id) == DEFAULT_SETTLING
 
         settings = ProjectAnomalySettings(
             project_id=config.project_id,
@@ -1179,14 +1181,12 @@ def test_ingestion_settling_delay_reads_the_project_setting(
         session.add(settings)
         session.commit()
 
-        assert metrics._ingestion_settling_delay(session, config.project_id) == timedelta(
-            minutes=45
-        )
+        assert load_settling_delay(session, config.project_id) == timedelta(minutes=45)
 
         settings.anomaly_ingestion_settling_minutes = 0
         session.commit()
 
-        assert metrics._ingestion_settling_delay(session, config.project_id) == timedelta(0)
+        assert load_settling_delay(session, config.project_id) == timedelta(0)
 
 
 def test_breakdown_recalculate_skips_sub_threshold_scopes_but_ages_out_stale_rows(

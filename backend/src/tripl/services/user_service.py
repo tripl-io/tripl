@@ -29,6 +29,7 @@ from tripl.models.organization import OrganizationMember
 from tripl.models.user import User
 from tripl.schemas.auth import UserListItem
 from tripl.services import auth_service, invitation_service
+from tripl.services.domain_errors import DomainError
 
 # The roster routes (``GET /users`` and ``GET /orgs/{org}/members``) answer a
 # bare array, one page of ``limit`` rows at a time, with no total. A client that
@@ -38,12 +39,25 @@ ROSTER_PAGE_DEFAULT = 200
 ROSTER_PAGE_MAX = 1000
 
 
-class LastOwnerError(Exception):
+class MemberNotFoundError(DomainError, LookupError):
+    """The user is not a member of the organization."""
+
+    status_code = 404
+    detail = "Member not found"
+
+
+class LastOwnerError(DomainError):
     """Raised when a demotion would leave the organization with no owner at all."""
 
+    status_code = 400
+    detail = "Cannot remove or demote the last remaining owner"
 
-class OwnerManagementError(Exception):
+
+class OwnerManagementError(DomainError):
     """Raised when a non-owner tries to make, or unmake, an organization owner."""
+
+    status_code = 403
+    detail = "Only an owner can manage owners"
 
 
 def _item(user: User, role: str) -> UserListItem:
@@ -94,12 +108,11 @@ async def update_org_role(
     request's gate: a role read before the lock is stale by the time the guard
     runs, and an owner demoted in between could still manage owners.
 
-    Raises :class:`LookupError` when ``user_id`` is not a member of ``org_id``,
+    Raises :class:`MemberNotFoundError` when ``user_id`` is not a member of ``org_id``,
     :class:`OwnerManagementError` when the actor is no longer an owner or admin,
     or is not an owner but the target is, or would become, one, and
     :class:`LastOwnerError` when the change would empty the organization's owner
-    set — plain exceptions rather than HTTP ones, because this layer does not
-    know it is behind HTTP.
+    set.
 
     Does NOT commit: the caller commits once, after it has written its audit
     entry, so the role change and its record land together.
@@ -126,7 +139,7 @@ async def update_org_role(
         )
     ).first()
     if row is None:
-        raise LookupError(user_id)
+        raise MemberNotFoundError
     membership, target = row
     old_role = str(membership.role)
     new_role = OrganizationRole(role).value

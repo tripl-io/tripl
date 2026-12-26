@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from tripl.models.distribution_drift import DistributionDrift
 from tripl.models.domain_enums import DistributionDriftBand
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
+from tripl.services.alerting.candidates import load_distribution_drift_candidates
 from tripl.tests._metrics_world import _create_scan_config
 from tripl.worker.tasks.metrics import signals as metrics_signals
 
@@ -53,9 +54,9 @@ def _candidate_buckets(session: Session, config_id: uuid.UUID) -> list[datetime]
     assert config is not None
     return [
         candidate.bucket.replace(tzinfo=UTC)
-        for candidate in metrics_signals._get_active_distribution_drift_candidates(
-            session, config
-        ).values()
+        for candidate in load_distribution_drift_candidates(
+            session, metrics_signals.live_candidate_rows(session, config)
+        )
     ]
 
 

@@ -45,6 +45,14 @@ from tripl.models.alert_destination import AlertDestination, AlertDestinationTyp
 from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
+from tripl.outbound import channels, smtp
+from tripl.services.alerting.guards import (
+    assert_destination_enabled,
+    assert_destination_still_enabled,
+    assert_egress_allowed,
+    assert_rule_active,
+    assert_rule_still_active,
+)
 from tripl.worker.db import _get_sync_session
 from tripl.worker.registry import worker_task
 
@@ -86,11 +94,6 @@ def _join_sections(texts: list[str], footer: str) -> str:
 def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object]:  # noqa: C901, PLR0915
     """Send one message per (destination, message format) for a flushed digest."""
     from tripl.worker.tasks.alerts import (
-        _assert_destination_enabled,
-        _assert_destination_still_enabled,
-        _assert_egress_allowed,
-        _assert_rule_active,
-        _assert_rule_still_active,
         _claim_delivery,
         _enqueue_owner_followup,
         _finish_failed,
@@ -98,8 +101,6 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
         _report_finished,
         _resolve_email_context,
         _resolve_slack_webhook,
-        _send_email_message,
-        _send_slack_message,
     )
     from tripl.worker.tasks.alerts_messages import (
         _AI_EXPLANATION_MAX_ITEMS,
@@ -189,7 +190,7 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
                 project = session.get(Project, delivery.project_id)
                 if destination is None or rule is None or scan_config is None:
                     raise ValueError(f"AlertDelivery {delivery.id} is missing related objects")
-                _assert_egress_allowed(destination, project)
+                assert_egress_allowed(destination, project)
                 # The same hole as the per-delivery task's, and a wider window
                 # than it looks: the flush selects only enabled
                 # destinations, but its members are ordinary `pending` rows that
@@ -207,8 +208,8 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
                 # outbound call, so a destination with four rules waits out
                 # four renders — which is why the group loop re-reads the
                 # toggle immediately before egress.
-                _assert_destination_enabled(destination)
-                _assert_rule_active(rule)
+                assert_destination_enabled(destination)
+                assert_rule_active(rule)
 
                 # Every delivery this task is handed came out of the flush, so
                 # it is a digest by construction — but the flag is still read
@@ -307,7 +308,7 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
                 try:
                     if rule is None:
                         raise ValueError(f"Alert rule {delivery.rule_id} no longer exists")
-                    _assert_rule_still_active(rule)
+                    assert_rule_still_active(rule)
                 except ValueError as exc:
                     _finish_failed(delivery, exc)
                     inactive.append(delivery)
@@ -338,9 +339,9 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
                 # its own group exactly the way a refused POST would: each of
                 # its members `failed` with the toggle named in the row the
                 # Inbox shows, every other group in the batch untouched.
-                _assert_destination_still_enabled(destination)
+                assert_destination_still_enabled(destination)
                 if destination.type == AlertDestinationType.slack:
-                    _send_slack_message(
+                    channels.send_slack_message(
                         _resolve_slack_webhook(destination),
                         body,
                         message_format=message_format,
@@ -357,12 +358,8 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
                     # Never silently pick one rule's name for a subject that
                     # covers several. One rule keeps today's exact subject.
                     override = None if len(rule_names) == 1 else f"{len(rule_names)} monitors"
-                    _send_email_message(
-                        smtp_host=email_config.smtp_host,
-                        smtp_port=email_config.smtp_port,
-                        smtp_username=email_config.smtp_username,
-                        smtp_password=email_config.smtp_password,
-                        smtp_security=email_config.smtp_security,
+                    smtp.send(
+                        relay=email_config,
                         from_address=from_address,
                         recipients=recipients,
                         subject=_build_email_subject(
@@ -377,7 +374,6 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
                             rule_name_override=override,
                         ),
                         body=body,
-                        smtp_host_guarded=email_config.smtp_host_guarded,
                     )
                 else:  # pragma: no cover - routing keeps other channels out
                     raise ValueError(

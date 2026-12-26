@@ -921,7 +921,7 @@ async def test_an_indefinite_mute_stays_reachable_after_its_deliveries_age_out(
     )
 
     # `muted_until: null` IS the indefinite mute, and it is the one status
-    # nothing ever releases: `_reopen_closed_incidents` skips it on purpose
+    # nothing ever releases: `_release_incident_decisions` skips it on purpose
     # and `_suppressed_correlation_group_ids` has no time bound.
     mute = await client.post(
         f"/api/v1/projects/silenced-window/alert-inbox/{group_id}/actions",

@@ -1567,10 +1567,6 @@ class BigQueryAdapter(BaseAdapter):
         decoded = self._decode_rows(rows, offset=1, reg_cols=reg_cols, json_cols=json_cols)
         return col_names, json_value_names, self._utc_bucket_rows(decoded)
 
-    @override
-    def _quote_ident(self, name: str) -> str:
-        return f"`{name}`"
-
     def _validate_alias(self, alias: str) -> str:
         """Validate a caller-supplied output column alias before interpolation."""
         if not IDENTIFIER_PART_RE.match(alias):
@@ -1581,9 +1577,8 @@ class BigQueryAdapter(BaseAdapter):
     def _conditional_aggregate_sql(self, spec: AggregateSpec) -> str:
         """Build one (optionally conditional) aggregate fragment for a spec.
 
-        With no ``filter_sql`` this reuses the exact single-aggregate fragment
-        (``build_aggregate_sql``) so values match the per-metric path. With a
-        filter, BigQuery lacks the ``FILTER (WHERE ...)`` clause, so the
+        With no ``filter_sql`` this is the plain ``build_aggregate_sql`` fragment.
+        With a filter, BigQuery lacks the ``FILTER (WHERE ...)`` clause, so the
         condition is folded into the aggregate per the dialect rules:
         ``count`` -> ``count(CASE WHEN cond THEN 1 END)``; ``count_distinct`` ->
         ``count(DISTINCT IF(cond, col, NULL))``; ``sum/avg/min/max`` ->
@@ -1628,66 +1623,6 @@ class BigQueryAdapter(BaseAdapter):
             return f"CASE WHEN COUNTIF({cond}) = 0 THEN NULL ELSE {distinct} END"
         return f"{agg.value}(CASE WHEN {cond} THEN {measure_sql} END)"
 
-    def get_time_bucketed_aggregate(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        agg_fn: MetricAggregation,
-        measure_column: str | None,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
-        time_from: datetime,
-        time_to: datetime,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        self._ensure_column_types(base_query)
-        bucket_expr = self._bucket_expression(time_column, interval)
-        where_clause = self._time_window_where_clause(time_column, time_from, time_to)
-        reg_cols = [self._validate_column(c) for c in regular_columns]
-        json_cols = [self._validate_column(c) for c in json_columns]
-        json_value_paths = json_value_paths or {}
-        value_sql = self._aggregate_value_sql(agg_fn, measure_column)
-
-        from_sql, alias_by_name, json_value_names = self._nested_source(
-            base_query, where_clause, json_cols, json_value_paths
-        )
-
-        select_parts: list[str] = [f"{bucket_expr} AS _bucket"]
-        group_parts: list[str] = ["_bucket"]
-        col_names: list[str] = []
-        for c in reg_cols:
-            select_sql, group_sql = self._regular_column_sql(c)
-            select_parts.append(select_sql)
-            group_parts.append(group_sql)
-            col_names.append(c)
-        nested_select, nested_group = self._nested_select_group(json_cols, alias_by_name)
-        select_parts.extend(nested_select)
-        group_parts.extend(nested_group)
-        col_names.extend(json_cols)
-        value_select, value_group = self._nested_select_group(json_value_names, alias_by_name)
-        select_parts.extend(value_select)
-        group_parts.extend(value_group)
-        select_parts.append(f"{value_sql} AS _value")
-
-        sql = (
-            f"SELECT {', '.join(select_parts)} "
-            f"FROM {from_sql} "
-            f"GROUP BY {', '.join(group_parts)} "
-            f"ORDER BY _bucket "
-            f"LIMIT {int(limit)}"
-        )
-
-        logger.debug("BQ bucketed aggregate query: %s", truncate_sql(sql))
-        t0 = time.monotonic()
-        _, rows = self._query_rows(sql)
-        elapsed = time.monotonic() - t0
-        logger.info("BQ bucketed aggregate done in %.2fs, %s rows", elapsed, len(rows))
-
-        decoded = self._decode_rows(rows, offset=1, reg_cols=reg_cols, json_cols=json_cols)
-        return col_names, json_value_names, self._utc_bucket_rows(decoded)
-
     def _breakdown_value_exprs(
         self,
         base_query: str,
@@ -1717,130 +1652,6 @@ class BigQueryAdapter(BaseAdapter):
         breakdown_expr = f"CASE WHEN {in_clause} THEN {raw_expr} ELSE 'Other' END"
         is_other_expr = f"CASE WHEN {in_clause} THEN 0 ELSE 1 END"
         return breakdown_expr, is_other_expr
-
-    def get_time_bucketed_aggregate_breakdown(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        agg_fn: MetricAggregation,
-        measure_column: str | None,
-        breakdown_column: str,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
-        time_from: datetime,
-        time_to: datetime,
-        values_limit: int | None = None,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        self._ensure_column_types(base_query)
-        bucket_expr = self._bucket_expression(time_column, interval)
-        where_clause = self._time_window_where_clause(time_column, time_from, time_to)
-        reg_cols = [self._validate_column(c) for c in regular_columns]
-        json_cols = [self._validate_column(c) for c in json_columns]
-        breakdown = self._validate_column(breakdown_column)
-        if breakdown not in reg_cols:
-            msg = f"Breakdown column must be a scalar column: {breakdown}"
-            raise ValueError(msg)
-        json_value_paths = json_value_paths or {}
-        value_sql = self._aggregate_value_sql(agg_fn, measure_column)
-
-        raw_expr = self._string_value_expression(breakdown)
-        breakdown_expr, is_other_expr = self._breakdown_value_exprs(
-            base_query,
-            time_column,
-            breakdown,
-            raw_expr,
-            time_from,
-            time_to,
-            values_limit,
-        )
-        from_sql, alias_by_name, json_value_names = self._nested_source(
-            base_query, where_clause, json_cols, json_value_paths
-        )
-
-        select_parts: list[str] = [
-            f"{bucket_expr} AS _bucket",
-            f"{breakdown_expr} AS _breakdown_value",
-            f"{is_other_expr} AS _is_other",
-        ]
-        group_parts: list[str] = ["_bucket", "_breakdown_value", "_is_other"]
-        col_names: list[str] = []
-        for c in reg_cols:
-            if c == breakdown:
-                # The breakdown keeps its regular-column slot but carries the
-                # FOLDED value there, and is deliberately NOT added to
-                # group_parts: see
-                # BaseAdapter.get_time_bucketed_aggregate_breakdown for why the
-                # raw column may not be a grouping key. `_regular_column_sql` is
-                # skipped rather than reused because its only special case is
-                # the REPEATED column, and `_string_value_expression` has
-                # already refused a REPEATED breakdown a few lines above.
-                # The breakdown's slot is grouped BY ITS OWN ALIAS, and the alias
-                # is deliberately not the column's name. Both halves were
-                # settled against Google's ZetaSQL analyzer, because every
-                # fake-client test in this repo passes either way — a fake
-                # answers any string, so nothing here can tell you the warehouse
-                # would have refused the statement.
-                #
-                # ZetaSQL does NOT match a repeated expression against an
-                # identical one in GROUP BY. Projecting the fold a second time
-                # and adding that same expression to the grouping is rejected
-                # with `SELECT list expression references column <name> which is
-                # neither grouped nor aggregated` — measured, not reasoned:
-                # grouping by the expression fails, grouping by the alias bound
-                # to it passes. So the grouping names the alias.
-                #
-                # The alias avoids the column's own name because that name would
-                # then mean two things at once — the source column and this
-                # slot. GoogleSQL accepts the ambiguity and resolves it, but its
-                # two readings differ in VALUE, not just in spelling: the alias
-                # is the folded value, the column is the raw one, and grouping
-                # by the raw one is the defect this exists to remove. A
-                # name that can only mean one of them cannot regress quietly.
-                # Nothing downstream is affected — rows are read positionally
-                # and their names come from `col_names`, which still carries the
-                # real column name.
-                #
-                # Neither spelling is needed by the siblings: ClickHouse groups
-                # with GROUP BY ALL and PostgreSQL resolves the output name to
-                # the same expression tree, so both stay local to BigQuery.
-                slot_alias = f"_bd_col{len(col_names)}"
-                select_parts.append(f"{breakdown_expr} AS `{slot_alias}`")
-                group_parts.append(f"`{slot_alias}`")
-            else:
-                select_sql, group_sql = self._regular_column_sql(c)
-                select_parts.append(select_sql)
-                group_parts.append(group_sql)
-            col_names.append(c)
-        nested_select, nested_group = self._nested_select_group(json_cols, alias_by_name)
-        select_parts.extend(nested_select)
-        group_parts.extend(nested_group)
-        col_names.extend(json_cols)
-        value_select, value_group = self._nested_select_group(json_value_names, alias_by_name)
-        select_parts.extend(value_select)
-        group_parts.extend(value_group)
-        select_parts.append(f"{value_sql} AS _value")
-
-        sql = (
-            f"SELECT {', '.join(select_parts)} "
-            f"FROM {from_sql} "
-            f"GROUP BY {', '.join(group_parts)} "
-            f"ORDER BY _bucket, _breakdown_value "
-            f"LIMIT {int(limit)}"
-        )
-
-        logger.debug(
-            "BQ bucketed aggregate breakdown query for %s: %s", breakdown, truncate_sql(sql)
-        )
-        t0 = time.monotonic()
-        _, rows = self._query_rows(sql)
-        elapsed = time.monotonic() - t0
-        logger.info("BQ bucketed aggregate breakdown done in %.2fs, %s rows", elapsed, len(rows))
-
-        decoded = self._decode_rows(rows, offset=3, reg_cols=reg_cols, json_cols=json_cols)
-        return col_names, json_value_names, self._utc_bucket_rows(decoded)
 
     def build_time_bucketed_multi_aggregate_sql(
         self,

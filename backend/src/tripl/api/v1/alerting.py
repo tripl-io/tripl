@@ -4,6 +4,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Body, HTTPException, Query
 
+from tripl.api.audit import AuditDep
 from tripl.api.deps import EditorUserDep, SessionDep
 from tripl.models.alert_delivery import AlertDeliveryStatus
 from tripl.models.alert_destination import AlertDestinationType
@@ -34,7 +35,7 @@ from tripl.schemas.alerting import (
 )
 from tripl.schemas.pagination import Offset
 from tripl.schemas.text_filters import FreeTextFilter
-from tripl.services import alert_owner_notify_service, alerting_service, audit_service
+from tripl.services import alert_owner_notify_service, alerting_service
 
 router = APIRouter(prefix="/projects/{slug}", tags=["alerting"])
 
@@ -54,19 +55,11 @@ async def create_alert_destination(
     session: SessionDep,
     slug: str,
     data: AlertDestinationCreate,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> AlertDestinationResponse:
     dest = await alerting_service.create_destination(session, slug, data)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="alert_destination.create",
-        target_type="alert_destination",
-        target_id=dest.id,
-        target_name=dest.name,
-        project_slug=slug,
-        payload=data.model_dump(),
-    )
+    await audit("alert_destination.create", dest, payload=data)
     return dest
 
 
@@ -83,19 +76,11 @@ async def update_alert_destination(
     slug: str,
     destination_id: uuid.UUID,
     data: AlertDestinationUpdate,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> AlertDestinationResponse:
     dest = await alerting_service.update_destination(session, slug, destination_id, data)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="alert_destination.update",
-        target_type="alert_destination",
-        target_id=dest.id,
-        target_name=dest.name,
-        project_slug=slug,
-        payload=data.model_dump(exclude_unset=True),
-    )
+    await audit("alert_destination.update", dest, payload=data.model_dump(exclude_unset=True))
     return dest
 
 
@@ -104,7 +89,8 @@ async def delete_alert_destination(
     session: SessionDep,
     slug: str,
     destination_id: uuid.UUID,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> None:
     # The name comes back from the delete itself, which already loaded the row.
     # Asking the service for the destination first meant
@@ -112,15 +98,7 @@ async def delete_alert_destination(
     # ``load_destination_health`` — to read one string off a row that is about to
     # be deleted.
     name = await alerting_service.delete_destination(session, slug, destination_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="alert_destination.delete",
-        target_type="alert_destination",
-        target_id=destination_id,
-        target_name=name,
-        project_slug=slug,
-    )
+    await audit("alert_destination.delete", target_id=destination_id, target_name=name)
 
 
 @router.post(
@@ -131,7 +109,8 @@ async def test_alert_destination_draft(
     session: SessionDep,
     slug: str,
     data: AlertDestinationDraftTestRequest,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> AlertDestinationTestResponse:
     """Send the test message through settings that are not saved yet.
 
@@ -143,14 +122,10 @@ async def test_alert_destination_draft(
     """
     outcome = await alerting_service.send_draft_destination_test(session, slug, data)
     result = outcome.response
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="alert_destination.test",
-        target_type="alert_destination",
+    await audit(
+        "alert_destination.test",
         target_id=data.destination_id,
         target_name=outcome.destination_name,
-        project_slug=slug,
         payload={
             "ok": result.ok,
             "error": result.error,
@@ -169,7 +144,8 @@ async def test_alert_destination(
     session: SessionDep,
     slug: str,
     destination_id: uuid.UUID,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> AlertDestinationTestResponse:
     """Send one fixed test message through this destination's real channel.
 
@@ -189,14 +165,10 @@ async def test_alert_destination(
     # load of the same row, in front of a request that blocks for up to 10s.
     outcome = await alerting_service.send_destination_test(session, slug, destination_id)
     result = outcome.response
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="alert_destination.test",
-        target_type="alert_destination",
+    await audit(
+        "alert_destination.test",
         target_id=destination_id,
         target_name=outcome.destination_name,
-        project_slug=slug,
         payload={"ok": result.ok, "error": result.error},
     )
     return result
@@ -212,19 +184,11 @@ async def create_alert_rule(
     slug: str,
     destination_id: uuid.UUID,
     data: AlertRuleCreate,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> AlertRuleResponse:
     rule = await alerting_service.create_rule(session, slug, destination_id, data)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="alert_rule.create",
-        target_type="alert_rule",
-        target_id=rule.id,
-        target_name=rule.name,
-        project_slug=slug,
-        payload=data.model_dump(),
-    )
+    await audit("alert_rule.create", rule, payload=data)
     return rule
 
 
@@ -238,19 +202,11 @@ async def update_alert_rule(
     destination_id: uuid.UUID,
     rule_id: uuid.UUID,
     data: AlertRuleUpdate,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> AlertRuleResponse:
     rule = await alerting_service.update_rule(session, slug, destination_id, rule_id, data)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="alert_rule.update",
-        target_type="alert_rule",
-        target_id=rule.id,
-        target_name=rule.name,
-        project_slug=slug,
-        payload=data.model_dump(exclude_unset=True),
-    )
+    await audit("alert_rule.update", rule, payload=data.model_dump(exclude_unset=True))
     return rule
 
 
@@ -260,7 +216,8 @@ async def delete_alert_rule(
     slug: str,
     destination_id: uuid.UUID,
     rule_id: uuid.UUID,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> None:
     # The name comes back from the delete itself, exactly as it does for a
     # destination above. Reading it here meant a SELECT in the router that knew
@@ -271,15 +228,7 @@ async def delete_alert_rule(
     # not found". Two 404s that, read together, answered "does this rule exist?"
     # for a project the caller cannot see.
     name = await alerting_service.delete_rule(session, slug, destination_id, rule_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="alert_rule.delete",
-        target_type="alert_rule",
-        target_id=rule_id,
-        target_name=name,
-        project_slug=slug,
-    )
+    await audit("alert_rule.delete", target_id=rule_id, target_name=name)
 
 
 @router.post(
@@ -401,18 +350,11 @@ async def retry_alert_delivery(
     session: SessionDep,
     slug: str,
     delivery_id: uuid.UUID,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> AlertDeliveryDetailResponse:
     delivery = await alerting_service.retry_delivery(session, slug, delivery_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="alert_delivery.retry",
-        target_type="alert_delivery",
-        target_id=delivery.id,
-        target_name=delivery.rule_name,
-        project_slug=slug,
-    )
+    await audit("alert_delivery.retry", target_id=delivery.id, target_name=delivery.rule_name)
     return delivery
 
 
@@ -427,17 +369,14 @@ async def mute_monitor(
     slug: str,
     rule_id: uuid.UUID,
     data: MonitorMuteRequest,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> MonitorDetailResponse:
     monitor = await alerting_service.mute_monitor(session, slug, rule_id, data.muted_until)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="alert_rule.mute",
-        target_type="alert_rule",
+    await audit(
+        "alert_rule.mute",
         target_id=monitor.rule_id,
         target_name=monitor.rule_name,
-        project_slug=slug,
         payload=data.model_dump(mode="json"),
     )
     return monitor
@@ -448,18 +387,11 @@ async def unmute_monitor(
     session: SessionDep,
     slug: str,
     rule_id: uuid.UUID,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> MonitorDetailResponse:
     monitor = await alerting_service.unmute_monitor(session, slug, rule_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="alert_rule.unmute",
-        target_type="alert_rule",
-        target_id=monitor.rule_id,
-        target_name=monitor.rule_name,
-        project_slug=slug,
-    )
+    await audit("alert_rule.unmute", target_id=monitor.rule_id, target_name=monitor.rule_name)
     return monitor
 
 
@@ -570,6 +502,7 @@ async def apply_alert_inbox_bulk_action(
     slug: str,
     data: AlertInboxBulkActionRequest,
     current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> AlertInboxBulkActionResponse:
     """Apply one triage decision to a selection of incidents.
 
@@ -601,14 +534,11 @@ async def apply_alert_inbox_bulk_action(
     # Matched by id, not by position: ``groups`` can be shorter than the batch.
     rebuilt_groups = {group.correlation_group_id: group for group in result.groups}
     for group_id in acted_group_ids:
-        await audit_service.record(
-            session,
-            user=current_user,
-            action=f"alert_inbox.{data.action}",
+        await audit(
+            f"alert_inbox.{data.action}",
             target_type="alert_correlation_group",
             target_id=group_id,
             target_name=incident_audit_name(rebuilt_groups.get(group_id), group_id),
-            project_slug=slug,
             payload={
                 **action_payload,
                 "batch_id": result.batch_id,
@@ -647,6 +577,7 @@ async def apply_alert_inbox_action(
     correlation_group_id: uuid.UUID,
     data: AlertInboxActionRequest,
     current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> AlertInboxActionResponse:
     result = await alerting_service.apply_alert_inbox_action(
         session,
@@ -655,15 +586,12 @@ async def apply_alert_inbox_action(
         data,
         current_user.id,
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action=f"alert_inbox.{data.action}",
+    await audit(
+        f"alert_inbox.{data.action}",
         target_type="alert_correlation_group",
         target_id=correlation_group_id,
         target_name=incident_audit_name(result.group, correlation_group_id),
-        project_slug=slug,
-        payload=data.model_dump(),
+        payload=data,
     )
     return result
 
@@ -677,6 +605,7 @@ async def notify_alert_inbox_owners(
     slug: str,
     correlation_group_id: uuid.UUID,
     current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> NotifyOwnersResponse:
     """Email the owners of this incident's event type / metric once, now (F07, #260).
 
@@ -688,10 +617,8 @@ async def notify_alert_inbox_owners(
     result = await alert_owner_notify_service.notify_incident_owners(
         session, slug, correlation_group_id, current_user
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="alert_inbox.notify_owners",
+    await audit(
+        "alert_inbox.notify_owners",
         target_type="alert_correlation_group",
         target_id=correlation_group_id,
         target_name=result.target_name,

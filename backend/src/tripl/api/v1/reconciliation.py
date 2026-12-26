@@ -5,12 +5,11 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query
 from sqlalchemy import inspect as sa_inspect
-from sqlalchemy.ext.asyncio import AsyncSession
 
+from tripl.api.audit import Audit, AuditDep
 from tripl.api.deps import BranchIdDep, EditorUserDep, SessionDep
-from tripl.api.v1.events import bulk_event_audit_payload, event_create_audit_payload
+from tripl.api.v1.events import event_create_audit_payload
 from tripl.models.domain_enums import ShadowEventStatus
-from tripl.models.user import User
 from tripl.schemas.pagination import Offset
 from tripl.schemas.reconciliation import (
     CoverageResponse,
@@ -56,9 +55,7 @@ async def list_shadow_events(
     )
 
 
-async def _audit_accept(
-    session: AsyncSession, current_user: User, slug: str, result: ShadowEventAcceptResult
-) -> None:
+async def _audit_accept(audit: Audit, result: ShadowEventAcceptResult) -> None:
     candidate = result.candidate
     if result.event_create is None:
         # The accept LINKED the candidate to an event that already held its
@@ -68,14 +65,11 @@ async def _audit_accept(
         # for the reason ``_audit_dismiss`` gives — the row cascades away with
         # its scan config. Filed against the candidate, like a dismissal, with
         # the event it was linked to in the payload.
-        await audit_service.record(
-            session,
-            user=current_user,
-            action="shadow_event.link",
+        await audit(
+            "shadow_event.link",
             target_type="shadow_event_candidate",
             target_id=candidate.id,
             target_name=candidate.event_name,
-            project_slug=slug,
             payload={
                 "linked_event_id": result.event.id,
                 "linked_event_name": result.event.name,
@@ -98,16 +92,11 @@ async def _audit_accept(
     # in a new shape. ``accepted_from`` in the payload is what tells the two
     # doors apart, and ``archive_dead_events`` in this module sets the
     # precedent: same write, same action, the context in the payload.
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="event.create",
-        target_type="event",
-        target_id=result.event.id,
+    await audit(
+        "event.create",
         # ``result.event.name``, not the requested name: a governing scan rule can
         # rename it, and the row has to name the event that exists.
-        target_name=result.event.name,
-        project_slug=slug,
+        result.event,
         payload=event_create_audit_payload(
             result.event_create,
             extra={
@@ -126,9 +115,7 @@ async def _audit_accept(
     )
 
 
-async def _audit_dismiss(
-    session: AsyncSession, current_user: User, slug: str, result: ShadowEventDismissResult
-) -> None:
+async def _audit_dismiss(audit: Audit, result: ShadowEventDismissResult) -> None:
     candidate = result.candidate
     # Its own action, because nothing was created: this records a judgement that
     # observed traffic does not belong in the plan, and it is terminal through the
@@ -147,15 +134,12 @@ async def _audit_dismiss(
     # No branch: this route declares no ``BranchIdDep`` because a candidate has no
     # branch column, so the contextvar is unbound and the row records none. That
     # is the honest answer, not a gap — see ``audit_service.record``.
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="shadow_event.dismiss",
+    await audit(
+        "shadow_event.dismiss",
         target_type="shadow_event_candidate",
         target_id=candidate.id,
         # The scan identity, which is all this candidate ever was.
         target_name=candidate.event_name,
-        project_slug=slug,
         payload={
             # What makes a dismissal reviewable once the candidate row is gone.
             # ``observed_count`` is the LATEST collection run's count (its
@@ -183,6 +167,7 @@ async def accept_shadow_event(
     payload: ShadowEventAcceptRequest,
     branch_id: BranchIdDep,
     current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> ShadowEventAcceptResponse:
     result = await reconciliation_service.accept_shadow_event(
         session,
@@ -192,7 +177,7 @@ async def accept_shadow_event(
         user_id=current_user.id,
         branch_id=branch_id,
     )
-    await _audit_accept(session, current_user, slug, result)
+    await _audit_accept(audit, result)
     return result.response
 
 
@@ -205,6 +190,7 @@ async def dismiss_shadow_event(
     slug: str,
     candidate_id: uuid.UUID,
     current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> ShadowEventDismissResponse:
     result = await reconciliation_service.dismiss_shadow_event(
         session,
@@ -212,7 +198,7 @@ async def dismiss_shadow_event(
         candidate_id,
         user_id=current_user.id,
     )
-    await _audit_dismiss(session, current_user, slug, result)
+    await _audit_dismiss(audit, result)
     return result.response
 
 
@@ -223,6 +209,7 @@ async def batch_shadow_events(
     payload: ShadowEventBatchRequest,
     branch_id: BranchIdDep,
     current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> ShadowEventBatchResponse:
     """Accept or dismiss many inbox rows in one request.
 
@@ -233,16 +220,17 @@ async def batch_shadow_events(
     # A refused row rolls the session back, which expires every loaded object,
     # the signed-in user included; the audit row reads it, so it is re-read
     # first rather than lazy-loaded from async code.
-    async def audit_user() -> User:
+    async def reload_user() -> None:
         if sa_inspect(current_user).expired_attributes:
             await session.refresh(current_user)
-        return current_user
 
     async def on_accepted(result: ShadowEventAcceptResult) -> None:
-        await _audit_accept(session, await audit_user(), slug, result)
+        await reload_user()
+        await _audit_accept(audit, result)
 
     async def on_dismissed(result: ShadowEventDismissResult) -> None:
-        await _audit_dismiss(session, await audit_user(), slug, result)
+        await reload_user()
+        await _audit_dismiss(audit, result)
 
     results = await reconciliation_service.batch_shadow_events(
         session,
@@ -275,6 +263,7 @@ async def archive_dead_events(
     payload: DeadEventArchiveRequest,
     branch_id: BranchIdDep,
     current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> DeadEventArchiveResponse:
     result = await reconciliation_service.archive_dead_events(
         session,
@@ -294,17 +283,13 @@ async def archive_dead_events(
     # constructs its ``Event(...)`` rows directly — structurally unable to write
     # audit rows. The branch comes off the contextvar ``BranchIdDep`` above
     # already bound.
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="event.bulk_update",
-        target_type="event",
-        target_id=None,
-        project_slug=slug,
+    await audit(
+        "event.bulk_update",
         # ``result.event_ids`` is the service's deduplicated list, so ``count``
         # is the number of events actually moved and matches what the response
         # echoed to the caller.
-        payload=bulk_event_audit_payload(
+        payload=audit_service.bulk_payload(
+            "event",
             result.event_ids,
             extra={"status": result.status.value},
         ),

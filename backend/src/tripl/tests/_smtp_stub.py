@@ -8,7 +8,7 @@ from http.client import HTTPMessage
 
 import pytest
 
-from tripl.worker.tasks import alerts_channels
+from tripl.outbound import http
 
 
 class _StubResponse(io.BytesIO):
@@ -67,8 +67,8 @@ def _install_stub_transport(
     opener = urllib.request.build_opener(
         # An empty proxy map keeps a proxied CI environment from rewriting the hop.
         urllib.request.ProxyHandler({}),
-        alerts_channels._ValidatingRedirectHandler,
+        http._ValidatingRedirectHandler,
         handler,
     )
-    monkeypatch.setattr(alerts_channels, "_REDIRECT_SAFE_OPENER", opener)
+    monkeypatch.setattr("tripl.outbound.http._REDIRECT_SAFE_OPENER", opener)
     return handler

@@ -18,6 +18,7 @@ from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tripl.outbound import smtp
 from tripl.services import app_settings_service, auth_service, email_verification_service
 
 logger = logging.getLogger(__name__)
@@ -69,11 +70,14 @@ def send(
     Each kind of mail has its own way to ask again. ``what`` names the mail in
     the log.
     """
-    # Lazy: keeps the worker's email module off the API's import path.
-    from tripl.worker.tasks.alerts_channels import send_with_config
-
     try:
-        send_with_config(email_config, recipients=[recipient], subject=subject, body=body)
+        smtp.send(
+            relay=email_config,
+            from_address=email_config.smtp_from_address,
+            recipients=[recipient],
+            subject=subject,
+            body=body,
+        )
     except Exception:  # best-effort; the caller has already answered.
         logger.exception("Failed to send %s email", what)
 

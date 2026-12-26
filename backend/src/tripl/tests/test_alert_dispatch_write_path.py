@@ -23,7 +23,7 @@ flush advisory lock on the first connection.
 
 Two properties are pinned below, because the fix has two halves:
 
-* COUNT. ``dispatch._create_deliveries`` reads the runtime config exactly once,
+* COUNT. ``dispatch._create_delivery`` reads the runtime config exactly once,
   on the session it was handed, however many items the delivery carries.
 * AGREEMENT. The read is fallible by design — ``get_runtime_config_sync``
   swallows every exception and falls back to the env config, whose
@@ -129,14 +129,14 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob
 from tripl.services import app_settings_service
 from tripl.services._alerting_deliveries import _INBOX_GROUP_SELECT
+from tripl.services.alerting.candidates import build_alert_scope_names
+from tripl.services.alerting_rendering import SCOPE_SCHEMA_DRIFT
 from tripl.services.app_settings_service import RuntimeConfig
 from tripl.tests._catalog_seed import add_event
 from tripl.tests._sqlite import add_parents_first
 from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
 from tripl.worker.tasks.metrics import urls as metrics_urls
-from tripl.worker.tasks.metrics._helpers import SCOPE_SCHEMA_DRIFT
-from tripl.worker.tasks.metrics.alert_payload import _build_alert_scope_names
 
 # The base URL the caller hands in.
 GIVEN = "https://given.example"
@@ -244,9 +244,6 @@ def _seed(session: Session) -> tuple[ScanConfig, AlertDestination, AlertRule]:
     destination = AlertDestination(
         id=uuid.uuid4(),
         project_id=project.id,
-        # Slack rather than Telegram on purpose: ``_MAX_ITEMS_PER_DELIVERY``
-        # caps only Telegram at 8, so every item below lands in ONE delivery and
-        # the read count cannot be confounded with the chunk count.
         type="slack",
         name="Main Slack",
         enabled=True,
@@ -301,8 +298,8 @@ def _mint(
     destination: AlertDestination,
     rule: AlertRule,
     candidates: list[DriftAlertCandidate],
-) -> list[uuid.UUID]:
-    return metrics_dispatch._create_deliveries(
+) -> uuid.UUID:
+    return metrics_dispatch._create_delivery(
         session,
         config,
         project_slug=SLUG,
@@ -316,6 +313,25 @@ def _mint(
         correlation_by_anomaly={id(candidate): uuid.uuid4() for candidate in candidates},
         scan_job_id=None,
     )
+
+
+def test_an_immediate_telegram_alert_is_one_delivery_whatever_the_item_count(
+    sync_session_factory: sessionmaker[Session],
+) -> None:
+    """Fitting the message ceiling is the send task's job, not a reason to mint more."""
+    with sync_session_factory() as session:
+        config, destination, rule = _seed(session)
+        destination.type = "telegram"
+        _mint(session, config, destination, rule, _candidates(session, config, count=17))
+        session.flush()
+
+        delivery = session.execute(select(AlertDelivery)).scalars().one()
+        items = session.execute(select(AlertDeliveryItem)).scalars().all()
+
+        assert delivery.matched_count == 17
+        assert {item.delivery_id for item in items} == {delivery.id}
+        assert len(items) == 17
+        assert "digest" not in delivery.payload_snapshot
 
 
 def test_one_settings_read_per_delivery_whatever_the_item_count(
@@ -333,12 +349,9 @@ def test_one_settings_read_per_delivery_whatever_the_item_count(
 
     with sync_session_factory() as session:
         config, destination, rule = _seed(session)
-        delivery_ids = _mint(
-            session, config, destination, rule, _candidates(session, config, count=6)
-        )
+        _mint(session, config, destination, rule, _candidates(session, config, count=6))
         session.flush()
 
-        assert len(delivery_ids) == 1
         assert reads.count == 1
         assert reads.sessions == [session]
 
@@ -359,7 +372,7 @@ def test_the_items_of_one_delivery_share_one_base_and_the_snapshot_carries_no_li
 
     with sync_session_factory() as session:
         config, destination, rule = _seed(session)
-        (delivery_id,) = _mint(
+        delivery_id = _mint(
             session, config, destination, rule, _candidates(session, config, count=2)
         )
         session.flush()
@@ -457,7 +470,7 @@ def _long_name_candidates(
 
     Event-anchored candidates carry ``event_type_id=None`` deliberately — that
     is the shape the detectors actually write, and the reason
-    ``_build_event_type_by_event_id`` exists.
+    ``build_event_type_by_event_id`` exists.
     """
     return [
         _drift_candidate(
@@ -536,7 +549,7 @@ def test_a_label_that_fits_is_returned_untouched_and_a_long_one_is_marked() -> N
 def test_every_label_the_dispatcher_builds_fits_the_column(
     sync_session_factory: sessionmaker[Session],
 ) -> None:
-    """``_build_alert_scope_names`` is the choke point, so it is what is pinned.
+    """``build_alert_scope_names`` is the choke point, so it is what is pinned.
 
     Reverting the trim at the bottom of that function fails this on the event
     scope alone — SQLite stores all 418 characters happily, so the length
@@ -558,7 +571,7 @@ def test_every_label_the_dispatcher_builds_fits_the_column(
         assert len(event_type.display_name) <= 255
         assert len(f"{event_type.display_name}.user_agent") > SCOPE_NAME_MAX_LEN
 
-        names = _build_alert_scope_names(session, list(candidates))
+        names = build_alert_scope_names(session, list(candidates))
 
         # Every candidate is labelled, plus the event TYPE the drift candidates
         # resolve through — which an event-type-scoped alert stores under its
@@ -607,10 +620,10 @@ def test_a_long_named_event_still_writes_delivery_and_buffer_rows_that_fit(
         config, destination, rule = _seed(session)
         event_type, event = _seed_long_named_event(session, project_id=config.project_id)
         candidates = _long_name_candidates(config, event_type, event)
-        scope_names = _build_alert_scope_names(session, list(candidates))
+        scope_names = build_alert_scope_names(session, list(candidates))
         correlation = {id(candidate): uuid.uuid4() for candidate in candidates}
 
-        (delivery_id,) = metrics_dispatch._create_deliveries(
+        delivery_id = metrics_dispatch._create_delivery(
             session,
             config,
             project_slug=SLUG,
@@ -881,7 +894,7 @@ def test_a_delivery_carrying_one_item_still_gets_a_handle_the_inbox_can_see(
             direction=candidate.direction,
         )
 
-        (delivery_id,) = metrics_dispatch._create_deliveries(
+        delivery_id = metrics_dispatch._create_delivery(
             session,
             config,
             project_slug=SLUG,
@@ -1769,9 +1782,7 @@ def test_the_send_stamp_stamps_duplicates_instead_of_raising_after_the_send(
 # decision silently bypassed, and one incident listed in the Inbox up to N times
 # against a user guide that promises one row per incident.
 #
-# The release path carried the mirror of it. ``_reopen_closed_incidents`` takes
-# ONE partition per call and rebuilds the ids itself, while ``closed_keys`` can
-# hold metric and non-metric scopes together, so the call is split in two.
+# The release path takes the handle the send gate minted, so it cannot differ.
 #
 # The rule implemented is the one established everywhere else:
 # HASH THE PARTITION THE ROW ACTUALLY STORES. ``_scope_partition_id`` is the one
@@ -1926,13 +1937,9 @@ def test_a_metric_scope_releases_the_acknowledgement_only_when_it_fires_again(
 ) -> None:
     """The release path needs the same partition, and runs on a NEW firing only.
 
-    ``_reopen_closed_incidents`` rebuilds the ids itself from ONE partition per
-    call, while the new-incident keys can hold metric and non-metric scopes
-    together — which is why the call site splits it in two. Collapse it back into
-    a single ``scan_config_id=config.id`` call and the metric ids rebuild under a
-    config that never appeared in the hash: they match no stored row, the
-    acknowledgement is never cleared, and the catalog metric can never alert
-    again, silently.
+    ``_release_incident_decisions`` matches stored rows by handle: one minted under
+    the collecting config matches none, the acknowledgement is never cleared, and
+    the catalog metric can never alert again, silently.
 
     The scope merely going quiet must NOT release it (a resolved incident used to
     flip back to open with no new firing); the next firing does, and says why.
@@ -2051,16 +2058,14 @@ def test_no_call_site_hashes_a_scan_config_without_asking_the_partition() -> Non
     The defect was never a wrong hash — it was one of three call sites reasoning
     about the partition on its own and getting it wrong, in a file where the
     other two got it right. So what is pinned is the calling CONVENTION: every
-    caller either forwards a partition it was handed, passes the project-global
-    ``None`` outright, or asks ``_scope_partition_id``. Nobody reaches for
-    ``config.id``.
+    caller either passes the project-global ``None`` outright, or asks
+    ``_scope_partition_id``. Nobody reaches for ``config.id``.
 
     A behavioural test cannot cover a site that does not exist yet; this one
     fails the moment it is added wrong.
     """
-    # ``None`` is the project-global partition written out; ``scan_config_id``
-    # is ``_reopen_closed_incidents`` forwarding the one its caller chose.
-    allowed = {"None", "scan_config_id"}
+    # ``None`` is the project-global partition written out.
+    allowed = {"None"}
     tree = ast.parse(Path(metrics_dispatch.__file__).read_text(encoding="utf-8"))
     passed = [
         ast.unparse(next(kw for kw in node.keywords if kw.arg == "scan_config_id").value)

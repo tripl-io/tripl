@@ -227,12 +227,9 @@ def test_a_date_bucket_is_comparable_against_the_chunk_window() -> None:
 
 
 def test_every_bucketed_read_path_normalizes_column_zero() -> None:
-    """All six methods that emit a ``_bucket``, in one test on purpose.
+    """All four methods that emit a ``_bucket``, in one test on purpose.
 
-    Fixing this method by method is how a path gets skipped: the finding as filed
-    named four read paths, and ``get_time_bucketed_multi_aggregate`` and
-    ``..._multi_aggregate_breakdown`` also select ``{bucket_expr} AS _bucket`` as
-    column 0 and feed ``metric_collect``'s batched fact path.
+    Each builds its own statement and normalizes its own rows, so one can be missed.
     """
     naive = datetime(2026, 4, 2, 10, 30)
     aware = datetime(2026, 4, 2, 10, 30, tzinfo=UTC)
@@ -243,31 +240,6 @@ def test_every_bucketed_read_path_normalizes_column_zero() -> None:
     assert adapter.get_time_bucketed_counts(_BASE, "dt", "1h", [], [], None, _FROM, _TO)[2] == [
         (aware, 7)
     ]
-
-    adapter, client = _bq()
-    client.rows = [(naive, 7)]
-    assert adapter.get_time_bucketed_aggregate(
-        _BASE, "dt", "1h", MetricAggregation.count, None, [], [], None, _FROM, _TO
-    )[2] == [(aware, 7)]
-
-    adapter, client = _bq()
-    # Layout: (_bucket, _breakdown_value, _is_other, col1, ..., aggregate). The
-    # breakdown column must also be one of the regular columns — the adapter rejects
-    # a breakdown that is not a selected scalar.
-    client.rows = [(naive, "click", 0, "click", 7)]
-    assert adapter.get_time_bucketed_aggregate_breakdown(
-        _BASE,
-        "dt",
-        "1h",
-        MetricAggregation.count,
-        None,
-        "event_name",
-        ["event_name"],
-        [],
-        None,
-        _FROM,
-        _TO,
-    )[2] == [(aware, "click", 0, "click", 7)]
 
     adapter, client = _bq()
     client.rows = [(naive, 7)]

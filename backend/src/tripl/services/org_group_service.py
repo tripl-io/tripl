@@ -1,7 +1,7 @@
 """Organization groups (F20, GH #273): named sets of an organization's members.
 
 The HTTP layer is ``api/v1/org_groups.py``; this module holds the rules and
-raises plain exceptions:
+raises named errors:
 
 * :class:`GroupNotFoundError` — no such group IN THIS ORGANIZATION. Every lookup
   is keyed by ``(organization_id, group_id)``, so another organization's group
@@ -48,38 +48,59 @@ from tripl.schemas.organization_group import (
     OrgGroupResponse,
 )
 from tripl.services import auth_service, docs_folders
+from tripl.services.domain_errors import DomainError
 
 _UNIQUE_VIOLATION_SQLSTATE = "23505"
 _FOREIGN_KEY_VIOLATION_SQLSTATE = "23503"
 
 
-class GroupNotFoundError(LookupError):
+class GroupNotFoundError(DomainError, LookupError):
     """No such group in the organization."""
 
+    status_code = 404
+    detail = "Group not found"
 
-class GroupNameTakenError(Exception):
+
+class GroupNameTakenError(DomainError):
     """The organization already has a group with that name."""
 
+    status_code = 409
 
-class NotAnOrgMemberError(LookupError):
+    def __init__(self, name: str) -> None:
+        super().__init__(f"A group named '{name}' already exists in this organization")
+
+
+class NotAnOrgMemberError(DomainError, LookupError):
     """The user is not a member of the group's organization."""
 
+    status_code = 404
+    detail = "Member not found"
 
-class AlreadyInGroupError(Exception):
+
+class AlreadyInGroupError(DomainError):
     """The user is already in the group."""
 
+    status_code = 409
+    detail = "Already a member of this group"
 
-class NotInGroupError(LookupError):
+
+class NotInGroupError(DomainError, LookupError):
     """The user is not in the group."""
 
+    status_code = 404
+    detail = "Member not found"
 
-class GroupManagedByScimError(Exception):
+
+class GroupManagedByScimError(DomainError):
     """The group is managed by SCIM provisioning; only SCIM changes its name or members."""
+
+    status_code = 409
+    detail = "This group is managed by SCIM provisioning; change it in the identity provider"
 
 
 def _refuse_manual_edit(group: OrganizationGroup, via_scim: bool) -> None:
     if group.managed_by_scim and not via_scim:
-        raise GroupManagedByScimError(group.id)
+        raise GroupManagedByScimError
 
 
 async def get_group(
@@ -91,7 +112,7 @@ async def get_group(
         )
     )
     if group is None:
-        raise GroupNotFoundError(group_id)
+        raise GroupNotFoundError
     return group
 
 
@@ -334,7 +355,7 @@ async def add_member(
         )
     )
     if user is None:
-        raise NotAnOrgMemberError(user_id)
+        raise NotAnOrgMemberError
     existing = await session.scalar(
         select(OrganizationGroupMember.id).where(
             OrganizationGroupMember.group_id == group.id,
@@ -342,9 +363,9 @@ async def add_member(
         )
     )
     if existing is not None:
-        raise AlreadyInGroupError(user_id)
+        raise AlreadyInGroupError
     try:
-        async with _savepoint_or_conflict(session, AlreadyInGroupError(user_id)):
+        async with _savepoint_or_conflict(session, AlreadyInGroupError()):
             session.add(OrganizationGroupMember(group_id=group.id, user_id=user_id))
     except IntegrityError as exc:
         if not _is_foreign_key_violation(exc):
@@ -353,8 +374,8 @@ async def add_member(
             select(OrganizationGroup.id).where(OrganizationGroup.id == group.id)
         )
         if still_there is None:
-            raise GroupNotFoundError(group.id) from None
-        raise NotAnOrgMemberError(user_id) from None
+            raise GroupNotFoundError from None
+        raise NotAnOrgMemberError from None
     await extensions.on_group_change(session, group.organization_id, group.id, added=[user_id])
     return user
 
@@ -383,7 +404,7 @@ async def remove_member(
         )
     ).first()
     if row is None:
-        raise NotInGroupError(user_id)
+        raise NotInGroupError
     membership, user = cast(tuple[OrganizationGroupMember, User], tuple(row))
     await session.delete(membership)
     await session.flush()

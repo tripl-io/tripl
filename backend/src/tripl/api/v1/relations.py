@@ -2,10 +2,11 @@ import uuid
 
 from fastapi import APIRouter
 
+from tripl.api.audit import AuditDep
 from tripl.api.deps import BranchIdDep, EditorUserDep, SessionDep
 from tripl.models.event_type_relation import EventTypeRelation
 from tripl.schemas.relation import RelationCreate, RelationResponse, RelationUpdate
-from tripl.services import audit_service, relation_service
+from tripl.services import relation_service
 
 router = APIRouter(prefix="/projects/{slug}/relations", tags=["relations"])
 
@@ -22,19 +23,16 @@ async def create_relation(
     session: SessionDep,
     slug: str,
     data: RelationCreate,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
     branch_id: BranchIdDep,
 ) -> EventTypeRelation:
     rel = await relation_service.create_relation(session, slug, data, branch_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="relation.create",
-        target_type="relation",
+    await audit(
+        "relation.create",
         target_id=rel.id,
         # Relations don't have a standalone name — fk ids land in the payload.
-        project_slug=slug,
-        payload=data.model_dump(),
+        payload=data,
     )
     return rel
 
@@ -45,17 +43,14 @@ async def update_relation(
     slug: str,
     relation_id: uuid.UUID,
     data: RelationUpdate,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
     branch_id: BranchIdDep,
 ) -> EventTypeRelation:
     rel = await relation_service.update_relation(session, slug, relation_id, data, branch_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="relation.update",
-        target_type="relation",
+    await audit(
+        "relation.update",
         target_id=rel.id,
-        project_slug=slug,
         payload=data.model_dump(mode="json", exclude_unset=True),
     )
     return rel
@@ -66,15 +61,9 @@ async def delete_relation(
     session: SessionDep,
     slug: str,
     relation_id: uuid.UUID,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
     branch_id: BranchIdDep,
 ) -> None:
     await relation_service.delete_relation(session, slug, relation_id, branch_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="relation.delete",
-        target_type="relation",
-        target_id=relation_id,
-        project_slug=slug,
-    )
+    await audit("relation.delete", target_id=relation_id)

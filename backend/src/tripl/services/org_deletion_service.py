@@ -56,6 +56,7 @@ from tripl.services import (
     org_group_service,
     project_service,
 )
+from tripl.services.domain_errors import DomainError
 from tripl.services.event_photo_service import BlobRef
 from tripl.services.photo_storage_service import (
     driver_for_blob,
@@ -77,12 +78,18 @@ _PHOTO_KIND = EventPhotoKind.photo.value
 STRANDED_DELETION_GRACE = timedelta(hours=2)
 
 
-class DefaultOrgUndeletableError(Exception):
+class DefaultOrgUndeletableError(DomainError):
     """The default organization cannot be deleted."""
 
+    status_code = 400
+    detail = "The default organization cannot be deleted"
 
-class ConfirmationMismatchError(Exception):
+
+class ConfirmationMismatchError(DomainError):
     """The typed confirmation is not the organization's slug."""
+
+    status_code = 400
+    detail = "Type the organization's slug exactly to confirm the deletion"
 
 
 class OrgNotActiveError(Exception):

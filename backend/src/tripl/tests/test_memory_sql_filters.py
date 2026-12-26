@@ -28,8 +28,8 @@ from tripl.tests._memory_rows import RowsAdapter
 from tripl.worker.tasks.metrics._fact_conditions import (
     _FactCondition,
     _FactOperand,
+    _resolve_batch_operand,
     _resolve_condition_fragment,
-    _resolve_fact_operand_filter,
     _resolve_fact_operand_query,
 )
 
@@ -186,9 +186,9 @@ def test_timestamp_condition_still_fails_loudly() -> None:
 
 @pytest.mark.parametrize("dialect", _DIALECTS)
 def test_wrapped_where_subquery_matches_the_conditional_aggregate(dialect: SqlDialect) -> None:
-    """The per-metric and batched collection paths agree, bucket for bucket.
+    """The preview and collection paths agree, bucket for bucket.
 
-    Both queries are built by the real collector helpers.
+    Both queries are built by the real helpers.
     """
     fact_table = _orders_fact_table()
     operand = _FactOperand(
@@ -200,17 +200,24 @@ def test_wrapped_where_subquery_matches_the_conditional_aggregate(dialect: SqlDi
         filter_sql=None,
         conditions=(_FactCondition(column="status", operator="eq", value="completed"),),
     )
-    per_metric_query = _resolve_fact_operand_query(fact_table, operand, dialect=dialect)
-    batched_filter = _resolve_fact_operand_filter(operand, fact_table=fact_table, dialect=dialect)
-    assert per_metric_query.startswith("SELECT * FROM (")
+    preview_query = _resolve_fact_operand_query(fact_table, operand, dialect=dialect)
+    _measure, batched_filter = _resolve_batch_operand(
+        operand, fact_table=fact_table, allowed_columns={"amount", "status"}, dialect=dialect
+    )
+    assert preview_query.startswith("SELECT * FROM (")
     assert batched_filter is not None
 
     adapter = _adapter()
     time_from, time_to = ANCHOR - timedelta(days=10), ANCHOR
-    _cols, _json, per_metric_rows = adapter.get_time_bucketed_aggregate(
-        per_metric_query, "created_at", "1d", MA.sum, "amount", [], [], None, time_from, time_to
+    _cols, preview_rows = adapter.get_time_bucketed_multi_aggregate(
+        preview_query,
+        "created_at",
+        "1d",
+        [AggregateSpec("_value", MA.sum, "amount")],
+        time_from,
+        time_to,
     )
-    per_metric = {bucket: value for bucket, value in per_metric_rows}
+    preview = {bucket: value for bucket, value in preview_rows}
 
     spec = AggregateSpec(key="rev", aggregation=MA.sum, column="amount", filter_sql=batched_filter)
     _columns, batched_rows = adapter.get_time_bucketed_multi_aggregate(
@@ -218,18 +225,23 @@ def test_wrapped_where_subquery_matches_the_conditional_aggregate(dialect: SqlDi
     )
     batched = {bucket: value for bucket, value in batched_rows if value is not None}
 
-    assert per_metric, "the filtered per-metric scan produced no buckets"
-    assert set(per_metric) == set(batched)
-    for bucket, value in per_metric.items():
+    assert preview, "the filtered preview scan produced no buckets"
+    assert set(preview) == set(batched)
+    for bucket, value in preview.items():
         assert value == pytest.approx(batched[bucket]), bucket
 
     # ...and the filtered answer really is a strict subset of the unfiltered one,
     # so the equality above cannot be satisfied by ignoring the filter twice.
-    _c, _j, unfiltered_rows = adapter.get_time_bucketed_aggregate(
-        _ORDERS_SQL, "created_at", "1d", MA.sum, "amount", [], [], None, time_from, time_to
+    _c, unfiltered_rows = adapter.get_time_bucketed_multi_aggregate(
+        _ORDERS_SQL,
+        "created_at",
+        "1d",
+        [AggregateSpec("_value", MA.sum, "amount")],
+        time_from,
+        time_to,
     )
     unfiltered = {bucket: value for bucket, value in unfiltered_rows}
-    assert all(per_metric[bucket] < unfiltered[bucket] for bucket in per_metric)
+    assert all(preview[bucket] < unfiltered[bucket] for bucket in preview)
 
 
 def test_cte_backed_source_keeps_its_inner_where_inside_the_cte() -> None:

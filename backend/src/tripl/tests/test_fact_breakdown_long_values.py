@@ -55,7 +55,7 @@ def test_two_values_that_share_a_500_character_prefix_are_both_stored(
     adapter = _FactAdapter(
         [(_b(10), 12.0)],
         columns=["ts", "amount", "user_id", "url"],
-        breakdown_rows=[(_b(10), _A, False, _A, 8.0), (_b(10), _B, False, _B, 4.0)],
+        breakdown_rows=[(_b(10), _A, False, 8.0), (_b(10), _B, False, 4.0)],
     )
     _patch_fact_collector(
         monkeypatch,
@@ -64,7 +64,7 @@ def test_two_values_that_share_a_500_character_prefix_are_both_stored(
         window=(_b(10), _b(11)),
     )
 
-    metric_collect.collect_metric_definitions.run(def_id)
+    metric_collect.collect_fact_metrics_batch.run([def_id])
 
     with sync_session_factory() as session:
         stored = session.execute(select(MetricValueBreakdown)).scalars().all()

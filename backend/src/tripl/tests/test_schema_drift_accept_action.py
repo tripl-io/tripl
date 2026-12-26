@@ -71,7 +71,7 @@ def test_every_drift_type_the_pipeline_writes_exists_in_the_enum() -> None:
 
     from tripl.models.domain_enums import AlertDriftType
 
-    source = Path(__file__).resolve().parents[1] / "worker" / "tasks" / "metrics" / "signals.py"
+    source = Path(__file__).resolve().parents[1] / "services" / "alerting" / "candidates.py"
     written = set(re.findall(r'drift_type=["\']([a-z_]+)["\']', source.read_text()))
     assert written, "expected to find literal drift_type assignments to check"
 

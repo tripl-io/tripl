@@ -3,6 +3,7 @@ import uuid
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import ValidationError
 
+from tripl.api.audit import AuditDep
 from tripl.api.deps import EditorUserDep, SessionDep
 from tripl.models.fact_table import FactTable
 from tripl.schemas.fact_table import (
@@ -16,7 +17,7 @@ from tripl.schemas.fact_table import (
 )
 from tripl.schemas.pagination import Offset
 from tripl.schemas.text_filters import FreeTextFilter
-from tripl.services import audit_service, fact_table_service
+from tripl.services import fact_table_service
 from tripl.services.project_lookup import resolve_project_id
 
 router = APIRouter(prefix="/projects/{slug}/fact-tables", tags=["fact-tables"])
@@ -47,19 +48,11 @@ async def create_fact_table(
     session: SessionDep,
     slug: str,
     data: FactTableCreate,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> FactTable:
     fact_table = await fact_table_service.create_fact_table(session, slug, data)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="fact_table.create",
-        target_type="fact_table",
-        target_id=fact_table.id,
-        target_name=fact_table.name,
-        project_slug=slug,
-        payload=data.model_dump(),
-    )
+    await audit("fact_table.create", fact_table, payload=data)
     return fact_table
 
 
@@ -70,7 +63,8 @@ async def preview_fact_table(
     session: SessionDep,
     slug: str,
     payload: FactTablePreviewRequest,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> FactTablePreviewResponse:
     """Read the column shape of a candidate fact-table SELECT (editor-gated).
 
@@ -81,8 +75,6 @@ async def preview_fact_table(
     # after this router. A function-local import keeps the app importable even
     # before that module exists on disk.
     from tripl.services.fact_table_introspection_service import (
-        DataSourceNotAvailableError,
-        FactTableIntrospectionError,
         introspect_fact_table,
     )
 
@@ -100,30 +92,17 @@ async def preview_fact_table(
     # same text ``fact_table.create`` already records — and a trail saying only
     # that "someone previewed something" answers none of the questions an owner
     # would ask it.
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="fact_table.preview",
-        target_type="fact_table",
-        target_id=None,
-        project_slug=slug,
+    await audit(
+        "fact_table.preview",
         payload={"data_source_id": str(payload.data_source_id), "sql": payload.sql},
     )
-    try:
-        result = await introspect_fact_table(
-            session,
-            project_id=project_id,
-            data_source_id=payload.data_source_id,
-            sql=payload.sql,
-            timestamp_column=payload.timestamp_column,
-        )
-    except DataSourceNotAvailableError as exc:
-        # 404, the same status and sentence the fact-table SAVE door and both
-        # ``sql``-metric doors answer with for this exact cause. Caught before
-        # its base class, which is the 400 case.
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except FactTableIntrospectionError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    result = await introspect_fact_table(
+        session,
+        project_id=project_id,
+        data_source_id=payload.data_source_id,
+        sql=payload.sql,
+        timestamp_column=payload.timestamp_column,
+    )
 
     # Introspection hands back the warehouse's own strings, and ``name`` is bounded
     # at 255 characters by the response model. An over-long name is a
@@ -171,19 +150,11 @@ async def update_fact_table(
     slug: str,
     fact_table_id: uuid.UUID,
     data: FactTableUpdate,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> FactTable:
     fact_table = await fact_table_service.update_fact_table(session, slug, fact_table_id, data)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="fact_table.update",
-        target_type="fact_table",
-        target_id=fact_table.id,
-        target_name=fact_table.name,
-        project_slug=slug,
-        payload=data.model_dump(exclude_unset=True),
-    )
+    await audit("fact_table.update", fact_table, payload=data.model_dump(exclude_unset=True))
     return fact_table
 
 
@@ -192,17 +163,8 @@ async def delete_fact_table(
     session: SessionDep,
     slug: str,
     fact_table_id: uuid.UUID,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> None:
-    existing = await fact_table_service.get_fact_table(session, slug, fact_table_id)
-    name = existing.name
-    await fact_table_service.delete_fact_table(session, slug, fact_table_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="fact_table.delete",
-        target_type="fact_table",
-        target_id=fact_table_id,
-        target_name=name,
-        project_slug=slug,
-    )
+    name = await fact_table_service.delete_fact_table(session, slug, fact_table_id)
+    await audit("fact_table.delete", target_id=fact_table_id, target_name=name)

@@ -373,21 +373,17 @@ def test_disclosed_batch_sql_is_the_executed_statement(db_type: str) -> None:
 
 def test_aggregate_breakdown_groups_by_the_folded_value_only() -> None:
     adapter, conn = make_adapter()
-    adapter.get_time_bucketed_aggregate_breakdown(
+    adapter.get_time_bucketed_multi_aggregate_breakdown(
         _BASE,
         "time",
         "1d",
-        MetricAggregation.sum,
-        "amount",
         "event_name",
-        ["event_name"],
-        [],
-        None,
+        [AggregateSpec("_value", MetricAggregation.sum, "amount")],
         _FROM,
         _TO,
     )
     assert "GROUP BY 1, 2, 3 ORDER BY" in conn.sql[0]
-    assert 'COALESCE("event_name", \'\') AS "event_name"' in conn.sql[0]
+    assert "COALESCE(\"event_name\", '') AS _breakdown_value" in conn.sql[0]
 
 
 def test_a_breakdown_without_grouping_keys_has_no_group_by() -> None:
@@ -511,7 +507,7 @@ def _public_hosts_only(monkeypatch: pytest.MonkeyPatch, address: str) -> list[st
         resolved.append(host)
         return [(None, None, None, None, (address, 443))]
 
-    monkeypatch.setattr("tripl.services.safe_http._resolve", fake_resolve)
+    monkeypatch.setattr("tripl.outbound.safe_http._resolve", fake_resolve)
     return resolved
 
 

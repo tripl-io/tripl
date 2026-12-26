@@ -315,9 +315,7 @@ def test_a_single_item_over_the_ceiling_gets_its_own_message() -> None:
 def test_each_message_counts_only_the_items_it_carries() -> None:
     """ "${matched_count} alerts" has to be true of the message it heads.
 
-    Dispatch already gives every 8-item chunk its own count; a message that is
-    one of several must do the same or the reader is told to look for 14 alerts
-    in a message holding 6.
+    Otherwise the reader is told to look for 14 alerts in a message holding 6.
     """
     items = [_item(i) for i in range(14)]
     parts = _split(items)
@@ -327,7 +325,7 @@ def test_each_message_counts_only_the_items_it_carries() -> None:
 
 
 def test_too_long_error_is_recognised_and_is_not_a_parse_error() -> None:
-    """The message _post_json actually raises for an over-4096 body."""
+    """The message http.post_json actually raises for an over-4096 body."""
     too_long = ValueError(
         "HTTP 400 from https://api.telegram.org/bot***/sendMessage: "
         "Bad Request: message is too long"

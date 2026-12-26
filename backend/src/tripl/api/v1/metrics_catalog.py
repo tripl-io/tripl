@@ -4,6 +4,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 
+from tripl.api.audit import AuditDep
 from tripl.api.deps import EditorUserDep, SessionDep, get_editor_user
 from tripl.models.domain_enums import MetricKind, MetricStatus
 from tripl.models.metric_definition import MetricDefinition
@@ -43,34 +44,6 @@ _editor_required = [Depends(get_editor_user)]
 
 TimeFrom = Annotated[datetime | None, Query(alias="from")]
 TimeTo = Annotated[datetime | None, Query(alias="to")]
-
-# Same ceiling events.py puts on its bulk samples, for the same reason: the
-# catalog's "select all" is unbounded, and an audit row should stay readable.
-_BULK_SAMPLE = 200
-
-
-def _bulk_update_audit_payload(
-    metric_ids: list[uuid.UUID], data: MetricDefinitionBulkUpdate
-) -> dict[str, object]:
-    """The ``metric_definition.bulk_update`` payload: count, id sample, changes.
-
-    Deliberately the shape of ``events.bulk_event_audit_payload`` — ``count`` is
-    the true number of metrics and ``metric_ids`` is only a sample, so a reader
-    can tell a 3-metric archive from a 300-metric one even when the list is cut
-    off. Pass the DEDUPLICATED ids: the service updates ``set(data.metric_ids)``,
-    so auditing the raw list would file ``count: 3`` for a 2-metric change.
-
-    ``exclude_unset`` mirrors the service's own ``update_values``, so the row
-    reports exactly the columns the statement wrote — including an explicit
-    ``owner_id: null``, which unassigns the owner rather than meaning "unset".
-    The fixed keys are written last so a request field can never shadow them.
-    """
-    return {
-        **data.model_dump(mode="json", exclude_unset=True, exclude={"metric_ids"}),
-        "count": len(metric_ids),
-        "metric_ids": [str(metric_id) for metric_id in metric_ids[:_BULK_SAMPLE]],
-        "truncated": len(metric_ids) > _BULK_SAMPLE,
-    }
 
 
 @router.get("", response_model=MetricDefinitionListResponse)
@@ -116,19 +89,11 @@ async def create_metric_definition(
     session: SessionDep,
     slug: str,
     data: MetricDefinitionCreate,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> MetricDefinition:
     metric = await metric_definition_service.create_metric_definition(session, slug, data)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="metric_definition.create",
-        target_type="metric_definition",
-        target_id=metric.id,
-        target_name=metric.name,
-        project_slug=slug,
-        payload=data.model_dump(),
-    )
+    await audit("metric_definition.create", metric, payload=data)
     return metric
 
 
@@ -137,29 +102,25 @@ async def bulk_update_metric_definitions(
     session: SessionDep,
     slug: str,
     data: MetricDefinitionBulkUpdate,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> None:
-    # ``current_user`` rather than the bare ``_editor_required`` dependency
-    # because the row below needs the actor: this route stops collection and
-    # anomaly detection for a whole selection, and it used to be the only bulk
-    # mutation in the group invisible in the Audit log — its ``events`` and
-    # ``variables`` siblings both file one. The gate is the same
-    # ``get_editor_user`` either way.
-    #
     # A comment and not a docstring: FastAPI publishes a route docstring as the
     # operation ``description``, and this operation has none in the checked-in
     # ``backend/openapi.json``.
     await metric_definition_service.bulk_update_metric_definitions(session, slug, data)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="metric_definition.bulk_update",
-        target_type="metric_definition",
+    await audit(
+        "metric_definition.bulk_update",
         # No single target: one row stands for the whole selection, which is why
         # the ids live in the payload.
-        target_id=None,
-        project_slug=slug,
-        payload=_bulk_update_audit_payload(list(dict.fromkeys(data.metric_ids)), data),
+        payload=audit_service.bulk_payload(
+            "metric",
+            # Deduplicated: the service updates ``set(data.metric_ids)``.
+            list(dict.fromkeys(data.metric_ids)),
+            # ``exclude_unset`` mirrors the service's own update, so an explicit
+            # ``owner_id: null`` (unassign) stays in the row.
+            extra=data.model_dump(mode="json", exclude_unset=True, exclude={"metric_ids"}),
+        ),
     )
 
 
@@ -168,7 +129,8 @@ async def preview_metric_sql(
     session: SessionDep,
     slug: str,
     data: MetricPreviewRequest,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> MetricPreviewResponse:
     """Stateless dry-run of a sql-kind metric SELECT (editor-gated).
 
@@ -184,13 +146,9 @@ async def preview_metric_sql(
     # fact-operand preview below are the metrics catalog's two doors where an
     # editor's SQL reaches a warehouse credential without leaving a stored
     # object behind, so they are the two that needed a trail.
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="metric.preview",
+    await audit(
+        "metric.preview",
         target_type="metric_definition",
-        target_id=None,
-        project_slug=slug,
         payload={"data_source_id": str(data.data_source_id), "sql": data.sql},
     )
     return await metric_preview_service.preview_sql_metric(session, slug, data)
@@ -201,7 +159,8 @@ async def preview_fact_operand(
     session: SessionDep,
     slug: str,
     data: FactOperand,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> FactOperandPreviewResponse:
     """Stateless dry-run of ONE fact operand's row filter (editor-gated).
 
@@ -217,13 +176,10 @@ async def preview_fact_operand(
     # table's query, not free-text the caller hands to the warehouse whole — but
     # it still selects rows under that table's credential, and it still stores
     # nothing, so it gets the same trail for the same reason.
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="metric.fact_preview",
+    await audit(
+        "metric.fact_preview",
         target_type="fact_table",
         target_id=data.fact_table_id,
-        project_slug=slug,
         payload=data.model_dump(mode="json"),
     )
     return await metric_preview_service.preview_fact_operand(session, slug, data)
@@ -234,7 +190,8 @@ async def preview_metric_series(
     session: SessionDep,
     slug: str,
     data: MetricSeriesPreviewRequest,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> MetricPreviewResponse:
     """Stateless dry-run of a fact or event-composition metric's series (editor-gated).
 
@@ -248,13 +205,9 @@ async def preview_metric_series(
     """
     # Audited with the other previews: a fact draft's filters run under a
     # warehouse credential and leave no stored object behind.
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="metric.series_preview",
+    await audit(
+        "metric.series_preview",
         target_type="metric_definition",
-        target_id=None,
-        project_slug=slug,
         payload=data.model_dump(mode="json"),
     )
     return await metric_preview_service.preview_metric_series(session, slug, data)
@@ -365,7 +318,8 @@ async def collect_metric_now(
     session: SessionDep,
     slug: str,
     metric_id: uuid.UUID,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> MetricCollectNowResponse:
     """Trigger an immediate backfill collection from one metric (editor-gated).
 
@@ -381,14 +335,10 @@ async def collect_metric_now(
     # collect against a bare UUID, while every other row in this router names its
     # metric. After the trigger, so the 404 path pays nothing.
     collected = await metric_definition_service.get_metric_definition(session, slug, metric_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="metric_definition.collect",
-        target_type="metric_definition",
+    await audit(
+        "metric_definition.collect",
         target_id=metric_id,
         target_name=collected.name,
-        project_slug=slug,
         payload={
             "window_from": result.window_from.isoformat() if result.window_from else None,
             "window_to": result.window_to.isoformat() if result.window_to else None,
@@ -403,21 +353,13 @@ async def update_metric_definition(
     slug: str,
     metric_id: uuid.UUID,
     data: MetricDefinitionUpdate,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> MetricDefinition:
     metric = await metric_definition_service.update_metric_definition(
         session, slug, metric_id, data
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="metric_definition.update",
-        target_type="metric_definition",
-        target_id=metric.id,
-        target_name=metric.name,
-        project_slug=slug,
-        payload=data.model_dump(exclude_unset=True),
-    )
+    await audit("metric_definition.update", metric, payload=data.model_dump(exclude_unset=True))
     return metric
 
 
@@ -440,17 +382,8 @@ async def delete_metric_definition(
     session: SessionDep,
     slug: str,
     metric_id: uuid.UUID,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> None:
-    existing = await metric_definition_service.get_metric_definition(session, slug, metric_id)
-    name = existing.name
-    await metric_definition_service.delete_metric_definition(session, slug, metric_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="metric_definition.delete",
-        target_type="metric_definition",
-        target_id=metric_id,
-        target_name=name,
-        project_slug=slug,
-    )
+    name = await metric_definition_service.delete_metric_definition(session, slug, metric_id)
+    await audit("metric_definition.delete", target_id=metric_id, target_name=name)

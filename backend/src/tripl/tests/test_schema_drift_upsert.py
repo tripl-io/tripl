@@ -352,7 +352,7 @@ def test_upsert_schema_drifts_postgres_branch_coalesces_provenance() -> None:
     sql = str(cast(Any, session.statements[0]).compile(dialect=postgresql.dialect())).replace(
         "\n", " "
     )
-    assert "ON CONFLICT ON CONSTRAINT uq_schema_drift_event_type_field_kind" in sql
+    assert "ON CONFLICT (event_type_id, field_name, drift_type) DO UPDATE" in sql
     assert "scan_config_id = coalesce(excluded.scan_config_id, schema_drifts.scan_config_id)" in sql
     # Everything else still takes the incoming value — notably the detected_at refresh.
     assert "detected_at = excluded.detected_at" in sql

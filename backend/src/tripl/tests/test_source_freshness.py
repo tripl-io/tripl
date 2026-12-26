@@ -54,6 +54,7 @@ from tripl.services.source_freshness import (
 )
 from tripl.tests._metrics_world import _create_scan_config
 from tripl.tests.conftest import TestSessionLocal
+from tripl.worker.tasks.metrics import catalog_sync as metrics_catalog_sync
 from tripl.worker.tasks.metrics import detect as metrics_detect
 from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
 from tripl.worker.tasks.metrics import signals as metrics_signals
@@ -497,7 +498,7 @@ def test_holding_keeps_drops_already_stored_and_releases_on_recovery(
 # --------------------------------------------------------------------------- #
 
 # The collection clock: ``collect_metrics`` collects up to ``_CLOCK``. Pinned
-# through the resolver's declared test seam (``_floor_to_interval``) so the
+# through ``_latest_complete_boundary`` so the
 # window is deterministic; freshness itself reads the real clock, which sits
 # within the hour after ``_CLOCK``.
 _CLOCK = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
@@ -647,9 +648,9 @@ def test_collect_metrics_holds_a_delay_and_rescores_it_against_the_late_rows(
             )
 
     set_adapter_factory(lambda ds: FakeAdapter())
-    monkeypatch.setattr(metrics_tasks, "_floor_to_interval", lambda dt, delta: _CLOCK)
-    monkeypatch.setattr(metrics_tasks, "analyze_cardinality", lambda *a, **k: object())
-    monkeypatch.setattr(metrics_tasks, "generate_events", fake_generate_events)
+    monkeypatch.setattr(metrics_tasks, "_latest_complete_boundary", lambda delta: _CLOCK)
+    monkeypatch.setattr(metrics_catalog_sync, "analyze_cardinality", lambda *a, **k: object())
+    monkeypatch.setattr(metrics_catalog_sync, "generate_events", fake_generate_events)
 
     first_missing = _LAST_ON_TIME + _HOUR
 
@@ -876,8 +877,8 @@ def test_a_live_run_straddling_the_hour_does_not_judge_its_source_late(
     monkeypatch.setattr(metrics_tasks, "datetime", _Clock)
     monkeypatch.setattr(metrics_signals, "datetime", _Clock)
     set_adapter_factory(lambda ds: FakeAdapter())
-    monkeypatch.setattr(metrics_tasks, "analyze_cardinality", lambda *a, **k: object())
-    monkeypatch.setattr(metrics_tasks, "generate_events", fake_generate_events)
+    monkeypatch.setattr(metrics_catalog_sync, "analyze_cardinality", lambda *a, **k: object())
+    monkeypatch.setattr(metrics_catalog_sync, "generate_events", fake_generate_events)
     monkeypatch.setattr(metrics_dispatch, "_get_source_freshness_candidates", spy_candidates)
 
     result = metrics_tasks.collect_metrics.run(str(config_id))

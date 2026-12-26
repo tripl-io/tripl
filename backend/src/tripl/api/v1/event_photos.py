@@ -6,6 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from fastapi.responses import Response
 
+from tripl.api.audit import AuditDep
 from tripl.api.deps import EditorUserDep, SessionDep, refuse_on_public_demo
 from tripl.middleware.org_context import current_org
 from tripl.middleware.rate_limit import photo_upload_rate_limiter, retry_after_for_key
@@ -16,7 +17,7 @@ from tripl.schemas.event_photo import (
     EventPhotoReorder,
     EventPhotoResponse,
 )
-from tripl.services import audit_service, event_photo_service
+from tripl.services import event_photo_service
 
 router = APIRouter(
     prefix="/projects/{slug}/events/{event_id}/photos",
@@ -80,6 +81,7 @@ async def upload_event_photo(
     slug: str,
     event_id: uuid.UUID,
     current_user: EditorUserDep,
+    audit: AuditDep,
     file: Annotated[UploadFile, File()],
 ) -> EventPhotoResponse:
     # Per user, not per address: each upload is storage the organization pays
@@ -105,15 +107,7 @@ async def upload_event_photo(
         uploaded_by_user_id=current_user.id,
         policy=policy,
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="event_photo.upload",
-        target_type="event_photo",
-        target_id=photo.id,
-        project_slug=slug,
-        payload={"event_id": str(event_id)},
-    )
+    await audit("event_photo.upload", target_id=photo.id, payload={"event_id": str(event_id)})
     return await _to_response(session, photo, slug)
 
 
@@ -124,17 +118,15 @@ async def reorder_event_photos(
     event_id: uuid.UUID,
     data: EventPhotoReorder,
     current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> list[EventPhotoResponse]:
     photos = await event_photo_service.reorder_photos(
         session, slug, event_id, data.photo_ids, actor_id=current_user.id
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="event_photo.reorder",
+    await audit(
+        "event_photo.reorder",
         target_type="event",
         target_id=event_id,
-        project_slug=slug,
         payload={"photo_ids": [str(photo_id) for photo_id in data.photo_ids]},
     )
     return [await _to_response(session, photo, slug) for photo in photos]
@@ -147,19 +139,12 @@ async def delete_event_photo(
     event_id: uuid.UUID,
     photo_id: uuid.UUID,
     current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> None:
     await event_photo_service.delete_photo(
         session, slug, event_id, photo_id, actor_id=current_user.id
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="event_photo.delete",
-        target_type="event_photo",
-        target_id=photo_id,
-        project_slug=slug,
-        payload={"event_id": str(event_id)},
-    )
+    await audit("event_photo.delete", target_id=photo_id, payload={"event_id": str(event_id)})
 
 
 _BYTES = {"schema": {"type": "string", "format": "binary"}}
@@ -217,6 +202,7 @@ async def attach_figma_spec(
     event_id: uuid.UUID,
     data: EventPhotoFigmaCreate,
     current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> EventPhotoResponse:
     photo = await event_photo_service.attach_figma(
         session,
@@ -226,15 +212,7 @@ async def attach_figma_spec(
         title=data.title,
         uploaded_by_user_id=current_user.id,
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="event_photo.figma_attach",
-        target_type="event_photo",
-        target_id=photo.id,
-        project_slug=slug,
-        payload={"event_id": str(event_id)},
-    )
+    await audit("event_photo.figma_attach", target_id=photo.id, payload={"event_id": str(event_id)})
     return await _to_response(session, photo, slug)
 
 
@@ -257,6 +235,7 @@ async def create_photo_comment(
     photo_id: uuid.UUID,
     data: EventPhotoCommentCreate,
     current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> EventPhotoCommentResponse:
     comment = await event_photo_service.create_comment(
         session,
@@ -267,13 +246,10 @@ async def create_photo_comment(
         parent_id=data.parent_id,
         user_id=current_user.id,
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="event_photo.comment_create",
+    await audit(
+        "event_photo.comment_create",
         target_type="event_photo_comment",
         target_id=comment.id,
-        project_slug=slug,
         payload={"event_id": str(event_id), "photo_id": str(photo_id)},
     )
     return EventPhotoCommentResponse.model_validate(comment)
@@ -287,16 +263,14 @@ async def delete_photo_comment(
     photo_id: uuid.UUID,
     comment_id: uuid.UUID,
     current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> None:
     await event_photo_service.delete_comment(
         session, slug, event_id, photo_id, comment_id, user=current_user
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="event_photo.comment_delete",
+    await audit(
+        "event_photo.comment_delete",
         target_type="event_photo_comment",
         target_id=comment_id,
-        project_slug=slug,
         payload={"event_id": str(event_id), "photo_id": str(photo_id)},
     )

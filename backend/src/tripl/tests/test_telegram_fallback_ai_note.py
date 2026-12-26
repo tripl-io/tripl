@@ -54,7 +54,7 @@ def test_a_split_fallback_still_carries_the_note_once(
             raise ValueError("Bad Request: can't parse entities")
         posts.append(str(body["text"]))
 
-    monkeypatch.setattr(alerts, "_post_json", post)
+    monkeypatch.setattr("tripl.outbound.http.post_json", post)
     monkeypatch.setattr(alerts, "_build_ai_explanation", lambda *_a, **_k: _NOTE)
 
     result = alerts.send_alert_delivery.run(delivery_id)

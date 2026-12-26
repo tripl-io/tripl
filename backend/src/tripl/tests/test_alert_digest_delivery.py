@@ -686,10 +686,8 @@ def test_several_deliveries_of_one_rule_are_not_combined(
 ) -> None:
     """Routing counts RULES, not delivery rows.
 
-    `_delivery_chunks` already splits one rule's matches into several deliveries
-    for a channel with a per-message item cap. Bundling those back together
-    would stack two "N alerts" banners for the same rule in one message and
-    re-do the split the chunking exists to avoid.
+    One rule watching two scans has a delivery for each. Bundling those would
+    stack two "N alerts" banners for the same rule in one message.
     """
     with sync_session_factory() as session:
         config, destination, rule, event_type = _seed(
@@ -701,7 +699,7 @@ def test_several_deliveries_of_one_rule_are_not_combined(
         metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
         session.commit()
 
-    # A second buffered row for the SAME rule, as chunking would produce.
+    # A second buffered row for the SAME rule.
     with sync_session_factory() as session:
         first = session.execute(select(AlertPendingItem)).scalars().one()
         session.add(
@@ -878,13 +876,11 @@ def test_an_immediate_destination_reports_nothing_held(
         assert sum(buffered) == 0
 
 
-def test_a_digest_delivery_is_not_split_by_the_item_cap(
+def test_a_telegram_digest_is_one_delivery_whatever_the_item_count(
     sync_session_factory: sessionmaker[Session],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Telegram caps a delivery at 8 items — an estimate sized for the verbose
-    layout, where a digest line is about a seventh as long. It split a
-    perfectly deliverable digest into three messages."""
+    """The message ceiling is met at send time, never by minting more deliveries."""
     with sync_session_factory() as session:
         config, destination, rule, event_type = _seed(
             session,
@@ -893,7 +889,7 @@ def test_a_digest_delivery_is_not_split_by_the_item_cap(
         )
         destination.type = "telegram"
         session.commit()
-        # Twelve buffered scopes for one rule: over the 8-item cap.
+        # Twelve buffered scopes for one rule.
         for index in range(12):
             session.add(
                 AlertPendingItem(

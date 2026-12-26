@@ -390,7 +390,8 @@ async def update_fact_table(
     return fact_table
 
 
-async def delete_fact_table(session: AsyncSession, slug: str, fact_table_id: uuid.UUID) -> None:
+async def delete_fact_table(session: AsyncSession, slug: str, fact_table_id: uuid.UUID) -> str:
+    """Returns the deleted row's name, for the audit trail."""
     fact_table = await get_fact_table(session, slug, fact_table_id)
     project_id = fact_table.project_id
     # ``metric_definitions.fact_table_id`` is ``ON DELETE SET NULL``, so the
@@ -411,6 +412,8 @@ async def delete_fact_table(session: AsyncSession, slug: str, fact_table_id: uui
                 then="delete the fact table",
             ),
         )
+    name = fact_table.name
     await session.delete(fact_table)
     await session.commit()
     await reindex_main_branch(session, project_id, slug=slug)
+    return name

@@ -22,7 +22,7 @@ from tripl.config import settings
 from tripl.core.adapters import clickhouse as ch
 from tripl.core.adapters import registry
 from tripl.models.data_source import DataSource
-from tripl.services import safe_http
+from tripl.outbound import safe_http
 
 FIRST = "http://ch.example.com:8123/?query_id=1"
 INTERNAL = "http://rabbitmq:15672/api/overview"

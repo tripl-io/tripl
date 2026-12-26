@@ -8,7 +8,6 @@ entity's natural identifier (so deleted-and-recreated rows still align).
 
 from __future__ import annotations
 
-import copy
 import hashlib
 import json
 import uuid
@@ -48,6 +47,7 @@ from tripl.schemas.plan_revision import (
 from tripl.services._origin_pairing import pair_rows, snapshot_id, snapshot_ref
 from tripl.services._plan_diff_housekeeping import note_references
 from tripl.services.plan_changelog import build_changelog, render_markdown
+from tripl.services.plan_entity_columns import DIFF_KEYS, serialize
 from tripl.services.project_lookup import resolve_project
 
 PLAN_REVISIONS_DEFAULT_LIMIT = 50
@@ -182,71 +182,6 @@ def plan_snapshot_hash(payload: dict[str, Any]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-# Field-level keys we compare per entity type. Fields not listed are
-# treated as metadata and ignored by the diff (so cosmetic edits like
-# `order` don't churn the diff log).
-_FIELD_DEFINITION_CHANGE_KEYS = (
-    "display_name",
-    "field_type",
-    "is_required",
-    "enum_options",
-    "description",
-    "sensitivity",
-    "contract_required_max_null_rate",
-    "contract_regex",
-    "contract_min_value",
-    "contract_max_value",
-    "contract_max_bad_rate",
-)
-_EVENT_TYPE_CHANGE_KEYS = ("display_name", "description", "color")
-_EVENT_CHANGE_KEYS = (
-    "source_name",
-    "title",
-    "description",
-    "status",
-    "sunset_at",
-    "superseded_by",
-    # Not ``event_type_name``: it is half of the key events are aligned by, so
-    # a changed entry has the same type on both sides by construction, and
-    # nothing moves an event between types. Listed, it was a change key the
-    # diff could never report and the revert no longer restores.
-    "owner_id",
-    "reviewed",
-    "metric_breakdown_columns",
-    "required_presence_threshold",
-    "field_values",
-    "meta_values",
-    "tags",
-    "photos",
-)
-_VARIABLE_CHANGE_KEYS = (
-    "variable_type",
-    "source_name",
-    "description",
-    "allowed_values",
-    "bindings",
-    "excluded_from_scans",
-    "json_schema",
-    "event_value_overrides",
-)
-_META_FIELD_CHANGE_KEYS = (
-    "display_name",
-    "field_type",
-    "is_required",
-    # Behaviour, not cosmetics: it decides whether an event may hold several
-    # values. The snapshot (and so the approval hash), the conflict scan, the
-    # merge and the revert all carry it; left out here, flipping it voided every
-    # approval with an empty diff, merged a change no reviewer saw, and made the
-    # revert answer "not in this branch's diff".
-    "allow_multiple",
-    "enum_options",
-    "default_value",
-    "link_template",
-    "sensitivity",
-)
-_RELATION_CHANGE_KEYS = ("relation_type", "description")
-
-
 def _meta_value_order(member: dict[str, Any]) -> tuple[str, str]:
     """The one order an event's ``meta_values`` are written and compared in.
 
@@ -309,29 +244,9 @@ async def build_plan_snapshot(
         event_types.append(
             {
                 "id": str(et.id),
-                "name": et.name,
-                "display_name": et.display_name,
-                "description": et.description,
-                "color": et.color,
-                "order": et.order,
+                **serialize("event_type", et),
                 "field_definitions": [
-                    {
-                        "id": str(fd.id),
-                        "name": fd.name,
-                        "display_name": fd.display_name,
-                        "field_type": fd.field_type,
-                        "is_required": fd.is_required,
-                        "enum_options": list(fd.enum_options) if fd.enum_options else None,
-                        "description": fd.description,
-                        "order": fd.order,
-                        "sensitivity": fd.sensitivity,
-                        "contract_required_max_null_rate": fd.contract_required_max_null_rate,
-                        "contract_regex": fd.contract_regex,
-                        "contract_min_value": fd.contract_min_value,
-                        "contract_max_value": fd.contract_max_value,
-                        "contract_max_bad_rate": fd.contract_max_bad_rate or 0.0,
-                    }
-                    for fd in fds
+                    {"id": str(fd.id), **serialize("field_definition", fd)} for fd in fds
                 ],
             }
         )
@@ -409,14 +324,7 @@ async def build_plan_snapshot(
     variables = [
         {
             "id": str(v.id),
-            "name": v.name,
-            "source_name": v.source_name,
-            "variable_type": v.variable_type,
-            "description": v.description,
-            "allowed_values": list(v.allowed_values or []),
-            "bindings": list(v.bindings or []),
-            "excluded_from_scans": v.excluded_from_scans,
-            "json_schema": copy.deepcopy(v.json_schema),
+            **serialize("variable", v),
             "event_value_overrides": overrides_by_variable.get(v.id, []),
         }
         for v in variables_rows
@@ -436,22 +344,7 @@ async def build_plan_snapshot(
         .scalars()
         .all()
     )
-    meta_fields = [
-        {
-            "id": str(mf.id),
-            "name": mf.name,
-            "display_name": mf.display_name,
-            "field_type": mf.field_type,
-            "is_required": mf.is_required,
-            "allow_multiple": mf.allow_multiple,
-            "enum_options": list(mf.enum_options) if mf.enum_options else None,
-            "default_value": mf.default_value,
-            "link_template": mf.link_template,
-            "order": mf.order,
-            "sensitivity": mf.sensitivity,
-        }
-        for mf in meta_fields_rows
-    ]
+    meta_fields = [{"id": str(mf.id), **serialize("meta_field", mf)} for mf in meta_fields_rows]
     meta_field_name_by_id = {mf.id: mf.name for mf in meta_fields_rows}
 
     event_ids = [event.id for event in events_rows]
@@ -550,18 +443,8 @@ async def build_plan_snapshot(
             "id": str(ev.id),
             "event_type_id": str(ev.event_type_id),
             "event_type_name": event_type_name_by_id.get(ev.event_type_id, ""),
-            "name": ev.name,
-            "title": ev.title,
-            "source_name": ev.source_name,
-            "description": ev.description,
-            "order": ev.order,
-            "status": ev.status,
-            "sunset_at": str(ev.sunset_at) if ev.sunset_at is not None else None,
+            **serialize("event", ev),
             "superseded_by": _superseded_key(ev),
-            "owner_id": str(ev.owner_id) if ev.owner_id is not None else None,
-            "reviewed": ev.reviewed,
-            "metric_breakdown_columns": list(ev.metric_breakdown_columns or []),
-            "required_presence_threshold": ev.required_presence_threshold,
             "field_values": sorted(
                 [
                     {
@@ -626,8 +509,7 @@ async def build_plan_snapshot(
             "target_event_type_name": rel.target_event_type.name,
             "source_field_name": rel.source_field.name,
             "target_field_name": rel.target_field.name,
-            "relation_type": rel.relation_type,
-            "description": rel.description,
+            **serialize("relation", rel),
             **({"origin_id": str(rel.origin_id)} if rel.origin_id is not None else {}),
         }
         for rel in relations_rows
@@ -854,9 +736,7 @@ _V2_EVENT_DEFAULTS: dict[str, Any] = {
 # older payload predates the key, and ``_field_changes_between`` refuses to
 # treat one absent from a current-version payload as skew, so
 # without this every pre-existing snapshot would diff every meta field as
-# changed. That danger is real only because the key IS diffed — which it was
-# not until it was added to
-# ``_META_FIELD_CHANGE_KEYS``.
+# changed.
 _V2_META_FIELD_DEFAULTS: dict[str, Any] = {"allow_multiple": False}
 # F23 (#306) added ``json_schema`` to a variable and ``required`` to each of its
 # per-event entries. Without them every stored base would read each variable
@@ -1441,7 +1321,7 @@ def compute_plan_diff_entries(
             new_items=new_payload.get("event_types", []),
             key_of=lambda item: item["name"],
             name_of=lambda item: item["name"],
-            change_keys=_EVENT_TYPE_CHANGE_KEYS,
+            change_keys=DIFF_KEYS["event_type"],
             old_is_current_version=old_is_current_version,
         )
     )
@@ -1464,7 +1344,7 @@ def compute_plan_diff_entries(
             key_of=lambda item: (item["_event_type_name"], item["name"]),
             name_of=lambda item: item["name"],
             parent_of=lambda item: item["_event_type_name"],
-            change_keys=_FIELD_DEFINITION_CHANGE_KEYS,
+            change_keys=DIFF_KEYS["field_definition"],
             old_is_current_version=old_is_current_version,
         )
     )
@@ -1477,7 +1357,7 @@ def compute_plan_diff_entries(
             key_of=lambda item: (item["event_type_name"], item["name"]),
             name_of=lambda item: item["name"],
             parent_of=lambda item: item["event_type_name"],
-            change_keys=_EVENT_CHANGE_KEYS,
+            change_keys=DIFF_KEYS["event"],
             old_is_current_version=old_is_current_version,
             collision_items=collisions.get("events", []),
             pair_by_origin=True,
@@ -1491,7 +1371,7 @@ def compute_plan_diff_entries(
         new_items=new_payload.get("variables", []),
         key_of=lambda item: item["name"],
         name_of=lambda item: item["name"],
-        change_keys=_VARIABLE_CHANGE_KEYS,
+        change_keys=DIFF_KEYS["variable"],
         old_is_current_version=old_is_current_version,
     )
     # Read here, where the new side is at hand: whether an event there still
@@ -1507,7 +1387,7 @@ def compute_plan_diff_entries(
             new_items=new_payload.get("meta_fields", []),
             key_of=lambda item: item["name"],
             name_of=lambda item: item["name"],
-            change_keys=_META_FIELD_CHANGE_KEYS,
+            change_keys=DIFF_KEYS["meta_field"],
             old_is_current_version=old_is_current_version,
         )
     )
@@ -1527,7 +1407,7 @@ def compute_plan_diff_entries(
                 f"{item['source_event_type_name']}.{item['source_field_name']}"
                 f" → {item['target_event_type_name']}.{item['target_field_name']}"
             ),
-            change_keys=_RELATION_CHANGE_KEYS,
+            change_keys=DIFF_KEYS["relation"],
             old_is_current_version=old_is_current_version,
             collision_items=collisions.get("relations", []),
             pair_by_origin=True,

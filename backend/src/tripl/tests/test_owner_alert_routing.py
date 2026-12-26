@@ -201,7 +201,7 @@ def test_a_failed_owner_email_is_recorded_and_does_not_touch_the_delivery(
         world = _build_world(session)
         delivery_id = _full_delivery(session, world)
     alerts.send_alert_delivery.run(delivery_id)
-    monkeypatch.setattr(alerts, "_send_email_message", refuse)
+    monkeypatch.setattr("tripl.outbound.smtp.send", refuse)
 
     assert alert_owner_notify.notify_owners.run(delivery_id)["failed"] == 2
     rows = _rows(sync_session_factory, delivery_id)

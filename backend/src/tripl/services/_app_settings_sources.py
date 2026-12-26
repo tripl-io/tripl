@@ -11,11 +11,11 @@ from dataclasses import dataclass
 from typing import Any
 
 from tripl.config import SMTP_SECURITY_NONE, SMTP_SECURITY_STARTTLS, Settings, settings
-from tripl.services._app_settings_ai import default_ai_prompts
 from tripl.services._app_settings_core import _org_values, build_service_values
 from tripl.services._app_settings_fields import (
     EDITABLE_FIELDS,
     ORG_FIELDS,
+    PROMPT_DEFAULTS,
     REPORTED_FIELDS,
     SECRET_FIELDS,
     SettingSource,
@@ -102,12 +102,6 @@ def _group_default(field: str) -> Any:
 _NO_DEFAULT = object()
 
 
-# The three system prompts are not ``Settings`` fields at all — env_service_values
-# reads them straight off ai_defaults — so no environment variable can deliver
-# them and their built-in constant IS the default to compare against.
-_PROMPT_DEFAULTS = default_ai_prompts()
-
-
 # Fields whose REPORTED value is derived from more than one ``Settings`` field,
 # so the field's own class default is not what an untouched instance shows.
 # ``smtp_security`` defaults to "" meaning "ask the deprecated smtp_use_tls",
@@ -135,7 +129,7 @@ def _code_default(field: str) -> Any:
     info = Settings.model_fields.get(field)
     if info is not None and not info.is_required():
         return info.get_default(call_default_factory=True)
-    return _PROMPT_DEFAULTS.get(field, _NO_DEFAULT)
+    return PROMPT_DEFAULTS.get(field, _NO_DEFAULT)
 
 
 def _setting_source(field: str, value: Any, overrides: dict[str, Any]) -> SettingSource:

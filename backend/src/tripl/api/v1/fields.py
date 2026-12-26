@@ -2,6 +2,7 @@ import uuid
 
 from fastapi import APIRouter, Depends
 
+from tripl.api.audit import AuditDep
 from tripl.api.deps import BranchIdDep, EditorUserDep, SessionDep, get_editor_user
 from tripl.models.field_definition import FieldDefinition
 from tripl.schemas.field_definition import (
@@ -11,7 +12,7 @@ from tripl.schemas.field_definition import (
     FieldDefinitionUpdate,
     FieldReorder,
 )
-from tripl.services import audit_service, field_service
+from tripl.services import field_service
 
 router = APIRouter(prefix="/projects/{slug}/event-types/{event_type_id}/fields", tags=["fields"])
 _editor_required = [Depends(get_editor_user)]
@@ -33,20 +34,12 @@ async def create_field(
     slug: str,
     event_type_id: uuid.UUID,
     data: FieldDefinitionCreate,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
     branch_id: BranchIdDep,
 ) -> FieldDefinition:
     field = await field_service.create_field(session, slug, event_type_id, data, branch_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="field.create",
-        target_type="field_definition",
-        target_id=field.id,
-        target_name=field.name,
-        project_slug=slug,
-        payload=data.model_dump(),
-    )
+    await audit("field.create", field, target_type="field_definition", payload=data)
     return field
 
 
@@ -56,7 +49,8 @@ async def bulk_create_fields(
     slug: str,
     event_type_id: uuid.UUID,
     data: FieldDefinitionBulkCreate,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
     branch_id: BranchIdDep,
 ) -> list[FieldDefinition]:
     before = await field_service.list_fields(session, slug, event_type_id, branch_id)
@@ -64,15 +58,7 @@ async def bulk_create_fields(
     fields = await field_service.bulk_create_fields(session, slug, event_type_id, data, branch_id)
     created = [f for f in fields if f.name not in before_names]
     for field in created:
-        await audit_service.record(
-            session,
-            user=current_user,
-            action="field.create",
-            target_type="field_definition",
-            target_id=field.id,
-            target_name=field.name,
-            project_slug=slug,
-        )
+        await audit("field.create", field, target_type="field_definition")
     return fields
 
 
@@ -98,20 +84,17 @@ async def update_field(
     event_type_id: uuid.UUID,
     field_id: uuid.UUID,
     data: FieldDefinitionUpdate,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
     branch_id: BranchIdDep,
 ) -> FieldDefinition:
     field = await field_service.update_field(
         session, slug, event_type_id, field_id, data, branch_id
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="field.update",
+    await audit(
+        "field.update",
+        field,
         target_type="field_definition",
-        target_id=field.id,
-        target_name=field.name,
-        project_slug=slug,
         payload=data.model_dump(exclude_unset=True),
     )
     return field
@@ -123,18 +106,11 @@ async def delete_field(
     slug: str,
     event_type_id: uuid.UUID,
     field_id: uuid.UUID,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
     branch_id: BranchIdDep,
 ) -> None:
-    fields = await field_service.list_fields(session, slug, event_type_id, branch_id)
-    name = next((f.name for f in fields if f.id == field_id), "")
-    await field_service.delete_field(session, slug, event_type_id, field_id, branch_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="field.delete",
-        target_type="field_definition",
-        target_id=field_id,
-        target_name=name,
-        project_slug=slug,
+    name = await field_service.delete_field(session, slug, event_type_id, field_id, branch_id)
+    await audit(
+        "field.delete", target_type="field_definition", target_id=field_id, target_name=name
     )

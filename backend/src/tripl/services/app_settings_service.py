@@ -48,141 +48,53 @@ from tripl import crypto
 from tripl.config import Settings, refused_photo_mime, settings
 from tripl.models.app_setting import AI_SETTINGS_KEY, SERVICE_SETTINGS_KEY, AppSetting
 from tripl.observability.metrics import settings_read_failures_total
-from tripl.services._app_settings_ai import (
-    AI_CONFIG_FIELDS as AI_CONFIG_FIELDS,
-)
-from tripl.services._app_settings_ai import (
-    AiConfig as AiConfig,
-)
-from tripl.services._app_settings_ai import (
-    ai_config_for as ai_config_for,
-)
-from tripl.services._app_settings_ai import (
-    ai_prompt_defaults as ai_prompt_defaults,
-)
-from tripl.services._app_settings_ai import (
-    disabled_ai_config as disabled_ai_config,
-)
-from tripl.services._app_settings_ai import (
-    env_ai_config as env_ai_config,
-)
-from tripl.services._app_settings_core import (
-    _ENV_BEFORE_STARTUP_APPLY as _ENV_BEFORE_STARTUP_APPLY,
-)
-from tripl.services._app_settings_core import (
-    _operator_setting as _operator_setting,
-)
-from tripl.services._app_settings_core import (
-    _org_setting as _org_setting,
-)
+from tripl.outbound.smtp import EmailConfig as EmailConfig
+from tripl.outbound.smtp import email_sender_for as email_sender_for
+from tripl.services._app_settings_ai import AI_CONFIG_FIELDS as AI_CONFIG_FIELDS
+from tripl.services._app_settings_ai import AiConfig as AiConfig
+from tripl.services._app_settings_ai import ai_config_for as ai_config_for
+from tripl.services._app_settings_ai import disabled_ai_config as disabled_ai_config
+from tripl.services._app_settings_ai import env_ai_config as env_ai_config
+from tripl.services._app_settings_core import _ENV_BEFORE_STARTUP_APPLY as _ENV_BEFORE_STARTUP_APPLY
+from tripl.services._app_settings_core import _operator_setting as _operator_setting
+from tripl.services._app_settings_core import _org_setting as _org_setting
 from tripl.services._app_settings_core import (
     _reject_startup_breaking_overrides as _reject_startup_breaking_overrides,
 )
 from tripl.services._app_settings_core import (
     apply_org_override_changes as apply_org_override_changes,
 )
-from tripl.services._app_settings_core import (
-    build_service_values as build_service_values,
-)
-from tripl.services._app_settings_core import (
-    get_org_overrides as get_org_overrides,
-)
-from tripl.services._app_settings_core import (
-    get_org_overrides_sync as get_org_overrides_sync,
-)
-from tripl.services._app_settings_core import (
-    get_service_overrides as get_service_overrides,
-)
+from tripl.services._app_settings_core import build_service_values as build_service_values
+from tripl.services._app_settings_core import get_org_overrides as get_org_overrides
+from tripl.services._app_settings_core import get_org_overrides_sync as get_org_overrides_sync
+from tripl.services._app_settings_core import get_service_overrides as get_service_overrides
 from tripl.services._app_settings_core import (
     get_service_overrides_sync as get_service_overrides_sync,
 )
 from tripl.services._app_settings_core import (
     require_operator_secrets_for_new_origins as require_operator_secrets_for_new_origins,
 )
-from tripl.services._app_settings_core import (
-    settings_scope_for as settings_scope_for,
-)
-from tripl.services._app_settings_email import (
-    EmailConfig as EmailConfig,
-)
-from tripl.services._app_settings_email import (
-    _email_config_of as _email_config_of,
-)
-from tripl.services._app_settings_email import (
-    build_email_config as build_email_config,
-)
-from tripl.services._app_settings_email import (
-    disabled_email_config as disabled_email_config,
-)
-from tripl.services._app_settings_email import (
-    email_can_send as email_can_send,
-)
-from tripl.services._app_settings_email import (
-    email_config_for as email_config_for,
-)
-from tripl.services._app_settings_email import (
-    email_sender_for as email_sender_for,
-)
-from tripl.services._app_settings_email import (
-    env_email_config as env_email_config,
-)
-from tripl.services._app_settings_email import (
-    relay_is_scope_owned as relay_is_scope_owned,
-)
-from tripl.services._app_settings_fields import (
-    AI_CHAT_FIELDS as AI_CHAT_FIELDS,
-)
-from tripl.services._app_settings_fields import (
-    AI_FIELDS as AI_FIELDS,
-)
-from tripl.services._app_settings_fields import (
-    EDITABLE_FIELDS as EDITABLE_FIELDS,
-)
-from tripl.services._app_settings_fields import (
-    EMAIL_FIELDS as EMAIL_FIELDS,
-)
-from tripl.services._app_settings_fields import (
-    EMBEDDING_FIELDS as EMBEDDING_FIELDS,
-)
-from tripl.services._app_settings_fields import (
-    OPERATOR_FIELDS as OPERATOR_FIELDS,
-)
-from tripl.services._app_settings_fields import (
-    ORG_FIELDS as ORG_FIELDS,
-)
-from tripl.services._app_settings_fields import (
-    SECRET_FIELDS as SECRET_FIELDS,
-)
-from tripl.services._app_settings_fields import (
-    STARTUP_APPLIED_FIELDS as STARTUP_APPLIED_FIELDS,
-)
-from tripl.services._app_settings_fields import (
-    STORAGE_FIELDS as STORAGE_FIELDS,
-)
-from tripl.services._app_settings_fields import (
-    STORAGE_ORG_FIELDS as STORAGE_ORG_FIELDS,
-)
+from tripl.services._app_settings_core import settings_scope_for as settings_scope_for
+from tripl.services._app_settings_email import _email_config_of as _email_config_of
+from tripl.services._app_settings_email import build_email_config as build_email_config
+from tripl.services._app_settings_email import disabled_email_config as disabled_email_config
+from tripl.services._app_settings_email import email_can_send as email_can_send
+from tripl.services._app_settings_email import email_config_for as email_config_for
+from tripl.services._app_settings_email import env_email_config as env_email_config
+from tripl.services._app_settings_email import relay_is_scope_owned as relay_is_scope_owned
+from tripl.services._app_settings_fields import EDITABLE_FIELDS as EDITABLE_FIELDS
+from tripl.services._app_settings_fields import PROMPT_DEFAULTS as PROMPT_DEFAULTS
+from tripl.services._app_settings_fields import SECRET_FIELDS as SECRET_FIELDS
+from tripl.services._app_settings_fields import STARTUP_APPLIED_FIELDS as STARTUP_APPLIED_FIELDS
 from tripl.services._app_settings_payload import (
     service_settings_payload as service_settings_payload,
 )
-from tripl.services._app_settings_runtime import (
-    RuntimeConfig as RuntimeConfig,
-)
-from tripl.services._app_settings_runtime import (
-    _runtime_config_from as _runtime_config_from,
-)
-from tripl.services._app_settings_runtime import (
-    build_runtime_config as build_runtime_config,
-)
-from tripl.services._app_settings_runtime import (
-    env_runtime_config as env_runtime_config,
-)
-from tripl.services._app_settings_sources import (
-    ResolvedSettings as ResolvedSettings,
-)
-from tripl.services._app_settings_sources import (
-    resolve_settings as resolve_settings,
-)
+from tripl.services._app_settings_runtime import RuntimeConfig as RuntimeConfig
+from tripl.services._app_settings_runtime import _runtime_config_from as _runtime_config_from
+from tripl.services._app_settings_runtime import build_runtime_config as build_runtime_config
+from tripl.services._app_settings_runtime import env_runtime_config as env_runtime_config
+from tripl.services._app_settings_sources import ResolvedSettings as ResolvedSettings
+from tripl.services._app_settings_sources import resolve_settings as resolve_settings
 
 logger = logging.getLogger(__name__)
 
@@ -204,11 +116,7 @@ async def resolve_for_org(session: AsyncSession, org_id: uuid.UUID | None) -> Re
     No env fallback on a database error: the exception propagates, so an
     organization's request fails rather than running on the operator's keys.
     """
-    operator = await get_service_overrides(session)
-    scope = settings_scope_for(org_id)
-    if scope is None:
-        return resolve_settings(operator, None)
-    return resolve_settings(operator, await get_org_overrides(session, scope), org_scope=scope)
+    return await session.run_sync(resolve_for_org_sync, org_id)
 
 
 def resolve_for_org_sync(session: Session, org_id: uuid.UUID | None) -> ResolvedSettings:

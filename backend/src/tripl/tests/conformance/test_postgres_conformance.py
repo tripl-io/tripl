@@ -183,15 +183,11 @@ def test_the_hostile_timezone_fixture_actually_has_teeth(
 
 def test_bucketed_aggregate_sums_match_the_contract(pg: PostgresAdapter) -> None:
     pg.get_columns(BASE)
-    _, _, rows = pg.get_time_bucketed_aggregate(
+    _, rows = pg.get_time_bucketed_multi_aggregate(
         BASE,
         "ts",
         "1d",
-        MetricAggregation.sum,
-        "amount",
-        [],
-        [],
-        None,
+        [AggregateSpec("_value", MetricAggregation.sum, "amount")],
         FROM_TIME,
         TO_TIME,
     )

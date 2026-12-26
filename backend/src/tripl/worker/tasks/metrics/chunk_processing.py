@@ -1,10 +1,7 @@
 """Per-chunk processing for metrics collection.
 
-Extracted verbatim from the chunk loop of ``collect_metrics`` in ``tasks.py``.
 Each call runs one bounded warehouse query, the matching delete pass, row
-aggregation, and the UPSERTs, then commits.  ``upsert_event_metrics_rows_fn``
-is injected so tests monkey-patching ``tasks._upsert_event_metrics_rows``
-keep taking effect.
+aggregation, and the UPSERTs, then commits.
 """
 
 from __future__ import annotations
@@ -12,9 +9,9 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import datetime, timedelta
-from typing import Protocol, cast
+from typing import cast
 
 from sqlalchemy.orm import Session
 
@@ -23,9 +20,13 @@ from tripl.core.analyzers._event_generator_variables import VariableIndex
 from tripl.core.analyzers.event_generator import GenerationResult
 from tripl.core.analyzers.event_plan import raw_values_from_row
 from tripl.core.bucketing import stored_bucket
+from tripl.core.bulk_rows import delete_keys, delete_window, upsert
 from tripl.core.json_string_columns import scan_source_query
+from tripl.models.coverage_metric import CoverageMetric
 from tripl.models.distribution_drift import DistributionDrift
 from tripl.models.event import Event
+from tripl.models.event_metric import EventMetric
+from tripl.models.event_metric_breakdown import EventMetricBreakdown
 from tripl.models.event_type import EventType
 from tripl.models.scan_config import ScanConfig
 from tripl.models.shadow_event_candidate import SHADOW_SAMPLE_LIMIT, SHADOW_STATUS_NEW
@@ -40,30 +41,16 @@ from tripl.worker.tasks.metrics.metric_rows import (
     _collect_app_version_breakdown_rows,
     _collect_distribution_drift_rows,
     _collect_metric_breakdown_rows,
-    _delete_coverage_metrics_window,
     _delete_distribution_drifts_rows,
-    _delete_distribution_drifts_window,
-    _delete_event_metric_breakdown_rows,
-    _delete_event_metric_breakdowns_column_window,
-    _delete_event_metric_breakdowns_window,
-    _delete_event_metrics_rows,
-    _delete_event_metrics_window,
-    _delete_event_type_metrics_rows,
     _EventNameMemo,
-    _upsert_coverage_rows,
     _upsert_event_metric_breakdown_rows,
+    _upsert_event_metrics_rows,
     _upsert_shadow_event_candidates,
 )
 from tripl.worker.tasks.metrics.shared_breakdown import TickRows
 from tripl.worker.utils.scan_naming import group_column_index
 
 logger = logging.getLogger(__name__)
-
-
-class _UpsertMetricsFn(Protocol):
-    def __call__(
-        self, session: Session, *, rows: list[dict[str, object]], constraint: str
-    ) -> None: ...
 
 
 @dataclass
@@ -87,6 +74,13 @@ class ChunkStats:
     # its next chunk which counts to add to rather than replace.
     shadow_names: frozenset[str] = frozenset()
 
+    def add(self, other: ChunkStats) -> None:
+        """Fold another chunk in: counters sum, identity sets unite."""
+        for item in fields(self):
+            mine, theirs = getattr(self, item.name), getattr(other, item.name)
+            total = mine + theirs if isinstance(mine, int) else mine | theirs
+            setattr(self, item.name, total)
+
 
 def _delete_chunk_window(
     session: Session,
@@ -96,29 +90,25 @@ def _delete_chunk_window(
     chunk_to: datetime,
     stats: ChunkStats,
 ) -> None:
-    stats.metrics_deleted += _delete_event_metrics_window(
-        session,
-        scan_config_id=config.id,
-        time_from=chunk_from,
-        time_to=chunk_to,
+    stats.metrics_deleted += delete_window(
+        session, EventMetric, chunk_from, chunk_to, EventMetric.scan_config_id == config.id
     )
-    stats.breakdown_metrics_deleted += _delete_event_metric_breakdowns_window(
+    stats.breakdown_metrics_deleted += delete_window(
         session,
-        scan_config_id=config.id,
-        time_from=chunk_from,
-        time_to=chunk_to,
+        EventMetricBreakdown,
+        chunk_from,
+        chunk_to,
+        EventMetricBreakdown.scan_config_id == config.id,
     )
-    stats.distribution_drifts_deleted += _delete_distribution_drifts_window(
+    stats.distribution_drifts_deleted += delete_window(
         session,
-        scan_config_id=config.id,
-        time_from=chunk_from,
-        time_to=chunk_to,
+        DistributionDrift,
+        chunk_from,
+        chunk_to,
+        DistributionDrift.scan_config_id == config.id,
     )
-    _delete_coverage_metrics_window(
-        session,
-        scan_config_id=config.id,
-        time_from=chunk_from,
-        time_to=chunk_to,
+    delete_window(
+        session, CoverageMetric, chunk_from, chunk_to, CoverageMetric.scan_config_id == config.id
     )
 
 
@@ -325,14 +315,10 @@ def process_chunk(  # noqa: C901, PLR0915
     gen_results: dict[str, GenerationResult],
     single_result: GenerationResult | None,
     et_by_name: dict[str, EventType],
-    reg_index: dict[str, int],
-    json_index: dict[str, int],
-    n_reg: int,
     replay_variables_by_token: VariableIndex,
     replay_variable_samples: dict[tuple[uuid.UUID, uuid.UUID, uuid.UUID], dict[str, object]],
     chunk_from: datetime,
     chunk_to: datetime,
-    upsert_event_metrics_rows_fn: _UpsertMetricsFn,
     prefetched: TickRows | None = None,
     accumulate_shadow_names: Collection[str] = frozenset(),
 ) -> ChunkStats:
@@ -344,6 +330,12 @@ def process_chunk(  # noqa: C901, PLR0915
     if config.time_column is None:
         msg = "ScanConfig time_column is required for metrics collection"
         raise ValueError(msg)
+
+    # A row's cells after the bucket: the regular columns, the JSON columns,
+    # the selected JSON paths, the count (the layout of ``BreakdownAnalysis``).
+    n_reg = len(regular_cols)
+    reg_index = {name: i for i, name in enumerate(regular_cols)}
+    json_index = {name: i for i, name in enumerate(json_cols)}
 
     if (
         prefetched is not None
@@ -679,39 +671,56 @@ def process_chunk(  # noqa: C901, PLR0915
             for row in chunk_drift_rows
         ]
 
-        stats.metrics_deleted += _delete_event_metrics_rows(
+        in_config = EventMetric.scan_config_id == config.id
+        breakdown_in_config = EventMetricBreakdown.scan_config_id == config.id
+        stats.metrics_deleted += delete_keys(
             session,
-            scan_config_id=config.id,
-            keys=event_delete_keys,
+            EventMetric,
+            [EventMetric.event_id, EventMetric.bucket],
+            event_delete_keys,
+            in_config,
         )
-        stats.metrics_deleted += _delete_event_type_metrics_rows(
+        stats.metrics_deleted += delete_keys(
             session,
-            scan_config_id=config.id,
-            keys=type_delete_keys,
+            EventMetric,
+            [EventMetric.event_type_id, EventMetric.bucket],
+            type_delete_keys,
+            in_config,
         )
-        stats.breakdown_metrics_deleted += _delete_event_metric_breakdown_rows(
+        stats.breakdown_metrics_deleted += delete_keys(
             session,
-            scan_config_id=config.id,
-            keys=breakdown_event_delete_keys,
-            constraint="event",
+            EventMetricBreakdown,
+            [
+                EventMetricBreakdown.event_id,
+                EventMetricBreakdown.bucket,
+                EventMetricBreakdown.breakdown_column,
+            ],
+            breakdown_event_delete_keys,
+            breakdown_in_config,
         )
-        stats.breakdown_metrics_deleted += _delete_event_metric_breakdown_rows(
+        stats.breakdown_metrics_deleted += delete_keys(
             session,
-            scan_config_id=config.id,
-            keys=breakdown_type_delete_keys,
-            constraint="type",
+            EventMetricBreakdown,
+            [
+                EventMetricBreakdown.event_type_id,
+                EventMetricBreakdown.bucket,
+                EventMetricBreakdown.breakdown_column,
+            ],
+            breakdown_type_delete_keys,
+            breakdown_in_config,
         )
         # App-version breakdowns now store every version verbatim (retention is a
         # read-time concern). Clear the whole version column for this window so a
         # re-collection drops obsolete versions and legacy is_other="Other" rows
         # instead of leaving them to double-count at read time.
         if config.app_version_column:
-            stats.breakdown_metrics_deleted += _delete_event_metric_breakdowns_column_window(
+            stats.breakdown_metrics_deleted += delete_window(
                 session,
-                scan_config_id=config.id,
-                breakdown_column=config.app_version_column,
-                time_from=chunk_from,
-                time_to=chunk_to,
+                EventMetricBreakdown,
+                chunk_from,
+                chunk_to,
+                breakdown_in_config,
+                EventMetricBreakdown.breakdown_column == config.app_version_column,
             )
         stats.distribution_drifts_deleted += _delete_distribution_drifts_rows(
             session,
@@ -719,20 +728,21 @@ def process_chunk(  # noqa: C901, PLR0915
             keys=drift_delete_keys,
         )
 
-    upsert_event_metrics_rows_fn(
+    _upsert_event_metrics_rows(
         session,
         rows=event_rows,
-        constraint="uq_event_metric_config_event_bucket",
+        scope_column="event_id",
     )
-    upsert_event_metrics_rows_fn(
+    _upsert_event_metrics_rows(
         session,
         rows=type_rows,
-        constraint="uq_event_metric_config_type_bucket",
+        scope_column="event_type_id",
     )
     _bump_event_last_seen(session, event_agg=event_agg)
-    _upsert_coverage_rows(
+    upsert(
         session,
-        rows=[
+        CoverageMetric,
+        [
             {
                 "id": uuid.uuid4(),
                 "scan_config_id": config.id,
@@ -742,6 +752,8 @@ def process_chunk(  # noqa: C901, PLR0915
             }
             for bucket, totals in coverage_agg.items()
         ],
+        keys=["scan_config_id", "bucket"],
+        update=["total_count", "matched_count"],
     )
     shadow_rows = _build_shadow_candidate_rows(
         shadow_agg,
@@ -757,12 +769,12 @@ def process_chunk(  # noqa: C901, PLR0915
     _upsert_event_metric_breakdown_rows(
         session,
         rows=breakdown_event_rows,
-        constraint="event",
+        scope_column="event_id",
     )
     _upsert_event_metric_breakdown_rows(
         session,
         rows=breakdown_type_rows,
-        constraint="type",
+        scope_column="event_type_id",
     )
     if chunk_drift_rows:
         session.add_all(DistributionDrift(**row) for row in chunk_drift_rows)

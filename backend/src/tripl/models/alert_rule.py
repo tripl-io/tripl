@@ -189,20 +189,10 @@ class AlertRule(UUIDMixin, TimestampMixin, Base):
     # must be in the future, because accepting a null HERE would mute the whole
     # fleet at once. A rule's permanent lever is ``enabled``.
     #
-    # The worker suppresses deliveries for a muted rule on BOTH delivery paths.
-    # An older version of this comment called that "a separate follow-up", and
-    # on the strength of it the Monitors UI shipped a Mute button that wrote
-    # this column and changed nothing. Today:
-    # ``metrics.dispatch._prepare_alert_deliveries`` skips a muted rule BEFORE
-    # it splits immediate destinations from scheduled ones, so a muted monitor
-    # neither mints an ``AlertDelivery`` nor buffers an ``AlertPendingItem``;
-    # ``alert_flush._build_digest`` re-checks when the digest is built, so a
-    # mute set during a hold window drops the items already buffered along with
-    # the claim instead of releasing them once the mute lapses.
-    # ``alerts._assert_rule_still_active`` re-checks queued deliveries just
-    # before outbound send, after rendering may have taken time.
-    # ``metrics.freshness_sweep`` (overdue source-freshness alerts, #269) skips a
-    # muted rule the same way before it mints anything.
+    # Every send checks the mute. ``metrics.dispatch.dispatch_candidates_for_rule``
+    # (collections and the source-freshness sweep) mints and buffers nothing for a
+    # muted rule; ``alert_flush._build_digest`` drops items buffered before the
+    # mute; ``guards.assert_rule_still_active`` re-checks just before the send.
     # ``alert_owner_notify._rule_is_muted`` (owner email routing, #260) skips
     # emailing the owners of a muted rule's event types. The rule's
     # open/close state is updated before the dispatch check, deliberately, so a

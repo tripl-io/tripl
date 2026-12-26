@@ -3,8 +3,8 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy.ext.asyncio import AsyncSession
 
+from tripl.api.audit import Audit, AuditDep
 from tripl.api.deps import (
     EditorUserDep,
     KeyReachableOwnerUserDep,
@@ -18,7 +18,6 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_dry_run_job import ScanDryRunJob
 from tripl.models.scan_job import ScanJob
 from tripl.models.scan_preview_job import ScanPreviewJob
-from tripl.models.user import User
 from tripl.schemas.event_metric import PlatformPresenceResponse
 from tripl.schemas.scan_config import (
     ScanConfigCreate,
@@ -37,7 +36,6 @@ from tripl.schemas.scan_job import (
     ScanPreviewJobResponse,
 )
 from tripl.services import (
-    audit_service,
     metrics_service,
     scan_activity_service,
     scan_config_service,
@@ -113,26 +111,16 @@ async def create_scan_config(
     session: SessionDep,
     slug: str,
     data: ScanConfigCreate,
-    current_user: OwnerUserDep,
+    _current_user: OwnerUserDep,
+    audit: AuditDep,
 ) -> ScanConfigResponse:
     cfg = await scan_service.create_scan_config(session, slug, data)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="scan_config.create",
-        target_type="scan_config",
-        target_id=cfg.id,
-        target_name=cfg.name,
-        project_slug=slug,
-        payload=data.model_dump(),
-    )
+    await audit("scan_config.create", cfg, payload=data)
     return await scan_config_service.scan_config_response(session, cfg)
 
 
 async def _record_draft_run(
-    session: AsyncSession,
-    slug: str,
-    user: User,
+    audit: Audit,
     *,
     action: str,
     data_source_id: uuid.UUID | None,
@@ -144,14 +132,11 @@ async def _record_draft_run(
     Added before the job and left to the job's own commit, so a run is never
     dispatched without its row and a refused request leaves none.
     """
-    await audit_service.record(
-        session,
-        user=user,
-        action=action,
+    await audit(
+        action,
         target_type="scan_config",
         target_id=config.id if config else None,
         target_name=config.name if config else "",
-        project_slug=slug,
         payload={"data_source_id": data_source_id, "sql": sql},
         commit=False,
     )
@@ -166,13 +151,12 @@ async def preview_scan_config(
     session: SessionDep,
     slug: str,
     data: ScanConfigPreviewRequest,
-    current_user: OwnerUserDep,
+    _current_user: OwnerUserDep,
+    audit: AuditDep,
 ) -> ScanPreviewJob:
     """Enqueue a preview job; poll GET /preview-jobs/{job_id} for the result."""
     await _record_draft_run(
-        session,
-        slug,
-        current_user,
+        audit,
         action="scan_config.preview",
         data_source_id=data.data_source_id,
         sql=data.base_query,
@@ -202,7 +186,8 @@ async def dry_run_scan_config(
     session: SessionDep,
     slug: str,
     data: ScanDryRunRequest,
-    current_user: OwnerUserDep,
+    _current_user: OwnerUserDep,
+    audit: AuditDep,
 ) -> ScanDryRunJob:  # serialized through ScanDryRunJobResponse
     """Enqueue a dry-run; poll GET /dry-run-jobs/{job_id} for the result.
 
@@ -215,9 +200,7 @@ async def dry_run_scan_config(
         else None
     )
     await _record_draft_run(
-        session,
-        slug,
-        current_user,
+        audit,
         action="scan_config.dry_run",
         data_source_id=config.data_source_id if config else data.data_source_id,
         sql=config.base_query if config else data.base_query,
@@ -263,19 +246,11 @@ async def update_scan_config(
     slug: str,
     scan_id: uuid.UUID,
     data: ScanConfigUpdate,
-    current_user: OwnerUserDep,
+    _current_user: OwnerUserDep,
+    audit: AuditDep,
 ) -> ScanConfigResponse:
     cfg = await scan_service.update_scan_config(session, slug, scan_id, data)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="scan_config.update",
-        target_type="scan_config",
-        target_id=cfg.id,
-        target_name=cfg.name,
-        project_slug=slug,
-        payload=data.model_dump(exclude_unset=True),
-    )
+    await audit("scan_config.update", cfg, payload=data.model_dump(exclude_unset=True))
     return await scan_config_service.scan_config_response(session, cfg)
 
 
@@ -284,20 +259,11 @@ async def delete_scan_config(
     session: SessionDep,
     slug: str,
     scan_id: uuid.UUID,
-    current_user: OwnerUserDep,
+    _current_user: OwnerUserDep,
+    audit: AuditDep,
 ) -> None:
-    existing = await scan_service.get_scan_config(session, slug, scan_id)
-    name = getattr(existing, "name", "")
-    await scan_service.delete_scan_config(session, slug, scan_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="scan_config.delete",
-        target_type="scan_config",
-        target_id=scan_id,
-        target_name=name,
-        project_slug=slug,
-    )
+    name = await scan_service.delete_scan_config(session, slug, scan_id)
+    await audit("scan_config.delete", target_id=scan_id, target_name=name)
 
 
 @router.post(
@@ -312,18 +278,15 @@ async def delete_scan_config(
     dependencies=_editor_required,
 )
 async def run_scan(
-    session: SessionDep, slug: str, scan_id: uuid.UUID, current_user: EditorUserDep
+    session: SessionDep,
+    slug: str,
+    scan_id: uuid.UUID,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> ScanJob:
     job = await scan_service.trigger_scan(session, slug, scan_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="scan_config.run",
-        target_type="scan_config",
-        target_id=scan_id,
-        project_slug=slug,
-        payload={"scan_job_id": str(job.id)},
-    )
+    cfg = await scan_service.get_scan_config(session, slug, scan_id)
+    await audit("scan_config.run", cfg, payload={"scan_job_id": str(job.id)})
     return job
 
 
@@ -336,18 +299,14 @@ async def apply_scan_event_groups(
     session: SessionDep,
     slug: str,
     scan_id: uuid.UUID,
-    current_user: OwnerUserDep,
+    _current_user: OwnerUserDep,
+    audit: AuditDep,
 ) -> ScanJob:
     job = await scan_service.trigger_event_groups_apply(session, slug, scan_id)
     cfg = await scan_service.get_scan_config(session, slug, scan_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="scan_config.event_groups.apply",
-        target_type="scan_config",
-        target_id=scan_id,
-        target_name=cfg.name,
-        project_slug=slug,
+    await audit(
+        "scan_config.event_groups.apply",
+        cfg,
         payload={"scan_job_id": str(job.id)},
     )
     return job
@@ -364,16 +323,14 @@ async def replay_scan_metrics(
     slug: str,
     scan_id: uuid.UUID,
     data: ScanMetricsReplayRequest,
-    current_user: KeyReachableOwnerUserDep,
+    _current_user: KeyReachableOwnerUserDep,
+    audit: AuditDep,
 ) -> ScanJob:
     job = await scan_service.trigger_metrics_replay(session, slug, scan_id, data)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="scan_config.metrics_replay",
-        target_type="scan_config",
-        target_id=scan_id,
-        project_slug=slug,
+    cfg = await scan_service.get_scan_config(session, slug, scan_id)
+    await audit(
+        "scan_config.metrics_replay",
+        cfg,
         payload={"scan_job_id": str(job.id), **data.model_dump(mode="json")},
     )
     return job
@@ -411,16 +368,9 @@ async def cancel_scan_job(
     slug: str,
     scan_id: uuid.UUID,
     job_id: uuid.UUID,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> ScanJob:
     job = await scan_service.cancel_scan_job(session, slug, scan_id, job_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="scan_job.cancel",
-        target_type="scan_job",
-        target_id=job_id,
-        target_name=str(job_id),
-        project_slug=slug,
-    )
+    await audit("scan_job.cancel", target_id=job_id, target_name=str(job_id))
     return job

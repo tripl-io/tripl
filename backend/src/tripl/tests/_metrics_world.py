@@ -32,7 +32,7 @@ from tripl.worker.tasks.metrics import tasks as metrics
 def source_never_late(monkeypatch: MonkeyPatch) -> None:
     """Keep the source-freshness hold (#269) out of these tests.
 
-    They pin the collection window with ``_floor_to_interval`` but freshness is
+    They pin the collection window with ``_latest_complete_boundary`` but freshness is
     judged against the wall clock, and ``_ANOMALY_BASE`` is fixed at import
     time. A suite that crosses an hour boundary between import and the test
     reads the source as late and holds the very drops these tests assert on.

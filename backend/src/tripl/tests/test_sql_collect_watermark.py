@@ -198,7 +198,7 @@ def test_collect_sql_metric_records_a_null_value_bucket_as_absent(
 
     ``avg`` over an all-NULL column, ``sum(x)/nullif(count(*),0)`` and an
     unmatched LEFT JOIN all project NULL for a bucket; the fact path already
-    reads that as "absent" (``_index_multi_aggregate``).
+    reads that as "absent" (``_GroupScans.series``).
     """
     with sync_session_factory() as session:
         def_id = _seed_sql_metric(session)

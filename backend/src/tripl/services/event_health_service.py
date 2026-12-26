@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tripl import cache
 from tripl.core.bucketing import to_utc
 from tripl.core.drift_activity import active_drift_clauses, retention_cutoff
+from tripl.core.id_chunks import chunked
 from tripl.core.property_contracts import (
     ListingRow,
     property_contract_expectations,
@@ -62,7 +63,6 @@ from tripl.schemas.health import (
     ProjectHealthTrendPoint,
 )
 from tripl.services import health_weights as hw
-from tripl.services._id_chunks import chunked
 from tripl.services._open_signals import (
     open_property_drift_counts_by_event,
     open_signal_counts_by_event,

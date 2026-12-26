@@ -37,7 +37,6 @@ from tripl.services import invitation_service, project_access
 from tripl.services.first_contact import WHAT_TRIPL_IS
 from tripl.tests._tenancy import use_multi_org
 from tripl.tests.conftest import TestSessionLocal
-from tripl.worker.tasks import alerts_channels
 
 PASSWORD = "Password123!"
 API = "/api/v1"
@@ -352,7 +351,7 @@ async def test_the_email_names_the_project_and_quotes_the_note(
     monkeypatch.setattr(settings, "smtp_from_address", "tripl@operator.example.com")
     monkeypatch.setattr(settings, "app_base_url", "https://tripl.example.com")
     sent: list[dict[str, Any]] = []
-    monkeypatch.setattr(alerts_channels, "_send_email_message", lambda **kw: sent.append(kw))
+    monkeypatch.setattr("tripl.outbound.smtp.send", lambda **kw: sent.append(kw))
 
     created = await _invite(
         world, "mailed@example.com", project_id=str(world.web_id), project_role="editor", note=NOTE

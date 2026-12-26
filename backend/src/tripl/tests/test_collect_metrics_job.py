@@ -16,10 +16,13 @@ from tripl.models.event_metric import EventMetric
 from tripl.models.event_metric_breakdown import EventMetricBreakdown
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_job import ScanJob, ScanJobStatus
+from tripl.services.source_freshness import DEFAULT_SETTLING
 from tripl.tests._fake_warehouse import FakeWarehouse
 from tripl.tests._metrics_world import _create_scan_config
 from tripl.tests._metrics_world import source_never_late as source_never_late
 from tripl.worker.tasks._errors import ScanError, user_facing_error
+from tripl.worker.tasks.metrics import catalog_sync as metrics_catalog_sync
+from tripl.worker.tasks.metrics import chunk_processing as metrics_chunk_processing
 from tripl.worker.tasks.metrics import tasks as metrics
 
 
@@ -82,9 +85,9 @@ def test_collect_metrics_reuses_existing_pending_job(
         return GenerationResult(columns_analyzed=1)
 
     set_adapter_factory(lambda ds: adapter)
-    monkeypatch.setattr(metrics, "analyze_cardinality", fake_analyze_cardinality)
+    monkeypatch.setattr(metrics_catalog_sync, "analyze_cardinality", fake_analyze_cardinality)
     monkeypatch.setattr(
-        metrics,
+        metrics_catalog_sync,
         "generate_events",
         fake_generate_events,
     )
@@ -224,7 +227,9 @@ def test_collect_metrics_replaces_metric_rows_in_window(
         "_resolve_collection_window",
         lambda *args, **kwargs: (datetime(2026, 1, 1, 10), datetime(2026, 1, 1, 11), False),
     )
-    monkeypatch.setattr(metrics, "analyze_cardinality", lambda *args, **kwargs: object())
+    monkeypatch.setattr(
+        metrics_catalog_sync, "analyze_cardinality", lambda *args, **kwargs: object()
+    )
 
     def fake_generate_events(*args: object, **kwargs: object) -> GenerationResult:
         with sync_session_factory() as session:
@@ -236,7 +241,7 @@ def test_collect_metrics_replaces_metric_rows_in_window(
                 events_by_name={"event_name=Login": persisted_event},
             )
 
-    monkeypatch.setattr(metrics, "generate_events", fake_generate_events)
+    monkeypatch.setattr(metrics_catalog_sync, "generate_events", fake_generate_events)
 
     result = metrics.collect_metrics.run(config_id)
 
@@ -351,7 +356,9 @@ def test_collect_metrics_uses_database_grouped_breakdown_rows(
         "_resolve_collection_window",
         lambda *args, **kwargs: (datetime(2026, 1, 1, 10), datetime(2026, 1, 1, 11), False),
     )
-    monkeypatch.setattr(metrics, "analyze_cardinality", lambda *args, **kwargs: object())
+    monkeypatch.setattr(
+        metrics_catalog_sync, "analyze_cardinality", lambda *args, **kwargs: object()
+    )
 
     def fake_generate_events(*args: object, **kwargs: object) -> GenerationResult:
         with sync_session_factory() as session:
@@ -363,7 +370,7 @@ def test_collect_metrics_uses_database_grouped_breakdown_rows(
                 events_by_name={"event_name=Login": persisted_event},
             )
 
-    monkeypatch.setattr(metrics, "generate_events", fake_generate_events)
+    monkeypatch.setattr(metrics_catalog_sync, "generate_events", fake_generate_events)
 
     result = metrics.collect_metrics.run(config_id)
 
@@ -454,7 +461,9 @@ def test_collect_metrics_stores_every_app_version_without_collapse(
         "_resolve_collection_window",
         lambda *args, **kwargs: (datetime(2026, 1, 1, 10), datetime(2026, 1, 1, 11), False),
     )
-    monkeypatch.setattr(metrics, "analyze_cardinality", lambda *args, **kwargs: object())
+    monkeypatch.setattr(
+        metrics_catalog_sync, "analyze_cardinality", lambda *args, **kwargs: object()
+    )
 
     def fake_generate_events(*args: object, **kwargs: object) -> GenerationResult:
         with sync_session_factory() as session:
@@ -466,7 +475,7 @@ def test_collect_metrics_stores_every_app_version_without_collapse(
                 events_by_name={"event_name=Login": persisted_event},
             )
 
-    monkeypatch.setattr(metrics, "generate_events", fake_generate_events)
+    monkeypatch.setattr(metrics_catalog_sync, "generate_events", fake_generate_events)
 
     result = metrics.collect_metrics.run(config_id)
 
@@ -572,7 +581,9 @@ def test_collect_metrics_never_collects_the_version_column_as_a_generic_breakdow
         "_resolve_collection_window",
         lambda *args, **kwargs: (datetime(2026, 1, 1, 10), datetime(2026, 1, 1, 11), False),
     )
-    monkeypatch.setattr(metrics, "analyze_cardinality", lambda *args, **kwargs: object())
+    monkeypatch.setattr(
+        metrics_catalog_sync, "analyze_cardinality", lambda *args, **kwargs: object()
+    )
 
     def fake_generate_events(*args: object, **kwargs: object) -> GenerationResult:
         with sync_session_factory() as session:
@@ -584,7 +595,7 @@ def test_collect_metrics_never_collects_the_version_column_as_a_generic_breakdow
                 events_by_name={"event_name=Login": persisted_event},
             )
 
-    monkeypatch.setattr(metrics, "generate_events", fake_generate_events)
+    monkeypatch.setattr(metrics_catalog_sync, "generate_events", fake_generate_events)
 
     result = metrics.collect_metrics.run(config_id)
 
@@ -675,7 +686,9 @@ def test_collect_metrics_uses_event_level_breakdown_columns(
         "_resolve_collection_window",
         lambda *args, **kwargs: (datetime(2026, 1, 1, 10), datetime(2026, 1, 1, 11), False),
     )
-    monkeypatch.setattr(metrics, "analyze_cardinality", lambda *args, **kwargs: object())
+    monkeypatch.setattr(
+        metrics_catalog_sync, "analyze_cardinality", lambda *args, **kwargs: object()
+    )
 
     def fake_generate_events(*args: object, **kwargs: object) -> GenerationResult:
         with sync_session_factory() as session:
@@ -692,7 +705,7 @@ def test_collect_metrics_uses_event_level_breakdown_columns(
                 },
             )
 
-    monkeypatch.setattr(metrics, "generate_events", fake_generate_events)
+    monkeypatch.setattr(metrics_catalog_sync, "generate_events", fake_generate_events)
 
     result = metrics.collect_metrics.run(config_id)
 
@@ -792,7 +805,9 @@ def test_collect_metrics_writes_distribution_drift_rows(
         "_resolve_collection_window",
         lambda *args, **kwargs: (datetime(2026, 1, 1, 10), datetime(2026, 1, 1, 11), False),
     )
-    monkeypatch.setattr(metrics, "analyze_cardinality", lambda *args, **kwargs: object())
+    monkeypatch.setattr(
+        metrics_catalog_sync, "analyze_cardinality", lambda *args, **kwargs: object()
+    )
 
     def fake_generate_events(*args: object, **kwargs: object) -> GenerationResult:
         with sync_session_factory() as session:
@@ -804,7 +819,7 @@ def test_collect_metrics_writes_distribution_drift_rows(
                 events_by_name={"event_name=Login": persisted_event},
             )
 
-    monkeypatch.setattr(metrics, "generate_events", fake_generate_events)
+    monkeypatch.setattr(metrics_catalog_sync, "generate_events", fake_generate_events)
 
     result = metrics.collect_metrics.run(config_id)
 
@@ -871,7 +886,9 @@ def test_collect_metrics_rolls_back_metric_delete_when_job_fails(
         "_resolve_collection_window",
         lambda *args, **kwargs: (datetime(2026, 1, 1, 10), datetime(2026, 1, 1, 11), False),
     )
-    monkeypatch.setattr(metrics, "analyze_cardinality", lambda *args, **kwargs: object())
+    monkeypatch.setattr(
+        metrics_catalog_sync, "analyze_cardinality", lambda *args, **kwargs: object()
+    )
 
     def fake_generate_events(*args: object, **kwargs: object) -> GenerationResult:
         with sync_session_factory() as session:
@@ -886,8 +903,8 @@ def test_collect_metrics_rolls_back_metric_delete_when_job_fails(
     def fail_upsert(*args: object, **kwargs: object) -> None:
         raise RuntimeError("upsert failed")
 
-    monkeypatch.setattr(metrics, "generate_events", fake_generate_events)
-    monkeypatch.setattr(metrics, "_upsert_event_metrics_rows", fail_upsert)
+    monkeypatch.setattr(metrics_catalog_sync, "generate_events", fake_generate_events)
+    monkeypatch.setattr(metrics_chunk_processing, "_upsert_event_metrics_rows", fail_upsert)
 
     with pytest.raises(RuntimeError, match="upsert failed"):
         metrics.collect_metrics.run(config_id, job_id)
@@ -944,7 +961,7 @@ def test_collect_metrics_uses_configured_metrics_row_limit(
         )
         return object()
 
-    monkeypatch.setattr(metrics, "analyze_cardinality", fake_analyze_cardinality)
+    monkeypatch.setattr(metrics_catalog_sync, "analyze_cardinality", fake_analyze_cardinality)
     monkeypatch.setattr(metrics, "_prepare_alert_deliveries", lambda *args, **kwargs: [])
 
     def fake_generate_events(*args: object, **kwargs: object) -> GenerationResult:
@@ -954,7 +971,7 @@ def test_collect_metrics_uses_configured_metrics_row_limit(
             events_by_name={},
         )
 
-    monkeypatch.setattr(metrics, "generate_events", fake_generate_events)
+    monkeypatch.setattr(metrics_catalog_sync, "generate_events", fake_generate_events)
 
     result = metrics.collect_metrics.run(config_id)
 
@@ -990,7 +1007,9 @@ def test_collect_metrics_allows_query_at_exact_row_limit(
         "_resolve_collection_window",
         lambda *args, **kwargs: (datetime(2026, 1, 1, 10), datetime(2026, 1, 1, 11), False),
     )
-    monkeypatch.setattr(metrics, "analyze_cardinality", lambda *args, **kwargs: object())
+    monkeypatch.setattr(
+        metrics_catalog_sync, "analyze_cardinality", lambda *args, **kwargs: object()
+    )
 
     def fake_generate_events(*args: object, **kwargs: object) -> GenerationResult:
         return GenerationResult(
@@ -999,7 +1018,7 @@ def test_collect_metrics_allows_query_at_exact_row_limit(
             events_by_name={},
         )
 
-    monkeypatch.setattr(metrics, "generate_events", fake_generate_events)
+    monkeypatch.setattr(metrics_catalog_sync, "generate_events", fake_generate_events)
 
     result = metrics.collect_metrics.run(config_id)
 
@@ -1047,7 +1066,9 @@ def test_collect_metrics_fails_when_query_exceeds_row_limit(
         "_resolve_collection_window",
         lambda *args, **kwargs: (datetime(2026, 1, 1, 10), datetime(2026, 1, 1, 11), False),
     )
-    monkeypatch.setattr(metrics, "analyze_cardinality", lambda *args, **kwargs: object())
+    monkeypatch.setattr(
+        metrics_catalog_sync, "analyze_cardinality", lambda *args, **kwargs: object()
+    )
 
     def fake_generate_events(*args: object, **kwargs: object) -> GenerationResult:
         return GenerationResult(
@@ -1056,7 +1077,7 @@ def test_collect_metrics_fails_when_query_exceeds_row_limit(
             events_by_name={},
         )
 
-    monkeypatch.setattr(metrics, "generate_events", fake_generate_events)
+    monkeypatch.setattr(metrics_catalog_sync, "generate_events", fake_generate_events)
 
     with pytest.raises(ScanError, match="Metrics query reached configured row limit") as excinfo:
         metrics.collect_metrics.run(config_id, job_id)
@@ -1116,7 +1137,9 @@ def test_collect_metrics_applies_the_ingestion_settling_allowance(
         "_resolve_collection_window",
         lambda *args, **kwargs: (datetime(2026, 1, 1, 10), datetime(2026, 1, 1, 11), False),
     )
-    monkeypatch.setattr(metrics, "analyze_cardinality", lambda *args, **kwargs: object())
+    monkeypatch.setattr(
+        metrics_catalog_sync, "analyze_cardinality", lambda *args, **kwargs: object()
+    )
 
     def fake_generate_events(*args: object, **kwargs: object) -> GenerationResult:
         with sync_session_factory() as session:
@@ -1128,7 +1151,7 @@ def test_collect_metrics_applies_the_ingestion_settling_allowance(
                 events_by_name={"event_name=Login": persisted_event},
             )
 
-    monkeypatch.setattr(metrics, "generate_events", fake_generate_events)
+    monkeypatch.setattr(metrics_catalog_sync, "generate_events", fake_generate_events)
 
     seen: dict[str, object] = {}
 
@@ -1144,10 +1167,10 @@ def test_collect_metrics_applies_the_ingestion_settling_allowance(
 
     metrics.collect_metrics.run(config_id)
 
-    assert metrics.ANOMALY_INGESTION_SETTLING.total_seconds() > 0
+    assert DEFAULT_SETTLING.total_seconds() > 0
     assert seen == {
-        "anomalies": metrics.ANOMALY_INGESTION_SETTLING,
-        "breakdown": metrics.ANOMALY_INGESTION_SETTLING,
+        "anomalies": DEFAULT_SETTLING,
+        "breakdown": DEFAULT_SETTLING,
     }
 
 
@@ -1191,7 +1214,9 @@ def test_collect_metrics_uses_the_projects_configured_settling_allowance(
         "_resolve_collection_window",
         lambda *args, **kwargs: (datetime(2026, 1, 1, 10), datetime(2026, 1, 1, 11), False),
     )
-    monkeypatch.setattr(metrics, "analyze_cardinality", lambda *args, **kwargs: object())
+    monkeypatch.setattr(
+        metrics_catalog_sync, "analyze_cardinality", lambda *args, **kwargs: object()
+    )
 
     def fake_generate_events(*args: object, **kwargs: object) -> GenerationResult:
         with sync_session_factory() as session:
@@ -1203,7 +1228,7 @@ def test_collect_metrics_uses_the_projects_configured_settling_allowance(
                 events_by_name={"event_name=Login": persisted_event},
             )
 
-    monkeypatch.setattr(metrics, "generate_events", fake_generate_events)
+    monkeypatch.setattr(metrics_catalog_sync, "generate_events", fake_generate_events)
 
     seen: dict[str, object] = {}
 

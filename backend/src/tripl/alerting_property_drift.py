@@ -1,10 +1,7 @@
 """Property drift as an alert candidate (F23, #306): the one mapping.
 
-The live dispatch (``worker.tasks.metrics.signals``, sync) and the in-UI replay
-(``services.alerting_service``, async) both turn ``PropertyDrift`` rows into
-``DriftAlertCandidate``s. Value drift keeps two hand-maintained copies of that
-field mapping and a docstring asking whoever edits one to edit the other;
-here there is one copy, and both loaders only choose rows.
+``services.alerting.candidates`` loads the rows for the live dispatch and for the
+in-UI replay; both turn them into ``DriftAlertCandidate``s here.
 
 The mapping rides the shared drift columns:
 

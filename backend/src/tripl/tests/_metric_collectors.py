@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from _pytest.monkeypatch import MonkeyPatch
 from sqlalchemy.orm import Session, sessionmaker
 
-from tripl.core.adapters.base import ColumnInfo
+from tripl.core.adapters.base import AggregateSpec, ColumnInfo
 from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.bucketing import to_utc
 from tripl.models.data_source import DataSource
@@ -109,7 +109,9 @@ class _FactAdapter:
     """Fake warehouse adapter recording what the collector introspects.
 
     ``columns`` is what ``get_columns`` reports for ANY query, so a test can
-    withhold a column the metric references and watch the collector notice.
+    withhold a column the metric references and watch the collector notice. Rows
+    are ``(bucket, aggregate)``; breakdown rows ``(bucket, value, is_other,
+    aggregate)``.
     """
 
     def __init__(
@@ -123,7 +125,6 @@ class _FactAdapter:
         self._columns = ["ts", "amount", "user_id"] if columns is None else columns
         self._breakdown_rows = breakdown_rows or []
         self.column_queries: list[str] = []
-        self.aggregate_calls = 0
         self.breakdown_calls: list[str] = []
 
     def test_connection(self) -> bool:
@@ -133,41 +134,35 @@ class _FactAdapter:
         self.column_queries.append(base_query)
         return [ColumnInfo(name=name, type_name="String") for name in self._columns]
 
-    def get_time_bucketed_aggregate(
+    def get_time_bucketed_multi_aggregate(
         self,
         base_query: str,
         time_column: str,
         interval: str,
-        agg_fn: MetricAggregation,
-        measure_column: str | None,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
+        specs: list[AggregateSpec],
         time_from: datetime,
         time_to: datetime,
+        *,
         limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        self.aggregate_calls += 1
-        return ([], [], self._rows)
+    ) -> tuple[list[str], list[tuple[object, ...]]]:
+        return ["bucket", *(spec.key for spec in specs)], self._rows
 
-    def get_time_bucketed_aggregate_breakdown(
+    def get_time_bucketed_multi_aggregate_breakdown(
         self,
         base_query: str,
         time_column: str,
         interval: str,
-        agg_fn: MetricAggregation,
-        measure_column: str | None,
         breakdown_column: str,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
+        specs: list[AggregateSpec],
         time_from: datetime,
         time_to: datetime,
+        *,
         values_limit: int | None = None,
         limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
+    ) -> tuple[list[str], list[tuple[object, ...]]]:
         self.breakdown_calls.append(breakdown_column)
-        return ([breakdown_column], [], self._breakdown_rows)
+        names = ["bucket", "breakdown_value", "is_other", *(spec.key for spec in specs)]
+        return names, self._breakdown_rows
 
     def close(self) -> None:
         return None
@@ -258,29 +253,27 @@ class _DistinctUserAdapter:
         self.column_queries.append(base_query)
         return [ColumnInfo(name=name, type_name="String") for name in self._columns]
 
-    def get_time_bucketed_aggregate(
+    def get_time_bucketed_multi_aggregate(
         self,
         base_query: str,
         time_column: str,
         interval: str,
-        agg_fn: MetricAggregation,
-        measure_column: str | None,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
+        specs: list[AggregateSpec],
         time_from: datetime,
         time_to: datetime,
+        *,
         limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        assert agg_fn is MetricAggregation.count_distinct
+    ) -> tuple[list[str], list[tuple[object, ...]]]:
+        [spec] = specs
+        assert spec.aggregation is MetricAggregation.count_distinct
         self.windows.append((to_utc(time_from), to_utc(time_to)))
-        self.measure_columns.append(measure_column)
+        self.measure_columns.append(spec.column)
         rows: list[tuple[object, ...]] = []
         bucket = to_utc(time_from)
         while bucket < to_utc(time_to):
             rows.append((bucket, self._users_per_bucket))
             bucket += HOUR
-        return ([], [], rows)
+        return (["bucket", spec.key], rows)
 
     def close(self) -> None:
         return None

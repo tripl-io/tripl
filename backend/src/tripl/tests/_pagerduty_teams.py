@@ -19,7 +19,7 @@ from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.models.worker_queue import WorkerJob
 from tripl.tests._sqlite import add_parents_first
-from tripl.worker.tasks import alerts, alerts_pagerduty
+from tripl.worker.tasks import alerts_pagerduty
 
 ROUTING_KEY = "R0uT1nGkEy0123456789abcdefABCDEF"
 TEAMS_URL = "https://contoso.example.com/webhookb2/abc/IncomingWebhook/def/ghi"
@@ -34,7 +34,7 @@ def _capture_pagerduty(monkeypatch: pytest.MonkeyPatch, *, status: int = 202) ->
         posted.append((url, body))
         return status, None
 
-    monkeypatch.setattr(alerts, "_post_json_with_status", fake)
+    monkeypatch.setattr("tripl.outbound.http.post_json_with_status", fake)
     return posted
 
 

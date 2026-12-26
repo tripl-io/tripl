@@ -25,7 +25,6 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from tripl import admin_cli
 from tripl.api.deps import ORG_ADMIN_REQUIRED, OWNER_SESSION_REQUIRED
-from tripl.api.v1._members import MEMBER_NOT_FOUND, OWNER_MANAGEMENT_REQUIRED
 from tripl.auth_utils import hash_session_token
 from tripl.config import settings
 from tripl.models.audit_log import AuditLog
@@ -115,7 +114,7 @@ async def test_an_admin_hands_a_member_a_link_but_never_an_owner(people: People)
     assert (await _mint(people["bob"], people.ids["alice"])).status_code == 201
     refused = await _mint(people["bob"], people.ids["root"])
     assert refused.status_code == 403
-    assert refused.json()["detail"] == OWNER_MANAGEMENT_REQUIRED
+    assert refused.json()["detail"] == "Only an owner can manage owners"
 
 
 async def test_a_member_cannot_create_one(people: People) -> None:
@@ -177,7 +176,7 @@ async def test_an_unverified_account_gets_no_link(people: People) -> None:
     refused = await _mint(people["root"], people.ids["alice"])
 
     assert refused.status_code == 409
-    assert refused.json()["detail"] == password_reset_links.UNVERIFIED
+    assert refused.json()["detail"] == password_reset_links.UnverifiedAccountError.detail
     async with TestSessionLocal() as session:
         assert (await session.scalar(select(PasswordResetToken.id))) is None
 
@@ -186,7 +185,7 @@ async def test_an_account_outside_the_organization_is_not_found(people: People) 
     missing = await _mint(people["root"], uuid.uuid4())
 
     assert missing.status_code == 404
-    assert missing.json()["detail"] == MEMBER_NOT_FOUND
+    assert missing.json()["detail"] == "Member not found"
 
 
 async def test_an_api_key_cannot_create_one(people: People) -> None:

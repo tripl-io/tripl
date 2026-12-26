@@ -36,7 +36,7 @@ The tests below pin each half against its own revert:
 Scheduling it also made the message's SIZE matter, which is section (c).
 ``_build_sunset_alert_message`` renders one line per overdue event, and there is
 no cap anywhere between its query and the webhook — not in the builder, not in
-``alerts_channels._send_slack_message``, and not in the Telegram splitter, which
+``channels.send_slack_message``, and not in the Telegram splitter, which
 this path cannot reach because the task selects only slack and email
 destinations. On a daily beat to every enabled destination that made the payload
 bounded by nothing but the project's deprecated-event count. Section (c)
@@ -63,7 +63,7 @@ which the send-side test deliberately stopped short of (test_alert_send_path.py'
 * the send task hands the splitter both facts, and the part count it reads
   them from advances once per ACCEPTED message.
 
-The other half — the ``_assert_egress_allowed`` docstring — is a
+The other half — the ``assert_egress_allowed`` docstring — is a
 documentation correction with no behaviour to pin, and the behaviour it now
 describes is already covered by test_alert_message_content.py
 (``test_the_digest_send_helper_refuses_a_demo_project_on_its_own`` and
@@ -87,6 +87,7 @@ from tripl.alert_templates import (
     DIGEST_ALERT_MESSAGE_TEMPLATES,
     render_footer_line,
 )
+from tripl.crypto import encrypt_value
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
@@ -94,6 +95,7 @@ from tripl.models.alert_rule import AlertRule
 from tripl.models.event import Event, EventStatus
 from tripl.models.plan_branch import BranchKind, BranchStatus, PlanBranch
 from tripl.models.project import Project
+from tripl.tests._alert_digests import slack_post
 from tripl.tests._alert_world import _seed_telegram_length_case
 from tripl.tests._catalog_seed import add_event_type
 from tripl.tests._sqlite import add_parents_first
@@ -114,6 +116,7 @@ from tripl.worker.tasks.alerts_messages import (
 )
 
 _DIGEST = "tripl.worker.tasks.alerts_digest"
+_SLACK_WEBHOOK = "https://hooks.slack.com/services/T00000000/B00000000/abcdefghijklmnop"
 _BEAT_ENTRY = "check-deprecated-sunset-events"
 _TASK_NAME = "tripl.worker.tasks.alerts.check_deprecated_sunset_events"
 
@@ -149,7 +152,7 @@ def _seed_project(session: Session, *, name: str = "Checkout") -> tuple[Project,
         type=AlertDestinationType.slack.value,
         name=f"{name} Slack",
         enabled=True,
-        webhook_url_encrypted="fake-secret",
+        webhook_url_encrypted=encrypt_value(_SLACK_WEBHOOK),
     )
     add_parents_first(session, [project, main, destination])
     session.commit()
@@ -239,26 +242,18 @@ def _capture_sends(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Record the message at the CHANNEL, one level below the egress guard.
 
     ``alerts_digest._send_digest_to_destination`` is where the
-    ``_assert_egress_allowed`` backstop lives, so stubbing that wrapper — as the
+    ``assert_egress_allowed`` backstop lives, so stubbing that wrapper — as the
     tests in test_deprecated_sunset_check.py do — would take the guard out of the
     path. Patching the channel function it delegates to leaves every check in
     place and still stops short of a socket.
     """
     messages: list[str] = []
 
-    def fake_transport(
-        *,
-        destination: AlertDestination,
-        message: str,
-        project: Project,
-        email_config: object,
-        send_slack_message: object,
-        send_email_message: object,
-        subject_title: str = "Weekly tripl digest",
-    ) -> None:
-        messages.append(message)
+    def fake_post(url: str, body: dict[str, object]) -> None:
+        messages.append(slack_post(body)[0])
 
-    monkeypatch.setattr(f"{_DIGEST}._channel_send_digest_to_destination", fake_transport)
+    monkeypatch.setattr("tripl.outbound.http.reject_private_target", lambda _url, *, field: None)
+    monkeypatch.setattr("tripl.outbound.http.post_json", fake_post)
     return messages
 
 
@@ -1001,7 +996,7 @@ def test_the_send_task_tells_the_splitter_the_whole_digest_and_where_to_resume(
         recording_split,
     )
     monkeypatch.setattr(
-        "tripl.worker.tasks.alerts._post_json",
+        "tripl.outbound.http.post_json",
         lambda url, body, headers=None: None,
     )
 

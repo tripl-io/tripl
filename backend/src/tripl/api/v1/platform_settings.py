@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
+from tripl.api.audit import AuditDep
 from tripl.api.deps import PlatformAdminUserDep, SessionDep
 from tripl.schemas.app_settings import (
     AiSettingsTestRequest,
@@ -32,7 +33,6 @@ from tripl.schemas.app_settings import (
 from tripl.services import (
     _settings_probe,
     app_settings_service,
-    audit_service,
     org_settings_service,
     telemetry_service,
 )
@@ -53,17 +53,14 @@ async def get_platform_settings(
 @router.patch("", response_model=ServiceSettingsResponse)
 async def patch_platform_settings(
     session: SessionDep,
-    current_user: PlatformAdminUserDep,
+    _current_user: PlatformAdminUserDep,
+    audit: AuditDep,
     payload: ServiceSettingsUpdate,
 ) -> ServiceSettingsResponse:
     changes = org_settings_service.flatten_changes(payload.model_dump(exclude_unset=True))
     overrides = await app_settings_service.update_service_overrides(session, changes)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="settings.update",
-        target_type="settings",
-        target_id=None,
+    await audit(
+        "settings.update",
         payload=org_settings_service.audit_scope_payload(sorted(changes), None),
         organization_id=None,
     )

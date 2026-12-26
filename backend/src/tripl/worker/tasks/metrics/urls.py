@@ -1,6 +1,6 @@
 """The deep link an alert item carries, and the slugs it is built from.
 
-``dispatch._create_deliveries`` resolves ``app_base_url`` and ``org_slug`` once
+``dispatch._create_delivery`` resolves ``app_base_url`` and ``org_slug`` once
 per call, on the session it already holds, and hands them in: a settings read
 here would check out a second connection per item while the digest flush holds
 row locks. An unconfigured instance has ``app_base_url == ""`` and gets no

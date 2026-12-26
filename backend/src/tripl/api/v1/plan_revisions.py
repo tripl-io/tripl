@@ -3,6 +3,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query
 
+from tripl.api.audit import AuditDep
 from tripl.api.deps import EditorUserDep, SessionDep
 from tripl.schemas.pagination import Offset
 from tripl.schemas.plan_revision import (
@@ -12,7 +13,7 @@ from tripl.schemas.plan_revision import (
     PlanRevisionDetail,
     PlanRevisionList,
 )
-from tripl.services import audit_service, plan_revision_service
+from tripl.services import plan_revision_service
 
 router = APIRouter(prefix="/projects/{slug}/revisions", tags=["plan-revisions"])
 
@@ -21,18 +22,15 @@ router = APIRouter(prefix="/projects/{slug}/revisions", tags=["plan-revisions"])
 async def create_revision(
     session: SessionDep,
     current_user: EditorUserDep,
+    audit: AuditDep,
     slug: str,
     data: PlanRevisionCreate,
 ) -> PlanRevisionDetail:
     rev = await plan_revision_service.create_revision(session, slug, data, user_id=current_user.id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="plan_revision.create",
-        target_type="plan_revision",
+    await audit(
+        "plan_revision.create",
         target_id=rev.id,
         target_name=rev.summary or "",
-        project_slug=slug,
         payload={"summary": data.summary},
     )
     return rev

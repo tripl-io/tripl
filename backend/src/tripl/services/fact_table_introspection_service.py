@@ -47,6 +47,7 @@ from tripl.services.data_source_scope import (
     project_organization_id,
     scanning_project_ids_for,
 )
+from tripl.services.domain_errors import DomainError
 
 logger = logging.getLogger(__name__)
 
@@ -150,24 +151,28 @@ def is_identifier_column(name: str, type_name: str = "") -> bool:
     return _leading_token(_unwrap_type(type_name.strip().lower())) in _IDENTIFIER_TYPE_TOKENS
 
 
-class FactTableIntrospectionError(ValueError):
+class FactTableIntrospectionError(DomainError, ValueError):
     """A fact-table SQL could not be introspected.
 
-    Carries a user-safe message (no credentials, no stack detail). The router
-    maps this to an HTTP 400: the request named something it may name, and the
-    query or the warehouse is what went wrong.
+    Carries a user-safe message (no credentials, no stack detail). A 400:
+    the request named something it may name, and the query or the warehouse is
+    what went wrong.
     """
+
+    status_code = 400
 
 
 class DataSourceNotAvailableError(FactTableIntrospectionError):
     """The project may not use the data source the preview named.
 
-    Split out of the plain introspection error so the router can answer 404, the
+    Split out of the plain introspection error so it answers 404, the
     same status and the same sentence the three other data-source doors answer
     with. Previewing an out-of-scope source used to be a 400 while SAVING the
     same source was a 404, and a user in the fact-table wizard met both for one
     id in one flow.
     """
+
+    status_code = 404
 
 
 @dataclass(frozen=True)

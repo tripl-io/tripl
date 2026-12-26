@@ -7,13 +7,13 @@ from datetime import datetime
 from sqlalchemy import and_, case, func, or_, select, update
 from sqlalchemy.orm import Session
 
+from tripl.core.id_chunks import chunked
 from tripl.models.event import Event, EventStatus
 from tripl.models.event_change import EVENT_CHANGE_SOURCE_SCAN, create_event_change
 from tripl.models.event_field_value import EventFieldValue
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.implementation_ticket import ImplementationTicket
 from tripl.models.plan_branch import BranchKind, PlanBranch
-from tripl.services._id_chunks import chunked
 
 logger = logging.getLogger(__name__)
 

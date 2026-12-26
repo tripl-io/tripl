@@ -1499,74 +1499,6 @@ class PostgresAdapter(BaseAdapter):
 
         return col_names, json_value_names, rows
 
-    @override
-    def _quote_ident(self, name: str) -> str:
-        return _quote_ident(name)
-
-    def get_time_bucketed_aggregate(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        agg_fn: MetricAggregation,
-        measure_column: str | None,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
-        time_from: datetime,
-        time_to: datetime,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        tc = self._validate_column(time_column)
-
-        reg_cols = [self._validate_column(c) for c in regular_columns]
-        json_cols = [self._validate_column(c) for c in json_columns]
-        json_value_paths = json_value_paths or {}
-        value_sql = self._aggregate_value_sql(agg_fn, measure_column)
-
-        bucket_expr = self._bucket_expression(tc, interval)
-        select_parts: list[str] = [f"{bucket_expr} AS _bucket"]
-        group_parts: list[str] = ["_bucket"]
-        col_names: list[str] = []
-        json_value_names: list[str] = []
-        for c in reg_cols:
-            select_parts.append(_quote_ident(c))
-            group_parts.append(_quote_ident(c))
-            col_names.append(c)
-        for c in json_cols:
-            expr = self._json_paths_expression(c)
-            select_parts.append(f"{expr} AS {_quote_ident(c)}")
-            group_parts.append(expr)
-            col_names.append(c)
-        for c in json_cols:
-            for path in json_value_paths.get(c, []):
-                full_path = f"{c}.{path}"
-                value_expr = f"({self._json_path_expression(c, path)})::text"
-                select_parts.append(f"{value_expr} AS {_quote_ident(full_path)}")
-                group_parts.append(value_expr)
-                json_value_names.append(full_path)
-        select_parts.append(f"{value_sql} AS _value")
-
-        window = self._time_window_condition(tc, time_from, time_to)
-        sql = (
-            f"SELECT {', '.join(select_parts)} "
-            f"FROM ({base_query}) AS _src "
-            f"WHERE {window} "
-            f"GROUP BY {', '.join(group_parts)} "
-            f"ORDER BY _bucket "
-            f"LIMIT {int(limit)}"
-        )
-
-        logger.debug("PG bucketed aggregate query: %s", truncate_sql(sql))
-        t0 = time.monotonic()
-        with self._conn.cursor() as cur:
-            cur.execute(sql)
-            rows = [tuple(r) for r in cur.fetchall()]
-        elapsed = time.monotonic() - t0
-        logger.info("PG bucketed aggregate done in %.2fs, %s rows", elapsed, len(rows))
-
-        return col_names, json_value_names, rows
-
     def _breakdown_value_exprs(
         self,
         base_query: str,
@@ -1597,111 +1529,11 @@ class PostgresAdapter(BaseAdapter):
         is_other_expr = f"CASE WHEN {in_clause} THEN 0 ELSE 1 END"
         return breakdown_expr, is_other_expr
 
-    def get_time_bucketed_aggregate_breakdown(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        agg_fn: MetricAggregation,
-        measure_column: str | None,
-        breakdown_column: str,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
-        time_from: datetime,
-        time_to: datetime,
-        values_limit: int | None = None,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        tc = self._validate_column(time_column)
-
-        reg_cols = [self._validate_column(c) for c in regular_columns]
-        json_cols = [self._validate_column(c) for c in json_columns]
-        breakdown = self._validate_column(breakdown_column)
-        if breakdown not in reg_cols:
-            msg = f"Breakdown column must be a scalar column: {breakdown}"
-            raise ValueError(msg)
-        json_value_paths = json_value_paths or {}
-        value_sql = self._aggregate_value_sql(agg_fn, measure_column)
-
-        raw_expr = self._string_value_expression(breakdown)
-        breakdown_expr, is_other_expr = self._breakdown_value_exprs(
-            base_query,
-            time_column,
-            breakdown,
-            raw_expr,
-            time_from,
-            time_to,
-            values_limit,
-        )
-
-        bucket_expr = self._bucket_expression(tc, interval)
-        select_parts: list[str] = [
-            f"{bucket_expr} AS _bucket",
-            f"{breakdown_expr} AS _breakdown_value",
-            f"{is_other_expr} AS _is_other",
-        ]
-        group_parts: list[str] = ["_bucket", "_breakdown_value", "_is_other"]
-        col_names: list[str] = []
-        json_value_names: list[str] = []
-        for c in reg_cols:
-            if c == breakdown:
-                # The breakdown keeps its regular-column slot but carries the
-                # FOLDED value there, and is deliberately NOT added to
-                # group_parts: see
-                # BaseAdapter.get_time_bucketed_aggregate_breakdown for why the
-                # raw column may not be a grouping key. The expression is
-                # repeated rather than the alias reused, because an output alias
-                # is not visible to the SELECT list in Postgres; `GROUP BY
-                # _breakdown_value` resolves to this same expression, so the
-                # planner sees the projection as grouped.
-                select_parts.append(f"{breakdown_expr} AS {_quote_ident(c)}")
-            else:
-                select_parts.append(_quote_ident(c))
-                group_parts.append(_quote_ident(c))
-            col_names.append(c)
-        for c in json_cols:
-            expr = self._json_paths_expression(c)
-            select_parts.append(f"{expr} AS {_quote_ident(c)}")
-            group_parts.append(expr)
-            col_names.append(c)
-        for c in json_cols:
-            for path in json_value_paths.get(c, []):
-                full_path = f"{c}.{path}"
-                value_expr = f"({self._json_path_expression(c, path)})::text"
-                select_parts.append(f"{value_expr} AS {_quote_ident(full_path)}")
-                group_parts.append(value_expr)
-                json_value_names.append(full_path)
-        select_parts.append(f"{value_sql} AS _value")
-
-        window = self._time_window_condition(tc, time_from, time_to)
-        sql = (
-            f"SELECT {', '.join(select_parts)} "
-            f"FROM ({base_query}) AS _src "
-            f"WHERE {window} "
-            f"GROUP BY {', '.join(group_parts)} "
-            f"ORDER BY _bucket, _breakdown_value "
-            f"LIMIT {int(limit)}"
-        )
-
-        logger.debug(
-            "PG bucketed aggregate breakdown query for %s: %s", breakdown, truncate_sql(sql)
-        )
-        t0 = time.monotonic()
-        with self._conn.cursor() as cur:
-            cur.execute(sql)
-            rows = [tuple(r) for r in cur.fetchall()]
-        elapsed = time.monotonic() - t0
-        logger.info("PG bucketed aggregate breakdown done in %.2fs, %s rows", elapsed, len(rows))
-
-        return col_names, json_value_names, rows
-
     def _spec_aggregate_sql(self, spec: AggregateSpec) -> str:
         """Build one (optionally conditional) aggregate fragment for a spec.
 
-        Reuses the single-aggregate validation/escaping path
-        (``_aggregate_value_sql`` -> validate_measure_column + build_aggregate_sql)
-        and, when ``filter_sql`` is set, wraps the aggregate as a Postgres
+        With no ``filter_sql`` this is the plain ``build_aggregate_sql`` fragment.
+        When it is set, the aggregate is wrapped as a Postgres
         ``FILTER (WHERE ...)`` conditional so specs with different filters can
         share one scan. Postgres supports ``FILTER`` on ``count(*)`` and
         ``count(DISTINCT col)`` alike, so the conditional aggregate itself never
@@ -1731,12 +1563,12 @@ class PostgresAdapter(BaseAdapter):
           rows as a gap, while ClickHouse — gating on ``countIf(cond)``, a row
           count — kept the bucket and stored the 0.
         """
-        if not spec.filter_sql:
-            return self._aggregate_value_sql(spec.aggregation, spec.column)
         agg = coerce_aggregation(spec.aggregation)
         measure_sql: str | None = None
         if spec.column is not None:
             measure_sql = _quote_ident(validate_measure_column(spec.column, self._allowed_columns))
+        if not spec.filter_sql:
+            return build_aggregate_sql(agg, measure_sql)
         filtered = self._aggregate_where(agg, measure_sql, spec.filter_sql)
         if agg is MetricAggregation.count:
             return f"NULLIF({filtered}, 0)"

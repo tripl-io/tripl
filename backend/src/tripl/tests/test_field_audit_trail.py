@@ -367,7 +367,7 @@ async def test_field_audit_rows_type_their_target_field_definition_and_name_the_
     the ground truth the demo audit builder was wrong against.
 
     Reddens on changing ``target_type`` or ``target_name`` in the ``field.*``
-    ``audit_service.record`` calls of ``api/v1/fields.py`` — including to the
+    ``audit(...)`` calls of ``api/v1/fields.py`` — including to the
     ``("field", "screen_view.platform")`` shape the demo audit builder seeded,
     which is what the audit fix asked the builder to abandon. The builder side
     of that is pinned by ``test_reindex_identity_map.py``.

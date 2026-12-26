@@ -6,8 +6,6 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from sqlalchemy import func
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from tripl.core.adapters.base import (
@@ -17,6 +15,7 @@ from tripl.core.adapters.base import (
     FieldContractViolation,
 )
 from tripl.core.analyzers.cardinality import CardinalityResult, _is_json_type
+from tripl.core.bulk_rows import upsert
 from tripl.models.event_type import EventType
 from tripl.models.schema_drift import SchemaDrift
 from tripl.observability.metrics import schema_drifts_detected_total
@@ -25,7 +24,7 @@ from tripl.worker.tasks.metrics.property_contracts import property_contract_expe
 
 logger = logging.getLogger(__name__)
 
-# Logical FieldDefinition.field_type values that `_ensure_event_type_with_fields`
+# Logical FieldDefinition.field_type values that `ensure_event_type_with_fields`
 # can create automatically. type_changed drift only fires when the previously
 # auto-created type disagrees with what we'd auto-create now — user-curated
 # field_types ("enum", "number", "boolean", "url") are left alone, since
@@ -334,43 +333,24 @@ def _upsert_schema_drifts(
         for item in drift_items
     ]
 
-    if session.bind is not None and session.bind.dialect.name == "sqlite":
-        sqlite_stmt = sqlite_insert(SchemaDrift).values(rows)
-        sqlite_stmt = sqlite_stmt.on_conflict_do_update(
-            index_elements=["event_type_id", "field_name", "drift_type"],
-            # coalesce(new, old): a re-upsert must never blank the provenance that
-            # signals.py (alerting), detection_reset_service.py (reset) and
-            # demo_runtime.py (pruning) all filter on — a NULL scan_config_id makes
-            # the drift invisible to every one of them. Direction matters: a real id
-            # still wins over a row whose FK was nulled by ondelete="SET NULL".
-            set_={
-                "scan_config_id": func.coalesce(
-                    sqlite_stmt.excluded.scan_config_id, SchemaDrift.scan_config_id
-                ),
-                "observed_type": sqlite_stmt.excluded.observed_type,
-                "declared_type": sqlite_stmt.excluded.declared_type,
-                "sample_value": sqlite_stmt.excluded.sample_value,
-                "detected_at": sqlite_stmt.excluded.detected_at,
-            },
-        )
-        session.execute(sqlite_stmt)
-        _record_drift_metrics(rows)
-        return
-
-    pg_stmt = pg_insert(SchemaDrift).values(rows)
-    pg_stmt = pg_stmt.on_conflict_do_update(
-        constraint="uq_schema_drift_event_type_field_kind",
-        set_={
-            "scan_config_id": func.coalesce(
-                pg_stmt.excluded.scan_config_id, SchemaDrift.scan_config_id
-            ),
-            "observed_type": pg_stmt.excluded.observed_type,
-            "declared_type": pg_stmt.excluded.declared_type,
-            "sample_value": pg_stmt.excluded.sample_value,
-            "detected_at": pg_stmt.excluded.detected_at,
+    upsert(
+        session,
+        SchemaDrift,
+        rows,
+        keys=["event_type_id", "field_name", "drift_type"],
+        # coalesce(new, old): a re-upsert must never blank the provenance that
+        # signals.py (alerting), detection_reset_service.py (reset) and
+        # demo_runtime.py (pruning) all filter on — a NULL scan_config_id makes
+        # the drift invisible to every one of them. Direction matters: a real id
+        # still wins over a row whose FK was nulled by ondelete="SET NULL".
+        update=lambda excluded: {
+            "scan_config_id": func.coalesce(excluded.scan_config_id, SchemaDrift.scan_config_id),
+            "observed_type": excluded.observed_type,
+            "declared_type": excluded.declared_type,
+            "sample_value": excluded.sample_value,
+            "detected_at": excluded.detected_at,
         },
     )
-    session.execute(pg_stmt)
     _record_drift_metrics(rows)
 
 

@@ -23,7 +23,6 @@ from typing import NamedTuple
 from fastapi import HTTPException
 from sqlalchemy import and_, func, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
 from tripl.models.event import Event
@@ -41,12 +40,13 @@ from tripl.services import (
     notification_service,
     subscription_service,
 )
-from tripl.services._branch_counterparts import main_counterparts
+from tripl.services._branch_counterparts import has_live_origin, main_counterparts
 from tripl.services._plan_branch_locks import hold_branch_for_plan_write
 from tripl.services.event_photo_service import ensure_comment_deletable
 from tripl.services.mentions import excerpt
 from tripl.services.project_links import project_link
 from tripl.services.project_lookup import resolve_project_id
+from tripl.services.shadow_identity import scan_identity_column
 
 
 class EventThread(NamedTuple):
@@ -362,16 +362,6 @@ async def apply_comment_action(
     return comment
 
 
-def _identity_column() -> ColumnElement[str]:
-    """The scan identity as SQL: ``source_name`` where there is one, else ``name``.
-
-    The same key ``_branch_counterparts._identity`` computes in Python, spelled
-    for the database so a branch row can be paired with its main twin without
-    loading either.
-    """
-    return func.coalesce(Event.source_name, Event.name)
-
-
 async def events_with_open_questions(
     session: AsyncSession,
     *,
@@ -417,7 +407,7 @@ async def events_with_open_questions(
     # count of ?0, since that thread is no anchor of this row.
     keys = (
         await session.execute(
-            select(EventType.name, _identity_column())
+            select(EventType.name, scan_identity_column())
             .select_from(Event)
             .join(EventType, EventType.id == Event.event_type_id)
             .where(Event.id.in_(anchors), Event.branch_id == main_branch_id)
@@ -429,13 +419,6 @@ async def events_with_open_questions(
     # only a row without a live origin matches by key — the rule
     # ``main_counterparts`` reads the thread by. By key alone, a question on one
     # of two namesakes listed the other one's copy too, beside a count of ?0.
-    origin_row = aliased(Event)
-    origin_is_live = (
-        select(origin_row.id)
-        .where(origin_row.id == Event.origin_id, origin_row.branch_id == main_branch_id)
-        .correlate(Event)
-        .exists()
-    )
     branch_ids = (
         (
             await session.execute(
@@ -448,8 +431,8 @@ async def events_with_open_questions(
                     or_(
                         Event.origin_id.in_(anchors),
                         and_(
-                            ~origin_is_live,
-                            tuple_(EventType.name, _identity_column()).in_(
+                            ~has_live_origin(main_branch_id),
+                            tuple_(EventType.name, scan_identity_column()).in_(
                                 [tuple(k) for k in keys]
                             ),
                         ),

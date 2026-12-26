@@ -33,10 +33,10 @@ from tripl.models.implementation_ticket import ImplementationTicket
 from tripl.models.plan_branch import PlanBranch
 from tripl.models.project import Project
 from tripl.models.project_tracker_config import ProjectTrackerConfig
+from tripl.outbound import trackers
 from tripl.services import implementation_ticket_service
 from tripl.tests._members import add_member_by_slug
 from tripl.tests.conftest import TestSessionLocal
-from tripl.worker.tasks import alerts_channels, tracker_clients
 from tripl.worker.tasks import implementation_tickets as impl_tasks
 
 LINEAR_KEY = "lin_api_secret_key_123"
@@ -320,7 +320,7 @@ async def test_merge_opens_a_linear_issue_with_the_branch_marker(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake = _FakeLinear()
-    monkeypatch.setattr(impl_tasks, "_post_json", fake)
+    monkeypatch.setattr("tripl.outbound.http.post_json", fake)
     async with TestSessionLocal() as session:
         project_id, branch_id, event_id = await _seed(session)
 
@@ -331,7 +331,7 @@ async def test_merge_opens_a_linear_issue_with_the_branch_marker(
 
     assert fake.operations() == ["FindIssue", "IssueCreate"]
     url, body, headers = fake.calls[1]
-    assert url == tracker_clients.LINEAR_GRAPHQL_URL
+    assert url == trackers.LINEAR_GRAPHQL_URL
     # Same auth as the Linear alert destination: the raw key.
     assert headers["Authorization"] == LINEAR_KEY
     issue_input = body["variables"]["input"]  # type: ignore[index]
@@ -360,7 +360,7 @@ async def test_redelivered_merge_adopts_the_existing_linear_issue(
             "url": "https://linear.app/acme/issue/ENG-3",
         }
     )
-    monkeypatch.setattr(impl_tasks, "_post_json", fake)
+    monkeypatch.setattr("tripl.outbound.http.post_json", fake)
     async with TestSessionLocal() as session:
         project_id, branch_id, event_id = await _seed(session)
 
@@ -382,11 +382,11 @@ async def test_linear_graphql_errors_do_not_create_a_ticket_row(
     def failing(url, body, headers=None):
         return {"errors": [{"message": "Entity not found: Team"}]}
 
-    monkeypatch.setattr(impl_tasks, "_post_json", failing)
+    monkeypatch.setattr("tripl.outbound.http.post_json", failing)
     async with TestSessionLocal() as session:
         project_id, branch_id, event_id = await _seed(session)
 
-    with pytest.raises(tracker_clients.LinearGraphQLError):
+    with pytest.raises(trackers.LinearGraphQLError):
         async with TestSessionLocal() as session:
             await impl_tasks._create_ticket(
                 session, str(project_id), str(branch_id), [str(event_id)], "x"
@@ -417,11 +417,11 @@ async def test_linear_create_without_success_persists_nothing(
             return {"data": {"issues": {"nodes": []}}}
         return {"data": {"issueCreate": issue_create}}
 
-    monkeypatch.setattr(impl_tasks, "_post_json", unsuccessful)
+    monkeypatch.setattr("tripl.outbound.http.post_json", unsuccessful)
     async with TestSessionLocal() as session:
         project_id, branch_id, event_id = await _seed(session)
 
-    with pytest.raises(tracker_clients.LinearGraphQLError):
+    with pytest.raises(trackers.LinearGraphQLError):
         async with TestSessionLocal() as session:
             await impl_tasks._create_ticket(
                 session, str(project_id), str(branch_id), [str(event_id)], "x"
@@ -430,14 +430,13 @@ async def test_linear_create_without_success_persists_nothing(
         assert (await session.execute(select(ImplementationTicket))).scalars().all() == []
 
 
-def test_linear_client_create_requires_success_and_ids() -> None:
+def test_linear_client_create_requires_success_and_ids(monkeypatch: pytest.MonkeyPatch) -> None:
     def refused(url, body, headers=None):
         return {"data": {"issueCreate": {"success": False, "issue": None}}}
 
-    with pytest.raises(tracker_clients.LinearGraphQLError):
-        tracker_clients.create_linear_issue(
-            refused, api_key="k", team_id="t", title="x", description="y"
-        )
+    monkeypatch.setattr("tripl.outbound.http.post_json", refused)
+    with pytest.raises(trackers.LinearGraphQLError):
+        trackers.create_linear_issue(api_key="k", team_id="t", title="x", description="y")
 
 
 async def _seed_open_linear_ticket(
@@ -467,7 +466,7 @@ async def test_sync_maps_linear_completed_to_implemented(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake = _FakeLinear(state="completed")
-    monkeypatch.setattr(impl_tasks, "_post_json", fake)
+    monkeypatch.setattr("tripl.outbound.http.post_json", fake)
     ticket_id, event_id = await _seed_open_linear_ticket()
 
     async with TestSessionLocal() as session:
@@ -489,7 +488,7 @@ async def test_sync_leaves_non_completed_linear_issues_open(
     monkeypatch: pytest.MonkeyPatch, state: str
 ) -> None:
     fake = _FakeLinear(state=state)
-    monkeypatch.setattr(impl_tasks, "_post_json", fake)
+    monkeypatch.setattr("tripl.outbound.http.post_json", fake)
     ticket_id, event_id = await _seed_open_linear_ticket()
 
     async with TestSessionLocal() as session:
@@ -508,7 +507,7 @@ async def test_sync_skips_a_linear_ticket_once_the_project_moved_to_jira(
 ) -> None:
     """The Jira token must never be sent to Linear to poll an old ticket."""
     fake = _FakeLinear(state="completed")
-    monkeypatch.setattr(impl_tasks, "_post_json", fake)
+    monkeypatch.setattr("tripl.outbound.http.post_json", fake)
     ticket_id, _event_id = await _seed_open_linear_ticket(config=_jira_config)
 
     async with TestSessionLocal() as session:
@@ -528,7 +527,7 @@ async def test_sync_skips_a_linear_ticket_once_the_project_moved_to_jira(
 @pytest.mark.asyncio
 async def test_add_ticket_comment_posts_on_linear(monkeypatch: pytest.MonkeyPatch) -> None:
     fake = _FakeLinear()
-    monkeypatch.setattr(alerts_channels, "_post_json", fake)
+    monkeypatch.setattr("tripl.outbound.http.post_json", fake)
     ticket_id, _event_id = await _seed_open_linear_ticket()
 
     async with TestSessionLocal() as session:
@@ -559,7 +558,7 @@ async def test_add_ticket_comment_posts_on_jira(monkeypatch: pytest.MonkeyPatch)
         calls.append((url, body))
         return {"id": "20001"}
 
-    monkeypatch.setattr(alerts_channels, "_post_json", fake_post)
+    monkeypatch.setattr("tripl.outbound.http.post_json", fake_post)
     async with TestSessionLocal() as session:
         project_id, branch_id, event_id = await _seed(session, config=_jira_config)
         ticket = ImplementationTicket(
@@ -588,7 +587,7 @@ async def test_add_ticket_comment_skips_a_ticket_from_the_other_tracker(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake = _FakeLinear()
-    monkeypatch.setattr(alerts_channels, "_post_json", fake)
+    monkeypatch.setattr("tripl.outbound.http.post_json", fake)
     ticket_id, _event_id = await _seed_open_linear_ticket(config=_jira_config)
 
     async with TestSessionLocal() as session:
@@ -605,7 +604,7 @@ async def test_add_ticket_comment_never_raises(monkeypatch: pytest.MonkeyPatch) 
     def boom(url, body, headers=None):
         raise ValueError("HTTP 500 from https://api.linear.app")
 
-    monkeypatch.setattr(alerts_channels, "_post_json", boom)
+    monkeypatch.setattr("tripl.outbound.http.post_json", boom)
     ticket_id, _event_id = await _seed_open_linear_ticket()
 
     async with TestSessionLocal() as session:
@@ -616,19 +615,20 @@ async def test_add_ticket_comment_never_raises(monkeypatch: pytest.MonkeyPatch) 
     assert ok is False
 
 
-def test_linear_client_raises_on_graphql_errors() -> None:
+def test_linear_client_raises_on_graphql_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     def errors(url, body, headers=None):
         return {"errors": [{"message": "Authentication required"}]}
 
-    with pytest.raises(tracker_clients.LinearGraphQLError, match="Authentication required"):
-        tracker_clients.get_linear_issue_state_type(errors, api_key="k", issue_id="x")
+    monkeypatch.setattr("tripl.outbound.http.post_json", errors)
+    with pytest.raises(trackers.LinearGraphQLError, match="Authentication required"):
+        trackers.get_linear_issue_state_type(api_key="k", issue_id="x")
 
 
 @pytest.mark.asyncio
 async def test_seen_in_data_task_comments_on_the_ticket(monkeypatch: pytest.MonkeyPatch) -> None:
     """The task the scan's auto-live publishes (``metrics.collect``) lands one comment."""
     fake = _FakeLinear()
-    monkeypatch.setattr(alerts_channels, "_post_json", fake)
+    monkeypatch.setattr("tripl.outbound.http.post_json", fake)
     ticket_id, event_id = await _seed_open_linear_ticket()
 
     async with TestSessionLocal() as session:

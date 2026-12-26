@@ -73,12 +73,14 @@ async def test_a_failed_lookup_during_the_create_request_is_transient(
 ) -> None:
     """A redirect hop runs the guard from inside the POST."""
     monkeypatch.setattr(av.socket, "getaddrinfo", lambda *a, **k: PUBLIC)
-    monkeypatch.setattr(impl_tasks, "_find_jira_issue_by_label", lambda *a, **k: (None, None))
+    monkeypatch.setattr(
+        "tripl.outbound.trackers.find_jira_issue_by_label", lambda *a, **k: (None, None)
+    )
 
     def post(url: str, body: object, headers: object = None) -> None:
         raise av.HostResolutionError("Redirect target host could not be resolved")
 
-    monkeypatch.setattr(impl_tasks, "_post_json", post)
+    monkeypatch.setattr("tripl.outbound.http.post_json", post)
 
     with pytest.raises(impl_tasks.TransientTrackerError):
         await _create()

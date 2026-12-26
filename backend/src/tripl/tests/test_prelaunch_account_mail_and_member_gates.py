@@ -2,7 +2,7 @@
 one browser-session refusal.
 
 * Password reset, verification and invitation mail, and the SMTP test send, all
-  go out through ``alerts_channels.send_with_config`` from the operator relay's
+  go out through ``outbound.smtp.send`` from the operator relay's
   own sender (``services/account_mail.py``).
 * ``PATCH /users/{id}`` and ``PATCH /orgs/{org}/members/{id}`` are one change:
   the same errors and the one audit action ``org.member_role_update``.
@@ -24,7 +24,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
 from tripl.api import deps
-from tripl.api.v1 import _members, auth
+from tripl.api.v1 import auth
 from tripl.config import settings
 from tripl.main import app
 from tripl.models.audit_log import AuditLog
@@ -34,7 +34,6 @@ from tripl.services import account_mail, invitation_email
 from tripl.services._email_test_send import TEST_SUBJECT, send_test_email
 from tripl.services.app_settings_service import EmailConfig
 from tripl.tests.conftest import TestSessionLocal
-from tripl.worker.tasks import alerts_channels
 
 API = "/api/v1"
 PASSWORD = "Password123!"
@@ -53,7 +52,7 @@ RELAY = EmailConfig(
 def outbox(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     """Every message handed to the SMTP transport, instead of sending it."""
     sent: list[dict[str, Any]] = []
-    monkeypatch.setattr(alerts_channels, "_send_email_message", lambda **kw: sent.append(kw))
+    monkeypatch.setattr("tripl.outbound.smtp.send", lambda **kw: sent.append(kw))
     return sent
 
 
@@ -92,9 +91,7 @@ def test_every_account_mail_leaves_through_the_relay_under_its_own_sender(
         ["d@example.com"],
     ]
     for mail in outbox:
-        assert mail["smtp_module"] is smtplib
-        assert mail["smtp_host"] == RELAY.smtp_host
-        assert mail["smtp_security"] == RELAY.smtp_security
+        assert mail["relay"] is RELAY
         assert mail["from_address"] == RELAY.smtp_from_address
     reset, verification, invitation, probe = outbox
     assert reset["subject"] == "Reset your tripl password"
@@ -112,7 +109,7 @@ def test_account_mail_logs_a_relay_failure_and_the_smtp_test_reports_it(
     def refuse(**_kw: Any) -> None:
         raise smtplib.SMTPAuthenticationError(535, b"authentication failed")
 
-    monkeypatch.setattr(alerts_channels, "_send_email_message", refuse)
+    monkeypatch.setattr("tripl.outbound.smtp.send", refuse)
 
     with caplog.at_level(logging.ERROR, logger="tripl.services.account_mail"):
         # Best-effort: the request that queued it has already answered.
@@ -237,10 +234,13 @@ async def test_both_role_routes_answer_alike_and_file_one_action(client: AsyncCl
     stranger = uuid.uuid4()
     for url in (f"{API}/users/{stranger}", f"{API}/orgs/default/members/{stranger}"):
         missing = await client.patch(url, json={"role": "admin"})
-        assert (missing.status_code, missing.json()["detail"]) == (404, _members.MEMBER_NOT_FOUND)
+        assert (missing.status_code, missing.json()["detail"]) == (404, "Member not found")
     for url in (f"{API}/users/{owner_id}", f"{API}/orgs/default/members/{owner_id}"):
         last = await client.patch(url, json={"role": "admin"})
-        assert (last.status_code, last.json()["detail"]) == (400, _members.LAST_OWNER)
+        assert (last.status_code, last.json()["detail"]) == (
+            400,
+            "Cannot remove or demote the last remaining owner",
+        )
 
 
 # ── one browser-session refusal ─────────────────────────────────────────────

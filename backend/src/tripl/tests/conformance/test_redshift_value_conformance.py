@@ -91,8 +91,13 @@ def test_windows_are_half_open(rs_real: RedshiftAdapter, time_column: str) -> No
 
 
 def test_bucketed_sums_match_the_reference(rs_real: RedshiftAdapter) -> None:
-    _, _, rows = rs_real.get_time_bucketed_aggregate(
-        BASE, "ts", "1d", MetricAggregation.sum, "amount", [], [], None, FROM_TIME, TO_TIME
+    _, rows = rs_real.get_time_bucketed_multi_aggregate(
+        BASE,
+        "ts",
+        "1d",
+        [AggregateSpec("_value", MetricAggregation.sum, "amount")],
+        FROM_TIME,
+        TO_TIME,
     )
     actual = {_utc(row[0]): None if row[-1] is None else float(str(row[-1])) for row in rows}
     assert actual == expected_bucket_sums("1d")

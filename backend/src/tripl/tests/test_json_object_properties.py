@@ -472,7 +472,7 @@ def test_nested_flapping_unions_changes_and_schema(sync_session: Session, catalo
 
     from tripl.models.property_drift import PropertyDrift
     from tripl.services.property_drift_service import _accept
-    from tripl.worker.tasks.metrics.catalog_sync import _detect_type_drifts
+    from tripl.worker.tasks.metrics.catalog_sync import _branch_variables, _detect_type_drifts
 
     project, _, _ = catalog
     config = _scan_config(sync_session, project)
@@ -502,8 +502,8 @@ def test_nested_flapping_unions_changes_and_schema(sync_session: Session, catalo
     def run(samples: list[dict[str, Any]]) -> int:
         detected = _detect_type_drifts(
             sync_session,
+            _branch_variables(sync_session, project_id=project.id, branch_id=None),
             project_id=project.id,
-            branch_id=None,
             scan_config_id=config.id,
             types={"payload": {"user": infer_property_type(samples)}},  # type: ignore[dict-item]
             objects={"payload": {"user": samples}},
@@ -1074,6 +1074,7 @@ def test_the_sampler_asks_for_objects_only_for_an_object_property(
 ) -> None:
     from tripl.worker.tasks.metrics.catalog_sync import (
         _apply_inferred_types,
+        _branch_variables,
         _collect_json_path_samples,
         _detect_type_drifts,
     )
@@ -1117,7 +1118,7 @@ def test_the_sampler_asks_for_objects_only_for_an_object_property(
     assert sampling.types == {"payload": {"user": ("json", expected_schema)}}
 
     typed = _apply_inferred_types(
-        sync_session, project_id=project.id, branch_id=None, types=sampling.types
+        _branch_variables(sync_session, project_id=project.id, branch_id=None), sampling.types
     )
     sync_session.commit()
     user = _variables(sync_session)["payload.user"]
@@ -1129,12 +1130,15 @@ def test_the_sampler_asks_for_objects_only_for_an_object_property(
     # Refined once. A later sample with another key is drift, not a rewrite.
     later = {"payload": {"user": ("json", {"type": "object"})}}
     assert (
-        _apply_inferred_types(sync_session, project_id=project.id, branch_id=None, types=later) == 0
+        _apply_inferred_types(
+            _branch_variables(sync_session, project_id=project.id, branch_id=None), later
+        )
+        == 0
     )
     detected = _detect_type_drifts(
         sync_session,
+        _branch_variables(sync_session, project_id=project.id, branch_id=None),
         project_id=project.id,
-        branch_id=None,
         scan_config_id=config.id,
         types={"payload": {"user": infer_property_type([{"id": "u3", "seats": 2}])}},  # type: ignore[dict-item]
         objects={"payload": {"user": [{"id": "u3", "seats": 2}]}},
@@ -1158,6 +1162,7 @@ def test_objects_mixed_with_strings_or_arrays_are_a_type_change(
     sync_session: Session, catalog, others: list[str], observed: list[str]
 ) -> None:
     from tripl.worker.tasks.metrics.catalog_sync import (
+        _branch_variables,
         _collect_json_path_samples,
         _detect_type_drifts,
     )
@@ -1184,8 +1189,8 @@ def test_objects_mixed_with_strings_or_arrays_are_a_type_change(
     )
     detected = _detect_type_drifts(
         sync_session,
+        _branch_variables(sync_session, project_id=project.id, branch_id=None),
         project_id=project.id,
-        branch_id=None,
         scan_config_id=config.id,
         types=sampling.types,
         objects=sampling.objects,
@@ -1201,7 +1206,7 @@ def test_objects_mixed_with_strings_or_arrays_are_a_type_change(
 
 
 def test_a_person_typed_object_property_is_never_refined(sync_session: Session, catalog) -> None:
-    from tripl.worker.tasks.metrics.catalog_sync import _apply_inferred_types
+    from tripl.worker.tasks.metrics.catalog_sync import _apply_inferred_types, _branch_variables
 
     project, event_type, fields = catalog
     generate_events(sync_session, project.id, event_type.id, _analysis([(["user.id"], 2)]), fields)
@@ -1211,7 +1216,9 @@ def test_a_person_typed_object_property_is_never_refined(sync_session: Session, 
 
     types = {"payload": {"user": infer_property_type([{"id": "u1"}])}}
     assert (
-        _apply_inferred_types(sync_session, project_id=project.id, branch_id=None, types=types)  # type: ignore[arg-type]
+        _apply_inferred_types(
+            _branch_variables(sync_session, project_id=project.id, branch_id=None), types
+        )  # type: ignore[arg-type]
         == 0
     )
     assert user.json_schema == {"type": "object"}

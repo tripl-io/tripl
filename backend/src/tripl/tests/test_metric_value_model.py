@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
+from tripl.core.bulk_rows import delete_window
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import MetricKind
 from tripl.models.metric_definition import MetricDefinition
@@ -17,8 +18,6 @@ from tripl.models.metric_value_breakdown import MetricValueBreakdown
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.worker.tasks.metrics.metric_rows import (
-    _delete_metric_value_breakdowns_window,
-    _delete_metric_values_window,
     _upsert_metric_value_breakdown_rows,
     _upsert_metric_values_rows,
 )
@@ -271,47 +270,6 @@ def test_upsert_unscoped_metric_values_uses_partial_unique_index(
         assert rows[0].value == 9.25
 
 
-def test_upsert_metric_value_breakdown_is_idempotent(
-    sync_session_factory: sessionmaker[Session],
-) -> None:
-    bucket = datetime(2026, 1, 1, 12, tzinfo=UTC)
-    with sync_session_factory() as session:
-        ctx = _seed(session)
-        session.commit()
-
-        base_row = {
-            "metric_definition_id": ctx.metric_id,
-            "scan_config_id": ctx.scan_config_id,
-            "bucket": bucket,
-            "breakdown_column": "country",
-            "breakdown_value": "US",
-            "is_other": False,
-        }
-        _upsert_metric_value_breakdown_rows(
-            session,
-            rows=[{"id": uuid.uuid4(), **base_row, "value": 2.0}],
-        )
-        session.commit()
-
-        _upsert_metric_value_breakdown_rows(
-            session,
-            rows=[{"id": uuid.uuid4(), **base_row, "value": 5.0}],
-        )
-        session.commit()
-
-        rows = (
-            session.execute(
-                select(MetricValueBreakdown).where(
-                    MetricValueBreakdown.metric_definition_id == ctx.metric_id
-                )
-            )
-            .scalars()
-            .all()
-        )
-        assert len(rows) == 1
-        assert rows[0].value == 5.0
-
-
 def test_upsert_unscoped_breakdown_uses_partial_unique_index(
     sync_session_factory: sessionmaker[Session],
 ) -> None:
@@ -379,75 +337,40 @@ def test_unscoped_breakdown_preserves_literal_and_folded_other_rows(
         assert {(row.is_other, row.value) for row in rows} == {(False, 2.0), (True, 5.0)}
 
 
-def test_delete_metric_values_window(sync_session_factory: sessionmaker[Session]) -> None:
-    with sync_session_factory() as session:
-        ctx = _seed(session)
-        for hour in range(4):
-            session.add(
-                MetricValue(
-                    metric_definition_id=ctx.metric_id,
-                    scan_config_id=ctx.scan_config_id,
-                    bucket=datetime(2026, 1, 1, hour, tzinfo=UTC),
-                    value=float(hour),
-                )
-            )
-        session.commit()
-
-        deleted = _delete_metric_values_window(
-            session,
-            metric_definition_id=ctx.metric_id,
-            time_from=datetime(2026, 1, 1, 1, tzinfo=UTC),
-            time_to=datetime(2026, 1, 1, 3, tzinfo=UTC),
-            scan_config_id=ctx.scan_config_id,
-        )
-        session.commit()
-        assert deleted == 2
-
-        remaining = (
-            session.execute(
-                select(MetricValue.bucket).where(MetricValue.metric_definition_id == ctx.metric_id)
-            )
-            .scalars()
-            .all()
-        )
-        assert {row.hour for row in remaining} == {0, 3}
-
-
-def test_delete_metric_value_breakdowns_window(
+def test_delete_window_spares_the_window_end_and_other_scan_grids(
     sync_session_factory: sessionmaker[Session],
 ) -> None:
     with sync_session_factory() as session:
         ctx = _seed(session)
-        for hour in range(3):
-            session.add(
-                MetricValueBreakdown(
-                    metric_definition_id=ctx.metric_id,
-                    scan_config_id=ctx.scan_config_id,
-                    bucket=datetime(2026, 1, 1, hour, tzinfo=UTC),
-                    breakdown_column="country",
-                    breakdown_value="US",
-                    value=float(hour),
-                )
+        session.add_all(
+            MetricValue(
+                metric_definition_id=ctx.metric_id,
+                scan_config_id=scan_config_id,
+                bucket=datetime(2026, 1, 1, hour, tzinfo=UTC),
+                value=float(hour),
             )
+            for hour in range(4)
+            for scan_config_id in (ctx.scan_config_id, None)
+        )
         session.commit()
 
-        deleted = _delete_metric_value_breakdowns_window(
+        deleted = delete_window(
             session,
-            metric_definition_id=ctx.metric_id,
-            time_from=datetime(2026, 1, 1, 0, tzinfo=UTC),
-            time_to=datetime(2026, 1, 1, 2, tzinfo=UTC),
+            MetricValue,
+            datetime(2026, 1, 1, 1, tzinfo=UTC),
+            datetime(2026, 1, 1, 3, tzinfo=UTC),
+            MetricValue.metric_definition_id == ctx.metric_id,
+            MetricValue.scan_config_id == ctx.scan_config_id,
         )
         session.commit()
-        assert deleted == 2
 
-        remaining = (
-            session.execute(
-                select(MetricValueBreakdown).where(
-                    MetricValueBreakdown.metric_definition_id == ctx.metric_id
-                )
-            )
-            .scalars()
-            .all()
-        )
-        assert len(remaining) == 1
-        assert remaining[0].bucket.hour == 2
+        assert deleted == 2
+        remaining = session.scalars(select(MetricValue)).all()
+        assert {(row.bucket.hour, row.scan_config_id is None) for row in remaining} == {
+            (0, False),
+            (3, False),
+            (0, True),
+            (1, True),
+            (2, True),
+            (3, True),
+        }

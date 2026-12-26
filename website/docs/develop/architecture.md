@@ -70,6 +70,8 @@ Locally, all of the above (except the warehouses) run under Docker Compose:
   lives in a neutral `src/tripl/core` kernel that imports neither `services` nor
   `worker`; the request path hands work to the worker through the PostgreSQL job
   queue (`worker/queue.py`).
+- `src/tripl/outbound` holds the HTTP, SMTP, chat-channel and tracker clients,
+  below `services`.
 - `src/tripl/tests/test_architecture.py` holds the table of which layer may
   import which and forbids import-time cycles. The imports that still break
   those rules are listed in `tests/_architecture_allowlist.py`, which only
@@ -286,12 +288,12 @@ Locally, all of the above (except the warehouses) run under Docker Compose:
   its own): a failed run advances neither a value nor the completed-window
   watermark, so without that floor a metric that can never collect would be
   re-dispatched on every 300 s tick.
-- **Aggregations.** Adapter `_aggregate_value_sql` builds the per-kind SQL for
+- **Aggregations.** `measure_validator.build_aggregate_sql` builds the per-kind SQL for
   ClickHouse / BigQuery / Databricks / Snowflake / PostgreSQL / Greenplum / Redshift / Trino / Athena; `core/adapters/measure_validator` checks the
   measure/distinct column against the source's real columns before it reaches a
   query. Fact row filters persist in metric `config` as named `row_filters`,
   free-text `filter_sql`, and structured `conditions`; collection compiles them
-  into one `AND` expression for both per-metric and batched aggregate paths.
+  into one `AND` expression for both the draft preview and the batched collection.
 - **Storage.** Values land in `metric_values`, with per-split rows in
   `metric_value_breakdowns` (platform / app-version / …, like event breakdowns).
   Each successful collection also advances a durable completed-window watermark,
@@ -682,6 +684,11 @@ or create a normal anomaly delivery.
    reorder still makes a branch behind, and an event-type reorder on the branch
    still asks its owner (even when main's position will win). A deletion against
    a reorder is still a presence conflict.
+   The columns of a plan entity are listed once, in `PLAN_ENTITY_FIELDS`
+   (`plan_entity_columns.py`): the snapshot, the diff, the conflict scan, the
+   merge, the revert and the branch copy all read that table. A new diffed
+   column also needs its default in `with_snapshot_defaults`
+   (`plan_revision_service.py`), or every stored base reads as changed.
    The merge's gate lives in one place: `merge_blocking_conflicts` (the
    conflicts `merge_branch` refuses with `409`, which `merge_blocked_by` and the
    "As merged" preview read too), with `conflicting_fields` naming which keys

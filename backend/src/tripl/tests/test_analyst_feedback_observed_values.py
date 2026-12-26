@@ -303,11 +303,13 @@ def test_an_event_past_the_max_events_cap_keeps_its_row(sync_session: Session, p
     assert row.total_count == 100
 
 
-def test_sync_catalog_forwards_the_record_flag(sync_session: Session, plan) -> None:
+def test_sync_catalog_forwards_the_record_flag(
+    sync_session: Session, plan, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A tick on the collector's fallback window passes ``record_observations=False``."""
     from tripl.models.data_source import DataSource
     from tripl.models.scan_config import ScanConfig
-    from tripl.worker.tasks.metrics.catalog_sync import sync_catalog
+    from tripl.worker.tasks.metrics import catalog_sync as metrics_catalog_sync
 
     project, et, _ = plan
     source = DataSource(
@@ -343,8 +345,14 @@ def test_sync_catalog_forwards_the_record_flag(sync_session: Session, plan) -> N
         return GenerationResult()
 
     window = (datetime(2026, 10, 6, tzinfo=UTC), datetime(2026, 10, 6, 1, tzinfo=UTC))
+    monkeypatch.setattr(
+        metrics_catalog_sync,
+        "analyze_cardinality",
+        lambda *a, **k: _analysis([("map/main", "tap", 1)]),
+    )
+    monkeypatch.setattr(metrics_catalog_sync, "generate_events", _fake_generate)
     for flag in (True, False):
-        sync_catalog(
+        metrics_catalog_sync.sync_catalog(
             sync_session,
             adapter=_Adapter(),
             config=config,
@@ -357,9 +365,6 @@ def test_sync_catalog_forwards_the_record_flag(sync_session: Session, plan) -> N
             time_to_dt=window[1],
             catalog_scan_window=window,
             is_replay=False,
-            analyze_cardinality_fn=lambda *a, **k: _analysis([("map/main", "tap", 1)]),
-            analyze_cardinality_grouped_fn=lambda *a, **k: ([], {}),
-            generate_events_fn=_fake_generate,
             record_field_observations=flag,
         )
     assert seen == [True, False]

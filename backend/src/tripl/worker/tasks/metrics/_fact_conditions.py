@@ -1,14 +1,7 @@
 """Turning stored metric config into validated SQL condition fragments.
 
-Extracted from ``metric_collect`` unchanged. It is the vocabulary BOTH halves of
-that module speak: the fact-metrics batch runner and the three per-metric
-collectors in ``_COLLECTORS`` reach into it at seven points, so it belonged to
-neither of them and sat in the middle instead.
-
-It has no dependency on anything in ``metric_collect`` — the extraction is a
-pure move, verified by the call graph before it was made. Keep it that way: the
-import goes one direction only, or the collectors and this toolkit become a
-cycle.
+Shared by the fact-metrics batch runner, the ``event_composition`` collector and
+the metric preview. It imports nothing from ``metric_collect``, which imports it.
 """
 
 from __future__ import annotations
@@ -111,7 +104,7 @@ class _FactOperand:
 
 
 def _operand_from_config(raw: Mapping[str, object]) -> _FactOperand:
-    """Parse a fact ratio operand from its stored ``config`` dict."""
+    """Parse one fact operand from its ``config`` mapping."""
     fact_table_id = raw.get("fact_table_id")
     aggregation = raw.get("aggregation")
     if not isinstance(fact_table_id, str) or not isinstance(aggregation, str):
@@ -522,10 +515,9 @@ def _resolve_combined_filter(
     Every name in ``row_filters`` is resolved to its stored SQL fragment (by
     NAME), then a present ``filter_sql`` and any structured conditions are
     appended; each fragment is wrapped in parentheses and the list is joined
-    with ``" AND "``. An empty set returns ``None`` (no extra WHERE). The SAME
-    combined string is consumed by both the per-metric path (a bounded ``WHERE``
-    subquery) and the batched path (a conditional aggregate), preserving
-    value-identity between them.
+    with ``" AND "``. An empty set returns ``None`` (no extra WHERE). Collection
+    injects the string as a per-aggregate conditional; the previews wrap the source
+    in a bounded ``WHERE`` subquery with it.
 
     Named filters and ``filter_sql`` are FREE-TEXT and stay explicitly
     dialect-specific: the user wrote them against a particular warehouse, so they
@@ -606,34 +598,11 @@ def _breakdown_population_filter(
     return " OR ".join(f"({row_filter})" for row_filter in distinct)
 
 
-def _resolve_fact_operand_filter(
-    operand: _FactOperand, *, fact_table: FactTable, dialect: SqlDialect
-) -> str | None:
-    """Resolve an operand's combined WHERE fragment for the batched path.
-
-    Unlike ``_resolve_fact_operand_query`` (which wraps the source in a bounded
-    ``WHERE`` subquery for the single-aggregate path), this returns just the
-    combined boolean fragment so it can be injected as a per-aggregate
-    conditional in a shared multi-aggregate scan. The fragment is built by the
-    SAME ``_resolve_combined_filter`` the per-metric path uses — and now for the
-    SAME dialect — so the conditional aggregate computes the identical value.
-    ``None`` means no filter.
-    """
-    return _resolve_combined_filter(
-        fact_table,
-        dialect=dialect,
-        row_filters=operand.row_filters,
-        filter_sql=operand.filter_sql,
-        conditions=operand.conditions,
-    )
-
-
 def _validated_measure_column(measure: str, *, allowed_columns: set[str]) -> str:
     """Hold a measure column to the fact table's allowlist, failing as a ``ScanError``.
 
-    The single owner of that check for BOTH collection paths — the batched
-    ``_resolve_batch_operand`` below and the per-metric ``_aggregate_fact_window`` —
-    so the two cannot drift apart again.
+    Shared by collection (``_resolve_batch_operand``) and the series preview
+    (``_aggregate_fact_window``), so both report the same failure.
 
     Two things this adds over calling ``validate_measure_column`` directly:
 
@@ -674,8 +643,7 @@ def _validate_breakdown_columns(
 
     Without this the column is caught by the adapter's own ``_validate_column``, which
     raises a bare ``ValueError`` — the generic internal-error summary again. Fail here
-    instead, naming the column, the way an unknown measure column already does. Used
-    by both the batched planners and the per-metric breakdown collectors.
+    instead, naming the column, the way an unknown measure column already does.
     """
     if not breakdown_columns:
         return
@@ -699,10 +667,7 @@ def _resolve_batch_operand(
     """Validate one operand's measure column and resolve its row filter fragment.
 
     Returns ``(validated_measure, filter_sql)``. Shares ``_validated_measure_column``
-    with ``_aggregate_fact_window`` so the batched path enforces the same column guard
-    — and reports the same named, user-facing failure — as the per-metric path, and
-    compiles the filter for the SAME ``dialect``, so the conditional aggregate and the
-    bounded-subquery path stay value-identical.
+    with the series preview, so both report the same named, user-facing failure.
     """
     measure = _fact_operand_measure(operand)
     if requires_measure(operand.aggregation):
@@ -714,7 +679,13 @@ def _resolve_batch_operand(
             raise ScanError(msg)
         measure = _validated_measure_column(measure, allowed_columns=allowed_columns)
     _validate_condition_columns(operand, allowed_columns=allowed_columns)
-    filter_sql = _resolve_fact_operand_filter(operand, fact_table=fact_table, dialect=dialect)
+    filter_sql = _resolve_combined_filter(
+        fact_table,
+        dialect=dialect,
+        row_filters=operand.row_filters,
+        filter_sql=operand.filter_sql,
+        conditions=operand.conditions,
+    )
     return measure, filter_sql
 
 

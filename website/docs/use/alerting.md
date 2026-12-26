@@ -1768,17 +1768,13 @@ Disabling or muting a rule stops its pending delivery and records the reason as
 **failed**. A manual **Retry** on a disabled destination returns 409; enable
 the destination first.
 
-A Telegram delivery carrying more than **8 matched items** is split into several
-deliveries, because Telegram rejects a message over 4,096 characters outright.
-Nothing is dropped — every match still reaches you, across as many messages as it
-takes. Other channels have no comparable limit and keep one delivery per rule.
-
-That item count is only an estimate of the ceiling, so the finished message is
-measured against it too — the header, the items and the AI note as you will
-receive them, counted the way Telegram counts, where an emoji costs two. A
+Each rule sends one delivery, on Telegram as on every other channel. Telegram
+rejects a message over 4,096 characters outright, so the finished message is
+measured against that limit first — the header, the items and the AI note as you
+will receive them, counted the way Telegram counts, where an emoji costs two. A
 message that does not fit is sent as several, each carrying whole items and
-headed by its own count, with the AI note on the first. So a long custom item
-template or an unusually long AI note costs you extra messages, never a missing
+headed by its own count, with the AI note on the first. So many matched scopes, a long custom
+item template or an unusually long AI note cost you extra messages, never a missing
 alert.
 
 The one thing that cannot be split is a single alert item longer than 4,096
@@ -1840,10 +1836,10 @@ window rather than a scope over a bucket:
   it names, not a second route to these numbers: this delivery row is still the
   only surface that holds them, and the message still carries exactly one link.
 - **Each line links to its own row, not just to the delivery.** One delivery
-  carries up to 8 items, so the `?item=` on the end of the link names the scope
+  carries every scope the rule matched, so the `?item=` on the end of the link names the scope
   that line was about: the delivery table scrolls to that row and marks it **from
-  your alert**. Without it, eight lines of one message would carry the same URL
-  and you would land on eight rows with nothing saying which one you clicked.
+  your alert**. Without it, every line of one message would carry the same URL
+  and you would land on all of those rows with nothing saying which one you clicked.
   The rest of the delivery stays on screen, so the co-firing scopes are still
   there to read. An older link, or one whose row no longer exists, still opens
   the delivery — it just marks nothing.

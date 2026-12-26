@@ -210,7 +210,7 @@ def test_every_json_string_message_names_the_same_engines() -> None:
 def test_one_check_vets_a_configured_host_and_a_derived_one(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import tripl.services.safe_http as safe_http
+    import tripl.outbound.safe_http as safe_http
 
     monkeypatch.setattr(settings, "deployment_mode", "self_hosted")
     monkeypatch.setattr(settings, "outbound_public_hosts_only", True)

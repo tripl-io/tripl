@@ -26,6 +26,7 @@ import re
 import uuid
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
+from itertools import combinations
 
 from fastapi import HTTPException
 from sqlalchemy import Text, cast, select
@@ -37,7 +38,6 @@ from tripl.core.analyzers.duplicate_matching import (
     DUPLICATE_THRESHOLD,
     MIN_LEXICAL_FOR_EMBEDDING,
     CatalogName,
-    Cluster,
     Match,
     NameIndex,
     cluster_pairs,
@@ -53,6 +53,7 @@ from tripl.core.analyzers.name_similarity import (
     suggest,
     with_prefix,
 )
+from tripl.core.id_chunks import chunked
 from tripl.models.domain_enums import enum_text
 from tripl.models.duplicate_dismissal import DuplicateDismissal
 from tripl.models.event import Event, EventStatus
@@ -76,7 +77,6 @@ from tripl.schemas.duplicates import (
     NamingConventionOut,
 )
 from tripl.services import app_settings_service
-from tripl.services._id_chunks import chunked
 from tripl.services.lifecycle_rules import lookback_start, window_volume
 
 logger = logging.getLogger(__name__)
@@ -115,7 +115,7 @@ async def _dismissal_anchors(
     The key is the MAIN row a branch copy was made from (``origin_id``), so a
     pair dismissed on main stays dismissed on every branch; but only while that
     row still exists in this project. An origin that is gone (or foreign) falls
-    back to the event itself, exactly as :func:`dismiss_pair` stores it.
+    back to the event itself, exactly as :func:`_dismiss` stores it.
     """
     wanted = sorted({origin for origin in origins.values() if origin is not None}, key=str)
     existing: set[uuid.UUID] = set()
@@ -587,21 +587,6 @@ async def _volumes_7d(
     )
 
 
-def _lexical_pairs(
-    entries: list[CatalogName], formats: Mapping[uuid.UUID, str], threshold: float
-) -> tuple[list[tuple[tuple[uuid.UUID, uuid.UUID], float]], bool]:
-    """Index and score the catalog (sync; run in a worker thread)."""
-    return scored_pairs(NameIndex(entries, formats_by_type=formats), threshold=threshold)
-
-
-def _clusters(
-    links: list[tuple[tuple[uuid.UUID, uuid.UUID], float]],
-    threshold: float,
-    order: Mapping[uuid.UUID, int],
-) -> list[Cluster]:
-    return cluster_pairs(links, threshold=threshold, order=order)
-
-
 #: A ``next_cursor``: one to nine ASCII digits. ``str.isdigit`` alone also passed
 #: "²" and digit strings past ``int``'s 4300-digit limit, and ``int`` then raised.
 _CURSOR = re.compile(r"[0-9]{1,9}")
@@ -640,8 +625,11 @@ async def list_clusters(
     )
     dismissed = await _dismissed_pairs(session, project_id)
     # Normalising, blocking and scoring thousands of names is pure CPU: off the
-    # event loop, so one big catalog does not stall every other request.
-    scored, over_budget = await asyncio.to_thread(_lexical_pairs, entries, formats, threshold)
+    # event loop — the index build included, hence the lambda — so one big
+    # catalog does not stall every other request.
+    scored, over_budget = await asyncio.to_thread(
+        lambda: scored_pairs(NameIndex(entries, formats_by_type=formats), threshold=threshold)
+    )
     truncated = truncated or over_budget
     candidates = [
         (pair, lexical)
@@ -673,7 +661,7 @@ async def list_clusters(
         for pair, lexical in candidates
     ]
     order = {entry.event_id: position for position, entry in enumerate(entries)}
-    clusters = await asyncio.to_thread(_clusters, links, threshold, order)
+    clusters = await asyncio.to_thread(cluster_pairs, links, threshold=threshold, order=order)
     page = clusters[offset : offset + limit]
 
     by_id = {entry.event_id: entry for entry in entries}
@@ -705,73 +693,19 @@ async def list_clusters(
     )
 
 
-async def dismiss_pair(
-    session: AsyncSession,
-    project_id: uuid.UUID,
-    event_a_id: uuid.UUID,
-    event_b_id: uuid.UUID,
-    *,
-    user_id: uuid.UUID | None,
-) -> DuplicateDismissResponse:
-    """Remember that two events of this project are not duplicates (idempotent).
-
-    Stored against the MAIN rows (a branch copy's ``origin_id``) so the verdict
-    holds on every branch. 404 when either event is not in the project.
-    """
-    rows = (
-        await session.execute(
-            select(Event.id, Event.origin_id).where(
-                Event.project_id == project_id, Event.id.in_([event_a_id, event_b_id])
-            )
-        )
-    ).all()
-    origins = {event_id: origin_id for event_id, origin_id in rows}
-    if event_a_id not in origins or event_b_id not in origins:
-        raise HTTPException(status_code=404, detail="Event not found")
-    anchors = await _dismissal_anchors(session, project_id, origins)
-    first, second = ordered_pair(anchors[event_a_id], anchors[event_b_id])
-    if first == second:
-        raise HTTPException(status_code=422, detail="Both ids name the same event")
-    values = {
-        "id": uuid.uuid4(),
-        "project_id": project_id,
-        "event_a_id": first,
-        "event_b_id": second,
-        "dismissed_by": user_id,
-    }
-    keys = ["project_id", "event_a_id", "event_b_id"]
-    # ON CONFLICT DO NOTHING, not select-then-insert: two clicks (or two tabs)
-    # racing on one pair must both succeed, and a savepoint around a plain
-    # INSERT misbehaves in the SQLite test database.
-    if session.get_bind().dialect.name == "sqlite":
-        result = await session.execute(
-            sqlite_insert(DuplicateDismissal)
-            .values(**values)
-            .on_conflict_do_nothing(index_elements=keys)
-        )
-    else:
-        result = await session.execute(
-            pg_insert(DuplicateDismissal)
-            .values(**values)
-            .on_conflict_do_nothing(index_elements=keys)
-        )
-    created = bool(getattr(result, "rowcount", 0))
-    return DuplicateDismissResponse(event_a_id=first, event_b_id=second, created=created)
-
-
-async def dismiss_cluster(
+async def _dismiss(
     session: AsyncSession,
     project_id: uuid.UUID,
     event_ids: Sequence[uuid.UUID],
     *,
     user_id: uuid.UUID | None,
-) -> DuplicateClusterDismissResponse:
-    """Record every pair among ``event_ids`` as "not a duplicate", in one write.
+    same_event_detail: str,
+) -> tuple[list[tuple[uuid.UUID, uuid.UUID]], int]:
+    """Record every pair among ``event_ids``; the pairs, and how many are new.
 
-    The same anchors and the same ON CONFLICT DO NOTHING as :func:`dismiss_pair`,
-    so a cluster dismissed twice (or partly dismissed pair by pair first) is
-    idempotent. 404 when an event is not in the project; 422 when the ids name
-    fewer than two distinct events.
+    Stored against the MAIN rows (a branch copy's ``origin_id``) so the verdict
+    holds on every branch. 404 when an event is not in the project; 422 when the
+    ids name fewer than two distinct events.
     """
     rows = (
         await session.execute(
@@ -783,14 +717,13 @@ async def dismiss_cluster(
     origins = {event_id: origin_id for event_id, origin_id in rows}
     if len(origins) != len(set(event_ids)):
         raise HTTPException(status_code=404, detail="Event not found")
-    anchors = await _dismissal_anchors(session, project_id, origins)
     # Two copies of one event (main and a branch row) share an anchor.
-    keys_unique = sorted(set(anchors.values()), key=str)
-    if len(keys_unique) < 2:
-        raise HTTPException(status_code=422, detail="The ids name fewer than two distinct events")
-    pairs = [
-        ordered_pair(a, b) for index, a in enumerate(keys_unique) for b in keys_unique[index + 1 :]
-    ]
+    anchors = sorted(
+        set((await _dismissal_anchors(session, project_id, origins)).values()), key=str
+    )
+    if len(anchors) < 2:
+        raise HTTPException(status_code=422, detail=same_event_detail)
+    pairs = list(combinations(anchors, 2))
     values = [
         {
             "id": uuid.uuid4(),
@@ -801,16 +734,55 @@ async def dismiss_cluster(
         }
         for first, second in pairs
     ]
-    conflict_keys = ["project_id", "event_a_id", "event_b_id"]
+    # ON CONFLICT DO NOTHING, not select-then-insert: two clicks (or two tabs)
+    # racing on one pair must both succeed, and a savepoint around a plain
+    # INSERT misbehaves in the SQLite test database.
     insert = sqlite_insert if session.get_bind().dialect.name == "sqlite" else pg_insert
     created = 0
     for chunk in chunked(values, 100):
         result = await session.execute(
             insert(DuplicateDismissal)
             .values(chunk)
-            .on_conflict_do_nothing(index_elements=conflict_keys)
+            .on_conflict_do_nothing(index_elements=["project_id", "event_a_id", "event_b_id"])
         )
         created += int(getattr(result, "rowcount", 0) or 0)
+    return pairs, created
+
+
+async def dismiss_pair(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    event_a_id: uuid.UUID,
+    event_b_id: uuid.UUID,
+    *,
+    user_id: uuid.UUID | None,
+) -> DuplicateDismissResponse:
+    """Remember that two events of this project are not duplicates (idempotent)."""
+    [(first, second)], created = await _dismiss(
+        session,
+        project_id,
+        [event_a_id, event_b_id],
+        user_id=user_id,
+        same_event_detail="Both ids name the same event",
+    )
+    return DuplicateDismissResponse(event_a_id=first, event_b_id=second, created=bool(created))
+
+
+async def dismiss_cluster(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    event_ids: Sequence[uuid.UUID],
+    *,
+    user_id: uuid.UUID | None,
+) -> DuplicateClusterDismissResponse:
+    """Record every pair among ``event_ids`` as "not a duplicate", in one write."""
+    pairs, created = await _dismiss(
+        session,
+        project_id,
+        event_ids,
+        user_id=user_id,
+        same_event_detail="The ids name fewer than two distinct events",
+    )
     return DuplicateClusterDismissResponse(
         event_ids=list(event_ids), pairs=len(pairs), created=created
     )

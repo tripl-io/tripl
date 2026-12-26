@@ -39,13 +39,12 @@ from tripl.services._plan_branch_renames import pair_renames, rekey_in_place
 from tripl.services._plan_branch_three_way_model import conflict_name
 from tripl.services._plan_merge_slots import merge_slots
 from tripl.services.plan_branch_conflicts import (
-    _EV_CHANGE_KEYS,
-    _VAR_CHANGE_KEYS,
     _decided_keys,
     comparable_field,
     conflicting_fields,
     main_keeps,
 )
+from tripl.services.plan_entity_columns import CONFLICT_KEYS
 
 Snapshot = dict[str, Any]
 EventKey = tuple[str, str]
@@ -562,13 +561,15 @@ def project_merged_event(  # noqa: C901, PLR0915
     presence_conflict = False
     if event_blocked and main_ev is not None and branch_ev is not None:
         if base_ev is not None:
-            conflict_keys = set(conflicting_fields(base_ev, main_ev, branch_ev, _EV_CHANGE_KEYS))
+            conflict_keys = set(
+                conflicting_fields(base_ev, main_ev, branch_ev, CONFLICT_KEYS["event"])
+            )
         else:
             # Added on both sides (``merge_slots`` paired the two new rows):
             # the gate compares the copies on the keys a choice is asked for.
             conflict_keys = {
                 key
-                for key in _decided_keys(_EV_CHANGE_KEYS)
+                for key in _decided_keys(CONFLICT_KEYS["event"])
                 if comparable_field(main_ev, key) != comparable_field(branch_ev, key)
             }
             notes.append(
@@ -858,7 +859,7 @@ def _variable_clash(var: _VariableSides) -> set[str] | None:
     """
     if var.base is None or var.main is None or var.branch is None:
         return None
-    return set(conflicting_fields(var.base, var.main, var.branch, _VAR_CHANGE_KEYS))
+    return set(conflicting_fields(var.base, var.main, var.branch, CONFLICT_KEYS["variable"]))
 
 
 def _property(

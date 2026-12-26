@@ -37,6 +37,7 @@ from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.core.event_references import drop_preserving_order, plan_alert_filter_change
+from tripl.core.id_chunks import chunked
 from tripl.models.alert_destination import AlertDestination
 from tripl.models.alert_rule import AlertRule
 from tripl.models.alert_rule_filter import AlertRuleFilter
@@ -53,7 +54,6 @@ from tripl.models.metric_baseline import MetricBaseline
 from tripl.models.metric_breakdown_anomaly import MetricBreakdownAnomaly
 from tripl.models.release_regression import ReleaseRegression
 from tripl.services._alerting_destinations import clear_rule_states
-from tripl.services._id_chunks import chunked
 
 __all__ = [
     "DELETE_PATH_COLUMNS",

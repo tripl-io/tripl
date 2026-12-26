@@ -22,7 +22,6 @@ import uuid
 from datetime import datetime, timedelta
 
 from sqlalchemy import delete, select
-from sqlalchemy import func as sa_func
 from sqlalchemy.orm import Session
 
 from tripl.core.analyzers.anomaly_detector import SCOPE_EVENT, SCOPE_EVENT_TYPE
@@ -37,6 +36,11 @@ from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.release_regression import ReleaseComparability, ReleaseRegression
 from tripl.models.scan_config import ScanConfig
 from tripl.services.version_activation import compile_prerelease_pattern, resolve_share_min
+from tripl.worker.tasks.metrics.release_annotations import (
+    fold_version_traffic,
+    is_release,
+    newest_version_bucket,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +74,7 @@ def _recalculate_release_regressions(session: Session, config: ScanConfig) -> in
     resolver refuses only a window reaching into the current incomplete
     interval), and anchoring on it made the analyzer judge whichever
     release was newest *inside that window* — then persisted that verdict over
-    the live one, which ``_get_active_release_regression_candidates`` reads as
+    the live one, which ``candidates.load_release_regression_candidates`` reads as
     "current" one call later and turns into alerts attributed to a months-old
     release. Replay's own chunk deletes are window-bounded, so
     ``max(bucket)`` for the scan is still the true latest even mid-replay.
@@ -94,12 +98,7 @@ def _recalculate_release_regressions(session: Session, config: ScanConfig) -> in
         return 0
 
     settings = _build_regression_settings(session, config)
-    latest_bucket = session.execute(
-        select(sa_func.max(EventMetricBreakdown.bucket)).where(
-            EventMetricBreakdown.scan_config_id == config.id,
-            EventMetricBreakdown.breakdown_column == config.app_version_column,
-        )
-    ).scalar()
+    latest_bucket = newest_version_bucket(session, config)
     if latest_bucket is None:
         session.flush()
         return 0
@@ -127,36 +126,34 @@ def _recalculate_release_regressions(session: Session, config: ScanConfig) -> in
         session.flush()
         return 0
 
-    # Event-level rows are the project-wide volume proxy; "Other" is included in
-    # total traffic (the maturity denominator) but never as a regression target.
-    # Neither is the blank version (a NULL in the version column, stored as
-    # ''): it is traffic with no release — web, server-side, old SDKs — and as a
-    # "release" it sorted lowest and, beside a single real one, became the
-    # baseline, so every event only that traffic sends read "missing in X vs ''".
-    # Same skip as ``release_annotations`` and ``attribution``.
-    release_total_by_bucket: dict[str, dict[datetime, int]] = {}
-    all_traffic_by_bucket: dict[datetime, int] = {}
+    # Event-level rows are the project-wide volume proxy; traffic that names no
+    # release is in the maturity denominator but never a regression target. As a
+    # "release" the blank version sorts lowest and becomes the baseline, so every
+    # event only that traffic sends reads "missing in X vs ''".
+    release_total_by_bucket, all_traffic_by_bucket = fold_version_traffic(
+        (version, is_other, bucket, int(count))
+        for event_id, _, version, is_other, bucket, count in rows
+        if event_id is not None
+    )
     event_counts: dict[str, dict[str, dict[datetime, int]]] = {}
     type_counts: dict[str, dict[str, dict[datetime, int]]] = {}
     event_id_by_ref: dict[str, uuid.UUID] = {}
     type_id_by_ref: dict[str, uuid.UUID] = {}
 
     for event_id, event_type_id, version, is_other, bucket, count in rows:
-        count = int(count)
+        if not is_release(version, is_other):
+            continue
         if event_id is not None:
-            all_traffic_by_bucket[bucket] = all_traffic_by_bucket.get(bucket, 0) + count
-            if not is_other and version:
-                version_buckets = release_total_by_bucket.setdefault(version, {})
-                version_buckets[bucket] = version_buckets.get(bucket, 0) + count
-                ref = str(event_id)
-                event_id_by_ref[ref] = event_id
-                scope_buckets = event_counts.setdefault(ref, {}).setdefault(version, {})
-                scope_buckets[bucket] = scope_buckets.get(bucket, 0) + count
-        elif event_type_id is not None and not is_other and version:
+            ref = str(event_id)
+            event_id_by_ref[ref] = event_id
+            scope_buckets = event_counts.setdefault(ref, {}).setdefault(version, {})
+        elif event_type_id is not None:
             ref = str(event_type_id)
             type_id_by_ref[ref] = event_type_id
             scope_buckets = type_counts.setdefault(ref, {}).setdefault(version, {})
-            scope_buckets[bucket] = scope_buckets.get(bucket, 0) + count
+        else:
+            continue
+        scope_buckets[bucket] = scope_buckets.get(bucket, 0) + int(count)
 
     def _persist(results: list[ReleaseRegressionResult], *, scope_type: str) -> int:
         for result in results:

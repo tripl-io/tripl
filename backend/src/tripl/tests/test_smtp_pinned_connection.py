@@ -22,10 +22,11 @@ from typing import Any
 import pytest
 
 from tripl.config import SMTP_SECURITY_IMPLICIT_TLS, SMTP_SECURITY_STARTTLS
-from tripl.services import _email_test_send, _settings_probe, safe_http, safe_smtp
+from tripl.outbound import safe_http, safe_smtp, smtp
+from tripl.outbound.smtp import SMTP_TIMEOUT_SECONDS
+from tripl.services import _email_test_send, _settings_probe
 from tripl.services.app_settings_service import EmailConfig, email_config_for, resolve_settings
 from tripl.tests._tenancy import use_multi_tenant
-from tripl.worker.tasks.alerts_channels import SMTP_TIMEOUT_SECONDS, _send_email_message
 
 VETTED = "93.184.216.34"
 RELAY = "relay.example.com"
@@ -98,15 +99,15 @@ class _RefusingSmtplib:
 
     @property
     def SMTP(self) -> type:  # mirrors smtplib's own name
-        raise AssertionError("a guarded relay was sent through smtp_module")
+        raise AssertionError("a guarded relay was sent through smtplib")
 
     @property
     def SMTP_SSL(self) -> type:  # mirrors smtplib's own name
-        raise AssertionError("a guarded relay was sent through smtp_module")
+        raise AssertionError("a guarded relay was sent through smtplib")
 
 
 def test_a_guarded_starttls_send_goes_to_the_vetted_address_and_verifies_the_name(
-    wire: _Wire,
+    wire: _Wire, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     wire.socket = _FakeSocket(
         [
@@ -121,18 +122,21 @@ def test_a_guarded_starttls_send_goes_to_the_vetted_address_and_verifies_the_nam
             b"221 bye\r\n",  # QUIT
         ]
     )
-    _send_email_message(
-        smtp_module=_RefusingSmtplib(),
-        smtp_host=RELAY,
-        smtp_port=587,
-        smtp_username="",
-        smtp_password="",
-        smtp_security=SMTP_SECURITY_STARTTLS,
+    monkeypatch.setattr(smtp, "smtplib", _RefusingSmtplib())
+    smtp.send(
+        relay=EmailConfig(
+            smtp_host=RELAY,
+            smtp_port=587,
+            smtp_username="",
+            smtp_password="",
+            smtp_security=SMTP_SECURITY_STARTTLS,
+            smtp_from_address="",
+            smtp_host_guarded=True,
+        ),
         from_address="alerts@example.com",
         recipients=["oncall@example.com"],
         subject="Subject",
         body="Body",
-        smtp_host_guarded=True,
     )
     assert wire.connects == [((VETTED, 587), SMTP_TIMEOUT_SECONDS)]
     assert wire.contexts_made == 1
@@ -178,7 +182,9 @@ def test_a_relay_that_now_resolves_privately_is_never_connected_to(
     assert wire.connects == []
 
 
-def test_a_guarded_implicit_tls_send_also_takes_the_pinned_path(wire: _Wire) -> None:
+def test_a_guarded_implicit_tls_send_also_takes_the_pinned_path(
+    wire: _Wire, monkeypatch: pytest.MonkeyPatch
+) -> None:
     wire.socket = _FakeSocket(
         [
             b"220 relay.example.com ESMTP\r\n",
@@ -190,18 +196,21 @@ def test_a_guarded_implicit_tls_send_also_takes_the_pinned_path(wire: _Wire) -> 
             b"221 bye\r\n",
         ]
     )
-    _send_email_message(
-        smtp_module=_RefusingSmtplib(),
-        smtp_host=RELAY,
-        smtp_port=465,
-        smtp_username="",
-        smtp_password="",
-        smtp_security=SMTP_SECURITY_IMPLICIT_TLS,
+    monkeypatch.setattr(smtp, "smtplib", _RefusingSmtplib())
+    smtp.send(
+        relay=EmailConfig(
+            smtp_host=RELAY,
+            smtp_port=465,
+            smtp_username="",
+            smtp_password="",
+            smtp_security=SMTP_SECURITY_IMPLICIT_TLS,
+            smtp_from_address="",
+            smtp_host_guarded=True,
+        ),
         from_address="alerts@example.com",
         recipients=["oncall@example.com"],
         subject="Subject",
         body="Body",
-        smtp_host_guarded=True,
     )
     assert wire.connects == [((VETTED, 465), SMTP_TIMEOUT_SECONDS)]
     assert wire.context.wrapped == [(wire.socket, RELAY)]

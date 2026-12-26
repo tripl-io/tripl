@@ -280,7 +280,7 @@ async def test_scope_readiness_ignores_value_drifts_the_dispatcher_would_skip(
 ) -> None:
     """A row that could never become a candidate is not readiness.
 
-    The probe mirrors ``_get_active_variable_value_drift_candidates``: no scan
+    The probe mirrors ``load_variable_value_drift_candidates``: no scan
     link (the seeded demo's own shape — the loader filters on its own
     ``scan_config_id``), a resolved status, or a row past the 30-day retention
     window all leave the scope inert, and saying otherwise would replace a false

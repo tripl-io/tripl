@@ -14,9 +14,6 @@ the same file contradicted itself about.
   own series one time and inside ``'Other'`` the next. The cut now lives in
   exactly one docstring, and all three SQL adapters carry the value tie-break
   the in-memory adapter already had.
-* Separately, the row layouts stated for ``get_time_bucketed_aggregate`` and
-  ``get_time_bucketed_aggregate_breakdown`` omitted the ``keep_json_value``
-  block both of them emit, while the four count methods documented it.
 
 These are fake-client tests: nothing here contacts a warehouse. A SQL string
 proves shape, not validity, so the new ORDER BY keys are only *executed* by
@@ -337,35 +334,17 @@ def _multi_aggregate_breakdown(adapter: BaseAdapter) -> None:
     )
 
 
-def _aggregate_breakdown(adapter: BaseAdapter) -> None:
-    adapter.get_time_bucketed_aggregate_breakdown(
-        _BASE,
-        "time",
-        "1d",
-        MetricAggregation.count,
-        None,
-        "event_name",
-        ["event_name"],
-        [],
-        None,
-        _FROM,
-        _TO,
-        values_limit=3,
-    )
-
-
 def _breakdown_counts(adapter: BaseAdapter) -> None:
     adapter.get_time_bucketed_breakdown_counts_multi(
         _BASE, "time", "1d", ["event_name"], ["event_name"], [], None, _FROM, _TO, values_limit=3
     )
 
 
-# The ABC declares three ``values_limit`` methods, and these cover every path into
+# The ABC declares two ``values_limit`` methods, and these cover every path into
 # the top-values pre-query. Driving all of them is the point: a fix applied to one
 # entry point and missed on another is the likely partial failure.
 _ENTRY_POINTS: dict[str, Callable[[BaseAdapter], None]] = {
     "multi_aggregate_breakdown": _multi_aggregate_breakdown,
-    "aggregate_breakdown": _aggregate_breakdown,
     "breakdown_counts_multi": _breakdown_counts,
 }
 
@@ -404,7 +383,7 @@ def test_top_values_pre_query_breaks_count_ties_by_value(engine: str, entry_poin
 
     Red on revert: before the fix each pre-query read ``ORDER BY _cnt DESC`` with
     no second key, so the substring asserted here does not occur at all. Dropping
-    the key from one adapter fails three of these nine cases.
+    the key from one adapter fails its cases.
     """
     adapter, sql = _SQL_ENGINES[engine]()
     _ENTRY_POINTS[entry_point](adapter)
@@ -517,15 +496,9 @@ def test_the_tie_break_direction_the_sql_adapters_copy_is_the_in_memory_one() ->
 # --------------------------------------------------------------------------- #
 # 'Other' is ONE row, on every engine
 #
-# ``get_time_bucketed_aggregate_breakdown`` grouped by the folded value AND by
-# the raw breakdown column, which it also carries as a regular column — the
-# three SQL adapters require the breakdown to be one, and the single production
-# caller passes it as the only one. So the ``'Other'`` rollup came back split one
-# row per raw value that fell into it, and a nullable column's NULL and ``''``
-# rows stayed apart even though both render to ``''``. The breakdown column now
-# keeps its positional slot but carries the FOLDED value there and is no longer a
-# grouping key, which is what ``get_time_bucketed_multi_aggregate_breakdown``
-# already did — it is the sibling these tests measure against below.
+# The breakdown column is grouped by its folded value only. Grouping by the raw
+# column as well would split ``'Other'`` into one row per raw value behind it, and
+# a nullable column's NULL and ``''`` rows though both render to ``''``.
 # --------------------------------------------------------------------------- #
 
 
@@ -576,10 +549,8 @@ def _grouping_keys(engine: str, sql: str) -> frozenset[str]:
     ClickHouse writes ``GROUP BY ALL``, so its grouping keys are its own
     non-aggregate SELECT terms — every term but the trailing aggregate, of
     which both methods driven here emit exactly one — read without their
-    aliases. Postgres and BigQuery spell a list, and group by the
-    aliases bound earlier in the same SELECT. A set is the right shape on both
-    sides: the fix deliberately emits the folded expression twice under two
-    names, and two keys that always hold the same value are one group.
+    aliases. The others spell a list of the aliases, or positions, bound in the
+    same SELECT.
     """
     if engine == "clickhouse":
         assert " GROUP BY ALL " in sql, sql
@@ -587,67 +558,6 @@ def _grouping_keys(engine: str, sql: str) -> frozenset[str]:
     match = re.search(r" GROUP BY (.*?) ORDER BY ", sql)
     assert match is not None, sql
     return frozenset(_split_terms(match.group(1)))
-
-
-#: A bare, optionally-backticked column reference — the ONLY expression shape
-#: ZetaSQL will match against an identical GROUP BY term. Anything computed has
-#: to be grouped by its alias instead.
-_BARE_COLUMN = re.compile(r"`[^`]+`|[A-Za-z_]\w*")
-
-
-def _folded_expression(sql: str) -> str:
-    """Whatever ``_breakdown_value`` is bound to, read out of the statement."""
-    term = next(t for t in _select_terms(sql) if t.endswith(" AS _breakdown_value"))
-    return _TRAILING_ALIAS.sub("", term)
-
-
-def _grouping_groups(engine: str, sql: str) -> frozenset[str]:
-    """The distinct groups the statement forms, with re-spellings collapsed.
-
-    A dialect may require the folded expression to appear in the grouping more
-    than once under different names. BigQuery does: ZetaSQL will not match a
-    repeated expression against the grouping key an alias is bound to, and
-    answers ``SELECT list expression references column <name> which is neither
-    grouped nor aggregated`` — it refuses to analyze the statement at all, which
-    is how the ZetaSQL gate caught it after the fake-client tests passed.
-
-    Those repeats are not extra groups. Two keys that always hold the same value
-    cut the rows exactly the same way, so a key that IS the folded expression is
-    read here as ``_breakdown_value``, the name it is bound to. What comes back
-    then describes how the rows are actually divided rather than how many times
-    a dialect made us spell it — which is the property these tests are about.
-    """
-    folded = _folded_expression(sql)
-    # alias -> the expression it is bound to, so a key naming an alias can be
-    # resolved instead of compared as text. BigQuery groups the breakdown slot
-    # by its ALIAS: ZetaSQL will not match a repeated expression against an
-    # identical one in GROUP BY, measured against the real analyzer, so naming
-    # the alias is the only spelling it accepts.
-    bound: dict[str, str] = {}
-    for term in _select_terms(sql):
-        expr = _TRAILING_ALIAS.sub("", term)
-        alias = term[len(expr) :].strip()
-        if alias.upper().startswith("AS "):
-            bound[alias[3:].strip().strip('`"')] = expr
-
-    raw_term = _RAW_BREAKDOWN_TERM[engine]
-
-    def _resolve(key: str) -> str:
-        if key == raw_term:
-            # Never resolved, whatever it is bound to. A key spelling the raw
-            # column is the thing these tests exist to catch, and on BigQuery an
-            # alias may legally carry that name — resolving it away would let
-            # "the raw column is not grouped" be satisfied BY the raw column,
-            # which is how a revert to the shadowing alias slipped past every
-            # test in this file.
-            return key
-        if key == folded:
-            return "_breakdown_value"
-        if bound.get(key.strip('`"')) == folded:
-            return "_breakdown_value"
-        return key
-
-    return frozenset(_resolve(key) for key in _grouping_keys(engine, sql))
 
 
 # The raw breakdown column as a bare grouping term would be spelled exactly this.
@@ -768,16 +678,12 @@ _FOLD_SHAPES: dict[str, tuple[Callable[[str], tuple[BaseAdapter, list[str]]], in
 
 
 def _call_aggregate_breakdown(adapter: BaseAdapter, values_limit: int | None) -> None:
-    adapter.get_time_bucketed_aggregate_breakdown(
+    adapter.get_time_bucketed_multi_aggregate_breakdown(
         _BASE,
         "time",
         "1d",
-        MetricAggregation.sum,
-        "amount",
         "event_name",
-        ["event_name"],
-        [],
-        None,
+        [AggregateSpec("_value", MetricAggregation.sum, "amount")],
         _FROM,
         _TO,
         values_limit=values_limit,
@@ -789,23 +695,12 @@ def _call_aggregate_breakdown(adapter: BaseAdapter, values_limit: int | None) ->
 def test_aggregate_breakdown_never_groups_the_raw_breakdown_column(
     engine: str, fold_shape: str
 ) -> None:
-    """Three keys, none of them the raw column, on every engine and every fold.
-
-    Red on revert: the raw column goes back into the grouping — a further
-    Postgres/BigQuery GROUP BY term, and a further non-aggregate SELECT term
-    under ClickHouse's ``GROUP BY ALL`` — so both assertions fail. Reverting one
-    adapter fails three of these nine cases.
-
-    Read through :func:`_grouping_groups`, so a dialect that has to spell the
-    folded expression twice still reports three GROUPS. The raw column is not
-    the folded expression in any dialect, so it never collapses and the absence
-    assertion keeps its teeth.
-    """
+    """Three keys, none of them the raw column, on every engine and every fold."""
     build, values_limit = _FOLD_SHAPES[fold_shape]
     adapter, sql = build(engine)
     _call_aggregate_breakdown(adapter, values_limit)
 
-    groups = _grouping_groups(engine, sql[-1])
+    groups = _grouping_keys(engine, sql[-1])
     assert _RAW_BREAKDOWN_TERM[engine] not in groups, groups
     # Exactly the bucket, the folded value and the is_other flag. Asserted as a
     # count as well as an absence, so a fix that renamed the raw term instead of
@@ -813,140 +708,22 @@ def test_aggregate_breakdown_never_groups_the_raw_breakdown_column(
     assert len(groups) == 3, groups
 
 
-@pytest.mark.parametrize("engine", sorted(_SQL_ENGINES))
-def test_the_breakdown_columns_own_slot_repeats_the_folded_value(engine: str) -> None:
-    """The row keeps its width; the breakdown slot just stops being raw.
+def test_bigquery_groups_every_non_aggregate_it_projects_by_its_alias() -> None:
+    """ZetaSQL's rule, checked without ZetaSQL: a fake client answers any string.
 
-    The projected column is asserted to be byte-identical to whatever
-    ``_breakdown_value`` is bound to, read out of the statement rather than
-    re-spelled here, so the test says "the same expression" instead of
-    re-encoding three dialects' fold syntax and drifting from them.
-
-    Red on revert: the slot was the bare raw column, which is not the folded
-    expression in any of the three dialects.
-    """
-    adapter, sql = _seeded(engine)
-    _call_aggregate_breakdown(adapter, 3)
-
-    terms = _select_terms(sql[-1])
-    folded = next(term for term in terms if term.endswith(" AS _breakdown_value"))
-    folded = _TRAILING_ALIAS.sub("", folded)
-    # Precondition, asserted rather than assumed: with the pre-query seeded the
-    # fold really is a conditional and not the degenerate constant.
-    assert folded != "'Other'", folded
-    # The ALIAS differs by dialect and is cosmetic — consumers read these rows
-    # positionally and take their names from col_names. BigQuery deliberately
-    # does NOT alias the slot to the column's own name: that would shadow the
-    # source column, and GoogleSQL resolves GROUP BY names against SELECT
-    # aliases first, so the grouping term would bind to this slot instead of to
-    # the column and ZetaSQL would reject the statement. What this test pins is
-    # that the slot carries the FOLDED value rather than the raw column.
-    slot = next(
-        term for term in terms if term.startswith(f"{folded} AS ") and "_breakdown" not in term
-    )
-    assert _TRAILING_ALIAS.sub("", slot) == folded, slot
-    if engine == "bigquery":
-        # The one dialect where the alias is load-bearing rather than cosmetic,
-        # so it is asserted rather than skipped. Aliasing the slot to the
-        # column's own name analyzes perfectly well — measured — but then a
-        # grouping term naming it could mean the source column or this slot, and
-        # those hold DIFFERENT values (raw vs folded). Grouping by the raw one is
-        # the defect being removed, so the name must be unambiguous.
-        assert not slot.endswith(f"AS {_RAW_BREAKDOWN_TERM[engine]}"), slot
-    else:
-        assert f"{folded} AS {_RAW_BREAKDOWN_TERM[engine]}" in terms, terms
-
-
-@pytest.mark.parametrize("engine", sorted(_SQL_ENGINES))
-def test_aggregate_breakdown_groups_exactly_like_its_batched_sibling(engine: str) -> None:
-    """The idiom being copied, pinned as an equality rather than by eye.
-
-    ``get_time_bucketed_multi_aggregate_breakdown`` groups by (bucket, folded
-    value, is_other) and nothing else; both methods run over the same window
-    with the same seeded top values, so their grouping keys must come out equal.
-    Comparing the two is stronger than asserting a hard-coded list on each:
-    if a later change moves the sibling, this notices instead of quietly
-    letting the pair drift apart again.
-
-    Red on revert: the single-aggregate side gains the raw column as a further
-    key, the batched side has no regular columns and cannot, so the sets differ.
-
-    Compared as GROUPS rather than as literal keys: the single-aggregate side
-    also projects the breakdown column's own slot, which on BigQuery forces the
-    folded expression into the grouping a second time, and the batched side has
-    no such slot. That is a difference in spelling, not in how the rows divide,
-    and the equality being asserted here is about the latter.
-    """
-    adapter, sql = _seeded(engine)
-    _call_aggregate_breakdown(adapter, 3)
-    single = _grouping_groups(engine, sql[-1])
-
-    sibling_adapter, sibling_sql = _seeded(engine)
-    sibling_adapter.get_time_bucketed_multi_aggregate_breakdown(
-        _BASE, "time", "1d", "event_name", _SPECS, _FROM, _TO, values_limit=3
-    )
-    batched = _grouping_groups(engine, sibling_sql[-1])
-
-    assert single == batched, (single, batched)
-
-
-def test_bigquery_groups_every_non_aggregate_it_projects() -> None:
-    """ZetaSQL's rule, checked without ZetaSQL.
-
-    BigQuery refuses to analyze a statement whose SELECT list holds a
-    non-aggregate expression the GROUP BY does not also hold. It does NOT accept
-    the expression the alias of an existing grouping key is bound to — which is
-    the mistake this file's first version shipped, and which every fake-client
-    test here passed straight over, because a fake client answers any string.
-
-    So the property is pinned here in the only way a fake can: every projected
-    non-aggregate expression must appear in the GROUP BY list, either literally
-    or as the alias it is bound to. That is the analyzer's rule restated, not
-    the current code restated, which is why it would also have caught the
-    original defect.
-
-    Red on revert: drop ``group_parts.append(breakdown_expr)`` from
-    ``get_time_bucketed_aggregate_breakdown`` and the breakdown column's own
-    projected slot is a non-aggregate that nothing groups, exactly as the
-    ZetaSQL gate reported. Without this test the revert is invisible to every
-    test that runs on a laptop.
+    A computed expression repeated verbatim in GROUP BY does not count as grouped;
+    only the alias bound to it does.
     """
     adapter, sql = _seeded("bigquery")
     _call_aggregate_breakdown(adapter, 3)
-    statement = sql[-1]
 
-    match = re.search(r" GROUP BY (.*?) ORDER BY ", statement)
-    assert match is not None, statement
-    grouped = set(_split_terms(match.group(1)))
-
-    ungrouped = []
-    for term in _select_terms(statement):
-        expr = _TRAILING_ALIAS.sub("", term)
-        # _TRAILING_ALIAS does not capture, so take the alias as what it strips.
-        alias = term[len(expr) :].strip()
-        alias = alias[3:].strip() if alias.upper().startswith("AS ") else ""
-        if expr.startswith(("sum(", "count(", "avg(", "min(", "max(")):
-            continue  # an aggregate needs no grouping key
-        if alias and alias.strip("`") in {key.strip("`") for key in grouped}:
-            continue  # grouped by the alias bound to it — always accepted
-        if _BARE_COLUMN.fullmatch(expr) and expr in grouped:
-            continue  # a bare column reference matches itself in GROUP BY
-        # Anything else is NOT grouped as far as ZetaSQL is concerned — in
-        # particular a COMPUTED expression repeated verbatim in GROUP BY, which
-        # reads as grouped to the eye and is rejected by the analyzer. Measured
-        # against the emulator CI runs: the same IFNULL(CAST(...)) in both lists
-        # is refused, the alias bound to it is accepted. Accepting the repeat
-        # here is what made an earlier version of this test wave through the
-        # exact defect it was written to catch.
-        ungrouped.append(term)
-
-    assert not ungrouped, (
-        "BigQuery will refuse to analyze this statement: these projected "
-        f"non-aggregates are not grouped: {ungrouped}\nGROUP BY {sorted(grouped)}"
-    )
+    projected = {
+        term.rpartition(" AS ")[2] for term in _select_terms(sql[-1]) if not term.startswith("sum(")
+    }
+    assert projected == _grouping_keys("bigquery", sql[-1])
 
 
-# --- the same fix, executed: the in-memory warehouse is the only one that runs --
+# --- the same rule, executed: the in-memory warehouse is the only one that runs --
 
 
 _SEEDED_EVENT_TIME = _ANCHOR - timedelta(days=2)
@@ -981,16 +758,12 @@ def _adapter_over(counts: tuple[tuple[str | None, int], ...]) -> RowsAdapter:
 
 
 def _button_breakdown(adapter: RowsAdapter, values_limit: int | None) -> list[tuple[object, ...]]:
-    _cols, _json, rows = adapter.get_time_bucketed_aggregate_breakdown(
+    _cols, rows = adapter.get_time_bucketed_multi_aggregate_breakdown(
         "SELECT * FROM events",
         "event_time",
         "1d",
-        MetricAggregation.count,
-        None,
         "button_id",
-        ["button_id"],
-        [],
-        None,
+        [AggregateSpec("_value", MetricAggregation.count)],
         _ANCHOR - timedelta(days=5),
         _ANCHOR,
         values_limit=values_limit,
@@ -1034,8 +807,7 @@ def test_null_and_empty_string_are_one_breakdown_row_not_two() -> None:
     them two rows sharing a breakdown value, which is the same duplicate-key
     collision as the ``'Other'`` fan-out but reachable without any folding.
 
-    Red on revert: two rows come back, ``(bucket, '', 0, None, 1)`` and
-    ``(bucket, '', 0, '', 1)``.
+    Red on revert: two rows come back, both ``(bucket, '', 0, 1)``.
     """
     adapter = _adapter_over((("a", 2), (None, 1), ("", 1)))
 
@@ -1044,30 +816,6 @@ def test_null_and_empty_string_are_one_breakdown_row_not_two() -> None:
     empty = [row for row in rows if row[1] == ""]
     assert len(empty) == 1, rows
     assert empty[0][-1] == 2
-    # And the regular-column slot carries the folded value, not one of the two
-    # raw ones — the row layout BaseAdapter now states.
-    assert empty[0][3] == ""
-
-
-def test_the_breakdown_slot_is_the_folded_value_on_every_row() -> None:
-    """The row-layout half of the contract, on the adapter that returns rows.
-
-    The SQL engines are pinned on generated text above; this is the same claim
-    executed. It is worth its own test because it is the assertion a reviewer
-    would otherwise have to take from the docstring: column 3 is not merely
-    *consistent* with column 1, it is the same value.
-
-    Red on revert: the slot carries the raw value, so the NULL rows show
-    ``None`` there against a ``''`` breakdown value on the unfolded pass, and
-    ``c`` / ``None`` against ``'Other'`` on the folded one.
-    """
-    adapter = _adapter_over((("a", 4), ("b", 3), ("c", 2), (None, 1)))
-
-    for values_limit in (None, 3):
-        rows = _button_breakdown(adapter, values_limit)
-        assert rows
-        for row in rows:
-            assert row[3] == row[1], (values_limit, row)
 
 
 # --------------------------------------------------------------------------- #
@@ -1200,8 +948,7 @@ _PLAIN_COUNT = {
     "trino": 'NULLIF(count_if(amount > 0), 0) AS "c"',
 }
 
-# An unfiltered spec is unconditional and must stay exactly what the
-# single-aggregate path emits.
+# An unfiltered spec is unconditional.
 _UNFILTERED_DISTINCT = {
     "clickhouse": "count(DISTINCT `event_name`) AS `u`",
     "postgres": 'count(DISTINCT "event_name") AS "u"',

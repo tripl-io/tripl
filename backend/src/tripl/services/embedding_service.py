@@ -10,7 +10,7 @@ from typing import Any, cast
 from urllib.parse import urlparse
 
 from tripl.config import settings
-from tripl.services import safe_http
+from tripl.outbound import safe_http
 from tripl.services.app_settings_service import AiConfig
 from tripl.services.llm_service import NO_REDIRECT_OPENER
 
@@ -137,7 +137,7 @@ def _refuses_redirects(cfg: AiConfig) -> bool:
 
     A 3xx from a public endpoint would otherwise carry the ``Authorization``
     header to wherever it points, past :func:`_host_allowed` (the same reasoning
-    as ``llm_service._RefuseRedirects``).
+    as ``safe_http.RefuseRedirects``).
     """
     return cfg.embedding_host_guard or settings.public_hosts_only
 

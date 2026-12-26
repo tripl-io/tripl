@@ -20,7 +20,7 @@ through :func:`request`, which holds the outbound rules in one place:
 
 Blocking: call through ``asyncio.to_thread``. The network itself is behind
 :func:`_send`, the one seam tests replace with a fake identity provider; the
-pinned connection lives in :mod:`tripl.services.safe_http`, shared with the
+pinned connection lives in :mod:`tripl.outbound.safe_http`, shared with the
 audit webhook.
 """
 
@@ -38,8 +38,8 @@ from urllib.parse import urlencode, urlparse
 
 from tripl.alerting_validation import reject_private_host
 from tripl.config import settings
-from tripl.services import safe_http
-from tripl.services.safe_http import HttpResponse
+from tripl.outbound import safe_http
+from tripl.outbound.safe_http import HttpResponse
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +76,7 @@ class Discovery:
 def _send(method: str, url: str, headers: dict[str, str], body: bytes | None) -> HttpResponse:
     """The network. Replaced by tests; everything else in this module is policy.
 
-    :func:`tripl.services.safe_http.send`: hosted, resolved once, vetted and
+    :func:`tripl.outbound.safe_http.send`: hosted, resolved once, vetted and
     pinned to that address; self-hosted (no private-host rule, and an
     operator's proxy settings apply), the shared no-redirect opener.
     """

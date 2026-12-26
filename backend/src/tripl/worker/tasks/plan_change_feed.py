@@ -32,16 +32,17 @@ from tripl.models.alert_destination import AlertDestination, AlertDestinationTyp
 from tripl.models.organization import Organization
 from tripl.models.plan_change_delivery import PlanChangeDelivery
 from tripl.models.project import Project
+from tripl.outbound import channels, http
 from tripl.schemas.plan_revision import PlanChangelogItem
 from tripl.services import app_settings_service
+from tripl.services.alerting.guards import assert_egress_allowed
 from tripl.services.plan_changelog import render_markdown, render_slack
 from tripl.services.project_links import project_url
 from tripl.worker.db import _get_sync_session
 from tripl.worker.exceptions import DeferTask
 from tripl.worker.registry import worker_task
-from tripl.worker.tasks import alerts as alert_senders
 from tripl.worker.tasks._errors import is_transient_send_error
-from tripl.worker.tasks.alerts_channels import _decrypt_secret, _reject_private_target
+from tripl.worker.tasks.alerts import _resolve_slack_webhook
 
 logger = logging.getLogger(__name__)
 
@@ -89,7 +90,7 @@ def _heading(changelog: dict[str, Any]) -> str:
     return f"Plan changes: {branch} merged" + (f" by {who}" if who else "")
 
 
-#: ``alerts_channels`` words an HTTP failure as "HTTP 503 from <url>".
+#: ``outbound.http`` words an HTTP failure as "HTTP 503 from <url>".
 _RETRYABLE_HTTP_RE = re.compile(r"\bHTTP (429|5\d\d) from\b")
 #: A webhook body carries at most this many ``items``; the rest are counted.
 WEBHOOK_MAX_ITEMS = 1000
@@ -120,8 +121,8 @@ def _send(
     url = _project_link(session, project, changelog.get("branch_id"))
 
     if destination.type == AlertDestinationType.slack:
-        webhook_url = alert_senders._resolve_slack_webhook(destination)
-        _reject_private_target(webhook_url, field="Slack webhook URL")
+        webhook_url = _resolve_slack_webhook(destination)
+        http.reject_private_target(webhook_url, field="Slack webhook URL")
         text = render_slack(
             items,
             summary,
@@ -132,7 +133,7 @@ def _send(
             if url
             else "",
         )
-        alert_senders._send_slack_message(
+        channels.send_slack_message(
             webhook_url, text, message_format=ALERT_MESSAGE_FORMAT_SLACK_MRKDWN
         )
         return
@@ -140,19 +141,19 @@ def _send(
     if destination.type == AlertDestinationType.webhook:
         try:
             target_url = validate_webhook_target_url(
-                _decrypt_secret(destination.target_url_encrypted)
+                channels.decrypt_secret(destination.target_url_encrypted)
             )
         except ValueError as exc:
             raise ValueError(
                 "Webhook destination configuration is invalid. Update the target URL."
             ) from exc
         header_value = (
-            _decrypt_secret(destination.webhook_header_value_encrypted)
+            channels.decrypt_secret(destination.webhook_header_value_encrypted)
             if destination.webhook_header_value_encrypted
             else None
         )
         # SSRF re-check at send time (DNS-rebinding defense).
-        _reject_private_target(target_url, field="Webhook target_url")
+        http.reject_private_target(target_url, field="Webhook target_url")
         markdown = render_markdown(
             items, summary, housekeeping_count=housekeeping_count, title=_heading(changelog)
         )
@@ -172,7 +173,7 @@ def _send(
             "items_truncated": len(items) > WEBHOOK_MAX_ITEMS,
             "markdown": _truncate_markdown(markdown),
         }
-        alert_senders._send_webhook_message(
+        channels.send_webhook_message(
             target_url,
             payload,
             header_name=destination.webhook_header_name,
@@ -191,7 +192,7 @@ def _check_still_allowed(destination: AlertDestination, project: Project) -> Non
         raise ValueError("The destination no longer receives plan changes. Nothing was sent.")
     if destination.type not in (AlertDestinationType.slack, AlertDestinationType.webhook):
         raise ValueError("Plan changes can only be sent to Slack or webhook destinations.")
-    alert_senders._assert_egress_allowed(destination, project)
+    assert_egress_allowed(destination, project)
 
 
 @worker_task(

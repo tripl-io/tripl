@@ -5,16 +5,18 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException
-from sqlalchemy import and_, delete, false, func, not_, or_, select
+from sqlalchemy import Row, and_, delete, false, func, not_, or_, select
 from sqlalchemy import update as sql_update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased, noload
+from sqlalchemy.orm import InstrumentedAttribute, aliased, noload
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.sql.elements import ColumnElement
+from sqlalchemy.sql.selectable import ScalarSelect
 
 from tripl import cache
 from tripl.alerting_matching import rule_covers_event
+from tripl.core.id_chunks import chunked
 from tripl.core.name_template import (
     VARIABLE_TOKEN_PATTERN,
     apply_name_format,
@@ -57,13 +59,13 @@ from tripl.schemas.event import (
 from tripl.services import notification_announce, subscription_service
 from tripl.services._branch_counterparts import (
     attach_main_last_seen,
+    has_live_origin,
     main_counterparts,
     metrics_row_for,
 )
 from tripl.services._branch_event_threads import rescue_branch_event_threads
 from tripl.services._event_health_sort import order_page_by_health
 from tripl.services._event_reference_cleanup import drop_dangling_event_references
-from tripl.services._id_chunks import chunked
 from tripl.services.event_comment_service import (
     events_with_open_questions,
     open_question_counts,
@@ -83,6 +85,7 @@ from tripl.services.search_service import (
     _queue_embedding_refresh,
     _reindex_branch_documents,
 )
+from tripl.services.shadow_identity import scan_identity_column
 from tripl.services.variable_value_service import attach_event_field_variable_values
 
 HEALTH_SORT_MAIN_ONLY = "Health sort is available on the main plan"
@@ -95,6 +98,16 @@ _TRACKED_FIELDS = (
     "required_presence_threshold",
     "sunset_at",
     "superseded_by_event_id",
+)
+# Columns a PATCH stores exactly as sent.
+_PLAIN_UPDATE_FIELDS = (
+    "name",
+    "description",
+    "status",
+    "sunset_at",
+    "required_presence_threshold",
+    "metric_breakdown_columns",
+    "reviewed",
 )
 # One ``${token}`` grammar for the codebase; this module's spelling is the one
 # it standardised on (``core.name_template``).
@@ -201,6 +214,30 @@ def _normalize_json_template_value(field: FieldDefinition, value: str) -> str:
             status_code=422,
             detail=f"Field '{field.display_name}' must contain valid JSON: {exc}",
         ) from exc
+
+
+async def _commit_plan_write(
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+    is_main: bool,
+) -> None:
+    """Finish an event write: reindex, commit, then the after-commit side effects.
+
+    The search index is rebuilt inside the write's own transaction, so a failing
+    reindex rolls both back. The embedding refresh is enqueued only after the
+    commit, so a rolled-back write never enqueues a stale one.
+    """
+    await session.flush()
+    _, ai_config = await _reindex_branch_documents(
+        session, project_id=project_id, branch_id=branch_id, slug=slug
+    )
+    await session.commit()
+    await _queue_embedding_refresh(project_id, branch_id, ai_config=ai_config)
+    if is_main:
+        await cache.delete_prefix(cache.prefix_projects())
 
 
 async def _attach_template_warnings(session: AsyncSession, event: Event) -> None:
@@ -324,7 +361,7 @@ async def _load_meta_field_definitions(
 
     Split out from :func:`_normalize_meta_values_against` so the bulk paste can
     load every definition it references in one query and then refuse a bad item
-    without touching the database again — see ``bulk_create_events``.
+    without touching the database again — see ``_create_many``.
     """
     wanted = set(meta_field_definition_ids)
     if not wanted:
@@ -425,11 +462,7 @@ async def _normalize_meta_values(
 ) -> list[EventMetaValueIn]:
     """The one-event shape of :func:`_normalize_meta_values_against`.
 
-    Loads this event's branch's own definitions, then applies every rule that
-    function documents: the link-template strip, the branch scoping that refuses
-    another branch's definition, the "one value here" rule and the byte cap.
-    The bulk paste loads once for the whole paste instead — see
-    ``bulk_create_events``.
+    Used by the update; a create loads once for the whole batch instead.
     """
     if not meta_values:
         return list(meta_values)
@@ -494,17 +527,13 @@ async def _validate_field_values(
     session: AsyncSession,
     event_type_id: uuid.UUID,
     field_values: list[EventFieldValueIn],
-    *,
-    enforce_required: bool = True,
 ) -> list[EventFieldValueIn]:
     result = await session.execute(
         select(FieldDefinition).where(FieldDefinition.event_type_id == event_type_id)
     )
     field_defs = {fd.id: fd for fd in result.scalars().all()}
 
-    return _check_and_normalize_field_values(
-        field_defs, field_values, enforce_required=enforce_required
-    )
+    return _check_and_normalize_field_values(field_defs, field_values)
 
 
 def _check_and_normalize_field_values(
@@ -515,11 +544,8 @@ def _check_and_normalize_field_values(
 ) -> list[EventFieldValueIn]:
     """Required/known checks plus JSON template normalisation, given loaded defs.
 
-    Split out of ``_validate_field_values`` so ``bulk_create_events`` can run the
-    same rule off its one batched SELECT instead of restating it. Its own copy
-    had drifted: it repeated the two checks and silently skipped the JSON
-    normalisation, so the same payload stored a different value depending on
-    which door it came through.
+    Split out of ``_validate_field_values`` so ``_create_many`` can run the same
+    rule off its one batched SELECT.
 
     ``enforce_required=False`` is the ``scan_identity`` create: the caller
     already knows the identity the warehouse observed and carries no field
@@ -599,26 +625,11 @@ async def _event_type_ids_in_branch(
 
 
 def _event_type_out_of_branch_detail(event_type_id: uuid.UUID) -> str:
-    """The 422 both create doors answer with, naming the fix as well as the fault."""
+    """The 422 a create answers with, naming the fix as well as the fault."""
     return (
         f"Event type {event_type_id} is not on this project's branch; "
         "read the event types with the same ?branch= this event is written to"
     )
-
-
-async def _guard_event_type_in_branch(
-    session: AsyncSession,
-    *,
-    project_id: uuid.UUID,
-    branch_id: uuid.UUID,
-    event_type_id: uuid.UUID,
-) -> None:
-    """The single-event shape of :func:`_event_type_ids_in_branch`."""
-    in_branch = await _event_type_ids_in_branch(
-        session, project_id=project_id, branch_id=branch_id, event_type_ids=[event_type_id]
-    )
-    if event_type_id not in in_branch:
-        raise HTTPException(status_code=422, detail=_event_type_out_of_branch_detail(event_type_id))
 
 
 def _twin_reads_for_branch_rows(
@@ -637,12 +648,9 @@ def _twin_reads_for_branch_rows(
     branch row volume 0 and fell back to id order.
 
     The pairing is the one the merge, the discussion and ``_branch_counterparts``
-    use: the event type's NAME (a branch type carries an id of its own) and the
-    scan identity — ``source_name`` where the row has one, ``name`` where it does
-    not, on both sides. ``nullif(source_name, '')`` because ``_identity`` over
-    there is ``source_name or name``, so an empty ``source_name`` — which a scan
-    whose ``event_name_format`` renders to nothing writes — falls through to the
-    name in Python, where a bare ``coalesce`` would have kept the empty string.
+    use: the main row a copy was made from, and for a row without a live origin
+    the event type's NAME (a branch type carries an id of its own) with the scan
+    identity (``shadow_identity.scan_identity_column``) on both sides.
 
     ONE twin, the SAME one for both expressions: the lowest id among the main
     rows that answer the key. Nothing stops main from holding two rows under one
@@ -684,58 +692,65 @@ def _twin_reads_for_branch_rows(
         .correlate(Event)
         .scalar_subquery()
     )
-    # A branch copy's twin is the main row it was copied from; only a row
-    # without a live origin — authored on the branch, or copied from a row main
-    # has since deleted — pairs by type name and identity. The same rule, in
-    # the same order, as ``main_counterparts``.
-    origin_row = aliased(Event)
-    origin_is_live = (
-        select(origin_row.id)
-        .where(origin_row.id == Event.origin_id, origin_row.branch_id == main_branch_id)
-        .correlate(Event)
-        .exists()
-    )
-    paired = (
-        twin.project_id == project_id,
-        twin.branch_id == main_branch_id,
-        or_(
-            twin.id == Event.origin_id,
-            and_(
-                ~origin_is_live,
-                twin_type.name == branch_type_name,
-                func.coalesce(func.nullif(twin.source_name, ""), twin.name)
-                == func.coalesce(func.nullif(Event.source_name, ""), Event.name),
-            ),
-        ),
-    )
-    twin_last_seen = (
-        select(twin.last_seen_at)
-        .select_from(twin)
-        .join(twin_type, twin_type.id == twin.event_type_id)
-        .where(*paired)
-        .order_by(twin.id.asc())
-        .limit(1)
-        .correlate(Event)
-        .scalar_subquery()
-    )
-    # The same subquery shape as above, so the two can never name different main
-    # rows. Falls back to the row's own id so the expression is also correct for
-    # a row that exists only on this branch — it has no twin, and no metrics.
-    metric_event_id = func.coalesce(
-        select(twin.id)
-        .select_from(twin)
-        .join(twin_type, twin_type.id == twin.event_type_id)
-        .where(*paired)
-        .order_by(twin.id.asc())
-        .limit(1)
-        .correlate(Event)
-        .scalar_subquery(),
-        Event.id,
-    )
-    return twin_last_seen, metric_event_id
+
+    def read_on_twin[T](column: InstrumentedAttribute[T]) -> ScalarSelect[T]:
+        return (
+            select(column)
+            .select_from(twin)
+            .join(twin_type, twin_type.id == twin.event_type_id)
+            .where(
+                twin.project_id == project_id,
+                twin.branch_id == main_branch_id,
+                or_(
+                    twin.id == Event.origin_id,
+                    and_(
+                        ~has_live_origin(main_branch_id),
+                        twin_type.name == branch_type_name,
+                        scan_identity_column(twin) == scan_identity_column(),
+                    ),
+                ),
+            )
+            .order_by(twin.id.asc())
+            .limit(1)
+            .correlate(Event)
+            .scalar_subquery()
+        )
+
+    # Falls back to the row's own id so the expression is also correct for a row
+    # that exists only on this branch — it has no twin, and no metrics.
+    return read_on_twin(twin.last_seen_at), func.coalesce(read_on_twin(twin.id), Event.id)
 
 
-async def list_events(  # noqa: C901, PLR0915
+def _stored_value_condition(
+    definitions: Sequence[Row[uuid.UUID, str]],
+    *,
+    event_id: InstrumentedAttribute[uuid.UUID],
+    definition_id: InstrumentedAttribute[uuid.UUID],
+    value: InstrumentedAttribute[str],
+    wanted: str,
+) -> ColumnElement[bool]:
+    """Events storing ``wanted`` under one of ``definitions``; none match without any.
+
+    ``definitions`` are the ``(id, field_type)`` rows one filter name resolved
+    to. An enum or boolean value is matched whole, any other as a substring.
+    """
+    if not definitions:
+        return false()
+    exact = [row_id for row_id, kind in definitions if enum_text(kind) in {"enum", "boolean"}]
+    substring = [row_id for row_id, _kind in definitions if row_id not in exact]
+    return Event.id.in_(
+        select(event_id)
+        .where(
+            or_(
+                and_(definition_id.in_(exact), value == wanted),
+                and_(definition_id.in_(substring), value.icontains(wanted, autoescape=True)),
+            )
+        )
+        .correlate(None)
+    )
+
+
+async def list_events(  # noqa: C901
     session: AsyncSession,
     slug: str,
     event_type_id: uuid.UUID | None = None,
@@ -792,20 +807,13 @@ async def list_events(  # noqa: C901, PLR0915
         twin_last_seen, metric_event_id = _twin_reads_for_branch_rows(
             project_id=project_id, main_branch_id=main_branch_id
         )
-    # Skip the selectin load for Event.event_type — the list response schema
-    # ships only event_type_id, and the client already has EventTypes cached.
-    query = (
-        select(Event)
-        .where(Event.project_id == project_id, Event.branch_id == branch_id)
-        .options(noload(Event.event_type))
-    )
-    count_query = select(func.count(Event.id)).where(
-        Event.project_id == project_id, Event.branch_id == branch_id
-    )
+    conditions: list[ColumnElement[bool]] = [
+        Event.project_id == project_id,
+        Event.branch_id == branch_id,
+    ]
 
     if event_type_id:
-        query = query.where(Event.event_type_id == event_type_id)
-        count_query = count_query.where(Event.event_type_id == event_type_id)
+        conditions.append(Event.event_type_id == event_type_id)
     if search:
         # Local list search is a plain substring filter across the visible
         # text columns (name, description, and the legacy "old" source_name).
@@ -817,11 +825,9 @@ async def list_events(  # noqa: C901, PLR0915
             Event.description.icontains(search, autoescape=True),
             Event.source_name.icontains(search, autoescape=True),
         )
-        query = query.where(search_clause)
-        count_query = count_query.where(search_clause)
+        conditions.append(search_clause)
     if status:
-        query = query.where(Event.status.in_(status))
-        count_query = count_query.where(Event.status.in_(status))
+        conditions.append(Event.status.in_(status))
     else:
         # Archiving an event is the user asking for it to be out of the way, so
         # an unfiltered listing must not carry it. Only the web app used to
@@ -831,8 +837,7 @@ async def list_events(  # noqa: C901, PLR0915
         # API call — still got archived events back, so "archived" meant
         # "hidden in one client" rather than a property of the plan.
         # Asking for them explicitly (`?status=archived`) still works.
-        query = query.where(Event.status != EventStatus.archived)
-        count_query = count_query.where(Event.status != EventStatus.archived)
+        conditions.append(Event.status != EventStatus.archived)
     if tag:
         # Case-folded on BOTH sides, because the write side was only normalised
         # from this batch forward: ``EventCreate``/``EventUpdate`` lower-case
@@ -849,125 +854,72 @@ async def list_events(  # noqa: C901, PLR0915
             .where(func.lower(EventTag.name) == tag.strip().lower())
             .correlate(None)
         )
-        query = query.where(Event.id.in_(tag_filter))
-        count_query = count_query.where(Event.id.in_(tag_filter))
+        conditions.append(Event.id.in_(tag_filter))
     if field_value:
         fv_filter = (
             select(EventFieldValue.event_id)
             .where(EventFieldValue.value.icontains(field_value, autoescape=True))
             .correlate(None)
         )
-        query = query.where(Event.id.in_(fv_filter))
-        count_query = count_query.where(Event.id.in_(fv_filter))
+        conditions.append(Event.id.in_(fv_filter))
     if meta_value:
         mv_filter = (
             select(EventMetaValue.event_id)
             .where(EventMetaValue.value.icontains(meta_value, autoescape=True))
             .correlate(None)
         )
-        query = query.where(Event.id.in_(mv_filter))
-        count_query = count_query.where(Event.id.in_(mv_filter))
-    if field_filters:
-        for field_name, wanted in field_filters:
-            defs_stmt = (
-                select(FieldDefinition.id, FieldDefinition.field_type)
-                .join(EventType, EventType.id == FieldDefinition.event_type_id)
-                .where(
-                    EventType.project_id == project_id,
-                    EventType.branch_id == branch_id,
-                    FieldDefinition.name == field_name,
-                )
+        conditions.append(Event.id.in_(mv_filter))
+    for field_name, wanted in field_filters or ():
+        defs_stmt = (
+            select(FieldDefinition.id, FieldDefinition.field_type)
+            .join(EventType, EventType.id == FieldDefinition.event_type_id)
+            .where(
+                EventType.project_id == project_id,
+                EventType.branch_id == branch_id,
+                FieldDefinition.name == field_name,
             )
-            if event_type_id:
-                defs_stmt = defs_stmt.where(EventType.id == event_type_id)
-            def_rows = (await session.execute(defs_stmt)).all()
-            if not def_rows:
-                query = query.where(false())
-                count_query = count_query.where(false())
-                continue
-            exact_ids = [
-                row.id for row in def_rows if enum_text(row.field_type) in {"enum", "boolean"}
-            ]
-            substring_ids = [
-                row.id for row in def_rows if enum_text(row.field_type) not in {"enum", "boolean"}
-            ]
-            field_branches: list[ColumnElement[bool]] = []
-            if exact_ids:
-                field_branches.append(
-                    and_(
-                        EventFieldValue.field_definition_id.in_(exact_ids),
-                        EventFieldValue.value == wanted,
-                    )
-                )
-            if substring_ids:
-                field_branches.append(
-                    and_(
-                        EventFieldValue.field_definition_id.in_(substring_ids),
-                        EventFieldValue.value.icontains(wanted, autoescape=True),
-                    )
-                )
-            fv_col_filter = (
-                select(EventFieldValue.event_id).where(or_(*field_branches)).correlate(None)
+        )
+        if event_type_id:
+            defs_stmt = defs_stmt.where(EventType.id == event_type_id)
+        conditions.append(
+            _stored_value_condition(
+                (await session.execute(defs_stmt)).all(),
+                event_id=EventFieldValue.event_id,
+                definition_id=EventFieldValue.field_definition_id,
+                value=EventFieldValue.value,
+                wanted=wanted,
             )
-            query = query.where(Event.id.in_(fv_col_filter))
-            count_query = count_query.where(Event.id.in_(fv_col_filter))
-    if meta_filters:
-        for meta_name, wanted in meta_filters:
-            meta_rows = (
-                await session.execute(
-                    select(MetaFieldDefinition.id, MetaFieldDefinition.field_type).where(
-                        MetaFieldDefinition.project_id == project_id,
-                        MetaFieldDefinition.branch_id == branch_id,
-                        MetaFieldDefinition.name == meta_name,
-                    )
-                )
-            ).all()
-            if not meta_rows:
-                query = query.where(false())
-                count_query = count_query.where(false())
-                continue
-            exact_meta_ids = [
-                row.id for row in meta_rows if enum_text(row.field_type) in {"enum", "boolean"}
-            ]
-            substring_meta_ids = [
-                row.id for row in meta_rows if enum_text(row.field_type) not in {"enum", "boolean"}
-            ]
-            meta_branches: list[ColumnElement[bool]] = []
-            if exact_meta_ids:
-                meta_branches.append(
-                    and_(
-                        EventMetaValue.meta_field_definition_id.in_(exact_meta_ids),
-                        EventMetaValue.value == wanted,
-                    )
-                )
-            if substring_meta_ids:
-                meta_branches.append(
-                    and_(
-                        EventMetaValue.meta_field_definition_id.in_(substring_meta_ids),
-                        EventMetaValue.value.icontains(wanted, autoescape=True),
-                    )
-                )
-            mv_col_filter = (
-                select(EventMetaValue.event_id).where(or_(*meta_branches)).correlate(None)
+        )
+    for meta_name, wanted in meta_filters or ():
+        meta_rows = await session.execute(
+            select(MetaFieldDefinition.id, MetaFieldDefinition.field_type).where(
+                MetaFieldDefinition.project_id == project_id,
+                MetaFieldDefinition.branch_id == branch_id,
+                MetaFieldDefinition.name == meta_name,
             )
-            query = query.where(Event.id.in_(mv_col_filter))
-            count_query = count_query.where(Event.id.in_(mv_col_filter))
+        )
+        conditions.append(
+            _stored_value_condition(
+                meta_rows.all(),
+                event_id=EventMetaValue.event_id,
+                definition_id=EventMetaValue.meta_field_definition_id,
+                value=EventMetaValue.value,
+                wanted=wanted,
+            )
+        )
     if property_ref:
         # Events whose property list carries the property (F23.8): the list is
         # the plan's answer, not whether a field template mentions ${name}.
         property_filter = property_event_ids(project_id, branch_id, property_ref.strip())
-        query = query.where(Event.id.in_(property_filter))
-        count_query = count_query.where(Event.id.in_(property_filter))
+        conditions.append(Event.id.in_(property_filter))
     if owner_id is not None:
         # The event's own owner, the person the event page names: "events I
         # own" for a caller who asked for ``owner=me``.
-        query = query.where(Event.owner_id == owner_id)
-        count_query = count_query.where(Event.owner_id == owner_id)
+        conditions.append(Event.owner_id == owner_id)
     if unowned:
         # "Nobody owns it yet": the review queue's ready filter, next to the
         # traffic filter, for events that are live in the product but unassigned.
-        query = query.where(Event.owner_id.is_(None))
-        count_query = count_query.where(Event.owner_id.is_(None))
+        conditions.append(Event.owner_id.is_(None))
     if watched is not None and watched_by is not None:
         # Events this person watches and has not muted. A subscription is
         # kept under the event's main row, so a branch copy matches through
@@ -992,14 +944,12 @@ async def list_events(  # noqa: C901, PLR0915
                 or_(Event.origin_id.is_(None), Event.origin_id.not_in(watched_ids)),
             )
         )
-        query = query.where(watched_clause)
-        count_query = count_query.where(watched_clause)
+        conditions.append(watched_clause)
     if reviewed is not None:
         # Independent of `status`: this narrows by the review FLAG, so
         # ?status=in_review&reviewed=false answers "what is still unreviewed in
         # the queue" — the question the review tab could not ask.
-        query = query.where(Event.reviewed.is_(reviewed))
-        count_query = count_query.where(Event.reviewed.is_(reviewed))
+        conditions.append(Event.reviewed.is_(reviewed))
     if has_open_questions is not None:
         # Resolved to a set of ids rather than a join: the discussion hangs on
         # the event's MAIN twin, and pairing a branch row with it is the natural
@@ -1015,8 +965,7 @@ async def list_events(  # noqa: C901, PLR0915
         questions_clause = (
             Event.id.in_(open_ids) if has_open_questions else Event.id.not_in(open_ids)
         )
-        query = query.where(questions_clause)
-        count_query = count_query.where(questions_clause)
+        conditions.append(questions_clause)
     for days, want_silent in ((silent_since_days, True), (active_since_days, False)):
         if days is None or days < 0:
             continue
@@ -1034,10 +983,12 @@ async def list_events(  # noqa: C901, PLR0915
         # "Has traffic" is the exact complement of "silent": the clause is
         # never NULL (the IS NULL arm answers for a missing stamp), so NOT is safe.
         clause = silent_clause if want_silent else not_(silent_clause)
-        query = query.where(clause)
-        count_query = count_query.where(clause)
+        conditions.append(clause)
 
-    total = (await session.execute(count_query)).scalar() or 0
+    # Skip the selectin load for Event.event_type — the list response schema
+    # ships only event_type_id, and the client already has EventTypes cached.
+    query = select(Event).where(*conditions).options(noload(Event.event_type))
+    total = await session.scalar(select(func.count(Event.id)).where(*conditions)) or 0
     if order_by == "volume":
         # Busiest-first: rank the review queue by each event's total ingested
         # volume over the last 24h (summed EventMetric.count) so high-traffic
@@ -1260,36 +1211,6 @@ async def _resolve_event_name_format(
     return governing_name_format(rows)
 
 
-async def _generate_scan_template_name(
-    session: AsyncSession,
-    *,
-    project_id: uuid.UUID,
-    event_type_id: uuid.UUID,
-    field_values: list[EventFieldValueIn],
-) -> str | None:
-    """Name generated from the governing scan rule, or None when unruled.
-
-    Manual events must carry the same identity the scan will derive from row
-    values, or they never merge with their scan-generated counterparts —
-    that's why the template, not the user, decides the name. 422 when the
-    template references fields the payload doesn't fill.
-    """
-    name_format = await _resolve_event_name_format(session, project_id, event_type_id)
-    if not name_format:
-        return None
-    field_names = {
-        fd.id: fd.name
-        for fd in (
-            await session.execute(
-                select(FieldDefinition).where(FieldDefinition.event_type_id == event_type_id)
-            )
-        ).scalars()
-    }
-    return apply_scan_name_format(
-        name_format=name_format, field_names=field_names, field_values=field_values
-    )
-
-
 def apply_scan_name_format(
     *,
     name_format: str,
@@ -1337,9 +1258,10 @@ async def _identities_already_held(
     (``core/analyzers/event_generator.py:230-243``): it matches on
     ``source_name``; and for a row that has none — authored through the API
     before any scan rule governed its type — it ADOPTS the current ``name`` as
-    the identity on the next run. So a NULL-``source_name`` row whose name
-    equals an incoming one is not free; it is a row that will claim that
-    identity the first time a scan looks.
+    the identity on the next run. An empty ``source_name`` also counts as none:
+    the metrics collector matches such a row by its ``name``
+    (``shadow_identity.scan_identity_column``). So a row without an identity
+    whose name equals an incoming one is not free.
 
     Only the first arm is backed by the schema: ``uq_event_scan_identity`` on
     ``(event_type_id, source_name)`` refuses a second row for a held identity,
@@ -1370,10 +1292,7 @@ async def _identities_already_held(
                     Event.project_id == project_id,
                     Event.branch_id == branch_id,
                     Event.event_type_id.in_(event_type_ids),
-                    or_(
-                        Event.source_name.in_(identities),
-                        and_(Event.source_name.is_(None), Event.name.in_(identities)),
-                    ),
+                    scan_identity_column().in_(identities),
                 )
                 .options(
                     noload(Event.event_type),
@@ -1390,30 +1309,6 @@ async def _identities_already_held(
     for row in rows:
         held.setdefault((row.event_type_id, row.source_name or row.name), row)
     return held
-
-
-async def _event_holding_scan_identity(
-    session: AsyncSession,
-    *,
-    project_id: uuid.UUID,
-    branch_id: uuid.UUID,
-    event_type_id: uuid.UUID,
-    identity: str,
-) -> Event | None:
-    """The event a scan would already match for ``identity``, if one exists.
-
-    One item routed through the batch helper rather than a second copy of the
-    predicate: the rule below has two arms and a branch scope, and two writings
-    of it are exactly what ``scan_config_lookup`` exists to prevent for the
-    reachability rule next door.
-    """
-    held = await _identities_already_held(
-        session,
-        project_id=project_id,
-        branch_id=branch_id,
-        wanted=[(event_type_id, identity)],
-    )
-    return held.get((event_type_id, identity))
 
 
 async def identity_holders(
@@ -1463,7 +1358,7 @@ def _scan_identity_conflict_detail(*, identity: str, existing: Event) -> str:
     updates, and "duplicate key" says nothing about that. ``uq_event_scan_identity``
     now refuses the row too, but the probe before the INSERT keeps
     two jobs the constraint cannot do: it lets this body NAME the holder, and it
-    honours the NULL-``source_name`` arm of ``_identities_already_held``, which
+    honours the name arm of ``_identities_already_held``, which
     no unique key can express. The constraint's job is the concurrent-request
     race the probe cannot see; a violation is re-probed and answered with this
     same body, so the two doors read alike.
@@ -1476,92 +1371,37 @@ def _scan_identity_conflict_detail(*, identity: str, existing: Event) -> str:
     )
 
 
-async def _guard_scan_identity(
+def _item_prefix(index: int, total: int | None) -> str:
+    """Which item of a paste a refusal is about; nothing for a lone create."""
+    return "" if total is None else f"Event {index + 1} of {total}: "
+
+
+async def _guard_scan_identities(
     session: AsyncSession,
     *,
     project_id: uuid.UUID,
     branch_id: uuid.UUID,
-    event_type_id: uuid.UUID,
-    identity: str,
+    claimed: Mapping[tuple[uuid.UUID, str], int],
+    total: int | None,
 ) -> None:
-    """Refuse an identity an existing event would compete with."""
-    existing = await _event_holding_scan_identity(
-        session,
-        project_id=project_id,
-        branch_id=branch_id,
-        event_type_id=event_type_id,
-        identity=identity,
-    )
-    if existing is not None:
-        raise HTTPException(
-            status_code=409,
-            detail=_scan_identity_conflict_detail(identity=identity, existing=existing),
-        )
+    """Refuse (409) an identity an existing event would compete with.
 
-
-async def _guard_batch_scan_identities(
-    session: AsyncSession,
-    *,
-    project_id: uuid.UUID,
-    branch_id: uuid.UUID,
-    claimed_in_batch: Mapping[tuple[uuid.UUID, str], int],
-    total: int,
-) -> None:
-    """The batch shape of ``_guard_scan_identity``: one probe, and the 409 names the item.
-
-    ``claimed_in_batch`` maps each identity to the index of the item that first
-    claimed it, in claim order, so the first held identity found is the lowest
-    numbered item that collides — the same item a reader fixing the paste from
-    the top would reach first.
+    ``claimed`` maps each identity to the index of the item that first claimed
+    it, in claim order, so the first held identity found is the lowest numbered
+    item that collides — the same item a reader fixing the paste from the top
+    would reach first.
     """
     held = await _identities_already_held(
-        session, project_id=project_id, branch_id=branch_id, wanted=list(claimed_in_batch)
+        session, project_id=project_id, branch_id=branch_id, wanted=list(claimed)
     )
-    for key, index in claimed_in_batch.items():
+    for key, index in claimed.items():
         existing = held.get(key)
         if existing is not None:
             raise HTTPException(
                 status_code=409,
-                detail=(
-                    f"Event {index + 1} of {total}: "
-                    + _scan_identity_conflict_detail(identity=key[1], existing=existing)
-                ),
+                detail=_item_prefix(index, total)
+                + _scan_identity_conflict_detail(identity=key[1], existing=existing),
             )
-
-
-async def _resolved_event_identity(
-    session: AsyncSession,
-    *,
-    project_id: uuid.UUID,
-    branch_id: uuid.UUID,
-    event_type_id: uuid.UUID,
-    field_values: list[EventFieldValueIn],
-) -> str | None:
-    """Generate this event's scan identity and refuse it if it is already taken.
-
-    The one-at-a-time path. The bulk create does the same two steps in a batched
-    shape — it resolves the format once per event type and probes every identity
-    in one query — but through the SAME two helpers, ``apply_scan_name_format``
-    and ``_identities_already_held``, so the doors cannot disagree about what an
-    authored event is named or when its name is free. They did until
-    a later fix, with bulk writing ``data.name`` verbatim and no identity at all.
-    """
-    generated_name = await _generate_scan_template_name(
-        session,
-        project_id=project_id,
-        event_type_id=event_type_id,
-        field_values=field_values,
-    )
-    if generated_name is None:
-        return None
-    await _guard_scan_identity(
-        session,
-        project_id=project_id,
-        branch_id=branch_id,
-        event_type_id=event_type_id,
-        identity=generated_name,
-    )
-    return generated_name
 
 
 async def _reserved_breakdown_columns_by_type(
@@ -1695,164 +1535,253 @@ async def create_event(
       ``_check_and_normalize_field_values``). An unknown field definition is
       still refused and JSON values are still normalised.
     """
-    is_main = branch_id is None
-    project_id = await resolve_project_id(session, slug)
-    branch_id = await resolve_branch_id(session, project_id, branch_id)
-    await require_project_member_owners(session, project_id, [data.owner_id])
-    # First, before anything reads the type: a type from another branch has
-    # field definitions of its own, so every later check would pass on it.
-    await _guard_event_type_in_branch(
-        session, project_id=project_id, branch_id=branch_id, event_type_id=data.event_type_id
+    [event] = await _create_many(
+        session, slug, [data], branch_id, user_id=user_id, scan_identity=scan_identity
     )
-    field_values = await _validate_field_values(
-        session,
-        data.event_type_id,
-        data.field_values,
-        enforce_required=scan_identity is None,
-    )
-    await _guard_event_breakdown_columns(
-        session,
-        project_id=project_id,
-        event_type_id=data.event_type_id,
-        columns=data.metric_breakdown_columns,
-    )
-    if scan_identity is None:
-        generated_name = await _resolved_event_identity(
-            session,
-            project_id=project_id,
-            branch_id=branch_id,
-            event_type_id=data.event_type_id,
-            field_values=field_values,
-        )
-        display_name = generated_name or data.name
-    else:
-        await _guard_scan_identity(
-            session,
-            project_id=project_id,
-            branch_id=branch_id,
-            event_type_id=data.event_type_id,
-            identity=scan_identity,
-        )
-        generated_name = scan_identity
-        display_name = data.name
-
-    event = Event(
-        project_id=project_id,
-        branch_id=branch_id,
-        event_type_id=data.event_type_id,
-        name=display_name,
-        title=data.title.strip(),
-        required_presence_threshold=data.required_presence_threshold,
-        # Scan dedup keys on source_name: stamping the generated identity here
-        # is what makes the manual event merge with its scanned counterpart.
-        source_name=generated_name,
-        description=data.description,
-        order=await _get_next_event_order(session, project_id, branch_id),
-        status=data.status,
-        sunset_at=data.sunset_at,
-        owner_id=data.owner_id,
-        reviewed=data.reviewed,
-        metric_breakdown_columns=data.metric_breakdown_columns,
-    )
-    # The probe above is a SELECT with no lock, so a second request can commit
-    # this identity between it and the INSERT; ``uq_event_scan_identity`` is
-    # what refuses the loser. That refusal used to surface as a
-    # bare 500. Here it is answered with the pre-check's own 409, naming the
-    # winner: roll back, probe again, raise. The ROOT rollback is deliberate,
-    # not the SAVEPOINT ``_ensure_variable`` uses — that shape exists so a scan
-    # can carry on after a lost race, and this request cannot: nothing written
-    # before the INSERT is worth keeping when the answer is 409, and
-    # ``get_session`` would roll it all back on the way out anyway. (A savepoint
-    # would also misbehave in the SQLite test database, where pysqlite's legacy
-    # mode lets a SAVEPOINT opened before any DML commit on RELEASE — see
-    # ``sqlite_transactions`` in the dialect docs — and this INSERT is normally
-    # the request's first DML.)
-    #
-    # What the except arm may touch after a root rollback is exactly what
-    # ``_commit_merged_plan`` spells out: the rollback expires every state in
-    # the identity map, so reading an attribute of an ORM row loaded before
-    # the try would be implicit IO — ``MissingGreenlet`` — and a 500 again. It
-    # reads plain locals and the request schema only, and the re-probe is a
-    # fresh query, whose rows arrive loaded.
-    try:
-        session.add(event)
-        await session.flush()
-    except IntegrityError:
-        await session.rollback()
-        if generated_name is not None:
-            await _guard_scan_identity(
-                session,
-                project_id=project_id,
-                branch_id=branch_id,
-                event_type_id=data.event_type_id,
-                identity=generated_name,
-            )
-        # No identity, or nobody holds it: some other constraint refused the row,
-        # and that is not a collision this function knows how to name.
-        raise
-
-    for fv in field_values:
-        session.add(
-            EventFieldValue(
-                event_id=event.id,
-                field_definition_id=fv.field_definition_id,
-                value=fv.value,
-                is_authored=True,
-            )
-        )
-    for mv in await _normalize_meta_values(
-        session, data.meta_values, project_id=project_id, branch_id=branch_id
-    ):
-        session.add(
-            EventMetaValue(
-                event_id=event.id,
-                meta_field_definition_id=mv.meta_field_definition_id,
-                value=mv.value,
-            )
-        )
-    for tag_name in data.tags:
-        session.add(EventTag(event_id=event.id, name=tag_name))
-    # The history's first row, so "who created this and when" is answered by
-    # the same list as every later edit.
-    session.add(
-        create_event_change(
-            event_id=event.id,
-            user_id=user_id,
-            field="created",
-            old_value=None,
-            new_value=event.name,
-        )
-    )
-    await _subscribe_authors_and_owners(
-        session, event.project_id, [(event, data.owner_id)], author_id=user_id
-    )
-
-    # Rebuild the search index inside the SAME transaction as the write, then
-    # commit once. A single commit keeps primary data and the search index
-    # consistent: if the reindex raises, the whole request rolls back together.
-    await session.flush()
-    _, ai_config = await _reindex_branch_documents(
-        session, project_id=project_id, branch_id=branch_id, slug=slug
-    )
-    await session.commit()
-    # Fire the async embedding refresh only after the commit succeeds, so a
-    # rolled-back transaction never enqueues a stale refresh.
-    await _queue_embedding_refresh(project_id, branch_id, ai_config=ai_config)
     await session.refresh(event)
     await attach_event_field_variable_values(session, [event])
     await _attach_template_warnings(session, event)
     # Only when the RULE overrode the caller. On the ``scan_identity`` path the
     # provided name is kept as the display name, so saying it was ignored would
     # be false — the two names differing there is the feature, not a collision.
+    generated_name = event.source_name
     if scan_identity is None and generated_name and data.name and data.name != generated_name:
         event.warnings = [  # type: ignore[attr-defined]
             *event.warnings,  # type: ignore[attr-defined]
             f"Event name was generated from the scan rule: '{generated_name}'"
             f" (provided name '{data.name}' was ignored)",
         ]
-    if is_main:
-        await cache.delete_prefix(cache.prefix_projects())
     return event
+
+
+async def _create_many(
+    session: AsyncSession,
+    slug: str,
+    events_data: Sequence[EventCreate],
+    branch_id: uuid.UUID | None,
+    *,
+    user_id: uuid.UUID | None,
+    scan_identity: str | None = None,
+    number_items: bool = False,
+) -> list[Event]:
+    """Validate, insert, index and commit authored events: the one create path.
+
+    Every refusal lands before a row is inserted; ``number_items`` puts "Event N
+    of M" in front of it. Lookups run once per batch, not per item, because the
+    bulk endpoint takes an unbounded list. ``scan_identity`` is
+    :func:`create_event`'s, for a single item.
+    """
+    total = len(events_data) if number_items else None
+    is_main = branch_id is None
+    project_id = await resolve_project_id(session, slug)
+    branch_id = await resolve_branch_id(session, project_id, branch_id)
+    await require_project_member_owners(session, project_id, [d.owner_id for d in events_data])
+
+    unique_event_type_ids = {data.event_type_id for data in events_data}
+    # Refused first per item: a type on another branch has field definitions of
+    # its own, so every later check would pass on it.
+    event_type_ids_in_branch = await _event_type_ids_in_branch(
+        session,
+        project_id=project_id,
+        branch_id=branch_id,
+        event_type_ids=unique_event_type_ids,
+    )
+    meta_definitions = await _load_meta_field_definitions(
+        session,
+        project_id=project_id,
+        branch_id=branch_id,
+        meta_field_definition_ids={
+            mv.meta_field_definition_id for data in events_data for mv in data.meta_values
+        },
+    )
+    field_defs_by_type: dict[uuid.UUID, dict[uuid.UUID, FieldDefinition]] = {
+        event_type_id: {} for event_type_id in unique_event_type_ids
+    }
+    result = await session.execute(
+        select(FieldDefinition).where(FieldDefinition.event_type_id.in_(unique_event_type_ids))
+    )
+    for fd in result.scalars().all():
+        field_defs_by_type.setdefault(fd.event_type_id, {})[fd.id] = fd
+
+    name_formats: dict[uuid.UUID, str | None] = {
+        event_type_id: await _resolve_event_name_format(session, project_id, event_type_id)
+        for event_type_id in (unique_event_type_ids if scan_identity is None else ())
+    }
+
+    reserved_breakdown_columns = (
+        await _reserved_breakdown_columns_by_type(
+            session, project_id=project_id, event_type_ids=list(unique_event_type_ids)
+        )
+        if any(data.metric_breakdown_columns for data in events_data)
+        else {}
+    )
+
+    normalized_values: list[list[EventFieldValueIn]] = []
+    normalized_meta: list[list[EventMetaValueIn]] = []
+    identities: list[str | None] = []
+    claimed: dict[tuple[uuid.UUID, str], int] = {}
+    for index, data in enumerate(events_data):
+        defs = field_defs_by_type[data.event_type_id]
+        name_format = name_formats.get(data.event_type_id)
+        try:
+            if data.event_type_id not in event_type_ids_in_branch:
+                raise HTTPException(
+                    status_code=422,
+                    detail=_event_type_out_of_branch_detail(data.event_type_id),
+                )
+            clashing_columns = _clashing_breakdown_columns(
+                data.metric_breakdown_columns,
+                reserved_breakdown_columns.get(data.event_type_id, set()),
+            )
+            if clashing_columns:
+                raise HTTPException(
+                    status_code=422,
+                    detail=_breakdown_column_conflict_detail(clashing_columns),
+                )
+            values = _check_and_normalize_field_values(
+                defs, data.field_values, enforce_required=scan_identity is None
+            )
+            meta_values = _normalize_meta_values_against(meta_definitions, data.meta_values)
+            identity = (
+                apply_scan_name_format(
+                    name_format=name_format,
+                    field_names={fd_id: fd.name for fd_id, fd in defs.items()},
+                    field_values=values,
+                )
+                if name_format
+                else scan_identity
+            )
+        except HTTPException as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail=f"{_item_prefix(index, total)}{exc.detail}",
+            ) from exc
+        if identity is not None:
+            # The sibling is not in the database, so the batch query below cannot
+            # see it; two items of one batch claiming one identity is exactly the
+            # collision this endpoint would otherwise create in a single
+            # transaction.
+            key = (data.event_type_id, identity)
+            first = claimed.get(key)
+            if first is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"Events {first + 1} and {index + 1} of {len(events_data)} both "
+                        f"generate the scan identity '{identity}' from the same event "
+                        "type's naming rule, so only one of them could ever receive "
+                        "scan updates."
+                    ),
+                )
+            claimed[key] = index
+        normalized_values.append(values)
+        normalized_meta.append(meta_values)
+        identities.append(identity)
+
+    await _guard_scan_identities(
+        session,
+        project_id=project_id,
+        branch_id=branch_id,
+        claimed=claimed,
+        total=total,
+    )
+
+    # One SELECT max(order) instead of N — we assign consecutive orders ourselves.
+    base_order = await _get_next_event_order(session, project_id, branch_id)
+
+    events: list[Event] = []
+    for i, data in enumerate(events_data):
+        events.append(
+            Event(
+                project_id=project_id,
+                branch_id=branch_id,
+                event_type_id=data.event_type_id,
+                name=data.name if scan_identity is not None else identities[i] or data.name,
+                title=data.title.strip(),
+                required_presence_threshold=data.required_presence_threshold,
+                description=data.description,
+                order=base_order + i,
+                status=data.status,
+                sunset_at=data.sunset_at,
+                # The scan matches on source_name: stamping the identity is what
+                # makes an authored event merge with its scanned counterpart.
+                source_name=identities[i],
+                owner_id=data.owner_id,
+                reviewed=data.reviewed,
+                metric_breakdown_columns=data.metric_breakdown_columns,
+            )
+        )
+    # The probe above takes no lock, so a concurrent request can commit one of
+    # these identities before the INSERT, and ``uq_event_scan_identity`` refuses
+    # the loser. Probed again, it gets the same 409; with nothing held, some
+    # other constraint refused the row. The root rollback expires every loaded
+    # ORM row, so this arm reads plain values and the request only: touching an
+    # expired attribute would be implicit IO (``MissingGreenlet``).
+    try:
+        session.add_all(events)
+        await session.flush()
+    except IntegrityError:
+        await session.rollback()
+        await _guard_scan_identities(
+            session,
+            project_id=project_id,
+            branch_id=branch_id,
+            claimed=claimed,
+            total=total,
+        )
+        raise
+
+    children: list[EventFieldValue | EventMetaValue | EventTag] = []
+    for event, data, values, meta_values in zip(
+        events, events_data, normalized_values, normalized_meta, strict=True
+    ):
+        for fv in values:
+            children.append(
+                EventFieldValue(
+                    event_id=event.id,
+                    field_definition_id=fv.field_definition_id,
+                    value=fv.value,
+                    is_authored=True,
+                )
+            )
+        for mv in meta_values:
+            children.append(
+                EventMetaValue(
+                    event_id=event.id,
+                    meta_field_definition_id=mv.meta_field_definition_id,
+                    value=mv.value,
+                )
+            )
+        for tag_name in data.tags:
+            children.append(EventTag(event_id=event.id, name=tag_name))
+
+    if children:
+        session.add_all(children)
+
+    # The history's first row, so "who created this and when" is answered by the
+    # same list as every later edit.
+    session.add_all(
+        [
+            create_event_change(
+                event_id=event.id,
+                user_id=user_id,
+                field="created",
+                old_value=None,
+                new_value=event.name,
+            )
+            for event in events
+        ]
+    )
+    await _subscribe_authors_and_owners(
+        session,
+        project_id,
+        [(event, data.owner_id) for event, data in zip(events, events_data, strict=True)],
+        author_id=user_id,
+    )
+    await _commit_plan_write(
+        session, project_id=project_id, branch_id=branch_id, slug=slug, is_main=is_main
+    )
+    return events
 
 
 async def _subscribe_authors_and_owners(
@@ -1928,32 +1857,21 @@ async def update_event(
             ],
         )
 
-    if "name" in update_data:
-        event.name = update_data["name"]
+    for field in _PLAIN_UPDATE_FIELDS:
+        if field in update_data:
+            setattr(event, field, update_data[field])
     if "title" in update_data:
         event.title = (update_data["title"] or "").strip()
-    if "required_presence_threshold" in update_data:
-        event.required_presence_threshold = update_data["required_presence_threshold"]
-    if "description" in update_data:
-        event.description = update_data["description"]
-    if "status" in update_data:
-        event.status = update_data["status"]
-    if "sunset_at" in update_data:
-        event.sunset_at = update_data["sunset_at"]
     if "superseded_by_event_id" in update_data:
         event.superseded_by_event_id = await _resolve_successor(
             session, event, update_data["superseded_by_event_id"]
         )
-    if "metric_breakdown_columns" in update_data:
-        event.metric_breakdown_columns = update_data["metric_breakdown_columns"]
     if "owner_id" in update_data:
         if update_data["owner_id"] != event.owner_id:
             await require_project_member_owners(
                 session, event.project_id, [update_data["owner_id"]]
             )
         event.owner_id = update_data["owner_id"]
-    if "reviewed" in update_data:
-        event.reviewed = update_data["reviewed"]
 
     tracked_new = {f: update_data[f] for f in _TRACKED_FIELDS if f in update_data}
     _record_changes(
@@ -2064,23 +1982,17 @@ async def update_event(
                 ]
             )
 
-    event_project_id = event.project_id
-    event_branch_id = event.branch_id
-    await session.flush()
-    _, ai_config = await _reindex_branch_documents(
+    await _commit_plan_write(
         session,
-        project_id=event_project_id,
-        branch_id=event_branch_id,
+        project_id=event.project_id,
+        branch_id=event.branch_id,
         slug=slug,
+        is_main=is_main,
     )
-    await session.commit()
-    await _queue_embedding_refresh(event_project_id, event_branch_id, ai_config=ai_config)
     await session.refresh(event)
     await attach_event_field_variable_values(session, [event])
-    await attach_event_field_observations(session, project_id=event_project_id, events=[event])
+    await attach_event_field_observations(session, project_id=event.project_id, events=[event])
     await _attach_template_warnings(session, event)
-    if is_main:
-        await cache.delete_prefix(cache.prefix_projects())
     return event
 
 
@@ -2118,17 +2030,13 @@ async def delete_event(
     if not is_main:
         await rescue_branch_event_threads(session, project_id=project_id, event_ids=[event.id])
     await session.delete(event)
-    await session.flush()
-    _, ai_config = await _reindex_branch_documents(
+    await _commit_plan_write(
         session,
         project_id=project_id,
         branch_id=resolved_branch_id,
         slug=slug,
+        is_main=is_main,
     )
-    await session.commit()
-    await _queue_embedding_refresh(project_id, resolved_branch_id, ai_config=ai_config)
-    if is_main:
-        await cache.delete_prefix(cache.prefix_projects())
     return event_name
 
 
@@ -2180,14 +2088,9 @@ async def bulk_delete_events(
                 Event.id.in_(chunk),
             )
         )
-    await session.flush()
-    _, ai_config = await _reindex_branch_documents(
-        session, project_id=project_id, branch_id=branch_id, slug=slug
+    await _commit_plan_write(
+        session, project_id=project_id, branch_id=branch_id, slug=slug, is_main=is_main
     )
-    await session.commit()
-    await _queue_embedding_refresh(project_id, branch_id, ai_config=ai_config)
-    if is_main:
-        await cache.delete_prefix(cache.prefix_projects())
     return deleted
 
 
@@ -2251,14 +2154,9 @@ async def bulk_update_events(
         )
         .values(**update_values)
     )
-    await session.flush()
-    _, ai_config = await _reindex_branch_documents(
-        session, project_id=project_id, branch_id=branch_id, slug=slug
+    await _commit_plan_write(
+        session, project_id=project_id, branch_id=branch_id, slug=slug, is_main=is_main
     )
-    await session.commit()
-    await _queue_embedding_refresh(project_id, branch_id, ai_config=ai_config)
-    if is_main:
-        await cache.delete_prefix(cache.prefix_projects())
 
 
 async def move_event(
@@ -2349,266 +2247,15 @@ async def bulk_create_events(
 ) -> list[Event]:
     if not events_data:
         return []
-
-    is_main = branch_id is None
-    project_id = await resolve_project_id(session, slug)
-    branch_id = await resolve_branch_id(session, project_id, branch_id)
-    await require_project_member_owners(session, project_id, [d.owner_id for d in events_data])
-
-    # Batched per-event-type validation: ONE SELECT across all referenced event
-    # types (IN-list), grouped by event_type_id in Python, then a per-event
-    # check using the cached field definitions.
-    unique_event_type_ids = {data.event_type_id for data in events_data}
-    # One query for the paste, checked per item below so the refusal still names
-    # which item is at fault. Same rule the single create applies first, for the
-    # same reason: a type on another branch has field definitions of its own, so
-    # every check after this one would pass on it.
-    event_type_ids_in_branch = await _event_type_ids_in_branch(
-        session,
-        project_id=project_id,
-        branch_id=branch_id,
-        event_type_ids=unique_event_type_ids,
+    events = await _create_many(
+        session, slug, events_data, branch_id, user_id=user_id, number_items=True
     )
-    # And one for the paste's meta fields, so the meta refusals reach the same
-    # two places the event-type one does. Called per item from the children loop
-    # instead, they fired outside the ``try`` that prefixes "Event N of M" AND
-    # after ``session.add_all``/``flush`` had already put every row in the
-    # database — so a client whose seventh of twenty items carried main's meta
-    # field id got a bare "Meta field <uuid> is not on this project's branch",
-    # naming no item, having paid for an insert of the whole batch to produce it.
-    # Loading here also collapses one SELECT per item into one
-    # for the paste.
-    meta_definitions = await _load_meta_field_definitions(
-        session,
-        project_id=project_id,
-        branch_id=branch_id,
-        meta_field_definition_ids={
-            mv.meta_field_definition_id for data in events_data for mv in data.meta_values
-        },
-    )
-    field_defs_by_type: dict[uuid.UUID, dict[uuid.UUID, FieldDefinition]] = {
-        event_type_id: {} for event_type_id in unique_event_type_ids
-    }
-    result = await session.execute(
-        select(FieldDefinition).where(FieldDefinition.event_type_id.in_(unique_event_type_ids))
-    )
-    for fd in result.scalars().all():
-        field_defs_by_type.setdefault(fd.event_type_id, {})[fd.id] = fd
-
-    # The same rules the single create applies, so a batch cannot author events
-    # the one-at-a-time door would have refused: the field checks, the meta
-    # value checks, the name the governing scan rule gives, and the identity
-    # that name claims. Every failure names its item — a 422 reading "Required
-    # field 'action' is missing" is unusable when thirty events were posted at
-    # once — and every one of them lands before a single row is inserted.
-    #
-    # Shaped for a batch, not repeated per item: the format is resolved once per
-    # event type (the lookup behind it is two queries), the naming itself is pure
-    # over field definitions already loaded above, and the identities are probed
-    # in a single query below. A paste of fifty would otherwise cost about 150
-    # round trips before writing anything, and this endpoint takes an unbounded
-    # list.
-    name_formats: dict[uuid.UUID, str | None] = {
-        event_type_id: await _resolve_event_name_format(session, project_id, event_type_id)
-        for event_type_id in unique_event_type_ids
-    }
-
-    # One query for the whole paste, same shape as the identity probe below, and
-    # only when the paste configures breakdowns at all.
-    reserved_breakdown_columns = (
-        await _reserved_breakdown_columns_by_type(
-            session, project_id=project_id, event_type_ids=list(unique_event_type_ids)
-        )
-        if any(data.metric_breakdown_columns for data in events_data)
-        else {}
-    )
-
-    normalized_values: list[list[EventFieldValueIn]] = []
-    normalized_meta: list[list[EventMetaValueIn]] = []
-    identities: list[str | None] = []
-    claimed_in_batch: dict[tuple[uuid.UUID, str], int] = {}
-    for index, data in enumerate(events_data):
-        defs = field_defs_by_type[data.event_type_id]
-        name_format = name_formats[data.event_type_id]
-        try:
-            # Raised inside the try on purpose: the arm below is what puts
-            # "Event N of M" in front of every refusal this loop makes.
-            if data.event_type_id not in event_type_ids_in_branch:
-                raise HTTPException(
-                    status_code=422,
-                    detail=_event_type_out_of_branch_detail(data.event_type_id),
-                )
-            clashing_columns = _clashing_breakdown_columns(
-                data.metric_breakdown_columns,
-                reserved_breakdown_columns.get(data.event_type_id, set()),
-            )
-            if clashing_columns:
-                raise HTTPException(
-                    status_code=422,
-                    detail=_breakdown_column_conflict_detail(clashing_columns),
-                )
-            values = _check_and_normalize_field_values(defs, data.field_values)
-            meta_values = _normalize_meta_values_against(meta_definitions, data.meta_values)
-            identity = (
-                apply_scan_name_format(
-                    name_format=name_format,
-                    field_names={fd_id: fd.name for fd_id, fd in defs.items()},
-                    field_values=values,
-                )
-                if name_format
-                else None
-            )
-        except HTTPException as exc:
-            raise HTTPException(
-                status_code=exc.status_code,
-                detail=f"Event {index + 1} of {len(events_data)}: {exc.detail}",
-            ) from exc
-        if identity is not None:
-            # The sibling is not in the database, so the batch query below cannot
-            # see it; two items of one batch claiming one identity is exactly the
-            # collision this endpoint would otherwise create in a single
-            # transaction.
-            key = (data.event_type_id, identity)
-            first = claimed_in_batch.get(key)
-            if first is not None:
-                raise HTTPException(
-                    status_code=409,
-                    detail=(
-                        f"Events {first + 1} and {index + 1} of {len(events_data)} both "
-                        f"generate the scan identity '{identity}' from the same event "
-                        "type's naming rule, so only one of them could ever receive "
-                        "scan updates."
-                    ),
-                )
-            claimed_in_batch[key] = index
-        normalized_values.append(values)
-        normalized_meta.append(meta_values)
-        identities.append(identity)
-
-    # One probe for the whole batch, in place of one per item.
-    await _guard_batch_scan_identities(
-        session,
-        project_id=project_id,
-        branch_id=branch_id,
-        claimed_in_batch=claimed_in_batch,
-        total=len(events_data),
-    )
-
-    # One SELECT max(order) instead of N — we assign consecutive orders ourselves.
-    base_order = await _get_next_event_order(session, project_id, branch_id)
-
-    events: list[Event] = []
-    for i, data in enumerate(events_data):
-        events.append(
-            Event(
-                project_id=project_id,
-                branch_id=branch_id,
-                event_type_id=data.event_type_id,
-                name=identities[i] or data.name,
-                title=data.title.strip(),
-                required_presence_threshold=data.required_presence_threshold,
-                description=data.description,
-                order=base_order + i,
-                status=data.status,
-                sunset_at=data.sunset_at,
-                # Stamped for the same reason the single create stamps it: the
-                # scan matches on source_name, so this is what makes an authored
-                # event merge with its scanned counterpart instead of doubling it.
-                source_name=identities[i],
-                # Carried for the same reason every other column above is: the
-                # batch door takes the SAME ``EventCreate`` the single door
-                # takes, so a field it accepts and then drops makes one payload
-                # mean two different things. These two were the drops — a paste
-                # carrying an owner and ``reviewed: true`` was answered 201 with
-                # the model defaults, unassigned and unreviewed.
-                owner_id=data.owner_id,
-                reviewed=data.reviewed,
-                metric_breakdown_columns=data.metric_breakdown_columns,
-            )
-        )
-    # Same rollback and re-probe as ``create_event``, for the same race: the
-    # probe above cannot see an identity another request commits after it, and
-    # ``uq_event_scan_identity`` can. On a violation every identity is probed
-    # again in one query and the first item now held is named, with the same
-    # ``Event N of M`` prefix the rest of the batch's answers carry. The except
-    # arm reads ``claimed_in_batch`` and the request list only — plain values —
-    # for the reason given in ``create_event``.
-    try:
-        session.add_all(events)
-        await session.flush()
-    except IntegrityError:
-        await session.rollback()
-        await _guard_batch_scan_identities(
-            session,
-            project_id=project_id,
-            branch_id=branch_id,
-            claimed_in_batch=claimed_in_batch,
-            total=len(events_data),
-        )
-        raise
-
-    children: list[EventFieldValue | EventMetaValue | EventTag] = []
-    for event, data, values, meta_values in zip(
-        events, events_data, normalized_values, normalized_meta, strict=True
-    ):
-        for fv in values:
-            children.append(
-                EventFieldValue(
-                    event_id=event.id,
-                    field_definition_id=fv.field_definition_id,
-                    value=fv.value,
-                    is_authored=True,
-                )
-            )
-        # Already normalised and already refused, up in the validation loop.
-        for mv in meta_values:
-            children.append(
-                EventMetaValue(
-                    event_id=event.id,
-                    meta_field_definition_id=mv.meta_field_definition_id,
-                    value=mv.value,
-                )
-            )
-        for tag_name in data.tags:
-            children.append(EventTag(event_id=event.id, name=tag_name))
-
-    if children:
-        session.add_all(children)
-
-    # The same first history row ``create_event`` writes, one per event, now
-    # that the ids exist.
-    session.add_all(
-        [
-            create_event_change(
-                event_id=event.id,
-                user_id=user_id,
-                field="created",
-                old_value=None,
-                new_value=event.name,
-            )
-            for event in events
-        ]
-    )
-    await _subscribe_authors_and_owners(
-        session,
-        project_id,
-        [(event, data.owner_id) for event, data in zip(events, events_data, strict=True)],
-        author_id=user_id,
-    )
-    await session.flush()
-    _, ai_config = await _reindex_branch_documents(
-        session, project_id=project_id, branch_id=branch_id, slug=slug
-    )
-    await session.commit()
-    await _queue_embedding_refresh(project_id, branch_id, ai_config=ai_config)
     # One round-trip with selectin relations instead of N×refresh after commit.
     event_ids = [event.id for event in events]
     refreshed = await session.execute(select(Event).where(Event.id.in_(event_ids)))
     by_id = {event.id: event for event in refreshed.scalars().all()}
     ordered_events = [by_id[event_id] for event_id in event_ids]
     await attach_event_field_variable_values(session, ordered_events)
-    if is_main:
-        await cache.delete_prefix(cache.prefix_projects())
     return ordered_events
 
 

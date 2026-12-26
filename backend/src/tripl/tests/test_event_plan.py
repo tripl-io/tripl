@@ -440,7 +440,7 @@ def test_a_declared_json_path_condition_reserves_nothing_not_even_its_base_colum
     # otherwise would be worse than not showing it: this layer is handed
     # ``field_ids`` outright, and a reserved column only loses its "no matching
     # field definition" message. What the reduction actually takes is one layer
-    # up — ``_ensure_event_type_with_fields`` skips a reserved column, so no
+    # up — ``ensure_event_type_with_fields`` skips a reserved column, so no
     # FieldDefinition exists, no id reaches ``field_ids``, and only THEN does
     # ``plan_column_meta`` drop the column and every variable under it. The
     # assertion that guards against that is the one above: ``payload`` must

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import smtplib
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -11,23 +10,16 @@ from sqlalchemy.orm import Session
 
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.project import Project
+from tripl.outbound import http
+from tripl.outbound.plain import ChannelTarget, PlainMessage, send_plain_message
 from tripl.services import app_settings_service
 from tripl.services.active_org_scope import project_in_active_org
+from tripl.services.alerting.guards import (
+    assert_destination_still_enabled,
+    assert_egress_allowed,
+)
 from tripl.worker.db import _get_sync_session
 from tripl.worker.registry import worker_task
-from tripl.worker.tasks.alerts_channels import DIGEST_SUBJECT_TITLE
-from tripl.worker.tasks.alerts_channels import (
-    _post_json as _channel_post_json,
-)
-from tripl.worker.tasks.alerts_channels import (
-    _send_digest_to_destination as _channel_send_digest_to_destination,
-)
-from tripl.worker.tasks.alerts_channels import (
-    _send_email_message as _channel_send_email_message,
-)
-from tripl.worker.tasks.alerts_channels import (
-    _send_slack_message as _channel_send_slack_message,
-)
 from tripl.worker.tasks.alerts_messages import (
     _build_plan_digest_message,
     _build_sunset_alert_message,
@@ -35,53 +27,12 @@ from tripl.worker.tasks.alerts_messages import (
 
 logger = logging.getLogger(__name__)
 
-# The sunset alert's own email subject title; the channel helper pairs it with
-# the ``[project]`` prefix, exactly as it does the weekly digest's
-# ``DIGEST_SUBJECT_TITLE``. Worded as the weekly digest's own counter line
-# ("- Deprecated events still receiving data: N"), because this daily message
-# is that line expanded and a reader should be able to connect the two from the
-# subject alone.
+# The email subject titles of the two messages; the send pairs each with the
+# ``[project]`` prefix.
+DIGEST_SUBJECT_TITLE = "Weekly tripl digest"
+# Worded as the weekly digest's own counter line ("- Deprecated events still
+# receiving data: N"): this daily message is that line expanded.
 SUNSET_SUBJECT_TITLE = "Deprecated events still receiving data"
-
-
-def _post_json(
-    url: str,
-    body: dict[str, object],
-    headers: dict[str, str] | None = None,
-) -> dict[str, object] | None:
-    return _channel_post_json(url, body, headers)
-
-
-def _send_slack_message(webhook_url: str, text: str, *, message_format: str) -> None:
-    _channel_send_slack_message(_post_json, webhook_url, text, message_format=message_format)
-
-
-def _send_email_message(
-    *,
-    smtp_host: str,
-    smtp_port: int,
-    smtp_username: str,
-    smtp_password: str,
-    smtp_security: str,
-    from_address: str,
-    recipients: list[str],
-    subject: str,
-    body: str,
-    smtp_host_guarded: bool = False,
-) -> None:
-    _channel_send_email_message(
-        smtp_module=smtplib,
-        smtp_host=smtp_host,
-        smtp_port=smtp_port,
-        smtp_username=smtp_username,
-        smtp_password=smtp_password,
-        smtp_security=smtp_security,
-        from_address=from_address,
-        recipients=recipients,
-        subject=subject,
-        body=body,
-        smtp_host_guarded=smtp_host_guarded,
-    )
 
 
 def _send_digest_to_destination(
@@ -90,13 +41,11 @@ def _send_digest_to_destination(
     message: str,
     project: Project,
     email_config: app_settings_service.EmailConfig,
-    subject_title: str = DIGEST_SUBJECT_TITLE,
+    subject_title: str,
 ) -> None:
     """Send one digest message, refusing a demo project and a disabled destination first.
 
-    ``subject_title`` is forwarded to the channel helper, which pairs it with
-    the ``[project]`` prefix to form the email subject; it defaults to the
-    weekly digest's own title, so only a caller that says otherwise moves it.
+    ``subject_title`` forms the email subject, after the ``[project]`` prefix.
 
     Both tasks below already leave demo projects out of their SELECT, so this
     guard is not what stops the send in practice — it is what stops a THIRD
@@ -104,7 +53,7 @@ def _send_digest_to_destination(
     WHERE clause. These two are the only WORKER sends that resolve a
     destination themselves instead of minting an ``AlertDelivery`` and handing
     it to a send task, so they were once the only alert sends
-    :func:`_assert_egress_allowed` never saw — which is why that guard's
+    :func:`assert_egress_allowed` never saw — which is why that guard's
     docstring no longer claims every dispatch path funnels through a send task,
     and names these two instead. The one other
     destination send that bypasses the send tasks is the **Test** button
@@ -122,7 +71,7 @@ def _send_digest_to_destination(
     from the database as many message builds ago as there are projects ahead of
     it in the loop. An operator who switches a channel off at 09:00:02, while
     the 09:00 digest is still walking the estate, is not asking to be posted to
-    at 09:00:40. :func:`alerts._assert_destination_still_enabled` is what makes
+    at 09:00:40. :func:`assert_destination_still_enabled` is what makes
     that a re-read of the toggle rather than a re-check of the instance the
     SELECT loaded, which is a distinction with a difference here: the worker's
     sessions are ``expire_on_commit=False`` and this loop commits nothing.
@@ -134,25 +83,22 @@ def _send_digest_to_destination(
     the point: what it is looking for is a switch thrown while the message was
     being built.
     """
-    # Deferred, for the cycle: ``alerts`` imports this module's two tasks at its
-    # own top (they carry ``tripl.worker.tasks.alerts.*`` task names), so a
-    # module-level import back into it is a hard cycle. Same workaround, for the
-    # same reason, as alert_digest_send.py's.
-    from tripl.worker.tasks.alerts import (
-        _assert_destination_still_enabled,
-        _assert_egress_allowed,
-    )
-
-    _assert_egress_allowed(destination, project)
-    _assert_destination_still_enabled(destination)
-    _channel_send_digest_to_destination(
-        destination=destination,
-        message=message,
-        project=project,
-        email_config=email_config,
-        send_slack_message=_send_slack_message,
-        send_email_message=_send_email_message,
-        subject_title=subject_title,
+    assert_egress_allowed(destination, project)
+    assert_destination_still_enabled(destination)
+    target = ChannelTarget.from_destination(destination)
+    if destination.type == AlertDestinationType.slack and target.webhook_url:
+        http.reject_private_target(target.webhook_url, field="Slack webhook URL")
+    send_plain_message(
+        target,
+        PlainMessage(
+            subject=f"[{project.name}] {subject_title}",
+            text=message,
+            # Both tasks select Slack and email destinations only.
+            webhook_payload={},
+            teams_message={},
+            pagerduty_events=(),
+        ),
+        relay=email_config,
     )
 
 

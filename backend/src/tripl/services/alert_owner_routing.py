@@ -23,7 +23,7 @@ receives their rows, and driven by a sync runner (the worker) and an
 async one (the API), so the two sides cannot disagree about who an owner is.
 
 Owner emails go out through the same SMTP path an email destination uses
-(``worker.tasks.alerts._send_email_message``), from the instance's Default From.
+(``outbound.smtp.send``), from the instance's Default From.
 """
 
 from __future__ import annotations
@@ -45,6 +45,7 @@ from tripl.models.event_type import EventType
 from tripl.models.event_type_owner import EventTypeOwner
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.user import User
+from tripl.outbound import smtp
 from tripl.schemas.alert_owner import AlertOwnerNotificationResponse, AlertOwnerRef
 from tripl.services import app_settings_service
 from tripl.services.project_access import project_member_clause
@@ -289,23 +290,14 @@ def send_owner_email(
 ) -> None:
     """One plain-text email to one owner, through the email destinations' SMTP path.
 
-    Resolved through the ``alerts`` module at call time so the suite's patch of
-    ``alerts._send_email_message`` covers this path too, and blocking: the API
-    calls it through ``asyncio.to_thread``.
+    Blocking: the API calls it through ``asyncio.to_thread``.
     """
-    from tripl.worker.tasks import alerts
-
-    alerts._send_email_message(
-        smtp_host=email_config.smtp_host,
-        smtp_port=email_config.smtp_port,
-        smtp_username=email_config.smtp_username,
-        smtp_password=email_config.smtp_password,
-        smtp_security=email_config.smtp_security,
+    smtp.send(
+        relay=email_config,
         from_address=from_address,
         recipients=[recipient],
         subject=subject,
         body=body,
-        smtp_host_guarded=email_config.smtp_host_guarded,
     )
 
 

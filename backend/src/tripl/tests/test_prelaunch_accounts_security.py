@@ -39,11 +39,11 @@ from tripl.api_docs.pages import STATIC_DIR
 from tripl.config import Settings, settings
 from tripl.main import app
 from tripl.middleware import SecurityHeadersMiddleware
-from tripl.services import safe_http, telemetry_service, user_service
+from tripl.outbound import http, safe_http
+from tripl.services import telemetry_service, user_service
 from tripl.services._alerting_test_send import classify_test_send_error
 from tripl.tests._smtp_stub import _install_stub_transport
 from tripl.tests.conftest import TestSessionLocal
-from tripl.worker.tasks import alerts_channels
 from tripl.worker.tasks.implementation_tickets import _is_transient_tracker_error
 
 # --------------------------------------------------------------------------- #
@@ -374,7 +374,7 @@ class _NoOpener:
 @pytest.fixture
 def public_hosts_only(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "outbound_public_hosts_only", True)
-    monkeypatch.setattr(alerts_channels, "_REDIRECT_SAFE_OPENER", _NoOpener())
+    monkeypatch.setattr("tripl.outbound.http._REDIRECT_SAFE_OPENER", _NoOpener())
 
 
 def _pin(monkeypatch: pytest.MonkeyPatch, status: int, body: bytes = b"") -> _Pinned:
@@ -389,9 +389,7 @@ def test_public_hosts_only_sends_through_the_pinned_client(
 ) -> None:
     pinned = _pin(monkeypatch, 202, b'{"status": "success"}')
 
-    status, answer = alerts_channels._post_json_with_status(
-        _HOOK, {"text": "hi"}, {"X-Secret": "s3cret"}
-    )
+    status, answer = http.post_json_with_status(_HOOK, {"text": "hi"}, {"X-Secret": "s3cret"})
 
     assert (status, answer) == (202, {"status": "success"})
     (call,) = pinned.calls
@@ -402,7 +400,7 @@ def test_public_hosts_only_sends_through_the_pinned_client(
     assert headers["x-secret"] == "s3cret"
     assert headers["content-type"] == "application/json"
     assert headers["user-agent"] == f"tripl/{__version__}"
-    assert call["max_response_bytes"] == alerts_channels._MAX_RESPONSE_BYTES
+    assert call["max_response_bytes"] == http._MAX_RESPONSE_BYTES
 
 
 @pytest.mark.usefixtures("public_hosts_only")
@@ -412,7 +410,7 @@ def test_public_hosts_only_refuses_a_redirect_with_its_status(
     _pin(monkeypatch, 302)
 
     with pytest.raises(ValueError, match="HTTP 302 from https://hooks.example.test") as caught:
-        alerts_channels._get_json(_HOOK)
+        http.get_json(_HOOK)
 
     assert "redirects are not followed" in str(caught.value)
     # The Test dialog reads the status off the cause chain, as on the urllib path.
@@ -424,7 +422,7 @@ def test_public_hosts_only_keeps_the_error_contract(monkeypatch: pytest.MonkeyPa
     _pin(monkeypatch, 503, b"upstream down")
 
     with pytest.raises(ValueError) as caught:
-        alerts_channels._post_json(_HOOK, {"text": "hi"})
+        http.post_json(_HOOK, {"text": "hi"})
 
     assert str(caught.value) == "HTTP 503 from https://hooks.example.test: upstream down"
 
@@ -437,7 +435,7 @@ def test_an_http_destination_is_refused_in_either_mode(monkeypatch: pytest.Monke
     for public_only in (False, True):
         monkeypatch.setattr(settings, "outbound_public_hosts_only", public_only)
         with pytest.raises(ValueError, match="must be an https URL"):
-            alerts_channels._post_json("http://hooks.example.test/in", {"text": "hi"})
+            http.post_json("http://hooks.example.test/in", {"text": "hi"})
 
 
 def test_an_error_body_is_bounded_in_the_stored_message(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -446,12 +444,12 @@ def test_an_error_body_is_bounded_in_the_stored_message(monkeypatch: pytest.Monk
     _install_stub_transport(monkeypatch, {url: (500, {}, b"x" * (2 * 1024 * 1024))})
 
     with pytest.raises(ValueError) as caught:
-        alerts_channels._post_json(url, {"text": "hi"})
+        http.post_json(url, {"text": "hi"})
 
     message = str(caught.value)
     prefix = "HTTP 500 from https://93.184.216.34: "
     assert message.startswith(prefix)
-    assert len(message) - len(prefix) <= alerts_channels._MAX_DETAIL_CHARS
+    assert len(message) - len(prefix) <= http._MAX_DETAIL_CHARS
     assert message.endswith("...")
 
 
@@ -463,7 +461,7 @@ def test_telegrams_description_still_names_the_problem(monkeypatch: pytest.Monke
     _install_stub_transport(monkeypatch, {url: (400, {}, body)})
 
     with pytest.raises(ValueError) as caught:
-        alerts_channels._post_json(url, {"text": "hi"})
+        http.post_json(url, {"text": "hi"})
 
     assert str(caught.value) == (
         "HTTP 400 from https://93.184.216.34: Bad Request: message is too long"
@@ -473,10 +471,10 @@ def test_telegrams_description_still_names_the_problem(monkeypatch: pytest.Monke
 
 def test_an_oversized_answer_counts_as_no_json(monkeypatch: pytest.MonkeyPatch) -> None:
     url = "https://93.184.216.34/hook"
-    huge = json.dumps({"id": "x" * alerts_channels._MAX_RESPONSE_BYTES}).encode()
+    huge = json.dumps({"id": "x" * http._MAX_RESPONSE_BYTES}).encode()
     _install_stub_transport(monkeypatch, {url: (200, {}, huge)})
 
-    assert alerts_channels._post_json_with_status(url, {"text": "hi"}) == (200, None)
+    assert http.post_json_with_status(url, {"text": "hi"}) == (200, None)
 
 
 # --------------------------------------------------------------------------- #

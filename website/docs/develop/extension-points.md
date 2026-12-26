@@ -194,8 +194,8 @@ Community instance.
 
 Besides the hooks and the registry above, the Enterprise package imports
 Community modules directly: models, schemas, services,
-`tripl.middleware.rate_limit`, `tripl.worker.db` and the alert channel
-helpers in `tripl/worker/tasks`. It pins a Community commit in its
+`tripl.middleware.rate_limit`, `tripl.worker.db` and the outbound senders
+in `tripl/outbound`. It pins a Community commit in its
 `COMMUNITY_REF` file, and its nightly CI runs against Community `main`.
 `backend/src/tripl/tests/test_extension_api_surface.py` lists the Community
 names it relies on, so renaming one fails Community's own CI: keep the old
@@ -206,6 +206,7 @@ Two of those helpers are public and meant for any extension:
 - `tripl.middleware.rate_limit`: `limiter_for` builds a token-bucket limiter,
   `enforce(limiter)` is a route dependency that answers `429`, and `allow` and
   `retry_after_for_key` check a limiter by hand, for an extension's own routes.
-- `tripl.worker.tasks.alerts_plain.send_plain_message` sends a plain message
+- `tripl.outbound.plain.send_plain_message` sends a plain message
   through any alert destination (Slack, Telegram, webhook, email, Jira, Linear,
-  PagerDuty or Microsoft Teams).
+  PagerDuty or Microsoft Teams). An email needs `relay`, the organization's
+  `app_settings_service.get_email_config_sync` result.

@@ -88,9 +88,12 @@ def _seed_variable_context(
 
 def _candidates(session: Session, config: ScanConfig) -> list[tuple[str, str]]:
     return metrics_catalog_sync._unfilled_json_path_candidates(
-        session,
-        project_id=config.project_id,
-        branch_id=None,
+        metrics_catalog_sync._branch_variables(
+            session, project_id=config.project_id, branch_id=None
+        ),
+        metrics_catalog_sync._observed_ranges(
+            session, project_id=config.project_id, branch_id=None
+        ),
         json_columns={"payload"},
     )
 
@@ -216,9 +219,11 @@ def test_scheduled_run_reports_sampler_progress_in_result_summary(
         config_id = str(config.id)
 
     set_adapter_factory(lambda ds: _sampling_warehouse())
-    monkeypatch.setattr(metrics, "analyze_cardinality", lambda *args, **kwargs: object())
     monkeypatch.setattr(
-        metrics,
+        metrics_catalog_sync, "analyze_cardinality", lambda *args, **kwargs: object()
+    )
+    monkeypatch.setattr(
+        metrics_catalog_sync,
         "generate_events",
         lambda *args, **kwargs: GenerationResult(columns_analyzed=1, variable_values_written=2),
     )
@@ -257,12 +262,12 @@ def test_replay_run_summary_does_not_gain_the_scheduled_sampler_keys(
 
     set_adapter_factory(lambda ds: _sampling_warehouse())
     monkeypatch.setattr(
-        metrics,
+        metrics_catalog_sync,
         "analyze_cardinality",
         lambda *args, **kwargs: pytest.fail("replay must not run cardinality analysis"),
     )
     monkeypatch.setattr(
-        metrics,
+        metrics_catalog_sync,
         "generate_events",
         lambda *args, **kwargs: pytest.fail("replay must not sync catalog events"),
     )

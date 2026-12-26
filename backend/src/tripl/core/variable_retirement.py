@@ -229,7 +229,7 @@ def is_json_derived(variable: Variable, json_columns: Collection[str]) -> bool:
     and the only difference between ``payload.user.plan`` and a Nested column's
     ``nested.col`` is what the warehouse says the base column is — which the
     catalog sync recorded as the FieldDefinition's type when it created it
-    (``generation._ensure_event_type_with_fields``). Second, the question this
+    (``worker.utils.event_types.ensure_event_type_with_fields``). Second, the question this
     answers is about the REWRITE hazard, not about the token: a scalar column's
     stored value can flip from ``${token}`` to a literal on the cardinality of
     one window (``event_plan.plan_column_meta`` sets ``is_low`` only on the

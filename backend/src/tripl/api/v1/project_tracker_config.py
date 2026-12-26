@@ -1,11 +1,12 @@
 from fastapi import APIRouter
 
+from tripl.api.audit import AuditDep
 from tripl.api.deps import OwnerUserDep, SessionDep
 from tripl.schemas.project_tracker_config import (
     ProjectTrackerConfigResponse,
     ProjectTrackerConfigUpdate,
 )
-from tripl.services import audit_service, project_tracker_config_service
+from tripl.services import project_tracker_config_service
 
 router = APIRouter(
     prefix="/projects/{slug}/tracker-config",
@@ -23,7 +24,8 @@ async def get_project_tracker_config(
 @router.patch("", response_model=ProjectTrackerConfigResponse)
 async def update_project_tracker_config(
     session: SessionDep,
-    current_user: OwnerUserDep,
+    _current_user: OwnerUserDep,
+    audit: AuditDep,
     slug: str,
     data: ProjectTrackerConfigUpdate,
 ) -> ProjectTrackerConfigResponse:
@@ -37,14 +39,10 @@ async def update_project_tracker_config(
     # NEVER audit the raw token — drop it from the recorded payload.
     audit_payload = data.model_dump(exclude_unset=True, exclude_none=True)
     audit_payload.pop("api_token", None)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="project_tracker_config.update",
-        target_type="project_tracker_config",
+    await audit(
+        "project_tracker_config.update",
         target_id=config.id,
         target_name=slug,
-        project_slug=slug,
         payload=audit_payload,
     )
     return config

@@ -26,11 +26,11 @@ from tripl.services._plan_merge_preview import (
     project_merged_event,
 )
 from tripl.services.plan_branch_conflicts import (
-    _EV_CHANGE_KEYS,
     conflicting_fields,
     merge_blocked_by,
     merge_blocking_conflicts,
 )
+from tripl.services.plan_entity_columns import CONFLICT_KEYS
 from tripl.services.plan_revision_service import build_plan_snapshot
 from tripl.tests._branch_session import _signed_in_as
 from tripl.tests._plan_branches import _approve_and_merge, _create_branch, _transition
@@ -458,7 +458,7 @@ def test_both_sides_reordering_keeps_main_order_and_no_conflict() -> None:
     assert preview.blocked is False
     assert preview.outcome == "unchanged"
     assert "order" not in conflicting_fields(
-        base["events"][0], main["events"][0], branch["events"][0], _EV_CHANGE_KEYS
+        base["events"][0], main["events"][0], branch["events"][0], CONFLICT_KEYS["event"]
     )
 
 
@@ -615,7 +615,7 @@ def test_conflicting_fields_agrees_with_the_gate(sides: tuple[dict, dict, dict])
     by_fields = {
         f"{o['event_type_name']}.{o['name']}"
         for b, o, t in zip(base["events"], main["events"], branch["events"], strict=True)
-        if conflicting_fields(b, o, t, _EV_CHANGE_KEYS)
+        if conflicting_fields(b, o, t, CONFLICT_KEYS["event"])
     }
     assert flagged == by_fields
 

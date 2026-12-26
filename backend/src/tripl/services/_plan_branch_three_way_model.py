@@ -16,15 +16,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from tripl.services.plan_branch_conflicts import (
-    _ET_CHANGE_KEYS,
-    _EV_CHANGE_KEYS,
-    _FD_CHANGE_KEYS,
-    _MF_CHANGE_KEYS,
-    _REL_CHANGE_KEYS,
-    _VAR_CHANGE_KEYS,
-    comparable_field,
-)
+from tripl.services.plan_branch_conflicts import comparable_field
+from tripl.services.plan_entity_columns import CONFLICT_KEYS
 
 PRESENCE_FIELD = "@presence"
 PRESENT = "present"
@@ -39,15 +32,6 @@ ENTITY_TYPES: tuple[str, ...] = (
     "event",
     "relation",
 )
-
-CHANGE_KEYS: dict[str, tuple[str, ...]] = {
-    "event_type": _ET_CHANGE_KEYS,
-    "field_definition": _FD_CHANGE_KEYS,
-    "event": _EV_CHANGE_KEYS,
-    "variable": _VAR_CHANGE_KEYS,
-    "meta_field": _MF_CHANGE_KEYS,
-    "relation": _REL_CHANGE_KEYS,
-}
 
 # Entities whose name is editable while the row stays the same row. For the
 # others the name is the identity, so another name is another entity.
@@ -202,7 +186,7 @@ def conflict_parent(entity_type: str, item: Mapping[str, Any]) -> str | None:
 
 
 def fields_of(entity_type: str) -> tuple[str, ...]:
-    keys = CHANGE_KEYS[entity_type]
+    keys = CONFLICT_KEYS[entity_type]
     return ("name", *keys) if entity_type in _RENAMEABLE else keys
 
 

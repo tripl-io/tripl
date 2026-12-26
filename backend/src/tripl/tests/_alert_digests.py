@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import html
 import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy.orm import Session, sessionmaker
 
+from tripl.alert_templates import ALERT_MESSAGE_FORMAT_PLAIN, ALERT_MESSAGE_FORMAT_SLACK_MRKDWN
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination
@@ -210,6 +212,13 @@ def _add_rule(session: Session, destination: AlertDestination, name: str) -> Ale
     return rule
 
 
+def slack_post(body: dict[str, object]) -> tuple[str, str]:
+    """A posted Slack body as ``(message, message format)``, its escaping undone."""
+    if body["mrkdwn"]:
+        return str(body["text"]), ALERT_MESSAGE_FORMAT_SLACK_MRKDWN
+    return html.unescape(str(body["text"])), ALERT_MESSAGE_FORMAT_PLAIN
+
+
 def _run_digest(
     monkeypatch: pytest.MonkeyPatch,
     factory: sessionmaker[Session],
@@ -223,13 +232,13 @@ def _run_digest(
 
     posts: list[tuple[str, str]] = []
 
-    def fake_slack(webhook_url: str, text: str, *, message_format: str) -> None:
+    def fake_post(url: str, body: dict[str, object]) -> None:
         if fail_with is not None:
             raise fail_with
-        posts.append((text, message_format))
+        posts.append(slack_post(body))
 
     set_worker_session_factory(factory)
-    monkeypatch.setattr(alerts_module, "_send_slack_message", fake_slack)
+    monkeypatch.setattr("tripl.outbound.http.post_json", fake_post)
     # The fixture stores a placeholder rather than a real encrypted webhook;
     # credential resolution is `send_alert_delivery`'s contract and is covered
     # there, so it is stubbed out of the way here.

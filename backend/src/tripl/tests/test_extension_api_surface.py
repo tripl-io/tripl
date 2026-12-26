@@ -29,13 +29,15 @@ _SERVER: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tripl.worker.schedules", ("CronSchedule", "IntervalSchedule", "ScheduleEntry")),
     ("tripl.services.demo_service", ("_new_demo_project", "_purge_audit_trail")),
     ("tripl.worker.db", ("_get_sync_session",)),
+    # The audit webhook's request.
+    ("tripl.outbound.safe_http", ("HttpResponse", "PrivateHostError", "check_https_url", "send")),
     # The escalation's destination step: the demo zero-egress check, then the
     # plain send the destination Test button uses.
-    ("tripl.worker.tasks.alerts", ("_assert_egress_allowed",)),
-    ("tripl.worker.tasks.alerts_plain", ("ChannelTarget", "PlainMessage", "send_plain_message")),
-    ("tripl.worker.tasks.alerts_teams", ("build_teams_plain_message",)),
+    ("tripl.services.alerting.guards", ("assert_egress_allowed",)),
+    ("tripl.outbound.plain", ("ChannelTarget", "PlainMessage", "send_plain_message")),
+    ("tripl.outbound.teams", ("build_teams_plain_message",)),
     (
-        "tripl.worker.tasks.alerts_pagerduty",
+        "tripl.outbound.pagerduty",
         ("PAGERDUTY_SOURCE", "PAGERDUTY_SUMMARY_MAX_CHARS", "first_app_link", "severity_of"),
     ),
     # An organization's SSO sign-in builds and finishes its OIDC flow with these.
@@ -64,9 +66,10 @@ _TEST_SEAMS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tripl.services.auth_service", ("_get_user_by_email",)),
     ("tripl.services.demo_service", ("_seed_demo_content",)),
     ("tripl.services.oidc.idp_http", ("_send",)),
-    ("tripl.services.safe_http", ("_WatchedHTTPSHandler",)),
+    ("tripl.outbound.safe_http", ("_WatchedHTTPSHandler",)),
     ("tripl.worker.tasks._demo_pause", ("is_demo_paused",)),
-    ("tripl.worker.tasks.alerts", ("_send_email_message", "_send_slack_message")),
+    ("tripl.outbound.http", ("post_json",)),
+    ("tripl.outbound.smtp", ("send",)),
 )
 
 # This package's test helpers, which Enterprise's suite imports.

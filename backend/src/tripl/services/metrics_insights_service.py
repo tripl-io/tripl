@@ -567,7 +567,7 @@ async def _attach_derived_fields(
 
     Three batched queries for the whole page — never one per signal. Same
     resolution the alert pipeline does for its candidates
-    (``alerting_service._build_scope_name_map``): event -> ``Event.name``,
+    (``alerting.candidates.build_alert_scope_names``): event -> ``Event.name``,
     event_type -> ``EventType.display_name``, metric -> the catalog metric's
     ``display_name``. ``project_total`` has no lookup (the scope IS the project)
     and stays NULL, as does any scope whose entity has been deleted — the FKs

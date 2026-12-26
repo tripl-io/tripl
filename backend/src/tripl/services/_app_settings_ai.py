@@ -13,11 +13,6 @@ from typing import TYPE_CHECKING, Any
 from tripl import tenancy
 from tripl.config import settings
 from tripl.services._app_settings_core import build_service_values
-from tripl.services.ai_defaults import (
-    DEFAULT_ALERT_EXPLANATION_SYSTEM_PROMPT,
-    DEFAULT_ASK_SYSTEM_PROMPT,
-    DEFAULT_DESCRIBE_SYSTEM_PROMPT,
-)
 
 if TYPE_CHECKING:
     from tripl.services._app_settings_sources import ResolvedSettings
@@ -61,14 +56,6 @@ AI_CONFIG_FIELDS = frozenset(f.name for f in fields(AiConfig)) - {
 }
 
 
-def default_ai_prompts() -> dict[str, str]:
-    return {
-        "describe_system_prompt": DEFAULT_DESCRIBE_SYSTEM_PROMPT,
-        "ask_system_prompt": DEFAULT_ASK_SYSTEM_PROMPT,
-        "alert_explanation_system_prompt": DEFAULT_ALERT_EXPLANATION_SYSTEM_PROMPT,
-    }
-
-
 def env_ai_config() -> AiConfig:
     return build_ai_config({})
 
@@ -81,20 +68,7 @@ def _ai_config_from(
     values: Mapping[str, Any], *, host_guard: bool = False, embedding_host_guard: bool = False
 ) -> AiConfig:
     config = AiConfig(
-        ai_enabled=bool(values["ai_enabled"]),
-        ai_base_url=str(values["ai_base_url"]),
-        ai_model=str(values["ai_model"]),
-        ai_api_key=str(values["ai_api_key"]),
-        ai_timeout_seconds=int(values["ai_timeout_seconds"]),
-        ai_max_output_tokens=int(values["ai_max_output_tokens"]),
-        describe_system_prompt=str(values["describe_system_prompt"]),
-        ask_system_prompt=str(values["ask_system_prompt"]),
-        alert_explanation_system_prompt=str(values["alert_explanation_system_prompt"]),
-        search_embeddings_enabled=bool(values["search_embeddings_enabled"]),
-        search_embedding_provider=str(values["search_embedding_provider"]),
-        search_embedding_model=str(values["search_embedding_model"]),
-        search_embedding_api_key=str(values["search_embedding_api_key"]),
-        search_embedding_base_url=str(values["search_embedding_base_url"]),
+        **{field: values[field] for field in AI_CONFIG_FIELDS},
         host_guard=host_guard,
         embedding_host_guard=embedding_host_guard,
     )
@@ -131,15 +105,6 @@ def disabled_ai_config() -> AiConfig:
     can reach the operator's provider (critique #19: fail closed in org scope).
     """
     return _without_credentials(env_ai_config())
-
-
-def ai_prompt_defaults() -> dict[str, str]:
-    """The built-in system prompts, before any stored override."""
-    return {
-        "describe_system_prompt": DEFAULT_DESCRIBE_SYSTEM_PROMPT,
-        "ask_system_prompt": DEFAULT_ASK_SYSTEM_PROMPT,
-        "alert_explanation_system_prompt": DEFAULT_ALERT_EXPLANATION_SYSTEM_PROMPT,
-    }
 
 
 def ai_config_for(resolved: ResolvedSettings) -> AiConfig:

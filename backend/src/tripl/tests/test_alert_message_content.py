@@ -64,6 +64,7 @@ from tripl.alert_templates import (
     build_drift_line,
     get_default_items_template,
 )
+from tripl.crypto import encrypt_value
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.alert_rule import AlertRule
@@ -75,6 +76,7 @@ from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.services import app_settings_service
 from tripl.services.alerting_rendering import render_firings_message
+from tripl.tests._alert_digests import slack_post
 from tripl.tests._alert_messages import (
     _BUCKET,
     _NOW,
@@ -99,6 +101,7 @@ _EVENT_ID = uuid.UUID("c36b3ba0-0000-4000-8000-00000000165a")
 # digest module at patch time, by which point it is fully imported, rather than
 # naming it in the import block above.
 _DIGEST = "tripl.worker.tasks.alerts_digest"
+_SLACK_WEBHOOK = "https://hooks.slack.com/services/T00000000/B00000000/abcdefghijklmnop"
 
 
 # The scopes that put anything in ${drift_line}, with the fields each one packs
@@ -362,11 +365,11 @@ def test_the_release_line_names_the_rollout_window_on_both_sides() -> None:
     did not, so this test used to render the send's half alone. A fix
     ended that alongside it: the replay loads ``ReleaseRegression``
     rows, which record both ends of the overlap, and the firing carries the
-    start through ``alerting_rendering._drift_facts``. The clause is an equality
+    start through ``alerting_rendering.drift_facts``. The clause is an equality
     now. The cases above still leave the window unset on both sides — nothing
     there would notice it going missing — which is why this one stays separate.
 
-    Remove ``window_from=firing.window_from`` from ``_drift_facts`` and that
+    Remove ``window_from=line.window_from`` from ``drift_facts`` and that
     equality reddens on its own: the delivered side keeps "over the 51h rollout
     overlap" and the preview drops it, because
     ``alert_templates._format_window_span`` is written to return None rather
@@ -605,7 +608,7 @@ def _seed_egress_project(
         type=AlertDestinationType.slack.value,
         name=f"{name} Slack",
         enabled=True,
-        webhook_url_encrypted="fake-secret",
+        webhook_url_encrypted=encrypt_value(_SLACK_WEBHOOK),
     )
     add_parents_first(session, [project, destination])
     session.commit()
@@ -635,8 +638,8 @@ def _add_overdue_deprecated_event(session: Session, project: Project, *, name: s
     session.commit()
 
 
-def _capture_digest_sends(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
-    """Record (project name, message) at the CHANNEL, one level below the guard.
+def _capture_digest_sends(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Record the message at the TRANSPORT, one level below the guard.
 
     The tests in test_deprecated_sunset_check.py stub the module-local
     ``_send_digest_to_destination`` wrapper, which is where the egress guard now
@@ -644,21 +647,13 @@ def _capture_digest_sends(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, st
     channel function that wrapper delegates to leaves the guard in the path and
     still stops anything at the socket.
     """
-    sends: list[tuple[str, str]] = []
+    sends: list[str] = []
 
-    def fake_transport(
-        *,
-        destination: AlertDestination,
-        message: str,
-        project: Project,
-        email_config: object,
-        send_slack_message: object,
-        send_email_message: object,
-        subject_title: str = "Weekly tripl digest",
-    ) -> None:
-        sends.append((project.name, message))
+    def fake_post(url: str, body: dict[str, object]) -> None:
+        sends.append(slack_post(body)[0])
 
-    monkeypatch.setattr(f"{_DIGEST}._channel_send_digest_to_destination", fake_transport)
+    monkeypatch.setattr("tripl.outbound.http.reject_private_target", lambda _url, *, field: None)
+    monkeypatch.setattr("tripl.outbound.http.post_json", fake_post)
     return sends
 
 
@@ -687,8 +682,8 @@ def test_the_weekly_digest_never_reaches_a_demo_projects_slack(
     result = send_weekly_plan_digest.run()
 
     assert result == {"destinations_checked": 1, "sent": 1, "failed": 0}
-    assert [project_name for project_name, _ in sends] == ["Checkout"]
-    assert sends[0][1].startswith("Weekly tripl digest for Checkout")
+    assert len(sends) == 1
+    assert sends[0].startswith("Weekly tripl digest for Checkout")
 
 
 def test_the_sunset_alert_never_reaches_a_demo_projects_slack(
@@ -715,10 +710,10 @@ def test_the_sunset_alert_never_reaches_a_demo_projects_slack(
     result = check_deprecated_sunset_events.run()
 
     assert result == {"destinations_checked": 1, "sent": 1, "failed": 0}
-    assert [project_name for project_name, _ in sends] == ["Checkout"]
-    assert "app:old_purchase" in sends[0][1]
+    assert len(sends) == 1
+    assert "app:old_purchase" in sends[0]
     # The demo's own overdue event must not even be quoted to the real project.
-    assert "demo:old_signup" not in sends[0][1]
+    assert "demo:old_signup" not in sends[0]
 
 
 def test_the_digest_send_helper_refuses_a_demo_project_on_its_own(
@@ -747,6 +742,7 @@ def test_the_digest_send_helper_refuses_a_demo_project_on_its_own(
             message="Weekly tripl digest for Demo",
             project=demo,
             email_config=email_config,
+            subject_title="Digest",
         )
 
     assert sends == []
@@ -760,7 +756,7 @@ def test_the_backstop_refuses_egress_rather_than_refusing_demos(
 
     A ``demo_sink`` is the one destination a demo project may own and it has no
     outside to reach — it records locally — so the guard admits it by type
-    rather than by project (models/alert_destination.py, ``_assert_egress_allowed``).
+    rather than by project (models/alert_destination.py, ``assert_egress_allowed``).
     The refusal above is equally satisfied by a blanket ``if project.is_demo:
     raise``, which would read as a stricter version of the same fix and would
     instead lock a future digest-shaped task out of the only sink a demo has.
@@ -783,11 +779,14 @@ def test_the_backstop_refuses_egress_rather_than_refusing_demos(
 
     sends = _capture_digest_sends(monkeypatch)
 
-    _send_digest_to_destination(
-        destination=sink,
-        message="Weekly tripl digest for Demo",
-        project=demo,
-        email_config=email_config,
-    )
+    # Refused by the send for having no outside channel, not by the guard.
+    with pytest.raises(ValueError, match="Unsupported destination type demo_sink"):
+        _send_digest_to_destination(
+            destination=sink,
+            message="Weekly tripl digest for Demo",
+            project=demo,
+            email_config=email_config,
+            subject_title="Digest",
+        )
 
-    assert sends == [("Demo", "Weekly tripl digest for Demo")]
+    assert sends == []

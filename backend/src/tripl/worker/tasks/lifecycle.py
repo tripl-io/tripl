@@ -33,12 +33,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tripl.core.bucketing import to_utc
+from tripl.core.id_chunks import chunked
 from tripl.models.event import Event, EventStatus
 from tripl.models.event_metric import EventMetric
 from tripl.models.lifecycle_finding import LifecycleFinding, LifecycleFindingKind
 from tripl.models.plan_branch import BranchKind, PlanBranch
 from tripl.models.scan_config import ScanConfig
-from tripl.services._id_chunks import chunked
 from tripl.services.active_org_scope import in_active_org
 from tripl.services.lifecycle_rules import (
     SUCCESSOR_SILENCE_WINDOW,

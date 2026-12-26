@@ -324,36 +324,10 @@ def test_bucketed_aggregate_analyzes(
     measure: str | None,
 ) -> None:
     adapter, client = bq
-    adapter.get_time_bucketed_aggregate(
-        BASE, "ts", "1h", aggregation, measure, [], [], None, FROM_TIME, TO_TIME
+    adapter.get_time_bucketed_multi_aggregate(
+        BASE, "ts", "1h", [AggregateSpec("_value", aggregation, measure)], FROM_TIME, TO_TIME
     )
     _assert_analyzes(bq_analyze, client, f"bucketed_aggregate[{aggregation.value}]")
-
-
-@pytest.mark.parametrize("values_limit", [None, 3])
-def test_aggregate_breakdown_analyzes(
-    bq: tuple[BigQueryAdapter, _CapturingClient],
-    bq_analyze: Callable[[str], str | None],
-    values_limit: int | None,
-) -> None:
-    # values_limit drives the top-values probe AND the Other-folding CASE/IN form, so
-    # both statements land in the capture and both are analyzed.
-    adapter, client = bq
-    adapter.get_time_bucketed_aggregate_breakdown(
-        BASE,
-        "ts",
-        "1d",
-        MetricAggregation.sum,
-        "amount",
-        "event_name",
-        ["event_name"],
-        [],
-        None,
-        FROM_TIME,
-        TO_TIME,
-        values_limit=values_limit,
-    )
-    _assert_analyzes(bq_analyze, client, f"aggregate_breakdown[values_limit={values_limit}]")
 
 
 @pytest.mark.parametrize("time_column", _TIME_COLUMNS)
@@ -515,19 +489,10 @@ def test_repeated_leaf_of_a_struct_analyzes(
     # `props.tags` is ARRAY<STRING> — a REPEATED leaf. TO_JSON_STRING renders it as
     # the JSON array ClickHouse would return, which makes it a groupable STRING.
     adapter, client = bq
-    adapter.get_time_bucketed_aggregate(
-        BASE,
-        "ts",
-        "1d",
-        MetricAggregation.count,
-        None,
-        ["event_name"],
-        ["props"],
-        {"props": ["tags"]},
-        FROM_TIME,
-        TO_TIME,
+    adapter.get_time_bucketed_counts(
+        BASE, "ts", "1d", ["event_name"], ["props"], {"props": ["tags"]}, FROM_TIME, TO_TIME
     )
-    _assert_analyzes(bq_analyze, client, "bucketed_aggregate[repeated struct leaf]")
+    _assert_analyzes(bq_analyze, client, "bucketed_counts[repeated struct leaf]")
 
 
 def test_path_under_a_repeated_struct_is_refused_before_it_becomes_sql(

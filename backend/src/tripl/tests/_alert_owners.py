@@ -34,6 +34,7 @@ from tripl.models.project_member import ProjectMember
 from tripl.models.scan_config import ScanConfig
 from tripl.models.user import User
 from tripl.services import app_settings_service
+from tripl.tests._alert_digests import slack_post
 from tripl.tests._members import persisted_member_user
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks import alert_owner_notify, alerts
@@ -238,13 +239,10 @@ def harness(
         alerts, "_resolve_slack_webhook", lambda destination: "https://hooks.slack.com/x"
     )
     monkeypatch.setattr(
-        alerts,
-        "_send_slack_message",
-        lambda url, text, *, message_format: recorded.slack.append(text),
+        "tripl.outbound.http.post_json",
+        lambda _url, body: recorded.slack.append(slack_post(body)[0]),
     )
-    monkeypatch.setattr(
-        alerts, "_send_email_message", lambda **kwargs: recorded.emails.append(kwargs)
-    )
+    monkeypatch.setattr("tripl.outbound.smtp.send", lambda **kwargs: recorded.emails.append(kwargs))
     monkeypatch.setattr(
         app_settings_service, "get_email_config_sync", lambda *_a, **_k: _email_config()
     )
@@ -422,5 +420,5 @@ def api_mail(
         return _email_config()
 
     monkeypatch.setattr(app_settings_service, "get_email_config", config)
-    monkeypatch.setattr(alerts, "_send_email_message", lambda **kwargs: sent.append(kwargs))
+    monkeypatch.setattr("tripl.outbound.smtp.send", lambda **kwargs: sent.append(kwargs))
     return sent

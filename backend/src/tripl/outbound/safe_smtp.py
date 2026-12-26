@@ -5,7 +5,7 @@ An organization's own SMTP host (a guarded host, see
 handing it to ``smtplib`` is check-then-connect: smtplib resolves the name
 again, so a short-TTL name can answer publicly for the check and with an
 internal address for the connection. Here the name is resolved once, every
-address it gives is vetted (:func:`tripl.services.safe_http.public_address`),
+address it gives is vetted (:func:`tripl.outbound.safe_http.public_address`),
 and the socket is opened to the vetted address. The SMTP conversation, the TLS
 server name (SNI) and the certificate check stay on the configured name, and
 the certificate IS checked, for implicit TLS and STARTTLS alike: smtplib's own
@@ -23,7 +23,7 @@ import smtplib
 import socket
 import ssl
 
-from tripl.services.safe_http import Deadline, public_address
+from tripl.outbound.safe_http import Deadline, public_address
 
 
 class PinnedSMTP(smtplib.SMTP):

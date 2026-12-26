@@ -140,7 +140,6 @@ class DialectSqlAdapter(BaseAdapter):
     def _new_params(self) -> ValueBinder:
         """A fresh binder for one statement's values."""
 
-    @override
     @abc.abstractmethod
     def _quote_ident(self, name: str) -> str:
         """``name`` as a quoted identifier that matches exactly."""
@@ -524,43 +523,6 @@ class DialectSqlAdapter(BaseAdapter):
         decoded = self._decode_rows(rows, offset=0, reg_cols=reg_cols, json_cols=json_cols)
         return reg_cols, json_cols, json_value_names, decoded
 
-    def _bucketed(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
-        time_from: datetime,
-        time_to: datetime,
-        value_sql: str,
-        limit: int,
-        label: str,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        """The shared body of the bucketed count and the bucketed aggregate."""
-        self._ensure_column_types(base_query)
-        bucket_expr = self._bucket_expression(time_column, interval)
-        where_clause = self._time_window_where_clause(time_column, time_from, time_to)
-        reg_cols = [self._validate_column(c) for c in regular_columns]
-        json_cols = [self._validate_column(c) for c in json_columns]
-        from_sql, alias_by_name, json_value_names = self._nested_source(
-            base_query, where_clause, json_cols, json_value_paths or {}
-        )
-        nested_select, nested_group = self._nested_select_group(
-            [*json_cols, *json_value_names], alias_by_name
-        )
-        quoted_regular = [self._quote_ident(c) for c in reg_cols]
-        select_parts = [f"{bucket_expr} AS _bucket", *quoted_regular, *nested_select, value_sql]
-        group_parts = [*self._group_keys("_bucket"), *quoted_regular, *nested_group]
-        sql = (
-            f"SELECT {', '.join(select_parts)} FROM {from_sql} "
-            f"GROUP BY {', '.join(group_parts)} ORDER BY _bucket LIMIT {int(limit)}"
-        )
-        rows = self._timed(label, sql)
-        decoded = self._decode_rows(rows, offset=1, reg_cols=reg_cols, json_cols=json_cols)
-        return [*reg_cols, *json_cols], json_value_names, self._utc_bucket_rows(decoded)
-
     def get_time_bucketed_counts(
         self,
         base_query: str,
@@ -573,48 +535,32 @@ class DialectSqlAdapter(BaseAdapter):
         time_to: datetime,
         limit: int = 100000,
     ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        return self._bucketed(
-            base_query,
-            time_column,
-            interval,
-            regular_columns,
-            json_columns,
-            json_value_paths,
-            time_from,
-            time_to,
+        self._ensure_column_types(base_query)
+        bucket_expr = self._bucket_expression(time_column, interval)
+        where_clause = self._time_window_where_clause(time_column, time_from, time_to)
+        reg_cols = [self._validate_column(c) for c in regular_columns]
+        json_cols = [self._validate_column(c) for c in json_columns]
+        from_sql, alias_by_name, json_value_names = self._nested_source(
+            base_query, where_clause, json_cols, json_value_paths or {}
+        )
+        nested_select, nested_group = self._nested_select_group(
+            [*json_cols, *json_value_names], alias_by_name
+        )
+        quoted_regular = [self._quote_ident(c) for c in reg_cols]
+        select_parts = [
+            f"{bucket_expr} AS _bucket",
+            *quoted_regular,
+            *nested_select,
             f"{self._COUNT}(*) AS _cnt",
-            limit,
-            "bucketed",
+        ]
+        group_parts = [*self._group_keys("_bucket"), *quoted_regular, *nested_group]
+        sql = (
+            f"SELECT {', '.join(select_parts)} FROM {from_sql} "
+            f"GROUP BY {', '.join(group_parts)} ORDER BY _bucket LIMIT {int(limit)}"
         )
-
-    def get_time_bucketed_aggregate(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        agg_fn: MetricAggregation,
-        measure_column: str | None,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
-        time_from: datetime,
-        time_to: datetime,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        value_sql = f"{self._aggregate_value_sql(agg_fn, measure_column)} AS _value"
-        return self._bucketed(
-            base_query,
-            time_column,
-            interval,
-            regular_columns,
-            json_columns,
-            json_value_paths,
-            time_from,
-            time_to,
-            value_sql,
-            limit,
-            "bucketed aggregate",
-        )
+        rows = self._timed("bucketed", sql)
+        decoded = self._decode_rows(rows, offset=1, reg_cols=reg_cols, json_cols=json_cols)
+        return [*reg_cols, *json_cols], json_value_names, self._utc_bucket_rows(decoded)
 
     def _fold(self, params: ValueBinder, raw_expr: str, top_values: list[str]) -> tuple[str, str]:
         """``(value, is_other)``: ``raw_expr`` where it is a kept value, else ``'Other'``."""
@@ -648,72 +594,6 @@ class DialectSqlAdapter(BaseAdapter):
             base_query, time_column, [breakdown], time_from, time_to, max(values_limit - 1, 0)
         ).get(breakdown, [])
         return self._fold(params, raw_expr, top_values)
-
-    def get_time_bucketed_aggregate_breakdown(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        agg_fn: MetricAggregation,
-        measure_column: str | None,
-        breakdown_column: str,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
-        time_from: datetime,
-        time_to: datetime,
-        values_limit: int | None = None,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        self._ensure_column_types(base_query)
-        reg_cols = [self._validate_column(c) for c in regular_columns]
-        json_cols = [self._validate_column(c) for c in json_columns]
-        breakdown = self._validate_column(breakdown_column)
-        if breakdown not in reg_cols:
-            msg = f"Breakdown column must be a scalar column: {breakdown}"
-            raise ValueError(msg)
-        value_sql = self._aggregate_value_sql(agg_fn, measure_column)
-
-        params = self._new_params()
-        breakdown_expr, is_other_expr = self._breakdown_value_exprs(
-            params, base_query, time_column, breakdown, time_from, time_to, values_limit
-        )
-        bucket_expr = self._bucket_expression(time_column, interval)
-        where_clause = self._time_window_where_clause(time_column, time_from, time_to)
-        from_sql, alias_by_name, json_value_names = self._nested_source(
-            base_query, where_clause, json_cols, json_value_paths or {}
-        )
-        select_parts = [
-            f"{bucket_expr} AS _bucket",
-            f"{breakdown_expr} AS _breakdown_value",
-            f"{is_other_expr} AS _is_other",
-        ]
-        group_parts = self._group_keys("_bucket", "_breakdown_value", "_is_other")
-        for c in reg_cols:
-            if c == breakdown:
-                # The FOLDED value in the breakdown's own slot, and never a
-                # grouping key of its own: see
-                # BaseAdapter.get_time_bucketed_aggregate_breakdown. The fold is
-                # repeated rather than the alias reused; it is the very
-                # expression ``_breakdown_value`` groups by.
-                select_parts.append(f"{breakdown_expr} AS {self._quote_ident(c)}")
-            else:
-                select_parts.append(self._quote_ident(c))
-                group_parts.append(self._quote_ident(c))
-        nested_select, nested_group = self._nested_select_group(
-            [*json_cols, *json_value_names], alias_by_name
-        )
-        select_parts.extend(nested_select)
-        group_parts.extend(nested_group)
-        select_parts.append(f"{value_sql} AS _value")
-        sql = (
-            f"SELECT {', '.join(select_parts)} FROM {from_sql} "
-            f"GROUP BY {', '.join(group_parts)} "
-            f"ORDER BY _bucket, _breakdown_value LIMIT {int(limit)}"
-        )
-        rows = self._timed("bucketed aggregate breakdown", sql, params)
-        decoded = self._decode_rows(rows, offset=3, reg_cols=reg_cols, json_cols=json_cols)
-        return [*reg_cols, *json_cols], json_value_names, self._utc_bucket_rows(decoded)
 
     def _spec_aggregate_sql(self, spec: AggregateSpec) -> str:
         """One (optionally conditional) aggregate, under the NULL-means-gap rule.

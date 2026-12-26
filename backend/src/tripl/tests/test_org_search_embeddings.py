@@ -42,7 +42,8 @@ from tripl.models.organization import DEFAULT_ORG_ID, Organization
 from tripl.models.plan_branch import PlanBranch
 from tripl.models.project import Project
 from tripl.models.search_document import SearchDocument
-from tripl.services import app_settings_service, embedding_service, org_settings_service, safe_http
+from tripl.outbound import safe_http
+from tripl.services import app_settings_service, embedding_service, org_settings_service
 from tripl.services._search_documents import DOCUMENT_BUILDER_VERSION
 from tripl.services.app_settings_service import ai_config_for, resolve_settings
 from tripl.services.embedding_service import embedding_provenance

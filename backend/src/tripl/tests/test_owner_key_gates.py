@@ -14,7 +14,6 @@ exception is that it stays short and reviewed.
 from typing import Any
 
 import pytest
-from fastapi.routing import APIRoute
 from httpx import ASGITransport, AsyncClient
 
 from tripl.api.deps import (
@@ -30,6 +29,7 @@ from tripl.api.deps import (
 from tripl.main import app
 from tripl.tests._members import add_member_by_slug
 from tripl.tests._rbac_accounts import MIN_API_ROUTES
+from tripl.tests._route_gates import gate_calls
 from tripl.tests.test_rbac import iter_api_routes
 from tripl.worker.tasks import metrics
 
@@ -97,24 +97,6 @@ ORG_ADMIN_SESSION_ONLY_ROUTES = {
 SETTINGS_ADMIN_ROUTES = {"GET /api/v1/settings/ai/defaults"}
 
 
-def _gate_calls(route: APIRoute) -> set[Any]:
-    """Every dependency in a route's tree, not only the ones declared on it.
-
-    ``route.dependant.dependencies`` is direct children only, so a gate reached
-    through one wrapper dependency would be invisible — and the enumeration below
-    would report the widened gate as unused while a route quietly used it.
-    """
-    calls: set[Any] = set()
-
-    def walk(dependant: Any) -> None:
-        for sub in dependant.dependencies:
-            calls.add(sub.call)
-            walk(sub)
-
-    walk(route.dependant)
-    return calls
-
-
 def _routes_carrying(gate: Any) -> set[str]:
     routes = iter_api_routes()
     # ``iter_api_routes`` descends ``original_router`` because a naive walk of
@@ -125,7 +107,7 @@ def _routes_carrying(gate: Any) -> set[str]:
         f"{method} {path}"
         for path, route in routes
         for method in sorted(route.methods or set())
-        if gate in _gate_calls(route)
+        if gate in gate_calls(route)
     }
 
 

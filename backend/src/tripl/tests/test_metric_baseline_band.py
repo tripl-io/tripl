@@ -577,14 +577,13 @@ def pg_session_factory() -> Iterator[sessionmaker[Session]]:
 
 
 @pytest.mark.postgres
-def test_baseline_upsert_resolves_its_constraint_on_postgres(
+def test_baseline_upsert_resolves_its_unique_key_on_postgres(
     pg_session_factory: sessionmaker[Session],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """``ON CONFLICT ON CONSTRAINT uq_metric_baseline_scope_bucket`` on real PostgreSQL.
+    """The conflict target infers ``uq_metric_baseline_scope_bucket`` on real PostgreSQL.
 
-    SQLite takes the ``index_elements`` branch, so only this proves the PG
-    branch names a constraint that exists. The delete that precedes the insert
+    The delete that precedes the insert
     normally empties the window first; it is neutralised on the second call so
     the insert genuinely collides and the DO UPDATE branch has to run.
     """
@@ -614,7 +613,7 @@ def test_baseline_upsert_resolves_its_constraint_on_postgres(
         ] * 4
 
         # A no-op in place of the window delete: the rows stay, so every insert conflicts.
-        monkeypatch.setattr(metrics_detect, "delete", lambda model: select(model).limit(0))
+        monkeypatch.setattr(metrics_detect, "delete_window", lambda *args: 0)
         replace(250.0)
         session.expire_all()
 

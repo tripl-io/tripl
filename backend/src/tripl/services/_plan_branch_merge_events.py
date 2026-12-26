@@ -40,7 +40,13 @@ from tripl.services._plan_branch_merge_state import (
 )
 from tripl.services._plan_merge_slots import merge_slots
 from tripl.services.event_photo_service import PHOTO_KIND_PHOTO, BlobRef
-from tripl.services.plan_branch_conflicts import _ET_CHANGE_KEYS, main_keeps
+from tripl.services.plan_branch_conflicts import main_keeps
+from tripl.services.plan_entity_columns import (
+    CONFLICT_KEYS,
+    columns_from_row,
+    columns_to_merge,
+    copied,
+)
 from tripl.services.scan_config_lookup import (
     event_type_binding_conflict_detail,
     scan_configs_binding_event_types,
@@ -124,7 +130,7 @@ async def apply_event_types(ctx: MergeContext) -> MergedEventTypes:
             # 3-way per-field merge. Falls back to branch-wins when no base
             # snapshot is available (legacy path).
             b_dict = base_et_by_name.get(name)
-            for field in _ET_CHANGE_KEYS:
+            for field in CONFLICT_KEYS["event_type"]:
                 choice = resolutions.get(("event_type", name, field))
                 if choice == "ours":
                     continue
@@ -153,11 +159,7 @@ async def apply_event_types(ctx: MergeContext) -> MergedEventTypes:
                     id=uuid.uuid4(),
                     project_id=project_id,
                     branch_id=main_branch_id,
-                    name=b_et.name,
-                    display_name=b_et.display_name,
-                    description=b_et.description,
-                    color=b_et.color,
-                    order=b_et.order,
+                    **columns_from_row("event_type", b_et),
                 )
             )
     removed_main_ets = [
@@ -385,17 +387,8 @@ async def apply_events(  # noqa: C901
     # them can pick a different namesake than the attribute writes did.
     landings: list[tuple[Event, Event, dict[str, Any] | None]] = []
     doomed_main_events: list[Event] = []
-    event_attrs = (
-        "source_name",
-        "title",
-        "description",
-        "sunset_at",
-        "order",
-        "owner_id",
-        "reviewed",
-        "metric_breakdown_columns",
-        "required_presence_threshold",
-    )
+    # The status only ever moves forward, so it is merged on its own below.
+    event_columns = columns_to_merge("event", apart=("status",))
     for slot in event_slots.slots:
         m_ev, b_ev, base_event = slot.main, slot.branch, slot.base
         if m_ev is None:
@@ -417,14 +410,12 @@ async def apply_events(  # noqa: C901
             m_ev.name = b_ev.name
         landings.append((b_ev, m_ev, base_event))
         branch_event_snapshot = branch_event_snapshot_by_id[str(b_ev.id)]
-        for attr in event_attrs:
+        for column in event_columns:
+            attr = column.name
             if main_keeps(attr, base_event, getattr(m_ev, attr)):
                 continue
             if base_event is None or branch_event_snapshot.get(attr) != base_event.get(attr):
-                branch_value = getattr(b_ev, attr)
-                if attr == "metric_breakdown_columns":
-                    branch_value = list(branch_value or [])
-                setattr(m_ev, attr, branch_value)
+                setattr(m_ev, attr, copied(column, getattr(b_ev, attr)))
         if base_event is None or branch_event_snapshot.get("status") != base_event.get("status"):
             b_status = _ES(b_ev.status)
             m_status = _ES(m_ev.status)
@@ -476,18 +467,8 @@ async def apply_events(  # noqa: C901
             project_id=project_id,
             branch_id=main_branch_id,
             event_type_id=main_et_name_to_id[et_name],
-            name=b_ev.name,
-            title=b_ev.title,
-            source_name=b_ev.source_name,
-            description=b_ev.description,
-            order=b_ev.order,
-            status=b_ev.status,
-            sunset_at=b_ev.sunset_at,
             last_seen_at=b_ev.last_seen_at,
-            metric_breakdown_columns=list(b_ev.metric_breakdown_columns or []),
-            required_presence_threshold=b_ev.required_presence_threshold,
-            owner_id=b_ev.owner_id,
-            reviewed=b_ev.reviewed,
+            **columns_from_row("event", b_ev),
             # superseded_by_event_id is deliberately absent: the value on
             # the branch row is a BRANCH event id, meaningless on main.
             # ``_translate_successors``, after the flush below, sets it.
@@ -564,8 +545,8 @@ def _translate_successors(
 ) -> None:
     """The successor pointer, translated rather than copied.
 
-    ``apply_events``' ``event_attrs`` copies raw ORM values, which for this
-    column would write a BRANCH event id onto a main row; the snapshot carries
+    The columns ``apply_events`` writes are copied from the ORM row, which for
+    this one would write a BRANCH event id onto a main row; the snapshot carries
     the successor as a natural key for exactly that reason, so the branch's own
     pointer is re-resolved against main here — through the landings, so a
     successor with a namesake resolves to the main row ITS copy landed on rather

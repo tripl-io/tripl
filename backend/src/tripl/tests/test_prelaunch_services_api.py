@@ -24,6 +24,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl import extensions
+from tripl.core.id_chunks import chunked
 from tripl.main import app
 from tripl.models.domain_enums import MetricKind, enum_text
 from tripl.schemas.alerting import AlertRuleCreate, AlertRuleUpdate
@@ -53,7 +54,6 @@ from tripl.services._alerting_cursors import (
     encode_inbox_cursor,
     encode_notification_cursor,
 )
-from tripl.services._id_chunks import chunked
 from tripl.services.project_lookup import PROJECT_NOT_FOUND
 from tripl.tests.conftest import TestSessionLocal
 

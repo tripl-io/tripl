@@ -25,6 +25,7 @@ from sqlalchemy import delete, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.core import safe_regex
+from tripl.core.id_chunks import chunked
 from tripl.core.name_template import NAME_FORMAT_PATTERN, apply_name_format, format_keys
 from tripl.models.event import Event
 from tripl.models.project import Project
@@ -39,7 +40,6 @@ from tripl.schemas.search import (
     SearchVariantGroup,
 )
 from tripl.services import app_settings_service, docs_access
-from tripl.services._id_chunks import chunked
 from tripl.services._search_documents import (
     DOCUMENT_BUILDER_VERSION,
     BuiltDocument,

@@ -27,6 +27,7 @@ from tripl.services.plan_branch_service import (
     _resolve_project,
     ensure_main_branch_id,
 )
+from tripl.services.plan_entity_columns import CONFLICT_KEYS
 from tripl.services.plan_revision_service import (
     PLAN_SNAPSHOT_VERSION,
     build_plan_snapshot,
@@ -48,75 +49,12 @@ if TYPE_CHECKING:
 # apply theirs onto main *by natural key* — matched event_types/events keep
 # their live ids, so attached runtime rows (metrics/photos/alerts) survive.
 
-_ET_CHANGE_KEYS = ("display_name", "description", "color", "order")
-_FD_CHANGE_KEYS = (
-    "display_name",
-    "field_type",
-    "is_required",
-    "enum_options",
-    "description",
-    "order",
-    "sensitivity",
-    "contract_required_max_null_rate",
-    "contract_regex",
-    "contract_min_value",
-    "contract_max_value",
-    "contract_max_bad_rate",
-)
-_EV_CHANGE_KEYS = (
-    "source_name",
-    # `title` is here for the same reason `description` is: it is authored text
-    # that two people can write differently. It was added to the event and to
-    # the DIFF's key list without reaching this one, so a title edited on both
-    # sides merged silently, one side winning with nothing reported.
-    "title",
-    "description",
-    "status",
-    "sunset_at",
-    # Serialized as a natural key, not a uuid — see the snapshot builder.
-    "superseded_by",
-    "order",
-    "owner_id",
-    "reviewed",
-    "metric_breakdown_columns",
-    "required_presence_threshold",
-    "field_values",
-    "meta_values",
-    "tags",
-    "photos",
-)
-_VAR_CHANGE_KEYS = (
-    "source_name",
-    "variable_type",
-    "description",
-    "allowed_values",
-    "bindings",
-    "excluded_from_scans",
-    "event_value_overrides",
-)
-# No ``json_schema`` key above: ``comparable_field`` folds it into
-# ``variable_type``, so the type is compared, conflicted on and resolved as one
-# value. Two keys let main's retype and the branch's new schema pass as edits
-# to different fields and land as a pair that contradicts itself.
-_MF_CHANGE_KEYS = (
-    "display_name",
-    "field_type",
-    "is_required",
-    "allow_multiple",
-    "enum_options",
-    "default_value",
-    "link_template",
-    "order",
-    "sensitivity",
-)
-_REL_CHANGE_KEYS = ("relation_type", "description")
-
 MAIN_WINS_FIELDS: frozenset[str] = frozenset({"order"})
 """Fields no one is asked about: where both sides changed one, main's stands.
 
 ``order`` is catalog position — cosmetic, and left out of the plan diff for
 that reason. A move made on one side only still lands either way. It stays in
-the change keys above all the same: "Update from main" writes main's reorders
+``CONFLICT_KEYS`` all the same: "Update from main" writes main's reorders
 onto the branch only for fields it compares, a main-only reorder is still what
 makes a branch behind, and an event-type reorder on the branch still asks its
 owner. Every place that would otherwise turn a both-sides change of one of
@@ -167,7 +105,7 @@ def comparable_field(item: dict[str, Any], field: str) -> Any:
     value = item.get(field)
     if field == "variable_type":
         # A variable's type is ``variable_type`` refined by ``json_schema``:
-        # one value in two columns (see ``_VAR_CHANGE_KEYS``).
+        # one value in two columns (see ``PLAN_ENTITY_FIELDS``).
         return {"variable_type": value, "json_schema": item.get("json_schema")}
     if field != "photos" or not isinstance(value, list):
         return value
@@ -313,7 +251,7 @@ def detect_field_conflicts(
     ``_field_conflicts_event_type`` is the slice of these an inline choice
     settles at merge; ``merge_blocking_conflicts`` refuses on the rest.
     """
-    # Local import: the three-way module reads this module's change keys.
+    # Local import: the three-way module imports this one.
     from tripl.services._plan_branch_three_way import plan_three_way
 
     return plan_three_way(base, main, branch, origins_complete=origins_complete).rows
@@ -343,7 +281,7 @@ def merge_blocking_conflicts(
     the merge preview: every overlap of the three-way plan that is not an
     event-type field conflict, which the inline resolutions settle instead.
     """
-    # Local import: the three-way module reads this module's change keys.
+    # Local import: the three-way module imports this one.
     from tripl.services._plan_branch_three_way import plan_three_way
 
     return _blocking_entities(plan_three_way(base, main, branch, origins_complete=origins_complete))
@@ -433,7 +371,7 @@ async def get_branch_conflicts(
         # A legacy branch with no base has no third side to compare against.
         return BranchConflictsResponse(entities=[], unresolved_count=0, updatable=False)
 
-    # Local import: the three-way module reads this module's change keys.
+    # Local import: the three-way module imports this one.
     from tripl.services._plan_branch_three_way import plan_three_way
 
     plan = plan_three_way(
@@ -460,9 +398,9 @@ async def get_branch_conflicts(
 
 def validate_resolution(data: ResolutionCreate) -> None:
     """Refuse a resolution naming a field no conflict row can carry (422)."""
-    from tripl.services._plan_branch_three_way_model import CHANGE_KEYS, PRESENCE_FIELD
+    from tripl.services._plan_branch_three_way_model import PRESENCE_FIELD
 
-    allowed = {PRESENCE_FIELD, "name", *CHANGE_KEYS[data.entity_type]}
+    allowed = {PRESENCE_FIELD, "name", *CONFLICT_KEYS[data.entity_type]}
     if data.field_name not in allowed:
         raise HTTPException(
             status_code=422,

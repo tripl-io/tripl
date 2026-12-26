@@ -36,11 +36,8 @@ from tripl.models.organization import DEFAULT_ORG_ID, Organization
 from tripl.models.project import Project
 from tripl.models.user import User
 from tripl.services import app_settings_service, invitation_email, llm_service
-from tripl.services.app_settings_service import (
-    ORG_FIELDS,
-    resolve_settings,
-    settings_scope_for,
-)
+from tripl.services._app_settings_fields import ORG_FIELDS
+from tripl.services.app_settings_service import resolve_settings, settings_scope_for
 from tripl.tests._members import add_org_member
 from tripl.tests._org_settings import _move_to_org, _new_client, _register
 from tripl.tests._tenancy import use_multi_tenant
@@ -323,10 +320,10 @@ def test_org_scope_sync_reads_fail_closed(monkeypatch: pytest.MonkeyPatch) -> No
 async def test_org_scope_async_reads_raise_rather_than_fall_back(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def boom(_session: object) -> dict[str, object]:
+    def boom(_session: object) -> dict[str, object]:
         raise RuntimeError("db down")
 
-    monkeypatch.setattr(app_settings_service, "get_service_overrides", boom)
+    monkeypatch.setattr(app_settings_service, "get_service_overrides_sync", boom)
     async with TestSessionLocal() as session:
         with pytest.raises(RuntimeError):
             await app_settings_service.get_ai_config(session, org_id=ORG_A_ID)
@@ -685,6 +682,18 @@ async def test_self_hosted_default_org_settings_write_the_operator_scope(
     monkeypatch.setattr(auth_api, "_send_password_reset_email", capture)
     await client.post(f"{API}/auth/password-reset/request", json={"email": "test@example.com"})
     assert sent == ["team-relay.example.com"]
+
+
+@pytest.mark.asyncio
+async def test_put_saves_and_is_audited_like_patch(client: AsyncClient) -> None:
+    resp = await client.put(
+        f"{API}/orgs/default/settings", json={"email": {"smtp_host": "put-relay.example.com"}}
+    )
+    assert resp.status_code == 200, resp.text
+    async with TestSessionLocal() as session:
+        entry = await session.scalar(select(AuditLog).where(AuditLog.action == "settings.update"))
+        assert entry is not None
+        assert entry.target_type == "settings"
 
 
 def test_org_fields_are_what_the_owner_decided() -> None:

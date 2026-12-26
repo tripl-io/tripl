@@ -3,8 +3,8 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query
 
+from tripl.api.audit import AuditDep
 from tripl.api.deps import BranchIdDep, EditorUserDep, SessionDep, hold_main_for_a_write
-from tripl.api.v1.events import bulk_event_audit_payload
 from tripl.models.property_drift import PropertyDriftKind
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
@@ -51,51 +51,18 @@ router = APIRouter(prefix="/projects/{slug}/properties", tags=["properties"])
 DEFAULT_PAGE_SIZE = 200
 MAX_PAGE_SIZE = 5000
 
-# How many ids/names one bulk audit row carries before it is a sample. The same
-# ceiling as ``events._BULK_SAMPLE`` and ``metrics_catalog._BULK_SAMPLE``, for the
-# same reason: ``payload`` is an uncapped JSON column, nobody reads the 201st id
-# off a compliance row, and a bulk delete here has no upper bound either. The
-# payload shape below is ``events.bulk_event_audit_payload``'s, spelled locally
-# because that helper's fixed keys are named ``event_ids``/``event_names`` and
-# filing variables under them would be worse than the duplication.
-_BULK_SAMPLE = 200
-
-
-def _bulk_variable_audit_payload(deleted: list[tuple[uuid.UUID, str]]) -> dict[str, object]:
-    """One bulk delete's payload: the true count plus a sample of ids and names.
-
-    ``count`` is the real number of variables deleted, so a reader can tell a
-    3-variable delete from a 3000-variable one even when the lists are cut off.
-    The row used to carry the REQUEST's raw id list with no names and no count —
-    an irreversible delete whose trail named nothing a human recognises, and
-    which listed ids that may not have resolved to a variable at all.
-    """
-    return {
-        "count": len(deleted),
-        "variable_ids": [str(variable_id) for variable_id, _ in deleted[:_BULK_SAMPLE]],
-        "variable_names": [name for _, name in deleted[:_BULK_SAMPLE]],
-        "truncated": len(deleted) > _BULK_SAMPLE,
-    }
-
 
 @router.post("/bulk-update", status_code=204)
 async def bulk_update_properties(
     session: SessionDep,
     slug: str,
     data: VariableBulkUpdate,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
     branch_id: BranchIdDep,
 ) -> None:
     await variable_service.bulk_update_variables(session, slug, data, branch_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="variable.bulk_update",
-        target_type="variable",
-        target_id=None,
-        project_slug=slug,
-        payload=data.model_dump(mode="json", exclude_none=True),
-    )
+    await audit("variable.bulk_update", payload=data.model_dump(mode="json", exclude_none=True))
 
 
 @router.post("/bulk-delete", status_code=204)
@@ -103,18 +70,18 @@ async def bulk_delete_properties(
     session: SessionDep,
     slug: str,
     data: VariableBulkDelete,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
     branch_id: BranchIdDep,
 ) -> None:
     deleted = await variable_service.bulk_delete_variables(session, slug, data, branch_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="variable.bulk_delete",
-        target_type="variable",
-        target_id=None,
-        project_slug=slug,
-        payload=_bulk_variable_audit_payload(deleted),
+    await audit(
+        "variable.bulk_delete",
+        payload=audit_service.bulk_payload(
+            "variable",
+            [variable_id for variable_id, _ in deleted],
+            names=[name for _, name in deleted],
+        ),
     )
 
 
@@ -148,20 +115,17 @@ async def apply_property_drift_action(
     drift_id: uuid.UUID,
     data: PropertyDriftActionRequest,
     current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> PropertyDriftResponse:
     if data.action == "accept":
         await hold_main_for_a_write(session, slug, current_user)
     result = await property_drift_service.apply_property_drift_action(
         session, slug, drift_id, data, current_user
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="variable.property_drift_action",
-        target_type="variable",
+    await audit(
+        "variable.property_drift_action",
         target_id=result.variable_id,
         target_name=result.variable_name,
-        project_slug=slug,
         payload={
             **data.model_dump(mode="json", exclude_none=True),
             "kind": result.kind.value,
@@ -201,20 +165,17 @@ async def apply_value_drift_action(
     drift_id: uuid.UUID,
     data: VariableValueDriftActionRequest,
     current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> VariableValueDriftResponse:
     if data.action == "accept":
         await hold_main_for_a_write(session, slug, current_user)
     result = await variable_value_drift_service.apply_drift_action(
         session, slug, drift_id, data, current_user
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="variable.drift_action",
-        target_type="variable",
+    await audit(
+        "variable.drift_action",
         target_id=result.variable_id,
         target_name=result.variable_name,
-        project_slug=slug,
         payload=data.model_dump(mode="json", exclude_none=True),
     )
     return result
@@ -254,20 +215,12 @@ async def create_property(
     session: SessionDep,
     slug: str,
     data: VariableCreate,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
     branch_id: BranchIdDep,
 ) -> Variable:
     v = await variable_service.create_variable(session, slug, data, branch_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="variable.create",
-        target_type="variable",
-        target_id=v.id,
-        target_name=v.name,
-        project_slug=slug,
-        payload=data.model_dump(),
-    )
+    await audit("variable.create", v, payload=data)
     return v
 
 
@@ -286,7 +239,8 @@ async def clear_property_values(
     session: SessionDep,
     slug: str,
     variable_id: uuid.UUID,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
     branch_id: BranchIdDep,
     context_id: Annotated[
         uuid.UUID | None,
@@ -308,14 +262,10 @@ async def clear_property_values(
     name, removed = await variable_service.clear_variable_values(
         session, slug, variable_id, branch_id, context_id
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="variable.values_clear",
-        target_type="variable",
+    await audit(
+        "variable.values_clear",
         target_id=variable_id,
         target_name=name,
-        project_slug=slug,
         payload={
             "removed": removed,
             **({"context_id": str(context_id)} if context_id else {}),
@@ -353,7 +303,8 @@ async def bulk_upsert_event_overrides(
     slug: str,
     variable_id: uuid.UUID,
     data: PropertyEventsBulkUpsert,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
     branch_id: BranchIdDep,
 ) -> PropertyEventsBulkResult:
     """Add the property to many events' lists, or apply one patch to each entry:
@@ -361,17 +312,14 @@ async def bulk_upsert_event_overrides(
     variable_name, touched, result = await property_events_service.bulk_upsert_property_events(
         session, slug, variable_id, data, branch_id
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="variable.override_bulk_set",
-        target_type="variable",
+    await audit(
+        "variable.override_bulk_set",
         target_id=variable_id,
         target_name=variable_name,
-        project_slug=slug,
-        payload=bulk_event_audit_payload(
+        payload=audit_service.bulk_payload(
+            "event",
             [event_id for event_id, _ in touched],
-            event_names=[name for _, name in touched],
+            names=[name for _, name in touched],
             extra={
                 **data.model_dump(mode="json", exclude_unset=True, exclude={"event_ids"}),
                 "created": result.created,
@@ -387,7 +335,8 @@ async def bulk_delete_event_overrides(
     slug: str,
     variable_id: uuid.UUID,
     data: PropertyEventsBulkDelete,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
     branch_id: BranchIdDep,
 ) -> PropertyEventsBulkResult:
     """Take the property off many events' lists (F23.8). Events that do not
@@ -395,17 +344,14 @@ async def bulk_delete_event_overrides(
     variable_name, removed, result = await property_events_service.bulk_delete_property_events(
         session, slug, variable_id, data, branch_id
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="variable.override_bulk_delete",
-        target_type="variable",
+    await audit(
+        "variable.override_bulk_delete",
         target_id=variable_id,
         target_name=variable_name,
-        project_slug=slug,
-        payload=bulk_event_audit_payload(
+        payload=audit_service.bulk_payload(
+            "event",
             [event_id for event_id, _ in removed],
-            event_names=[name for _, name in removed],
+            names=[name for _, name in removed],
         ),
     )
     return result
@@ -421,23 +367,20 @@ async def upsert_event_override(
     variable_id: uuid.UUID,
     event_id: uuid.UUID,
     data: VariableEventOverrideUpsert,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
     branch_id: BranchIdDep,
 ) -> VariableEventValueOverride:
     override, variable_name = await variable_service.upsert_event_override(
         session, slug, variable_id, event_id, data, branch_id
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="variable.override_set",
-        target_type="variable",
+    await audit(
+        "variable.override_set",
         target_id=variable_id,
         # The VARIABLE's name: the target is a variable, and filing the event's
         # name here made the row read as though the event were the thing changed.
         # The event is in the payload, where it belongs.
         target_name=variable_name,
-        project_slug=slug,
         payload={
             "event_id": str(event_id),
             "event_name": override.event_name,
@@ -453,22 +396,19 @@ async def delete_event_override(
     slug: str,
     variable_id: uuid.UUID,
     event_id: uuid.UUID,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
     branch_id: BranchIdDep,
 ) -> None:
     variable_name, event_name = await variable_service.delete_event_override(
         session, slug, variable_id, event_id, branch_id
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="variable.override_delete",
-        target_type="variable",
+    await audit(
+        "variable.override_delete",
         target_id=variable_id,
         # Was filed with no ``target_name`` at all, so the trail read as an
         # anonymous delete.
         target_name=variable_name,
-        project_slug=slug,
         payload={"event_id": str(event_id), "event_name": event_name},
     )
 
@@ -479,7 +419,8 @@ async def update_property(
     slug: str,
     variable_id: uuid.UUID,
     data: VariableUpdate,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
     branch_id: BranchIdDep,
 ) -> Variable:
     v, previous_name = await variable_service.update_variable(
@@ -504,16 +445,7 @@ async def update_property(
     payload = data.model_dump(exclude_unset=True)
     if previous_name != v.name:
         payload["previous_name"] = previous_name
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="variable.update",
-        target_type="variable",
-        target_id=v.id,
-        target_name=v.name,
-        project_slug=slug,
-        payload=payload,
-    )
+    await audit("variable.update", v, payload=payload)
     return v
 
 
@@ -522,18 +454,11 @@ async def delete_property(
     session: SessionDep,
     slug: str,
     variable_id: uuid.UUID,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
     branch_id: BranchIdDep,
 ) -> None:
     # The service does the branch-scoped indexed lookup, raises the 404 when the
     # variable is missing, and hands back the name for the audit record.
     name = await variable_service.delete_variable(session, slug, variable_id, branch_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="variable.delete",
-        target_type="variable",
-        target_id=variable_id,
-        target_name=name,
-        project_slug=slug,
-    )
+    await audit("variable.delete", target_id=variable_id, target_name=name)

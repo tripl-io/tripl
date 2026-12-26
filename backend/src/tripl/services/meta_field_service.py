@@ -127,7 +127,8 @@ async def delete_meta_field(
     slug: str,
     meta_field_id: uuid.UUID,
     branch_id: uuid.UUID | None = None,
-) -> None:
+) -> str:
+    """Returns the deleted row's name, for the audit trail."""
     is_main = branch_id is None
     project_id = await resolve_project_id(session, slug)
     branch_id = await resolve_branch_id(session, project_id, branch_id)
@@ -141,11 +142,13 @@ async def delete_meta_field(
     mf = result.scalar_one_or_none()
     if not mf:
         raise HTTPException(status_code=404, detail="Meta field not found")
+    name = mf.name
     await session.delete(mf)
     await session.commit()
     await reindex_project_branch(session, project_id=project_id, branch_id=branch_id, slug=slug)
     if is_main:
         await cache.delete_prefix(cache.prefix_meta_fields(project_id))
+    return name
 
 
 async def get_meta_field_usage(

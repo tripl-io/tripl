@@ -60,7 +60,7 @@ from tripl.services import alert_owner_notify_service, alert_owner_routing, inci
 from tripl.tests._incident_summary_seed import GOOD_REPLY, FakeLlm, registered_user, seed_incident
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.db import set_worker_session_factory
-from tripl.worker.tasks import alert_owner_notify, alerts, alerts_digest
+from tripl.worker.tasks import alert_owner_notify, alerts_digest
 from tripl.worker.tasks import scan as scan_tasks
 from tripl.worker.tasks.metrics import tasks as metrics_tasks
 
@@ -372,7 +372,7 @@ def test_digests_use_each_projects_organization_relay(
     sent: list[dict[str, Any]] = []
     set_worker_session_factory(worker_db)
     monkeypatch.setattr(alerts_digest, builder_name, lambda *a, **k: "A synthetic digest body")
-    monkeypatch.setattr(alerts_digest, "_send_email_message", lambda **kwargs: sent.append(kwargs))
+    monkeypatch.setattr("tripl.outbound.smtp.send", lambda **kwargs: sent.append(kwargs))
 
     result = getattr(alerts_digest, task_name).run()
 
@@ -380,8 +380,8 @@ def test_digests_use_each_projects_organization_relay(
     assert result["sent"] == 3
     relays = {
         str(mail["subject"]).split("]", 1)[0].lstrip("["): (
-            mail["smtp_host"],
-            mail["smtp_password"],
+            mail["relay"].smtp_host,
+            mail["relay"].smtp_password,
             mail["from_address"],
         )
         for mail in sent
@@ -473,13 +473,15 @@ def test_notify_owners_worker_uses_the_projects_organization_relay(
     sent: list[dict[str, Any]] = []
     set_worker_session_factory(worker_db)
     # ``alert_owner_routing.send_owner_email`` sends through this at call time.
-    monkeypatch.setattr(alerts, "_send_email_message", lambda **kwargs: sent.append(kwargs))
+    monkeypatch.setattr("tripl.outbound.smtp.send", lambda **kwargs: sent.append(kwargs))
 
     result = alert_owner_notify.notify_owners.run(str(delivery_id))
 
     assert result["status"] == "done"
     assert result["sent"] == 1
-    assert [(m["smtp_host"], m["smtp_password"], m["from_address"]) for m in sent] == [ALPHA_RELAY]
+    assert [(m["relay"].smtp_host, m["relay"].smtp_password, m["from_address"]) for m in sent] == [
+        ALPHA_RELAY
+    ]
     assert sent[0]["recipients"] == ["owner.alpha@example.com"]
 
 
@@ -518,7 +520,7 @@ async def test_manual_notify_owners_uses_the_projects_organization_relay(
         await session.commit()
 
     sent: list[dict[str, Any]] = []
-    monkeypatch.setattr(alerts, "_send_email_message", lambda **kwargs: sent.append(kwargs))
+    monkeypatch.setattr("tripl.outbound.smtp.send", lambda **kwargs: sent.append(kwargs))
 
     async with TestSessionLocal() as session:
         loaded = await session.get(Project, project.id)
@@ -542,7 +544,9 @@ async def test_manual_notify_owners_uses_the_projects_organization_relay(
         await session.commit()
 
     assert [row.status for row in response.owners] == ["sent"]
-    assert [(m["smtp_host"], m["smtp_password"], m["from_address"]) for m in sent] == [ALPHA_RELAY]
+    assert [(m["relay"].smtp_host, m["relay"].smtp_password, m["from_address"]) for m in sent] == [
+        ALPHA_RELAY
+    ]
 
 
 @pytest.mark.asyncio

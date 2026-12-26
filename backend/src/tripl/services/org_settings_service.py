@@ -47,6 +47,14 @@ from tripl import tenancy
 from tripl.alerting_validation import reject_private_host
 from tripl.config import refused_photo_mime, settings
 from tripl.services import app_settings_service, embedding_service, org_storage_csp
+from tripl.services._app_settings_fields import (
+    AI_CHAT_FIELDS,
+    EMAIL_FIELDS,
+    EMBEDDING_FIELDS,
+    ORG_FIELDS,
+    STORAGE_ORG_FIELDS,
+    section_payload,
+)
 from tripl.services._org_settings_merge import (
     CEILING_FIELDS,
     CREDENTIAL_GROUPS,
@@ -55,12 +63,7 @@ from tripl.services._org_settings_merge import (
     STORAGE_GROUP,
     split_list,
 )
-from tripl.services.app_settings_service import (
-    EMBEDDING_FIELDS,
-    ORG_FIELDS,
-    STORAGE_ORG_FIELDS,
-    ResolvedSettings,
-)
+from tripl.services.app_settings_service import ResolvedSettings
 from tripl.storage.photo_storage import (
     GOOGLE_TOKEN_URI,
     GOOGLE_UNIVERSE_DOMAIN,
@@ -74,8 +77,8 @@ logger = logging.getLogger(__name__)
 #: Response sections of the organization view, and the fields in each.
 ORG_SECTIONS: dict[str, tuple[str, ...]] = {
     "limits": ("scan_row_limit_default", "metrics_row_limit_default"),
-    "email": app_settings_service.EMAIL_FIELDS,
-    "ai": app_settings_service.AI_CHAT_FIELDS,
+    "email": EMAIL_FIELDS,
+    "ai": AI_CHAT_FIELDS,
     "search": EMBEDDING_FIELDS,
     "storage": STORAGE_ORG_FIELDS,
 }
@@ -185,48 +188,11 @@ def _redact_inherited(
 
 
 def _section_values(values: Mapping[str, Any]) -> dict[str, Any]:
-    return {
-        "limits": {
-            "scan_row_limit_default": values["scan_row_limit_default"],
-            "metrics_row_limit_default": values["metrics_row_limit_default"],
-        },
-        "email": {
-            "smtp_host": values["smtp_host"],
-            "smtp_port": values["smtp_port"],
-            "smtp_username": values["smtp_username"],
-            "smtp_password_configured": bool(values["smtp_password"]),
-            "smtp_security": values["smtp_security"],
-            "smtp_from_address": values["smtp_from_address"],
-        },
-        "ai": {
-            "ai_enabled": values["ai_enabled"],
-            "ai_base_url": values["ai_base_url"],
-            "ai_model": values["ai_model"],
-            "ai_api_key_configured": bool(values["ai_api_key"]),
-            "ai_timeout_seconds": values["ai_timeout_seconds"],
-            "ai_max_output_tokens": values["ai_max_output_tokens"],
-            "describe_system_prompt": values["describe_system_prompt"],
-            "ask_system_prompt": values["ask_system_prompt"],
-            "alert_explanation_system_prompt": values["alert_explanation_system_prompt"],
-        },
-        "search": {
-            "search_embeddings_enabled": values["search_embeddings_enabled"],
-            "search_embedding_provider": values["search_embedding_provider"],
-            "search_embedding_model": values["search_embedding_model"],
-            "search_embedding_base_url": values["search_embedding_base_url"],
-            "search_embedding_api_key_configured": bool(values["search_embedding_api_key"]),
-            "search_embedding_dimensions": settings.search_embedding_dimensions,
-        },
-        "storage": {
-            "photo_storage_backend": values["photo_storage_backend"],
-            "photo_max_size_mb": values["photo_max_size_mb"],
-            "photo_allowed_mime": values["photo_allowed_mime"],
-            "gcs_photo_bucket": values["gcs_photo_bucket"],
-            "gcs_photo_credentials_configured": bool(values["gcs_photo_credentials_json"]),
-            "gcs_photo_public": values["gcs_photo_public"],
-            "gcs_photo_signed_url_ttl_seconds": values["gcs_photo_signed_url_ttl_seconds"],
-        },
+    sections = {
+        section: section_payload(fields, values) for section, fields in ORG_SECTIONS.items()
     }
+    sections["search"]["search_embedding_dimensions"] = settings.search_embedding_dimensions
+    return sections
 
 
 @dataclass(frozen=True)

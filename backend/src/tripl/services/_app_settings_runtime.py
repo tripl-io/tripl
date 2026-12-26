@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from tripl.services._app_settings_core import build_service_values
+from tripl.services._app_settings_fields import RUNTIME_FIELDS
 
 
 @dataclass(frozen=True)
@@ -29,8 +30,4 @@ def build_runtime_config(overrides: dict[str, Any]) -> RuntimeConfig:
 
 
 def _runtime_config_from(values: Mapping[str, Any]) -> RuntimeConfig:
-    return RuntimeConfig(
-        app_base_url=str(values["app_base_url"]),
-        scan_row_limit_default=int(values["scan_row_limit_default"]),
-        metrics_row_limit_default=int(values["metrics_row_limit_default"]),
-    )
+    return RuntimeConfig(**{field: values[field] for field in RUNTIME_FIELDS})

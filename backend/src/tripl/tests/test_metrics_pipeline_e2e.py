@@ -15,7 +15,7 @@ produced) and ``include_metrics=False`` (NONE), proving the SAFE-OFF gate.
 
 Per-dialect adapter aggregation coverage lives in ``test_adapter_aggregations.py``;
 the wiring assertion here is intentionally light (collection invokes
-``get_time_bucketed_aggregate`` for ``fact``).
+``get_time_bucketed_multi_aggregate`` for ``fact``).
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from _pytest.monkeypatch import MonkeyPatch
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from tripl.core.adapters.base import ColumnInfo
+from tripl.core.adapters.base import AggregateSpec, ColumnInfo
 from tripl.core.adapters.registry import set_adapter_factory
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
@@ -269,10 +269,11 @@ def _assert_include_metrics_gate(
 
 
 class _FactAdapter:
-    """Fake adapter whose ``get_time_bucketed_aggregate`` returns canned rows."""
+    """Fake adapter that returns canned rows and records the aggregations asked for."""
 
     def __init__(self, rows: list[tuple[datetime, float]]) -> None:
         self._rows = rows
+        self.aggregations: list[list[MetricAggregation]] = []
 
     def test_connection(self) -> bool:
         return True
@@ -283,49 +284,22 @@ class _FactAdapter:
             ColumnInfo(name="amount", type_name="Float64"),
         ]
 
-    def get_time_bucketed_aggregate(
+    def get_time_bucketed_multi_aggregate(
         self,
         base_query: str,
         time_column: str,
         interval: str,
-        agg_fn: MetricAggregation,
-        measure_column: str | None,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
+        specs: list[AggregateSpec],
         time_from: datetime,
         time_to: datetime,
+        *,
         limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        return ([], [], list(self._rows))
+    ) -> tuple[list[str], list[tuple[object, ...]]]:
+        self.aggregations.append([spec.aggregation for spec in specs])
+        return ["bucket", *(spec.key for spec in specs)], list(self._rows)
 
     def close(self) -> None:
         return None
-
-
-class _RecordingFactAdapter(_FactAdapter):
-    """Fact adapter that records the aggregate-call args for the wiring test."""
-
-    def __init__(self, rows: list[tuple[datetime, float]]) -> None:
-        super().__init__(rows)
-        self.aggregate_calls: list[MetricAggregation] = []
-
-    def get_time_bucketed_aggregate(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        agg_fn: MetricAggregation,
-        measure_column: str | None,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
-        time_from: datetime,
-        time_to: datetime,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        self.aggregate_calls.append(agg_fn)
-        return ([], [], list(self._rows))
 
 
 class _SqlAdapter:
@@ -371,23 +345,21 @@ class _DistinctUserAdapter:
             ColumnInfo(name="user_id", type_name="String"),
         ]
 
-    def get_time_bucketed_aggregate(
+    def get_time_bucketed_multi_aggregate(
         self,
         base_query: str,
         time_column: str,
         interval: str,
-        agg_fn: MetricAggregation,
-        measure_column: str | None,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
+        specs: list[AggregateSpec],
         time_from: datetime,
         time_to: datetime,
+        *,
         limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        assert agg_fn is MetricAggregation.count_distinct
-        assert measure_column == "user_id"
-        return ([], [], list(self._rows))
+    ) -> tuple[list[str], list[tuple[object, ...]]]:
+        [spec] = specs
+        assert spec.aggregation is MetricAggregation.count_distinct
+        assert spec.column == "user_id"
+        return (["bucket", spec.key], list(self._rows))
 
     def close(self) -> None:
         return None
@@ -443,7 +415,7 @@ def test_fact_pipeline_end_to_end(
     _patch_collection(
         monkeypatch, sync_session_factory, adapter=_FactAdapter(_spike_rows(10.0, 100.0))
     )
-    result = metric_collect.collect_metric_definitions.run(def_id)
+    result = metric_collect.collect_fact_metrics_batch.run([def_id])
     assert result["values"] == 10
 
     with sync_session_factory() as session:
@@ -737,13 +709,12 @@ def test_event_composition_per_distinct_user_pipeline_end_to_end(
 # ── adapter aggregation wiring (light) ─────────────────────────────────────────
 
 
-def test_fact_collect_invokes_time_bucketed_aggregate(
+def test_fact_collect_asks_the_warehouse_for_the_metrics_aggregation(
     sync_session_factory: sessionmaker[Session],
     monkeypatch: MonkeyPatch,
 ) -> None:
-    """Light wiring check: a fact collect drives the adapter's
-    ``get_time_bucketed_aggregate`` with the metric's aggregation. The exhaustive
-    per-dialect aggregation coverage lives in ``test_adapter_aggregations.py``.
+    """Light wiring check: a fact collect asks for the metric's aggregation. The
+    exhaustive per-dialect aggregation coverage lives in ``test_adapter_aggregations.py``.
     """
     with sync_session_factory() as session:
         project, data_source, _config = _seed_pipeline_base(session)
@@ -766,9 +737,9 @@ def test_fact_collect_invokes_time_bucketed_aggregate(
         session.commit()
         def_id = str(metric.id)
 
-    adapter = _RecordingFactAdapter(_spike_rows(10.0, 100.0))
+    adapter = _FactAdapter(_spike_rows(10.0, 100.0))
     _patch_collection(monkeypatch, sync_session_factory, adapter=adapter)
 
-    metric_collect.collect_metric_definitions.run(def_id)
+    metric_collect.collect_fact_metrics_batch.run([def_id])
 
-    assert adapter.aggregate_calls == [MetricAggregation.sum]
+    assert adapter.aggregations == [[MetricAggregation.sum]]

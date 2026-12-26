@@ -54,15 +54,15 @@ from tripl.models.lifecycle_finding import LifecycleFinding
 from tripl.models.plan_branch import BranchKind, BranchStatus, PlanBranch
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
-from tripl.tests._sqlite import add_parents_first
-from tripl.worker.tasks import alerts as alerts_task
-from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
-from tripl.worker.tasks.metrics.lifecycle_alerts import (
-    _get_lifecycle_candidates,
+from tripl.services.alerting.candidates import (
     _lifecycle_detail,
     format_per_day,
     lifecycle_scope_ref,
 )
+from tripl.tests._sqlite import add_parents_first
+from tripl.worker.tasks import alerts as alerts_task
+from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
+from tripl.worker.tasks.metrics.lifecycle_alerts import _get_lifecycle_candidates
 
 _SUNSET = datetime(2026, 9, 1, tzinfo=UTC)
 
@@ -520,10 +520,10 @@ def test_a_broken_findings_query_never_sinks_the_dispatch(
 ) -> None:
     from tripl.worker.tasks.metrics import lifecycle_alerts
 
-    def boom(session: Session, config: ScanConfig) -> dict[object, object]:
+    def boom(session: Session, project_id: uuid.UUID) -> list[DriftAlertCandidate]:
         raise RuntimeError("findings table missing")
 
-    monkeypatch.setattr(lifecycle_alerts, "_load_lifecycle_candidates", boom)
+    monkeypatch.setattr(lifecycle_alerts, "load_lifecycle_candidates", boom)
     with sync_session_factory() as session:
         configs, _deprecated, _successor, _finding = _seed(session)
         assert _get_lifecycle_candidates(session, configs[0]) == {}

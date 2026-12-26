@@ -25,6 +25,7 @@ from sqlalchemy import Select, delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
+from tripl.core.id_chunks import chunked
 from tripl.core.variable_retirement import RetirementPlan, plan_retirement, referenced_tokens
 from tripl.models.event import Event
 from tripl.models.event_field_value import EventFieldValue
@@ -33,7 +34,6 @@ from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
 from tripl.models.variable_value import VariableValue
 from tripl.models.variable_value_drift import VariableValueDrift
-from tripl.services._id_chunks import chunked
 from tripl.services.plan_branch_service import resolve_branch_id
 from tripl.services.search_service import reindex_project_branch
 

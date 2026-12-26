@@ -1,7 +1,7 @@
 """What the sunset alert's EMAIL says it is.
 
 ``check_deprecated_sunset_events`` does not resolve a destination of its own:
-it reuses ``alerts_channels._send_digest_to_destination``, the helper written
+it reuses ``alerts_digest._send_digest_to_destination``, the helper written
 for ``send_weekly_plan_digest``. That helper hardcoded
 ``subject=f"[{project.name}] Weekly tripl digest"``, so once the sunset alert
 was put on a DAILY beat (celery_app.py's ``check-deprecated-sunset-events``)
@@ -10,7 +10,7 @@ cadence, wrong about the contents, and threaded by the reader's mail client
 into the weekly digest's conversation, which is where an operator looks for
 last week's summary rather than for today's work item.
 
-The subject is now the caller's, with the weekly title as the default, so the
+The subject is the caller's, so the
 three things worth pinning are:
 
 * the weekly digest's subject is byte-identical to the one it always sent —
@@ -36,7 +36,6 @@ from sqlalchemy.orm import Session, sessionmaker
 # ``tripl.worker.tasks.alerts_digest`` directly walks into the
 # alerts <-> alerts_digest cycle (ImportError: partially initialized module).
 import tripl.worker.app  # noqa: F401
-from tripl.alert_templates import ALERT_MESSAGE_FORMAT_PLAIN
 from tripl.config import SMTP_SECURITY_STARTTLS
 from tripl.crypto import encrypt_value
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
@@ -47,14 +46,12 @@ from tripl.services import app_settings_service
 from tripl.tests._catalog_seed import add_event_type
 from tripl.tests._sqlite import add_parents_first
 from tripl.tests._sunset_findings import open_sunset_finding
-from tripl.worker.tasks import alerts_channels
-from tripl.worker.tasks.alerts_channels import DIGEST_SUBJECT_TITLE
 from tripl.worker.tasks.alerts_digest import (
+    DIGEST_SUBJECT_TITLE,
     SUNSET_SUBJECT_TITLE,
+    _send_digest_to_destination,
     check_deprecated_sunset_events,
 )
-
-_DIGEST = "tripl.worker.tasks.alerts_digest"
 
 # The subject the weekly plan digest has sent since it shipped, written out
 # rather than composed from ``DIGEST_SUBJECT_TITLE``: this file's first job is
@@ -155,26 +152,28 @@ def _seed_overdue_project(session: Session) -> Project:
     return project
 
 
-def test_the_weekly_digests_email_subject_is_the_one_it_always_sent() -> None:
+def test_the_weekly_digests_email_subject_is_the_one_it_always_sent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """The path that was not supposed to move, pinned against the parameter.
 
     Called directly rather than through ``send_weekly_plan_digest`` because the
     destination and the settings are the whole input to the subject; the task
     adds a SELECT and a message builder, neither of which the subject reads.
 
-    Give ``subject_title`` any other default and this fails — which is the only
+    Change ``DIGEST_SUBJECT_TITLE`` and this fails — which is the only
     way the weekly digest can be broken by a change made for the sunset alert.
     """
     sent: list[dict[str, object]] = []
+    monkeypatch.setattr("tripl.outbound.smtp.send", lambda **kwargs: sent.append(kwargs))
     project = _project()
 
-    alerts_channels._send_digest_to_destination(
+    _send_digest_to_destination(
         destination=_email_destination(project.id),
         message="Weekly tripl digest for Checkout",
         project=project,
         email_config=_email_config(),
-        send_slack_message=lambda *_args, **_kwargs: None,
-        send_email_message=lambda **kwargs: sent.append(kwargs),
+        subject_title=DIGEST_SUBJECT_TITLE,
     )
 
     assert len(sent) == 1
@@ -187,7 +186,7 @@ def test_the_sunset_alert_does_not_arrive_titled_weekly_tripl_digest(
 ) -> None:
     """The bug, end to end: one overdue event, one email destination, one send.
 
-    Stubbed at ``_channel_send_email_message`` — the last hop before smtplib —
+    Stubbed at ``smtp.send`` — the last hop before smtplib —
     so everything that builds the subject is real: the task's own call, the
     ``alerts_digest`` wrapper with its egress guard, and the channel helper that
     pairs the title with the project prefix. Reverting
@@ -206,7 +205,7 @@ def test_the_sunset_alert_does_not_arrive_titled_weekly_tripl_digest(
         lambda *_args, **_kwargs: _email_config(),
     )
     monkeypatch.setattr(
-        f"{_DIGEST}._channel_send_email_message",
+        "tripl.outbound.smtp.send",
         lambda **kwargs: sent.append(kwargs),
     )
 
@@ -234,25 +233,24 @@ def test_slack_is_untouched_by_the_subject(monkeypatch: pytest.MonkeyPatch) -> N
     test_alert_channel_sends.py stub it — resolving a hostname is not what
     this asserts and would put the suite on the network.
     """
-    posted: list[tuple[str, str, str]] = []
+    posted: list[tuple[str, dict[str, object]]] = []
     mailed: list[dict[str, object]] = []
     project = _project()
 
     monkeypatch.setattr(
-        alerts_channels,
-        "_reject_private_target",
+        "tripl.outbound.http.reject_private_target",
         lambda _url, *, field: None,
     )
+    monkeypatch.setattr(
+        "tripl.outbound.http.post_json", lambda url, body: posted.append((url, body))
+    )
+    monkeypatch.setattr("tripl.outbound.smtp.send", lambda **kwargs: mailed.append(kwargs))
 
-    alerts_channels._send_digest_to_destination(
+    _send_digest_to_destination(
         destination=_slack_destination(project.id),
         message="Deprecated events still receiving data after sunset — Checkout",
         project=project,
         email_config=_email_config(),
-        send_slack_message=lambda url, text, *, message_format: posted.append(
-            (url, text, message_format)
-        ),
-        send_email_message=lambda **kwargs: mailed.append(kwargs),
         subject_title=SUNSET_SUBJECT_TITLE,
     )
 
@@ -260,23 +258,21 @@ def test_slack_is_untouched_by_the_subject(monkeypatch: pytest.MonkeyPatch) -> N
     assert posted == [
         (
             _SLACK_WEBHOOK,
-            "Deprecated events still receiving data after sunset — Checkout",
-            ALERT_MESSAGE_FORMAT_PLAIN,
+            {
+                "text": "Deprecated events still receiving data after sunset — Checkout",
+                "mrkdwn": False,
+            },
         )
     ]
-    # ...and the same destination with the default title posts the same three
-    # values, so nothing in the Slack arm reads the parameter at all.
-    baseline: list[tuple[str, str, str]] = []
-    alerts_channels._send_digest_to_destination(
+
+    # ...and the same destination with the weekly title posts the same body,
+    # so nothing in the Slack arm reads the parameter at all.
+    _send_digest_to_destination(
         destination=_slack_destination(project.id),
         message="Deprecated events still receiving data after sunset — Checkout",
         project=project,
         email_config=_email_config(),
-        send_slack_message=lambda url, text, *, message_format: baseline.append(
-            (url, text, message_format)
-        ),
-        send_email_message=lambda **kwargs: mailed.append(kwargs),
         subject_title=DIGEST_SUBJECT_TITLE,
     )
 
-    assert baseline == posted
+    assert posted[1:] == posted[:1]

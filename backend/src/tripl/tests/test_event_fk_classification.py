@@ -372,7 +372,7 @@ NON_FK_EVENT_REFERENCES: dict[tuple[str, str], str] = {
         "half of the judgement, the false-positive ratchet, IS carried, by "
         "_move_anomaly_scope_overrides. "
         "Not deleted either, which is the less obvious half: the row cannot suppress anything "
-        "once its tuple stops being minted, _reopen_closed_incidents releases acknowledged / "
+        "once its tuple stops being minted, _release_incident_decisions releases acknowledged / "
         "resolved / false-positive on the next dispatch anyway, and _effective_inbox_status reads "
         "a missing row as 'open' — exactly what reopening produces. So deleting buys the same "
         "status while destroying the operator's note and their acted_by/acted_at attribution. "

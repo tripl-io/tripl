@@ -1,7 +1,7 @@
 """Organization management: create, rename, members, ownership (F20 PR6, GH #273).
 
 The HTTP layer is ``api/v1/orgs.py``; this module holds the rules and raises
-plain exceptions, never HTTP ones:
+named errors (``domain_errors.DomainError`` where a route answers with one):
 
 * :class:`OrgNotFoundError` — no such ``active`` organization, or the caller
   cannot see it (not a member, or an API key of another organization). One
@@ -44,6 +44,7 @@ from tripl.services import (
     project_member_service,
     user_service,
 )
+from tripl.services.domain_errors import DomainError
 from tripl.services.org_resolution import ORG_IS_VISIBLE, active_step_in_id
 from tripl.services.step_in_expiry import close_expired_step_ins
 
@@ -58,16 +59,20 @@ class OrgSuspendedError(Exception):
     """The organization is suspended; its members are refused (403)."""
 
 
-class OrgSlugTakenError(Exception):
+class OrgSlugTakenError(DomainError):
     """Another organization already holds the slug."""
 
+    status_code = 409
 
-class MemberNotFoundError(LookupError):
-    """The user is not a member of the organization."""
+    def __init__(self, slug: str) -> None:
+        super().__init__(f"An organization with slug '{slug}' already exists")
 
 
-class SelfTransferError(Exception):
+class SelfTransferError(DomainError):
     """An owner tried to transfer the organization to themselves."""
+
+    status_code = 400
+    detail = "You already own this organization; pick another member"
 
 
 @dataclass(frozen=True)
@@ -325,7 +330,7 @@ async def remove_member(
     untouched.
 
     The actor's role is re-read under the owner-set lock (see
-    :func:`user_service.update_org_role`). Raises :class:`MemberNotFoundError`,
+    :func:`user_service.update_org_role`). Raises :class:`user_service.MemberNotFoundError`,
     :class:`user_service.OwnerManagementError` (the actor is no longer an owner
     or admin, or is an admin removing an owner) and
     :class:`user_service.LastOwnerError`. Does NOT commit.
@@ -369,7 +374,7 @@ async def _remove_member_locked(
         )
     ).first()
     if row is None:
-        raise MemberNotFoundError(user_id)
+        raise user_service.MemberNotFoundError
     membership, target = cast(tuple[OrganizationMember, User], tuple(row))
     old_role = str(membership.role)
     owner = OrganizationRole.owner.value
@@ -423,7 +428,7 @@ async def transfer_ownership(
     ran must not hand ownership out. The actor's pending invitations at the
     ``owner`` role are dropped with the step-down. Returns the new owner and
     their old role. Raises :class:`SelfTransferError`,
-    :class:`MemberNotFoundError` and :class:`user_service.OwnerManagementError`.
+    :class:`user_service.MemberNotFoundError` and :class:`user_service.OwnerManagementError`.
     """
     if actor_id == target_id:
         raise SelfTransferError
@@ -447,7 +452,7 @@ async def transfer_ownership(
         )
     ).first()
     if target_row is None:
-        raise MemberNotFoundError(target_id)
+        raise user_service.MemberNotFoundError
     target_membership, target = cast(tuple[OrganizationMember, User], tuple(target_row))
     old_role = str(target_membership.role)
     target_membership.role = OrganizationRole.owner.value

@@ -19,9 +19,10 @@ from tripl.models.variable_value import VariableValue
 from tripl.models.variable_value_drift import VariableValueDrift
 from tripl.schemas.variable import SUMMARY_VALUE_LIMIT
 from tripl.services import variable_retirement_service, variable_service
+from tripl.services.alerting.candidates import load_variable_value_drift_candidates
 from tripl.services.variable_value_service import attach_variable_summaries
 from tripl.tests.conftest import TestSessionLocal, engine
-from tripl.worker.tasks.metrics.signals import _get_active_variable_value_drift_candidates
+from tripl.worker.tasks.metrics.signals import live_candidate_rows
 
 
 async def _setup_project(client: AsyncClient, slug: str = "var-proj"):
@@ -1328,13 +1329,20 @@ def test_excluded_variable_raises_no_drift_alert_candidate(sync_session: Session
     )
     sync_session.commit()
 
-    assert _get_active_variable_value_drift_candidates(sync_session, config) == {}
+    assert (
+        load_variable_value_drift_candidates(
+            sync_session, live_candidate_rows(sync_session, config)
+        )
+        == []
+    )
 
     # The row was alertable the whole time; only the flag stood in front of it.
     variable.excluded_from_scans = False
     sync_session.commit()
-    candidates = _get_active_variable_value_drift_candidates(sync_session, config)
-    assert [candidate.drift_field for candidate in candidates.values()] == ["variant"]
+    candidates = load_variable_value_drift_candidates(
+        sync_session, live_candidate_rows(sync_session, config)
+    )
+    assert [candidate.drift_field for candidate in candidates] == ["variant"]
 
 
 @pytest.mark.asyncio

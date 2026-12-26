@@ -9,13 +9,16 @@ from __future__ import annotations
 
 from email.message import EmailMessage
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import cast
+
+import pytest
 
 from tripl.alerting_validation import normalize_required_text
 from tripl.models.alert_destination import AlertDestination
 from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
-from tripl.worker.tasks.alerts_channels import _send_email_message
+from tripl.outbound import smtp
+from tripl.outbound.smtp import EmailConfig
 from tripl.worker.tasks.alerts_messages import _build_email_subject, _build_ticket_subject
 
 _NAME = "Checkout\nDrops\r\nWeb"
@@ -53,7 +56,7 @@ def test_the_ticket_title_is_one_line() -> None:
     assert title == "[Shop EU] Checkout Drops Web — 2 alert(s)"
 
 
-def test_the_email_sink_folds_a_multi_line_subject() -> None:
+def test_the_email_sink_folds_a_multi_line_subject(monkeypatch: pytest.MonkeyPatch) -> None:
     """Digest and sunset mails build their own subjects; the sink is the backstop."""
     sent: list[EmailMessage] = []
 
@@ -78,13 +81,16 @@ def test_the_email_sink_folds_a_multi_line_subject() -> None:
         SMTP = _Client
         SMTP_SSL = _Client
 
-    _send_email_message(
-        smtp_module=cast(Any, _Module),
-        smtp_host="relay.example.com",
-        smtp_port=25,
-        smtp_username="",
-        smtp_password="",
-        smtp_security="none",
+    monkeypatch.setattr(smtp, "smtplib", _Module)
+    smtp.send(
+        relay=EmailConfig(
+            smtp_host="relay.example.com",
+            smtp_port=25,
+            smtp_username="",
+            smtp_password="",
+            smtp_security="none",
+            smtp_from_address="",
+        ),
         from_address="alerts@example.com",
         recipients=["alice@example.com"],
         subject="[Shop\nEU] Weekly digest",

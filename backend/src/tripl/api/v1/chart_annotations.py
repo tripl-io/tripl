@@ -8,11 +8,12 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query, Response, status
 
+from tripl.api.audit import AuditDep
 from tripl.api.deps import EditorUserDep, SessionDep
 from tripl.models.domain_enums import ChartAnnotationScopeType
 from tripl.schemas.chart_annotation import ChartAnnotationCreate, ChartAnnotationResponse
 from tripl.schemas.text_filters import FreeTextFilter
-from tripl.services import audit_service, chart_annotation_service
+from tripl.services import chart_annotation_service
 from tripl.services.annotation_scope_names import resolve_scope_names
 
 router = APIRouter(
@@ -85,6 +86,7 @@ async def create_chart_annotation(
     slug: str,
     data: ChartAnnotationCreate,
     current_user: EditorUserDep,
+    audit: AuditDep,
     response: Response,
 ) -> ChartAnnotationResponse:
     # EditorUserDep admits a write-scoped API key (``tk_w_``) bound to this
@@ -107,14 +109,10 @@ async def create_chart_annotation(
         # nothing to audit either.
         response.status_code = status.HTTP_200_OK
         return ChartAnnotationResponse.model_validate(annotation)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="chart_annotation.create",
-        target_type="chart_annotation",
+    await audit(
+        "chart_annotation.create",
         target_id=annotation.id,
         target_name=annotation.label,
-        project_slug=slug,
         payload={"source": annotation.source, "url": annotation.url},
     )
     return ChartAnnotationResponse.model_validate(annotation)
@@ -125,14 +123,8 @@ async def delete_chart_annotation(
     session: SessionDep,
     slug: str,
     annotation_id: uuid.UUID,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> None:
     await chart_annotation_service.delete_annotation(session, slug, annotation_id)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="chart_annotation.delete",
-        target_type="chart_annotation",
-        target_id=annotation_id,
-        project_slug=slug,
-    )
+    await audit("chart_annotation.delete", target_id=annotation_id)

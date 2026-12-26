@@ -12,7 +12,7 @@ from tripl import realtime
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.observability.metrics import alert_deliveries_total
 from tripl.tests._alert_digests import _digest_member, _run_digest, _seed
-from tripl.worker.tasks import alerts
+from tripl.worker.tasks import alert_digest_send, alerts
 
 
 def _count(status: str) -> float:
@@ -69,7 +69,8 @@ def test_each_finish_is_counted_and_published(
 
     monkeypatch.setattr(realtime, "publish_project_event", publish)
     if path == "rule_off_before_send":
-        monkeypatch.setattr(alerts, "_assert_rule_still_active", _refuse)
+        sender = alert_digest_send if task == "digest" else alerts
+        monkeypatch.setattr(sender, "assert_rule_still_active", _refuse)
     error = RuntimeError("webhook revoked") if path == "send_refused" else None
     before = _count(status)
 
@@ -81,7 +82,7 @@ def test_each_finish_is_counted_and_published(
             if error is not None:
                 raise error
 
-        monkeypatch.setattr(alerts, "_send_slack_message", send)
+        monkeypatch.setattr("tripl.outbound.http.post_json", send)
         monkeypatch.setattr(alerts, "_resolve_slack_webhook", lambda _destination: "https://x")
         alerts.send_alert_delivery.run(delivery_id)
 

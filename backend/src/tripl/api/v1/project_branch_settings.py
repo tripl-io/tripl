@@ -1,12 +1,13 @@
 from fastapi import APIRouter
 
+from tripl.api.audit import AuditDep
 from tripl.api.deps import OwnerUserDep, SessionDep
 from tripl.models.project_branch_settings import ProjectBranchSettings
 from tripl.schemas.project_branch_settings import (
     ProjectBranchSettingsResponse,
     ProjectBranchSettingsUpdate,
 )
-from tripl.services import audit_service, project_branch_settings_service
+from tripl.services import project_branch_settings_service
 
 router = APIRouter(
     prefix="/projects/{slug}/branch-settings",
@@ -24,7 +25,8 @@ async def get_project_branch_settings(
 @router.patch("", response_model=ProjectBranchSettingsResponse)
 async def update_project_branch_settings(
     session: SessionDep,
-    current_user: OwnerUserDep,
+    _current_user: OwnerUserDep,
+    audit: AuditDep,
     slug: str,
     data: ProjectBranchSettingsUpdate,
 ) -> ProjectBranchSettings:
@@ -40,14 +42,11 @@ async def update_project_branch_settings(
         slug,
         data,
     )
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="plan_branch_settings.update",
+    await audit(
+        "plan_branch_settings.update",
         target_type="project_branch_settings",
         target_id=settings.id,
         target_name=slug,
-        project_slug=slug,
         payload=data.model_dump(exclude_unset=True, exclude_none=True),
     )
     return settings

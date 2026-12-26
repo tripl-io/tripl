@@ -27,7 +27,7 @@ def test_send_slack_message_sets_mrkdwn_per_format(
 ) -> None:
     """The Slack payload must honor message_format via the ``mrkdwn`` flag:
     plain disables Slack markup, slack_mrkdwn enables it."""
-    from tripl.worker.tasks import alerts
+    from tripl.outbound import channels
 
     captured: dict[str, object] = {}
 
@@ -35,8 +35,8 @@ def test_send_slack_message_sets_mrkdwn_per_format(
         captured["url"] = url
         captured["body"] = body
 
-    monkeypatch.setattr(alerts, "_post_json", capture_post_json)
-    alerts._send_slack_message(
+    monkeypatch.setattr("tripl.outbound.http.post_json", capture_post_json)
+    channels.send_slack_message(
         "https://hooks.slack.com/services/T/B/sim",
         "hello",
         message_format=message_format,
@@ -54,7 +54,7 @@ def test_delivery_errors_never_carry_the_destination_secret() -> None:
     — which IS the credential — was written to alert_deliveries.error_message in
     full and readable by any project member.
     """
-    from tripl.worker.tasks.alerts_channels import _safe_url_for_error
+    from tripl.outbound.http import _safe_url_for_error
 
     slack = "https://hooks.slack.com/services/T00000000/B00000000/abcdef123456SECRET"
     assert _safe_url_for_error(slack) == "https://hooks.slack.com"
@@ -115,7 +115,7 @@ def test_send_alert_delivery_renders_telegram_html_template(
         sent_payload["url"] = url
         sent_payload["body"] = body
 
-    monkeypatch.setattr(alerts_task, "_post_json", capture_post_json)
+    monkeypatch.setattr("tripl.outbound.http.post_json", capture_post_json)
 
     result = alerts_task.send_alert_delivery.run(delivery_id)
 
@@ -173,7 +173,7 @@ def test_send_alert_delivery_uses_default_template_for_selected_format(
         sent_payload["url"] = url
         sent_payload["body"] = body
 
-    monkeypatch.setattr(alerts_task, "_post_json", capture_post_json)
+    monkeypatch.setattr("tripl.outbound.http.post_json", capture_post_json)
 
     result = alerts_task.send_alert_delivery.run(delivery_id)
 
@@ -231,7 +231,7 @@ def test_send_alert_delivery_persists_rendered_message_on_send_failure(
     def fail_post_json(url: str, body: dict[str, object]) -> None:
         raise ValueError("HTTP 400 from https://api.telegram.org/bot***/sendMessage: Bad Request")
 
-    monkeypatch.setattr(alerts_task, "_post_json", fail_post_json)
+    monkeypatch.setattr("tripl.outbound.http.post_json", fail_post_json)
 
     result = alerts_task.send_alert_delivery.run(delivery_id)
 
@@ -272,7 +272,7 @@ def test_send_alert_delivery_falls_back_from_telegram_markdownv2_to_plain(
                 "and must be escaped with the preceding '\\'"
             )
 
-    monkeypatch.setattr(alerts_task, "_post_json", flaky_post_json)
+    monkeypatch.setattr("tripl.outbound.http.post_json", flaky_post_json)
 
     # The sparkline/top-movers DB build must run ONCE even though we render the
     # message twice (MarkdownV2 then the plain fallback) — the fallback reuses
@@ -333,7 +333,7 @@ def test_send_alert_delivery_posts_generic_webhook(
         sent["body"] = body
         sent["headers"] = headers
 
-    monkeypatch.setattr(alerts_task, "_post_json", capture_post_json)
+    monkeypatch.setattr("tripl.outbound.http.post_json", capture_post_json)
 
     result = alerts_task.send_alert_delivery.run(delivery_id)
 
@@ -456,7 +456,7 @@ async def test_send_alert_delivery_attaches_top_movers_and_sparkline(
     def capture_post_json(url: str, body: dict[str, object]) -> None:
         sent_bodies.append(body)
 
-    monkeypatch.setattr(alerts_task, "_post_json", capture_post_json)
+    monkeypatch.setattr("tripl.outbound.http.post_json", capture_post_json)
 
     result = alerts_task.send_alert_delivery.run(delivery_id)
     assert result["status"] == "sent"
@@ -469,9 +469,10 @@ async def test_send_alert_delivery_attaches_top_movers_and_sparkline(
     assert "trend: " in text  # Sparkline rendered after `trend: ` label.
 
 
-def _email_sender_with(refused: object):
-    """``_send_email_message`` bound to a fake SMTP returning ``refused``."""
-    from tripl.worker.tasks.alerts_channels import _send_email_message
+def _email_sender_with(monkeypatch: pytest.MonkeyPatch, refused: object):
+    """``smtp.send`` bound to a fake SMTP returning ``refused``."""
+    from tripl.outbound import smtp
+    from tripl.outbound.smtp import EmailConfig
 
     class FakeSMTP:
         def __init__(self, host: str, port: int, timeout: int = 10) -> None:
@@ -496,14 +497,18 @@ def _email_sender_with(refused: object):
         SMTP = FakeSMTP
         SMTP_SSL = FakeSMTP
 
+    monkeypatch.setattr(smtp, "smtplib", FakeSmtplib)
+
     def send() -> None:
-        _send_email_message(
-            smtp_module=FakeSmtplib,
-            smtp_host="smtp.example.com",
-            smtp_port=587,
-            smtp_username="",
-            smtp_password="",
-            smtp_security="none",
+        smtp.send(
+            relay=EmailConfig(
+                smtp_host="smtp.example.com",
+                smtp_port=587,
+                smtp_username="",
+                smtp_password="",
+                smtp_security="none",
+                smtp_from_address="",
+            ),
             from_address="alerts@example.com",
             recipients=["alice@example.com", "bob@example.com", "carol@example.com"],
             subject="Subject",
@@ -513,17 +518,20 @@ def _email_sender_with(refused: object):
     return send
 
 
-def test_email_partial_recipient_refusal_is_not_a_successful_send() -> None:
+def test_email_partial_recipient_refusal_is_not_a_successful_send(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """smtplib only raises when EVERY recipient is refused.
 
     The partial-refusal dict used to be discarded, so a mail that reached one of
     three people was stored and shown as "sent".
     """
     send = _email_sender_with(
+        monkeypatch,
         {
             "bob@example.com": (550, b"No such user"),
             "carol@example.com": (552, b"Mailbox full"),
-        }
+        },
     )
 
     with pytest.raises(ValueError, match="refused 2 of 3") as error:
@@ -536,9 +544,11 @@ def test_email_partial_recipient_refusal_is_not_a_successful_send() -> None:
 
 
 @pytest.mark.parametrize("refused", [{}, None])
-def test_email_send_succeeds_when_nothing_is_refused(refused: object) -> None:
+def test_email_send_succeeds_when_nothing_is_refused(
+    monkeypatch: pytest.MonkeyPatch, refused: object
+) -> None:
     # ``None`` covers SMTP stand-ins whose send_message returns nothing.
-    _email_sender_with(refused)()
+    _email_sender_with(monkeypatch, refused)()
 
 
 def test_send_alert_delivery_sends_email(monkeypatch, sync_session_factory) -> None:
@@ -582,7 +592,7 @@ def test_send_alert_delivery_sends_email(monkeypatch, sync_session_factory) -> N
     from tripl.config import settings as live_settings
 
     fake_smtplib = type("FakeSmtplibModule", (), {"SMTP": FakeSMTP})
-    monkeypatch.setattr(alerts_task, "smtplib", fake_smtplib)
+    monkeypatch.setattr("tripl.outbound.smtp.smtplib", fake_smtplib)
     monkeypatch.setattr(live_settings, "smtp_host", "smtp.example.com")
     monkeypatch.setattr(live_settings, "smtp_port", 587)
     monkeypatch.setattr(live_settings, "smtp_username", "tripl-bot")
@@ -651,7 +661,7 @@ def test_send_alert_delivery_creates_jira_issue(monkeypatch, sync_session_factor
         sent["body"] = body
         sent["headers"] = headers
 
-    monkeypatch.setattr(alerts_task, "_post_json", capture_post_json)
+    monkeypatch.setattr("tripl.outbound.http.post_json", capture_post_json)
 
     result = alerts_task.send_alert_delivery.run(delivery_id)
     assert result["status"] == "sent"
@@ -697,7 +707,7 @@ def test_send_alert_delivery_creates_linear_issue(monkeypatch, sync_session_fact
         sent["body"] = body
         sent["headers"] = headers
 
-    monkeypatch.setattr(alerts_task, "_post_json", capture_post_json)
+    monkeypatch.setattr("tripl.outbound.http.post_json", capture_post_json)
 
     result = alerts_task.send_alert_delivery.run(delivery_id)
     assert result["status"] == "sent"
@@ -742,8 +752,8 @@ def test_send_alert_delivery_is_idempotent_on_resend(monkeypatch, sync_session_f
         return {"id": "10001", "key": "ENG-1"}
 
     # No-op the SSRF send-time re-check so the test doesn't hit real DNS.
-    monkeypatch.setattr(alerts_task, "_reject_private_target", lambda url, *, field: None)
-    monkeypatch.setattr(alerts_task, "_post_json", counting_post_json)
+    monkeypatch.setattr("tripl.outbound.http.reject_private_target", lambda url, *, field: None)
+    monkeypatch.setattr("tripl.outbound.http.post_json", counting_post_json)
 
     first = alerts_task.send_alert_delivery.run(delivery_id)
     assert first["status"] == "sent"
@@ -784,8 +794,8 @@ def test_send_alert_delivery_skips_ticket_creation_when_external_id_present(
         call_count["n"] += 1
         return {"id": "20002", "key": "ENG-2"}
 
-    monkeypatch.setattr(alerts_task, "_reject_private_target", lambda url, *, field: None)
-    monkeypatch.setattr(alerts_task, "_post_json", counting_post_json)
+    monkeypatch.setattr("tripl.outbound.http.reject_private_target", lambda url, *, field: None)
+    monkeypatch.setattr("tripl.outbound.http.post_json", counting_post_json)
 
     result = alerts_task.send_alert_delivery.run(delivery_id)
 

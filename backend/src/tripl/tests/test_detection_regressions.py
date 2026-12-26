@@ -58,6 +58,7 @@ from tripl.tests._fact_metrics import _make_single_metric, _seed_fact_table, _se
 from tripl.tests._memory_rows import RowsAdapter
 from tripl.tests._metrics_world import _create_scan_config
 from tripl.worker.db import set_worker_session_factory
+from tripl.worker.tasks.metrics import catalog_sync as metrics_catalog_sync
 from tripl.worker.tasks.metrics import metric_collect
 from tripl.worker.tasks.metrics import tasks as metrics_tasks
 from tripl.worker.tasks.metrics.detect import (
@@ -570,18 +571,6 @@ class _RecordingAdapter:
         self._record("counts", time_from, time_to)
         return (list(regular_columns), [], [])
 
-    def get_time_bucketed_aggregate(
-        self, *args: object, **kwargs: object
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        self._record("aggregate", cast(datetime, args[8]), cast(datetime, args[9]))
-        return ([], [], [])
-
-    def get_time_bucketed_aggregate_breakdown(
-        self, *args: object, **kwargs: object
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        self._record("aggregate_breakdown", cast(datetime, args[9]), cast(datetime, args[10]))
-        return ([], [], [])
-
     def get_time_bucketed_multi_aggregate(
         self, *args: object, **kwargs: object
     ) -> tuple[list[str], list[tuple[object, ...]]]:
@@ -622,8 +611,8 @@ def test_batched_fact_breakdowns_rank_over_each_metrics_own_window(
     """Two metrics share a fact table, a breakdown column and a limit.
 
     Their windows differ, as when one of them lags. Each metric's breakdown must
-    be ranked over its own window in every chunk, as the per-metric collector
-    does, not over the group's covering window.
+    be ranked over its own window in every chunk, not over the group's covering
+    window.
     """
     with sync_session_factory() as session:
         project, data_source = _seed_project_and_ds(session)
@@ -665,10 +654,10 @@ def test_batched_fact_breakdowns_rank_over_each_metrics_own_window(
     }
 
 
-def test_per_metric_fact_collectors_rank_every_chunk_over_the_whole_window(
+def test_single_and_ratio_fact_metrics_rank_every_chunk_over_the_whole_window(
     sync_session_factory: sessionmaker[Session], monkeypatch: MonkeyPatch
 ) -> None:
-    """The single and ratio oracles hold one ranking window across their chunks."""
+    """One ranking window holds across the chunks of one metric's collection."""
     with sync_session_factory() as session:
         project, data_source = _seed_project_and_ds(session)
         fact_table = _seed_fact_table(session, project, data_source)
@@ -710,20 +699,16 @@ def test_per_metric_fact_collectors_rank_every_chunk_over_the_whole_window(
         single_id, ratio_id = single.id, ratio.id
     whole = (_hour(9), _hour(12))
 
-    recorder = _RankingRecorder()
-    adapter = _RecordingAdapter(recorder, ("ts", "amount", "user_id", "country"))
-    _patch_fact_collection(monkeypatch, sync_session_factory, adapter, recorder)
     monkeypatch.setattr(metric_collect, "_resolve_value_window", lambda *a, **k: whole)
 
-    metric_collect.collect_metric_definitions.run(str(single_id))
-    assert adapter.ranked("aggregate_breakdown") == [
-        (_hour(hour), _hour(hour + 1), whole) for hour in (9, 10, 11)
-    ]
-
-    metric_collect.collect_metric_definitions.run(str(ratio_id))
-    assert adapter.ranked("multi_aggregate_breakdown") == [
-        (_hour(hour), _hour(hour + 1), whole) for hour in (9, 10, 11)
-    ]
+    for metric_id in (single_id, ratio_id):
+        recorder = _RankingRecorder()
+        adapter = _RecordingAdapter(recorder, ("ts", "amount", "user_id", "country"))
+        _patch_fact_collection(monkeypatch, sync_session_factory, adapter, recorder)
+        metric_collect.collect_fact_metrics_batch.run([str(metric_id)])
+        assert adapter.ranked("multi_aggregate_breakdown") == [
+            (_hour(hour), _hour(hour + 1), whole) for hour in (9, 10, 11)
+        ]
 
 
 def test_a_chunked_scan_collection_ranks_every_chunk_over_the_whole_window(
@@ -769,12 +754,12 @@ def test_a_chunked_scan_collection_ranks_every_chunk_over_the_whole_window(
         lambda *args, **kwargs: (datetime(2026, 1, 1, 8), datetime(2026, 1, 1, 11), True),
     )
     monkeypatch.setattr(
-        metrics_tasks,
+        metrics_catalog_sync,
         "analyze_cardinality",
         lambda *args, **kwargs: pytest.fail("replay must not run cardinality analysis"),
     )
     monkeypatch.setattr(
-        metrics_tasks,
+        metrics_catalog_sync,
         "generate_events",
         lambda *args, **kwargs: pytest.fail("replay must not sync catalog events"),
     )

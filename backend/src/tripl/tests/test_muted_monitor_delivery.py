@@ -89,7 +89,7 @@ def test_a_lapsed_rule_mute_delivers_again(
     """A past ``muted_until`` is NOT a mute, and neither is the NULL default.
 
     The rule check is ``is not None and > now`` on purpose. The near-identical
-    line in ``_reopen_closed_incidents`` reads a NULL the other way — there it
+    line in ``_release_incident_decisions`` reads a NULL the other way — there it
     is the indefinite inbox mute — and copying that reading onto an AlertRule
     would mute every monitor in the fleet, since NULL is what every rule ever
     created carries.

@@ -8,7 +8,6 @@ the ``(project_id, branch_id, name)`` unique constraints are enforced on the liv
 
 from __future__ import annotations
 
-import copy
 import uuid
 from typing import TYPE_CHECKING, Any
 
@@ -69,6 +68,7 @@ from tripl.services._plan_branch_renames import snapshot_rename_pairs
 from tripl.services._plan_diff_housekeeping import mark_housekeeping, reviewable
 from tripl.services._plan_diff_warnings import attach_identity_warnings
 from tripl.services.mentions import excerpt
+from tripl.services.plan_entity_columns import columns_from_row
 from tripl.services.plan_revision_service import (
     build_plan_snapshot,
     compute_plan_diff_entries,
@@ -504,11 +504,7 @@ async def deep_copy_plan_to_branch(  # noqa: C901
                 id=new_et_id,
                 project_id=project_id,
                 branch_id=target_branch_id,
-                name=et.name,
-                display_name=et.display_name,
-                description=et.description,
-                color=et.color,
-                order=et.order,
+                **columns_from_row("event_type", et),
             )
         )
         for fd in et.field_definitions:
@@ -518,19 +514,7 @@ async def deep_copy_plan_to_branch(  # noqa: C901
                 FieldDefinition(
                     id=new_fd_id,
                     event_type_id=new_et_id,
-                    name=fd.name,
-                    display_name=fd.display_name,
-                    field_type=fd.field_type,
-                    is_required=fd.is_required,
-                    enum_options=list(fd.enum_options) if fd.enum_options else None,
-                    description=fd.description,
-                    order=fd.order,
-                    sensitivity=fd.sensitivity,
-                    contract_required_max_null_rate=fd.contract_required_max_null_rate,
-                    contract_regex=fd.contract_regex,
-                    contract_min_value=fd.contract_min_value,
-                    contract_max_value=fd.contract_max_value,
-                    contract_max_bad_rate=fd.contract_max_bad_rate or 0.0,
+                    **columns_from_row("field_definition", fd),
                 )
             )
 
@@ -544,16 +528,7 @@ async def deep_copy_plan_to_branch(  # noqa: C901
                 id=new_mf_id,
                 project_id=project_id,
                 branch_id=target_branch_id,
-                name=mf.name,
-                display_name=mf.display_name,
-                field_type=mf.field_type,
-                is_required=mf.is_required,
-                allow_multiple=mf.allow_multiple,
-                enum_options=list(mf.enum_options) if mf.enum_options else None,
-                default_value=mf.default_value,
-                link_template=mf.link_template,
-                order=mf.order,
-                sensitivity=mf.sensitivity,
+                **columns_from_row("meta_field", mf),
             )
         )
 
@@ -567,14 +542,7 @@ async def deep_copy_plan_to_branch(  # noqa: C901
                 id=new_var_id,
                 project_id=project_id,
                 branch_id=target_branch_id,
-                name=var.name,
-                source_name=var.source_name,
-                variable_type=var.variable_type,
-                description=var.description,
-                allowed_values=list(var.allowed_values or []),
-                bindings=list(var.bindings or []),
-                json_schema=copy.deepcopy(var.json_schema),
-                excluded_from_scans=var.excluded_from_scans,
+                **columns_from_row("variable", var),
             )
         )
 
@@ -652,18 +620,8 @@ async def deep_copy_plan_to_branch(  # noqa: C901
             project_id=project_id,
             branch_id=target_branch_id,
             event_type_id=et_map[ev.event_type_id],
-            name=ev.name,
-            title=ev.title,
-            source_name=ev.source_name,
-            description=ev.description,
-            order=ev.order,
-            status=ev.status,
-            sunset_at=ev.sunset_at,
             last_seen_at=ev.last_seen_at,
-            metric_breakdown_columns=list(ev.metric_breakdown_columns or []),
-            required_presence_threshold=ev.required_presence_threshold,
-            owner_id=ev.owner_id,
-            reviewed=ev.reviewed,
+            **columns_from_row("event", ev),
             # Which main row this copy is, so rows sharing a (type, name) can be
             # told apart by the diff, the merge, a revert and the discussion
             # twin. A copy of a copy keeps the first origin.
@@ -879,8 +837,7 @@ async def deep_copy_plan_to_branch(  # noqa: C901
                 target_event_type_id=et_map[rel.target_event_type_id],
                 source_field_id=fd_map[rel.source_field_id],
                 target_field_id=fd_map[rel.target_field_id],
-                relation_type=rel.relation_type,
-                description=rel.description,
+                **columns_from_row("relation", rel),
                 # As ``origin_id`` on the events above.
                 origin_id=rel.origin_id or rel.id,
             )
@@ -1100,7 +1057,7 @@ async def _copy_main_into_new_branch(
     return branch
 
 
-async def delete_branch(session: AsyncSession, slug: str, branch_id: uuid.UUID) -> None:
+async def delete_branch(session: AsyncSession, slug: str, branch_id: uuid.UUID) -> str:
     project_id = await _resolve_project_id(session, slug)
     branch = await _get_branch(session, project_id, branch_id)
     if branch.kind == BranchKind.main.value:
@@ -1130,8 +1087,10 @@ async def delete_branch(session: AsyncSession, slug: str, branch_id: uuid.UUID) 
     from tripl.services._branch_event_threads import rescue_branch_event_threads
 
     await rescue_branch_event_threads(session, project_id=project_id, event_ids=doomed_event_ids)
+    name = branch.name
     await session.delete(branch)
     await session.commit()
+    return name
 
 
 def _reject_main(branch: PlanBranch) -> None:

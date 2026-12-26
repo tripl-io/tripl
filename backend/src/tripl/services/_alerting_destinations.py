@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -14,13 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.sql import Select
 
+from tripl.alert_channel_fields import CHANNEL_FIELD_BY_NAME, CHANNEL_FIELDS, ChannelField
 from tripl.alert_templates import validate_template_configuration
-from tripl.alerting_validation import (
-    DEFAULT_PAGERDUTY_SEVERITY,
-    validate_slack_webhook_url,
-    validate_telegram_bot_token,
-    validate_telegram_chat_id,
-)
 from tripl.core.alert_schedule import next_fire_at
 from tripl.core.event_references import plan_alert_filter_change
 from tripl.crypto import InvalidToken, decrypt_value, encrypt_value
@@ -35,6 +31,7 @@ from tripl.models.event_type import EventType
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
+from tripl.outbound import http
 from tripl.schemas.alerting import (
     AlertDestinationCreate,
     AlertDestinationResponse,
@@ -51,15 +48,14 @@ from tripl.services._alerting_health import (
     RuleHealth,
     load_destination_health,
 )
-from tripl.services._alerting_monitors import is_rule_muted
+from tripl.services._alerting_monitors import is_rule_muted, rule_columns
 from tripl.services.project_lookup import resolve_project as _get_project
 from tripl.services.secret_origin import require_secret_for_new_origin, url_origin
 
 
-def _encrypt_secret(value: str | None) -> str | None:
-    if value is None:
-        return None
-    return encrypt_value(value)
+def _column_value(field: ChannelField, value: str | None) -> str | None:
+    """``value`` as ``field.column`` stores it."""
+    return encrypt_value(value) if field.secret and value is not None else value
 
 
 async def _assert_public_destination_host(url: str | None, *, field: str) -> None:
@@ -76,26 +72,28 @@ async def _assert_public_destination_host(url: str | None, *, field: str) -> Non
     Nothing is weakened by the move. This runs before the row is written on both
     the create and the update path, so a URL the guard refuses is never stored,
     and send time keeps its own independent re-check
-    (``alerts_channels._reject_private_target``) as the DNS-rebinding defence.
-
-    ``_reject_private_target`` is the same helper, reached the same way, as in
-    the Test button's plain send (``worker.tasks.alerts_plain``). The import is
-    deferred for the reason it is deferred there:
-    ``worker.tasks.alerts_channels`` drags in the whole outbound-channel stack
-    (urllib, smtplib, ``app_settings_service``), which the request path must not
-    pay for at module import.
+    (``outbound.http.reject_private_target``, the same helper) as the DNS-rebinding defence.
     """
     if url is None:
         return
-    from tripl.worker.tasks.alerts_channels import _reject_private_target
-
     try:
-        await asyncio.to_thread(_reject_private_target, url, field=field)
+        await asyncio.to_thread(http.reject_private_target, url, field=field)
     except ValueError as exc:
         # The guard signals refusal with ValueError. Raised bare inside a
         # service nothing catches it but main.py's catch-all, which would turn
         # "your webhook points at the metadata endpoint" into a 500.
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+async def _assert_public_channel_urls(destination_type: str, values: Mapping[str, Any]) -> None:
+    """Check where the free-form URLs of ``destination_type`` point.
+
+    Only this type's own fields: any other channel's value is never stored, so
+    resolving it could refuse a request over a field that is ignored.
+    """
+    for field in CHANNEL_FIELDS[destination_type]:
+        if field.url_label is not None:
+            await _assert_public_destination_host(values.get(field.name), field=field.url_label)
 
 
 async def _reindex_main_branch(session: AsyncSession, project_id: uuid.UUID, slug: str) -> None:
@@ -249,34 +247,7 @@ async def validate_scan_config(
 def rule_to_response(rule: AlertRule, health: RuleHealth, *, now: datetime) -> AlertRuleResponse:
     sorted_filters = sorted(rule.filters, key=lambda item: item.position)
     return AlertRuleResponse(
-        id=rule.id,
-        destination_id=rule.destination_id,
-        scan_config_id=rule.scan_config_id,
-        name=rule.name,
-        enabled=rule.enabled,
-        include_project_total=rule.include_project_total,
-        include_event_types=rule.include_event_types,
-        include_events=rule.include_events,
-        include_schema_drifts=rule.include_schema_drifts,
-        include_distribution_drifts=rule.include_distribution_drifts,
-        include_release_regressions=rule.include_release_regressions,
-        include_variable_value_drifts=rule.include_variable_value_drifts,
-        include_metrics=rule.include_metrics,
-        include_source_freshness=rule.include_source_freshness,
-        include_lifecycle=rule.include_lifecycle,
-        include_property_drifts=rule.include_property_drifts,
-        confirm_hourly_anomalies=rule.confirm_hourly_anomalies,
-        notify_on_spike=rule.notify_on_spike,
-        notify_on_drop=rule.notify_on_drop,
-        ai_explanation_enabled=rule.ai_explanation_enabled,
-        notify_owners=rule.notify_owners,
-        min_percent_delta=rule.min_percent_delta,
-        min_absolute_delta=rule.min_absolute_delta,
-        min_expected_count=rule.min_expected_count,
-        cooldown_minutes=rule.cooldown_minutes,
-        message_template=rule.message_template,
-        items_template=rule.items_template,
-        message_format=rule.message_format,
+        **rule_columns(rule, AlertRuleResponse.model_fields),
         filters=[
             AlertRuleFilterResponse(
                 id=filter_row.id,
@@ -290,13 +261,10 @@ def rule_to_response(rule: AlertRule, health: RuleHealth, *, now: datetime) -> A
         # card needs the stored value to offer "unmute" on a rule whose mute has
         # lapsed; ``muted`` is the claim about NOW and is what the badge reads.
         muted=is_rule_muted(rule, now),
-        muted_until=rule.muted_until,
         last_delivery_at=health.last_delivery_at,
         last_delivery_status=health.last_delivery_status,
         total_deliveries=health.delivery_count,
         incident_count=health.incident_count,
-        created_at=rule.created_at,
-        updated_at=rule.updated_at,
     )
 
 
@@ -363,24 +331,16 @@ def destination_to_response(
         plan_changes_enabled=destination.plan_changes_enabled,
         webhook_set=bool(destination.webhook_url_encrypted),
         bot_token_set=bool(destination.bot_token_encrypted),
-        chat_id=destination.chat_id,
         target_url_set=bool(destination.target_url_encrypted),
-        webhook_header_name=destination.webhook_header_name,
-        email_recipients=destination.email_recipients,
-        email_from_address=destination.email_from_address,
-        email_subject_template=destination.email_subject_template,
-        jira_base_url=destination.jira_base_url,
-        jira_auth_email=destination.jira_auth_email,
         jira_api_token_set=bool(destination.jira_api_token_encrypted),
-        jira_project_key=destination.jira_project_key,
-        jira_issue_type=destination.jira_issue_type,
         linear_api_key_set=bool(destination.linear_api_key_encrypted),
-        linear_team_id=destination.linear_team_id,
-        linear_state_id=destination.linear_state_id,
-        linear_label_ids=destination.linear_label_ids,
         pagerduty_routing_key_set=bool(destination.pagerduty_routing_key_encrypted),
-        pagerduty_severity=destination.pagerduty_severity,
         teams_webhook_set=bool(destination.teams_webhook_url_encrypted),
+        **{
+            field.name: getattr(destination, field.name)
+            for field in CHANNEL_FIELD_BY_NAME.values()
+            if not field.secret
+        },
         delivery_schedule_cron=destination.delivery_schedule_cron,
         project_timezone=project_timezone,
         last_digest_at=destination.last_flushed_at,
@@ -434,36 +394,6 @@ async def build_rule_response(
         destination_health.rules.get(rule.id, RuleHealth()),
         now=datetime.now(UTC),
     )
-
-
-# Credential / channel-config fields on AlertDestinationUpdate — the fields that
-# make a destination able to reach the outside world. Two rules reject an update
-# that touches them: a ``demo_sink`` must never gain any of them (that would turn
-# the local sink into a real external channel), and neither must any destination
-# on a demo project, which is zero-egress by construction.
-_EXTERNAL_CHANNEL_UPDATE_FIELDS = (
-    "webhook_url",
-    "bot_token",
-    "chat_id",
-    "target_url",
-    "webhook_header_name",
-    "webhook_header_value",
-    "email_recipients",
-    "email_from_address",
-    "email_subject_template",
-    "jira_base_url",
-    "jira_auth_email",
-    "jira_api_token",
-    "jira_project_key",
-    "jira_issue_type",
-    "linear_api_key",
-    "linear_team_id",
-    "linear_state_id",
-    "linear_label_ids",
-    "pagerduty_routing_key",
-    "pagerduty_severity",
-    "teams_webhook_url",
-)
 
 
 def _reject_demo_ai_explanation(*, is_demo: bool, ai_explanation_enabled: bool | None) -> None:
@@ -698,16 +628,8 @@ async def create_destination(
             ),
         )
     # Where a free-form URL points is decided here rather than in the schema —
-    # see ``_assert_public_destination_host``. Only the field this destination
-    # type actually uses is resolved: ``validate_channel_config`` checks the
-    # channel fields on a per-type branch too, so resolving the others would buy
-    # a DNS lookup, and possibly a 422, for a value the model itself never read.
-    if data.type == AlertDestinationType.webhook:
-        await _assert_public_destination_host(data.target_url, field="Webhook target_url")
-    elif data.type == AlertDestinationType.jira:
-        await _assert_public_destination_host(data.jira_base_url, field="Jira base_url")
-    elif data.type == AlertDestinationType.teams:
-        await _assert_public_destination_host(data.teams_webhook_url, field="Teams webhook_url")
+    # see ``_assert_public_destination_host``.
+    await _assert_public_channel_urls(data.type, data.model_dump())
     # Validate and persist the same channel's fields. Other channel values may
     # be present on the request, but must not become unvalidated stored state.
     if data.type == AlertDestinationType.email:
@@ -715,14 +637,6 @@ async def create_destination(
             session, project.organization_id, data.email_from_address
         )
     _reject_plan_changes_on_unsupported_type(data.type, data.plan_changes_enabled)
-    slack = data.type == AlertDestinationType.slack
-    telegram = data.type == AlertDestinationType.telegram
-    webhook = data.type == AlertDestinationType.webhook
-    email = data.type == AlertDestinationType.email
-    jira = data.type == AlertDestinationType.jira
-    linear = data.type == AlertDestinationType.linear
-    pagerduty = data.type == AlertDestinationType.pagerduty
-    teams = data.type == AlertDestinationType.teams
     destination = AlertDestination(
         project_id=project.id,
         type=data.type,
@@ -730,31 +644,10 @@ async def create_destination(
         enabled=data.enabled,
         weekly_digest_enabled=data.weekly_digest_enabled,
         plan_changes_enabled=data.plan_changes_enabled,
-        webhook_url_encrypted=_encrypt_secret(data.webhook_url) if slack else None,
-        bot_token_encrypted=_encrypt_secret(data.bot_token) if telegram else None,
-        chat_id=data.chat_id if telegram else None,
-        target_url_encrypted=_encrypt_secret(data.target_url) if webhook else None,
-        webhook_header_name=data.webhook_header_name if webhook else None,
-        webhook_header_value_encrypted=(
-            _encrypt_secret(data.webhook_header_value) if webhook else None
-        ),
-        email_recipients=data.email_recipients if email else None,
-        email_from_address=data.email_from_address if email else None,
-        email_subject_template=data.email_subject_template if email else None,
-        jira_base_url=data.jira_base_url if jira else None,
-        jira_auth_email=data.jira_auth_email if jira else None,
-        jira_api_token_encrypted=_encrypt_secret(data.jira_api_token) if jira else None,
-        jira_project_key=data.jira_project_key if jira else None,
-        jira_issue_type=data.jira_issue_type if jira else None,
-        linear_api_key_encrypted=_encrypt_secret(data.linear_api_key) if linear else None,
-        linear_team_id=data.linear_team_id if linear else None,
-        linear_state_id=data.linear_state_id if linear else None,
-        linear_label_ids=data.linear_label_ids if linear else None,
-        pagerduty_routing_key_encrypted=(
-            _encrypt_secret(data.pagerduty_routing_key) if pagerduty else None
-        ),
-        pagerduty_severity=data.pagerduty_severity if pagerduty else None,
-        teams_webhook_url_encrypted=_encrypt_secret(data.teams_webhook_url) if teams else None,
+        **{
+            field.column: _column_value(field, getattr(data, field.name))
+            for field in CHANNEL_FIELDS[data.type]
+        },
         delivery_schedule_cron=data.delivery_schedule_cron,
         # A destination born with a cadence adopts the clock immediately, so
         # its first digest is the next real fire rather than a backlog dump.
@@ -851,7 +744,7 @@ def _refuse_secret_moving_to_new_origin(
         )
 
 
-async def update_destination(  # noqa: C901, PLR0915
+async def update_destination(
     session: AsyncSession,
     slug: str,
     destination_id: uuid.UUID,
@@ -864,28 +757,27 @@ async def update_destination(  # noqa: C901, PLR0915
         destination_id=destination_id,
     )
     update_dict = data.model_dump(exclude_unset=True)
+    # The settings that make a destination able to reach the outside world.
+    forbidden = [name for name in CHANNEL_FIELD_BY_NAME if name in update_dict]
     # A ``demo_sink`` stays a local sink: block editing it into a real external
     # channel by adding a url/token/recipients/credentials. Only name/enabled
     # may change. (The destination ``type`` itself is immutable — there is no
     # ``type`` field on AlertDestinationUpdate — so a demo_sink can never become
     # slack/webhook/... and a real destination can never become a demo_sink.)
-    if destination.type == AlertDestinationType.demo_sink:
-        forbidden = [field for field in _EXTERNAL_CHANNEL_UPDATE_FIELDS if field in update_dict]
-        if forbidden:
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    "A demo_sink destination is a local sink and cannot be given "
-                    "credentials or converted into an external channel"
-                ),
-            )
+    if destination.type == AlertDestinationType.demo_sink and forbidden:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "A demo_sink destination is a local sink and cannot be given "
+                "credentials or converted into an external channel"
+            ),
+        )
     # The other half of the demo zero-egress rule. A demo ships one external
     # destination — a permanently disabled Slack example — purely to SHOW what a
     # real channel looks like. Renaming it is fine; enabling it or handing it a
     # webhook/token/recipient is not, because the next collection would then send
     # a real message from synthetic data.
     if project.is_demo and destination.type != AlertDestinationType.demo_sink:
-        forbidden = [field for field in _EXTERNAL_CHANNEL_UPDATE_FIELDS if field in update_dict]
         if update_dict.get("enabled") is True:
             forbidden.append("enabled")
         if forbidden:
@@ -902,18 +794,7 @@ async def update_destination(  # noqa: C901, PLR0915
     # because that is what the write sites below are gated on — a ``target_url``
     # sent to a Jira destination is ignored, and resolving an ignored field
     # would 422 a request that succeeds today.
-    if destination.type == AlertDestinationType.webhook:
-        await _assert_public_destination_host(
-            update_dict.get("target_url"), field="Webhook target_url"
-        )
-    elif destination.type == AlertDestinationType.jira:
-        await _assert_public_destination_host(
-            update_dict.get("jira_base_url"), field="Jira base_url"
-        )
-    elif destination.type == AlertDestinationType.teams:
-        await _assert_public_destination_host(
-            update_dict.get("teams_webhook_url"), field="Teams webhook_url"
-        )
+    await _assert_public_channel_urls(destination.type, update_dict)
     # Also before the first assignment, for the same reason.
     _refuse_secret_moving_to_new_origin(destination, update_dict)
     if "name" in update_dict:
@@ -1047,105 +928,31 @@ async def update_destination(  # noqa: C901, PLR0915
                 delete(AlertPendingItem).where(AlertPendingItem.destination_id == destination.id)
             )
             destination.last_flushed_at = None
-    if destination.type == AlertDestinationType.slack and "webhook_url" in update_dict:
-        webhook_url = update_dict["webhook_url"]
-        if webhook_url is not None:
-            destination.webhook_url_encrypted = _encrypt_secret(
-                validate_slack_webhook_url(webhook_url)
-            )
-    if destination.type == AlertDestinationType.telegram:
-        if "bot_token" in update_dict:
-            bot_token = update_dict["bot_token"]
-            if bot_token is not None:
-                destination.bot_token_encrypted = _encrypt_secret(
-                    validate_telegram_bot_token(bot_token)
-                )
-        if "chat_id" in update_dict:
-            chat_id = update_dict["chat_id"]
-            # An explicit null used to be handed straight to
-            # ``validate_telegram_chat_id``, whose "required" arm raises a bare
-            # ValueError — raised inside the service, where nothing catches it
-            # but the catch-all handler, so a body the schema had accepted came
-            # back as ``Internal server error``. Refuse it by name instead: a
-            # Telegram destination with no chat id has nowhere to send, so
-            # "clear the chat id" is not an operation this channel offers.
-            #
-            # This is ``bot_token``'s shape immediately above, minus the silent
-            # skip, and deliberately so: skipping a null bot_token leaves the
-            # destination working with the stored one, whereas skipping a null
-            # chat_id would look to the caller like the clear had happened.
-            if chat_id is None:
-                raise HTTPException(
-                    status_code=422,
-                    detail="Telegram chat_id cannot be cleared; send a new chat id instead",
-                )
-            destination.chat_id = validate_telegram_chat_id(chat_id)
-    if destination.type == AlertDestinationType.webhook:
-        # Field validators already normalized these values and settled their
-        # shape; the host they name was resolved above, off the event loop.
-        if "target_url" in update_dict and update_dict["target_url"] is not None:
-            destination.target_url_encrypted = _encrypt_secret(update_dict["target_url"])
-        if "webhook_header_name" in update_dict:
-            destination.webhook_header_name = update_dict["webhook_header_name"]
-        header_value = update_dict.get("webhook_header_value")
-        if header_value is not None:
-            destination.webhook_header_value_encrypted = _encrypt_secret(header_value)
-        # The header is a pair, and its name is what says it exists: a null name
-        # (the "Remove secret header" body sends both halves as null) removes the
-        # secret with it. Clearing the name alone used to stop the header going
-        # out but left the secret's ciphertext in the row for good. A
-        # null or blank VALUE next to a kept name still means "keep the stored
-        # secret", which is how an edit that only renames the header works.
-        if destination.webhook_header_name is None:
-            destination.webhook_header_value_encrypted = None
     if destination.type == AlertDestinationType.email:
         await assert_from_override_allowed(
             session, project.organization_id, update_dict.get("email_from_address")
         )
-        # Field validators on AlertDestinationUpdate already normalized these.
-        if "email_recipients" in update_dict and update_dict["email_recipients"] is not None:
-            destination.email_recipients = update_dict["email_recipients"]
-        if "email_from_address" in update_dict:
-            destination.email_from_address = update_dict["email_from_address"]
-        if "email_subject_template" in update_dict:
-            destination.email_subject_template = update_dict["email_subject_template"]
-    if destination.type == AlertDestinationType.jira:
-        if "jira_base_url" in update_dict and update_dict["jira_base_url"] is not None:
-            destination.jira_base_url = update_dict["jira_base_url"]
-        if "jira_auth_email" in update_dict and update_dict["jira_auth_email"] is not None:
-            destination.jira_auth_email = update_dict["jira_auth_email"]
-        jira_token = update_dict.get("jira_api_token")
-        if jira_token is not None:
-            destination.jira_api_token_encrypted = _encrypt_secret(jira_token)
-        if "jira_project_key" in update_dict and update_dict["jira_project_key"] is not None:
-            destination.jira_project_key = update_dict["jira_project_key"]
-        if "jira_issue_type" in update_dict and update_dict["jira_issue_type"] is not None:
-            destination.jira_issue_type = update_dict["jira_issue_type"]
-    if destination.type == AlertDestinationType.linear:
-        linear_key = update_dict.get("linear_api_key")
-        if linear_key is not None:
-            destination.linear_api_key_encrypted = _encrypt_secret(linear_key)
-        if "linear_team_id" in update_dict and update_dict["linear_team_id"] is not None:
-            destination.linear_team_id = update_dict["linear_team_id"]
-        if "linear_state_id" in update_dict:
-            destination.linear_state_id = update_dict["linear_state_id"]
-        if "linear_label_ids" in update_dict:
-            destination.linear_label_ids = update_dict["linear_label_ids"]
-    if destination.type == AlertDestinationType.pagerduty:
-        routing_key = update_dict.get("pagerduty_routing_key")
-        if routing_key is not None:
-            destination.pagerduty_routing_key_encrypted = _encrypt_secret(routing_key)
-        if "pagerduty_severity" in update_dict:
-            # Null is "back to the default", not "no severity": PagerDuty
-            # requires one on every event, so the column never stays empty.
-            destination.pagerduty_severity = (
-                update_dict["pagerduty_severity"] or DEFAULT_PAGERDUTY_SEVERITY
-            )
-    if destination.type == AlertDestinationType.teams:
-        # Shape settled by the field validator; host resolved above, off the loop.
-        teams_url = update_dict.get("teams_webhook_url")
-        if teams_url is not None:
-            destination.teams_webhook_url_encrypted = _encrypt_secret(teams_url)
+    if destination.type == AlertDestinationType.telegram and update_dict.get("chat_id", "") is None:
+        # Refused rather than ignored like any other required field sent as
+        # null: a skipped clear would look to the caller as if it had happened.
+        raise HTTPException(
+            status_code=422,
+            detail="Telegram chat_id cannot be cleared; send a new chat id instead",
+        )
+    # The schema has already validated and normalized these values.
+    for field in CHANNEL_FIELDS[destination.type]:
+        if field.name not in update_dict:
+            continue
+        value = update_dict[field.name]
+        if value is None and (field.secret or not field.optional):
+            continue
+        setattr(destination, field.column, _column_value(field, value or field.default))
+    # The header is a pair, and its name is what says it exists: a null name (the
+    # "Remove secret header" body sends both halves as null) removes the secret
+    # with it. A null or blank VALUE next to a kept name keeps the stored secret,
+    # which is how an edit that only renames the header works.
+    if destination.type == AlertDestinationType.webhook and destination.webhook_header_name is None:
+        destination.webhook_header_value_encrypted = None
 
     await session.commit()
     destination = await get_destination(
@@ -1225,29 +1032,9 @@ async def create_rule(
 
     rule = AlertRule(
         destination_id=destination.id,
-        scan_config_id=data.scan_config_id,
-        name=data.name,
-        enabled=data.enabled,
-        include_project_total=data.include_project_total,
-        include_event_types=data.include_event_types,
-        include_events=data.include_events,
-        include_schema_drifts=data.include_schema_drifts,
-        include_distribution_drifts=data.include_distribution_drifts,
-        include_release_regressions=data.include_release_regressions,
-        include_variable_value_drifts=data.include_variable_value_drifts,
-        include_metrics=data.include_metrics,
-        include_source_freshness=data.include_source_freshness,
-        include_lifecycle=data.include_lifecycle,
-        include_property_drifts=data.include_property_drifts,
-        confirm_hourly_anomalies=data.confirm_hourly_anomalies,
-        notify_on_spike=data.notify_on_spike,
-        notify_on_drop=data.notify_on_drop,
-        ai_explanation_enabled=data.ai_explanation_enabled,
-        notify_owners=data.notify_owners,
-        min_percent_delta=data.min_percent_delta,
-        min_absolute_delta=data.min_absolute_delta,
-        min_expected_count=data.min_expected_count,
-        cooldown_minutes=data.cooldown_minutes,
+        **data.model_dump(
+            exclude={"filters", "message_template", "items_template", "message_format"}
+        ),
         message_template=message_template,
         items_template=items_template,
         message_format=message_format,

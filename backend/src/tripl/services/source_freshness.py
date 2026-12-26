@@ -43,6 +43,10 @@ from tripl.models.project_anomaly_settings import (
 )
 from tripl.schemas.scan_config import SourceFreshness, SourceFreshnessStatus
 
+# Warehouses keep delivering rows for a bucket after its interval closes, so its
+# early value reads as a drop. Anomaly EMISSION is held back this long; the
+# buckets are still collected and charted, and a later trailing re-eval
+# (``detect.ANOMALY_TRAILING_REEVAL_BUCKETS``) scores them once they settle.
 DEFAULT_SETTLING = timedelta(minutes=DEFAULT_ANOMALY_INGESTION_SETTLING_MINUTES)
 # Upper bound, in intervals, on how old the newest event may get before the
 # source is late (see ``late_threshold``).

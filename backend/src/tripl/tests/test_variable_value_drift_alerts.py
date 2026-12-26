@@ -3,6 +3,7 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -14,7 +15,6 @@ from tripl.alerting_matching import (
 from tripl.core.adapters.base import ColumnInfo
 from tripl.core.analyzers._variable_value_drift import detect_variable_value_drifts
 from tripl.core.analyzers.cardinality import BreakdownAnalysis, CardinalityResult
-from tripl.core.analyzers.event_generator import generate_events
 from tripl.models.alert_rule import AlertRule
 from tripl.models.data_source import DataSource
 from tripl.models.event import Event
@@ -24,8 +24,9 @@ from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.models.variable import Variable
 from tripl.models.variable_value_drift import VariableValueDrift
-from tripl.worker.tasks.metrics.catalog_sync import sync_catalog
-from tripl.worker.tasks.metrics.signals import _get_active_variable_value_drift_candidates
+from tripl.services.alerting.candidates import load_variable_value_drift_candidates
+from tripl.worker.tasks.metrics import catalog_sync as metrics_catalog_sync
+from tripl.worker.tasks.metrics.signals import live_candidate_rows
 
 
 def _build_rule(**overrides: object) -> AlertRule:
@@ -165,10 +166,12 @@ def test_candidates_built_from_active_drifts(sync_session: Session):
     sync_session.add_all([active, snoozed_future])
     sync_session.commit()
 
-    candidates = _get_active_variable_value_drift_candidates(sync_session, config)
+    candidates = load_variable_value_drift_candidates(
+        sync_session, live_candidate_rows(sync_session, config)
+    )
 
     assert len(candidates) == 1
-    candidate = next(iter(candidates.values()))
+    candidate = next(iter(candidates))
     assert candidate.scope_type == SCOPE_VARIABLE_VALUE_DRIFT
     assert candidate.scope_ref == str(active.id)
     assert candidate.event_id == event.id
@@ -211,7 +214,9 @@ def _variant_analysis() -> BreakdownAnalysis:
     )
 
 
-def test_drift_detected_by_collection_is_stamped_with_the_scan_config(sync_session: Session):
+def test_drift_detected_by_collection_is_stamped_with_the_scan_config(
+    sync_session: Session, monkeypatch: pytest.MonkeyPatch
+):
     """Detection and dispatch must agree on provenance.
 
     Seeding drift rows by hand is what hid this: alert dispatch filters on
@@ -279,7 +284,10 @@ def test_drift_detected_by_collection_is_stamped_with_the_scan_config(sync_sessi
     sync_session.commit()
 
     now = datetime.now(UTC)
-    sync_catalog(
+    monkeypatch.setattr(
+        metrics_catalog_sync, "analyze_cardinality", lambda *args, **kwargs: _variant_analysis()
+    )
+    metrics_catalog_sync.sync_catalog(
         sync_session,
         adapter=_NoContractAdapter(),
         config=config,
@@ -292,9 +300,6 @@ def test_drift_detected_by_collection_is_stamped_with_the_scan_config(sync_sessi
         time_to_dt=now,
         catalog_scan_window=None,
         is_replay=False,
-        analyze_cardinality_fn=lambda *args, **kwargs: _variant_analysis(),
-        analyze_cardinality_grouped_fn=lambda *args, **kwargs: ([], {}),
-        generate_events_fn=generate_events,
     )
     sync_session.commit()
 
@@ -302,9 +307,11 @@ def test_drift_detected_by_collection_is_stamped_with_the_scan_config(sync_sessi
     assert drift.scan_config_id == config.id
     assert drift.observed_values == ["2", "3"]
 
-    candidates = _get_active_variable_value_drift_candidates(sync_session, config)
+    candidates = load_variable_value_drift_candidates(
+        sync_session, live_candidate_rows(sync_session, config)
+    )
     assert len(candidates) == 1
-    assert next(iter(candidates.values())).scope_ref == str(drift.id)
+    assert next(iter(candidates)).scope_ref == str(drift.id)
 
 
 def test_rescan_without_a_scan_config_keeps_the_existing_attribution(sync_session: Session):

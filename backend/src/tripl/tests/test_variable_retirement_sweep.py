@@ -23,6 +23,7 @@ from tripl.tests._metrics_world import (
 )
 from tripl.tests._metrics_world import source_never_late as source_never_late
 from tripl.worker import variable_sweep
+from tripl.worker.tasks.metrics import catalog_sync as metrics_catalog_sync
 from tripl.worker.tasks.metrics import tasks as metrics
 
 
@@ -106,9 +107,11 @@ def test_scheduled_collection_retires_the_variables_nothing_refers_to(
         live_id = live.id
 
     set_adapter_factory(lambda ds: _sampling_warehouse())
-    monkeypatch.setattr(metrics, "analyze_cardinality", lambda *args, **kwargs: object())
     monkeypatch.setattr(
-        metrics,
+        metrics_catalog_sync, "analyze_cardinality", lambda *args, **kwargs: object()
+    )
+    monkeypatch.setattr(
+        metrics_catalog_sync,
         "generate_events",
         lambda *args, **kwargs: GenerationResult(columns_analyzed=1),
     )
@@ -163,12 +166,12 @@ def test_replay_does_not_retire_variables(
 
     set_adapter_factory(lambda ds: _sampling_warehouse())
     monkeypatch.setattr(
-        metrics,
+        metrics_catalog_sync,
         "analyze_cardinality",
         lambda *args, **kwargs: pytest.fail("replay must not run cardinality analysis"),
     )
     monkeypatch.setattr(
-        metrics,
+        metrics_catalog_sync,
         "generate_events",
         lambda *args, **kwargs: pytest.fail("replay must not sync catalog events"),
     )
@@ -288,9 +291,11 @@ def test_scheduled_run_records_the_sweep_before_a_later_failure_can_hide_it(
         raise RuntimeError("search cluster unreachable")
 
     set_adapter_factory(lambda ds: _sampling_warehouse())
-    monkeypatch.setattr(metrics, "analyze_cardinality", lambda *args, **kwargs: object())
     monkeypatch.setattr(
-        metrics,
+        metrics_catalog_sync, "analyze_cardinality", lambda *args, **kwargs: object()
+    )
+    monkeypatch.setattr(
+        metrics_catalog_sync,
         "generate_events",
         lambda *args, **kwargs: GenerationResult(columns_analyzed=1),
     )
@@ -361,9 +366,11 @@ def test_scheduled_run_defers_scalar_derived_variables_without_a_declared_lookba
         fossil_id = fossil.id
 
     set_adapter_factory(lambda ds: _sampling_warehouse())
-    monkeypatch.setattr(metrics, "analyze_cardinality", lambda *args, **kwargs: object())
     monkeypatch.setattr(
-        metrics,
+        metrics_catalog_sync, "analyze_cardinality", lambda *args, **kwargs: object()
+    )
+    monkeypatch.setattr(
+        metrics_catalog_sync,
         "generate_events",
         lambda *args, **kwargs: GenerationResult(columns_analyzed=1),
     )
@@ -409,9 +416,11 @@ def test_scheduled_run_sweeps_json_derived_variables_without_a_declared_lookback
         fossil_id = fossil.id
 
     set_adapter_factory(lambda ds: _sampling_warehouse())
-    monkeypatch.setattr(metrics, "analyze_cardinality", lambda *args, **kwargs: object())
     monkeypatch.setattr(
-        metrics,
+        metrics_catalog_sync, "analyze_cardinality", lambda *args, **kwargs: object()
+    )
+    monkeypatch.setattr(
+        metrics_catalog_sync,
         "generate_events",
         lambda *args, **kwargs: GenerationResult(columns_analyzed=1),
     )
@@ -560,9 +569,11 @@ def test_scheduled_run_reindexes_whatever_the_sweep_deferred(
     reindexed: list[uuid.UUID] = []
 
     set_adapter_factory(lambda ds: _sampling_warehouse())
-    monkeypatch.setattr(metrics, "analyze_cardinality", lambda *args, **kwargs: object())
     monkeypatch.setattr(
-        metrics,
+        metrics_catalog_sync, "analyze_cardinality", lambda *args, **kwargs: object()
+    )
+    monkeypatch.setattr(
+        metrics_catalog_sync,
         "generate_events",
         lambda *args, **kwargs: GenerationResult(columns_analyzed=1),
     )

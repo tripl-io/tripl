@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Query, status
 from fastapi.encoders import jsonable_encoder
 from pydantic import ValidationError
 
+from tripl.api.audit import AuditDep
 from tripl.api.deps import EditorUserDep, SessionDep
 from tripl.models.domain_enums import ChartAnnotationScopeType
 from tripl.schemas.planned_event import (
@@ -19,7 +20,7 @@ from tripl.schemas.planned_event import (
     PlannedWindowSuggestionResponse,
 )
 from tripl.schemas.text_filters import FreeTextFilter
-from tripl.services import audit_service, planned_event_service
+from tripl.services import planned_event_service
 from tripl.services.annotation_scope_names import resolve_scope_names
 from tripl.services.planned_window_suggestions import suggest_recurring_windows
 from tripl.services.project_lookup import resolve_project_id
@@ -103,6 +104,7 @@ async def create_planned_event(
     slug: str,
     data: PlannedEventCreate,
     current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> PlannedEventResponse:
     event = await planned_event_service.create_planned_event(
         session,
@@ -117,14 +119,10 @@ async def create_planned_event(
         user_id=current_user.id,
     )
     response = PlannedEventResponse.model_validate(event)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="planned_event.create",
-        target_type="planned_event",
+    await audit(
+        "planned_event.create",
         target_id=event.id,
         target_name=event.label,
-        project_slug=slug,
         payload=_audit_payload(response),
     )
     return response
@@ -136,7 +134,8 @@ async def update_planned_event(
     slug: str,
     planned_event_id: uuid.UUID,
     data: PlannedEventUpdate,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> PlannedEventResponse:
     event = await planned_event_service.get_planned_event(session, slug, planned_event_id)
     planned_event_service.ensure_editable(event)
@@ -162,14 +161,10 @@ async def update_planned_event(
     applied = {field: getattr(merged, field) for field in changes}
     event = await planned_event_service.update_planned_event(session, event, applied)
     response = PlannedEventResponse.model_validate(event)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="planned_event.update",
-        target_type="planned_event",
+    await audit(
+        "planned_event.update",
         target_id=event.id,
         target_name=event.label,
-        project_slug=slug,
         payload={**_audit_payload(response), "fields": sorted(changes)},
     )
     return response
@@ -180,17 +175,10 @@ async def delete_planned_event(
     session: SessionDep,
     slug: str,
     planned_event_id: uuid.UUID,
-    current_user: EditorUserDep,
+    _current_user: EditorUserDep,
+    audit: AuditDep,
 ) -> None:
     event = await planned_event_service.get_planned_event(session, slug, planned_event_id)
     label = event.label
     await planned_event_service.delete_planned_event(session, event)
-    await audit_service.record(
-        session,
-        user=current_user,
-        action="planned_event.delete",
-        target_type="planned_event",
-        target_id=planned_event_id,
-        target_name=label,
-        project_slug=slug,
-    )
+    await audit("planned_event.delete", target_id=planned_event_id, target_name=label)

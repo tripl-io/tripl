@@ -123,15 +123,11 @@ def test_the_tokyo_column_fixture_actually_has_teeth(ch: ClickHouseAdapter) -> N
 
 def test_bucketed_aggregate_sums_match_the_contract(ch: ClickHouseAdapter) -> None:
     ch.get_columns(BASE)
-    _, _, rows = ch.get_time_bucketed_aggregate(
+    _, rows = ch.get_time_bucketed_multi_aggregate(
         BASE,
         "ts",
         "1d",
-        MetricAggregation.sum,
-        "amount",
-        [],
-        [],
-        None,
+        [AggregateSpec("_value", MetricAggregation.sum, "amount")],
         FROM_TIME,
         TO_TIME,
     )

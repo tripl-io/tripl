@@ -24,7 +24,8 @@ from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_destination import AlertDestination
 from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
-from tripl.worker.tasks.alerts_pagerduty import first_app_link
+from tripl.outbound import http
+from tripl.outbound.pagerduty import first_app_link
 
 ADAPTIVE_CARD_CONTENT_TYPE = "application/vnd.microsoft.card.adaptive"
 ADAPTIVE_CARD_SCHEMA = "http://adaptivecards.io/schemas/adaptive-card.json"
@@ -89,7 +90,7 @@ def build_teams_plain_message(
 ) -> dict[str, object]:
     """A card with a bold title, the text and an optional "Open in tripl" button.
 
-    For a message that is not an alert (``alerts_plain``): the same envelope as
+    For a message that is not an alert (``outbound.plain``): the same envelope as
     an alert's card, with no facts that would make it look like one.
     """
     card: dict[str, object] = {
@@ -120,3 +121,9 @@ def _wrap(card: dict[str, object]) -> dict[str, object]:
             {"contentType": ADAPTIVE_CARD_CONTENT_TYPE, "contentUrl": None, "content": card}
         ],
     }
+
+
+def send_teams_message(webhook_url: str, payload: dict[str, object]) -> None:
+    # Any 2xx is success: the Office 365 connector answers 200 with "1" and a
+    # Workflows trigger 202 with nothing; ``post_json`` raises on the rest.
+    http.post_json(webhook_url, payload)

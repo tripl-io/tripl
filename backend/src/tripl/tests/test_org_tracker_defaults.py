@@ -188,7 +188,9 @@ async def test_a_ticket_is_created_with_the_org_defaults(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _public_dns(monkeypatch)
-    monkeypatch.setattr(impl_tasks, "_find_jira_issue_by_label", lambda *_a, **_k: (None, None))
+    monkeypatch.setattr(
+        "tripl.outbound.trackers.find_jira_issue_by_label", lambda *_a, **_k: (None, None)
+    )
     project_id, branch_id = uuid.uuid4(), uuid.uuid4()
     async with TestSessionLocal() as session:
         session.add(Organization(id=ORG_A_ID, slug="alpha", name="Alpha"))
@@ -218,7 +220,7 @@ async def test_a_ticket_is_created_with_the_org_defaults(
         calls.append((url, body, headers))
         return {"id": "10001", "key": "OWN-1"}
 
-    monkeypatch.setattr(impl_tasks, "_post_json", fake_post_json)
+    monkeypatch.setattr("tripl.outbound.http.post_json", fake_post_json)
     async with TestSessionLocal() as session:
         await impl_tasks._create_ticket(session, str(project_id), str(branch_id), [], "Implement")
 

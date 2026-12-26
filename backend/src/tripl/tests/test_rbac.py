@@ -13,6 +13,7 @@ from tripl.tests._rbac_accounts import (
     _register,
     _set_role,
 )
+from tripl.tests._route_gates import gate_calls
 
 
 @pytest.fixture
@@ -88,8 +89,7 @@ def test_mutating_routes_require_write_gate() -> None:
             continue
         if path in allowed_without_write_gate:
             continue
-        dependency_calls = {dependency.call for dependency in route.dependant.dependencies}
-        if dependency_calls.isdisjoint(WRITE_GATES):
+        if gate_calls(route).isdisjoint(WRITE_GATES):
             offenders.append(f"{','.join(sorted(mutating_methods))} {path}")
 
     assert offenders == []

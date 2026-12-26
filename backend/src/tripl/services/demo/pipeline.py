@@ -640,25 +640,45 @@ async def collect_catalog_metrics(
     build replays any of it; an ``event_composition`` metric derives from the
     stored event series, so the history fill collects it again.
     """
-    from tripl.worker.tasks.metrics.metric_collect import execute_collect_metric_definition
-
     day_end = ctx.now.replace(hour=0, minute=0, second=0, microsecond=0)
     window = (day_end - noise.history_days() * _DAY, day_end)
-    metric_ids = list(ctx.metric_ids.values())
-    if kinds is not None and metric_ids:
-        metric_ids = list(
-            (
-                await session.execute(
-                    select(MetricDefinition.id).where(
-                        MetricDefinition.id.in_(metric_ids),
-                        MetricDefinition.kind.in_([kind.value for kind in kinds]),
-                    )
-                )
-            ).scalars()
-        )
-    for metric_id in metric_ids:
-        await session.run_sync(execute_collect_metric_definition, str(metric_id), window=window)
-        await session.commit()
+    await session.run_sync(
+        _collect_metrics, list(ctx.metric_ids.values()), kinds=kinds, window=window
+    )
+    await session.commit()
+
+
+def _collect_metrics(
+    session: Session,
+    metric_ids: Sequence[uuid.UUID],
+    *,
+    kinds: Collection[MetricKind] | None,
+    window: tuple[datetime, datetime],
+) -> None:
+    from tripl.worker.tasks.metrics.metric_collect import (
+        _run_fact_metrics_batch,
+        execute_collect_metric_definition,
+    )
+
+    definitions = list(
+        session.scalars(select(MetricDefinition).where(MetricDefinition.id.in_(metric_ids)))
+    )
+    if kinds is not None:
+        definitions = [metric for metric in definitions if metric.kind in kinds]
+    facts = [metric for metric in definitions if metric.kind == MetricKind.fact]
+    for metric in definitions:
+        if metric not in facts:
+            execute_collect_metric_definition(session, str(metric.id), window=window)
+    totals = _run_fact_metrics_batch(session, definitions=facts, window_override=window)
+    if totals["errors"]:
+        # The batch records a failed metric and goes on; a demo missing one is a
+        # failed build.
+        failed = [
+            f"{metric.name}: {metric.last_collection_error}"
+            for metric in facts
+            if metric.last_collection_error is not None
+        ]
+        raise RuntimeError(f"Demo fact metrics failed to collect: {'; '.join(failed)}")
 
 
 async def mark_weekly_promo_expected(session: AsyncSession, ctx: DemoContext) -> int:

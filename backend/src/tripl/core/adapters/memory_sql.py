@@ -9,9 +9,9 @@ Aggregation follows the STRUCTURED parameters (window, columns, aggregation,
 ``AggregateSpec`` list, ``values_limit``). Three things are read out of
 ``base_query``: the table (a query that mentions ``orders`` reads orders, any
 other reads events), a bare projected column list, and the ``WHERE``
-predicates. The predicates matter because the per-metric fact collector delivers
+predicates. The predicates matter because the fact metric preview delivers
 a row filter by WRAPPING the source, ``SELECT * FROM (<source>) AS _filtered
-WHERE <combined>``, while the batched path sends ``AggregateSpec.filter_sql``:
+WHERE <combined>``, while collection sends ``AggregateSpec.filter_sql``:
 both must give the same number.
 
 Anything the engine cannot evaluate faithfully raises
@@ -33,7 +33,7 @@ from tripl.core.adapters.base import (
     ColumnInfo,
 )
 from tripl.core.adapters.errors import WarehouseCapabilityError
-from tripl.core.adapters.measure_validator import coerce_aggregation, requires_measure
+from tripl.core.adapters.measure_validator import coerce_aggregation
 from tripl.core.adapters.sql_common import IDENTIFIER_RE
 from tripl.core.bucketing import floor_to_bucket, to_utc
 from tripl.json_paths import split_property_field
@@ -268,7 +268,7 @@ def _single_source_span(masked: str) -> tuple[int, int] | None:
     """The ``[start, end)`` span of the ONE inner statement ``masked`` reads from.
 
     Two shapes, both of which really reach this adapter: ``SELECT * FROM
-    (<inner>) AS alias [WHERE …]`` (the per-metric fact wrapper, and every
+    (<inner>) AS alias [WHERE …]`` (the fact preview wrapper, and every
     ``_src`` wrapper) and ``WITH name AS (<inner>) SELECT * FROM name [WHERE …]``
     (a CTE-backed fact table). ``None`` for anything else, including a CTE list
     of more than one entry.
@@ -300,7 +300,7 @@ def _where_predicates(base_query: str) -> list[str]:
 
     The outer statement's own top-level predicate, ANDed (by the caller) with
     the predicates of the single inner statement it reads from, recursively: the
-    per-metric fact path wraps the fact table's stored SQL, which puts the fact
+    fact metric preview wraps the fact table's stored SQL, which puts the fact
     table's OWN ``WHERE`` at paren depth 1.
 
     A ``WHERE`` at depth >= 1 outside that one recognised inner statement (a
@@ -564,87 +564,6 @@ class InMemorySqlAdapter(BaseAdapter):
 
     # -- time-bucketed aggregates -----------------------------------------
 
-    def get_time_bucketed_aggregate(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        agg_fn: MetricAggregation,
-        measure_column: str | None,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
-        time_from: datetime,
-        time_to: datetime,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        self._reject_json(json_columns)
-        table = self._table_for_query(base_query)
-        reg = [self._validate_table_column(table, column) for column in regular_columns]
-        self._validate_table_column(table, time_column)
-        measure = self._validate_measure(table, agg_fn, measure_column)
-        layout = self._json_layout(table, json_columns, json_value_paths)
-        groups = self._bucket_groups(
-            base_query, table, time_column, interval, reg, time_from, time_to, layout
-        )
-        out: list[tuple[object, ...]] = []
-        for (bucket, *values), members in self._sorted_items(groups):
-            out.append((bucket, *values, self._aggregate(members, agg_fn, measure)))
-        return [*reg, *layout.columns], layout.value_names, out[: max(int(limit), 0)]
-
-    def get_time_bucketed_aggregate_breakdown(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        agg_fn: MetricAggregation,
-        measure_column: str | None,
-        breakdown_column: str,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
-        time_from: datetime,
-        time_to: datetime,
-        values_limit: int | None = None,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        self._reject_json(json_columns)
-        table = self._table_for_query(base_query)
-        reg = [self._validate_table_column(table, column) for column in regular_columns]
-        self._validate_table_column(table, time_column)
-        breakdown = self._validate_table_column(table, breakdown_column)
-        measure = self._validate_measure(table, agg_fn, measure_column)
-        layout = self._json_layout(table, json_columns, json_value_paths)
-        windowed = self._window_scan(base_query, table, time_column, time_from, time_to)
-        top = self._ranked_top_values(
-            base_query, table, time_column, windowed, breakdown, values_limit
-        )
-        groups: dict[tuple[object, ...], list[dict[str, object]]] = {}
-        for row in windowed:
-            bucket = self._bucket_start(row[time_column], interval)
-            value, is_other = self._fold(top, self._breakdown_text(row, breakdown))
-            # The breakdown's own regular-column slot carries the FOLDED value,
-            # so it adds nothing to the group key: see
-            # BaseAdapter.get_time_bucketed_aggregate_breakdown for why the raw
-            # value may not be part of it. The three SQL adapters make the same
-            # substitution and are guaranteed to make it, because they reject a
-            # breakdown that is not also in ``regular_columns``; this adapter
-            # does not, so here ``reg`` may simply never contain it.
-            key = (
-                bucket,
-                value,
-                is_other,
-                *tuple(value if column == breakdown else row.get(column) for column in reg),
-                *layout.values(row),
-            )
-            groups.setdefault(key, []).append(row)
-        out: list[tuple[object, ...]] = []
-        for key, members in self._sorted_breakdown_items(groups):
-            k_bucket, k_value, k_is_other, *k_values = key
-            aggregate = self._aggregate(members, agg_fn, measure)
-            out.append((k_bucket, k_value, k_is_other, *k_values, aggregate))
-        return [*reg, *layout.columns], layout.value_names, out[: max(int(limit), 0)]
-
     def get_time_bucketed_multi_aggregate(
         self,
         base_query: str,
@@ -826,17 +745,6 @@ class InMemorySqlAdapter(BaseAdapter):
             msg = f"Unsupported filter column: {raw!r}"
             raise WarehouseCapabilityError(msg)
         return name
-
-    def _validate_measure(
-        self, table: str, agg_fn: MetricAggregation, measure_column: str | None
-    ) -> str | None:
-        if requires_measure(agg_fn):
-            if measure_column is None:
-                msg = f"aggregation {coerce_aggregation(agg_fn).value!r} requires a measure column"
-                raise ValueError(msg)
-            return self._validate_table_column(table, measure_column)
-        # ``count`` ignores any measure column.
-        return None
 
     def _reject_json(self, json_columns: list[str]) -> None:
         unknown = [column for column in json_columns if column not in self._json_column_names]

@@ -12,7 +12,7 @@ builder's filters for some time; this is the missing symmetry.
 
 Both ends are pinned here, because the mirror can be broken from either side:
 the probe, through the endpoint the Alerting tab polls, and
-``_get_active_distribution_drift_candidates``, called on a sync session the way
+``load_distribution_drift_candidates``, called on a sync session the way
 the worker calls it. Fixtures are shared with other tests through support modules rather than
 forked — ``_alert_scopes`` for the async project/scan/readiness
 helpers, ``_metrics_world`` for the sync scan-config seed.
@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from tripl.models.distribution_drift import DistributionDrift
 from tripl.models.domain_enums import DistributionDriftBand
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
+from tripl.services.alerting.candidates import load_distribution_drift_candidates
 from tripl.tests._alert_scopes import _add, _make_project, _make_scan, _readiness
 from tripl.tests._metrics_world import _create_scan_config
 from tripl.worker.tasks.metrics import signals as metrics_signals
@@ -144,7 +145,12 @@ def test_the_dispatcher_builds_no_candidate_from_stable_or_minor_rows(
         session.commit()
 
         # Act + Assert — a history that never crossed the threshold yields nothing.
-        assert metrics_signals._get_active_distribution_drift_candidates(session, config) == {}
+        assert (
+            load_distribution_drift_candidates(
+                session, metrics_signals.live_candidate_rows(session, config)
+            )
+            == []
+        )
 
         # Act + Assert — the same field, now genuinely shifted.
         significant = _drift_row(
@@ -152,8 +158,10 @@ def test_the_dispatcher_builds_no_candidate_from_stable_or_minor_rows(
         )
         session.add(significant)
         session.commit()
-        candidates = metrics_signals._get_active_distribution_drift_candidates(session, config)
-        assert [candidate.id for candidate in candidates.values()] == [significant.id]
+        candidates = load_distribution_drift_candidates(
+            session, metrics_signals.live_candidate_rows(session, config)
+        )
+        assert [candidate.id for candidate in candidates] == [significant.id]
 
         # Act + Assert — one quiet bucket later the candidate is gone, because the
         # builder reads the latest bucket only.
@@ -166,7 +174,12 @@ def test_the_dispatcher_builds_no_candidate_from_stable_or_minor_rows(
             )
         )
         session.commit()
-        assert metrics_signals._get_active_distribution_drift_candidates(session, config) == {}
+        assert (
+            load_distribution_drift_candidates(
+                session, metrics_signals.live_candidate_rows(session, config)
+            )
+            == []
+        )
 
 
 @pytest.mark.asyncio

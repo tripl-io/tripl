@@ -24,7 +24,7 @@ Two defects, both the product's fault:
 These tests are pure: no DB, no network. The URL builders are HANDED their base
 URL: ``_build_alert_audit_url`` takes a required ``app_base_url`` and reads nothing
 back out of ``app_settings``, so ``BASE`` is passed to each call here the way
-``dispatch._create_deliveries`` passes the value it resolved once for the whole
+``dispatch._create_delivery`` passes the value it resolved once for the whole
 delivery. Nothing in this file stubs a settings read, and nothing needs to.
 """
 
@@ -247,14 +247,13 @@ def test_markdownv2_escapes_the_new_clauses() -> None:
     "message_format",
     ["plain", "telegram_html", "telegram_markdownv2"],
 )
-def test_a_full_eight_item_delivery_still_fits_one_telegram_message(
+def test_an_eight_item_delivery_stays_within_two_telegram_messages(
     message_format: str,
 ) -> None:
     """The added text is measured, not assumed.
 
-    Telegram counts the 4096 ceiling in UTF-16 code units and dispatch chunks
-    at 8 items per delivery, so the worst case that must survive is a full
-    chunk of the longest item type — carrying the links it really ships with,
+    Telegram counts the 4096 ceiling in UTF-16 code units, so the case measured
+    is eight of the longest item type — carrying the links it really ships with,
     in the format that escapes the most characters.
 
     Overshooting is survivable (``split_telegram_messages`` splits, never
@@ -263,7 +262,7 @@ def test_a_full_eight_item_delivery_still_fits_one_telegram_message(
     line and the next one should have to look at the number.
 
     The plain-English sentence that now leads every default item was the
-    third, and it was looked at: a full chunk of release regressions in
+    third, and it was looked at: eight release regressions in
     MarkdownV2 measures about 4.5k units, so it arrives as two messages. The
     guard is now that it stays a kilobyte clear of needing a third.
     """
@@ -282,8 +281,7 @@ def test_a_full_eight_item_delivery_still_fits_one_telegram_message(
 # --------------------------------------------------------------------------
 #
 # ``_build_alert_audit_url`` keyed only on ``delivery_id``, but a delivery is
-# not an item: ``_delivery_chunks`` packs up to 8 items into one telegram
-# delivery (``_MAX_ITEMS_PER_DELIVERY``). A rule matching 8 regressed scopes
+# not an item: one delivery carries every scope its rule matched. A rule matching 8 regressed scopes
 # therefore printed 8 byte-identical "details:" lines, and clicking the sixth
 # opened a row expanded over 8 siblings with nothing marking the one the
 # message quoted. The alert that prompted this work carried a single item,

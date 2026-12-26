@@ -3,6 +3,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tripl.api.audit import Audit, AuditDep
 from tripl.api.deps import (
     BranchIdDep,
     CurrentUserDep,
@@ -29,7 +30,6 @@ from tripl.schemas.project import (
     VariableRetirementRequest,
 )
 from tripl.services import (
-    audit_service,
     demo_service,
     detection_reset_service,
     project_access,
@@ -98,8 +98,7 @@ def _require_project_manager(
 
 
 async def _record_lifecycle(
-    session: AsyncSession,
-    user: User,
+    audit: Audit,
     action: str,
     *,
     project_id: uuid.UUID,
@@ -131,10 +130,8 @@ async def _record_lifecycle(
     its subject is gone, and reading attributes off a deleted ORM instance is a
     detail of session state, not something an audit row should depend on.
     """
-    await audit_service.record(
-        session,
-        user=user,
-        action=action,
+    await audit(
+        action,
         target_type="project",
         target_id=project_id,
         target_name=name,
@@ -190,14 +187,17 @@ async def list_projects(
     dependencies=[Depends(refuse_on_public_demo("create projects other than demo ones"))],
 )
 async def create_project(
-    session: SessionDep, request: Request, current_user: EditorUserDep, data: ProjectCreate
+    session: SessionDep,
+    request: Request,
+    current_user: EditorUserDep,
+    audit: AuditDep,
+    data: ProjectCreate,
 ) -> ProjectCreateResponse:
     # Record the creator so the editor who made a project keeps control of it
     # (see _require_project_manager) without needing an owner for every rename.
     project = await project_service.create_project(session, data, created_by=current_user.id)
     await _record_lifecycle(
-        session,
-        current_user,
+        audit,
         "project.create",
         project_id=project.id,
         name=project.name,
@@ -208,11 +208,8 @@ async def create_project(
         # The template's draft branch is a branch a person opened, so it files
         # the same row POST /branches does (F21, GH #274).
         branch_name = project_template_service.resolve_template(data.template_id).branch_name
-        await audit_service.record(
-            session,
-            user=current_user,
-            action="plan_branch.create",
-            target_type="plan_branch",
+        await audit(
+            "plan_branch.create",
             target_id=project.template_branch_id,
             target_name=branch_name,
             project_slug=project.slug,
@@ -290,7 +287,11 @@ async def reset_demo_project(
 
 @router.delete("/demo/{slug}", status_code=204)
 async def delete_demo_project(
-    session: SessionDep, current_user: EditorUserDep, project_role: ProjectRoleDep, slug: str
+    session: SessionDep,
+    current_user: EditorUserDep,
+    audit: AuditDep,
+    project_role: ProjectRoleDep,
+    slug: str,
 ) -> None:
     """Delete a demo and its owned data source. Creator or owner only."""
     project = await project_lookup.resolve_project(session, slug)
@@ -302,8 +303,7 @@ async def delete_demo_project(
     project_id, name = project.id, project.name
     await project_service.delete_project(session, slug)
     await _record_lifecycle(
-        session,
-        current_user,
+        audit,
         "project.delete",
         project_id=project_id,
         name=name,
@@ -329,6 +329,7 @@ async def update_project(
     session: SessionDep,
     request: Request,
     current_user: EditorUserDep,
+    audit: AuditDep,
     project_role: ProjectRoleDep,
     slug: str,
     data: ProjectUpdate,
@@ -345,8 +346,7 @@ async def update_project(
     # sides of a rename carries the same ``project_id``, so the trail stays whole
     # as long as the reader asks by project rather than by name.
     await _record_lifecycle(
-        session,
-        current_user,
+        audit,
         "project.update",
         project_id=updated.id,
         name=updated.name,
@@ -356,19 +356,17 @@ async def update_project(
     return await _one_for_caller(session, request, current_user, updated)
 
 
-# ``current_user`` as a parameter rather than a route dependency: the same
-# ``get_owner_user`` gate, but the handler now needs the user it resolves in
-# order to say WHO deleted the project.
 @router.delete("/{slug}", status_code=204)
-async def delete_project(session: SessionDep, current_user: OwnerUserDep, slug: str) -> None:
+async def delete_project(
+    session: SessionDep, _current_user: OwnerUserDep, audit: AuditDep, slug: str
+) -> None:
     project = await project_lookup.resolve_project(session, slug)
     # Read before the delete: afterwards this row is the only thing that knows
     # what the id pointed at.
     project_id, name = project.id, project.name
     await project_service.delete_project(session, slug)
     await _record_lifecycle(
-        session,
-        current_user,
+        audit,
         "project.delete",
         project_id=project_id,
         name=name,
@@ -379,7 +377,8 @@ async def delete_project(session: SessionDep, current_user: OwnerUserDep, slug: 
 @router.post("/{slug}/danger/reset-anomalies", response_model=AnomalyResetCounts)
 async def reset_anomalies(
     session: SessionDep,
-    current_user: OwnerUserDep,
+    _current_user: OwnerUserDep,
+    audit: AuditDep,
     slug: str,
     period: DetectionResetPeriod,
 ) -> AnomalyResetCounts:
@@ -397,13 +396,9 @@ async def reset_anomalies(
         dry_run=period.dry_run,
     )
     if not period.dry_run:
-        await audit_service.record(
-            session,
-            user=current_user,
-            action="project.reset_anomalies",
-            target_type="project",
-            target_id=project.id,
-            target_name=project.name,
+        await audit(
+            "project.reset_anomalies",
+            project,
             project=project,
             payload={"before": period.before, "after": period.after, "counts": counts},
         )
@@ -413,7 +408,8 @@ async def reset_anomalies(
 @router.post("/{slug}/danger/reset-drifts", response_model=DriftResetCounts)
 async def reset_drifts(
     session: SessionDep,
-    current_user: OwnerUserDep,
+    _current_user: OwnerUserDep,
+    audit: AuditDep,
     slug: str,
     period: DetectionResetPeriod,
 ) -> DriftResetCounts:
@@ -430,13 +426,9 @@ async def reset_drifts(
         dry_run=period.dry_run,
     )
     if not period.dry_run:
-        await audit_service.record(
-            session,
-            user=current_user,
-            action="project.reset_drifts",
-            target_type="project",
-            target_id=project.id,
-            target_name=project.name,
+        await audit(
+            "project.reset_drifts",
+            project,
             project=project,
             payload={"before": period.before, "after": period.after, "counts": counts},
         )
@@ -449,7 +441,8 @@ async def reset_drifts(
 )
 async def retire_unused_variables(
     session: SessionDep,
-    current_user: OwnerUserDep,
+    _current_user: OwnerUserDep,
+    audit: AuditDep,
     slug: str,
     branch_id: BranchIdDep,
     data: VariableRetirementRequest,
@@ -478,13 +471,9 @@ async def retire_unused_variables(
         dry_run=data.dry_run,
     )
     if not data.dry_run:
-        await audit_service.record(
-            session,
-            user=current_user,
-            action="project.retire_unused_variables",
-            target_type="project",
-            target_id=project.id,
-            target_name=project.name,
+        await audit(
+            "project.retire_unused_variables",
+            project,
             project=project,
             payload={"mode": data.mode, "counts": counts},
         )
