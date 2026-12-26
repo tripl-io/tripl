@@ -79,8 +79,6 @@ def new_athena_adapter() -> AthenaAdapter:
     if missing:
         unavailable("Athena", ATHENA_REQUIRED_ENV, f"missing {', '.join(missing)}")
     return AthenaAdapter(
-        host=region,
-        port=443,
         database="default",
         username=key_id,
         password=secret,

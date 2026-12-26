@@ -105,9 +105,7 @@ _CONTRACT_REGEX_CONTROL_PATTERN = "a"
 #: server rejects outright — failing a whole collection rather than the one
 #: contract. At 256 the widest statement projects 768 columns, comfortably under
 #: that, while leaving every realistic configuration in a single scan. The limit
-#: that binds is PostgreSQL's; ClickHouse chunks by the same number anyway, so
-#: the two engines issue the same statements for the same expectations instead
-#: of diverging for no reason a reader could name.
+#: that binds is PostgreSQL's; every SQL engine chunks by the same number.
 FIELD_CONTRACT_EXPECTATIONS_PER_QUERY = 256
 
 
@@ -129,9 +127,9 @@ def contract_bound_literal(value: float) -> str:
 
     ``repr`` of a float round-trips exactly and always carries a ``.`` or an
     ``e``, which is what keeps PostgreSQL from resolving the comparison as
-    ``numeric >= int8`` (see ``PostgresAdapter._contract_bad_condition``) and
+    ``numeric >= int8`` (see ``PostgresAdapter._out_of_range``) and
     what stops a bound from reaching a warehouse as a rounded second copy of
-    itself — the same reason BigQuery spells its threshold with ``repr``.
+    itself.
 
     The raise is a last line, not the guard: every caller asks
     :func:`field_contract_is_inert` first and never reaches here with a
@@ -370,9 +368,9 @@ class BaseAdapter(abc.ABC):
       both started with — is one statement but N scans of the same window, and
       the caller multiplies it: ``catalog_sync`` calls this once per event-type
       group, so N scans of the window become N x G reads of the same rows for a
-      single collection. PostgreSQL and ClickHouse therefore hold at most
+      single collection. Every SQL engine therefore holds at most
       ``FIELD_CONTRACT_EXPECTATIONS_PER_QUERY`` expectations per statement and
-      issue another statement (another single scan) beyond that, rather than
+      issues another statement (another single scan) beyond that, rather than
       letting the target list grow with the contract count.
     * The warehouse COUNTS; the verdict is decided in Python. Each engine
       produces ``bad_count``, ``total_count`` and one ``sample_value`` per
@@ -431,10 +429,8 @@ class BaseAdapter(abc.ABC):
     The second is BigQuery's. It refuses enum/regex/range on a REPEATED
     (ARRAY) column because GoogleSQL cannot cast an ARRAY to a single STRING to
     compare; ClickHouse's ``toString`` and PostgreSQL's ``::text`` both render
-    one, and neither adapter reads column types on this path at all. Forcing
-    the three to agree would mean spending a catalog round-trip per contract
-    scan on two engines in order to DELETE a check that works there — and the
-    two that work already disagree about the text they check it against
+    one. Forcing the three to agree would DELETE a check that works on two
+    engines — and the two that work already disagree about the text they check it against
     (``['a','b']`` against ``{a,b}``), so there is no shared answer to converge
     on. The failure MODE is shared instead, which is the part that was broken:
     BigQuery raised out of ``validate_field_contracts`` before any SQL existed,
@@ -462,13 +458,6 @@ class BaseAdapter(abc.ABC):
     four times, once per dialect plus the fallback's own
     ``bad_rate <= expectation.threshold``, and each of the three SQL spellings
     had to defend its division against a zero denominator as well.
-
-    BigQuery is the documented exception to the second rule and only to the
-    second: it evaluates the identical expression warehouse-side, inside the
-    same single pass, because its array-of-STRUCTs shape already carries one
-    row per expectation and filtering there keeps a passing contract off the
-    wire. That is only safe while the expression really is identical, which is
-    why the threshold it interpolates has to round-trip the double exactly.
 
     For the three SQL engines ``limit`` bounds only how many violation rows come
     back, never what is evaluated — evaluating everything is the point of

@@ -1,36 +1,47 @@
-"""The statements Trino (and Athena), Snowflake and Databricks share.
+"""The statements every SQL engine shares.
 
-The three engines answer every adapter question with the same statements; only
-the spelling differs. Those statements used to be written out once per adapter
-and had begun to drift — the Trino copy of the statement runner lost its
-client-side deadline. They are written once here, over a small set of dialect
-hooks, and each engine keeps only what is its own: the connection and the
-statement runner, catalog introspection, and the expressions that spell its
+The engines answer every adapter question with the same statements; only the
+spelling differs. The statements are written once here, over a small set of
+dialect hooks, and each engine keeps only what is its own: the connection and
+the statement runner, catalog introspection, and the expressions that spell its
 time, JSON and text handling.
 
 **The hooks.** Abstract, so an engine cannot leave one out: the statement runner
-(``_run``), the value binder (``_new_params``), identifier quoting, the time
-window literal and the bucket, a column or field as text, the JSON path
-expressions, a string column parsed as JSON, a grouped value as text, the field
-contract's text, regex and number tests, and the regex probe.
+(``_run``), the schema browser's rows (``_schema_rows``), the value binder
+(``_new_params``), identifier quoting, the time window literal and the bucket, a
+column or field as text, the JSON path expressions, a string column parsed as
+JSON, a grouped value as text, the field contract's text, regex and range tests,
+and the regex probe.
 
 Defaults an engine overrides only where it differs:
 
 * ``_COUNT``, ``_COUNT_IF``, ``_IF``, ``_MIN`` and ``_ROW_NUMBER`` — how the
-  dialect spells those functions. SQL does not care about their case; the
-  statements stay exactly as each engine has always sent them.
+  dialect spells those functions. SQL does not care about their case.
+* ``_count_where``, ``_aggregate_where`` and ``_contract_sample`` — an aggregate
+  over only the rows matching a condition.
+* ``_case`` and ``_top_values_per_column`` — a conditional value, and the first
+  rows of each group.
+* ``_time_kind``, ``_TIME_COLUMN_TYPES`` and ``_SUB_DAY_COLUMN_TYPES`` — which column
+  types carry a time, and how the refusal of any other names them.
+* ``_GROUP_BY_ALL`` — let the engine derive the grouping keys.
 * ``_GROUP_BY_ORDINAL`` — group the leading bucket and breakdown columns by
   position rather than by output alias (Trino refuses an alias in GROUP BY).
-* ``_nan_guard`` — keep NaN out of a range comparison, for an engine that
-  orders NaN above every number.
+* ``_NESTED_INLINE`` — group by the nested expressions themselves rather than by
+  columns of a subquery.
+* ``_regular_column_sql`` and ``_array_decoder`` — an array column where the
+  engine cannot group by one, and how its cells read back.
+* ``_output_alias`` — the name a dotted JSON value column goes by in the statement.
+* ``_byte_ordered`` — sort text by byte, for an engine whose text sort follows a
+  collation.
 * ``_key_list_decoder`` — how a grouped key-list cell reads back.
 * ``_is_timeout`` and ``_cancel_waits_for_query_id`` — how the deadline
   recognises and cancels a statement (:meth:`_cursor_under_deadline`).
 
 Every value that comes from data or from an analyst goes through the statement's
 binder (:class:`ValueBinder`): a bound parameter on Snowflake and Databricks, a
-quoted literal on Trino. ``AggregateSpec.filter_sql`` is the one exception, as on
-every engine: a validated boolean fragment injected as-is.
+quoted literal (:class:`LiteralBinder`) elsewhere. ``AggregateSpec.filter_sql``
+is the one exception, as on every engine: a validated boolean fragment injected
+as-is.
 """
 
 from __future__ import annotations
@@ -38,7 +49,7 @@ from __future__ import annotations
 import abc
 import logging
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from functools import partial
@@ -51,11 +62,14 @@ from tripl.core.adapters.base import (
     ColumnInfo,
     FieldContractExpectation,
     FieldContractViolation,
+    SchemaColumn,
+    SchemaTable,
     contract_bound_literal,
     field_contract_verdict,
     is_breakdown_field_of,
 )
 from tripl.core.adapters.deadline import StatementDeadline
+from tripl.core.adapters.errors import WarehouseCapabilityError
 from tripl.core.adapters.measure_validator import (
     build_aggregate_sql,
     coerce_aggregation,
@@ -63,6 +77,8 @@ from tripl.core.adapters.measure_validator import (
 )
 from tripl.core.adapters.sql_common import (
     IDENTIFIER_PART_RE,
+    SCHEMA_QUERY_TIMEOUT_SECONDS,
+    SCHEMA_ROW_LIMIT,
     as_utc_bucket,
     count_cell,
     date_column_window,
@@ -71,11 +87,15 @@ from tripl.core.adapters.sql_common import (
     is_array_type,
     truncate_sql,
 )
-from tripl.core.warehouse_types import TimeKind
+from tripl.core.intervals import IntervalSpec, IntervalUnit, get_interval
+from tripl.core.warehouse_types import TimeKind, classify_time
 from tripl.json_paths import split_property_field
 from tripl.models.domain_enums import MetricAggregation
 
 logger = logging.getLogger(__name__)
+
+# Intervals finer than a day cannot be expressed against a DATE column.
+_SUB_DAY_UNITS = (IntervalUnit.minute, IntervalUnit.hour)
 
 
 class ValueBinder(Protocol):
@@ -86,15 +106,45 @@ class ValueBinder(Protocol):
         ...
 
 
+class LiteralBinder:
+    """A binder for an engine that is sent no values: each becomes a quoted literal."""
+
+    def __init__(self, quote: Callable[[str], str]) -> None:
+        self._quote = quote
+
+    def bind(self, value: str) -> str:
+        return self._quote(value)
+
+
+def double_out_of_range(
+    number: str, expectation: FieldContractExpectation, *, guard: str | None = None
+) -> str:
+    """:meth:`DialectSqlAdapter._out_of_range` in the engine's double domain.
+
+    ``number`` is the value as a double, NULL when it does not parse, which is
+    BAD. NaN compares false both ways in Python; an engine that orders NaN above
+    every number passes the ``guard`` condition that keeps it out.
+    """
+    outside: list[str] = []
+    if expectation.min_value is not None:
+        outside.append(f"{number} < {contract_bound_literal(expectation.min_value)}")
+    if expectation.max_value is not None:
+        outside.append(f"{number} > {contract_bound_literal(expectation.max_value)}")
+    comparison = " OR ".join(outside)
+    if guard is not None:
+        comparison = f"({guard} AND ({comparison}))"
+    return f"({number} IS NULL OR {comparison})"
+
+
 class DialectSqlAdapter(BaseAdapter):
-    """Every statement Trino, Athena, Snowflake and Databricks share, over dialect hooks.
+    """Every statement the SQL engines share, over dialect hooks.
 
     Semantics mirror the other SQL adapters:
-      - toStartOfInterval → the engine's ``_bucket_expression``
-      - JSONAllPaths      → the TOP-LEVEL keys of a document, sorted
+      - buckets           → the engine's ``_bucket_expression``
+      - document shape    → the TOP-LEVEL keys, sorted (every path on ClickHouse)
       - GROUPING SETS     → native syntax, over the columns of a subquery
-      - LIMIT n BY col    → ``row_number() OVER (PARTITION BY ...)`` wrapper
-      - countIf / anyIf   → ``count_if`` / ``min(IF(...))``, as each dialect spells them
+      - top N per column  → ``row_number() OVER (PARTITION BY ...)`` wrapper
+      - contract counts   → ``count_if`` / ``min(IF(...))``, as each dialect spells them
     """
 
     #: Error prefix and product name in messages and logs.
@@ -112,8 +162,19 @@ class DialectSqlAdapter(BaseAdapter):
     _MIN = "min"
     _ROW_NUMBER = "row_number"
 
+    #: The column types a refused time column, or a DATE at a sub-day interval, is
+    #: told to use instead.
+    _TIME_COLUMN_TYPES = "TIMESTAMP or DATE"
+    _SUB_DAY_COLUMN_TYPES = "TIMESTAMP"
+
     #: Group the leading output columns by position instead of by alias.
     _GROUP_BY_ORDINAL = False
+
+    #: Write ``GROUP BY ALL`` where a statement groups by more than the bucket.
+    _GROUP_BY_ALL = False
+
+    #: Select and group by each nested expression itself instead of a subquery's column.
+    _NESTED_INLINE = False
 
     #: Whether the deadline's cancel must wait for the statement's query id
     #: (see :class:`~tripl.core.adapters.deadline.StatementDeadline`).
@@ -145,8 +206,8 @@ class DialectSqlAdapter(BaseAdapter):
         """``name`` as a quoted identifier that matches exactly."""
 
     @abc.abstractmethod
-    def _time_kind(self, time_column: str) -> TimeKind:
-        """The time column's type family."""
+    def _schema_rows(self) -> Iterable[tuple[object, ...]]:
+        """``(schema, table, column, type, in the default schema)`` per column in scope."""
 
     @abc.abstractmethod
     def _time_literal(self, time_column: str, value: datetime) -> str:
@@ -174,11 +235,11 @@ class DialectSqlAdapter(BaseAdapter):
 
     @abc.abstractmethod
     def _json_paths_expression(self, column: str) -> str:
-        """A nested column's top-level keys as a groupable, sorted JSON array string."""
+        """A nested column's keys, sorted, as a groupable list or JSON array string."""
 
     @abc.abstractmethod
     def _json_object_or_null(self, quoted: str) -> str:
-        """A string column parsed as JSON: NULL unless its text is a JSON object."""
+        """A string column parsed as JSON: a value with no keys unless its text is an object."""
 
     @abc.abstractmethod
     def _cast_text(self, expr: str) -> str:
@@ -193,8 +254,11 @@ class DialectSqlAdapter(BaseAdapter):
         """True when ``pattern`` is found NOWHERE in ``value``: an unanchored find."""
 
     @abc.abstractmethod
-    def _try_double(self, value: str) -> str:
-        """``value`` as a double, NULL when it does not parse as a number."""
+    def _out_of_range(self, value: str, expectation: FieldContractExpectation) -> str:
+        """True when non-null text ``value`` breaks the range contract.
+
+        A value that does not parse as a number does; NaN never does.
+        """
 
     @override
     @abc.abstractmethod
@@ -205,15 +269,99 @@ class DialectSqlAdapter(BaseAdapter):
         none of these engines' regex library.
         """
 
-    def _nan_guard(self, number: str) -> str | None:
-        """A condition that keeps NaN out of a range comparison, or ``None`` for none.
+    def _time_kind(self, time_column: str) -> TimeKind:
+        """The time column's type family; a column that carries no date is refused.
 
-        A range contract compares NaN false both ways, as Python does. An
-        engine whose comparison already does needs no guard; one that orders
-        NaN above every number returns the test that excludes it.
+        A column whose type was never introspected is taken for a timestamp.
         """
-        del number
-        return None
+        type_name = self._column_types.get(time_column)
+        if type_name is None:
+            return TimeKind.timestamp
+        kind = classify_time(type_name)
+        if kind is TimeKind.unsupported:
+            msg = (
+                f"{self.engine_label}: time column {time_column!r} has type {type_name}, which "
+                "carries no date and cannot be used as a time column. "
+                f"Use a {self._TIME_COLUMN_TYPES} column."
+            )
+            raise WarehouseCapabilityError(msg)
+        return kind
+
+    def _bucket_interval(self, time_column: str, interval_code: str) -> IntervalSpec:
+        """The interval to bucket ``time_column`` at; a DATE column takes whole days only."""
+        spec = get_interval(interval_code)
+        if self._time_kind(time_column) is TimeKind.date and spec.unit in _SUB_DAY_UNITS:
+            msg = (
+                f"{self.engine_label}: time column {time_column!r} is a DATE, which has no "
+                f"time-of-day, so it cannot be bucketed at {interval_code!r}. "
+                f"Use the 1d or 1w interval, or a {self._SUB_DAY_COLUMN_TYPES} column."
+            )
+            raise WarehouseCapabilityError(msg)
+        return spec
+
+    def _regular_column_sql(self, column: str) -> tuple[str, str]:
+        """``(select_sql, group_sql)`` of a plain, validated column."""
+        quoted = self._quote_ident(column)
+        return quoted, quoted
+
+    def _output_alias(self, name: str, source_alias: str) -> str:
+        """The statement's name for nested column ``name``, held in ``source_alias``.
+
+        Rows are read by position and named by the caller, so an engine that
+        refuses a dotted output name may keep ``source_alias``.
+        """
+        del source_alias
+        return self._quote_ident(name)
+
+    def _byte_ordered(self, expression: str) -> str:
+        """Text ``expression`` as a sort key in byte order, which is code-point order over UTF-8.
+
+        Trino compares varchar by code point, and a Snowflake, Databricks or
+        Redshift string with no collation compares byte by byte already.
+        """
+        return expression
+
+    def _count_where(self, condition: str) -> str:
+        """The number of rows matching ``condition``."""
+        return f"{self._COUNT_IF}({condition})"
+
+    def _aggregate_where(
+        self, aggregation: MetricAggregation, measure_sql: str, condition: str
+    ) -> str:
+        """``aggregation`` (never ``count``) over only the rows matching ``condition``.
+
+        Every aggregate but ``count_distinct`` must be NULL over no matching rows.
+        """
+        if aggregation is MetricAggregation.count_distinct:
+            return f"{self._COUNT}(DISTINCT {self._IF}({condition}, {measure_sql}, NULL))"
+        return f"{aggregation.value}(CASE WHEN {condition} THEN {measure_sql} END)"
+
+    def _case(self, branches: list[tuple[str, str]], otherwise: str) -> str:
+        """The value of the first ``(condition, value)`` branch that holds, else ``otherwise``."""
+        whens = " ".join(f"WHEN {condition} THEN {value}" for condition, value in branches)
+        return f"CASE {whens} ELSE {otherwise} END"
+
+    def _top_values_per_column(self, counted: str, limit: int) -> str:
+        """The ``limit`` most counted values of each breakdown column.
+
+        ``counted`` selects ``_breakdown_column``, ``_breakdown_value`` and ``_cnt``.
+        """
+        return (
+            "SELECT _breakdown_column, _breakdown_value FROM ("
+            "SELECT _breakdown_column, _breakdown_value, "
+            # The value tie-break the BaseAdapter top-N contract requires.
+            f"{self._ROW_NUMBER}() OVER (PARTITION BY _breakdown_column "
+            f"ORDER BY _cnt DESC, {self._byte_ordered('_breakdown_value')}) AS rn "
+            f"FROM ({counted}) AS _scored) AS _ranked WHERE rn <= {limit}"
+        )
+
+    def _contract_sample(self, value: str | None, bad: str) -> str:
+        """The least text among the ``bad`` rows: deterministic, and O(1) memory.
+
+        ``value`` is ``None`` where the bad rows are the NULL ones, whose sample
+        is the text ``<NULL>``.
+        """
+        return f"{self._MIN}({self._IF}({bad}, {value or "'<NULL>'"}, NULL))"
 
     # ------------------------------------------------------------------ #
     # execution
@@ -309,6 +457,43 @@ class DialectSqlAdapter(BaseAdapter):
     # introspection
     # ------------------------------------------------------------------ #
 
+    def get_schema_tables(self) -> list[SchemaTable]:
+        """Every table in scope with its columns, for the SQL editor's autocomplete.
+
+        A table in the connection's default schema keeps its bare name; any other
+        is ``schema.table``, the one-dot convention the editor expects.
+        """
+        columns_by_table: dict[str, list[SchemaColumn]] = {}
+        for schema, table, column, data_type, in_default_schema in self._schema_rows():
+            name = str(table) if in_default_schema else f"{schema}.{table}"
+            columns_by_table.setdefault(name, []).append(
+                SchemaColumn(name=str(column), data_type=str(data_type))
+            )
+        return [SchemaTable(name=name, columns=cols) for name, cols in columns_by_table.items()]
+
+    def _information_schema_rows(
+        self, relation: str, schemas: list[str], default_schema: str
+    ) -> list[tuple[object, ...]]:
+        """:meth:`_schema_rows` from one statement over a catalog's ``information_schema``.
+
+        The engine filters ``relation`` to what the credential may see, so a
+        schema it cannot read is absent rather than a failed browse. No
+        ``schemas`` at all means every schema of the catalog.
+        """
+        params = self._new_params()
+        scope = (
+            f"table_schema IN ({', '.join(params.bind(schema) for schema in schemas)})"
+            if schemas
+            else "table_schema <> 'information_schema'"
+        )
+        sql = (
+            "SELECT table_schema, table_name, column_name, data_type "
+            f"FROM {relation} WHERE {scope} "
+            f"ORDER BY table_schema, table_name, ordinal_position LIMIT {SCHEMA_ROW_LIMIT}"
+        )
+        _, rows = self._run(sql, params, timeout_cap=SCHEMA_QUERY_TIMEOUT_SECONDS)
+        return [(*row, str(row[0]) == default_schema) for row in rows]
+
     def _remember_columns(self, base_query: str, columns: list[ColumnInfo]) -> list[ColumnInfo]:
         """Keep what ``get_columns`` read: the allowlist, the types and the column order."""
         self._allowed_columns = {c.name for c in columns}
@@ -346,6 +531,8 @@ class DialectSqlAdapter(BaseAdapter):
         is projected unchanged, in order, from the column list ``get_columns``
         just read.
         """
+        if not self.supports_json_string_columns:
+            return super().json_string_source(base_query, columns)
         for column in columns:
             if not IDENTIFIER_PART_RE.match(column):
                 raise ValueError(f"{self.engine_label}: invalid column name {column!r}")
@@ -406,6 +593,12 @@ class DialectSqlAdapter(BaseAdapter):
             return [str(position) for position in range(1, len(aliases) + 1)]
         return list(aliases)
 
+    def _group_by(self, *keys: str) -> str:
+        """The GROUP BY clause; no key at all is one total row, which needs none."""
+        if self._GROUP_BY_ALL:
+            return " GROUP BY ALL"
+        return f" GROUP BY {', '.join(keys)}" if keys else ""
+
     def _nested_source(
         self,
         base_query: str,
@@ -413,38 +606,45 @@ class DialectSqlAdapter(BaseAdapter):
         json_cols: list[str],
         json_value_paths: dict[str, list[str]],
     ) -> tuple[str, dict[str, str], list[str]]:
-        """The FROM source with every nested expression computed once, under an alias.
+        """The FROM source, each nested name's groupable SQL, and the value names.
 
-        The outer statement then groups by plain columns of this subquery, which
-        keeps a lambda or a path expression out of the GROUP BY entirely. With no
-        nested columns the source is the bare ``(base_query) AS _src`` and the
-        WHERE clause follows it.
+        Every nested expression is computed once in a subquery, and the outer
+        statement groups by its plain columns, which keeps a lambda or a path
+        expression out of the GROUP BY entirely. With no nested columns, or on
+        an engine that groups by the expressions (``_NESTED_INLINE``), the source
+        is the bare ``(base_query) AS _src`` and the WHERE clause follows it.
         """
+        source = f"({base_query}) AS _src{where_clause}"
         prepared: list[str] = []
-        alias_by_name: dict[str, str] = {}
+        sql_by_name: dict[str, str] = {}
         json_value_names: list[str] = []
+
+        def add(name: str, expression: str, alias: str) -> None:
+            prepared.append(f"{expression} AS {alias}")
+            sql_by_name[name] = expression if self._NESTED_INLINE else alias
+
         for index, column in enumerate(json_cols):
-            alias = f"__np_{index}"
-            prepared.append(f"{self._json_paths_expression(column)} AS {alias}")
-            alias_by_name[column] = alias
+            add(column, self._json_paths_expression(column), f"__np_{index}")
         for column in json_cols:
             for path in json_value_paths.get(column, []):
                 full_path = f"{column}.{path}"
                 alias = f"__nv_{len(json_value_names)}"
-                prepared.append(f"{self._json_path_expression(column, path)} AS {alias}")
-                alias_by_name[full_path] = alias
+                add(full_path, self._json_path_expression(column, path), alias)
                 json_value_names.append(full_path)
-        if not prepared:
-            return f"({base_query}) AS _src{where_clause}", alias_by_name, json_value_names
-        inner = f"SELECT _src.*, {', '.join(prepared)} FROM ({base_query}) AS _src{where_clause}"
-        return f"({inner}) AS _prepared", alias_by_name, json_value_names
+        if self._NESTED_INLINE or not prepared:
+            return source, sql_by_name, json_value_names
+        inner = f"SELECT _src.*, {', '.join(prepared)} FROM {source}"
+        return f"({inner}) AS _prepared", sql_by_name, json_value_names
 
     def _nested_select_group(
-        self, names: list[str], alias_by_name: dict[str, str]
+        self, names: list[str], sql_by_name: dict[str, str]
     ) -> tuple[list[str], list[str]]:
-        """The select and group entries of the nested columns ``_nested_source`` aliased."""
-        select_parts = [f"{alias_by_name[name]} AS {self._quote_ident(name)}" for name in names]
-        group_parts = [alias_by_name[name] for name in names]
+        """The select and group entries of the nested columns ``_nested_source`` resolved."""
+        select_parts = [
+            f"{sql_by_name[name]} AS {self._output_alias(name, sql_by_name[name])}"
+            for name in names
+        ]
+        group_parts = [sql_by_name[name] for name in names]
         return select_parts, group_parts
 
     # ------------------------------------------------------------------ #
@@ -455,6 +655,10 @@ class DialectSqlAdapter(BaseAdapter):
         """How a grouped key-list cell of ``column`` reads back: the JSON array it holds."""
         del column
         return partial(decode_json_list, engine=self.engine_label)
+
+    def _array_decoder(self, column: str) -> Callable[[object], object] | None:
+        """How a cell of an ARRAY regular column reads back as a list; ``None`` for a scalar."""
+        return decode_array_value if is_array_type(self._column_types.get(column, "")) else None
 
     def _decode_rows(
         self,
@@ -467,8 +671,9 @@ class DialectSqlAdapter(BaseAdapter):
         """ARRAY regular columns and key-list columns back as lists."""
         decoders: dict[int, Callable[[object], object]] = {}
         for index, column in enumerate(reg_cols):
-            if is_array_type(self._column_types.get(column, "")):
-                decoders[offset + index] = decode_array_value
+            decoder = self._array_decoder(column)
+            if decoder is not None:
+                decoders[offset + index] = decoder
         for index, column in enumerate(json_cols):
             decoders[offset + len(reg_cols) + index] = self._key_list_decoder(column)
         if not decoders:
@@ -509,12 +714,13 @@ class DialectSqlAdapter(BaseAdapter):
         nested_select, nested_group = self._nested_select_group(
             [*json_cols, *json_value_names], alias_by_name
         )
-        quoted_regular = [self._quote_ident(c) for c in reg_cols]
-        select_parts = [*quoted_regular, *nested_select, f"{self._COUNT}(*) AS _cnt"]
-        group_parts = [*quoted_regular, *nested_group]
-        # No grouping key at all is one total row, with no GROUP BY (Snowflake
-        # has no ``GROUP BY ()``).
-        group_by = f" GROUP BY {', '.join(group_parts)}" if group_parts else ""
+        regular = [self._regular_column_sql(c) for c in reg_cols]
+        select_parts = [
+            *(select_sql for select_sql, _ in regular),
+            *nested_select,
+            f"{self._COUNT}(*) AS _cnt",
+        ]
+        group_by = self._group_by(*(group_sql for _, group_sql in regular), *nested_group)
         sql = (
             f"SELECT {', '.join(select_parts)} FROM {from_sql}{group_by} "
             f"ORDER BY _cnt DESC LIMIT {int(limit)}"
@@ -546,17 +752,21 @@ class DialectSqlAdapter(BaseAdapter):
         nested_select, nested_group = self._nested_select_group(
             [*json_cols, *json_value_names], alias_by_name
         )
-        quoted_regular = [self._quote_ident(c) for c in reg_cols]
+        regular = [self._regular_column_sql(c) for c in reg_cols]
         select_parts = [
             f"{bucket_expr} AS _bucket",
-            *quoted_regular,
+            *(select_sql for select_sql, _ in regular),
             *nested_select,
             f"{self._COUNT}(*) AS _cnt",
         ]
-        group_parts = [*self._group_keys("_bucket"), *quoted_regular, *nested_group]
+        group_by = self._group_by(
+            *self._group_keys("_bucket"),
+            *(group_sql for _, group_sql in regular),
+            *nested_group,
+        )
         sql = (
-            f"SELECT {', '.join(select_parts)} FROM {from_sql} "
-            f"GROUP BY {', '.join(group_parts)} ORDER BY _bucket LIMIT {int(limit)}"
+            f"SELECT {', '.join(select_parts)} FROM {from_sql}{group_by} "
+            f"ORDER BY _bucket LIMIT {int(limit)}"
         )
         rows = self._timed("bucketed", sql)
         decoded = self._decode_rows(rows, offset=1, reg_cols=reg_cols, json_cols=json_cols)
@@ -569,8 +779,8 @@ class DialectSqlAdapter(BaseAdapter):
         markers = ", ".join(params.bind(value) for value in top_values)
         in_clause = f"{raw_expr} IN ({markers})"
         return (
-            f"CASE WHEN {in_clause} THEN {raw_expr} ELSE 'Other' END",
-            f"CASE WHEN {in_clause} THEN 0 ELSE 1 END",
+            self._case([(in_clause, raw_expr)], "'Other'"),
+            self._case([(in_clause, "0")], "1"),
         )
 
     def _breakdown_value_exprs(
@@ -598,12 +808,11 @@ class DialectSqlAdapter(BaseAdapter):
     def _spec_aggregate_sql(self, spec: AggregateSpec) -> str:
         """One (optionally conditional) aggregate, under the NULL-means-gap rule.
 
-        Folded into the aggregate the way BigQuery does it, with ``count_if`` as
-        the row-presence count: ``count`` -> ``NULLIF(count_if(cond), 0)``;
-        ``count_distinct`` -> gated on ``count_if(cond) = 0``, because a distinct
-        count is 0 both for no matching rows and for matching rows whose measure
-        is NULL; ``sum``/``avg``/``min``/``max`` over ``CASE WHEN`` are NULL over
-        zero matching rows on their own. See :class:`BaseAdapter`.
+        ``count`` is ``NULLIF`` of the matching rows and 0; ``count_distinct`` is
+        gated on their number being 0, because a distinct count is 0 both for no
+        matching rows and for matching rows whose measure is NULL;
+        ``sum``/``avg``/``min``/``max`` are NULL over zero matching rows on their
+        own. See :class:`BaseAdapter`.
         """
         measure_sql: str | None = None
         if spec.column is not None:
@@ -611,18 +820,18 @@ class DialectSqlAdapter(BaseAdapter):
                 validate_measure_column(spec.column, self._allowed_columns)
             )
         agg = coerce_aggregation(spec.aggregation)
-        if spec.filter_sql is None:
+        if not spec.filter_sql:
             return build_aggregate_sql(agg, measure_sql)
-        cond = spec.filter_sql
+        matching_rows = self._count_where(spec.filter_sql)
         if agg is MetricAggregation.count:
-            return f"NULLIF({self._COUNT_IF}({cond}), 0)"
+            return f"NULLIF({matching_rows}, 0)"
         if not measure_sql:
             msg = f"Aggregation {agg.value!r} requires a measure column"
             raise ValueError(msg)
+        filtered = self._aggregate_where(agg, measure_sql, spec.filter_sql)
         if agg is MetricAggregation.count_distinct:
-            distinct = f"{self._COUNT}(DISTINCT {self._IF}({cond}, {measure_sql}, NULL))"
-            return f"CASE WHEN {self._COUNT_IF}({cond}) = 0 THEN NULL ELSE {distinct} END"
-        return f"{agg.value}(CASE WHEN {cond} THEN {measure_sql} END)"
+            return self._case([(f"{matching_rows} = 0", "NULL")], filtered)
+        return filtered
 
     @override
     def build_time_bucketed_multi_aggregate_sql(
@@ -685,13 +894,15 @@ class DialectSqlAdapter(BaseAdapter):
     ) -> tuple[list[str], list[tuple[object, ...]]]:
         self._ensure_column_types(base_query)
         tc = self._validate_column(time_column)
+        # Before the ranking query: an interval the column cannot take costs no scan.
+        bucket_expr = self._bucket_expression(tc, interval)
         breakdown = self._validate_column(breakdown_column)
         params = self._new_params()
         breakdown_expr, is_other_expr = self._breakdown_value_exprs(
             params, base_query, time_column, breakdown, time_from, time_to, values_limit
         )
         select_parts = [
-            f"{self._bucket_expression(tc, interval)} AS _bucket",
+            f"{bucket_expr} AS _bucket",
             f"{breakdown_expr} AS _breakdown_value",
             f"{is_other_expr} AS _is_other",
         ]
@@ -702,10 +913,10 @@ class DialectSqlAdapter(BaseAdapter):
             )
             col_names.append(spec.key)
         window = self._time_condition(tc, time_from, time_to)
-        group_by = ", ".join(self._group_keys("_bucket", "_breakdown_value", "_is_other"))
+        group_by = self._group_by(*self._group_keys("_bucket", "_breakdown_value", "_is_other"))
         sql = (
             f"SELECT {', '.join(select_parts)} FROM ({base_query}) AS _src "
-            f"WHERE {window} GROUP BY {group_by} "
+            f"WHERE {window}{group_by} "
             f"ORDER BY _bucket, _breakdown_value LIMIT {int(limit)}"
         )
         rows = self._timed("bucketed multi-aggregate breakdown", sql, params)
@@ -735,33 +946,18 @@ class DialectSqlAdapter(BaseAdapter):
             f"{self._field_value_expression(c)} AS __bd_raw_{i}" for i, c in enumerate(cols)
         ]
         grouping_sets = ", ".join(f"(__bd_raw_{i})" for i in range(len(cols)))
-        label_branches = " ".join(
-            f"WHEN GROUPING(__bd_raw_{i}) = 0 THEN {params.bind(c)}" for i, c in enumerate(cols)
-        )
-        value_branches = " ".join(
-            f"WHEN GROUPING(__bd_raw_{i}) = 0 THEN __bd_raw_{i}" for i in range(len(cols))
-        )
-        sql = (
-            "SELECT _breakdown_column, _breakdown_value FROM ("
-            "SELECT _breakdown_column, _breakdown_value, "
-            # The value tie-break the BaseAdapter top-N contract requires, in
-            # code-point order on all three: Trino compares varchar by code point
-            # with no collation to set, and a Snowflake or Databricks string with
-            # no collation (UTF8_BINARY) compares byte by byte, which is
-            # code-point order over UTF-8.
-            f"{self._ROW_NUMBER}() OVER (PARTITION BY _breakdown_column "
-            "ORDER BY _cnt DESC, _breakdown_value) AS rn "
-            "FROM ("
-            f"SELECT CASE {label_branches} ELSE '' END AS _breakdown_column, "
-            f"CASE {value_branches} ELSE '' END AS _breakdown_value, "
+        checks = [f"GROUPING(__bd_raw_{i}) = 0" for i in range(len(cols))]
+        labels = [(check, params.bind(c)) for check, c in zip(checks, cols, strict=True)]
+        values = [(check, f"__bd_raw_{i}") for i, check in enumerate(checks)]
+        counted = (
+            f"SELECT {self._case(labels, "''")} AS _breakdown_column, "
+            f"{self._case(values, "''")} AS _breakdown_value, "
             f"{self._COUNT}(*) AS _cnt "
             f"FROM (SELECT {', '.join(prepared)} FROM ({base_query}) AS _src WHERE {window}) "
             "AS _prepared "
             f"GROUP BY GROUPING SETS ({grouping_sets})"
-            ") AS _scored"
-            ") AS _ranked "
-            f"WHERE rn <= {int(limit)}"
         )
+        sql = self._top_values_per_column(counted, int(limit))
         logger.debug("%s breakdown top-values query: %s", self.engine_label, truncate_sql(sql))
         top: dict[str, list[str]] = {c: [] for c in cols}
         _, rows = self._run(sql, params)
@@ -787,6 +983,8 @@ class DialectSqlAdapter(BaseAdapter):
             return [], [], []
         self._ensure_column_types(base_query)
         tc = self._validate_column(time_column)
+        # Before the ranking query: an interval the column cannot take costs no scan.
+        bucket_expr = self._bucket_expression(tc, interval)
         reg_cols = [self._validate_column(c) for c in regular_columns]
         json_cols = [self._validate_column(c) for c in json_columns]
         breakdown_cols = [self._validate_breakdown_field(c) for c in breakdown_columns]
@@ -811,20 +1009,23 @@ class DialectSqlAdapter(BaseAdapter):
 
         params = self._new_params()
         quote = self._quote_ident
-        prepared = [f"{self._bucket_expression(tc, interval)} AS _bucket"]
-        prepared.extend(f"{quote(c)} AS {quote(c)}" for c in reg_cols)
+        prepared = [f"{bucket_expr} AS _bucket"]
+        prepared.extend(f"{self._regular_column_sql(c)[1]} AS {quote(c)}" for c in reg_cols)
         prepared.extend(f"{self._json_paths_expression(c)} AS {quote(c)}" for c in json_cols)
+        grouping_columns = [quote(c) for c in [*reg_cols, *json_cols]]
         json_value_names: list[str] = []
         for c in json_cols:
             for path in json_value_paths.get(c, []):
                 full_path = f"{c}.{path}"
-                prepared.append(f"{self._json_path_expression(c, path)} AS {quote(full_path)}")
+                expression = self._json_path_expression(c, path)
+                alias = self._output_alias(full_path, f"__nv_{len(json_value_names)}")
+                prepared.append(f"{expression} AS {alias}")
+                grouping_columns.append(alias)
                 json_value_names.append(full_path)
-        grouping_columns = [quote(n) for n in [*reg_cols, *json_cols, *json_value_names]]
 
-        label_when: list[str] = []
-        value_when: list[str] = []
-        other_when: list[str] = []
+        label_when: list[tuple[str, str]] = []
+        value_when: list[tuple[str, str]] = []
+        other_when: list[tuple[str, str]] = []
         grouping_sets: list[str] = []
         for idx, column in enumerate(breakdown_cols):
             raw_expr = self._field_value_expression(column)
@@ -838,18 +1039,18 @@ class DialectSqlAdapter(BaseAdapter):
             prepared.append(f"{breakdown_expr} AS {value_alias}")
             prepared.append(f"{is_other_expr} AS {other_alias}")
             check = f"GROUPING({value_alias}) = 0"
-            label_when.append(f"WHEN {check} THEN {params.bind(column)}")
-            value_when.append(f"WHEN {check} THEN {self._cast_text(value_alias)}")
-            other_when.append(f"WHEN {check} THEN {other_alias}")
+            label_when.append((check, params.bind(column)))
+            value_when.append((check, self._cast_text(value_alias)))
+            other_when.append((check, other_alias))
             grouping_sets.append(
                 "(" + ", ".join(["_bucket", value_alias, other_alias, *grouping_columns]) + ")"
             )
 
         select_parts = [
             "_bucket",
-            f"CASE {' '.join(label_when)} ELSE '' END AS _breakdown_column",
-            f"CASE {' '.join(value_when)} ELSE '' END AS _breakdown_value",
-            f"CASE {' '.join(other_when)} ELSE 0 END AS _is_other",
+            f"{self._case(label_when, "''")} AS _breakdown_column",
+            f"{self._case(value_when, "''")} AS _breakdown_value",
+            f"{self._case(other_when, '0')} AS _is_other",
             *grouping_columns,
             f"{self._COUNT}(*) AS _cnt",
         ]
@@ -896,9 +1097,10 @@ class DialectSqlAdapter(BaseAdapter):
     ) -> str | None:
         """The predicate that makes one row BAD, or ``None`` when the contract is inert.
 
-        Mirrors ``PostgresAdapter._contract_bad_condition`` clause for clause:
         ``required_null`` counts NULLs, every other drift type skips them, and a
-        range value that does not parse as a number is BAD.
+        range value that does not parse as a number is BAD. Which contracts are
+        inert is ``field_contract_is_inert``'s to say; see the field contract
+        section of :class:`BaseAdapter`.
         """
         if self._field_contract_is_inert(expectation):
             return None
@@ -921,18 +1123,7 @@ class DialectSqlAdapter(BaseAdapter):
             mismatch = self._regex_mismatch(value_expr, params.bind(expectation.regex))
             return f"{present} AND {mismatch}"
         if drift_type == "range_violation":
-            number = self._try_double(value_expr)
-            outside: list[str] = []
-            if expectation.min_value is not None:
-                outside.append(f"{number} < {contract_bound_literal(expectation.min_value)}")
-            if expectation.max_value is not None:
-                outside.append(f"{number} > {contract_bound_literal(expectation.max_value)}")
-            # Unparseable is BAD. NaN compares false both ways, as in Python.
-            comparison = " OR ".join(outside)
-            guard = self._nan_guard(number)
-            if guard is not None:
-                comparison = f"({guard} AND ({comparison}))"
-            return f"{present} AND ({number} IS NULL OR {comparison})"
+            return f"{present} AND {self._out_of_range(value_expr, expectation)}"
         return None
 
     def _contract_aggregate_sql(
@@ -941,12 +1132,12 @@ class DialectSqlAdapter(BaseAdapter):
         """``_bad_{i}``, ``_total_{i}``, ``_sample_{i}`` — the layout every engine shares."""
         operand = self._field_operand(expectation.field_name)
         is_required = expectation.drift_type == "required_null_violation"
-        total = f"{self._COUNT}(*)" if is_required else f"{self._COUNT_IF}({operand} IS NOT NULL)"
-        sample = "'<NULL>'" if is_required else self._contract_text(expectation.field_name)
+        total = f"{self._COUNT}(*)" if is_required else self._count_where(f"{operand} IS NOT NULL")
+        sample = None if is_required else self._contract_text(expectation.field_name)
         return (
-            f"{self._COUNT_IF}({bad}) AS _bad_{index}, "
+            f"{self._count_where(bad)} AS _bad_{index}, "
             f"{total} AS _total_{index}, "
-            f"{self._MIN}({self._IF}({bad}, {sample}, NULL)) AS _sample_{index}"
+            f"{self._contract_sample(sample, bad)} AS _sample_{index}"
         )
 
     @override
@@ -964,7 +1155,7 @@ class DialectSqlAdapter(BaseAdapter):
     ) -> list[FieldContractViolation]:
         """Count every contract warehouse-side over the FULL window, in one scan.
 
-        The PostgreSQL shape: the aggregates of up to
+        The aggregates of up to
         ``FIELD_CONTRACT_EXPECTATIONS_PER_QUERY`` expectations ride side by side
         over a single ``FROM (base_query)``, only the counts come back, and
         ``field_contract_verdict`` decides. ``limit`` bounds the violations

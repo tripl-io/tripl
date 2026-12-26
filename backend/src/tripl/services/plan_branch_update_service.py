@@ -24,6 +24,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections import Counter
+from collections.abc import Iterable
 from typing import NamedTuple
 
 from fastapi import HTTPException
@@ -32,25 +33,30 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl import cache
+from tripl.models.plan_branch import PlanBranch
 from tripl.models.plan_branch_merge_resolution import PlanBranchMergeResolution
 from tripl.models.plan_revision import PlanRevision, PlanRevisionKind
 from tripl.schemas.plan_branch import (
     BranchConflictsResponse,
+    EntityChangeCount,
     UpdateBlocker,
     UpdateFromMainPreview,
     UpdateFromMainRequest,
     UpdateFromMainResult,
 )
 from tripl.services._plan_branch_locks import lock_branch_for_update, lock_main_plan_for_merge
-from tripl.services._plan_branch_sides import base_is_complete, read_sides
+from tripl.services._plan_branch_merge_photos import with_discussion_of
+from tripl.services._plan_branch_sides import Sides, base_is_complete, read_sides
 from tripl.services._plan_branch_three_way import plan_three_way
 from tripl.services._plan_branch_three_way_model import ThreeWay
+from tripl.services._plan_branch_three_way_slots import build_slots
 from tripl.services._plan_branch_update_apply import apply_update_plan, entity_change_counts
 from tripl.services.plan_branch_conflicts import (
     conflicts_response,
     is_behind,
     load_current_choices,
-    merge_blocked_by,
+    merge_refusals,
+    plan_with_choices,
     upsert_resolution,
 )
 from tripl.services.plan_branch_service import (
@@ -62,6 +68,7 @@ from tripl.services.plan_branch_service import (
     ensure_main_branch_id,
 )
 from tripl.services.plan_revision_service import plan_snapshot_hash
+from tripl.services.search_service import refresh_committed_branch
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +80,18 @@ class UpdateOutcome(NamedTuple):
     result: UpdateFromMainResult
     # How many conflict rows each choice settled, for the audit record.
     resolution_counts: dict[str, int]
+
+
+async def refresh_derived(
+    session: AsyncSession, slug: str, project_id: uuid.UUID, branch_ids: Iterable[uuid.UUID]
+) -> None:
+    """Drop the caches and refresh the search index behind a committed bulk branch write."""
+    for prefix in (cache.prefix_event_types(project_id), cache.prefix_meta_fields(project_id)):
+        await cache.delete_prefix(prefix)
+    for branch_id in branch_ids:
+        await refresh_committed_branch(
+            session, project_id=project_id, branch_id=branch_id, slug=slug
+        )
 
 
 _INCOMPLETE_BASE_MESSAGE = (
@@ -112,18 +131,7 @@ async def preview_update(
                 entities=[], unresolved_count=0, behind=behind, updatable=False
             ),
         )
-    plan = plan_three_way(
-        sides.base, sides.main, sides.branch, origins_complete=branch.origin_ids_complete
-    )
-    stored = await load_current_choices(session, branch.id, plan.rows)
-    if stored:
-        plan = plan_three_way(
-            sides.base,
-            sides.main,
-            sides.branch,
-            origins_complete=branch.origin_ids_complete,
-            resolutions=stored,
-        )
+    plan, stored = await plan_with_choices(session, branch, sides)
     behind = is_behind(sides.base, sides.main)
     blockers = _blockers(plan)
     return UpdateFromMainPreview(
@@ -137,14 +145,59 @@ async def preview_update(
             plan.rows,
             stored,
             behind=behind or plan.main_moved(),
-            merge_blocked=merge_blocked_by(
-                sides.base,
-                sides.main,
-                sides.branch,
-                origins_complete=branch.origin_ids_complete,
-            ),
+            merge_blocked=bool(merge_refusals(plan)),
         ),
     )
+
+
+async def rebase_onto_main(
+    session: AsyncSession,
+    branch: PlanBranch,
+    plan: ThreeWay,
+    sides: Sides,
+    *,
+    user_id: uuid.UUID | None,
+) -> tuple[list[EntityChangeCount], PlanRevision]:
+    """Write ``plan`` onto the branch and make main its base, without committing.
+
+    ``plan`` must have no unresolved row. The merge calls it too, to land the
+    choices: with main as the base, what the branch still differs in is what
+    the merge writes.
+    """
+    project_id, branch_id = branch.project_id, branch.id
+    summary = f"Base snapshot for branch '{branch.name}' (updated from main)"
+    applied = await _apply(
+        session,
+        project_id,
+        branch_id,
+        plan.ops,
+        sides.main,
+        origins_complete=branch.origin_ids_complete,
+    )
+    events = build_slots(
+        "event",
+        sides.base or {},
+        sides.main,
+        sides.branch,
+        origins_complete=branch.origin_ids_complete,
+        blockers=[],
+    )
+    revision = PlanRevision(
+        project_id=project_id,
+        created_by=user_id,
+        summary=summary,
+        kind=PlanRevisionKind.branch_base.value,
+        branch_id=branch_id,
+        payload=with_discussion_of(sides.main, events),
+    )
+    session.add(revision)
+    await session.flush()
+    branch.base_revision_id = revision.id
+    # Every stored choice was made against the old base, which is gone.
+    await session.execute(
+        delete(PlanBranchMergeResolution).where(PlanBranchMergeResolution.branch_id == branch_id)
+    )
+    return applied, revision
 
 
 async def update_from_main(
@@ -186,7 +239,6 @@ async def update_from_main(
     # Plain locals BEFORE the first write: a failed flush expires every ORM
     # state, primary keys included (``_commit_merged_plan`` explains why).
     branch_row_id = branch.id
-    branch_name = branch.name
     origins_complete = branch.origin_ids_complete
     previous_base_id = branch.base_revision_id
 
@@ -238,9 +290,7 @@ async def update_from_main(
             plan.rows,
             choices,
             behind=True,
-            merge_blocked=merge_blocked_by(
-                base, sides.main, sides.branch, origins_complete=origins_complete
-            ),
+            merge_blocked=bool(merge_refusals(plan)),
         )
         # The inline choices go with the refusal: nothing of this call stays.
         await session.rollback()
@@ -253,32 +303,8 @@ async def update_from_main(
         )
 
     try:
-        applied = await _apply(
-            session,
-            project_id,
-            branch_row_id,
-            plan.ops,
-            sides.main,
-            origins_complete=origins_complete,
-        )
-        revision = PlanRevision(
-            project_id=project_id,
-            created_by=user_id,
-            summary=f"Base snapshot for branch '{branch_name}' (updated from main)",
-            kind=PlanRevisionKind.branch_base.value,
-            branch_id=branch_row_id,
-            payload=sides.main,
-        )
-        session.add(revision)
-        await session.flush()
+        applied, revision = await rebase_onto_main(session, branch, plan, sides, user_id=user_id)
         new_base_id = revision.id
-        branch.base_revision_id = new_base_id
-        # Every stored choice was made against the old base, which is gone.
-        await session.execute(
-            delete(PlanBranchMergeResolution).where(
-                PlanBranchMergeResolution.branch_id == branch_row_id
-            )
-        )
         await session.commit()
     except IntegrityError as exc:
         await session.rollback()
@@ -301,13 +327,7 @@ async def update_from_main(
         raise
 
     await session.refresh(branch)
-    for prefix in (cache.prefix_event_types(project_id), cache.prefix_meta_fields(project_id)):
-        await cache.delete_prefix(prefix)
-    from tripl.services.search_service import refresh_committed_branch
-
-    await refresh_committed_branch(
-        session, project_id=project_id, branch_id=branch_row_id, slug=slug
-    )
+    await refresh_derived(session, slug, project_id, [branch_row_id])
 
     choice_counts = Counter(
         choices[(row["entity_type"], row["name"], row["field"])] for row in plan.rows

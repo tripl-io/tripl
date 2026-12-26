@@ -45,18 +45,6 @@ def quote_literal(value: object) -> str:
     return "'" + str(value).replace("'", "''") + "'"
 
 
-class LiteralParams:
-    """A Trino statement's value binder: each value becomes a quoted literal.
-
-    The shared statement builders hand every value to a binder; on Trino the
-    binding is the rendering itself (see the module docstring), so nothing is
-    left to send beside the statement.
-    """
-
-    def bind(self, value: str) -> str:
-        return quote_literal(value)
-
-
 def utc_timestamp_tz_literal(value: datetime) -> str:
     """A UTC instant as ``timestamp(6) with time zone`` at UTC."""
     return f"TIMESTAMP '{to_utc(value).strftime(_TS_LITERAL_FMT)} UTC'"

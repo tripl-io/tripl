@@ -44,7 +44,6 @@ from tripl.core.adapters.base import (
     FieldContractViolation,
     contract_bound_literal,
     field_contract_is_inert,
-    field_contract_verdict,
 )
 from tripl.core.adapters.bigquery import BigQueryAdapter
 from tripl.core.adapters.clickhouse import ClickHouseAdapter
@@ -117,27 +116,40 @@ class _PGConn:
         return _PGCursor(self)
 
 
-class _BQResult:
-    """An empty row iterator: every assertion here is about the SQL sent."""
+class _BQRow:
+    def __init__(self, values: tuple[object, ...]) -> None:
+        self._values = values
 
+    def values(self) -> tuple[object, ...]:
+        return self._values
+
+
+class _BQResult:
     schema: list[object] = []
 
+    def __init__(self, rows: list[tuple[object, ...]]) -> None:
+        self._rows = rows
+
     def __iter__(self) -> Iterator[object]:
-        return iter(())
+        return iter(_BQRow(row) for row in self._rows)
 
 
 class _BQJob:
+    def __init__(self, rows: list[tuple[object, ...]]) -> None:
+        self._rows = rows
+
     def result(self, **_kwargs: object) -> _BQResult:
-        return _BQResult()
+        return _BQResult(self._rows)
 
 
 class _BQClient:
     def __init__(self) -> None:
         self.sql: list[str] = []
+        self.rows: list[tuple[object, ...]] = []
 
     def query(self, sql: str) -> _BQJob:
         self.sql.append(sql)
-        return _BQJob()
+        return _BQJob(self.rows)
 
 
 class _DBXCursor:
@@ -268,6 +280,7 @@ def _ch() -> tuple[BaseAdapter, list[str]]:
     adapter = object.__new__(ClickHouseAdapter)
     adapter._client = client
     adapter._allowed_columns = set(_ALLOWED)
+    adapter._column_types = {"time": "DateTime"}
     adapter._json_path_discovery = "dynamic"
     return adapter, client.sql
 
@@ -277,6 +290,7 @@ def _pg() -> tuple[BaseAdapter, list[str]]:
     adapter = object.__new__(PostgresAdapter)
     adapter._conn = conn
     adapter._allowed_columns = set(_ALLOWED)
+    adapter._column_types = {"time": "timestamptz"}
     return adapter, conn.sql
 
 
@@ -285,6 +299,7 @@ def _gp() -> tuple[BaseAdapter, list[str]]:
     adapter = object.__new__(GreenplumAdapter)
     adapter._conn = conn
     adapter._allowed_columns = set(_ALLOWED)
+    adapter._column_types = {"time": "timestamptz"}
     return adapter, conn.sql
 
 
@@ -293,6 +308,7 @@ def _rs() -> tuple[BaseAdapter, list[str]]:
     adapter = object.__new__(RedshiftAdapter)
     adapter._conn = conn
     adapter._allowed_columns = set(_ALLOWED)
+    adapter._column_types = {"time": "timestamptz"}
     return adapter, conn.sql
 
 
@@ -595,36 +611,10 @@ class _SeededPGConn(_PGConn):
         return _SeededPGCursor(self)
 
 
-class _SeededBQRow:
-    def __init__(self, values: tuple[object, ...]) -> None:
-        self._values = values
-
-    def values(self) -> tuple[object, ...]:
-        return self._values
-
-
-class _SeededBQResult:
-    schema: list[object] = []
-
-    def __init__(self, rows: list[tuple[object, ...]]) -> None:
-        self._rows = rows
-
-    def __iter__(self) -> Iterator[object]:
-        return iter(_SeededBQRow(row) for row in self._rows)
-
-
-class _SeededBQJob:
-    def __init__(self, rows: list[tuple[object, ...]]) -> None:
-        self._rows = rows
-
-    def result(self, **_kwargs: object) -> _SeededBQResult:
-        return _SeededBQResult(self._rows)
-
-
 class _SeededBQClient(_BQClient):
-    def query(self, sql: str) -> _SeededBQJob:
+    def query(self, sql: str) -> _BQJob:
         self.sql.append(sql)
-        return _SeededBQJob(list(_TOP_VALUE_ROWS) if len(self.sql) == 1 else [])
+        return _BQJob(list(_TOP_VALUE_ROWS) if len(self.sql) == 1 else [])
 
 
 def _seeded(engine: str) -> tuple[BaseAdapter, list[str]]:
@@ -873,7 +863,7 @@ def _disclosed_multi_aggregate(adapter: BaseAdapter, sql: list[str]) -> str:
     return statement
 
 
-# Three entry points reach ``_spec_aggregate_sql`` / ``_conditional_aggregate_sql``
+# Three entry points reach ``_spec_aggregate_sql``
 # on each SQL adapter. The scheduler runs the first two
 # (worker/tasks/metrics/metric_collect.py:890, :1911, :1944) and the third is what
 # the preview discloses. On all three adapters today the flat read delegates to
@@ -904,7 +894,7 @@ _DISTINCT_GATE = {
     ),
     "bigquery": (
         "CASE WHEN COUNTIF(amount > 0) = 0 "
-        "THEN NULL ELSE count(DISTINCT IF(amount > 0, `event_name`, NULL)) END"
+        "THEN NULL ELSE COUNT(DISTINCT IF(amount > 0, `event_name`, NULL)) END"
     ),
     "databricks": (
         "CASE WHEN count_if(amount > 0) = 0 "
@@ -938,11 +928,11 @@ _ROW_PRESENCE_PROBE = {
 # The plain filtered count keeps the compact spelling: its filtered value IS the
 # row-presence count, so NULLIF asks the same question in half the text.
 _PLAIN_COUNT = {
-    "clickhouse": "if(countIf(amount > 0) = 0, NULL, countIf(amount > 0)) AS `c`",
+    "clickhouse": "NULLIF(countIf(amount > 0), 0) AS `c`",
     "postgres": 'NULLIF(count(*) FILTER (WHERE amount > 0), 0) AS "c"',
     "greenplum": 'NULLIF(count(*) FILTER (WHERE amount > 0), 0) AS "c"',
     "redshift": 'NULLIF(count(CASE WHEN amount > 0 THEN 1 END), 0) AS "c"',
-    "bigquery": "NULLIF(count(CASE WHEN amount > 0 THEN 1 END), 0) AS `c`",
+    "bigquery": "NULLIF(COUNTIF(amount > 0), 0) AS `c`",
     "databricks": "NULLIF(count_if(amount > 0), 0) AS `c`",
     "snowflake": 'NULLIF(COUNT_IF(amount > 0), 0) AS "c"',
     "trino": 'NULLIF(count_if(amount > 0), 0) AS "c"',
@@ -1012,8 +1002,6 @@ def test_count_and_count_distinct_are_spelled_differently_on_purpose(engine: str
     a filtered ``count`` IS the row-presence count, so ``NULLIF(..., 0)`` and the
     CASE gate ask the identical question, and the compact form was kept rather
     than interpolating ``filter_sql`` a second time for no verdict change.
-    ClickHouse gates both because its ``-If`` aggregates return 0 for an empty
-    group whatever the function.
 
     Red on revert: the count_distinct half reads ``NULLIF(count(DISTINCT ...), 0)``
     and the gate asserted here is absent on PostgreSQL and BigQuery.
@@ -1098,6 +1086,8 @@ def test_the_engines_agree_a_null_measure_over_matching_rows_is_a_zero() -> None
 
 
 class _ContractCursor:
+    description: list[object] = []
+
     def __init__(self, conn: _ContractConn) -> None:
         self._conn = conn
 
@@ -1126,6 +1116,8 @@ class _ContractConn:
 
 
 class _ContractCHResult:
+    column_names: list[str] = []
+
     def __init__(self, rows: list[tuple[object, ...]]) -> None:
         self.result_rows = rows
 
@@ -1176,6 +1168,7 @@ def _pg_contracts() -> tuple[BaseAdapter, _ContractConn]:
     adapter = object.__new__(PostgresAdapter)
     adapter._conn = conn
     adapter._allowed_columns = set(_ALLOWED)
+    adapter._column_types = {"time": "timestamptz"}
     return adapter, conn
 
 
@@ -1184,6 +1177,7 @@ def _gp_contracts() -> tuple[BaseAdapter, _ContractConn]:
     adapter = object.__new__(GreenplumAdapter)
     adapter._conn = conn
     adapter._allowed_columns = set(_ALLOWED)
+    adapter._column_types = {"time": "timestamptz"}
     return adapter, conn
 
 
@@ -1192,6 +1186,7 @@ def _rs_contracts() -> tuple[BaseAdapter, _ContractConn]:
     adapter = object.__new__(RedshiftAdapter)
     adapter._conn = conn
     adapter._allowed_columns = set(_ALLOWED)
+    adapter._column_types = {"time": "timestamptz"}
     return adapter, conn
 
 
@@ -1200,6 +1195,7 @@ def _ch_contracts() -> tuple[BaseAdapter, _ContractCHClient]:
     adapter = object.__new__(ClickHouseAdapter)
     adapter._client = client
     adapter._allowed_columns = set(_ALLOWED)
+    adapter._column_types = {"time": "DateTime"}
     return adapter, client
 
 
@@ -1218,10 +1214,13 @@ def _trino_contracts() -> tuple[BaseAdapter, _DBXConn]:
     return _trino_adapter(conn), conn
 
 
-# The two engines this issue moved (and Databricks, which was born single-pass and
-# judges in Python like them). BigQuery is covered separately below: it was
-# already single-pass, and it is the documented exception on where the verdict is
-# applied, so lumping it in here would assert the wrong thing about it.
+def _bq_contracts() -> tuple[BaseAdapter, _BQClient]:
+    adapter, _sql = _bq()
+    client = adapter._client  # type: ignore[attr-defined]
+    assert isinstance(client, _BQClient)
+    return adapter, client
+
+
 _CONTRACT_ENGINES: dict[str, Callable[[], tuple[BaseAdapter, object]]] = {
     "clickhouse": _ch_contracts,
     "postgres": _pg_contracts,
@@ -1230,6 +1229,7 @@ _CONTRACT_ENGINES: dict[str, Callable[[], tuple[BaseAdapter, object]]] = {
     "databricks": _dbx_contracts,
     "snowflake": _sf_contracts,
     "trino": _trino_contracts,
+    "bigquery": _bq_contracts,
 }
 
 _CONTRACTS = [
@@ -1265,6 +1265,7 @@ _CONTRACT_WINDOW = {
     "databricks": "`time` >= TIMESTAMP '",
     "snowflake": '"time" >= TO_TIMESTAMP_NTZ(',
     "trino": '"time" >= TIMESTAMP \'',
+    "bigquery": "`time` >= TIMESTAMP '",
 }
 
 # What those counts mean, judged once. The third contract is the interesting one:
@@ -1361,24 +1362,17 @@ def test_nothing_but_counts_crosses_the_wire(engine: str) -> None:
     assert sql.count(_CONTRACT_WINDOW[engine]) == 1
 
 
-def test_the_two_engines_read_one_row_of_counts_into_the_same_verdicts() -> None:
+@pytest.mark.parametrize("engine", sorted(_CONTRACT_ENGINES))
+def test_every_engine_reads_one_row_of_counts_into_the_same_verdicts(engine: str) -> None:
     """Same counts in, same violations out, in the caller's order.
 
-    The row layout is the parity surface now: ``(bad, total, sample)`` per
-    expectation, positionally, on both engines. If one of them numbered its
-    aliases differently or decoded a different stride, this is where the two
-    engines stop agreeing — and every value below (the rate, the clamped
-    threshold, the sample) comes from the one shared judge.
-
-    Red on revert: both adapters expect one ROW per violation, in the old
-    seven-column ``(field, drift, bad, total, threshold, rate, sample)`` shape, so
-    a row of counts decodes into nonsense or raises.
+    The row layout is the parity surface: ``(bad, total, sample)`` per
+    expectation, positionally. An engine that numbered its aliases differently or
+    judged by itself would stop agreeing here — every value below (the rate, the
+    clamped threshold, the sample) comes from the one shared judge.
     """
-    pg_violations, _pg_sql = _run_contracts("postgres", [_COUNTED_ROW], _CONTRACTS)
-    ch_violations, _ch_sql = _run_contracts("clickhouse", [_COUNTED_ROW], _CONTRACTS)
-
-    assert pg_violations == _EXPECTED_VIOLATIONS
-    assert ch_violations == _EXPECTED_VIOLATIONS
+    violations, _sql = _run_contracts(engine, [_COUNTED_ROW], _CONTRACTS)
+    assert violations == _EXPECTED_VIOLATIONS
 
 
 @pytest.mark.parametrize("engine", sorted(_CONTRACT_ENGINES))
@@ -1452,51 +1446,26 @@ def test_a_contract_set_too_wide_for_one_target_list_is_chunked_not_dropped(engi
     assert len(violations) == 300, "chunking must not lose an expectation"
 
 
-def test_bigquery_ships_the_threshold_exactly_because_it_still_judges_in_sql() -> None:
-    """The documented exception, and the condition that makes it safe.
-
-    BigQuery keeps applying the rule warehouse-side — its STRUCT array already
-    hands it one row per expectation to filter, so filtering costs it nothing and
-    keeps a passing contract off the wire. That is only the SAME rule while the
-    threshold in the SQL is the same double ``field_contract_verdict`` would have
-    compared against, so the literal has to round-trip.
-
-    Red on revert: the literal is ``%.12g`` of the threshold, which renders 1/3 as
-    ``0.333333333333`` — a bad rate of exactly 1/3 then clears the threshold on
-    BigQuery and not on the two engines that compare in Python.
-    """
-    adapter, statements = _bq()
-    adapter.validate_field_contracts(
-        _BASE,
-        [
-            FieldContractExpectation(
-                field_name="event_name", drift_type="required_null_violation", threshold=1 / 3
-            )
-        ],
-        time_column="time",
-        time_from=_FROM,
-        time_to=_TO,
+@pytest.mark.parametrize("engine", sorted(_CONTRACT_ENGINES))
+@pytest.mark.parametrize(
+    ("bad", "total", "threshold", "fires"),
+    [
+        (1, 3, 1 / 3, False),
+        (1, 3, 0.333333333333, True),
+        (1, 10, 0.0, True),
+        (0, 10, 0.0, False),
+        (10, 10, 5.0, False),
+        (1, 10, -1.0, True),
+    ],
+)
+def test_a_rate_must_exceed_the_exact_clamped_threshold(
+    engine: str, bad: int, total: int, threshold: float, fires: bool
+) -> None:
+    contract = FieldContractExpectation(
+        field_name="event_name", drift_type="required_null_violation", threshold=threshold
     )
-
-    sql = statements[0]
-    assert f"CAST({1 / 3!r} AS FLOAT64) AS threshold" in sql
-    assert "CAST(0.333333333333 AS FLOAT64)" not in sql
-    # The exception itself: the comparison is still in the statement, and it is
-    # still reached in a single pass over the window.
-    assert "SAFE_DIVIDE(_c.bad_count, _c.total_count) > _c.threshold" in sql
-    assert sql.count(f"FROM ({_BASE}) AS _src") == 1
-
-    # And the two halves agree on the verdict at the boundary the literal decides:
-    # a rate of exactly 1/3 does not clear a threshold of 1/3.
-    at_the_boundary = field_contract_verdict(
-        FieldContractExpectation(
-            field_name="event_name", drift_type="required_null_violation", threshold=1 / 3
-        ),
-        bad_count=1,
-        total_count=3,
-        sample_value="<NULL>",
-    )
-    assert at_the_boundary is None
+    violations, _sql = _run_contracts(engine, [(bad, total, "<NULL>")], [contract])
+    assert bool(violations) is fires
 
 
 # --------------------------------------------------------------------------- #
@@ -1642,8 +1611,7 @@ def test_the_bound_helper_refuses_to_render_what_no_dialect_can_parse() -> None:
         with pytest.raises(ValueError, match="finite"):
             contract_bound_literal(bad)
 
-    # repr, not %g: the bound has to reach the warehouse as the double it is, for
-    # the same reason BigQuery's threshold literal does.
+    # repr, not %g: the bound has to reach the warehouse as the double it is.
     assert contract_bound_literal(1 / 3) == repr(1 / 3)
     assert float(contract_bound_literal(1 / 3)) == 1 / 3
     # And it always carries a '.' or an 'e', which is what keeps PostgreSQL from
@@ -1926,6 +1894,8 @@ class _RefusingCHClient:
 
 
 class _RefusingPGCursor:
+    description: list[object] = []
+
     def __init__(self, conn: _RefusingPGConn) -> None:
         self._conn = conn
 
@@ -1964,7 +1934,7 @@ class _RefusingBQClient:
         # BigQuery rejects an unparseable regex when the JOB is created, which is
         # this call and not `result()`.
         _refuse_like_a_regex_library(sql, self._refused, self._offline)
-        return _BQJob()
+        return _BQJob([])
 
 
 def _ch_refusing(
@@ -1974,6 +1944,7 @@ def _ch_refusing(
     adapter = object.__new__(ClickHouseAdapter)
     adapter._client = client
     adapter._allowed_columns = set(_ALLOWED)
+    adapter._column_types = {"time": "DateTime"}
     adapter._json_path_discovery = "dynamic"
     return adapter, client.sql
 
@@ -1985,6 +1956,7 @@ def _pg_refusing(
     adapter = object.__new__(PostgresAdapter)
     adapter._conn = conn
     adapter._allowed_columns = set(_ALLOWED)
+    adapter._column_types = {"time": "timestamptz"}
     return adapter, conn.sql
 
 

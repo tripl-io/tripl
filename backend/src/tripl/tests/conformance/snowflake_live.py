@@ -65,7 +65,6 @@ def new_adapter() -> SnowflakeAdapter:
     target = resolve_host(account)
     return SnowflakeAdapter(
         host=target.hostname,
-        port=443,
         database=os.environ.get("TRIPL_CONF_SF_DATABASE", "").strip(),
         username=user,
         password=private_key or password,

@@ -237,7 +237,6 @@ def _build(
     )
     adapter = BigQueryAdapter(
         host="proj",
-        port=0,
         database="wh",
         password=json.dumps({"type": "service_account"}),
         **kwargs,  # type: ignore[arg-type]
@@ -299,8 +298,3 @@ def test_the_settings_contract_is_accepted_by_name(monkeypatch: pytest.MonkeyPat
     assert adapter._timeout_seconds == 30
     assert config.maximum_bytes_billed == 1024
     assert int(config.job_timeout_ms) == 30_000
-
-
-def test_unknown_kwargs_do_not_break_the_constructor(monkeypatch: pytest.MonkeyPatch) -> None:
-    # The settings layer may hand over keys this adapter does not know yet.
-    _adapter_, _config = _build(monkeypatch, something_new="whatever")

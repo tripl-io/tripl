@@ -5,7 +5,6 @@ import os
 import re
 import shutil
 import tempfile
-import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -15,32 +14,21 @@ import psycopg
 from psycopg import sql as pg_sql
 
 from tripl.core.adapters.base import (
-    FIELD_CONTRACT_EXPECTATIONS_PER_QUERY,
-    AggregateSpec,
-    BaseAdapter,
     ColumnInfo,
     FieldContractExpectation,
-    FieldContractViolation,
-    SchemaColumn,
-    SchemaTable,
     contract_bound_literal,
-    field_contract_verdict,
-    is_breakdown_field_of,
+)
+from tripl.core.adapters.dialect_sql_adapter import (
+    DialectSqlAdapter,
+    LiteralBinder,
+    ValueBinder,
 )
 from tripl.core.adapters.errors import WarehouseCapabilityError
-from tripl.core.adapters.measure_validator import (
-    build_aggregate_sql,
-    coerce_aggregation,
-    validate_measure_column,
-)
-from tripl.core.adapters.sql_common import (
-    IDENTIFIER_PART_RE,
-    SCHEMA_ROW_LIMIT,
-    date_column_window,
-    truncate_sql,
-)
-from tripl.core.bucketing import EPOCH, WEEK_ORIGIN, format_utc_literal
+from tripl.core.adapters.measure_validator import build_aggregate_sql
+from tripl.core.adapters.sql_common import SCHEMA_ROW_LIMIT, json_path_parts, truncate_sql
+from tripl.core.bucketing import EPOCH, WEEK_ORIGIN, bucket_origin, format_utc_literal
 from tripl.core.intervals import IntervalUnit, get_interval
+from tripl.core.json_string_columns import JSON_STRING_UNSUPPORTED
 from tripl.core.warehouse_types import TimeKind, classify_time
 from tripl.json_paths import split_property_field
 from tripl.models.domain_enums import MetricAggregation
@@ -56,11 +44,6 @@ _SYSTEM_SCHEMAS = ("pg_catalog", "information_schema")
 # this is the integer floor of a supported server. The dialect subclasses that
 # bucket without date_bin (``greenplum``, ``redshift``) set their own floor.
 _MIN_SERVER_VERSION = 140000
-
-
-def _quote_ident(name: str) -> str:
-    # Identifiers are pre-validated by _validate_column; this just adds the quoting.
-    return '"' + name.replace('"', '""') + '"'
 
 
 def _is_local_host(host: str) -> bool:
@@ -417,7 +400,7 @@ def epoch_bucket_expression(time_sql: str, interval_code: str) -> str:
     which is what lets the bucket be an integer count of seconds after the origin.
     """
     spec = get_interval(interval_code)
-    origin = WEEK_ORIGIN if spec.unit is IntervalUnit.week else EPOCH
+    origin = bucket_origin(interval_code)
     width = int(spec.delta.total_seconds())
     origin_seconds = int(origin.timestamp())
     offset = f"date_part('epoch', {time_sql}) - {origin_seconds}"
@@ -427,7 +410,7 @@ def epoch_bucket_expression(time_sql: str, interval_code: str) -> str:
     )
 
 
-class PostgresAdapter(BaseAdapter):
+class PostgresAdapter(DialectSqlAdapter):
     """Postgres-backed warehouse adapter mirroring the ClickHouse semantics.
 
     Maps ClickHouse-specific features to standard SQL:
@@ -490,6 +473,9 @@ class PostgresAdapter(BaseAdapter):
 
     #: The engine's name in user-facing errors.
     engine_label = "PostgreSQL"
+    _ROW_NUMBER = "ROW_NUMBER"
+    _NESTED_INLINE = True
+    supports_json_string_columns = False
     #: libpq's packed ``server_version`` floor, checked by ``test_connection``.
     min_server_version = _MIN_SERVER_VERSION
     #: Why ``min_server_version`` is the floor, and what to upgrade to, for the
@@ -570,9 +556,8 @@ class PostgresAdapter(BaseAdapter):
         # It is USERSET, so SQL that can run `SET default_transaction_read_only =
         # off` undoes it: the actual barrier is the warehouse credential's own
         # privileges, which is the posture ClickHouse states for itself in
-        # `ClickHouseAdapter.get_schema_tables`. Nothing of ours is affected — every
-        # statement this adapter issues is a SELECT (grep `cur.execute` in this
-        # file) and none of them writes a temp table.
+        # `ClickHouseAdapter._schema_rows`. Nothing of ours is affected — every
+        # statement this adapter issues is a SELECT and none of them writes a temp table.
         #
         # A SELECT can change a setting too (`set_config(...)`), so every pin is
         # also sent again before every statement (`rearming_cursor`): one changed
@@ -697,6 +682,20 @@ class PostgresAdapter(BaseAdapter):
             row = cur.fetchone()
             return bool(row and row[0] == 1)
 
+    def _run(
+        self, sql: str, params: ValueBinder | None = None, *, timeout_cap: float | None = None
+    ) -> tuple[list[str], list[tuple[object, ...]]]:
+        """Execute one statement; the server cancels it at the session's ``statement_timeout``.
+
+        ``params`` carries nothing to send: every value is already a literal in
+        ``sql``. No statement of this family has a ``timeout_cap``.
+        """
+        del params, timeout_cap
+        with self._conn.cursor() as cur:
+            cur.execute(sql)
+            names = [str(column.name) for column in cur.description or []]
+            return names, [tuple(row) for row in cur.fetchall()]
+
     def _type_name(self, oid: int) -> str:
         """Report a result column's Postgres type, distinguishing arrays.
 
@@ -745,11 +744,9 @@ class PostgresAdapter(BaseAdapter):
                 # Postgres cursor descriptions don't expose nullability — be
                 # conservative and assume nullable; the analyzer side rechecks.
                 columns.append(ColumnInfo(name=desc.name, type_name=type_name, is_nullable=True))
-        self._allowed_columns = {c.name for c in columns}
-        self._column_types = {c.name: c.type_name for c in columns}
-        return columns
+        return self._remember_columns(base_query, columns)
 
-    def get_schema_tables(self) -> list[SchemaTable]:
+    def _schema_rows(self) -> list[tuple[object, ...]]:
         # Introspect every non-system schema, not just the search_path: on real
         # Postgres the user's tables often live in a schema outside the connection
         # search_path, or they reference `schema.table` across schemas.
@@ -758,24 +755,8 @@ class PostgresAdapter(BaseAdapter):
         # (the first existing entry of search_path, typically `public`).
         sql = self._schema_columns_sql()
         logger.debug("PG schema introspection query: %s", truncate_sql(sql))
-        with self._conn.cursor() as cur:
-            cur.execute(sql)
-            rows = cur.fetchall()
-        # Tables in the default schema keep their bare name (`events`); tables in
-        # any other schema are qualified as `schema.table` (`analytics.orders`).
-        # The frontend relies on this: a table name has at most one dot, and only
-        # when it lives outside the default schema.
-        columns_by_table: dict[str, list[SchemaColumn]] = {}
-        for table_schema, table_name, column_name, data_type, is_current_schema in rows:
-            qualified_name = (
-                str(table_name) if is_current_schema else f"{table_schema}.{table_name}"
-            )
-            columns_by_table.setdefault(qualified_name, []).append(
-                SchemaColumn(name=str(column_name), data_type=str(data_type))
-            )
-        return [
-            SchemaTable(name=table, columns=columns) for table, columns in columns_by_table.items()
-        ]
+        _, rows = self._run(sql)
+        return rows
 
     def _schema_columns_sql(self) -> str:
         """Dialect seam: one row per user column, ``(schema, table, column, type,
@@ -789,24 +770,6 @@ class PostgresAdapter(BaseAdapter):
             f"ORDER BY table_schema, table_name, ordinal_position LIMIT {SCHEMA_ROW_LIMIT}"
         )
 
-    def get_preview_rows(
-        self,
-        base_query: str,
-        limit: int = 10,
-        *,
-        time_column: str | None = None,
-        time_from: datetime | None = None,
-        time_to: datetime | None = None,
-    ) -> tuple[list[str], list[tuple[object, ...]]]:
-        where_clause = self._time_window_where_clause(time_column, time_from, time_to)
-        sql = f"SELECT * FROM ({base_query}) AS _src{where_clause} LIMIT {int(limit)}"
-        logger.debug("PG preview query: %s", truncate_sql(sql))
-        with self._conn.cursor() as cur:
-            cur.execute(sql)
-            names = [d.name for d in cur.description or []]
-            rows = [tuple(r) for r in cur.fetchall()]
-        return names, rows
-
     def _bucket_expression(self, time_column: str, interval_code: str) -> str:
         """Dialect seam: translate an interval code into PostgreSQL bucket SQL.
 
@@ -818,7 +781,7 @@ class PostgresAdapter(BaseAdapter):
         a session running in a non-UTC ``TimeZone`` cannot slide the grid.
         """
         spec = get_interval(interval_code)
-        col = _quote_ident(self._validate_column(time_column))
+        col = self._quote_ident(self._validate_column(time_column))
         if spec.unit is IntervalUnit.week:
             origin = format_utc_literal(WEEK_ORIGIN)
             return f"date_bin(INTERVAL '{7 * spec.count} days', {col}, TIMESTAMPTZ '{origin}')"
@@ -828,22 +791,15 @@ class PostgresAdapter(BaseAdapter):
         )
 
     def _json_path_expression(self, column: str, path: str) -> str:
-        parts = [part for part in path.split(".") if part]
-        if not parts:
-            raise ValueError(f"Invalid JSON path: {path}")
-        if any(not IDENTIFIER_PART_RE.match(part) for part in parts):
-            raise ValueError(f"Unsupported JSON path: {path}")
+        steps = "".join(f" -> '{part}'" for part in json_path_parts(path))
+        return f"({self._quote_ident(self._validate_column(column))}{steps})::text"
 
-        expr = _quote_ident(self._validate_column(column))
-        for part in parts[:-1]:
-            expr += f" -> '{part}'"
-        # Last step uses ->> only if we want text; for JSONB-string emission we
-        # keep -> and cast to text.
-        expr += f" -> '{parts[-1]}'"
-        return expr
+    def _json_object_or_null(self, quoted: str) -> str:
+        raise WarehouseCapabilityError(JSON_STRING_UNSUPPORTED)
 
     def _string_value_expression(self, column: str) -> str:
-        return f"COALESCE({_quote_ident(self._validate_column(column))}::{self.text_type}, '')"
+        quoted = self._quote_ident(self._validate_column(column))
+        return f"COALESCE({self._cast_text(quoted)}, '')"
 
     def _property_value_expression(self, column: str, path: str) -> str:
         """One property (a JSON path of a json/jsonb column) as nullable text.
@@ -852,26 +808,12 @@ class PostgresAdapter(BaseAdapter):
         JSON text, and SQL NULL for an absent path or a JSON null — so a
         property behaves like a nullable scalar column in breakdowns and
         contracts (F23, #306). ``#>>`` is defined for both ``json`` and
-        ``jsonb``, so no cast is needed. Every segment is validated by
-        ``_json_path_expression``'s grammar and quoted with ``_quote_string``.
+        ``jsonb``, so no cast is needed. Every segment is held to
+        ``json_path_parts``'s grammar and quoted with ``_quote_string``.
         """
-        parts = [part for part in path.split(".") if part]
-        if not parts or any(not IDENTIFIER_PART_RE.match(part) for part in parts):
-            raise ValueError(f"Unsupported JSON path: {path}")
-        quoted = _quote_ident(self._validate_column(column))
-        path_array = ", ".join(self._quote_string(part) for part in parts)
+        quoted = self._quote_ident(self._validate_column(column))
+        path_array = ", ".join(self._quote_string(part) for part in json_path_parts(path))
         return f"({quoted} #>> ARRAY[{path_array}]::text[])"
-
-    def _field_operand(self, field: str) -> str:
-        """A breakdown / drift / contract field as a nullable SQL operand.
-
-        A scalar column is its quoted name, exactly as before; a property entry
-        (``<json_column>.<path>``) is its extracted text.
-        """
-        prop = split_property_field(field)
-        if prop is None:
-            return _quote_ident(self._validate_column(field))
-        return self._property_value_expression(*prop)
 
     def _field_value_expression(self, field: str) -> str:
         """``_string_value_expression`` for a scalar column or a property entry."""
@@ -879,71 +821,49 @@ class PostgresAdapter(BaseAdapter):
             return self._string_value_expression(field)
         return f"COALESCE({self._field_operand(field)}, '')"
 
-    def _validate_breakdown_field(self, field: str) -> str:
-        """Validate a breakdown entry: a column, or a property of a known column."""
-        prop = split_property_field(field)
-        if prop is None:
-            return self._validate_column(field)
-        self._validate_column(prop[0])
-        return field
+    def _new_params(self) -> LiteralBinder:
+        return LiteralBinder(self._quote_string)
+
+    def _quote_ident(self, name: str) -> str:
+        return '"' + name.replace('"', '""') + '"'
+
+    def _cast_text(self, expr: str) -> str:
+        return f"{expr}::{self.text_type}"
 
     def _quote_string(self, value: str) -> str:
         """Dialect seam: a string literal. Doubling the quote is the whole escape
         only because ``standard_conforming_strings`` is pinned on (``__init__``)."""
         return "'" + value.replace("'", "''") + "'"
 
+    @override
     def _count_where(self, condition: str) -> str:
-        """Dialect seam: the number of rows matching ``condition``."""
         return f"count(*) FILTER (WHERE {condition})"
 
+    @override
     def _aggregate_where(
-        self, aggregation: MetricAggregation, measure_sql: str | None, condition: str
+        self, aggregation: MetricAggregation, measure_sql: str, condition: str
     ) -> str:
-        """Dialect seam: ``aggregation`` over only the rows matching ``condition``.
-
-        ``FILTER (WHERE ...)`` applies to ``count(*)`` and ``count(DISTINCT m)``
-        alike, so no aggregate needs the ``CASE`` folding a dialect without it does.
-        """
         return f"{build_aggregate_sql(aggregation, measure_sql)} FILTER (WHERE {condition})"
 
+    @override
     def _byte_ordered(self, expression: str) -> str:
-        """Dialect seam: ``expression`` sorted in byte (code-point) order."""
+        # A text sort follows the database collation, so the same tie would break one
+        # way under C and another under en_US.UTF-8. "C" ships with every server.
         return f'{expression} COLLATE "C"'
 
-    def _time_window_condition(
-        self,
-        time_column: str,
-        time_from: datetime,
-        time_to: datetime,
-    ) -> str:
-        """The half-open ``time_from <= t < time_to`` predicate, in UTC.
+    @override
+    def _time_kind(self, time_column: str) -> TimeKind:
+        return classify_time(self._column_types.get(time_column, ""))
 
-        The one place a window bound is rendered. Bounds go through
-        ``format_utc_literal`` and are emitted as ``TIMESTAMPTZ`` with an explicit
-        ``+00:00``: an offset-less literal (what ``strftime`` used to produce) is
-        read in the *session* timezone, silently sliding the whole window on a
-        non-UTC server. A ``timestamp``-typed column is promoted to timestamptz for
-        the comparison using the session timezone, which __init__ pins to UTC, so
-        naive and aware columns agree.
+    def _time_literal(self, time_column: str, value: datetime) -> str:
+        """A ``TIMESTAMPTZ`` literal with an explicit ``+00:00``, for a column of any type.
+
+        An offset-less literal is read in the *session* timezone. A naive column
+        is promoted to timestamptz for the comparison in that same timezone,
+        which ``__init__`` pins to UTC, so naive and aware columns agree.
         """
-        quoted = _quote_ident(self._validate_column(time_column))
-        if classify_time(self._column_types.get(time_column, "")) is TimeKind.date:
-            time_from, time_to = date_column_window(time_from, time_to)
-        return (
-            f"{quoted} >= TIMESTAMPTZ '{format_utc_literal(time_from)}' "
-            f"AND {quoted} < TIMESTAMPTZ '{format_utc_literal(time_to)}'"
-        )
-
-    def _time_window_where_clause(
-        self,
-        time_column: str | None,
-        time_from: datetime | None,
-        time_to: datetime | None,
-    ) -> str:
-        """The optional-window variant: a leading-space WHERE clause, or ``""``."""
-        if time_column is None or time_from is None or time_to is None:
-            return ""
-        return f" WHERE {self._time_window_condition(time_column, time_from, time_to)}"
+        del time_column
+        return f"TIMESTAMPTZ '{format_utc_literal(value)}'"
 
     def _json_paths_expression(self, column: str) -> str:
         """Sorted text[] of the document's TOP-LEVEL keys, for one row.
@@ -983,7 +903,7 @@ class PostgresAdapter(BaseAdapter):
         still yields ``ARRAY[]::text[]`` — an empty array, never NULL, so it groups as
         a value like any other.
         """
-        c = _quote_ident(self._validate_column(column))
+        c = self._quote_ident(self._validate_column(column))
         return (
             "(SELECT COALESCE(array_agg(_key ORDER BY _key), ARRAY[]::text[]) "
             f"FROM jsonb_object_keys({_jsonb_object(c)}) AS _key)"
@@ -1036,7 +956,7 @@ class PostgresAdapter(BaseAdapter):
         for column in json_columns:
             c = self._validate_column(column)
             seed = (
-                f"(SELECT {_jsonb_object(_quote_ident(c))} AS _doc "
+                f"(SELECT {_jsonb_object(self._quote_ident(c))} AS _doc "
                 f"FROM ({base_query}) AS _src{where_clause} LIMIT {int(sample_row_limit)})"
             )
             # A JSON null renders as the text 'null'; it is ordered last so it only
@@ -1057,9 +977,7 @@ class PostgresAdapter(BaseAdapter):
                 "ORDER BY _path, _vrank"
             )
             logger.debug("PG JSON path discovery query: %s", truncate_sql(sql))
-            with self._conn.cursor() as cur:
-                cur.execute(sql)
-                rows = cur.fetchall()
+            _, rows = self._run(sql)
 
             column_samples: dict[str, list[object]] = {}
             for raw_path, raw_text in rows:
@@ -1079,36 +997,14 @@ class PostgresAdapter(BaseAdapter):
 
         return samples_by_column
 
-    def _contract_where_clause(
-        self,
-        time_column: str | None,
-        time_from: datetime | None,
-        time_to: datetime | None,
-        group_column: str | None,
-        group_value: str | None,
-    ) -> str:
-        """The scan window plus the optional event-type filter, as one WHERE clause."""
-        conditions: list[str] = []
-        if time_column is not None and time_from is not None and time_to is not None:
-            conditions.append(self._time_window_condition(time_column, time_from, time_to))
-        if group_column is not None:
-            # COALESCE(col::text, '') = 'value' — the same NULL-as-empty-string
-            # comparison ClickHouse makes with ifNull(toString(col), '').
-            expected = self._quote_string(group_value or "")
-            conditions.append(f"{self._string_value_expression(group_column)} = {expected}")
-        if not conditions:
-            return ""
-        return " WHERE " + " AND ".join(conditions)
-
     @override
     def _probe_contract_regex(self, pattern: str) -> None:
         """Have PostgreSQL compile the pattern as a POSIX ARE, over no rows.
 
         ``'' ~ pattern`` reads no table and still has to build the regex, so a
         pattern ARE rejects raises here, where it costs one expectation, instead
-        of from inside the contract statement, where it took every contract in
-        the scan with it (this class's docstring named that hazard for the whole
-        time nothing defended against it).
+        of from inside the contract statement, where it takes every contract in
+        the scan with it.
 
         Safe to run mid-scan only because the connection is autocommit (see
         ``__init__``): each statement is its own transaction, so a rejected
@@ -1121,797 +1017,54 @@ class PostgresAdapter(BaseAdapter):
         ``standard_conforming_strings`` is pinned on the session, which is what
         makes doubling the quote and nothing else sufficient for both.
         """
-        with self._conn.cursor() as cur:
-            cur.execute(f"SELECT '' ~ {self._quote_string(pattern)}")
+        self._run(f"SELECT '' ~ {self._quote_string(pattern)}")
 
-    def _contract_bad_condition(self, expectation: FieldContractExpectation) -> str | None:
-        """The predicate that makes one row BAD, or ``None`` if the contract is a no-op.
+    def _contract_text(self, field: str) -> str:
+        return f"COALESCE({self._cast_text(self._field_operand(field))}, '')"
 
-        Mirrors ``ClickHouseAdapter._contract_aggregates`` clause for clause,
-        because the two must agree on every row of every fixture:
-
-        * ``required_null_violation`` — a NULL *is* the violation.
-        * everything else — a NULL row is neither bad nor counted; it is skipped.
-        * ``range_violation`` — a value that does not parse as a number is BAD, the
-          same verdict ``float(text)`` raising gives the Python fallback and
-          ``toFloat64OrNull`` returning NULL gives ClickHouse.
-
-        An expectation this engine cannot evaluate yields ``None`` and contributes
-        no columns, so it cannot manufacture a violation out of a contract that
-        says nothing, and — the part that is not local to this adapter — cannot
-        end the scan the expectations beside it are riding in. Which ones those
-        are is ``field_contract_is_inert``'s to say, not this branch's; see the
-        field contract section of ``BaseAdapter``.
-        """
-        if self._field_contract_is_inert(expectation):
-            return None
-
-        quoted = self._contract_operand(expectation, self._field_operand)
-        if quoted is None:
-            return None
-        value_expr = f"COALESCE({quoted}::{self.text_type}, '')"
-        present = f"{quoted} IS NOT NULL"
-
-        if expectation.drift_type == "required_null_violation":
-            return f"{quoted} IS NULL"
-        if expectation.drift_type == "enum_violation":
-            options = ", ".join(self._quote_string(option) for option in expectation.enum_options)
-            return f"{present} AND {value_expr} NOT IN ({options})"
-        if expectation.drift_type == "regex_violation":
-            # `~` is an unanchored POSIX match, so it accepts exactly what the
-            # fallback's re.search accepts — for the patterns the two dialects
-            # share. POSIX ARE is NOT Python `re`: see the class docstring.
-            # The assert narrows the type; a pattern-less regex is inert above.
-            assert expectation.regex is not None
-            # And where the two dialects do NOT share a construct, ARE says so by
-            # refusing to compile — from inside the statement, which is the
-            # hazard this class has documented all along. Ask first, and a
-            # pattern this server will not take drops only its own expectation.
-            if not self.contract_regex_is_compilable(expectation.regex):
-                self._skip_field_contract(expectation)
-                return None
-            pattern = self._quote_string(expectation.regex)
-            return f"{present} AND NOT ({value_expr} ~ {pattern})"
-        if expectation.drift_type == "range_violation":
-            # Cast only what already looks like a number AND is small enough to
-            # hold (see _FINITE_NUMBER_RE): a bare cast on 'twelve' RAISES and
-            # takes the whole contract query down with it. Anything unmatched
-            # stays NULL here.
-            #
-            # The domain is `numeric`, not `double precision`, and that is the
-            # point of this branch rather than a style choice. float8's input
-            # function raises 22003 on BOTH overflow and underflow-to-zero, so
-            # '1e400' and '1e-400' cleared the old syntax-only guard and then
-            # aborted the statement — and every expectation shares one statement
-            # (they are columns of one aggregate in validate_field_contracts), so
-            # one event row could take down a whole config's contract check.
-            # numeric has no float range to leave, so it never raises here.
-            #
-            # It does NOT always agree with the other engines on the verdict, and
-            # this comment used to say it did. base.py's fallback,
-            # ClickHouse's toFloat64OrNull and BigQuery's SAFE_CAST all compare in
-            # float64, which rounds; numeric compares exact decimals. So a value
-            # and a bound that are different decimals but the same double disagree:
-            # '9007199254740993' against max 9007199254740992.0 is BAD here and in
-            # range on the other three, and '-1e-400' against min 0.0 is BAD here
-            # (exactly below zero) while the fallback reads it as -0.0, in range.
-            # Only values within one float64 rounding step of a bound, or beyond
-            # float64's range, are affected. It is declared in the field contract
-            # section of BaseAdapter and in warehouse-parity.md rather than closed:
-            # comparing as float8 means casting numeric to float8, which raises
-            # 22003 on exactly the overflow and underflow this branch removes.
-            #
-            # The domain and its guard are a dialect seam (`contract_number_type`,
-            # `contract_number_re`): Redshift's numeric holds 38 digits, so it
-            # compares in a magnitude-guarded float8 instead.
-            number_type = self.contract_number_type
-            bounds: list[str] = []
-            # The bound is cast too. An unadorned decimal constant is already
-            # `numeric` to PostgreSQL — only an integer-looking one starts life as
-            # int4/int8 — and `contract_bound_literal` is `repr(float)`, which
-            # always emits a '.' or an 'e'. So this cast changes no type today; it
-            # is here to state the comparison domain where a reader checks it, and
-            # so that a later change to that helper's spelling cannot quietly
-            # resolve the operator as `numeric >= double precision` and reintroduce
-            # the overflow this branch exists to avoid.
-            #
-            # The helper lives in base.py now rather than here: it used to be this
-            # file's private `_float_literal`, which made PostgreSQL the only engine
-            # that refused a non-finite bound — by RAISING, which ended the whole
-            # collection, while ClickHouse compared against `-inf` and BigQuery
-            # emitted a literal GoogleSQL cannot parse. One helper, one rule, and
-            # the decision to skip such an expectation now precedes the call.
-            if expectation.min_value is not None:
-                bounds.append(f">= {contract_bound_literal(expectation.min_value)}::{number_type}")
-            if expectation.max_value is not None:
-                bounds.append(f"<= {contract_bound_literal(expectation.max_value)}::{number_type}")
-            finite_in_range = " AND ".join(
-                f"{value_expr}::{number_type} {bound}" for bound in bounds
-            )
-            # An infinity is never cast: its verdict is known here, from which
-            # bounds exist (the bounds themselves are finite — a non-finite one
-            # makes the expectation inert). +inf is above every max and meets
-            # every min; -inf the reverse. Casting it would need 'Infinity' in
-            # the numeric domain, which only PostgreSQL 14+ has.
-            positive_inf_in_range = "TRUE" if expectation.max_value is None else "FALSE"
-            negative_inf_in_range = "TRUE" if expectation.min_value is None else "FALSE"
-            in_range = (
-                f"CASE WHEN {value_expr} ~ {self._quote_string(self.contract_number_re)} "
-                f"THEN {finite_in_range} "
-                f"WHEN {value_expr} ~* {self._quote_string(_POSITIVE_INF_RE)} "
-                f"THEN {positive_inf_in_range} "
-                f"WHEN {value_expr} ~* {self._quote_string(_NEGATIVE_INF_RE)} "
-                f"THEN {negative_inf_in_range} "
-                "END"
-            )
-            # COALESCE(..., TRUE) is what turns "did not parse" into BAD: an
-            # unparseable value leaves the comparison NULL, and NULL would
-            # otherwise be dropped by the aggregate FILTER rather than counted.
-            # NaN is excluded first — Postgres sorts NaN above every number, while
-            # Python and ClickHouse make every NaN comparison false, so letting it
-            # reach the comparison is the one way these three disagree.
-            return (
-                f"{present} AND NOT ({value_expr} ~* {self._quote_string(_NAN_RE)}) "
-                f"AND COALESCE(NOT ({in_range}), TRUE)"
-            )
-        return None
-
-    def _contract_aggregate_sql(
-        self,
-        expectation: FieldContractExpectation,
-        bad_condition: str,
-        *,
-        index: int,
-    ) -> str:
-        """The three columns one expectation contributes to the shared scan.
-
-        ``_bad_{i}``, ``_total_{i}``, ``_sample_{i}`` — the same three aliases in
-        the same order that ``BigQueryAdapter._contract_fragments`` emits and
-        that ``ClickHouseAdapter.validate_field_contracts`` numbers its own
-        aggregates with, so the row a reader has to index by position is laid
-        out identically on all three engines.
-        Nothing else about the expectation reaches the warehouse: the threshold
-        and the comparison are ``field_contract_verdict``'s job.
-        """
-        quoted = self._field_operand(expectation.field_name)
-        value_expr = f"COALESCE({quoted}::{self.text_type}, '')"
-        is_required = expectation.drift_type == "required_null_violation"
-        # required_null counts NULLs in the denominator (a NULL is the thing being
-        # measured); every other drift type measures only the non-null population.
-        total_expr = "count(*)" if is_required else self._count_where(f"{quoted} IS NOT NULL")
-        # One sample value, like ClickHouse's anyIf — min() rather than an arbitrary
-        # pick so the sample is deterministic, and because it needs O(1) memory even
-        # when millions of rows are bad (array_agg would materialize all of them).
-        sample_source = f"'<NULL>'::{self.text_type}" if is_required else value_expr
-        sample_expr = self._aggregate_where(MetricAggregation.min, sample_source, bad_condition)
-        return (
-            f"{self._count_where(bad_condition)} AS _bad_{int(index)}, "
-            f"{total_expr} AS _total_{int(index)}, "
-            f"{sample_expr} AS _sample_{int(index)}"
-        )
+    def _regex_mismatch(self, value: str, pattern: str) -> str:
+        # An unanchored POSIX match. ARE is not Python `re`: see the class docstring.
+        return f"NOT ({value} ~ {pattern})"
 
     @override
-    def validate_field_contracts(
-        self,
-        base_query: str,
-        expectations: list[FieldContractExpectation],
-        *,
-        time_column: str | None = None,
-        time_from: datetime | None = None,
-        time_to: datetime | None = None,
-        group_column: str | None = None,
-        group_value: str | None = None,
-        limit: int = 50000,
-    ) -> list[FieldContractViolation]:
-        """Evaluate every field contract warehouse-side, over the FULL window.
+    def _contract_sample(self, value: str | None, bad: str) -> str:
+        source = self._cast_text("'<NULL>'") if value is None else value
+        return self._aggregate_where(MetricAggregation.min, source, bad)
 
-        Replaces BaseAdapter's fallback, which pulled ``limit`` (50,000) rows back
-        and counted them in Python: a violation that first appears at row 50,001 was
-        invisible to it, and the ``bad_rate`` it reported described the sample rather
-        than the data. Here the counting happens in Postgres over every row the
-        window selects, so both numbers are exact whatever the table's size.
-
-        One statement AND one scan for all expectations: their aggregates sit side
-        by side in one flat SELECT over a single ``FROM (base_query)``. The shape
-        this replaced was a UNION ALL of one aggregate subquery per expectation —
-        still one statement, but Postgres does not deduplicate an identical inline
-        subquery across UNION arms, so it re-read the whole window once per
-        contract, and ``catalog_sync`` calls this once per event-type group.
-
-        Only the counts come back; the threshold comparison is
-        ``field_contract_verdict``'s, per the contract on ``BaseAdapter``. That is
-        also what retires the ``ORDER BY _ord`` this used to need: the violations
-        are built by walking the expectations, so they are in the caller's order by
-        construction.
-        """
-        if not expectations:
-            return []
-
-        where_clause = self._contract_where_clause(
-            time_column,
-            time_from,
-            time_to,
-            group_column,
-            group_value,
+    def _out_of_range(self, value: str, expectation: FieldContractExpectation) -> str:
+        """The range test in ``contract_number_type``, never casting what it cannot hold."""
+        # A bare cast on 'twelve' RAISES and takes every contract in the statement
+        # with it, so only what already looks like a number small enough to hold is
+        # cast (see _FINITE_NUMBER_RE). `numeric` rather than float8, whose input
+        # function also raises on overflow and on underflow to zero. What comparing
+        # exact decimals costs near a bound is declared in the field contract section
+        # of BaseAdapter and in warehouse-parity.md.
+        number_type = self.contract_number_type
+        bounds: list[str] = []
+        # The cast on a bound states the comparison domain: `numeric >= double
+        # precision` would resolve to float8.
+        if expectation.min_value is not None:
+            bounds.append(f">= {contract_bound_literal(expectation.min_value)}::{number_type}")
+        if expectation.max_value is not None:
+            bounds.append(f"<= {contract_bound_literal(expectation.max_value)}::{number_type}")
+        finite_in_range = " AND ".join(f"{value}::{number_type} {bound}" for bound in bounds)
+        # An infinity is never cast: +inf is above every (finite) max and meets
+        # every min, -inf the reverse. Casting it would need 'Infinity' in the
+        # numeric domain, which only PostgreSQL 14+ has.
+        positive_inf_in_range = "TRUE" if expectation.max_value is None else "FALSE"
+        negative_inf_in_range = "TRUE" if expectation.min_value is None else "FALSE"
+        in_range = (
+            f"CASE WHEN {value} ~ {self._quote_string(self.contract_number_re)} "
+            f"THEN {finite_in_range} "
+            f"WHEN {value} ~* {self._quote_string(_POSITIVE_INF_RE)} "
+            f"THEN {positive_inf_in_range} "
+            f"WHEN {value} ~* {self._quote_string(_NEGATIVE_INF_RE)} "
+            f"THEN {negative_inf_in_range} "
+            "END"
         )
-        # Compiled up front, before any statement is built: an expectation with
-        # nothing to check contributes no columns, and a set of expectations that
-        # are ALL inert must still touch the warehouse not at all.
-        compiled = [
-            (expectation, condition)
-            for expectation in expectations
-            if (condition := self._contract_bad_condition(expectation)) is not None
-        ]
-        if not compiled:
-            return []
-
-        violations: list[FieldContractViolation] = []
-        t0 = time.monotonic()
-        for start in range(0, len(compiled), FIELD_CONTRACT_EXPECTATIONS_PER_QUERY):
-            chunk = compiled[start : start + FIELD_CONTRACT_EXPECTATIONS_PER_QUERY]
-            selects = ", ".join(
-                self._contract_aggregate_sql(expectation, condition, index=index)
-                for index, (expectation, condition) in enumerate(chunk)
-            )
-            sql = f"SELECT {selects} FROM ({base_query}) AS _src{where_clause}"
-            logger.debug("PG field contract query: %s", truncate_sql(sql))
-            with self._conn.cursor() as cur:
-                cur.execute(sql)
-                rows = cur.fetchall()
-            # An ungrouped aggregate returns exactly one row even over an empty
-            # window, so this only fires for a driver (or a test double) that hands
-            # back nothing — better than an IndexError inside the loop below.
-            if not rows:
-                continue
-            row = rows[0]
-            for index, (expectation, _condition) in enumerate(chunk):
-                sample = row[index * 3 + 2]
-                violation = field_contract_verdict(
-                    expectation,
-                    bad_count=int(row[index * 3]),
-                    total_count=int(row[index * 3 + 1]),
-                    sample_value=None if sample is None else str(sample),
-                )
-                if violation is not None:
-                    violations.append(violation)
-        elapsed = time.monotonic() - t0
-        logger.info("PG field contracts done in %.2fs, %s violations", elapsed, len(violations))
-
-        # ``limit`` bounds the violation ROWS handed back, never the rows scanned —
-        # the LIMIT clause it used to be did the same, and the caller stores one
-        # drift row per violation.
-        return violations[: max(0, int(limit))]
-
-    def get_full_breakdown(
-        self,
-        base_query: str,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None = None,
-        time_column: str | None = None,
-        time_from: datetime | None = None,
-        time_to: datetime | None = None,
-        limit: int = 50000,
-    ) -> tuple[list[str], list[str], list[str], list[tuple[object, ...]]]:
-        reg_cols = [self._validate_column(c) for c in regular_columns]
-        json_cols = [self._validate_column(c) for c in json_columns]
-        json_value_paths = json_value_paths or {}
-        json_value_names: list[str] = []
-
-        select_parts: list[str] = []
-        group_parts: list[str] = []
-        for c in reg_cols:
-            select_parts.append(_quote_ident(c))
-            group_parts.append(_quote_ident(c))
-        for c in json_cols:
-            expr = self._json_paths_expression(c)
-            select_parts.append(f"{expr} AS {_quote_ident(c)}")
-            group_parts.append(expr)
-        for c in json_cols:
-            for path in json_value_paths.get(c, []):
-                full_path = f"{c}.{path}"
-                value_expr = f"({self._json_path_expression(c, path)})::text"
-                select_parts.append(f"{value_expr} AS {_quote_ident(full_path)}")
-                group_parts.append(value_expr)
-                json_value_names.append(full_path)
-        select_parts.append("count(*) AS _cnt")
-
-        # No grouping column is one group over every row: an ungrouped aggregate,
-        # spelled without the `GROUP BY ()` Redshift does not parse.
-        group_by = f"GROUP BY {', '.join(group_parts)} " if group_parts else ""
-        where_clause = self._time_window_where_clause(time_column, time_from, time_to)
-        sql = (
-            f"SELECT {', '.join(select_parts)} "
-            f"FROM ({base_query}) AS _src{where_clause} "
-            f"{group_by}"
-            f"ORDER BY _cnt DESC "
-            f"LIMIT {int(limit)}"
+        # COALESCE(..., TRUE) turns "did not parse" (NULL) into BAD. NaN is excluded
+        # first: Postgres sorts it above every number, while Python makes every NaN
+        # comparison false.
+        return (
+            f"NOT ({value} ~* {self._quote_string(_NAN_RE)}) AND COALESCE(NOT ({in_range}), TRUE)"
         )
-
-        logger.debug("PG breakdown query: %s", truncate_sql(sql))
-        t0 = time.monotonic()
-        with self._conn.cursor() as cur:
-            cur.execute(sql)
-            rows = [tuple(r) for r in cur.fetchall()]
-        elapsed = time.monotonic() - t0
-        logger.info("PG breakdown done in %.2fs, %s rows", elapsed, len(rows))
-
-        return reg_cols, json_cols, json_value_names, rows
-
-    def get_time_bucketed_counts(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
-        time_from: datetime,
-        time_to: datetime,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        tc = self._validate_column(time_column)
-
-        reg_cols = [self._validate_column(c) for c in regular_columns]
-        json_cols = [self._validate_column(c) for c in json_columns]
-        json_value_paths = json_value_paths or {}
-
-        bucket_expr = self._bucket_expression(tc, interval)
-        select_parts: list[str] = [f"{bucket_expr} AS _bucket"]
-        group_parts: list[str] = ["_bucket"]
-        col_names: list[str] = []
-        json_value_names: list[str] = []
-        for c in reg_cols:
-            select_parts.append(_quote_ident(c))
-            group_parts.append(_quote_ident(c))
-            col_names.append(c)
-        for c in json_cols:
-            expr = self._json_paths_expression(c)
-            select_parts.append(f"{expr} AS {_quote_ident(c)}")
-            group_parts.append(expr)
-            col_names.append(c)
-        for c in json_cols:
-            for path in json_value_paths.get(c, []):
-                full_path = f"{c}.{path}"
-                value_expr = f"({self._json_path_expression(c, path)})::text"
-                select_parts.append(f"{value_expr} AS {_quote_ident(full_path)}")
-                group_parts.append(value_expr)
-                json_value_names.append(full_path)
-        select_parts.append("count(*) AS _cnt")
-
-        window = self._time_window_condition(tc, time_from, time_to)
-        sql = (
-            f"SELECT {', '.join(select_parts)} "
-            f"FROM ({base_query}) AS _src "
-            f"WHERE {window} "
-            f"GROUP BY {', '.join(group_parts)} "
-            f"ORDER BY _bucket "
-            f"LIMIT {int(limit)}"
-        )
-
-        logger.debug("PG bucketed query: %s", truncate_sql(sql))
-        t0 = time.monotonic()
-        with self._conn.cursor() as cur:
-            cur.execute(sql)
-            rows = [tuple(r) for r in cur.fetchall()]
-        elapsed = time.monotonic() - t0
-        logger.info("PG bucketed done in %.2fs, %s rows", elapsed, len(rows))
-
-        return col_names, json_value_names, rows
-
-    def _breakdown_value_exprs(
-        self,
-        base_query: str,
-        time_column: str,
-        breakdown: str,
-        raw_expr: str,
-        time_from: datetime,
-        time_to: datetime,
-        values_limit: int | None,
-    ) -> tuple[str, str]:
-        """Build the (breakdown_value, is_other) expressions with Other folding."""
-        if values_limit is None:
-            return raw_expr, "0"
-        top_count = max(values_limit - 1, 0)
-        top_values = self._top_breakdown_values_multi(
-            base_query,
-            time_column,
-            [breakdown],
-            time_from,
-            time_to,
-            top_count,
-        ).get(breakdown, [])
-        if not top_values:
-            return "'Other'", "1"
-        quoted = ", ".join(self._quote_string(v) for v in top_values)
-        in_clause = f"{raw_expr} IN ({quoted})"
-        breakdown_expr = f"CASE WHEN {in_clause} THEN {raw_expr} ELSE 'Other' END"
-        is_other_expr = f"CASE WHEN {in_clause} THEN 0 ELSE 1 END"
-        return breakdown_expr, is_other_expr
-
-    def _spec_aggregate_sql(self, spec: AggregateSpec) -> str:
-        """Build one (optionally conditional) aggregate fragment for a spec.
-
-        With no ``filter_sql`` this is the plain ``build_aggregate_sql`` fragment.
-        When it is set, the aggregate is wrapped as a Postgres
-        ``FILTER (WHERE ...)`` conditional so specs with different filters can
-        share one scan. Postgres supports ``FILTER`` on ``count(*)`` and
-        ``count(DISTINCT col)`` alike, so the conditional aggregate itself never
-        needs a CASE fallback the way BigQuery's does (no ``FILTER`` there, so
-        the condition folds into ``CASE`` / ``IF`` instead). ``filter_sql`` is a
-        pre-validated boolean fragment injected as-is, the same trust model as
-        the single-metric row-filter path.
-
-        The NULL-means-gap rule this implements is stated once, on
-        :class:`~tripl.core.adapters.base.BaseAdapter`: a bucket is absent for a
-        spec when NO row in it matched ``cond``, and a bucket that does have
-        matching rows is a data point even when the aggregate over them is 0.
-        Each aggregate spells the row-presence test as cheaply as it can:
-
-        * ``avg`` / ``sum`` / ``min`` / ``max`` need no test at all — over zero
-          matching rows they already return NULL.
-        * ``count`` uses ``NULLIF(count(*) FILTER (WHERE cond), 0)``, because
-          its filtered value IS the count of matching rows: 0 and "nothing
-          matched" are the same statement. Spelling it as the CASE below was
-          rejected — it emits the same verdict from twice the text and a second
-          copy of ``cond``.
-        * ``count_distinct`` needs an explicit ``count(*) FILTER`` probe:
-          ``count(DISTINCT m) FILTER`` returns 0 both for a bucket nothing
-          matched AND for a bucket whose matching rows all have ``m IS NULL``,
-          so its own value cannot answer the question. It used to be
-          ``NULLIF(..., 0)`` too, which reported an all-NULL measure over real
-          rows as a gap, while ClickHouse — gating on ``countIf(cond)``, a row
-          count — kept the bucket and stored the 0.
-        """
-        agg = coerce_aggregation(spec.aggregation)
-        measure_sql: str | None = None
-        if spec.column is not None:
-            measure_sql = _quote_ident(validate_measure_column(spec.column, self._allowed_columns))
-        if not spec.filter_sql:
-            return build_aggregate_sql(agg, measure_sql)
-        filtered = self._aggregate_where(agg, measure_sql, spec.filter_sql)
-        if agg is MetricAggregation.count:
-            return f"NULLIF({filtered}, 0)"
-        if agg is MetricAggregation.count_distinct:
-            matching_rows = self._count_where(spec.filter_sql)
-            return f"CASE WHEN {matching_rows} = 0 THEN NULL ELSE {filtered} END"
-        return filtered
-
-    def build_time_bucketed_multi_aggregate_sql(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        specs: list[AggregateSpec],
-        time_from: datetime,
-        time_to: datetime,
-        *,
-        limit: int = 100000,
-    ) -> tuple[list[str], str]:
-        tc = self._validate_column(time_column)
-
-        bucket_expr = self._bucket_expression(tc, interval)
-        select_parts: list[str] = [f"{bucket_expr} AS _bucket"]
-        col_names: list[str] = ["bucket"]
-        for spec in specs:
-            select_parts.append(f"{self._spec_aggregate_sql(spec)} AS {_quote_ident(spec.key)}")
-            col_names.append(spec.key)
-
-        window = self._time_window_condition(tc, time_from, time_to)
-        sql = (
-            f"SELECT {', '.join(select_parts)} "
-            f"FROM ({base_query}) AS _src "
-            f"WHERE {window} "
-            f"GROUP BY _bucket "
-            f"ORDER BY _bucket "
-            f"LIMIT {int(limit)}"
-        )
-        return col_names, sql
-
-    def get_time_bucketed_multi_aggregate(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        specs: list[AggregateSpec],
-        time_from: datetime,
-        time_to: datetime,
-        *,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[tuple[object, ...]]]:
-        col_names, sql = self.build_time_bucketed_multi_aggregate_sql(
-            base_query,
-            time_column,
-            interval,
-            specs,
-            time_from,
-            time_to,
-            limit=limit,
-        )
-
-        logger.debug("PG bucketed multi-aggregate query: %s", truncate_sql(sql))
-        t0 = time.monotonic()
-        with self._conn.cursor() as cur:
-            cur.execute(sql)
-            rows = [tuple(r) for r in cur.fetchall()]
-        elapsed = time.monotonic() - t0
-        logger.info("PG bucketed multi-aggregate done in %.2fs, %s rows", elapsed, len(rows))
-
-        return col_names, rows
-
-    def get_time_bucketed_multi_aggregate_breakdown(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        breakdown_column: str,
-        specs: list[AggregateSpec],
-        time_from: datetime,
-        time_to: datetime,
-        *,
-        values_limit: int | None = None,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[tuple[object, ...]]]:
-        tc = self._validate_column(time_column)
-
-        breakdown = self._validate_column(breakdown_column)
-
-        raw_expr = self._string_value_expression(breakdown)
-        breakdown_expr, is_other_expr = self._breakdown_value_exprs(
-            base_query,
-            time_column,
-            breakdown,
-            raw_expr,
-            time_from,
-            time_to,
-            values_limit,
-        )
-
-        bucket_expr = self._bucket_expression(tc, interval)
-        select_parts: list[str] = [
-            f"{bucket_expr} AS _bucket",
-            f"{breakdown_expr} AS _breakdown_value",
-            f"{is_other_expr} AS _is_other",
-        ]
-        col_names: list[str] = ["bucket", "breakdown_value", "is_other"]
-        for spec in specs:
-            select_parts.append(f"{self._spec_aggregate_sql(spec)} AS {_quote_ident(spec.key)}")
-            col_names.append(spec.key)
-
-        window = self._time_window_condition(tc, time_from, time_to)
-        sql = (
-            f"SELECT {', '.join(select_parts)} "
-            f"FROM ({base_query}) AS _src "
-            f"WHERE {window} "
-            f"GROUP BY _bucket, _breakdown_value, _is_other "
-            f"ORDER BY _bucket, _breakdown_value "
-            f"LIMIT {int(limit)}"
-        )
-
-        logger.debug(
-            "PG bucketed multi-aggregate breakdown query for %s: %s",
-            breakdown,
-            truncate_sql(sql),
-        )
-        t0 = time.monotonic()
-        with self._conn.cursor() as cur:
-            cur.execute(sql)
-            rows = [tuple(r) for r in cur.fetchall()]
-        elapsed = time.monotonic() - t0
-        logger.info(
-            "PG bucketed multi-aggregate breakdown done in %.2fs, %s rows", elapsed, len(rows)
-        )
-
-        return col_names, rows
-
-    def _query_top_breakdown_values_multi(
-        self,
-        base_query: str,
-        time_column: str,
-        breakdown_columns: list[str],
-        time_from: datetime,
-        time_to: datetime,
-        limit: int,
-    ) -> dict[str, list[str]]:
-        if limit <= 0 or not breakdown_columns:
-            return {column: [] for column in breakdown_columns}
-
-        tc = self._validate_column(time_column)
-        cols = [self._validate_breakdown_field(c) for c in breakdown_columns]
-        window = self._time_window_condition(tc, time_from, time_to)
-
-        prepared = [
-            f'{self._field_value_expression(c)} AS "__bd_raw_{i}"' for i, c in enumerate(cols)
-        ]
-        # One GROUPING SETS scan: per column, GROUP BY that single label so
-        # ROW_NUMBER ranks values within that column only.
-        grouping_sets = ", ".join(f'("__bd_raw_{i}")' for i in range(len(cols)))
-        label_branches = " ".join(
-            f'WHEN GROUPING("__bd_raw_{i}") = 0 THEN {self._quote_string(c)}'
-            for i, c in enumerate(cols)
-        )
-        value_branches = " ".join(
-            f'WHEN GROUPING("__bd_raw_{i}") = 0 THEN "__bd_raw_{i}"' for i in range(len(cols))
-        )
-
-        sql = (
-            "SELECT _breakdown_column, _breakdown_value FROM ("
-            "SELECT _breakdown_column, _breakdown_value, "
-            # _breakdown_value is the tie-break the BaseAdapter top-N contract
-            # requires: ranked by count alone, two equally-counted values at the
-            # `rn <= limit` cut could swap places between runs over the same
-            # window. COLLATE "C" rather than a bare sort on the value, because
-            # an unqualified text sort follows the database collation: the same
-            # tie breaks one way under C and another under en_US.UTF-8, and a
-            # PG12+ nondeterministic ICU collation would leave it a tie. "C" is
-            # byte order, which over UTF-8 is the code-point order the other
-            # three adapters rank by, and it ships with every server.
-            "ROW_NUMBER() OVER (PARTITION BY _breakdown_column "
-            f"ORDER BY _cnt DESC, {self._byte_ordered('_breakdown_value')}) AS rn "
-            "FROM ("
-            "SELECT "
-            f"CASE {label_branches} ELSE '' END AS _breakdown_column, "
-            f"CASE {value_branches} ELSE '' END AS _breakdown_value, "
-            "count(*) AS _cnt "
-            "FROM ("
-            f"SELECT {', '.join(prepared)} "
-            f"FROM ({base_query}) AS _src "
-            f"WHERE {window}"
-            ") AS _prepared "
-            f"GROUP BY GROUPING SETS ({grouping_sets})"
-            ") AS _scored"
-            ") AS _ranked "
-            f"WHERE rn <= {int(limit)}"
-        )
-        logger.debug("PG breakdown top-values query: %s", truncate_sql(sql))
-        top: dict[str, list[str]] = {c: [] for c in cols}
-        with self._conn.cursor() as cur:
-            cur.execute(sql)
-            for column, value in cur.fetchall():
-                top.setdefault(str(column), []).append(str(value))
-        return top
-
-    def get_time_bucketed_breakdown_counts_multi(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        breakdown_columns: list[str],
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
-        time_from: datetime,
-        time_to: datetime,
-        values_limit: int | None = None,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        if not breakdown_columns:
-            return [], [], []
-
-        tc = self._validate_column(time_column)
-
-        reg_cols = [self._validate_column(c) for c in regular_columns]
-        json_cols = [self._validate_column(c) for c in json_columns]
-        breakdown_cols = [self._validate_breakdown_field(c) for c in breakdown_columns]
-        invalid = [c for c in breakdown_cols if not is_breakdown_field_of(c, reg_cols, json_cols)]
-        if invalid:
-            msg = (
-                "Breakdown columns must be scalar columns or properties of a JSON column: "
-                f"{', '.join(invalid)}"
-            )
-            raise ValueError(msg)
-
-        json_value_paths = json_value_paths or {}
-        top_values_by_column: dict[str, list[str]] | None = None
-        if values_limit is not None:
-            top_count = max(values_limit - 1, 0)
-            top_values_by_column = self._top_breakdown_values_multi(
-                base_query,
-                time_column,
-                breakdown_cols,
-                time_from,
-                time_to,
-                top_count,
-            )
-
-        bucket_expr = self._bucket_expression(tc, interval)
-        prepared_parts: list[str] = [f"{bucket_expr} AS _bucket"]
-        col_names: list[str] = []
-        json_value_names: list[str] = []
-        for c in reg_cols:
-            prepared_parts.append(f"{_quote_ident(c)} AS {_quote_ident(c)}")
-            col_names.append(c)
-        for c in json_cols:
-            prepared_parts.append(f"{self._json_paths_expression(c)} AS {_quote_ident(c)}")
-            col_names.append(c)
-        for c in json_cols:
-            for path in json_value_paths.get(c, []):
-                full_path = f"{c}.{path}"
-                prepared_parts.append(
-                    f"({self._json_path_expression(c, path)})::text AS {_quote_ident(full_path)}"
-                )
-                json_value_names.append(full_path)
-
-        grouping_columns = [
-            _quote_ident(name) for name in [*reg_cols, *json_cols, *json_value_names]
-        ]
-        label_when: list[str] = []
-        value_when: list[str] = []
-        other_when: list[str] = []
-        grouping_sets: list[str] = []
-
-        for idx, column in enumerate(breakdown_cols):
-            raw_expr = self._field_value_expression(column)
-            value_alias = f"__bd_value_{idx}"
-            other_alias = f"__bd_other_{idx}"
-            top_values = (
-                None if top_values_by_column is None else top_values_by_column.get(column, [])
-            )
-            if top_values is None:
-                breakdown_expr = raw_expr
-                is_other_expr = "0"
-            elif top_values:
-                quoted = ", ".join(self._quote_string(v) for v in top_values)
-                in_clause = f"{raw_expr} IN ({quoted})"
-                breakdown_expr = f"CASE WHEN {in_clause} THEN {raw_expr} ELSE 'Other' END"
-                is_other_expr = f"CASE WHEN {in_clause} THEN 0 ELSE 1 END"
-            else:
-                breakdown_expr = "'Other'"
-                is_other_expr = "1"
-
-            prepared_parts.append(f"{breakdown_expr} AS {_quote_ident(value_alias)}")
-            prepared_parts.append(f"{is_other_expr} AS {_quote_ident(other_alias)}")
-            grouping_check = f"GROUPING({_quote_ident(value_alias)}) = 0"
-            label_when.append(f"WHEN {grouping_check} THEN {self._quote_string(column)}")
-            value_when.append(
-                f"WHEN {grouping_check} THEN {_quote_ident(value_alias)}::{self.text_type}"
-            )
-            other_when.append(f"WHEN {grouping_check} THEN {_quote_ident(other_alias)}")
-            grouping_sets.append(
-                "("
-                + ", ".join(
-                    [
-                        "_bucket",
-                        _quote_ident(value_alias),
-                        _quote_ident(other_alias),
-                        *grouping_columns,
-                    ]
-                )
-                + ")"
-            )
-
-        select_parts = [
-            "_bucket",
-            f"CASE {' '.join(label_when)} ELSE '' END AS _breakdown_column",
-            f"CASE {' '.join(value_when)} ELSE '' END AS _breakdown_value",
-            f"CASE {' '.join(other_when)} ELSE 0 END AS _is_other",
-            *grouping_columns,
-            "count(*) AS _cnt",
-        ]
-
-        window = self._time_window_condition(tc, time_from, time_to)
-        sql = (
-            f"SELECT {', '.join(select_parts)} "
-            "FROM ("
-            f"SELECT {', '.join(prepared_parts)} "
-            f"FROM ({base_query}) AS _src "
-            f"WHERE {window}"
-            ") AS _prepared "
-            f"GROUP BY GROUPING SETS ({', '.join(grouping_sets)}) "
-            "ORDER BY _bucket, _breakdown_column, _breakdown_value "
-            f"LIMIT {int(limit)}"
-        )
-
-        logger.debug(
-            "PG bucketed breakdown GROUPING SETS query for %s: %s",
-            ", ".join(breakdown_cols),
-            truncate_sql(sql),
-        )
-        t0 = time.monotonic()
-        with self._conn.cursor() as cur:
-            cur.execute(sql)
-            rows = [tuple(r) for r in cur.fetchall()]
-        elapsed = time.monotonic() - t0
-        logger.info("PG bucketed breakdown done in %.2fs, %s rows", elapsed, len(rows))
-
-        return col_names, json_value_names, rows

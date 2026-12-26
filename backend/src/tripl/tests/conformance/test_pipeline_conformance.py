@@ -1019,7 +1019,7 @@ def test_the_bigquery_pipeline_generated_the_sql_it_is_meant_to(
     assert len(bq_pipeline_sql) >= 10, joined
     assert "TIMESTAMP_" in joined, joined
     assert "_filtered" in joined, joined
-    assert "count(CASE WHEN" in joined, joined
+    assert "NULLIF(COUNTIF(" in joined, joined
     assert "DISTINCT" in joined.upper(), joined
 
 

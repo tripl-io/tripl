@@ -1066,8 +1066,9 @@ carries **Update from main**, which opens a dialog listing what main brings per
 entity type and each overlap to decide; **Update branch** stays disabled until
 every overlap has a choice, sends the choices with the update in one call, and
 refuses with "Main changed again" if main moved since the dialog loaded. When
-the merge would refuse over main's changes, **Merge to main** reads **Update
-from main first** and opens the same dialog. The branch list explains its dot
+main's changes clash with the branch in a way no choice of side settles, **Merge
+to main** reads **Update from main first** and opens the same dialog; an overlap
+you choose a side for leaves the merge available. The branch list explains its dot
 in a legend: "Main has newer changes since the branch was created". In the merge
 confirmation the overlap note appears only when main changed fields the branch
 also changed.
@@ -1182,8 +1183,9 @@ a property is reachable too. Each value is labelled **Added**, **Changed**,
 `main`'s newer value with "changed on main since this branch". A field or a
 whole collection that both sides changed (an event's field values, say, even
 when each side edited a different member) is a conflict: both sides are shown,
-and the panel says the branch cannot merge until it is updated from `main`, as
-the merge itself refuses all of the branch while any conflict stands. An event
+and the merge refuses all of the branch while any conflict stands. Once a side
+is chosen for each of the event's conflicts, the panel shows the event as that
+choice leaves it. An event
 `main` deleted while the branch changed it (or the reverse) shows every value
 as a conflict, with `main`'s side and the branch's side; an event both sides
 added under one name marks only the values the two copies disagree on. A
@@ -1210,7 +1212,14 @@ photo, on an event or on the branch leaves every approval fresh. Neither is the
 order the database returns a multi-value meta field's values in: they are
 hashed in sorted order.
 Three-way merge preserves one-sided main and branch edits; divergent edits to
-the same state and parent deletion versus a new child fail with a conflict.
+the same state and parent deletion versus a new child fail with a conflict until
+a side is chosen for each. A choice counts only while `main` still holds the
+value it was made against. Rows that share a name share one choice: the list
+shows each of them, and a change of any of them on `main` drops the choice.
+Taking `main`'s side of a deleted event or photo keeps the comments `main` has
+on it. A merge with choices first updates the branch from
+`main` with them, in the same transaction, so the merged branch's base is `main`
+as it was just before the merge.
 When the merge removes an uploaded screenshot from main, its stored file is
 deleted after the merge commits, unless another attachment, on any branch,
 still uses it; a storage failure there is logged and never fails the merge.

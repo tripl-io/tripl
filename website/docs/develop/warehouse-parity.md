@@ -1336,8 +1336,7 @@ rather than silently accepted. Details in
 1. Implement every abstract method on `BaseAdapter`. There are no optional ones —
    an adapter that cannot do breakdowns is not a warehouse tripl supports. A SQL
    engine usually starts from `DialectSqlAdapter` (`dialect_sql_adapter.py`),
-   which Databricks, Snowflake and Trino share, and spells only its own
-   expressions; an engine that speaks a known dialect subclasses its adapter, as
+   which every SQL engine here shares, and spells only its own expressions; an engine that speaks a known dialect subclasses its adapter, as
    Greenplum and Redshift do PostgreSQL's and Athena does Trino's.
 2. Do **not** inherit `validate_field_contracts` or `get_json_path_samples` and
    call it done. Both base implementations are *bounded fallbacks*: the first

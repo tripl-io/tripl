@@ -323,7 +323,10 @@ Every error body is a JSON object with `detail`:
   schema, each with `loc`, `msg` and `type`;
 - an **object** where a route has more to say. A docs import that fails answers
   `422` with `{"detail": {"errors": [...]}}`; a branch merge refused for
-  conflicts answers `409` with `{"detail": {"conflicts": [...]}}`; the branch
+  conflicts answers `409` with `{"detail": {...}}` holding
+  `unresolved_field_conflicts` (`entity_type`, `name`, `field`: rows of any
+  entity type with no current choice, settled by `POST .../resolutions`),
+  `conflicts` (`entity_type`, `name`: what no choice settles), or both; the branch
   transfer and update-from-main refusals are described with
   [moving changes between branches](#moving-or-copying-changes-to-another-branch)
   and [updating a branch from main](#updating-a-branch-from-main).
@@ -636,7 +639,7 @@ by the scan's newest stored data, and is never set for a prerelease. Gate a pipe
 
 When main changes after a branch is cut, the branch is *behind*: `GET /api/v1/projects/{slug}/branches/{branch_id}/conflicts` answers `behind: true`. Bring main's changes onto the branch with a three-way merge of main INTO the branch rather than recreating it:
 
-1. `GET /api/v1/projects/{slug}/branches/{branch_id}/update-from-main` (any member, read-only) returns `behind`, `updatable`, `blockers`, `main_hash`, `main_changes` (per entity type: `added`, `changed`, `removed`, `renamed`) and `conflicts`: every field both sides changed since the base, for all six entity types, grouped per entity with `name` (the key a choice is stored under), `parent`, `label`, and per field `base`, `ours` (main), `theirs` (the branch), `choice` and `dependents`. A field of `@presence` means one side deleted what the other changed; its values are `"present"` / `"absent"`, and `dependents` counts the branch's own work under an event type that taking main's deletion would also remove.
+1. `GET /api/v1/projects/{slug}/branches/{branch_id}/update-from-main` (any member, read-only) returns `behind`, `updatable`, `blockers`, `main_hash`, `main_changes` (per entity type: `added`, `changed`, `removed`, `renamed`) and `conflicts`: every field both sides changed since the base, for all six entity types, grouped per entity with `name` (the key a choice is stored under), `parent`, `label`, and per field `base`, `ours` (main), `theirs` (the branch), `choice` and `dependents`. Same-named events or relations share one entry and one choice, so a field can be listed more than once: the choice settles every one of those rows. A field of `@presence` means one side deleted what the other changed; its values are `"present"` / `"absent"`, and `dependents` counts the branch's own work under an event type that taking main's deletion would also remove.
 2. `POST` the same path (editor) with `{"expected_main_hash": "<main_hash from the preview>", "resolutions": [{"entity_type", "entity_name", "field_name", "choice"}]}`. `choice` names the value to end with: `ours` takes main's, `theirs` keeps the branch's. Inline choices are stored in the same transaction. Choices saved earlier through `POST .../resolutions` count only when `expected_main_hash` is sent, because a stored choice records a side, not the values it was made against. To store many choices before the update (the Conflicts panel's "for all" actions do), `POST .../resolutions/batch` (editor) with `{"resolutions": [ ... ]}` — 1 to 5000 items of the same shape, answered `201` with `{"resolutions": [...]}`, one stored row per `(entity_type, entity_name, field_name)` (a key sent twice keeps its last choice). It is all or none: one item naming a field no conflict row of that type carries answers `422` and stores nothing. No row is ever reported for `order` (catalog position): where both sides moved an item main's position is kept, by the update and by the merge alike, and a stored `order` choice is accepted and ignored.
 
 On success the answer is `200` with `updated`, the branch, `applied` counts and the old and new `base_revision_id`: the branch's base is now main, so its diff shows only its own work and the next merge has nothing to refuse. A branch already level with main answers `200` with `updated: false` and writes nothing. Every refusal is a `409` that writes nothing:
@@ -2693,12 +2696,9 @@ sent the parameter comes from an older server. Without `branch`, or for main, it
 (`unavailable: main`); a merged or closed branch is exported as it ended
 (`branch_ended`). A merged export costs what a merged validation does.
 
-The merged plan exists only as a snapshot, which holds every column the export
-reads (display names, descriptions, field order, contracts, field values,
-overrides) except one: `created_at`, the tie-break between event types or
-events at the same position. Those are placed as main holds them (a type by
-its name, an event by the main event it copies), and rows main does not hold
-yet come after them, so an unchanged branch exports the same content as main,
+Event types, and events within a type, are listed by their position in the
+plan, then by name, on main, on a branch and in a merged plan alike, so an
+unchanged branch exports the same content as main,
 with the same `plan_hash`. The naming rule (`name_rule`) comes from the scan
 configs, as on any read. `revision` is main's latest revision, the plan the
 merge stands on, and `merged_with_main` is not part of `plan_hash`.

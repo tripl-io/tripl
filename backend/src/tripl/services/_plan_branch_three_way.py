@@ -127,6 +127,10 @@ class _Planner:
         self.recreated_events: list[dict[str, Any]] = []
         self.override_writes: set[str] = set()
         self.successor_writes: set[str] = set()
+        # Paired rows whose name was asked about, and the name-editable ones
+        # nothing was asked about (``note_merge_only_overlaps``).
+        self._name_asked: list[Slot] = []
+        self._nothing_asked: list[Slot] = []
 
     # -- op helpers --------------------------------------------------------
 
@@ -443,29 +447,52 @@ class _Planner:
             if any(_value(b, f) != _value(m, f) for f in CONFLICT_KEYS[slot.entity_type]):
                 counts["changed"] += 1
 
-    def _note_merge_only_overlap(self, slot: Slot) -> None:
-        """Record a row whose two sides' edits the merge's own writes cannot combine.
+    def _compare(self, slot: Slot, fields: Sequence[str], *, with_base: bool) -> None:
+        """``_evaluate`` a paired row, noting whether a choice was asked for it."""
+        asked = len(self.result.rows)
+        self._evaluate(slot, fields, with_base=with_base)
+        rows = self.result.rows[asked:]
+        if any(row["field"] == "name" for row in rows):
+            self._name_asked.append(slot)
+        elif not rows and slot.entity_type in _RENAMEABLE:
+            self._nothing_asked.append(slot)
+
+    def note_merge_only_overlaps(self) -> None:
+        """Record the rows whose two sides' edits the merge's own writes cannot combine.
 
         Compared raw: a rename that respells a reference on one side makes the
         merge write that whole field from the branch, over main's edit of it.
+        Not where a choice answers for it: a row with conflict rows of its own,
+        or a reference respelled only by a name that is asked about. Choices
+        land through the update's writes, which do combine the rest.
         """
-        b, m, t = slot.base, slot.main, slot.branch
-        assert m is not None and t is not None
-        if slot.entity_type not in _RENAMEABLE:
-            return
-        fields = fields_of(slot.entity_type)
-        differs = any(_value(m, f) != _value(t, f) for f in fields if f not in MAIN_WINS_FIELDS)
-        if b is None:
-            overlaps = differs
-        else:
-            main_renamed = slot.entity_type == "variable" and m["name"] != b["name"]
-            overlaps = bool(conflicting_fields(b, m, t, fields)) or (
-                main_renamed and differs and _side_changed(slot, t)
+        asked = {
+            entity_type: [slot for slot in self._name_asked if slot.entity_type == entity_type]
+            for entity_type in _RENAMEABLE
+        }
+        refs = References()
+        if self._name_asked:
+            refs = build_references(
+                {"base": self.base, "main": self.main, "branch": self.branch},
+                asked["variable"],
+                asked["event"],
             )
-        if overlaps:
-            self.result.merge_only_overlaps.append(
-                {"entity_type": slot.entity_type, "name": conflict_name(slot.entity_type, t)}
-            )
+        for slot in self._nothing_asked:
+            b, m, t = refs.of(slot.base), refs.of(slot.main), refs.of(slot.branch)
+            assert m is not None and t is not None
+            fields = fields_of(slot.entity_type)
+            differs = any(_value(m, f) != _value(t, f) for f in fields if f not in MAIN_WINS_FIELDS)
+            if b is None:
+                overlaps = differs
+            else:
+                main_renamed = slot.entity_type == "variable" and m["name"] != b["name"]
+                overlaps = bool(conflicting_fields(b, m, t, fields)) or (
+                    main_renamed and differs and _side_changed(slot, slot.branch)
+                )
+            if overlaps:
+                self.result.merge_only_overlaps.append(
+                    {"entity_type": slot.entity_type, "name": conflict_name(slot.entity_type, t)}
+                )
 
     def note_shared_event_names(self) -> None:
         """Record every event name main and the branch each gave a different event.
@@ -493,8 +520,7 @@ class _Planner:
 
     def _all_present(self, slot: Slot) -> None:
         assert slot.base is not None and slot.main is not None and slot.branch is not None
-        self._evaluate(slot, fields_of(slot.entity_type), with_base=True)
-        self._note_merge_only_overlap(slot)
+        self._compare(slot, fields_of(slot.entity_type), with_base=True)
         m, t = slot.main, slot.branch
         if slot.entity_type in ("event", "relation") and str(t.get("origin_id") or "") != str(
             m.get("id")
@@ -507,8 +533,7 @@ class _Planner:
     def _both_added(self, slot: Slot) -> None:
         m, t = slot.main, slot.branch
         assert m is not None and t is not None
-        self._evaluate(slot, CONFLICT_KEYS[slot.entity_type], with_base=False)
-        self._note_merge_only_overlap(slot)
+        self._compare(slot, CONFLICT_KEYS[slot.entity_type], with_base=False)
         if slot.entity_type in ("event", "relation") and t.get("origin_id") != m.get("id"):
             # One row now, on both sides: the next merge pairs it by id.
             self._op(Op("origin", slot.entity_type, branch=t, main=m))
@@ -734,6 +759,7 @@ def plan_three_way(
     # one returned, uses them from the start.
     planner = run(run(None))
     planner.restore_references()
+    planner.note_merge_only_overlaps()
     planner.note_shared_event_names()
     planner.result.blockers = blockers
     blockers.extend(identity_clashes(branch, planner.result.ops))

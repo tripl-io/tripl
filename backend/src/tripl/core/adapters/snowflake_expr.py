@@ -11,22 +11,19 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from tripl.core.adapters.dialect_sql_adapter import DialectSqlAdapter
-from tripl.core.adapters.errors import WarehouseCapabilityError
+from tripl.core.adapters.base import FieldContractExpectation
+from tripl.core.adapters.dialect_sql_adapter import DialectSqlAdapter, double_out_of_range
 from tripl.core.adapters.snowflake_sql import (
     Params,
     is_ntz_type,
     is_zoned_type,
     quote_ident,
 )
-from tripl.core.adapters.sql_common import json_path_parts
-from tripl.core.bucketing import EPOCH, WEEK_ORIGIN, to_utc
-from tripl.core.intervals import IntervalUnit, get_interval
-from tripl.core.warehouse_types import ComplexKind, TimeKind, classify_complex, classify_time
+from tripl.core.adapters.sql_common import epoch_grid, json_path_parts
+from tripl.core.bucketing import to_utc
+from tripl.core.intervals import IntervalUnit
+from tripl.core.warehouse_types import ComplexKind, TimeKind, classify_complex
 from tripl.json_paths import split_property_field
-
-# Intervals finer than a day cannot be expressed against a DATE column.
-_SUB_DAY_UNITS = (IntervalUnit.minute, IntervalUnit.hour)
 
 # ``DATE_TRUNC`` unit per interval unit, for the intervals whose count is 1.
 # Weeks are left out on purpose: Snowflake truncates a WEEK by the session's
@@ -67,6 +64,7 @@ class SnowflakeExpressions(DialectSqlAdapter):
     _IF = "IFF"
     _MIN = "MIN"
     _ROW_NUMBER = "ROW_NUMBER"
+    _TIME_COLUMN_TYPES = "TIMESTAMP_NTZ, TIMESTAMP_LTZ, TIMESTAMP_TZ or DATE"
 
     # ------------------------------------------------------------------ #
     # values and identifiers
@@ -81,20 +79,6 @@ class SnowflakeExpressions(DialectSqlAdapter):
     # ------------------------------------------------------------------ #
     # columns and time
     # ------------------------------------------------------------------ #
-
-    def _time_kind(self, time_column: str) -> TimeKind:
-        type_name = self._column_types.get(time_column)
-        if type_name is None:
-            return TimeKind.timestamp
-        kind = classify_time(type_name)
-        if kind is TimeKind.unsupported:
-            msg = (
-                f"Snowflake: time column {time_column!r} has type {type_name}, which "
-                "carries no date and cannot be used as a time column. "
-                "Use a TIMESTAMP_NTZ, TIMESTAMP_LTZ, TIMESTAMP_TZ or DATE column."
-            )
-            raise WarehouseCapabilityError(msg)
-        return kind
 
     def _time_literal(self, time_column: str, value: datetime) -> str:
         """A UTC instant as a literal of the column's own type family.
@@ -135,22 +119,11 @@ class SnowflakeExpressions(DialectSqlAdapter):
         the epoch, or at ``WEEK_ORIGIN`` (a Monday) for weeks, so no session
         parameter (WEEK_START, TIMEZONE) can move a bucket edge.
         """
-        spec = get_interval(interval_code)
-        kind = self._time_kind(time_column)
-        if kind is TimeKind.date and spec.unit in _SUB_DAY_UNITS:
-            msg = (
-                f"Snowflake: time column {time_column!r} is a DATE, which has no "
-                f"time-of-day, so it cannot be bucketed at {interval_code!r}. "
-                "Use the 1d or 1w interval, or a TIMESTAMP column."
-            )
-            raise WarehouseCapabilityError(msg)
+        spec = self._bucket_interval(time_column, interval_code)
         moment = self._utc_wall_clock(time_column)
         if spec.count == 1 and spec.unit in _TRUNC_UNIT:
             return f"DATE_TRUNC('{_TRUNC_UNIT[spec.unit]}', {moment})"
-        width = int(spec.delta.total_seconds())
-        origin = int((WEEK_ORIGIN if spec.unit is IntervalUnit.week else EPOCH).timestamp())
-        offset = f" - {origin}" if origin else ""
-        restore = f" + {origin}" if origin else ""
+        width, offset, restore = epoch_grid(interval_code)
         return (
             f"TO_TIMESTAMP_NTZ(FLOOR((DATE_PART(EPOCH_SECOND, {moment}){offset}) / {width}) "
             f"* {width}{restore})"
@@ -232,10 +205,7 @@ class SnowflakeExpressions(DialectSqlAdapter):
         # REGEXP_LIKE matches the WHOLE string; REGEXP_INSTR finds, like re.search.
         return f"REGEXP_INSTR({value}, {pattern}) = 0"
 
-    def _try_double(self, value: str) -> str:
-        return f"TRY_TO_DOUBLE({value})"
-
-    def _nan_guard(self, number: str) -> str:
-        # Snowflake sorts NaN above every number and makes it equal to itself;
-        # Python compares it false both ways, so it is never compared at all.
-        return f"{number} <> 'NaN'::FLOAT"
+    def _out_of_range(self, value: str, expectation: FieldContractExpectation) -> str:
+        # Snowflake sorts NaN above every number and makes it equal to itself.
+        number = f"TRY_TO_DOUBLE({value})"
+        return double_out_of_range(number, expectation, guard=f"{number} <> 'NaN'::FLOAT")

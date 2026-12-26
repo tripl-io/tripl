@@ -97,8 +97,8 @@ def stored_bucket(value: object) -> datetime:
     row layout changed and column 0 stopped being the bucket.
 
     Rows already stored are NOT rewritten by this. A BigQuery ``DATETIME`` /
-    ``DATE`` bucket used to reach the database naive (``BigQueryAdapter`` now
-    normalizes it too, ``_as_utc_bucket``), so on an install whose database
+    ``DATE`` bucket used to reach the database naive (the adapters now normalize
+    it too, ``sql_common.as_utc_bucket``), so on an install whose database
     session timezone was not UTC when those rows were written they sit at
     ``wall clock - offset`` while every new row lands at ``wall clock``. The
     unique key then sees two rows for one logical bucket at the edges of an

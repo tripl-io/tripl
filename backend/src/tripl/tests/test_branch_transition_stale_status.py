@@ -18,7 +18,7 @@ from sqlalchemy import select, update
 from tripl.models.plan_branch import BranchStatus, PlanBranch
 from tripl.models.user import User
 from tripl.schemas.plan_branch import BranchTransitionAction
-from tripl.services.plan_branch_service import _TRANSITIONS, transition_branch
+from tripl.services.plan_branch_transition_service import _TRANSITIONS, transition_branch
 from tripl.tests._plan_branches import _create_branch, _seed_plan
 from tripl.tests.conftest import TestSessionLocal
 

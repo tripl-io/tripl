@@ -87,7 +87,7 @@ async def _blob_keys_of(session: AsyncSession, event_ids: Sequence[uuid.UUID]) -
 
 
 async def apply_event_types(ctx: MergeContext) -> MergedEventTypes:
-    """Event types: three-way per metadata field, honouring ``ctx.resolutions``.
+    """Event types: three-way per metadata field.
 
     A matched type is updated in place; one new on the branch is created, and
     one main deleted after the cut stays deleted; one the branch removed is
@@ -95,7 +95,7 @@ async def apply_event_types(ctx: MergeContext) -> MergedEventTypes:
     scan is bound to it.
     """
     session, project_id, branch_id = ctx.session, ctx.project_id, ctx.branch_id
-    main_branch_id, resolutions = ctx.main_branch_id, ctx.resolutions
+    main_branch_id = ctx.main_branch_id
     base_et_by_name: dict[str, dict[str, Any]] = {
         e["name"]: e for e in ctx.base_payload.get("event_types", [])
     }
@@ -131,12 +131,6 @@ async def apply_event_types(ctx: MergeContext) -> MergedEventTypes:
             # snapshot is available (legacy path).
             b_dict = base_et_by_name.get(name)
             for field in CONFLICT_KEYS["event_type"]:
-                choice = resolutions.get(("event_type", name, field))
-                if choice == "ours":
-                    continue
-                if choice == "theirs":
-                    setattr(m_et, field, getattr(b_et, field))
-                    continue
                 if main_keeps(field, b_dict, getattr(m_et, field)):
                     continue
                 if b_dict is None:

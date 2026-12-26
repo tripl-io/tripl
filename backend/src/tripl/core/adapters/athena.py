@@ -46,8 +46,6 @@ class AthenaAdapter(TrinoAdapter):
 
     def __init__(  # one keyword per Athena connection setting
         self,
-        host: str,
-        port: int,  # always 443: the Athena API is reached over HTTPS
         database: str,
         username: str = "",
         password: str = "",
@@ -58,9 +56,7 @@ class AthenaAdapter(TrinoAdapter):
         catalog: str | None = None,
         schema_allowlist: list[str] | None = None,
         timeout_seconds: int | None = None,
-        **kwargs: object,
     ) -> None:
-        del host, port, kwargs
         if not region:
             raise WarehouseCapabilityError("Athena: the AWS region is required")
         if not username or not password:

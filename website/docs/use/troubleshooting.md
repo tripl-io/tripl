@@ -663,19 +663,19 @@ out.
 | `400 Branch is already merged` | The branch was merged previously. | Nothing to do; open a new branch for further changes. |
 | `409 Branch must be approved before merging` | The branch isn't in the approved state. | Get the required approvals first. |
 | `409 incomplete_base_snapshot` | The branch was created before complete merge baselines were available, so a safe three-way merge is impossible — and **Update from main** cannot help either. | Copy the intended changes to a new branch opened from current main. |
-| `409 conflicts` | Both sides changed the same state differently, or one side deleted a parent while the other added/changed a child, or a rename gave an event the name another event took on the other side. | Click **Update from main** on the branch, choose **Keep this branch** or **Take main** for each overlap, then merge again. For a shared event name, first rename the branch's event, or both events stay under that name. |
-| `409 unresolved_field_conflicts` | An event-type **field** was changed on both branch and main relative to the base. A choice saved earlier stops counting once main changes that field again. | Resolve each field in the Conflicts panel (**Take main** or **Keep this branch**), then merge again. |
+| `409 unresolved_field_conflicts` | Both sides changed the same state differently, or one side deleted what the other changed (`field` is `@presence`), and no choice is saved for it. This covers every entity type. A choice saved earlier stops counting once main changes that value again. | Choose **Take main** or **Keep this branch** for each row in the Conflicts panel, then merge again. |
+| `409 conflicts` | Something no choice settles: a rename on one side respelled a reference or moved a property the other side edited, a rename gave an event or property the name another one took on the other side, or main changed an event this branch holds twice under one name (a branch opened before origin tracking). | Click **Update from main** on the branch, then merge again. For a shared name, first rename the branch's event or property. For a namesake, copy the changes to a new branch. |
 | `409 missing_owner_approvals` | The branch touches an **owned** event type without that owner's approval. | Request approval from the listed owner(s) before merging. |
 | `409 policy_violations` | An installed extension's plan rule refuses the merge, or a direct edit of main (Enterprise [plan governance](../enterprise/governance.md)). `message` says which rule; each entry of `policy_violations` names one, and `approver_ids` who could clear it. | Fix what the branch breaks, get the approval the rule asks for, or make the change on a branch when main is protected. |
 | Update from main: "This update cannot run yet" (`409 update_blocked`) | Either a row main added or renamed and a row this branch added or renamed would end up with the same name or source name, or main changed an event or relation this branch holds twice under one name (a branch opened before origin tracking). | For a clash, rename the branch's own row and update again. For a namesake, copy the intended changes to a new branch opened from current main. |
 
-**Fix.** Field-level (modify/modify) conflicts on event types are resolvable
-through the inline resolution flow. Every other conflict — other entity kinds,
-and one side deleting what the other edited — is resolved by **Update from
-main**: it brings main's changes into the branch, you choose **Keep this
-branch** or **Take main** for each overlap — or for a whole entity at once,
-with **Keep this branch for all**, **Take main for all** or **Keep whichever is
-filled in** — and the next merge has nothing left to refuse. A difference in
+**Fix.** Choose **Keep this branch** or **Take main** for each overlap in the
+Conflicts panel — or for a whole entity at once, with **Keep this branch for
+all**, **Take main for all** or **Keep whichever is filled in**. The merge lands
+the chosen side for every entity type. **Update from main** settles the same
+overlaps by bringing main into the branch first, and is the way out of what no
+choice settles. Choose after the branch is approved: submitting, requesting
+changes or reopening clears the saved choices. A difference in
 catalog position (`order`) alone never blocks a merge: where both sides moved
 an item, main's position is kept.
 

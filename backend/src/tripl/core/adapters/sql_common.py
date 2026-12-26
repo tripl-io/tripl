@@ -14,7 +14,8 @@ import re
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
-from tripl.core.bucketing import to_utc
+from tripl.core.bucketing import bucket_origin, to_utc
+from tripl.core.intervals import get_interval
 
 #: The adapters' identifier grammar: a column, optionally dot-qualified.
 #: Anchored with ``\A`` / ``\Z``, not ``^`` / ``$``: callers use ``.match``, and
@@ -55,6 +56,17 @@ def date_column_window(time_from: datetime, time_to: datetime) -> tuple[datetime
     if upper != end:
         upper += timedelta(days=1)
     return lower, upper
+
+
+def epoch_grid(interval_code: str) -> tuple[int, str, str]:
+    """``(width, offset, restore)`` of an interval's buckets in Unix seconds.
+
+    A bucket is ``floor((seconds{offset}) / width) * width{restore}``; the two SQL
+    fragments are empty when the grid starts at the epoch.
+    """
+    width = int(get_interval(interval_code).delta.total_seconds())
+    origin = int(bucket_origin(interval_code).timestamp())
+    return (width, f" - {origin}", f" + {origin}") if origin else (width, "", "")
 
 
 def validate_identifier_column(column: str, allowed_columns: set[str]) -> str:

@@ -199,7 +199,7 @@ function PreviewBody({
 
       {data.blocked ? (
         <Banner tone="danger">
-          This event conflicts with main. The branch cannot merge until you update from main.{' '}
+          This event conflicts with main. The branch cannot merge until you choose a side or update from main.{' '}
           <a
             href="#branch-conflicts"
             onClick={(event) => {

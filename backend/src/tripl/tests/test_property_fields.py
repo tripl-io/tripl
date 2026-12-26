@@ -200,8 +200,8 @@ def test_clickhouse_contract_on_a_property() -> None:
     )
     [sql] = client.sql
     operand = "if(isNull(`props`.`plan`), NULL, toString(`props`.`plan`))"
-    assert f"countIf(isNull({operand}))" in sql
-    assert f"NOT isNull({operand}) AND ifNull(toString({operand}), '') NOT IN ('pro')" in sql
+    assert f"countIf({operand} IS NULL)" in sql
+    assert f"{operand} IS NOT NULL AND ifNull(toString({operand}), '') NOT IN ('pro')" in sql
 
 
 def test_a_property_the_engine_cannot_extract_costs_only_its_own_contract() -> None:
@@ -218,6 +218,8 @@ def test_a_property_the_engine_cannot_extract_costs_only_its_own_contract() -> N
 
 
 class _PGCursor:
+    description: list[object] = []
+
     def __init__(self, conn: _PGConn) -> None:
         self._conn = conn
 
@@ -247,6 +249,7 @@ def _postgres() -> tuple[PostgresAdapter, _PGConn]:
     adapter = object.__new__(PostgresAdapter)
     adapter._conn = conn  # type: ignore[assignment]
     adapter._allowed_columns = {"ts", "event_type", "platform", "props"}
+    adapter._column_types = {"ts": "timestamptz"}
     return adapter, conn
 
 

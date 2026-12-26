@@ -785,8 +785,8 @@ async def test_conflicts_endpoint_reports_every_type_and_the_merge_gate(
     assert body["behind"] is True
     assert body["overlap_count"] == 2
     assert body["unresolved_count"] == 2
-    # A non-event-type conflict is one the merge refuses outright today.
-    assert body["merge_blocked"] is True
+    # Each has a choice to make; nothing here is refused whatever is chosen.
+    assert body["merge_blocked"] is False
     assert [(e["entity_type"], e["name"]) for e in body["entities"]] == [
         ("meta_field", "team"),
         ("event", f"track.{EVENT}"),
@@ -1187,7 +1187,7 @@ async def test_conflicts_header_is_behind_for_a_cosmetic_overlap(client: AsyncCl
     body = (await client.get(_url(slug, branch_id, "conflicts"))).json()
 
     assert body["overlap_count"] == 1
-    assert body["merge_blocked"] is True
+    assert body["unresolved_count"] == 1
     assert body["behind"] is True
     preview = (await client.get(_url(slug, branch_id))).json()
     assert preview["behind"] is True

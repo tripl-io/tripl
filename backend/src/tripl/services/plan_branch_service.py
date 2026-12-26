@@ -9,10 +9,10 @@ the ``(project_id, branch_id, name)`` unique constraints are enforced on the liv
 from __future__ import annotations
 
 import uuid
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from fastapi import HTTPException
-from sqlalchemy import delete, func, select
+from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -30,7 +30,6 @@ from tripl.models.meta_field_definition import MetaFieldDefinition
 from tripl.models.plan_branch import BranchKind, BranchStatus, PlanBranch
 from tripl.models.plan_branch_approval import PlanBranchApproval
 from tripl.models.plan_branch_comment import PlanBranchComment
-from tripl.models.plan_branch_merge_resolution import PlanBranchMergeResolution
 from tripl.models.plan_branch_reviewer import PlanBranchReviewer
 from tripl.models.plan_revision import PlanRevision, PlanRevisionKind
 from tripl.models.project import Project
@@ -46,7 +45,6 @@ from tripl.schemas.plan_branch import (
     BranchCommentResponse,
     BranchReviewerCreate,
     BranchReviewerResponse,
-    BranchTransitionAction,
     PlanBranchCreate,
     PlanBranchDetailResponse,
     PlanBranchDiff,
@@ -54,6 +52,7 @@ from tripl.schemas.plan_branch import (
     PlanBranchResponse,
     PlanDiffRename,
 )
+from tripl.schemas.plan_revision import PlanDiffEntry
 from tripl.services import (
     notification_announce,
     notification_service,
@@ -63,8 +62,8 @@ from tripl.services._event_reference_cleanup import (
     drop_dangling_event_references,
     drop_dangling_event_type_references,
 )
-from tripl.services._plan_branch_locks import lock_branch_for_update
 from tripl.services._plan_branch_renames import snapshot_rename_pairs
+from tripl.services._plan_branch_sides import read_base
 from tripl.services._plan_diff_housekeeping import mark_housekeeping, reviewable
 from tripl.services._plan_diff_warnings import attach_identity_warnings
 from tripl.services.mentions import excerpt
@@ -75,7 +74,6 @@ from tripl.services.plan_revision_service import (
     plan_snapshot_hash,
 )
 from tripl.services.project_access import OWNER, editors_among, member_role
-from tripl.services.project_branch_settings_service import read_branch_merge_policy
 from tripl.services.project_links import project_link
 from tripl.services.project_lookup import resolve_project, resolve_project_id
 from tripl.services.project_member_service import NOT_A_MEMBER_DETAIL
@@ -84,44 +82,6 @@ if TYPE_CHECKING:
     from sqlalchemy.engine.interfaces import IsolationLevel
 
 MAIN_BRANCH_NAME = "main"
-
-# action -> (allowed source states, target state)
-_TRANSITIONS: dict[str, tuple[set[str], str]] = {
-    "submit": (
-        {BranchStatus.draft.value, BranchStatus.changes_requested.value},
-        BranchStatus.ready_for_review.value,
-    ),
-    "request_changes": (
-        {BranchStatus.ready_for_review.value, BranchStatus.approved.value},
-        BranchStatus.changes_requested.value,
-    ),
-    # approve is also legal from "approved" so further reviewers can stack
-    # approvals toward the project's min_approvals quota — the first approve
-    # flips the status, later ones only add PlanBranchApproval rows.
-    "approve": (
-        {BranchStatus.ready_for_review.value, BranchStatus.approved.value},
-        BranchStatus.approved.value,
-    ),
-    "reopen": (
-        {
-            BranchStatus.approved.value,
-            BranchStatus.changes_requested.value,
-            BranchStatus.closed.value,
-        },
-        BranchStatus.draft.value,
-    ),
-    "close": (
-        {
-            BranchStatus.draft.value,
-            BranchStatus.ready_for_review.value,
-            BranchStatus.changes_requested.value,
-            BranchStatus.approved.value,
-        },
-        BranchStatus.closed.value,
-    ),
-}
-# Transitions that invalidate prior approvals (fresh review needed).
-_APPROVAL_CLEARING_ACTIONS = {"submit", "request_changes", "reopen"}
 
 # The branches ``include_diff_counts`` counts: every status a review can still
 # move. Merged and closed are settled, so they are left out — see
@@ -245,6 +205,38 @@ def _to_response(branch: PlanBranch) -> PlanBranchResponse:
     return PlanBranchResponse.model_validate(branch)
 
 
+class _BranchChanges(NamedTuple):
+    entries: list[PlanDiffEntry]
+    renames: list[PlanDiffRename]
+    behind: bool
+
+
+def _branch_changes(
+    base: dict[str, Any] | None,
+    main: dict[str, Any],
+    branch: dict[str, Any],
+    *,
+    origins_complete: bool,
+) -> _BranchChanges:
+    """What the branch authored, the renames in it, and whether main moved on.
+
+    A branch with no base cannot tell its own changes from main's later ones:
+    it is read against main as it stands, with no pairing and never behind.
+    """
+    if base is None:
+        entries = compute_plan_diff_entries(main, branch)
+        mark_housekeeping(entries, main_payload=main)
+        return _BranchChanges(entries, [], False)
+    entries = compute_plan_diff_entries(
+        base, branch, key_collisions_from=main, origins_complete=origins_complete
+    )
+    behind_entries = compute_plan_diff_entries(base, main, origins_complete=True)
+    mark_housekeeping(entries, behind_entries=behind_entries, main_payload=main)
+    # The merge's own pairing, so a rename reads as the one change it lands as.
+    renames = snapshot_rename_pairs(base, main, branch)
+    return _BranchChanges(entries, renames, bool(behind_entries))
+
+
 async def _diff_counts_for_branches(
     session: AsyncSession,
     project_id: uuid.UUID,
@@ -255,13 +247,9 @@ async def _diff_counts_for_branches(
 
     Two callers ask for these: ``tripl plan branches`` and the Branches tab,
     whose row badges read them instead of firing one ``/branches/{id}/diff``
-    per row. ``ahead`` is the reviewable total of ``diff_branch``'s
-    ``summary`` PAIRED the way the Changes list pairs it: each rename the merge
-    will apply (``snapshot_rename_pairs``, the list ``diff_branch`` returns as
-    ``renames``) is ONE change, not its removal plus its addition. Without that,
-    a branch whose only change is a rename read "2 ahead" in the list and one
-    change in the branch's own view. A legacy branch with no base
-    snapshot has no pairing, as in ``diff_branch``.
+    per row. ``ahead`` is the reviewable total of ``diff_branch``'s ``summary``
+    with each rename counted as ONE change, not its removal plus its addition,
+    as the Changes list shows it.
 
     Per-row diffs are what this saves: a diff is two plan snapshots, a snapshot
     is essentially the whole cost of the call (measured 507 ms main + 157 ms
@@ -291,36 +279,16 @@ async def _diff_counts_for_branches(
     counts: dict[uuid.UUID, tuple[int, bool]] = {}
     for branch in feature_branches:
         branch_snapshot = await build_plan_snapshot(session, project_id, branch_id=branch.id)
-        base_payload: dict[str, Any] | None = None
-        if branch.base_revision_id is not None:
-            base_revision = await session.get(PlanRevision, branch.base_revision_id)
-            if base_revision is not None:
-                base_payload = base_revision.payload or {}
-        # The badge counts what the reviewer will read, so housekeeping
-        # entries are left out of it exactly as ``diff_branch`` leaves them
-        # out of ``summary``.
-        if base_payload is None:
-            # Legacy branch with no base snapshot: same fallback as diff_branch —
-            # it cannot tell branch-authored changes from later main changes.
-            legacy_entries = compute_plan_diff_entries(main_snapshot, branch_snapshot)
-            mark_housekeeping(legacy_entries, main_payload=main_snapshot)
-            counts[branch.id] = (len(reviewable(legacy_entries)), False)
-            continue
-        ahead_entries = compute_plan_diff_entries(
-            base_payload,
+        changes = _branch_changes(
+            await read_base(session, branch),
+            main_snapshot,
             branch_snapshot,
-            key_collisions_from=main_snapshot,
             origins_complete=branch.origin_ids_complete,
         )
-        behind_entries = compute_plan_diff_entries(
-            base_payload, main_snapshot, origins_complete=True
-        )
-        mark_housekeeping(ahead_entries, behind_entries=behind_entries, main_payload=main_snapshot)
         # Each pair is one added + one removed reviewable entry, so this cannot
         # go below zero; ``max`` only guards a pairing that ever disagrees.
-        renamed = len(snapshot_rename_pairs(base_payload, main_snapshot, branch_snapshot))
-        ahead = max(len(reviewable(ahead_entries)) - renamed, 0)
-        counts[branch.id] = (ahead, len(behind_entries) > 0)
+        ahead = max(len(reviewable(changes.entries)) - len(changes.renames), 0)
+        counts[branch.id] = (ahead, changes.behind)
     return counts
 
 
@@ -345,11 +313,6 @@ async def list_branches(
         .scalars()
         .all()
     )
-    total = (
-        await session.execute(
-            select(func.count(PlanBranch.id)).where(PlanBranch.project_id == project_id)
-        )
-    ).scalar_one()
     items = [_to_response(b) for b in rows]
     if include_diff_counts:
         counts = await _diff_counts_for_branches(session, project_id, main_branch_id, list(rows))
@@ -359,7 +322,7 @@ async def list_branches(
             else item
             for item in items
         ]
-    return PlanBranchList(items=items, total=total)
+    return PlanBranchList(items=items, total=len(items))
 
 
 async def _get_branch(
@@ -1098,156 +1061,9 @@ def _reject_main(branch: PlanBranch) -> None:
         raise HTTPException(status_code=400, detail="The main branch has no review workflow")
 
 
-async def transition_branch(
-    session: AsyncSession,
-    slug: str,
-    branch_id: uuid.UUID,
-    action: BranchTransitionAction,
-    user_id: uuid.UUID,
-) -> PlanBranchDetailResponse:
-    project_id = await _resolve_project_id(session, slug)
-    branch = await lock_branch_for_update(session, project_id, branch_id)
-    _reject_main(branch)
-    if branch.status == BranchStatus.merged.value:
-        raise HTTPException(status_code=400, detail="Merged branches are immutable")
-
-    allowed_from, target = _TRANSITIONS[action]
-    if branch.status not in allowed_from:
-        raise HTTPException(
-            status_code=409,
-            detail=f"Cannot {action} from status '{branch.status}'",
-        )
-
-    if action == "approve":
-        policy = await read_branch_merge_policy(session, project_id)
-        if policy.block_self_approval and branch.created_by == user_id:
-            raise HTTPException(
-                status_code=403,
-                detail="Branch authors cannot approve their own branch",
-            )
-
-    branch.status = target
-
-    if action in _APPROVAL_CLEARING_ACTIONS:
-        await session.execute(
-            delete(PlanBranchApproval).where(PlanBranchApproval.branch_id == branch.id)
-        )
-        # Same lifecycle as approvals: once the branch goes back into draft /
-        # changes-requested / ready-for-review, prior per-field merge choices
-        # don't survive — the reviewer makes a fresh round of picks against
-        # the new base/ours/theirs.
-        await session.execute(
-            delete(PlanBranchMergeResolution).where(
-                PlanBranchMergeResolution.branch_id == branch.id
-            )
-        )
-
-    if action == "approve":
-        # Pin the approval to the content being approved: the merge gates only
-        # count approvals whose hash still matches the branch.
-        current_hash = plan_snapshot_hash(
-            await build_plan_snapshot(session, project_id, branch_id=branch.id)
-        )
-        # Upsert: re-approving by the same user restamps the content hash.
-        existing = await session.scalar(
-            select(PlanBranchApproval).where(
-                PlanBranchApproval.branch_id == branch.id,
-                PlanBranchApproval.user_id == user_id,
-            )
-        )
-        if existing is None:
-            session.add(
-                PlanBranchApproval(branch_id=branch.id, user_id=user_id, plan_hash=current_hash)
-            )
-        else:
-            existing.plan_hash = current_hash
-
-    if action == "submit":
-        # Surface the owners of touched event types as expected reviewers up
-        # front — the same set the merge gate will later require an approval
-        # from. Local import: merge_service imports this module, so a top-level
-        # import here would be circular.
-        from tripl.services.plan_branch_merge_service import (
-            assign_owner_reviewers_for_branch,
-        )
-
-        await assign_owner_reviewers_for_branch(session, project_id=project_id, branch=branch)
-
-    # Best-effort in a savepoint: a failed notification never fails the step.
-    await notification_announce.best_effort(
-        session,
-        f"branch {action}",
-        lambda: _announce_transition(session, slug, branch, action=action, actor_id=user_id),
-    )
-    await session.commit()
-    await session.refresh(branch)
-    return await _to_detail(session, branch)
-
-
 async def _branch_url(session: AsyncSession, branch: PlanBranch) -> str:
     """The branch page, org-qualified (F20 PR8)."""
     return await project_link(session, branch.project_id, f"/branches/{branch.id}")
-
-
-async def _reviewer_ids(session: AsyncSession, branch_id: uuid.UUID) -> set[uuid.UUID]:
-    rows = await session.scalars(
-        select(PlanBranchReviewer.user_id).where(PlanBranchReviewer.branch_id == branch_id)
-    )
-    return set(rows.all())
-
-
-async def _announce_transition(
-    session: AsyncSession,
-    slug: str,
-    branch: PlanBranch,
-    *,
-    action: str,
-    actor_id: uuid.UUID,
-) -> None:
-    """Review steps that reach people (#259): submit asks the reviewers; approve
-    tells the author, the reviewers and everyone watching the branch — the same
-    audience as ``branch_merged``. Other steps are quiet."""
-    if action not in ("submit", "approve"):
-        return
-    who = await notification_announce.actor_label(session, actor_id)
-    if action == "submit":
-        reviewers = await _reviewer_ids(session, branch.id)
-        for reviewer_id in reviewers:
-            await subscription_service.subscribe(
-                session,
-                user_id=reviewer_id,
-                project_id=branch.project_id,
-                entity_type=subscription_service.BRANCH,
-                entity_id=branch.id,
-                reason="reviewer",
-            )
-        await notification_service.notify(
-            session,
-            project_id=branch.project_id,
-            kind="branch_review_requested",
-            entity_type=subscription_service.BRANCH,
-            entity_id=branch.id,
-            title=f"{who} asked for your review of branch {branch.name}",
-            url=await _branch_url(session, branch),
-            actor_user_id=actor_id,
-            user_ids=reviewers,
-        )
-        return
-    await notification_service.notify(
-        session,
-        project_id=branch.project_id,
-        kind="branch_approved",
-        entity_type=subscription_service.BRANCH,
-        entity_id=branch.id,
-        title=f"{who} approved branch {branch.name}",
-        url=await _branch_url(session, branch),
-        actor_user_id=actor_id,
-        user_ids={
-            *(await _reviewer_ids(session, branch.id)),
-            *([branch.created_by] if branch.created_by is not None else []),
-        },
-        watchers_of=[(subscription_service.BRANCH, branch.id)],
-    )
 
 
 async def _resolve_user(session: AsyncSession, user_id: uuid.UUID) -> User:
@@ -1451,7 +1267,7 @@ async def delete_comment(
     await session.commit()
 
 
-def _summary_counts(entries: list[Any]) -> dict[str, int]:
+def _summary_counts(entries: list[PlanDiffEntry]) -> dict[str, int]:
     """Per-kind tally of the author's changes; housekeeping counted apart."""
     out = {"added": 0, "removed": 0, "changed": 0, "housekeeping": 0}
     for entry in entries:
@@ -1470,48 +1286,23 @@ async def diff_branch(session: AsyncSession, slug: str, branch_id: uuid.UUID) ->
 
     main_snapshot = await build_plan_snapshot(session, project_id, branch_id=main_branch_id)
     branch_snapshot = await build_plan_snapshot(session, project_id, branch_id=branch.id)
-    entries: list[Any] = []
-    renames: list[PlanDiffRename] = []
-    behind_base = False
-    if branch.base_revision_id is not None:
-        base_revision = await session.get(PlanRevision, branch.base_revision_id)
-        if base_revision is not None:
-            base_payload = base_revision.payload or {}
-            # Visible entries are changes authored on the branch, not changes
-            # that landed on main after the branch was opened.
-            entries = compute_plan_diff_entries(
-                base_payload,
-                branch_snapshot,
-                key_collisions_from=main_snapshot,
-                origins_complete=branch.origin_ids_complete,
-            )
-            behind_entries = compute_plan_diff_entries(
-                base_payload, main_snapshot, origins_complete=True
-            )
-            behind_base = len(behind_entries) > 0
-            mark_housekeeping(entries, behind_entries=behind_entries, main_payload=main_snapshot)
-            # The MERGE's own pairing, read through the same function the merge
-            # applies, so a rename reads as one change instead of a deletion
-            # beside an unrelated addition. A second implementation here would
-            # be free to drift from what the merge then actually does.
-            renames = snapshot_rename_pairs(base_payload, main_snapshot, branch_snapshot)
-    else:
-        # Legacy working branches without a base snapshot cannot distinguish
-        # branch-authored changes from later main changes — and with no third
-        # side to read, the pairing has nothing to say either.
-        entries = compute_plan_diff_entries(main_snapshot, branch_snapshot)
-        mark_housekeeping(entries, main_payload=main_snapshot)
+    changes = _branch_changes(
+        await read_base(session, branch),
+        main_snapshot,
+        branch_snapshot,
+        origins_complete=branch.origin_ids_complete,
+    )
 
     await attach_identity_warnings(
         session,
         project_id=project_id,
         branch_id=branch.id,
-        entries=entries,
+        entries=changes.entries,
         branch_snapshot=branch_snapshot,
     )
     return PlanBranchDiff(
-        entries=entries,
-        summary=_summary_counts(entries),
-        behind_base=behind_base,
-        renames=renames,
+        entries=changes.entries,
+        summary=_summary_counts(changes.entries),
+        behind_base=changes.behind,
+        renames=changes.renames,
     )

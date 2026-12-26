@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import logging
-import time
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, override
@@ -15,27 +14,20 @@ from urllib3 import PoolManager
 from urllib3.response import BaseHTTPResponse
 
 from tripl.core.adapters.base import (
-    FIELD_CONTRACT_EXPECTATIONS_PER_QUERY,
-    AggregateSpec,
-    BaseAdapter,
     ColumnInfo,
     FieldContractExpectation,
-    FieldContractViolation,
-    SchemaColumn,
-    SchemaTable,
-    contract_bound_literal,
-    field_contract_verdict,
-    is_breakdown_field_of,
 )
-from tripl.core.adapters.measure_validator import (
-    build_aggregate_sql,
-    coerce_aggregation,
-    validate_measure_column,
+from tripl.core.adapters.dialect_sql_adapter import (
+    DialectSqlAdapter,
+    LiteralBinder,
+    ValueBinder,
+    double_out_of_range,
 )
 from tripl.core.adapters.sql_common import (
     IDENTIFIER_PART_RE,
+    IDENTIFIER_RE,
     SCHEMA_ROW_LIMIT,
-    date_column_window,
+    json_path_parts,
     truncate_sql,
 )
 from tripl.core.bucketing import format_utc_literal
@@ -117,14 +109,17 @@ def _release_pool(pool: PoolManager) -> None:
     httputil.all_managers.pop(pool, None)
 
 
-def _as_rows(rows: Sequence[Sequence[Any]]) -> list[tuple[object, ...]]:
-    """clickhouse-connect yields rows as lists; the adapter contract is tuples."""
-    return [tuple(row) for row in rows]
+class ClickHouseAdapter(DialectSqlAdapter):
+    """ClickHouse over the shared statements; what it spells its own way is below.
 
+    ``if`` / ``multiIf`` for ``CASE``, ``LIMIT n BY`` for the ranking window, the ``-If``
+    aggregates, ``GROUP BY ALL``, and one shape function per nested family.
+    """
 
-class ClickHouseAdapter(BaseAdapter):
-    # ``_column_types`` (BaseAdapter's, empty until ``get_columns``) is what
-    # :meth:`_nested_kind` reads to pick the nested-shape SQL; empty reads as JSON.
+    engine_label = "ClickHouse"
+    _COUNT_IF = "countIf"
+    _GROUP_BY_ALL = True
+    _NESTED_INLINE = True
 
     #: The client's own no-redirect pool, when it has one (``follow_redirects=False``).
     _pool: PoolManager | None = None
@@ -175,10 +170,20 @@ class ClickHouseAdapter(BaseAdapter):
             if self._pool is not None:
                 _release_pool(self._pool)
 
-    def test_connection(self) -> bool:
-        result = self._client.query("SELECT 1")
-        first_row = result.first_row
-        return bool(first_row is not None and first_row[0] == 1)
+    def _run(
+        self, sql: str, params: ValueBinder | None = None, *, timeout_cap: float | None = None
+    ) -> tuple[list[str], list[tuple[object, ...]]]:
+        """Execute one statement; the client's ``send_receive_timeout`` bounds the wait.
+
+        ``params`` carries nothing to send: every value is already a literal in
+        ``sql``. No statement here has a ``timeout_cap``.
+        """
+        del params, timeout_cap
+        result = self._client.query(sql)
+        return list(result.column_names), [tuple(row) for row in result.result_rows]
+
+    def _new_params(self) -> LiteralBinder:
+        return LiteralBinder(self._quote_string)
 
     def get_columns(self, base_query: str) -> list[ColumnInfo]:
         """The base query's columns, from ``DESCRIBE`` — the query itself never runs.
@@ -205,12 +210,7 @@ class ClickHouseAdapter(BaseAdapter):
             ColumnInfo(name=name, type_name=type_name, is_nullable="Nullable" in type_name)
             for name, type_name in described
         ]
-        self._allowed_columns = {c.name for c in columns}
-        # Kept alongside the allowlist because the nested-shape SQL is type-directed:
-        # ClickHouse has one path/shape function per nested family and none of them
-        # accepts another family's argument.
-        self._column_types = {c.name: c.type_name for c in columns}
-        return columns
+        return self._remember_columns(base_query, columns)
 
     def _describe_columns(self, base_query: str) -> list[tuple[str, str]]:
         """``(name, type)`` per column of ``base_query``, via ``DESCRIBE TABLE``.
@@ -221,8 +221,8 @@ class ClickHouseAdapter(BaseAdapter):
         library ``JSON(max_dynamic_paths = 128)`` and ``Tuple(`a` String)``, and
         type-directed code downstream must not see the difference.
         """
-        result = self._client.query(f"DESCRIBE TABLE ({base_query})")
-        return [(str(row[0]), _normalized_type_name(str(row[1]))) for row in result.result_rows]
+        _, rows = self._run(f"DESCRIBE TABLE ({base_query})")
+        return [(str(row[0]), _normalized_type_name(str(row[1]))) for row in rows]
 
     def _limit_zero_columns(self, base_query: str) -> list[tuple[str, str]]:
         result = self._client.query(f"SELECT * FROM ({base_query}) AS _src LIMIT 0")
@@ -235,7 +235,7 @@ class ClickHouseAdapter(BaseAdapter):
             for name, type_info in zip(result.column_names, result.column_types, strict=False)
         ]
 
-    def get_schema_tables(self) -> list[SchemaTable]:
+    def _schema_rows(self) -> list[tuple[object, ...]]:
         # Introspect every non-system database, not just the connection's current
         # one: on real ClickHouse the user's tables often live in a different
         # database than the connection default, or they reference `db.table`
@@ -254,37 +254,8 @@ class ClickHouseAdapter(BaseAdapter):
         # No per-query settings: tripl connects with read-only ClickHouse users,
         # which reject setting overrides ("Setting ... is unknown or readonly").
         # The row LIMIT and the connection-level timeout bound the query instead.
-        result = self._client.query(sql)
-        # Tables in the current/default database keep their bare name (`events`);
-        # tables in any other database are qualified as `database.table`
-        # (`analytics.orders`). The frontend relies on this: a table name has at
-        # most one dot, and only when it lives outside the default database.
-        columns_by_table: dict[str, list[SchemaColumn]] = {}
-        for database, table, name, type_name, is_current_database in result.result_rows:
-            qualified_name = str(table) if is_current_database else f"{database}.{table}"
-            columns_by_table.setdefault(qualified_name, []).append(
-                SchemaColumn(name=str(name), data_type=str(type_name))
-            )
-        return [
-            SchemaTable(name=table, columns=columns) for table, columns in columns_by_table.items()
-        ]
-
-    def get_preview_rows(
-        self,
-        base_query: str,
-        limit: int = 10,
-        *,
-        time_column: str | None = None,
-        time_from: datetime | None = None,
-        time_to: datetime | None = None,
-    ) -> tuple[list[str], list[tuple[object, ...]]]:
-        where_clause = self._time_window_where_clause(time_column, time_from, time_to)
-        sql = f"SELECT * FROM ({base_query}) AS _src{where_clause} LIMIT {int(limit)}"
-        logger.debug("CH preview query: %s", truncate_sql(sql))
-        result = self._client.query(sql)
-        return list(result.column_names), _as_rows(result.result_rows)
-
-    supports_json_string_columns = True
+        _, rows = self._run(sql)
+        return rows
 
     @override
     def json_string_source(self, base_query: str, columns: list[str]) -> str:
@@ -304,14 +275,18 @@ class ClickHouseAdapter(BaseAdapter):
             if not IDENTIFIER_PART_RE.match(column):
                 msg = f"Invalid column name: {column}"
                 raise ValueError(msg)
-            text = f"ifNull(toString(`{column}`), '')"
-            replacements.append(
-                f"CAST(if(isValidJSON({text}) AND JSONType({text}) = 'Object', {text}, '{{}}'), "
-                f"'JSON') AS `{column}`"
-            )
+            quoted = self._quote_ident(column)
+            replacements.append(f"{self._json_object_or_null(quoted)} AS {quoted}")
         if not replacements:
             return base_query
         return f"SELECT * REPLACE ({', '.join(replacements)}) FROM ({base_query}) AS _json_src"
+
+    def _json_object_or_null(self, quoted: str) -> str:
+        """``{}`` where the text is no JSON object: this ``JSON`` type holds no NULL."""
+        text = f"ifNull(toString({quoted}), '')"
+        return (
+            f"CAST(if(isValidJSON({text}) AND JSONType({text}) = 'Object', {text}, '{{}}'), 'JSON')"
+        )
 
     json_path_samples_are_text = True
 
@@ -344,7 +319,7 @@ class ClickHouseAdapter(BaseAdapter):
         that also counts ``Map`` and ``Tuple`` as nested, and for those this returns
         an empty mapping — no query, no error. Both discovery functions reject them
         outright, and even with an enumerator the sample query below could not read a
-        Map leaf: ``_json_path_expression`` compiles a path to ``tupleElement``-style
+        Map leaf: ``_json_subcolumn`` compiles a path to ``tupleElement``-style
         member access, which ClickHouse refuses on a Map. A Map/Tuple column still
         reaches the scan with its shape intact via ``_json_paths_expression``; what it
         has no route to is a *selectable value path*, so offering the user none is the
@@ -379,10 +354,10 @@ class ClickHouseAdapter(BaseAdapter):
                 f"LIMIT {int(path_limit)}"
             )
             logger.debug("CH JSON path discovery query: %s", truncate_sql(path_sql))
-            path_result = self._client.query(path_sql)
+            _, path_rows = self._run(path_sql)
 
             paths: list[str] = []
-            for row in path_result.result_rows:
+            for row in path_rows:
                 path = str(row[0])
                 try:
                     self._json_path_expression(c, path)
@@ -400,17 +375,15 @@ class ClickHouseAdapter(BaseAdapter):
             path_by_alias: dict[str, str] = {}
             for index, path in enumerate(paths):
                 alias = f"__json_path_{index}"
-                select_parts.append(
-                    f"toJSONString({self._json_path_expression(c, path)}) AS `{alias}`"
-                )
+                select_parts.append(f"{self._json_path_expression(c, path)} AS `{alias}`")
                 path_by_alias[alias] = path
 
             sample_sql = f"SELECT {', '.join(select_parts)} FROM {sampled_source} AS _sample"
             logger.debug("CH JSON path sample query: %s", truncate_sql(sample_sql))
-            sample_result = self._client.query(sample_sql)
+            sample_names, sample_rows = self._run(sample_sql)
             index_to_path = {
                 index: path_by_alias[name]
-                for index, name in enumerate(sample_result.column_names)
+                for index, name in enumerate(sample_names)
                 if name in path_by_alias
             }
             # Object paths are every proper prefix of a leaf. They are not read
@@ -432,7 +405,7 @@ class ClickHouseAdapter(BaseAdapter):
                 column_samples[path] = []
             seen_by_path: dict[str, set[str]] = {path: set() for path in column_samples}
 
-            for row in sample_result.result_rows:
+            for row in sample_rows:
                 if all(len(values) >= sample_limit for values in column_samples.values()):
                     break
                 for index, path in index_to_path.items():
@@ -493,18 +466,16 @@ class ClickHouseAdapter(BaseAdapter):
             seen_by_path[object_path].add(text)
             column_samples[object_path].append(text)
 
-    def _validate_alias(self, alias: str) -> str:
-        """Validate a caller-supplied output column alias before interpolation.
+    def _quote_ident(self, name: str) -> str:
+        """``name`` in backticks; refuses a name outside the identifier grammar.
 
-        ``AggregateSpec.key`` is machine-generated today, but this builder is now
-        shared (``multi_aggregate_sql``) and both other dialects already escape
-        (Postgres) or validate (BigQuery) the alias. Closing the gap keeps a
-        future caller from turning a spec key into an injection point.
+        Refused rather than escaped: a spec key is the one name here that no
+        other check has seen.
         """
-        if not IDENTIFIER_PART_RE.match(alias):
-            msg = f"Invalid aggregate key alias: {alias!r}"
+        if not IDENTIFIER_RE.match(name):
+            msg = f"Invalid identifier: {name!r}"
             raise ValueError(msg)
-        return alias
+        return f"`{name}`"
 
     def _bucket_expression(self, time_column: str, interval_code: str) -> str:
         """Translate an interval code into ClickHouse bucket SQL.
@@ -546,13 +517,8 @@ class ClickHouseAdapter(BaseAdapter):
         also where BigQuery put it (``BigQueryAdapter._complex_kind``).
 
         Falls back to JSON when the column's type was never introspected. Every
-        production read path runs ``get_columns`` on the same adapter instance first
-        (``worker/tasks/scan.py``, ``worker/tasks/scan_dry_run.py``,
-        ``worker/tasks/metrics/tasks.py``, ``core/analyzers/preview.py``), and the
-        fact-metric paths in ``worker/tasks/metrics/metric_collect.py`` pass an empty
-        ``json_columns`` list, so this fallback is not a live code path today — it
-        exists so a caller that skips introspection gets the pre-existing behavior
-        rather than a new ``AttributeError``-shaped surprise.
+        statement that groups reads the types first (``_ensure_column_types``);
+        only path discovery can be asked without them.
         """
         type_name = self._column_types.get(column)
         if type_name is None:
@@ -620,16 +586,12 @@ class ClickHouseAdapter(BaseAdapter):
         return f"arraySort(JSONAllPaths(`{c}`))"
 
     def _json_path_expression(self, column: str, path: str) -> str:
-        parts = [part for part in path.split(".") if part]
-        if not parts:
-            raise ValueError(f"Invalid JSON path: {path}")
-        if any(not IDENTIFIER_PART_RE.match(part) for part in parts):
-            raise ValueError(f"Unsupported JSON path: {path}")
+        return f"toJSONString({self._json_subcolumn(column, path)})"
 
-        expression = f"`{self._validate_column(column)}`"
-        for part in parts:
-            expression += f".`{part}`"
-        return expression
+    def _json_subcolumn(self, column: str, path: str) -> str:
+        """The value at ``path`` in the type ClickHouse keeps it in."""
+        parts = "".join(f".`{part}`" for part in json_path_parts(path))
+        return f"`{self._validate_column(column)}`{parts}"
 
     def _string_value_expression(self, column: str) -> str:
         return f"ifNull(toString(`{self._validate_column(column)}`), '')"
@@ -639,7 +601,7 @@ class ClickHouseAdapter(BaseAdapter):
 
         NULL when the row does not carry the path, so a property behaves like a
         nullable scalar column in breakdowns and contracts (F23, #306). Built on
-        ``_json_path_expression`` — the same validated, backticked subcolumn
+        ``_json_subcolumn`` — the same validated, backticked subcolumn
         access the scan's ``json_value_paths`` use — for JSON and named Tuple
         columns; a Map has keys rather than paths, so only a one-segment path
         addresses it, and the key goes through ``_quote_string``.
@@ -651,19 +613,8 @@ class ClickHouseAdapter(BaseAdapter):
                 raise ValueError(msg)
             key = self._quote_string(path)
             return f"if(mapContains(`{c}`, {key}), toString(`{c}`[{key}]), NULL)"
-        expr = self._json_path_expression(c, path)
+        expr = self._json_subcolumn(c, path)
         return f"if(isNull({expr}), NULL, toString({expr}))"
-
-    def _field_operand(self, field: str) -> str:
-        """A breakdown / drift / contract field as a nullable SQL operand.
-
-        A scalar column is its backticked name, exactly as before; a property
-        entry (``<json_column>.<path>``) is its extracted value.
-        """
-        prop = split_property_field(field)
-        if prop is None:
-            return f"`{self._validate_column(field)}`"
-        return self._property_value_expression(*prop)
 
     def _field_value_expression(self, field: str) -> str:
         """``_string_value_expression`` for a scalar column or a property entry."""
@@ -671,19 +622,15 @@ class ClickHouseAdapter(BaseAdapter):
             return self._string_value_expression(field)
         return f"ifNull({self._field_operand(field)}, '')"
 
-    def _validate_breakdown_field(self, field: str) -> str:
-        """Validate a breakdown entry: a column, or a property of a known column."""
-        prop = split_property_field(field)
-        if prop is None:
-            return self._validate_column(field)
-        self._validate_column(prop[0])
-        return field
-
     def _quote_string(self, value: str) -> str:
         escaped = value.replace("\\", "\\\\").replace("'", "\\'")
         return f"'{escaped}'"
 
-    def _utc_literal(self, value: datetime) -> str:
+    @override
+    def _time_kind(self, time_column: str) -> TimeKind:
+        return classify_time(self._column_types.get(time_column, ""))
+
+    def _time_literal(self, time_column: str, value: datetime) -> str:
         """Render a datetime as an unambiguously-UTC ClickHouse timestamp.
 
         The old form here was ``value.strftime("%Y-%m-%d %H:%M:%S")``, which is
@@ -702,56 +649,8 @@ class ClickHouseAdapter(BaseAdapter):
         contract preserves survive into the bound, and a pinned result timezone so
         the comparison cannot be reinterpreted in the column's or server's zone.
         """
+        del time_column
         return f"parseDateTime64BestEffort('{format_utc_literal(value)}', 6, 'UTC')"
-
-    def _time_condition(
-        self,
-        time_column: str | None,
-        time_from: datetime | None,
-        time_to: datetime | None,
-    ) -> str:
-        """The half-open ``[from, to)`` window predicate, or ``""`` if unbounded.
-
-        The single definition of the time window for every query this adapter
-        builds — preview, JSON path discovery, field contracts, breakdown
-        top-values and all five bucketed scans. It used to be copy-pasted six
-        times, which is how six of them ended up with the same timezone bug.
-        """
-        if time_column is None or time_from is None or time_to is None:
-            return ""
-        tc = self._validate_column(time_column)
-        if classify_time(self._column_types.get(time_column, "")) is TimeKind.date:
-            time_from, time_to = date_column_window(time_from, time_to)
-        return f"`{tc}` >= {self._utc_literal(time_from)} AND `{tc}` < {self._utc_literal(time_to)}"
-
-    def _time_window_where_clause(
-        self,
-        time_column: str | None,
-        time_from: datetime | None,
-        time_to: datetime | None,
-    ) -> str:
-        condition = self._time_condition(time_column, time_from, time_to)
-        return f" WHERE {condition}" if condition else ""
-
-    def _contract_where_clause(
-        self,
-        time_column: str | None,
-        time_from: datetime | None,
-        time_to: datetime | None,
-        group_column: str | None,
-        group_value: str | None,
-    ) -> str:
-        conditions: list[str] = []
-        time_condition = self._time_condition(time_column, time_from, time_to)
-        if time_condition:
-            conditions.append(time_condition)
-        if group_column is not None:
-            gc = self._validate_column(group_column)
-            expected = self._quote_string(group_value or "")
-            conditions.append(f"ifNull(toString(`{gc}`), '') = {expected}")
-        if not conditions:
-            return ""
-        return " WHERE " + " AND ".join(conditions)
 
     @override
     def _probe_contract_regex(self, pattern: str) -> None:
@@ -768,701 +667,59 @@ class ClickHouseAdapter(BaseAdapter):
         adapter escapes a backslash on the way in, so quoting the probe any other
         way would compile a DIFFERENT pattern from the one it authorizes.
         """
-        self._client.query(f"SELECT match('', {self._quote_string(pattern)})")
-
-    def _contract_aggregates(
-        self,
-        expectation: FieldContractExpectation,
-    ) -> tuple[str, str, str] | None:
-        """The (bad, total, sample) aggregates for one expectation, or ``None``.
-
-        Unaliased on purpose: the caller numbers them ``_bad_{i}`` / ``_total_{i}``
-        / ``_sample_{i}`` by their position in the shared scan, which is the
-        layout ``PostgresAdapter._contract_aggregate_sql`` and
-        ``BigQueryAdapter._contract_fragments`` also emit, so all three engines
-        hand the row to the same positional decode.
-
-        An expectation this engine cannot evaluate yields ``None`` and is dropped,
-        so it cannot manufacture a violation out of a contract that says nothing,
-        nor end the scan the other expectations are riding in. Which ones those
-        are is ``field_contract_is_inert``'s to say — this branch used to decide
-        it locally and the three engines had drifted apart on it. Neither the
-        threshold nor the comparison appears here either: see the field contract
-        section of ``BaseAdapter`` for both rules.
-        """
-        if self._field_contract_is_inert(expectation):
-            return None
-
-        operand = self._contract_operand(expectation, self._field_operand)
-        if operand is None:
-            return None
-        value_expr = f"ifNull(toString({operand}), '')"
-
-        if expectation.drift_type == "required_null_violation":
-            bad_condition = f"isNull({operand})"
-            total_expr = "count()"
-            sample_expr = f"anyIf('<NULL>', {bad_condition})"
-        elif expectation.drift_type == "enum_violation":
-            options = ", ".join(self._quote_string(option) for option in expectation.enum_options)
-            present_condition = f"NOT isNull({operand})"
-            bad_condition = f"{present_condition} AND {value_expr} NOT IN ({options})"
-            total_expr = f"countIf({present_condition})"
-            sample_expr = f"anyIf({value_expr}, {bad_condition})"
-        elif expectation.drift_type == "regex_violation":
-            present_condition = f"NOT isNull({operand})"
-            # The assert narrows the type; a pattern-less regex is inert above.
-            assert expectation.regex is not None
-            # RE2 is stricter than the Python `re` the save gate screens with —
-            # it has no lookaround and no backreferences — so the pattern is
-            # offered to this engine before it is compiled into a statement every
-            # other contract in the scan is riding in.
-            if not self.contract_regex_is_compilable(expectation.regex):
-                self._skip_field_contract(expectation)
-                return None
-            pattern = self._quote_string(expectation.regex)
-            bad_condition = f"{present_condition} AND NOT match({value_expr}, {pattern})"
-            total_expr = f"countIf({present_condition})"
-            sample_expr = f"anyIf({value_expr}, {bad_condition})"
-        elif expectation.drift_type == "range_violation":
-            present_condition = f"NOT isNull({operand})"
-            numeric_expr = f"toFloat64OrNull({value_expr})"
-            range_conditions = [f"isNull({numeric_expr})"]
-            # Rendered through the shared helper rather than an f-string of the
-            # float. ClickHouse is the one engine that HAS `inf` and `nan`
-            # literals, so a non-finite bound used to compile here and compare
-            # perfectly quietly — against a bound no row can be below — while the
-            # same contract raised on PostgreSQL and produced unparseable SQL on
-            # BigQuery. The helper refuses to render one at all, which is what
-            # keeps this branch from being the odd one out again.
-            if expectation.min_value is not None:
-                range_conditions.append(
-                    f"{numeric_expr} < {contract_bound_literal(expectation.min_value)}"
-                )
-            if expectation.max_value is not None:
-                range_conditions.append(
-                    f"{numeric_expr} > {contract_bound_literal(expectation.max_value)}"
-                )
-            bad_condition = f"{present_condition} AND ({' OR '.join(range_conditions)})"
-            total_expr = f"countIf({present_condition})"
-            sample_expr = f"anyIf({value_expr}, {bad_condition})"
-        else:
-            return None
-
-        return f"countIf({bad_condition})", total_expr, sample_expr
+        self._run(f"SELECT match('', {self._quote_string(pattern)})")
 
     @override
-    def validate_field_contracts(
-        self,
-        base_query: str,
-        expectations: list[FieldContractExpectation],
-        *,
-        time_column: str | None = None,
-        time_from: datetime | None = None,
-        time_to: datetime | None = None,
-        group_column: str | None = None,
-        group_value: str | None = None,
-        limit: int = 50000,
-    ) -> list[FieldContractViolation]:
-        """Count every field contract in one pass over the window.
+    def _case(self, branches: list[tuple[str, str]], otherwise: str) -> str:
+        pairs = ", ".join(f"{condition}, {value}" for condition, value in branches)
+        return f"{'if' if len(branches) == 1 else 'multiIf'}({pairs}, {otherwise})"
 
-        The expectations' aggregates are columns of a single flat SELECT over one
-        ``FROM (base_query)``. What this replaced was a UNION ALL of one aggregate
-        subquery per expectation: ClickHouse does not deduplicate an identical
-        inline subquery across the arms, so a config with ten contracts read the
-        whole window ten times, and ``catalog_sync`` repeats the call once per
-        event-type group.
+    def _cast_text(self, expr: str) -> str:
+        return f"toString({expr})"
 
-        Only counts come back — the threshold comparison is
-        ``field_contract_verdict``'s, per the contract on ``BaseAdapter`` — so the
-        caller's expectation order is preserved by walking it, and
-        ``if(total_count = 0, ...)``, which existed only to keep the in-SQL rate
-        from dividing by zero on an empty window, is gone with it.
-        """
-        if not expectations:
-            return []
+    @override
+    def _nested_select_group(
+        self, names: list[str], sql_by_name: dict[str, str]
+    ) -> tuple[list[str], list[str]]:
+        # No aliases: one spelled like its column would stand for that column in
+        # the statement's other expressions.
+        columns = [sql_by_name[name] for name in names]
+        return columns, columns
 
-        where_clause = self._contract_where_clause(
-            time_column,
-            time_from,
-            time_to,
-            group_column,
-            group_value,
-        )
-        # Compiled before any statement is built: expectations that check nothing
-        # contribute no columns, and a set that is entirely inert must leave the
-        # warehouse untouched.
-        compiled = [
-            (expectation, aggregates)
-            for expectation in expectations
-            if (aggregates := self._contract_aggregates(expectation)) is not None
-        ]
-        if not compiled:
-            return []
-
-        violations: list[FieldContractViolation] = []
-        for start in range(0, len(compiled), FIELD_CONTRACT_EXPECTATIONS_PER_QUERY):
-            chunk = compiled[start : start + FIELD_CONTRACT_EXPECTATIONS_PER_QUERY]
-            selects = ", ".join(
-                f"{bad} AS _bad_{index}, {total} AS _total_{index}, {sample} AS _sample_{index}"
-                for index, (_expectation, (bad, total, sample)) in enumerate(chunk)
-            )
-            sql = f"SELECT {selects} FROM ({base_query}) AS _src{where_clause}"
-            logger.debug("CH field contract query: %s", truncate_sql(sql))
-            rows = self._client.query(sql).result_rows
-            if not rows:
-                continue
-            row = rows[0]
-            for index, (expectation, _aggregates) in enumerate(chunk):
-                sample = row[index * 3 + 2]
-                violation = field_contract_verdict(
-                    expectation,
-                    bad_count=int(row[index * 3]),
-                    total_count=int(row[index * 3 + 1]),
-                    sample_value=None if sample is None else str(sample),
-                )
-                if violation is not None:
-                    violations.append(violation)
-
-        # ``limit`` bounds the violation ROWS handed back, never the rows scanned,
-        # which is what the LIMIT clause it replaces did.
-        return violations[: max(0, int(limit))]
-
-    def _query_top_breakdown_values_multi(
-        self,
-        base_query: str,
-        time_column: str,
-        breakdown_columns: list[str],
-        time_from: datetime,
-        time_to: datetime,
-        limit: int,
-    ) -> dict[str, list[str]]:
-        if limit <= 0 or not breakdown_columns:
-            return {column: [] for column in breakdown_columns}
-
-        tc = self._validate_column(time_column)
-        breakdown_cols = [self._validate_breakdown_field(column) for column in breakdown_columns]
-        where_clause = self._time_window_where_clause(tc, time_from, time_to)
-        prepared_parts = [
-            f"{self._field_value_expression(column)} AS `__bd_raw_{idx}`"
-            for idx, column in enumerate(breakdown_cols)
-        ]
-        branch_conditions = [
-            f"GROUPING(`__bd_raw_{idx}`) = 0, {self._quote_string(column)}"
-            for idx, column in enumerate(breakdown_cols)
-        ]
-        value_conditions = [
-            f"GROUPING(`__bd_raw_{idx}`) = 0, `__bd_raw_{idx}`"
-            for idx in range(len(breakdown_cols))
-        ]
-        grouping_sets = ", ".join(f"(`__bd_raw_{idx}`)" for idx in range(len(breakdown_cols)))
-        sql = (
-            "SELECT _breakdown_column, _breakdown_value "
-            "FROM ("
-            "SELECT "
-            f"multiIf({', '.join(branch_conditions)}, '') AS _breakdown_column, "
-            f"multiIf({', '.join(value_conditions)}, '') AS _breakdown_value, "
-            "count() AS _cnt "
-            "FROM ("
-            f"SELECT {', '.join(prepared_parts)} "
-            f"FROM ({base_query}) AS _src{where_clause}"
-            ") AS _prepared "
-            f"GROUP BY GROUPING SETS ({grouping_sets})"
-            ") "
-            # The third key is the tie-break the BaseAdapter top-N contract
-            # requires. LIMIT BY cuts each column's list at n, and ordered by
-            # count alone the engine was free to hand back either of two
-            # equally-counted values at that cut, so the same window ranked
-            # twice could keep a different set. ClickHouse compares String
-            # byte-wise, which over UTF-8 is the code-point order the contract
-            # names, so no explicit collation is needed here.
+    @override
+    def _top_values_per_column(self, counted: str, limit: int) -> str:
+        # The value is the tie-break the BaseAdapter top-N contract requires.
+        # ClickHouse compares String byte by byte, so it needs no collation.
+        return (
+            f"SELECT _breakdown_column, _breakdown_value FROM ({counted}) "
             "ORDER BY _breakdown_column, _cnt DESC, _breakdown_value "
-            f"LIMIT {int(limit)} BY _breakdown_column"
+            f"LIMIT {limit} BY _breakdown_column"
         )
-        logger.debug("CH breakdown top-values GROUPING SETS query: %s", truncate_sql(sql))
-        result = self._client.query(sql)
-        top_values: dict[str, list[str]] = {column: [] for column in breakdown_cols}
-        for column, value in result.result_rows:
-            top_values.setdefault(str(column), []).append(str(value))
-        return top_values
 
-    def get_full_breakdown(
-        self,
-        base_query: str,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None = None,
-        time_column: str | None = None,
-        time_from: datetime | None = None,
-        time_to: datetime | None = None,
-        limit: int = 50000,
-    ) -> tuple[list[str], list[str], list[str], list[tuple[object, ...]]]:
-        """Single GROUP BY ALL query: regular cols + nested-shape arrays + count().
+    @override
+    def _aggregate_where(
+        self, aggregation: MetricAggregation, measure_sql: str, condition: str
+    ) -> str:
+        """The ``-If`` variant, gated on a matching row where it would not be NULL.
 
-        The returned tuple and the row layout are stated once, on
-        :meth:`BaseAdapter.get_full_breakdown`, and deliberately not repeated here.
-        This file used to carry four hand-maintained copies of that contract and
-        three of them had drifted; this one named a 3-tuple while both the annotation
-        and the ``return`` statement below say four. PostgreSQL's override carries no
-        docstring at all for exactly this reason and never drifted.
+        Over no matching rows ``sumIf`` answers 0 and ``minIf`` / ``maxIf`` /
+        ``avgIf`` a type extreme or NaN, which would pass for a data point (see
+        the conditional aggregates section of ``BaseAdapter``).
         """
-        reg_cols = [self._validate_column(c) for c in regular_columns]
-        json_cols = [self._validate_column(c) for c in json_columns]
-        json_value_paths = json_value_paths or {}
-        json_value_names: list[str] = []
+        if aggregation is MetricAggregation.count_distinct:
+            return f"uniqExactIf({measure_sql}, {condition})"
+        aggregate = f"{aggregation.value}If({measure_sql}, {condition})"
+        return f"if({self._count_where(condition)} = 0, NULL, {aggregate})"
 
-        select_parts: list[str] = []
-        for c in reg_cols:
-            select_parts.append(f"`{c}`")
-        for c in json_cols:
-            select_parts.append(self._json_paths_expression(c))
-        for c in json_cols:
-            for path in json_value_paths.get(c, []):
-                full_path = f"{c}.{path}"
-                select_parts.append(
-                    f"toJSONString({self._json_path_expression(c, path)}) AS `{full_path}`"
-                )
-                json_value_names.append(full_path)
-        select_parts.append("count() AS _cnt")
-        where_clause = self._time_window_where_clause(time_column, time_from, time_to)
+    def _contract_text(self, field: str) -> str:
+        return f"ifNull(toString({self._field_operand(field)}), '')"
 
-        sql = (
-            f"SELECT {', '.join(select_parts)} "
-            f"FROM ({base_query}) AS _src{where_clause} "
-            f"GROUP BY ALL "
-            f"ORDER BY _cnt DESC "
-            f"LIMIT {int(limit)}"
-        )
+    def _regex_mismatch(self, value: str, pattern: str) -> str:
+        return f"NOT match({value}, {pattern})"
 
-        logger.debug("CH breakdown query: %s", truncate_sql(sql))
-        t0 = time.monotonic()
-        result = self._client.query(sql)
-        elapsed = time.monotonic() - t0
-        n_rows = len(result.result_rows)
-        logger.info(f"CH breakdown done in {elapsed:.2f}s, {n_rows} rows")
+    def _out_of_range(self, value: str, expectation: FieldContractExpectation) -> str:
+        return double_out_of_range(f"toFloat64OrNull({value})", expectation)
 
-        return reg_cols, json_cols, json_value_names, _as_rows(result.result_rows)
-
-    def get_time_bucketed_counts(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
-        time_from: datetime,
-        time_to: datetime,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        """Time-bucketed GROUP BY ALL with all columns, like get_full_breakdown.
-
-        Returned tuple and row layout: see
-        :meth:`BaseAdapter.get_time_bucketed_counts`.
-        """
-        tc = self._validate_column(time_column)
-        bucket_sql = self._bucket_expression(tc, interval)
-        reg_cols = [self._validate_column(c) for c in regular_columns]
-        json_cols = [self._validate_column(c) for c in json_columns]
-        json_value_paths = json_value_paths or {}
-
-        select_parts = [f"{bucket_sql} AS _bucket"]
-        col_names: list[str] = []
-        json_value_names: list[str] = []
-        for c in reg_cols:
-            select_parts.append(f"`{c}`")
-            col_names.append(c)
-        for c in json_cols:
-            select_parts.append(self._json_paths_expression(c))
-            col_names.append(c)
-        for c in json_cols:
-            for path in json_value_paths.get(c, []):
-                full_path = f"{c}.{path}"
-                select_parts.append(
-                    f"toJSONString({self._json_path_expression(c, path)}) AS `{full_path}`"
-                )
-                json_value_names.append(full_path)
-        select_parts.append("count() AS _cnt")
-
-        where_clause = self._time_window_where_clause(tc, time_from, time_to)
-        sql = (
-            f"SELECT {', '.join(select_parts)} "
-            f"FROM ({base_query}) AS _src{where_clause} "
-            f"GROUP BY ALL "
-            f"ORDER BY _bucket "
-            f"LIMIT {int(limit)}"
-        )
-
-        logger.debug("CH bucketed query: %s", truncate_sql(sql))
-        t0 = time.monotonic()
-        result = self._client.query(sql)
-        elapsed = time.monotonic() - t0
-        n_rows = len(result.result_rows)
-        logger.info(f"CH bucketed done in {elapsed:.2f}s, {n_rows} rows")
-
-        return col_names, json_value_names, _as_rows(result.result_rows)
-
-    def _breakdown_value_exprs(
-        self,
-        base_query: str,
-        time_column: str,
-        breakdown: str,
-        raw_expr: str,
-        time_from: datetime,
-        time_to: datetime,
-        values_limit: int | None,
-    ) -> tuple[str, str]:
-        """Build the (breakdown_value, is_other) expressions with Other folding.
-
-        Reuses the count path's top-values selection so the aggregate breakdown
-        buckets identically to get_time_bucketed_breakdown_counts_multi.
-        """
-        if values_limit is None:
-            return raw_expr, "0"
-        top_count = max(values_limit - 1, 0)
-        top_values = self._top_breakdown_values_multi(
-            base_query,
-            time_column,
-            [breakdown],
-            time_from,
-            time_to,
-            top_count,
-        ).get(breakdown, [])
-        if not top_values:
-            return "'Other'", "1"
-        quoted = ", ".join(self._quote_string(value) for value in top_values)
-        in_values = f"{raw_expr} IN ({quoted})"
-        return f"if({in_values}, {raw_expr}, 'Other')", f"if({in_values}, 0, 1)"
-
-    def _spec_aggregate_sql(self, spec: AggregateSpec) -> str:
-        """Build one (optionally conditional) aggregate fragment for a spec.
-
-        With no ``filter_sql`` this is the plain ``build_aggregate_sql`` fragment
-        (``count(*)`` / ``sum(m)`` / ``avg(m)`` / ``min(m)`` / ``max(m)`` /
-        ``count(DISTINCT m)``).
-        When ``filter_sql`` is set, the aggregate becomes a ClickHouse conditional
-        ``-If`` variant (``countIf`` / ``sumIf`` / ``avgIf`` / ``minIf`` /
-        ``maxIf`` / ``uniqExactIf``) so specs with different filters share one
-        scan. ``filter_sql`` is a pre-validated boolean fragment injected as-is,
-        the same trust model as the single-metric row-filter path.
-
-        Each conditional aggregate is wrapped in ``if(countIf(cond) = 0, NULL,
-        ...)`` so a bucket with rows but none matching ``cond`` reads as NULL
-        (absent) for that key. This is required for value-identity with the
-        metric preview, whose filtered scan emits no row at all for such a
-        bucket: ClickHouse ``-If`` functions instead return the numeric default
-        (``countIf``/``sumIf`` -> 0) or a type extreme/NaN (``minIf``/``maxIf``/
-        ``avgIf``) for empty groups, none of which is NULL. The count sentinel
-        also preserves a genuine aggregate of 0 (e.g. ``sumIf`` over rows that
-        net to zero, or ``uniqExactIf`` over matching rows whose measure is NULL
-        throughout) because the bucket still has matching rows.
-
-        That last clause is the shared rule, not a ClickHouse detail: the gate
-        counts ROWS, never the aggregate. It is stated once on
-        :class:`~tripl.core.adapters.base.BaseAdapter`, and the other three
-        adapters now gate the same way — PostgreSQL and BigQuery used to test a
-        filtered ``count(DISTINCT m)`` for 0, which is also what an all-NULL
-        measure over real rows returns.
-        """
-        agg = coerce_aggregation(spec.aggregation)
-        measure_sql: str | None = None
-        if spec.column is not None:
-            measure_sql = f"`{validate_measure_column(spec.column, self._allowed_columns)}`"
-
-        if not spec.filter_sql:
-            return build_aggregate_sql(agg, measure_sql)
-
-        cond = spec.filter_sql
-        if agg is MetricAggregation.count:
-            inner = f"countIf({cond})"
-        elif agg is MetricAggregation.count_distinct:
-            if not measure_sql:
-                msg = f"Aggregation {agg.value!r} requires a measure column"
-                raise ValueError(msg)
-            inner = f"uniqExactIf({measure_sql}, {cond})"
-        else:
-            if not measure_sql:
-                msg = f"Aggregation {agg.value!r} requires a measure column"
-                raise ValueError(msg)
-            # sum/avg/min/max map their enum value onto the conditional -If variant.
-            inner = f"{agg.value}If({measure_sql}, {cond})"
-        return f"if(countIf({cond}) = 0, NULL, {inner})"
-
-    def build_time_bucketed_multi_aggregate_sql(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        specs: list[AggregateSpec],
-        time_from: datetime,
-        time_to: datetime,
-        *,
-        limit: int = 100000,
-    ) -> tuple[list[str], str]:
-        """Build the many-aggregate statement without executing it.
-
-        One (optionally conditional) aggregate column per spec, aliased by
-        ``spec.key``.
-        """
-        tc = self._validate_column(time_column)
-        bucket_sql = self._bucket_expression(tc, interval)
-
-        select_parts = [f"{bucket_sql} AS _bucket"]
-        col_names: list[str] = ["bucket"]
-        for spec in specs:
-            select_parts.append(
-                f"{self._spec_aggregate_sql(spec)} AS `{self._validate_alias(spec.key)}`"
-            )
-            col_names.append(spec.key)
-
-        where_clause = self._time_window_where_clause(tc, time_from, time_to)
-        sql = (
-            f"SELECT {', '.join(select_parts)} "
-            f"FROM ({base_query}) AS _src{where_clause} "
-            f"GROUP BY _bucket "
-            f"ORDER BY _bucket "
-            f"LIMIT {int(limit)}"
-        )
-        return col_names, sql
-
-    def get_time_bucketed_multi_aggregate(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        specs: list[AggregateSpec],
-        time_from: datetime,
-        time_to: datetime,
-        *,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[tuple[object, ...]]]:
-        """Many bucketed aggregates from ONE source scan."""
-        col_names, sql = self.build_time_bucketed_multi_aggregate_sql(
-            base_query,
-            time_column,
-            interval,
-            specs,
-            time_from,
-            time_to,
-            limit=limit,
-        )
-
-        logger.debug("CH bucketed multi-aggregate query: %s", truncate_sql(sql))
-        t0 = time.monotonic()
-        result = self._client.query(sql)
-        elapsed = time.monotonic() - t0
-        n_rows = len(result.result_rows)
-        logger.info("CH bucketed multi-aggregate done in %.2fs, %s rows", elapsed, n_rows)
-
-        return col_names, _as_rows(result.result_rows)
-
-    def get_time_bucketed_multi_aggregate_breakdown(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        breakdown_column: str,
-        specs: list[AggregateSpec],
-        time_from: datetime,
-        time_to: datetime,
-        *,
-        values_limit: int | None = None,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[tuple[object, ...]]]:
-        """Many bucketed aggregates grouped by one breakdown column, ONE scan.
-
-        One row per (bucket, folded value), never one per raw value behind
-        ``'Other'``, then one aggregate column per spec.
-        """
-        tc = self._validate_column(time_column)
-        bucket_sql = self._bucket_expression(tc, interval)
-        breakdown = self._validate_column(breakdown_column)
-
-        raw_expr = self._string_value_expression(breakdown)
-        breakdown_expr, is_other_expr = self._breakdown_value_exprs(
-            base_query,
-            time_column,
-            breakdown,
-            raw_expr,
-            time_from,
-            time_to,
-            values_limit,
-        )
-
-        select_parts = [
-            f"{bucket_sql} AS _bucket",
-            f"{breakdown_expr} AS _breakdown_value",
-            f"{is_other_expr} AS _is_other",
-        ]
-        col_names: list[str] = ["bucket", "breakdown_value", "is_other"]
-        for spec in specs:
-            select_parts.append(
-                f"{self._spec_aggregate_sql(spec)} AS `{self._validate_alias(spec.key)}`"
-            )
-            col_names.append(spec.key)
-
-        where_clause = self._time_window_where_clause(tc, time_from, time_to)
-        sql = (
-            f"SELECT {', '.join(select_parts)} "
-            f"FROM ({base_query}) AS _src{where_clause} "
-            f"GROUP BY ALL "
-            f"ORDER BY _bucket, _breakdown_value "
-            f"LIMIT {int(limit)}"
-        )
-
-        logger.debug(
-            "CH bucketed multi-aggregate breakdown query for %s: %s", breakdown, truncate_sql(sql)
-        )
-        t0 = time.monotonic()
-        result = self._client.query(sql)
-        elapsed = time.monotonic() - t0
-        n_rows = len(result.result_rows)
-        logger.info("CH bucketed multi-aggregate breakdown done in %.2fs, %s rows", elapsed, n_rows)
-
-        return col_names, _as_rows(result.result_rows)
-
-    def get_time_bucketed_breakdown_counts_multi(
-        self,
-        base_query: str,
-        time_column: str,
-        interval: str,
-        breakdown_columns: list[str],
-        regular_columns: list[str],
-        json_columns: list[str],
-        json_value_paths: dict[str, list[str]] | None,
-        time_from: datetime,
-        time_to: datetime,
-        values_limit: int | None = None,
-        limit: int = 100000,
-    ) -> tuple[list[str], list[str], list[tuple[object, ...]]]:
-        """Time-bucketed GROUPING SETS query for independent breakdown columns.
-
-        All event matching columns stay in every grouping set so rows can still
-        be mapped to catalog events after ClickHouse has done the counting.
-        """
-        if not breakdown_columns:
-            return [], [], []
-
-        tc = self._validate_column(time_column)
-        bucket_sql = self._bucket_expression(tc, interval)
-        reg_cols = [self._validate_column(c) for c in regular_columns]
-        json_cols = [self._validate_column(c) for c in json_columns]
-        breakdown_cols = [self._validate_breakdown_field(c) for c in breakdown_columns]
-        invalid_breakdown_cols = [
-            column
-            for column in breakdown_cols
-            if not is_breakdown_field_of(column, reg_cols, json_cols)
-        ]
-        if invalid_breakdown_cols:
-            msg = (
-                "Breakdown columns must be scalar columns or properties of a JSON column: "
-                f"{', '.join(invalid_breakdown_cols)}"
-            )
-            raise ValueError(msg)
-
-        json_value_paths = json_value_paths or {}
-        top_values_by_column: dict[str, list[str]] | None = None
-        if values_limit is not None:
-            top_count = max(values_limit - 1, 0)
-            top_values_by_column = self._top_breakdown_values_multi(
-                base_query,
-                time_column,
-                breakdown_cols,
-                time_from,
-                time_to,
-                top_count,
-            )
-
-        prepared_parts = [f"{bucket_sql} AS _bucket"]
-        col_names: list[str] = []
-        json_value_names: list[str] = []
-        for c in reg_cols:
-            prepared_parts.append(f"`{c}` AS `{c}`")
-            col_names.append(c)
-        for c in json_cols:
-            prepared_parts.append(f"{self._json_paths_expression(c)} AS `{c}`")
-            col_names.append(c)
-        for c in json_cols:
-            for path in json_value_paths.get(c, []):
-                full_path = f"{c}.{path}"
-                prepared_parts.append(
-                    f"toJSONString({self._json_path_expression(c, path)}) AS `{full_path}`"
-                )
-                json_value_names.append(full_path)
-
-        grouping_columns = [f"`{name}`" for name in [*reg_cols, *json_cols, *json_value_names]]
-        breakdown_label_conditions: list[str] = []
-        breakdown_value_conditions: list[str] = []
-        breakdown_other_conditions: list[str] = []
-        grouping_sets: list[str] = []
-
-        for idx, column in enumerate(breakdown_cols):
-            raw_expr = self._field_value_expression(column)
-            value_alias = f"__bd_value_{idx}"
-            other_alias = f"__bd_other_{idx}"
-            top_values = (
-                None if top_values_by_column is None else top_values_by_column.get(column, [])
-            )
-            if top_values is None:
-                breakdown_expr = raw_expr
-                is_other_expr = "0"
-            elif top_values:
-                quoted_values = ", ".join(self._quote_string(value) for value in top_values)
-                in_values = f"{raw_expr} IN ({quoted_values})"
-                breakdown_expr = f"if({in_values}, {raw_expr}, 'Other')"
-                is_other_expr = f"if({in_values}, 0, 1)"
-            else:
-                breakdown_expr = "'Other'"
-                is_other_expr = "1"
-
-            prepared_parts.append(f"{breakdown_expr} AS `{value_alias}`")
-            prepared_parts.append(f"{is_other_expr} AS `{other_alias}`")
-            grouping_check = f"GROUPING(`{value_alias}`) = 0"
-            breakdown_label_conditions.append(f"{grouping_check}, {self._quote_string(column)}")
-            breakdown_value_conditions.append(f"{grouping_check}, `{value_alias}`")
-            breakdown_other_conditions.append(f"{grouping_check}, `{other_alias}`")
-            grouping_sets.append(
-                "("
-                + ", ".join(
-                    [
-                        "`_bucket`",
-                        f"`{value_alias}`",
-                        f"`{other_alias}`",
-                        *grouping_columns,
-                    ]
-                )
-                + ")"
-            )
-
-        select_parts = [
-            "`_bucket`",
-            f"multiIf({', '.join(breakdown_label_conditions)}, '') AS _breakdown_column",
-            f"multiIf({', '.join(breakdown_value_conditions)}, '') AS _breakdown_value",
-            f"multiIf({', '.join(breakdown_other_conditions)}, 0) AS _is_other",
-            *grouping_columns,
-            "count() AS _cnt",
-        ]
-
-        where_clause = self._time_window_where_clause(tc, time_from, time_to)
-        sql = (
-            f"SELECT {', '.join(select_parts)} "
-            "FROM ("
-            f"SELECT {', '.join(prepared_parts)} "
-            f"FROM ({base_query}) AS _src{where_clause}"
-            ") AS _prepared "
-            f"GROUP BY GROUPING SETS ({', '.join(grouping_sets)}) "
-            "ORDER BY _bucket, _breakdown_column, _breakdown_value "
-            f"LIMIT {int(limit)}"
-        )
-
-        logger.debug(
-            "CH bucketed breakdown GROUPING SETS query for %s: %s",
-            ", ".join(breakdown_cols),
-            truncate_sql(sql),
-        )
-        t0 = time.monotonic()
-        result = self._client.query(sql)
-        elapsed = time.monotonic() - t0
-        n_rows = len(result.result_rows)
-        logger.info("CH bucketed breakdown GROUPING SETS done in %.2fs, %s rows", elapsed, n_rows)
-
-        return col_names, json_value_names, _as_rows(result.result_rows)
+    @override
+    def _contract_sample(self, value: str | None, bad: str) -> str:
+        return f"anyIf({value or "'<NULL>'"}, {bad})"

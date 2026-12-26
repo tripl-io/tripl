@@ -3,12 +3,14 @@
 The rules are ``core.plan_validation``; this module only loads the plan they
 read, and loads it once per request whatever the batch size:
 
-1. event types of the branch, each with its governing naming rule (resolved the
-   way the event-type listing resolves it, through the main counterpart for a
-   branch copy) and its field definitions;
-2. every event of the branch as ``(id, type, name, identity, status)`` columns
-   only, never the ORM rows with their eager field/meta/tag collections;
-3. the branch's variables and their allowed values.
+1. ``live_plan_payload``: the branch's event types with their field
+   definitions, its events as plain columns (never the ORM rows with their eager
+   field/meta/tag collections) and its variables, spelled as a revision spells
+   them;
+2. ``pinned_plan_snapshot``: that payload as the ``PlanSnapshot`` the rules
+   read, each type with its governing naming rule (resolved the way the
+   event-type listing resolves it, through the main counterpart for a branch
+   copy).
 
 Then every item is resolved to an event, and ONLY for the events actually hit
 are the stored field values and per-event variable overrides loaded, in
@@ -18,8 +20,8 @@ The pure work (building the identity indexes, resolving and checking every
 item) is CPU-bound over up to 5000 items, so it runs in a worker thread and
 never blocks the event loop; only the queries stay on it.
 
-``?revision=`` validates against a stored plan revision instead of the live
-rows (``pinned_plan_snapshot``): the event types, their fields and contracts,
+``?revision=`` validates against a stored plan revision, whose payload takes the
+live one's place: the event types, their fields and contracts,
 the events, their field values, the variables and their per-event overrides
 all come from the revision's payload, so the same calls get the same verdicts
 whatever the plan has become since. Two inputs are NOT in a revision and stay
@@ -38,7 +40,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -83,6 +85,7 @@ from tripl.schemas.plan_validation import (
 )
 from tripl.services.plan_branch_merged_plan_service import MergedPlan, merged_plan
 from tripl.services.plan_branch_service import resolve_branch_id
+from tripl.services.plan_entity_columns import serialize
 from tripl.services.plan_revision_service import (
     load_revision,
     plan_snapshot_hash,
@@ -120,21 +123,21 @@ async def validate_plan(
             merged = await merged_plan(session, project_id, resolved_branch)
             plan = PlanValidationPlan(merged_with_main=merged_report(merged))
             payload = merged_payload = merged.payload
-        if payload is not None:
-            snapshot = await pinned_plan_snapshot(session, project_id=project_id, payload=payload)
-        else:
-            snapshot = await load_plan_snapshot(
-                session, project_id=project_id, branch_id=resolved_branch
-            )
     else:
         revision = await load_revision(session, project_id, revision_id)
         payload = with_snapshot_defaults(revision.payload or {})
-        snapshot = await pinned_plan_snapshot(session, project_id=project_id, payload=payload)
         plan = PlanValidationPlan(
             revision=revision.id,
             plan_hash=plan_snapshot_hash(payload),
             created_at=revision.created_at,
         )
+    snapshot = await pinned_plan_snapshot(
+        session,
+        project_id=project_id,
+        payload=payload
+        if payload is not None
+        else await live_plan_payload(session, project_id=project_id, branch_id=resolved_branch),
+    )
 
     items = [
         ValidationItem(
@@ -299,79 +302,58 @@ def _check_all(
     ]
 
 
-async def load_plan_snapshot(
+async def live_plan_payload(
     session: AsyncSession, *, project_id: uuid.UUID, branch_id: uuid.UUID
-) -> PlanSnapshot:
-    type_rows = list(
-        (
-            await session.execute(
-                select(EventType)
-                .where(EventType.project_id == project_id, EventType.branch_id == branch_id)
-                .order_by(EventType.order, EventType.created_at)
+) -> dict[str, Any]:
+    """The branch as a revision spells it, minus what each event holds.
+
+    ``pinned_plan_snapshot`` reads it as it reads a revision's payload. Field
+    values and overrides are left to ``load_event_contexts``: a full snapshot
+    would load them for every event of the catalog to check a handful, and a
+    payload names an override's event by type and name, which two events may share.
+    """
+    type_rows = (
+        await session.scalars(
+            select(EventType).where(
+                EventType.project_id == project_id, EventType.branch_id == branch_id
             )
         )
-        .scalars()
-        .all()
-    )
-    configs_by_type = await load_governing_scan_configs_by_type(
-        session, project_id=project_id, event_type_ids=[et.id for et in type_rows]
-    )
-    types_by_name = {
-        et.name: PlanEventType(
-            id=et.id,
-            name=et.name,
-            name_format=governing_name_format(configs_by_type.get(et.id, [])),
-            fields={fd.name: _plan_field(fd) for fd in et.field_definitions},
-        )
-        for et in type_rows
-    }
-
+    ).all()
     event_rows = (
         await session.execute(
-            select(Event.id, Event.event_type_id, Event.name, Event.source_name, Event.status)
-            .where(Event.project_id == project_id, Event.branch_id == branch_id)
-            .order_by(Event.order, Event.created_at, Event.id)
-        )
-    ).all()
-    events = [
-        PlanEvent(
-            id=row.id,
-            event_type_id=row.event_type_id,
-            name=row.name,
-            # The scan identity, or the name a row without one would adopt
-            # (``_event_identity.index_events_by_identity``).
-            identity=row.source_name if row.source_name is not None else row.name,
-            status=str(row.status),
-        )
-        for row in event_rows
-    ]
-
-    variable_rows = (
-        await session.execute(
             select(
-                Variable.id,
-                Variable.name,
-                Variable.source_name,
-                Variable.bindings,
-                Variable.allowed_values,
-                Variable.variable_type,
-                Variable.json_schema,
+                Event.id,
+                Event.origin_id,
+                Event.event_type_id,
+                Event.name,
+                Event.source_name,
+                Event.description,
+                Event.status,
+                Event.order,
+            ).where(Event.project_id == project_id, Event.branch_id == branch_id)
+        )
+    ).mappings()
+    variable_rows = (
+        await session.scalars(
+            select(Variable).where(
+                Variable.project_id == project_id, Variable.branch_id == branch_id
             )
-            .where(Variable.project_id == project_id, Variable.branch_id == branch_id)
-            .order_by(Variable.name, Variable.id)
         )
     ).all()
-    variable_allowed, variable_tokens, variable_types = _variable_maps(variable_rows)
-
-    # Building the identity indexes sorts every identity: off the event loop.
-    return await asyncio.to_thread(
-        PlanSnapshot,
-        types_by_name=types_by_name,
-        events=events,
-        variable_allowed=variable_allowed,
-        variable_tokens=variable_tokens,
-        variable_types=variable_types,
-    )
+    return {
+        "event_types": [
+            {
+                "id": et.id,
+                **serialize("event_type", et),
+                "field_definitions": [
+                    serialize("field_definition", fd) for fd in et.field_definitions
+                ],
+            }
+            for et in type_rows
+        ],
+        "events": [dict(row) for row in event_rows],
+        "variables": [{"id": v.id, **serialize("variable", v)} for v in variable_rows],
+    }
 
 
 def _variable_maps(
@@ -406,19 +388,21 @@ def _variable_maps(
     return variable_allowed, variable_tokens, variable_types
 
 
-def _uuid(value: Any) -> uuid.UUID | None:
+def payload_uuid(value: Any) -> uuid.UUID | None:
+    if isinstance(value, uuid.UUID):
+        return value
     try:
         return uuid.UUID(str(value))
     except ValueError:
         return None
 
 
-def _dicts(value: Any) -> list[dict[str, Any]]:
+def payload_dicts(value: Any) -> list[dict[str, Any]]:
     return [entry for entry in value if isinstance(entry, dict)] if isinstance(value, list) else []
 
 
 def _pinned_variables(payload: Mapping[str, Any]) -> list[SimpleNamespace]:
-    """The revision's variables as the rows ``_variable_maps`` reads, in its order."""
+    """The payload's variables as the rows ``_variable_maps`` reads, in its order."""
     rows = [
         SimpleNamespace(
             id=variable_id,
@@ -428,21 +412,13 @@ def _pinned_variables(payload: Mapping[str, Any]) -> list[SimpleNamespace]:
             allowed_values=raw.get("allowed_values") or [],
             variable_type=raw.get("variable_type"),
             json_schema=raw.get("json_schema"),
-            overrides=_dicts(raw.get("event_value_overrides")),
+            overrides=payload_dicts(raw.get("event_value_overrides")),
         )
-        for raw in _dicts(payload.get("variables"))
-        if (variable_id := _uuid(raw.get("id"))) is not None
+        for raw in payload_dicts(payload.get("variables"))
+        if (variable_id := payload_uuid(raw.get("id"))) is not None
     ]
-    # The live query's order: by name, then id.
+    # The scan's order (``VariableIndex``): the first by name wins a token.
     return sorted(rows, key=lambda row: (row.name, row.id))
-
-
-def _pinned_type_order(type_id: uuid.UUID, raw: Mapping[str, Any]) -> Any:
-    return (raw.get("order") or 0, str(raw.get("name") or ""))
-
-
-def _pinned_event_order(event_id: uuid.UUID, raw: Mapping[str, Any]) -> Any:
-    return (raw.get("order") or 0, str(event_id))
 
 
 async def pinned_plan_snapshot(
@@ -450,27 +426,23 @@ async def pinned_plan_snapshot(
     *,
     project_id: uuid.UUID,
     payload: Mapping[str, Any],
-    type_order: Callable[[uuid.UUID, Mapping[str, Any]], Any] = _pinned_type_order,
-    event_order: Callable[[uuid.UUID, Mapping[str, Any]], Any] = _pinned_event_order,
 ) -> PlanSnapshot:
-    """``load_plan_snapshot`` read from a revision's payload instead of the live rows.
+    """The plan a payload describes: a revision's, a merged plan's or the live rows'.
 
     The naming rule is the one thing taken from today: it is the scan config's,
     not the plan's, and no revision stores it. It is looked up by the event
     type's id, so a type deleted since has none, as a type no config names has.
 
-    A payload holds no creation time, the live read's tie-break between rows
-    at one ``order``: by default a type ties by name and an event by id.
-    ``type_order`` / ``event_order`` replace those sort keys (given the row's
-    id and its payload entry) for a reader that can do better.
+    Rows at one ``order`` go by name. Two events may share that too: the main
+    event decides then, so a branch lists its copies as main lists its own.
     """
     raw_types = sorted(
         (
             (type_id, raw)
-            for raw in _dicts(payload.get("event_types"))
-            if (type_id := _uuid(raw.get("id"))) is not None
+            for raw in payload_dicts(payload.get("event_types"))
+            if (type_id := payload_uuid(raw.get("id"))) is not None
         ),
-        key=lambda pair: type_order(pair[0], pair[1]),
+        key=lambda pair: (pair[1].get("order") or 0, str(pair[1].get("name") or "")),
     )
     configs_by_type = await load_governing_scan_configs_by_type(
         session, project_id=project_id, event_type_ids=[type_id for type_id, _ in raw_types]
@@ -490,7 +462,7 @@ async def pinned_plan_snapshot(
                     min_value=fd.get("contract_min_value"),
                     max_value=fd.get("contract_max_value"),
                 )
-                for fd in _dicts(raw.get("field_definitions"))
+                for fd in payload_dicts(raw.get("field_definitions"))
             },
         )
         for type_id, raw in raw_types
@@ -498,11 +470,15 @@ async def pinned_plan_snapshot(
     raw_events = sorted(
         (
             (event_id, type_id, raw)
-            for raw in _dicts(payload.get("events"))
-            if (event_id := _uuid(raw.get("id"))) is not None
-            and (type_id := _uuid(raw.get("event_type_id"))) is not None
+            for raw in payload_dicts(payload.get("events"))
+            if (event_id := payload_uuid(raw.get("id"))) is not None
+            and (type_id := payload_uuid(raw.get("event_type_id"))) is not None
         ),
-        key=lambda row: event_order(row[0], row[2]),
+        key=lambda row: (
+            row[2].get("order") or 0,
+            str(row[2].get("name") or ""),
+            str(row[2].get("origin_id") or row[0]),
+        ),
     )
     events = [
         PlanEvent(
@@ -533,7 +509,7 @@ def pinned_event_contexts(
     *,
     variable_tokens: Mapping[uuid.UUID, tuple[str, ...]],
 ) -> dict[uuid.UUID, EventContext]:
-    """``load_event_contexts`` read from a revision's payload.
+    """``load_event_contexts`` for a plan that exists only as a payload.
 
     A revision keys an override by its event's type and name, not its id, so
     the matched events are looked up by that pair.
@@ -543,14 +519,14 @@ def pinned_event_contexts(
         return {}
     values: dict[uuid.UUID, dict[str, str]] = {}
     by_name: dict[tuple[str, str], uuid.UUID] = {}
-    for raw in _dicts(payload.get("events")):
-        event_id = _uuid(raw.get("id"))
+    for raw in payload_dicts(payload.get("events")):
+        event_id = payload_uuid(raw.get("id"))
         if event_id is None or event_id not in wanted:
             continue
         by_name[(str(raw.get("event_type_name") or ""), str(raw.get("name") or ""))] = event_id
         values[event_id] = {
             str(entry.get("field_name") or ""): str(entry.get("value") or "")
-            for entry in _dicts(raw.get("field_values"))
+            for entry in payload_dicts(raw.get("field_values"))
         }
     overrides: dict[uuid.UUID, dict[str, tuple[str, ...]]] = defaultdict(dict)
     required_tokens: dict[uuid.UUID, set[str]] = defaultdict(set)
@@ -580,18 +556,6 @@ def pinned_event_contexts(
         )
         for event_id in sorted(wanted)
     }
-
-
-def _plan_field(fd: FieldDefinition) -> PlanField:
-    return PlanField(
-        name=fd.name,
-        field_type=str(fd.field_type),
-        is_required=bool(fd.is_required),
-        enum_options=tuple(str(option) for option in fd.enum_options or []),
-        regex=fd.contract_regex or None,
-        min_value=fd.contract_min_value,
-        max_value=fd.contract_max_value,
-    )
 
 
 async def load_event_contexts(

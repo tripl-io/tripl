@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from tripl.core.adapters.base import ColumnInfo, SchemaColumn, SchemaTable
+from tripl.core.adapters.base import ColumnInfo
 from tripl.core.adapters.dialect_sql_adapter import ValueBinder
 from tripl.core.adapters.errors import WarehouseCapabilityError
 from tripl.core.adapters.snowflake_expr import SnowflakeExpressions
@@ -13,7 +13,6 @@ from tripl.core.adapters.snowflake_sql import (
     object_name,
     type_name_of,
 )
-from tripl.core.adapters.sql_common import SCHEMA_QUERY_TIMEOUT_SECONDS, SCHEMA_ROW_LIMIT
 
 # Snowflake's error numbers for a statement that was cancelled (the driver's own
 # deadline cancels it) and for one that hit STATEMENT_TIMEOUT_IN_SECONDS.
@@ -82,7 +81,6 @@ class SnowflakeAdapter(SnowflakeExpressions):
     def __init__(
         self,
         host: str,
-        port: int,  # always 443: Snowflake is reached over HTTPS
         database: str,
         username: str = "",
         password: str = "",
@@ -94,9 +92,7 @@ class SnowflakeAdapter(SnowflakeExpressions):
         schema: str | None = None,
         schema_allowlist: list[str] | None = None,
         timeout_seconds: int | None = None,
-        **kwargs: object,
     ) -> None:
-        del port, kwargs
         if not account or not host:
             raise WarehouseCapabilityError("Snowflake: the account identifier is required")
         if not warehouse:
@@ -259,31 +255,11 @@ class SnowflakeAdapter(SnowflakeExpressions):
         ordered.extend(sorted({s for s in self._schema_allowlist if s != self._schema}))
         return ordered
 
-    def get_schema_tables(self) -> list[SchemaTable]:
-        """Tables and columns of the default schema plus the allowlisted ones.
-
-        One statement over the database's ``INFORMATION_SCHEMA.COLUMNS``, which
-        Snowflake already filters to what the role may see, so a schema it cannot
-        read is simply absent rather than a failed browse. Tables in the default
-        schema keep their bare name; others are ``schema.table``.
-        """
+    def _schema_rows(self) -> list[tuple[object, ...]]:
         if not self._database:
             raise WarehouseCapabilityError("Snowflake: no database configured")
-        params = Params()
-        default_key = _schema_key(self._schema)
-        markers = ", ".join(params.bind(_schema_key(s)) for s in self._schemas_in_scope())
-        sql = (
-            "SELECT table_schema, table_name, column_name, data_type "
-            f"FROM {object_name(self._database)}.INFORMATION_SCHEMA.COLUMNS "
-            f"WHERE table_schema IN ({markers}) "
-            f"ORDER BY table_schema, table_name, ordinal_position LIMIT {SCHEMA_ROW_LIMIT}"
+        return self._information_schema_rows(
+            f"{object_name(self._database)}.INFORMATION_SCHEMA.COLUMNS",
+            [_schema_key(schema) for schema in self._schemas_in_scope()],
+            _schema_key(self._schema),
         )
-        _, rows = self._run(sql, params, timeout_cap=SCHEMA_QUERY_TIMEOUT_SECONDS)
-        columns_by_table: dict[str, list[SchemaColumn]] = {}
-        for table_schema, table_name, column_name, data_type in rows:
-            bare = str(table_name)
-            qualified = bare if str(table_schema) == default_key else f"{table_schema}.{bare}"
-            columns_by_table.setdefault(qualified, []).append(
-                SchemaColumn(name=str(column_name), data_type=str(data_type))
-            )
-        return [SchemaTable(name=name, columns=cols) for name, cols in columns_by_table.items()]

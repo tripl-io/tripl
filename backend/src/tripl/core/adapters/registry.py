@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from tripl.core.adapters.base import BaseAdapter
 from tripl.crypto import decrypt_value
@@ -185,31 +185,12 @@ def _build_clickhouse(ds: DataSource, password: str) -> BaseAdapter:
     )
 
 
-def _build_postgres(ds: DataSource, password: str) -> BaseAdapter:
-    from tripl.core.adapters.postgres import PostgresAdapter
-
-    return _build_libpq(PostgresAdapter, ds, password)
-
-
-def _build_greenplum(ds: DataSource, password: str) -> BaseAdapter:
-    from tripl.core.adapters.greenplum import GreenplumAdapter
-
-    return _build_libpq(GreenplumAdapter, ds, password)
-
-
-def _build_redshift(ds: DataSource, password: str) -> BaseAdapter:
-    from tripl.core.adapters.redshift import RedshiftAdapter
-
-    return _build_libpq(RedshiftAdapter, ds, password)
-
-
-def _build_libpq(
-    adapter_class: type[PostgresAdapter], ds: DataSource, password: str
-) -> BaseAdapter:
+def _build_libpq(ds: DataSource, password: str) -> BaseAdapter:
     """A PostgreSQL-protocol adapter: PostgreSQL, Greenplum or Redshift."""
+    cls = cast("type[PostgresAdapter]", adapter_class(ds.db_type))
     settings = PostgresSettings.model_validate(_stored_settings(ds))
 
-    return adapter_class(
+    return cls(
         host=ds.host,
         # libpq connects to hostaddr and keeps host for TLS verification.
         hostaddr=vetted_address(ds),
@@ -238,9 +219,7 @@ def _build_bigquery(ds: DataSource, password: str) -> BaseAdapter:
 
     return BigQueryAdapter(
         host=ds.host,
-        port=ds.port,
         database=ds.database_name,
-        username=ds.username,
         password=password,
         location=settings.location,
         # BigQuery used to get no deadline at all: a stuck job could hold a worker
@@ -271,7 +250,6 @@ def _build_databricks(ds: DataSource, password: str) -> BaseAdapter:
 
     return DatabricksAdapter(
         host=ds.host,
-        port=443,
         database=ds.database_name,
         username=ds.username,
         password=password,
@@ -299,7 +277,6 @@ def _build_snowflake(ds: DataSource, password: str) -> BaseAdapter:
 
     return SnowflakeAdapter(
         host=target.hostname,
-        port=443,
         database=ds.database_name,
         username=ds.username,
         password=password,
@@ -348,8 +325,6 @@ def _build_athena(ds: DataSource, password: str) -> BaseAdapter:
     _public_or_refuse(endpoint.hostname, 443)
 
     return AthenaAdapter(
-        host=endpoint.hostname,
-        port=443,
         database=ds.database_name,
         username=ds.username,
         password=password,
@@ -386,9 +361,9 @@ def _build_demo(ds: DataSource, password: str) -> BaseAdapter:
 
 
 register_adapter("clickhouse", _build_clickhouse, "clickhouse.ClickHouseAdapter")
-register_adapter("postgres", _build_postgres, "postgres.PostgresAdapter")
-register_adapter("greenplum", _build_greenplum, "greenplum.GreenplumAdapter")
-register_adapter("redshift", _build_redshift, "redshift.RedshiftAdapter")
+register_adapter("postgres", _build_libpq, "postgres.PostgresAdapter")
+register_adapter("greenplum", _build_libpq, "greenplum.GreenplumAdapter")
+register_adapter("redshift", _build_libpq, "redshift.RedshiftAdapter")
 register_adapter("bigquery", _build_bigquery, "bigquery.BigQueryAdapter")
 register_adapter("databricks", _build_databricks, "databricks.DatabricksAdapter")
 register_adapter("snowflake", _build_snowflake, "snowflake.SnowflakeAdapter")

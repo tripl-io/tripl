@@ -58,7 +58,6 @@ def new_adapter() -> DatabricksAdapter:
         unavailable(f"missing {', '.join(missing)}")
     return DatabricksAdapter(
         host=host,
-        port=443,
         database=catalog,
         username=client_id,
         password=token,

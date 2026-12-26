@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -40,14 +40,14 @@ from tripl.services._plan_branch_merge_fields import (
 from tripl.services._plan_branch_merge_photos import apply_photos
 from tripl.services._plan_branch_merge_state import MergeContext, MergedEvents
 from tripl.services._plan_branch_merge_variables import apply_value_overrides, apply_variables
-from tripl.services._plan_branch_sides import require_complete_base
+from tripl.services._plan_branch_sides import Sides, read_base, read_sides, require_complete_base
+from tripl.services._plan_branch_three_way_model import ThreeWay
 from tripl.services.event_photo_service import BlobRef, delete_unreferenced_blobs
 from tripl.services.event_type_owner_service import load_owner_user_ids
 from tripl.services.plan_branch_conflicts import (
     _entity_changed,
-    _field_conflicts_event_type,
-    load_current_choices,
-    merge_blocking_conflicts,
+    merge_refusals,
+    plan_with_choices,
 )
 from tripl.services.plan_branch_service import (
     _reject_main,
@@ -55,11 +55,11 @@ from tripl.services.plan_branch_service import (
     _to_detail,
     ensure_main_branch_id,
 )
+from tripl.services.plan_branch_update_service import rebase_onto_main
 from tripl.services.plan_entity_columns import CONFLICT_KEYS
 from tripl.services.plan_revision_service import (
     build_plan_snapshot,
     plan_snapshot_hash,
-    with_snapshot_defaults,
 )
 from tripl.services.project_branch_settings_service import read_branch_merge_policy
 from tripl.services.project_links import project_link
@@ -268,7 +268,6 @@ async def _apply_merge(
     main_branch_id: uuid.UUID,
     branch_id: uuid.UUID,
     *,
-    resolutions: dict[tuple[str, str, str], str] | None = None,
     base_payload: dict[str, Any] | None = None,
 ) -> frozenset[BlobRef]:
     """Apply the branch's plan onto main with upsert-by-natural-key.
@@ -277,12 +276,9 @@ async def _apply_merge(
     runtime rows linked by id (metrics, photos, alerts) survive the merge.
     Each entity and child collection is applied only when the branch changed it
     from the recorded base. This preserves one-sided main edits and deletions;
-    conflict detection rejects divergent edits before this function runs.
-
-    ``resolutions`` maps (entity_type, name, field) -> "ours" | "theirs" and
-    is honored for event_type metadata fields: "ours" keeps main's current
-    value for that field instead of taking the branch's. Defaults to "theirs"
-    (branch wins) when no resolution is supplied.
+    ``merge_branch`` lets no divergent edit through to here: one without a
+    choice is refused, and one with a choice is settled on the branch first
+    (``_commit_merged_plan``).
 
     ``MAIN_WINS_FIELDS`` (catalog ``order``) are the exception on every entity:
     where main moved the value off the base too, or both sides added the row,
@@ -313,7 +309,6 @@ async def _apply_merge(
         project_id=project_id,
         main_branch_id=main_branch_id,
         branch_id=branch_id,
-        resolutions=resolutions or {},
         base_payload=base_payload or {},
         branch_origins_complete=branch_origins_complete,
         branch_snapshot_payload=branch_snapshot_payload,
@@ -504,11 +499,7 @@ async def assign_owner_reviewers_for_branch(
     """
     main_branch_id = await ensure_main_branch_id(session, project_id)
 
-    base_payload: dict[str, Any] = {}
-    if branch.base_revision_id is not None:
-        base_rev = await session.get(PlanRevision, branch.base_revision_id)
-        if base_rev is not None:
-            base_payload = base_rev.payload or {}
+    base_payload = await read_base(session, branch) or {}
     branch_payload = await build_plan_snapshot(session, project_id, branch_id=branch.id)
 
     touched = _touched_event_type_names(base_payload, branch_payload)
@@ -604,19 +595,16 @@ async def _enqueue_implementation_ticket(
     project_id: uuid.UUID,
     branch_id: uuid.UUID,
     branch_name: str,
-    base_payload: dict[str, Any],
-    branch_payload: dict[str, Any],
-    post_payload: dict[str, Any],
+    event_ids: list[str],
 ) -> None:
     """Best-effort: open one tracker ticket covering the branch's added/changed
     events when the project has an enabled tracker config.
 
     The merge is already committed by the time this runs, so any failure here —
-    config lookup, name→id resolution, or the job enqueue — must be swallowed
-    and logged rather than propagated. It must NEVER fail or roll back the merge.
+    config lookup or the job enqueue — must be swallowed and logged rather than
+    propagated. It must NEVER fail or roll back the merge.
     """
     try:
-        event_ids = scope_event_ids(base_payload, branch_payload, post_payload)
         if not event_ids:
             return
         config = await session.scalar(
@@ -674,14 +662,19 @@ async def _commit_merged_plan(
     main_branch_id: uuid.UUID,
     branch: PlanBranch,
     user_id: uuid.UUID,
-    resolutions: dict[tuple[str, str, str], str],
-    base_payload: dict[str, Any],
-    branch_payload: dict[str, Any],
+    plan: ThreeWay,
+    sides: Sides,
 ) -> _MergeOutcome:
     """Apply the branch onto main, record the revision, and commit.
 
     Returns the post-merge snapshot of the live plan and the photo blobs the
     merge released.
+
+    Where both sides changed something, the chosen sides land by "Update from
+    main" first, in this transaction: ``plan.ops`` are written onto the branch
+    and main becomes its base, so what the arms then find changed on the branch
+    is what was chosen, for every entity type. Approvals that counted for this
+    merge move to the content it landed.
 
     Everything that writes lives in here, which makes this the one place a
     database constraint can reject a merge. It used to have no answer for that:
@@ -715,13 +708,27 @@ async def _commit_merged_plan(
     # this function exists to replace.
     branch_id = branch.id
     branch_name = branch.name
+    base_payload, branch_payload = sides.base or {}, sides.branch
     try:
+        if plan.rows:
+            _applied, rebased = await rebase_onto_main(
+                session, branch, plan, sides, user_id=user_id
+            )
+            base_payload = rebased.payload
+            branch_payload = await build_plan_snapshot(session, project_id, branch_id=branch_id)
+            await session.execute(
+                update(PlanBranchApproval)
+                .where(
+                    PlanBranchApproval.branch_id == branch_id,
+                    PlanBranchApproval.plan_hash == plan_snapshot_hash(sides.branch),
+                )
+                .values(plan_hash=plan_snapshot_hash(branch_payload))
+            )
         released_blobs = await _apply_merge(
             session,
             project_id,
             main_branch_id,
             branch_id,
-            resolutions=resolutions,
             base_payload=base_payload,
         )
         # Post-merge snapshot of the live plan.
@@ -799,47 +806,23 @@ async def merge_branch(
     # branch's own lock, the order every merge uses; ``_plan_branch_locks``
     # holds the deadlock audit. A no-op off PostgreSQL.
     await lock_main_plan_for_merge(session, main_branch_id)
-    base_payload: dict[str, Any] = {}
-    if branch.base_revision_id is not None:
-        base_rev = await session.get(PlanRevision, branch.base_revision_id)
-        if base_rev is not None:
-            base_payload = with_snapshot_defaults(base_rev.payload or {})
-    require_complete_base(base_payload)
-    main_payload = await build_plan_snapshot(session, project.id, branch_id=main_branch_id)
-    branch_payload = await build_plan_snapshot(session, project.id, branch_id=branch.id)
+    sides = await read_sides(session, project.id, branch, main_branch_id)
+    require_complete_base(sides.base)
+    assert sides.base is not None
+    base_payload, main_payload, branch_payload = sides.base, sides.main, sides.branch
 
-    # Modify-modify clashes on event_type fields are surfaced via the inline
-    # resolution flow; entity-level adds/removes and conflicts on other entity
-    # kinds stay hard blockers — they aren't covered by v1 resolutions. The
-    # gate is shared with ``merge_blocked_by`` and the merge preview.
-    blocking = merge_blocking_conflicts(
-        base_payload,
-        main_payload,
-        branch_payload,
-        origins_complete=branch.origin_ids_complete,
-    )
-    field_conflicts = _field_conflicts_event_type(base_payload, main_payload, branch_payload)
-    if blocking:
-        raise HTTPException(status_code=409, detail={"conflicts": blocking})
-
-    resolution_map: dict[tuple[str, str, str], str] = {}
-    if field_conflicts:
-        resolution_map = await load_current_choices(session, branch.id, field_conflicts)
-        unresolved: list[dict[str, Any]] = []
-        for fc in field_conflicts:
-            if (fc["entity_type"], fc["name"], fc["field"]) not in resolution_map:
-                unresolved.append(
-                    {
-                        "entity_type": fc["entity_type"],
-                        "name": fc["name"],
-                        "field": fc["field"],
-                    }
-                )
-        if unresolved:
-            raise HTTPException(
-                status_code=409,
-                detail={"unresolved_field_conflicts": unresolved},
-            )
+    # The stored choices settle every overlap, provided main still holds the
+    # value each was made against (``load_current_choices``); what no choice
+    # settles is refused beside the rows still open.
+    plan, _choices = await plan_with_choices(session, branch, sides)
+    refusal = {
+        "unresolved_field_conflicts": plan.unresolved,
+        "conflicts": merge_refusals(plan),
+    }
+    if any(refusal.values()):
+        raise HTTPException(
+            status_code=409, detail={key: found for key, found in refusal.items() if found}
+        )
 
     current_plan_hash = plan_snapshot_hash(branch_payload)
     await _check_min_approvals(
@@ -872,9 +855,8 @@ async def merge_branch(
         main_branch_id=main_branch_id,
         branch=branch,
         user_id=user_id,
-        resolutions=resolution_map,
-        base_payload=base_payload,
-        branch_payload=branch_payload,
+        plan=plan,
+        sides=sides,
     )
     post_payload = outcome.post_payload
     await session.refresh(branch)
@@ -901,9 +883,7 @@ async def merge_branch(
         project_id=project.id,
         branch_id=branch.id,
         branch_name=branch.name,
-        base_payload=base_payload,
-        branch_payload=branch_payload,
-        post_payload=post_payload,
+        event_ids=branch.scope_event_ids or [],
     )
 
     # Refresh main's search index right away — the merge just rewrote main's
@@ -921,9 +901,11 @@ async def merge_branch(
         from tripl.services.search_service import reindex_project_branch
 
         async with AsyncSession(session.bind, expire_on_commit=False) as reindex_session:
-            await reindex_project_branch(
-                reindex_session, project_id=project.id, branch_id=main_branch_id, slug=slug
-            )
+            # The branch's own rows changed too where choices landed on it.
+            for changed_id in (main_branch_id, *([branch.id] if plan.rows else [])):
+                await reindex_project_branch(
+                    reindex_session, project_id=project.id, branch_id=changed_id, slug=slug
+                )
     except Exception:  # search staleness must never break a merge
         logger.exception("Failed to reindex search after merging branch %s", branch_id)
     await _announce_merge(

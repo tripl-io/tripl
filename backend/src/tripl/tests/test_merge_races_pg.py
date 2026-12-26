@@ -569,7 +569,7 @@ async def test_a_merge_arriving_mid_main_edit_waits_and_reports_the_conflict(
 
     refused = await asyncio.wait_for(merge, _DEADLINE_SECONDS)
     assert refused.status_code == 409, refused.text
-    assert refused.json()["detail"]["conflicts"]
+    assert refused.json()["detail"]["unresolved_field_conflicts"]
     assert await _description(pg_app.sessions, main_event) == "edited on main"
 
 

@@ -688,9 +688,16 @@ or create a normal anomaly delivery.
    merge, the revert and the branch copy all read that table. A new diffed
    column also needs its default in `with_snapshot_defaults`
    (`plan_revision_service.py`), or every stored base reads as changed.
-   The merge's gate lives in one place: `merge_blocking_conflicts` (the
-   conflicts `merge_branch` refuses with `409`, which `merge_blocked_by` and the
-   "As merged" preview read too), with `conflicting_fields` naming which keys
+   The merge's gate is the plan "Update from main" applies: `plan_with_choices`
+   (`plan_branch_conflicts.py`) reads the stored choices still pinned to main's
+   current value (`main_value_hash`), and the merge refuses with `409` on its
+   `unresolved` rows and on `merge_refusals`, what no choice settles. The
+   conflicts list, the update preview and the "As merged" preview read the same
+   plan. Where there are choices, the merge first plays the plan onto the branch
+   (`rebase_onto_main`, the update's own writer) in its transaction, so the arms
+   below then find only the chosen changes; `merged_plan` predicts the result,
+   and `test_merge_applies_stored_choices` compares the two for every entity
+   type and kind of overlap. `conflicting_fields` names which keys
    of a row clash and `require_complete_base` (`_plan_branch_sides.py`) the
    merge's refusal of an old base. `_plan_merge_preview.py` is a pure projection
    of one event through `_apply_merge`'s apply rules (`merge_slots` pairing,

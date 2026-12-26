@@ -654,6 +654,8 @@ def test_clickhouse_reports_leaves_only_by_default() -> None:
 
 
 class _PGCursor:
+    description: list[object] = []
+
     def __init__(self, conn: _PGConn) -> None:
         self._conn = conn
 

@@ -1,8 +1,8 @@
 """ "As merged": one event as main will hold it after the merge (tripl-4zzc.3).
 
 Three layers. The pure projection over hand-built snapshots pins each apply
-rule of ``_apply_merge`` it re-states. The gate extraction pins that
-``merge_blocked_by`` and the merge read one gate. The route and parity tests
+rule of ``_apply_merge`` it re-states. The gate half pins that the per-key
+check and the merge's gate name the same events. The route and parity tests
 run real branches: a clean branch is previewed, merged, and main afterwards is
 compared with the preview field by field; a conflicting one is previewed as
 blocked and the merge refuses with exactly those names.
@@ -27,11 +27,10 @@ from tripl.services._plan_merge_preview import (
 )
 from tripl.services.plan_branch_conflicts import (
     conflicting_fields,
-    merge_blocked_by,
-    merge_blocking_conflicts,
 )
 from tripl.services.plan_entity_columns import CONFLICT_KEYS
 from tripl.services.plan_revision_service import build_plan_snapshot
+from tripl.tests._branch_conflicts import _refused
 from tripl.tests._branch_session import _signed_in_as
 from tripl.tests._plan_branches import _approve_and_merge, _create_branch, _transition
 from tripl.tests.conftest import TestSessionLocal
@@ -133,7 +132,7 @@ def _project(
     key: tuple[str, str] | None = None,
     origins_complete: bool = True,
 ):
-    blocking = merge_blocking_conflicts(base, main, branch, origins_complete=origins_complete)
+    blocking = _refused(base, main, branch, origins_complete=origins_complete)
     return project_merged_event(
         base,
         main,
@@ -239,7 +238,7 @@ def test_field_values_edited_member_by_member_on_each_side_conflict_whole() -> N
     assert {row.state for row in preview.field_values} == {"conflict"}
     page = next(row for row in preview.field_values if row.key == "page")
     assert (page.previous, page.branch_value) == ("p2", "p")
-    assert merge_blocked_by(base, main, branch, origins_complete=True) is True
+    assert _refused(base, main, branch)
 
 
 def test_a_branch_only_field_value_edit_takes_the_branch_collection() -> None:
@@ -400,7 +399,7 @@ def test_a_renamed_variable_conflict_is_matched_under_its_other_names() -> None:
     branch["variables"][0]["event_value_overrides"][0]["values"] = ["free", "pro"]
     main["variables"][0]["event_value_overrides"][0]["values"] = ["free", "team"]
 
-    blocking = merge_blocking_conflicts(base, main, branch, origins_complete=True)
+    blocking = _refused(base, main, branch)
     assert blocking == [{"entity_type": "variable", "name": "plan_v2"}]
 
     preview = _project(base, main, branch, id_="b-e1")
@@ -532,7 +531,7 @@ def test_a_clean_event_while_another_blocks_is_not_blocked() -> None:
     preview = _project(base, main, branch, id_="b-e1")
 
     assert preview.blocked is False
-    assert merge_blocked_by(base, main, branch, origins_complete=True) is True
+    assert _refused(base, main, branch)
 
 
 def test_a_namesake_the_merge_cannot_place_is_ambiguous() -> None:
@@ -592,26 +591,9 @@ def _gate_fixtures() -> list[tuple[dict, dict, dict]]:
 
 
 @pytest.mark.parametrize("sides", _gate_fixtures())
-def test_merge_blocked_by_is_the_shared_gate(sides: tuple[dict, dict, dict]) -> None:
-    base, main, branch = sides
-    assert merge_blocked_by(base, main, branch, origins_complete=True) == bool(
-        merge_blocking_conflicts(base, main, branch, origins_complete=True)
-    )
-
-
-def test_an_event_type_field_conflict_is_resolvable_not_blocking() -> None:
-    base, main, branch = _gate_fixtures()[2]
-    assert merge_blocking_conflicts(base, main, branch, origins_complete=True) == []
-
-
-@pytest.mark.parametrize("sides", _gate_fixtures())
 def test_conflicting_fields_agrees_with_the_gate(sides: tuple[dict, dict, dict]) -> None:
     base, main, branch = sides
-    flagged = {
-        row["name"]
-        for row in merge_blocking_conflicts(base, main, branch, origins_complete=True)
-        if row["entity_type"] == "event"
-    }
+    flagged = {row["name"] for row in _refused(base, main, branch) if row["entity_type"] == "event"}
     by_fields = {
         f"{o['event_type_name']}.{o['name']}"
         for b, o, t in zip(base["events"], main["events"], branch["events"], strict=True)
@@ -960,7 +942,8 @@ async def test_parity_the_preview_blocks_exactly_what_the_merge_refuses(
     merge = await _approve_and_merge(client, slug, branch_id)
 
     assert merge.status_code == 409, merge.text
-    refused = {(c["entity_type"], c["name"]) for c in merge.json()["detail"]["conflicts"]}
+    unresolved = merge.json()["detail"]["unresolved_field_conflicts"]
+    refused = {(c["entity_type"], c["name"]) for c in unresolved}
     assert refused == {("event", "track.checkout_started"), ("variable", "plan")}
     assert started_preview["blocked"] is True
     assert started_preview["other_blocking_count"] == 0

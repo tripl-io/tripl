@@ -16,10 +16,7 @@ from pydantic import ValidationError
 from tripl.schemas.plan_branch import ResolutionCreate
 from tripl.services._plan_branch_three_way import plan_three_way
 from tripl.services._plan_branch_three_way_model import PRESENCE_FIELD
-from tripl.services.plan_branch_conflicts import (
-    detect_field_conflicts,
-    merge_blocking_conflicts,
-)
+from tripl.services.plan_branch_conflicts import detect_field_conflicts, merge_refusals
 from tripl.tests._branch_conflicts import _event, _field, _sides
 
 
@@ -220,18 +217,31 @@ def test_main_additions_are_created_and_both_sides_adding_one_event_pairs_it() -
     assert [(op.branch["id"], op.main["id"]) for op in origin_ops] == [("b-ev-2", "ev-2")]
 
 
-def test_every_listed_overlap_but_an_event_type_field_blocks_the_merge() -> None:
+def test_every_listed_overlap_waits_for_a_choice_and_is_settled_by_one() -> None:
     base, main, branch = _sides()
     main["event_types"][0]["color"] = "#aaaaaa"
     branch["event_types"][0]["color"] = "#bbbbbb"
     main["events"][0]["description"] = "main"
     branch["events"][0]["description"] = "branch"
+    main["variables"] = []
+    branch["variables"][0]["description"] = "branch"
 
-    listed = {(row["entity_type"], row["name"]) for row in _rows(base, main, branch)}
-    blocking = merge_blocking_conflicts(base, main, branch, origins_complete=True)
+    listed = {(row["entity_type"], row["name"], row["field"]) for row in _rows(base, main, branch)}
+    plan = plan_three_way(base, main, branch, origins_complete=True)
+    assert {(r["entity_type"], r["name"], r["field"]) for r in plan.unresolved} == listed
+    assert len(listed) == 3
+    assert merge_refusals(plan) == []
 
-    assert listed == {("event_type", "track"), ("event", "track.purchase")}
-    assert blocking == [{"entity_type": "event", "name": "track.purchase"}]
+    for choice in ("ours", "theirs"):
+        settled = plan_three_way(
+            base,
+            main,
+            branch,
+            origins_complete=True,
+            resolutions=dict.fromkeys(listed, choice),
+        )
+        assert settled.unresolved == []
+        assert merge_refusals(settled) == []
 
 
 def test_resolution_rejects_an_unknown_entity_type() -> None:

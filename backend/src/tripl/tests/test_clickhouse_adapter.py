@@ -34,6 +34,7 @@ def _adapter(json_path_discovery: str = "dynamic") -> tuple[ClickHouseAdapter, F
     adapter = object.__new__(ClickHouseAdapter)
     adapter._client = client
     adapter._allowed_columns = {"time", "event_name", "props"}
+    adapter._column_types = {"time": "DateTime", "event_name": "String", "props": "JSON"}
     adapter._json_path_discovery = json_path_discovery
     return adapter, client
 
@@ -182,9 +183,7 @@ def test_multi_aggregate_conditional_filter_uses_if_variants() -> None:
     # Conditional aggregates are NULL-guarded: a bucket with rows but none
     # matching the filter reads as NULL (absent), matching the metric preview
     # rather than ClickHouse's -If numeric default (0) or type extreme / NaN.
-    assert (
-        "if(countIf(event_name = 'signup') = 0, NULL, countIf(event_name = 'signup')) AS `k_cf`"
-    ) in sql
+    assert "NULLIF(countIf(event_name = 'signup'), 0) AS `k_cf`" in sql
     assert (
         "if(countIf(event_name = 'signup') = 0, NULL, "
         "sumIf(`event_name`, event_name = 'signup')) AS `k_sf`"
