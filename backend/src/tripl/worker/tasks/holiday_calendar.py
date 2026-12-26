@@ -9,17 +9,15 @@ from __future__ import annotations
 
 import logging
 
+from tripl.jobs.catalog import SYNC_HOLIDAY_CALENDARS
+from tripl.jobs.db import _get_sync_session
 from tripl.services.holiday_calendar import projects_with_a_calendar, sync_project_holidays
-from tripl.worker.db import _get_sync_session
 from tripl.worker.registry import worker_task
 
 logger = logging.getLogger(__name__)
 
 
-@worker_task(
-    name="tripl.worker.tasks.holiday_calendar.sync_holiday_calendars",
-    lane="fast",
-)
+@worker_task(SYNC_HOLIDAY_CALENDARS)
 def sync_holiday_calendars() -> dict[str, int]:
     changed = 0
     with _get_sync_session() as session:

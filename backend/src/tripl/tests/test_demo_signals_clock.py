@@ -24,7 +24,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.orm import Session
 
-from tripl.core.demo_warehouse import incidents_between
+from tripl.core.demo_warehouse.calendar import incidents_between
 from tripl.models.organization import DEFAULT_ORG_ID
 from tripl.models.project import Project
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings

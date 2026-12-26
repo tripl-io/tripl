@@ -12,12 +12,14 @@ from collections.abc import AsyncIterator
 from datetime import datetime
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.core.adapters.base import ColumnInfo
 from tripl.models.data_source import DataSource
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
+from tripl.services.data_source_scope import DATA_SOURCE_NOT_AVAILABLE
 from tripl.services.fact_table_introspection_service import (
     FactTableColumn,
     FactTableIntrospectionError,
@@ -356,13 +358,14 @@ async def test_introspect_rejects_unknown_data_source(
 ) -> None:
     project = await _make_project(session)
 
-    with pytest.raises(FactTableIntrospectionError):
+    with pytest.raises(HTTPException, match=DATA_SOURCE_NOT_AVAILABLE) as refusal:
         await introspect_fact_table(
             session,
             project_id=project.id,
             data_source_id=uuid.uuid4(),
             sql="SELECT 1",
         )
+    assert refusal.value.status_code == 404
 
 
 async def test_introspect_rejects_data_source_from_other_project(
@@ -374,13 +377,14 @@ async def test_introspect_rejects_data_source_from_other_project(
     # Bound only to the other project — not in scope for ``project``.
     await _bind_scan_config(session, other_project, data_source)
 
-    with pytest.raises(FactTableIntrospectionError):
+    with pytest.raises(HTTPException, match=DATA_SOURCE_NOT_AVAILABLE) as refusal:
         await introspect_fact_table(
             session,
             project_id=project.id,
             data_source_id=data_source.id,
             sql="SELECT 1",
         )
+    assert refusal.value.status_code == 404
 
 
 async def test_introspect_rejects_unsafe_sql_before_touching_adapter(

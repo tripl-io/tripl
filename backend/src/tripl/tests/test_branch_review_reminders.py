@@ -15,6 +15,7 @@ import pytest
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
+from tripl.jobs.schedules import CronSchedule
 from tripl.models.notification import Notification
 from tripl.models.organization import DEFAULT_ORG_ID, OrganizationMember
 from tripl.models.plan_branch import BranchKind, PlanBranch
@@ -26,7 +27,6 @@ from tripl.models.subscription import Subscription
 from tripl.models.user import User
 from tripl.services import branch_review_queue, notification_service
 from tripl.worker.app import load_worker_registry
-from tripl.worker.schedules import CronSchedule
 from tripl.worker.tasks import notification_producers
 
 NOW = datetime(2026, 9, 27, 9, tzinfo=UTC)
@@ -272,7 +272,7 @@ def test_the_task_is_registered_and_scheduled_before_the_daily_digest() -> None:
     tasks, schedules = load_worker_registry()
     assert name in tasks
     entry = schedules["send-branch-review-reminders"]
-    assert entry.task == name
+    assert entry.task.name == name
     assert isinstance(entry.schedule, CronSchedule)
     digest = schedules["send-notification-digest-daily"].schedule
     assert isinstance(digest, CronSchedule)

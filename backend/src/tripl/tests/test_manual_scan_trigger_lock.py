@@ -5,7 +5,6 @@ SQLite cannot race two requests, so the statements themselves are checked.
 
 import uuid
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 
 import pytest
 from httpx import AsyncClient
@@ -24,17 +23,12 @@ _SLUG = "trigger-lock"
 
 @pytest.mark.parametrize("trigger", ["scan", "event_groups", "metrics_replay"])
 async def test_trigger_locks_the_config_before_the_job_check(
-    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, trigger: str
+    client: AsyncClient, trigger: str
 ) -> None:
     resp = await client.post(
         "/api/v1/projects", json={"name": "Lock", "slug": _SLUG, "description": ""}
     )
     assert resp.status_code == 201, resp.text
-
-    async def _enqueue(*_args: object, **_kwargs: object) -> SimpleNamespace:
-        return SimpleNamespace(id=str(uuid.uuid4()))
-
-    monkeypatch.setattr(scan_service, "enqueue_in_tx", _enqueue)
 
     async with TestSessionLocal() as session:
         source = DataSource(name="lock-ds", db_type="clickhouse", host="h", database_name="d")

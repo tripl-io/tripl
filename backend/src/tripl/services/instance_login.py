@@ -2,10 +2,10 @@
 
 Not an organization's SSO (Enterprise): one OAuth client for the whole
 instance, configured by the operator in the environment, behind one button on
-the sign-in page. Two providers use it: Google (``google_login_service``) and
-any other OpenID Connect provider (``oidc_login_service``: Okta, Microsoft
-Entra ID, Keycloak, ...). Each is a :class:`Provider`; this module is the flow
-they share. The OIDC mechanics — discovery, PKCE, code exchange, JWKS and
+the sign-in page. Two providers use it: Google (:func:`google_provider`) and
+any other OpenID Connect provider (:func:`oidc_provider`: Okta, Microsoft
+Entra ID, Keycloak, ...). Each is a :class:`Provider`; the rest of this module
+is the flow they share. The OIDC mechanics — discovery, PKCE, code exchange, JWKS and
 id_token checks — are ``tripl.services.oidc``'s, so there is one
 implementation of the protocol.
 
@@ -34,7 +34,6 @@ import asyncio
 import json
 import secrets
 import uuid
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -45,6 +44,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl import tenancy
 from tripl.auth_utils import normalize_email
+from tripl.config import settings
 from tripl.crypto import decrypt_value, encrypt_value
 from tripl.models.domain_enums import OrganizationRole
 from tripl.models.organization import DEFAULT_ORG_ID, OrganizationMember
@@ -73,6 +73,8 @@ from tripl.services.oidc.idp_http import IdpError
 STATE_TTL = timedelta(minutes=10)
 #: Sign-up is closed (or the provider creates no accounts) and no account has the address.
 ERR_SIGNUP_CLOSED = "signup_closed"
+
+GOOGLE_ISSUER = "https://accounts.google.com"
 
 _TOKEN_BYTES = 32
 _VERIFIER_BYTES = 64
@@ -108,8 +110,40 @@ class Provider:
         return f"{app_base_url.rstrip('/')}{self.callback_path}"
 
 
-#: Discovery, code exchange, JWKS and id_token checks: blocking, and the seam tests replace.
-Authenticate = Callable[..., IdTokenClaims]
+def google_provider() -> Provider:
+    """Google's preset: ``GOOGLE_*``, its issuer and its account chooser."""
+    return Provider(
+        key="google",
+        issuer=GOOGLE_ISSUER,
+        client_id=settings.google_client_id,
+        client_secret=settings.google_client_secret,
+        scopes="openid email profile",
+        callback_path="/api/v1/auth/google/callback",
+        audit_action="user.google_sign_in",
+        allowed_domains=tuple(settings.google_allowed_domains),
+        admins_bypass_domains=True,
+        extra_params={"prompt": "select_account"},
+    )
+
+
+def oidc_provider() -> Provider:
+    """The operator's own provider: ``OIDC_*``.
+
+    An address it marks verified signs in to the account that has it, so it
+    must verify addresses before it vouches for them. ``OIDC_ALLOWED_DOMAINS``
+    holds for platform admins too.
+    """
+    return Provider(
+        key="oidc",
+        issuer=settings.oidc_issuer.rstrip("/"),
+        client_id=settings.oidc_client_id,
+        client_secret=settings.oidc_client_secret,
+        scopes=settings.oidc_scopes,
+        callback_path="/api/v1/auth/oidc/callback",
+        audit_action="user.oidc_sign_in",
+        allowed_domains=tuple(settings.oidc_allowed_domains),
+        create_accounts=settings.oidc_auto_create_users,
+    )
 
 
 @dataclass(frozen=True)
@@ -211,7 +245,6 @@ async def callback(
     idp_error: str | None,
     cookie: str | None,
     app_base_url: str,
-    authenticate: Authenticate,
 ) -> SignedIn:
     """Finish the sign-in; see the module docstring for who it signs in. Commits."""
     if not provider.configured:
@@ -224,6 +257,7 @@ async def callback(
     try:
         claims = await asyncio.to_thread(
             authenticate,
+            provider,
             code=code,
             redirect_to=provider.redirect_uri(app_base_url),
             verifier=str(login.get("verifier", "")),

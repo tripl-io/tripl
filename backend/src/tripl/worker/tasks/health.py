@@ -7,14 +7,13 @@ digest never scores inline. Rows older than ``SNAPSHOT_RETENTION_DAYS`` are
 deleted in the same run; a demo project's, past ``DEMO_WAREHOUSE_RETENTION_DAYS``.
 
 Scoring reuses the async ``event_health_service``, so the task runs it through
-``run_with_async_worker_session`` (a throwaway NullPool engine per invocation).
+``run_in_worker_session`` (a throwaway NullPool engine per invocation).
 Each project is isolated: one failing project is logged and skipped, the rest
 still get their row. Demo projects are included — the task has no egress.
 """
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import uuid
 from datetime import UTC, date, datetime, timedelta
@@ -23,12 +22,13 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.config import settings
+from tripl.jobs.catalog import SNAPSHOT_PROJECT_HEALTH
 from tripl.models.project import Project
 from tripl.models.project_health_snapshot import ProjectHealthSnapshot
 from tripl.services import event_health_service
 from tripl.services.active_org_scope import project_in_active_org
 from tripl.services.health_weights import SNAPSHOT_RETENTION_DAYS
-from tripl.worker.db import run_with_async_worker_session
+from tripl.worker.db import run_in_worker_session
 from tripl.worker.registry import worker_task
 
 logger = logging.getLogger(__name__)
@@ -102,12 +102,6 @@ async def snapshot_all_projects(session: AsyncSession, now: datetime) -> dict[st
     }
 
 
-@worker_task(name="tripl.worker.tasks.health.snapshot_project_health", lane="fast")
+@worker_task(SNAPSHOT_PROJECT_HEALTH)
 def snapshot_project_health() -> dict[str, int]:
-    stats: dict[str, int] = {}
-
-    async def _run(session: AsyncSession) -> None:
-        stats.update(await snapshot_all_projects(session, datetime.now(UTC)))
-
-    asyncio.run(run_with_async_worker_session(_run))
-    return stats
+    return run_in_worker_session(lambda session: snapshot_all_projects(session, datetime.now(UTC)))

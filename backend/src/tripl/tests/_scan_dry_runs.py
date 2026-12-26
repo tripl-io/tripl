@@ -5,11 +5,11 @@ from datetime import datetime
 
 from tripl.core.adapters.base import ColumnInfo
 from tripl.core.adapters.registry import set_adapter_factory
+from tripl.jobs.db import set_worker_session_factory
 from tripl.models import DataSource, Project, ScanConfig
 from tripl.models.event_type import EventType
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.scan_dry_run_job import ScanDryRunJob
-from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks import scan_dry_run as dry_run_tasks
 
 

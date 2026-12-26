@@ -6,9 +6,9 @@ from unittest.mock import Mock
 
 import pytest
 
+from tripl.jobs.schedules import CronSchedule
+from tripl.jobs.spec import TaskSpec
 from tripl.worker import app as module
-from tripl.worker.registry import DEFAULT_RETRY_DELAY
-from tripl.worker.schedules import CronSchedule
 
 
 def test_schedule_uses_fixed_utc_boundaries() -> None:
@@ -17,17 +17,17 @@ def test_schedule_uses_fixed_utc_boundaries() -> None:
     assert "deliver-audit-webhooks" not in schedules
     assert schedules["check-metrics-due"].schedule.minute == frozenset(range(0, 60, 5))  # type: ignore[union-attr]
     assert schedules["flush-due-alert-digests"].schedule.minute == frozenset(range(60))  # type: ignore[union-attr]
-    assert schedules["cleanup-scan-jobs"].task == (
+    assert schedules["cleanup-scan-jobs"].task.name == (
         "tripl.worker.tasks.maintenance.cleanup_scan_jobs"
     )
-    assert schedules["cleanup-distribution-drifts"].task == (
+    assert schedules["cleanup-distribution-drifts"].task.name == (
         "tripl.worker.tasks.maintenance.cleanup_distribution_drifts"
     )
-    assert all(entry.task in tasks for entry in schedules.values())
+    assert all(entry.task.name in tasks for entry in schedules.values())
 
 
 def test_default_task_retry_delay_is_30_seconds() -> None:
-    assert DEFAULT_RETRY_DELAY == 30
+    assert TaskSpec("probe").default_retry_delay == 30
 
 
 def test_worker_startup_applies_overrides_before_tracing(

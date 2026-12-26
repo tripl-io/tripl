@@ -25,9 +25,8 @@ from pydantic import ValidationError
 
 from tripl.core import safe_regex
 from tripl.core.adapters.base import ColumnInfo, FieldContractExpectation
-from tripl.core.analyzers._event_generator_merge import group_rule_guard
+from tripl.core.analyzers._event_generator_merge import apply_event_group_rules, group_rule_guard
 from tripl.core.analyzers.cardinality import BreakdownAnalysis, CardinalityResult
-from tripl.core.analyzers.event_generator import apply_event_group_rules
 from tripl.core.analyzers.event_plan import plan_events
 from tripl.core.analyzers.name_rules import compile_rule
 from tripl.core.plan_validation import (

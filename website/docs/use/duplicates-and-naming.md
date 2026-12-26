@@ -273,7 +273,8 @@ deprecate** and nothing more:
   retirement, and flags the successor if it goes quiet.
 
 If the two names really are one event arriving under two identities, an
-**event group rule** on the scan is what folds them into one; see
+**event group rule** on the scan files them under one, and **Apply event
+groups** folds the events you already have; see
 [Reconciliation](./feature-reference.md#reconciliation).
 
 Viewers see the list; setting a successor and dismissing a pair need an editor.

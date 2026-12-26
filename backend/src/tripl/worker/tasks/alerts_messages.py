@@ -12,6 +12,7 @@ import re
 import uuid
 from collections import Counter
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, tzinfo
 from html import unescape
 
@@ -24,6 +25,8 @@ from tripl.alert_templates import (
     ALERT_MESSAGE_FORMAT_TELEGRAM_HTML,
     ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2,
     AlertTemplateContext,
+    alert_scope_label,
+    drift_statement,
     escape_alert_value,
     footer_suffix,
     format_alert_bold,
@@ -34,16 +37,13 @@ from tripl.alert_templates import (
     get_digest_items_template,
     get_digest_message_template,
     has_baseline,
-    lifecycle_line,
     normalize_message_template,
     percent_delta_or_none,
     plain_alert_number,
-    property_drift_line,
     release_regression_basis,
     render_alert_template,
     render_footer_line,
     scope_has_direction,
-    source_freshness_line,
 )
 from tripl.alert_timeline import (
     BucketClock,
@@ -61,10 +61,8 @@ from tripl.alert_timeline import (
 from tripl.alerting_matching import (
     SCOPE_LIFECYCLE,
     SCOPE_METRIC,
-    SCOPE_PROPERTY_DRIFT,
     SCOPE_RELEASE_REGRESSION,
     SCOPE_SOURCE_FRESHNESS,
-    SCOPE_VARIABLE_VALUE_DRIFT,
 )
 from tripl.anomaly_context import (
     SCOPE_EVENT,
@@ -144,6 +142,9 @@ _AI_EXPLANATION_MAX_ITEMS = 10
 DIGEST_AI_EXPLANATION_MAX_ITEMS = 40
 _AI_EXPLANATION_MAX_TOKENS = 250
 
+# Findings about a source or a catalog entry, neither a volume move nor a drift.
+_STATUS_SCOPES = frozenset({SCOPE_SOURCE_FRESHNESS, SCOPE_LIFECYCLE})
+
 # How much of what this rule already said about these same scopes goes into the
 # prompt. The explanation used to be a pure function of the current bucket, so
 # an event drifting for the third day running produced the same paragraph three
@@ -220,35 +221,117 @@ def telegram_visible_length(text: str, message_format: str) -> int:
     return telegram_message_length(text)
 
 
-def _resolve_metric_units(
-    session: Session | None,
-    items: list[AlertDeliveryItem],
-    cache: dict[str, str | None] | None,
-) -> dict[str, str | None]:
-    """Unit per metric-definition id for the delivery's metric-scope items.
+@dataclass(frozen=True, slots=True)
+class ItemFacts:
+    """What an item's line shows beyond the item's own row."""
 
-    One batched query for all unresolved scope_refs; results land in ``cache``
-    (when provided) so a re-render without a session — e.g. the MarkdownV2 →
-    plain fallback — reuses them instead of losing the percent formatting.
+    sparkline: str = ""
+    top_movers: str = ""
+    attribution: str = ""
+    owners: tuple[str, ...] = ()
+    metric_unit: str | None = None
+    bucket_interval: str | None = None
+
+
+_NO_FACTS = ItemFacts()
+
+
+@dataclass(frozen=True, slots=True)
+class RenderRequest:
+    """Everything a delivery's text is made of, read once by :func:`build_render_request`.
+
+    Rendering, splitting and the plain-text fallback are functions of this, a
+    message format and a subset of the items; none of them reads the database.
     """
-    units = cache if cache is not None else {}
-    if session is None:
-        return units
-    missing = {
-        item.scope_ref
-        for item in items
-        if item.scope_type == SCOPE_METRIC and item.scope_ref not in units
-    }
-    if not missing:
-        return units
-    units.update(load_metric_units(session, missing))
-    for scope_ref in missing:
-        units.setdefault(scope_ref, None)
-    return units
+
+    delivery: AlertDelivery
+    destination: AlertDestination
+    rule: AlertRule
+    scan_name: str
+    project: Project | None
+    org_slug: str = ""
+    # The compact grouped layout, from the flag the dispatcher stamped on the
+    # snapshot: the destination's cadence may have changed since.
+    digest: bool = False
+    facts: Mapping[uuid.UUID, ItemFacts] = field(default_factory=dict)
+
+    @property
+    def message_format(self) -> str:
+        return self.rule.message_format or ALERT_MESSAGE_FORMAT_PLAIN
+
+    @property
+    def project_timezone(self) -> str | None:
+        return self.project.timezone if self.project else None
+
+
+def build_render_request(
+    session: Session,
+    delivery: AlertDelivery,
+    *,
+    destination: AlertDestination,
+    rule: AlertRule,
+    scan_config: ScanConfig,
+    project: Project | None,
+) -> RenderRequest:
+    snapshot = delivery.payload_snapshot
+    digest = isinstance(snapshot, dict) and bool(snapshot.get("digest"))
+    items_template = normalize_message_template(rule.items_template)
+    # Owners are looked up only for a template that prints the sentence naming
+    # them: the immediate defaults do, the digest's do not.
+    names_owners = not digest if items_template is None else "summary_sentence" in items_template
+    return RenderRequest(
+        delivery=delivery,
+        destination=destination,
+        rule=rule,
+        scan_name=scan_config.name,
+        project=project,
+        org_slug=_org_slug_of(project, session),
+        digest=digest,
+        facts=load_item_facts(
+            session,
+            list(delivery.items),
+            scan_config_id=delivery.scan_config_id,
+            scan_interval=scan_config.interval,
+            owners_project_id=delivery.project_id if names_owners else None,
+        ),
+    )
+
+
+def load_item_facts(
+    session: Session,
+    items: list[AlertDeliveryItem],
+    *,
+    scan_config_id: uuid.UUID,
+    scan_interval: str | None,
+    owners_project_id: uuid.UUID | None = None,
+) -> dict[uuid.UUID, ItemFacts]:
+    """The facts of each item, by item id. Without ``owners_project_id`` no owner is named."""
+    metric_refs = {item.scope_ref for item in items if item.scope_type == SCOPE_METRIC}
+    metric_units = load_metric_units(session, metric_refs) if metric_refs else {}
+    intervals = resolve_bucket_intervals(session, items, scan_interval)
+    owners = (
+        _resolve_item_owners(session, owners_project_id, items)
+        if owners_project_id is not None
+        else {}
+    )
+    facts: dict[uuid.UUID, ItemFacts] = {}
+    for item in items:
+        sparkline, top_movers = _load_item_trend(session, scan_config_id, item)
+        facts[item.id] = ItemFacts(
+            sparkline=sparkline,
+            top_movers=top_movers,
+            attribution=_load_item_attribution(session, scan_config_id, item),
+            owners=owners.get(item.id, ()),
+            metric_unit=(
+                metric_units.get(item.scope_ref) if item.scope_type == SCOPE_METRIC else None
+            ),
+            bucket_interval=intervals.get(item.id),
+        )
+    return facts
 
 
 def resolve_bucket_intervals(
-    session: Session | None,
+    session: Session,
     items: list[AlertDeliveryItem],
     scan_interval: str | None,
 ) -> dict[uuid.UUID, str | None]:
@@ -257,9 +340,7 @@ def resolve_bucket_intervals(
     The delivery's scan interval, except for a catalog metric that collects on
     an interval of its own: a daily ``fact`` metric alerting through an hourly
     scan has a daily bucket, and printing its midnight as a time of day would
-    pass the bucket's start off as the moment it fired. One batched query,
-    resolved by the caller before the first render so a session-less re-render
-    (the MarkdownV2 → plain fallback) writes the same labels.
+    pass the bucket's start off as the moment it fired. One batched query.
     """
     metric_ids: set[uuid.UUID] = set()
     for item in items:
@@ -270,7 +351,7 @@ def resolve_bucket_intervals(
         except ValueError:
             continue
     metric_intervals: dict[str, str | None] = {}
-    if session is not None and metric_ids:
+    if metric_ids:
         for metric_id, interval in session.execute(
             select(MetricDefinition.id, MetricDefinition.interval).where(
                 MetricDefinition.id.in_(metric_ids)
@@ -292,59 +373,23 @@ def resolve_bucket_intervals(
 _ATTRIBUTION_SCOPES = frozenset({SCOPE_PROJECT_TOTAL, SCOPE_EVENT_TYPE, SCOPE_EVENT})
 
 
-def _unpack_item_context(cached: tuple[str, ...]) -> tuple[str, str, str]:
-    """``(sparkline, top_movers, attribution)`` from a cache entry.
-
-    Entries were ``(sparkline, top_movers)`` before the attribution line joined
-    them; a two-tuple still unpacks, with no attribution.
-    """
-    padded = (*cached, "", "", "")
-    return padded[0], padded[1], padded[2]
-
-
-# Where an item's owner names sit in its ``item_context_cache`` entry, after
-# (sparkline, top_movers, attribution): resolved once per delivery, so a
-# re-render without a session (the MarkdownV2 -> plain fallback) names them too.
-_CACHED_OWNERS_AT = 3
-# Joins owner names inside a cache entry, which holds strings only.
-_OWNER_SEPARATOR = "\x1f"
-
-
-def _cached_owners(cached: tuple[str, ...]) -> tuple[str, ...]:
-    if len(cached) <= _CACHED_OWNERS_AT or not cached[_CACHED_OWNERS_AT]:
-        return ()
-    return tuple(cached[_CACHED_OWNERS_AT].split(_OWNER_SEPARATOR))
-
-
 def _resolve_item_owners(
-    session: Session | None,
-    project_id: uuid.UUID | None,
-    items: list[AlertDeliveryItem],
-    item_context_cache: dict[uuid.UUID, tuple[str, ...]] | None,
+    session: Session, project_id: uuid.UUID, items: list[AlertDeliveryItem]
 ) -> dict[uuid.UUID, tuple[str, ...]]:
     """Owner names per item id for ``${summary_sentence}``, in a few bulk queries.
 
     The owner set on the event itself (the Owner column of the Events page)
     when it has one; otherwise the owners an owner notification would email
     (``alert_owner_routing``): the event's type's owners, an event type's own,
-    a catalog metric's owner. Current project members only. One resolution for
-    the whole delivery, never a query per item. Items already in the cache keep
-    what it holds. Best-effort like the sparkline: a failed read costs the
-    names, not the alert.
+    a catalog metric's owner. Current project members only. Best-effort like
+    the sparkline: a failed read costs the names, not the alert.
     """
-    if session is None or project_id is None:
-        return {}
-    pending = [
-        item for item in items if item_context_cache is None or item.id not in item_context_cache
-    ]
-    if not pending:
-        return {}
     try:
         with session.no_autoflush:
             owners = resolve_owners_sync(
-                session, project_id, [owned_scope_of(item) for item in pending]
+                session, project_id, [owned_scope_of(item) for item in items]
             )
-            event_owner = _event_owner_names(session, project_id, pending)
+            event_owner = _event_owner_names(session, project_id, items)
     except Exception:
         logger.warning("Failed to resolve the alert item owners", exc_info=True)
         return {}
@@ -354,7 +399,7 @@ def _resolve_item_owners(
             if (event_id := _item_event_id(item)) in event_owner
             else tuple(contact.name for contact in contacts)
         )
-        for item, contacts in zip(pending, owners, strict=True)
+        for item, contacts in zip(items, owners, strict=True)
     }
 
 
@@ -395,6 +440,23 @@ def _event_owner_names(
     return {event_id: display_name(name, email or "") for event_id, name, email in rows}
 
 
+def _load_item_trend(
+    session: Session, scan_config_id: uuid.UUID, item: AlertDeliveryItem
+) -> tuple[str, str]:
+    """``(sparkline, top_movers)``, both empty when the read fails."""
+    try:
+        return build_alert_item_context(
+            session,
+            scan_config_id=scan_config_id,
+            scope_type=item.scope_type,
+            scope_ref=item.scope_ref,
+            bucket=item.bucket,
+        )
+    except Exception:
+        logger.warning("Failed to build alert item context", exc_info=True)
+        return "", ""
+
+
 def _load_item_attribution(
     session: Session,
     scan_config_id: uuid.UUID,
@@ -427,57 +489,17 @@ def _build_item_template_context(
     item: AlertDeliveryItem,
     *,
     message_format: str,
-    session: Session | None = None,
-    scan_config_id: uuid.UUID | None = None,
-    item_context_cache: dict[uuid.UUID, tuple[str, ...]] | None = None,
-    metric_unit: str | None = None,
+    facts: ItemFacts = _NO_FACTS,
     clock: BucketClock | None = None,
     scope_timeline: str = "",
-    bucket_interval: str | None = None,
-    owners: tuple[str, ...] = (),
 ) -> AlertTemplateContext:
     """The per-item variables.
-
-    ``bucket_interval`` lets ``${summary_sentence}`` say "between 14:00 and
-    15:00" rather than "at 14:00"; ``owners`` are the names it ends on (see
-    :func:`_resolve_item_owners`), read from the cache when the item is in it.
 
     ``clock`` writes ``${bucket_label}``; None writes it in UTC. ``scope_timeline``
     is already-escaped markup (see :func:`_scope_timeline`), empty outside a
     digest.
     """
     item_clock = clock or bucket_clock([item], None)
-    # Explainability context — sparkline + top movers. The (sparkline,
-    # top_movers) pair is format-independent and the only DB-touching part of
-    # the render, so we cache it per item: a re-render in a different format
-    # (e.g. the MarkdownV2→plain fallback) reuses it instead of re-querying.
-    sparkline = ""
-    top_movers = ""
-    attribution = ""
-    cached = item_context_cache.get(item.id) if item_context_cache is not None else None
-    if cached is not None:
-        sparkline, top_movers, attribution = _unpack_item_context(cached)
-        owners = _cached_owners(cached)
-    elif session is not None and scan_config_id is not None:
-        try:
-            sparkline, top_movers = build_alert_item_context(
-                session,
-                scan_config_id=scan_config_id,
-                scope_type=item.scope_type,
-                scope_ref=item.scope_ref,
-                bucket=item.bucket,
-            )
-        except Exception:
-            logger.warning("Failed to build alert item context", exc_info=True)
-        attribution = _load_item_attribution(session, scan_config_id, item)
-        if item_context_cache is not None:
-            item_context_cache[item.id] = (
-                sparkline,
-                top_movers,
-                attribution,
-                _OWNER_SEPARATOR.join(owners),
-            )
-
     # A digest line covers a run of buckets, not one: its numbers and
     # ``bucket_label`` are the PEAK bucket's, the span is the latest run's and
     # the episode count says the scope fired in separate runs inside the window
@@ -487,19 +509,19 @@ def _build_item_template_context(
         item,
         message_format=message_format,
         bucket_label=item_clock.item_label(item),
-        span_label=item_clock.run_label(item, bucket_interval),
-        when=item_clock.span_label(item.bucket, bucket_interval),
-        metric_unit=metric_unit,
-        owners=owners,
+        span_label=item_clock.run_label(item, facts.bucket_interval),
+        when=item_clock.span_label(item.bucket, facts.bucket_interval),
+        metric_unit=facts.metric_unit,
+        owners=facts.owners,
         peak_label=item_clock.peak_label(item),
         episodes_label=f" · {episodes} episodes" if episodes > 1 else "",
         scope_timeline=scope_timeline,
         recurrence=recurrence_text(item, item_clock.zone),
         details_path=item.details_path or "",
         monitoring_path=item.monitoring_path or "",
-        sparkline=sparkline,
-        top_movers=top_movers,
-        attribution=attribution,
+        sparkline=facts.sparkline,
+        top_movers=facts.top_movers,
+        attribution=facts.attribution,
     )
     return AlertTemplateContext(variables=variables, message_format=message_format)
 
@@ -739,25 +761,17 @@ def _build_items_text(
     *,
     message_format: str,
     items_template: str | None,
-    session: Session | None = None,
-    scan_config_id: uuid.UUID | None = None,
-    item_context_cache: dict[uuid.UUID, tuple[str, ...]] | None = None,
-    metric_units_cache: dict[str, str | None] | None = None,
+    facts: Mapping[uuid.UUID, ItemFacts] | None = None,
     digest: bool = False,
     clock: BucketClock | None = None,
     timeline_items: list[AlertDeliveryItem] | None = None,
     group_notes: bool = False,
-    project_id: uuid.UUID | None = None,
-    bucket_intervals: Mapping[uuid.UUID, str | None] | None = None,
 ) -> str:
     """Render every item it is given, whole.
 
-    Deliberately has no length budget of its own. It used to stop at the first
-    item that would not fit and append a "+N more of 14 not shown" tail, which
-    dropped matched scopes that the success path then stamped as notified. What
-    a channel with a per-message ceiling does instead is carry fewer items per
-    message and send more messages — see :func:`split_telegram_messages`, which
-    chooses the subsets and hands them here one group at a time.
+    It has no length budget: a channel with a per-message ceiling sends more
+    messages instead (:func:`split_telegram_messages`), because an item left out
+    here would still be stamped as notified.
 
     ``items_template`` None renders each item through the format's default, a
     drift through the drift default, which drops the direction and counts.
@@ -767,23 +781,9 @@ def _build_items_text(
     share of it, so a drop in this message still names the spike in the next.
 
     ``group_notes`` adds ``_digest_group_note`` beside a digest's headings. Only
-    the default templates ask for it: a template the user saved renders exactly
-    as it did before the notes existed.
-
-    ``project_id`` lets ``${summary_sentence}`` name owners. They are looked
-    up only when the template in use asks for the sentence: the immediate
-    defaults do, the digest's do not, and a saved template only if it says so.
+    the default templates ask for it: a saved template renders without them.
     """
-    metric_units = _resolve_metric_units(session, items, metric_units_cache)
-    wants_sentence = (
-        "summary_sentence" in items_template if items_template is not None else not digest
-    )
-    owners_by_item = (
-        _resolve_item_owners(session, project_id, items, item_context_cache)
-        if wants_sentence
-        else {}
-    )
-    intervals = bucket_intervals or {}
+    item_facts = facts or {}
     item_clock = clock or bucket_clock(items, None)
     timelines = (
         reversing_scopes(items if timeline_items is None else timeline_items) if digest else {}
@@ -802,16 +802,9 @@ def _build_items_text(
             _build_item_template_context(
                 item,
                 message_format=message_format,
-                session=session,
-                scan_config_id=scan_config_id,
-                item_context_cache=item_context_cache,
-                metric_unit=(
-                    metric_units.get(item.scope_ref) if item.scope_type == SCOPE_METRIC else None
-                ),
+                facts=item_facts.get(item.id, _NO_FACTS),
                 clock=item_clock,
                 scope_timeline=_scope_timeline(item, timelines, item_clock, message_format),
-                bucket_interval=intervals.get(item.id),
-                owners=owners_by_item.get(item.id, ()),
             ),
         ).rstrip()
 
@@ -864,77 +857,64 @@ def _org_slug_of(project: Project | None, session: Session | None = None) -> str
     return project_org_slugs_sync(bound, [project.id]).get(project.id, "")
 
 
-def _build_template_context(
-    delivery: AlertDelivery,
+def _render_delivery_message(
+    request: RenderRequest,
+    message_format: str,
     *,
-    destination: AlertDestination,
-    rule: AlertRule,
-    scan_name: str,
-    project: Project | None,
-    message_format_override: str | None = None,
-    session: Session | None = None,
-    item_context_cache: dict[uuid.UUID, tuple[str, ...]] | None = None,
-    metric_units_cache: dict[str, str | None] | None = None,
     items: list[AlertDeliveryItem] | None = None,
-    summary_items: list[AlertDeliveryItem] | None = None,
-    part_label: str = "",
-    digest: bool = False,
     ai_explanation: str | None = None,
-    project_timezone: str | None = None,
-    bucket_intervals: Mapping[uuid.UUID, str | None] | None = None,
-) -> AlertTemplateContext:
-    message_format = message_format_override or rule.message_format or ALERT_MESSAGE_FORMAT_PLAIN
-    # The two templates are INDEPENDENT operator signals and are gated
-    # separately. A rule that saved a custom message_template and left the item
-    # template alone must still get the compact digest items — reading one
-    # column to decide both would hand it the verbose ones. None: the defaults,
+    part_label: str = "",
+) -> str:
+    """The delivery's text in ``message_format``.
+
+    ``items`` renders a subset — one message's share of a delivery split across
+    several, or what a retry still owes. None means the whole delivery.
+
+    ``${matched_count}`` and the list count the message in front of the reader.
+    A digest's ``${headline}`` and ``${window_label}`` describe the whole digest
+    on every message that carries it, with ``part_label`` naming the slice.
+
+    ``ai_explanation`` goes inside a digest's layout, above the list, and after
+    the body of any other message, so a custom template stays untouched.
+    """
+    delivery, destination = request.delivery, request.destination
+    rule, project, digest = request.rule, request.project, request.digest
+    # Gated separately: a rule with a custom message template and the default
+    # item template still gets the compact digest items. None: the defaults,
     # which ``_build_items_text`` picks per item, since a drift has its own.
+    message_template = normalize_message_template(rule.message_template)
     items_template = normalize_message_template(rule.items_template)
-    # ``items`` is one message's share of a delivery split across several (see
-    # split_telegram_messages). Its count, not the delivery's, is what the
-    # header may claim: a reader looking at message 2 of 2 counts what is in
-    # front of them.
     rendered_items = delivery.items if items is None else items
     rendered_count = delivery.matched_count if items is None else len(items)
-    # ...but the SUMMARY is the other half of that split, and it does not follow
-    # the same rule. ``${matched_count}`` counts what is in front of the reader;
-    # ``${headline}`` and ``${window_label}`` describe the digest, which is one
-    # thing however many messages carry it. Computing them per part would have
-    # message 2 of 3 announce "9 alerts" over its own share and name a window
-    # that closes hours before the digest's does — three disagreeing summaries
-    # of one morning, which is exactly the reading a digest exists to prevent.
-    summarised_items = rendered_items if summary_items is None else summary_items
-    summarised_count = rendered_count if summary_items is None else len(summary_items)
-    # Built from the WHOLE digest for the same reason: whether a line's time
-    # carries a date follows the window line, and every part shows that one.
-    clock = bucket_clock(summarised_items, project_timezone, bucket_intervals)
+    summarised_items = list(delivery.items) if digest else rendered_items
+    summarised_count = rendered_count if items is None else len(summarised_items)
+    # From the whole digest too: whether a line's time carries a date follows
+    # the window line, and every part shows that one.
+    clock = bucket_clock(
+        summarised_items,
+        request.project_timezone,
+        {item_id: facts.bucket_interval for item_id, facts in request.facts.items()},
+    )
 
     variables = {
         "project_name": escape_alert_value(project.name if project else "", message_format),
         "project_slug": escape_alert_value(project.slug if project else "", message_format),
-        "org_slug": escape_alert_value(_org_slug_of(project, session), message_format),
+        "org_slug": escape_alert_value(request.org_slug, message_format),
         "channel": escape_alert_value(destination.type, message_format),
         "destination_name": escape_alert_value(destination.name, message_format),
         "rule_name": escape_alert_value(rule.name, message_format),
-        "scan_name": escape_alert_value(scan_name, message_format),
+        "scan_name": escape_alert_value(request.scan_name, message_format),
         "matched_count": escape_alert_value(rendered_count, message_format),
         "items_count": escape_alert_value(rendered_count, message_format),
         "items_text": _build_items_text(
             rendered_items,
             message_format=message_format,
             items_template=items_template,
-            session=session,
-            scan_config_id=delivery.scan_config_id,
-            item_context_cache=item_context_cache,
-            metric_units_cache=metric_units_cache,
+            facts=request.facts,
             digest=digest,
             clock=clock,
             timeline_items=summarised_items,
-            group_notes=(
-                items_template is None and normalize_message_template(rule.message_template) is None
-            ),
-            project_id=delivery.project_id,
-            bucket_intervals=bucket_intervals,
+            group_notes=items_template is None and message_template is None,
         ),
         # A deterministic summary line, computed here and never by the model.
         # It is what lands in the phone's notification preview, so it has to be
@@ -966,181 +946,75 @@ def _build_template_context(
         "ai_explanation_block": (
             f"{format_alert_bold('AI', message_format)} "
             f"{escape_alert_value(ai_explanation, message_format)}\n\n"
-            if ai_explanation
+            if digest and ai_explanation
             else ""
         ),
         "footer_line": render_footer_line(destination.type, message_format),
     }
-    return AlertTemplateContext(variables=variables, message_format=message_format)
-
-
-def _render_delivery_message(
-    delivery: AlertDelivery,
-    *,
-    destination: AlertDestination,
-    rule: AlertRule,
-    scan_name: str,
-    project: Project | None,
-    message_format_override: str | None = None,
-    session: Session | None = None,
-    item_context_cache: dict[uuid.UUID, tuple[str, ...]] | None = None,
-    metric_units_cache: dict[str, str | None] | None = None,
-    items: list[AlertDeliveryItem] | None = None,
-    summary_items: list[AlertDeliveryItem] | None = None,
-    part_label: str = "",
-    digest: bool = False,
-    ai_explanation: str | None = None,
-    project_timezone: str | None = None,
-    bucket_intervals: Mapping[uuid.UUID, str | None] | None = None,
-) -> tuple[str, str]:
-    """Render (message, message_format) for a delivery.
-
-    ``items`` renders a subset — one message's share of a delivery split across
-    several. None means the whole delivery, which is what every channel without
-    a per-message ceiling gets.
-
-    ``summary_items`` is what the digest header DESCRIBES, which on a split is
-    not what the body lists: every part summarises the whole digest and carries
-    ``part_label`` to say which slice of it the reader is holding.
-
-    ``digest`` selects the compact grouped layout. It is a parameter rather
-    than something read off the destination, because the caller is the only
-    thing that knows: the drain arm ships a genuine digest from a destination
-    whose cadence has already been cleared.
-
-    ``bucket_intervals`` (see :func:`resolve_bucket_intervals`) tells a daily
-    bucket's line to show its date alone.
-    """
-    template = normalize_message_template(rule.message_template)
-    context = _build_template_context(
-        delivery,
-        destination=destination,
-        rule=rule,
-        scan_name=scan_name,
-        project=project,
-        message_format_override=message_format_override,
-        session=session,
-        item_context_cache=item_context_cache,
-        metric_units_cache=metric_units_cache,
-        items=items,
-        summary_items=summary_items,
-        part_label=part_label,
-        digest=digest,
-        ai_explanation=ai_explanation,
-        project_timezone=project_timezone,
-        bucket_intervals=bucket_intervals,
-    )
-    if template is None:
-        template = (
-            get_digest_message_template(context.message_format)
+    if message_template is None:
+        message_template = (
+            get_digest_message_template(message_format)
             if digest
-            else get_default_message_template(context.message_format)
+            else get_default_message_template(message_format)
         )
-    return render_alert_template(template, context).rstrip(), context.message_format
+    text = render_alert_template(
+        message_template,
+        AlertTemplateContext(variables=variables, message_format=message_format),
+    ).rstrip()
+    if ai_explanation and not digest:
+        text = _append_ai_explanation(text, ai_explanation, message_format)
+    return text
 
 
 def split_telegram_messages(
-    delivery: AlertDelivery,
-    *,
-    destination: AlertDestination,
-    rule: AlertRule,
-    scan_name: str,
-    project: Project | None,
-    message: str,
+    request: RenderRequest,
     message_format: str,
+    *,
+    message: str,
     items: list[AlertDeliveryItem] | None = None,
-    summary_items: list[AlertDeliveryItem] | None = None,
-    session: Session | None = None,
-    item_context_cache: dict[uuid.UUID, tuple[str, ...]] | None = None,
-    metric_units_cache: dict[str, str | None] | None = None,
     ai_explanation: str | None = None,
-    max_chars: int = TELEGRAM_MESSAGE_MAX_CHARS,
-    digest: bool = False,
     part_offset: int = 0,
-    project_timezone: str | None = None,
-    bucket_intervals: Mapping[uuid.UUID, str | None] | None = None,
+    max_chars: int = TELEGRAM_MESSAGE_MAX_CHARS,
 ) -> list[tuple[str, list[AlertDeliveryItem]]]:
     """``message`` as one or more messages that each clear Telegram's ceiling.
 
     Returns (text, the items that text carries) in send order, so the caller
     knows exactly what has gone out if a later message fails.
 
-    ``message`` is the already-rendered whole — the caller needs it anyway for
-    the payload snapshot — so the common case, which is every first attempt,
-    costs one length check and no re-render at all. Only when it does not fit
-    are the items packed greedily into messages, each one measured as the reader
-    will receive it: header, items and AI note assembled and counted in
-    Telegram's UTF-16 units. That is what the reserve-based budget it replaces
-    could only estimate — the header comes from a user-editable template and the
-    AI note from a language model, so both could exceed their reserve and no
-    items budget could see it.
+    ``message`` is ``items`` already rendered as one — the caller needs it
+    anyway for the payload snapshot — so a delivery that fits costs one length
+    check and no re-render. Only when it does not fit are the items packed
+    greedily into messages, each one measured as the reader will receive it.
 
-    The AI note rides on the first message only. It summarises the whole
-    delivery, and repeating it under every part would cost the reader nothing
-    but length.
-
-    A digest's HEADER, by contrast, is repeated on every part and describes the
-    whole digest on each — the reader is holding one digest, not three — with a
-    "2/3" marker on the window line saying which slice the body under it is.
-    ``items`` and ``summary_items`` are how those two halves differ: ``items``
-    is the set to PACK, ``summary_items`` the whole the header DESCRIBES. They
-    are the same set on a first attempt, so ``summary_items`` may be left None;
-    a Telegram RESUME packs only the undelivered remainder and has to hand in
-    the whole delivery, or every part of the retry summarises the remainder and
-    the reader gets "9 alerts" under two earlier messages that said 24.
-    Deriving it from ``items`` here, as this did, silently
-    undid the answer the caller had already worked out for the unsplit render.
+    The AI note rides on the first message only: it summarises the whole
+    delivery. A digest's header is repeated on every part, with a "2/3" marker
+    on the window line saying which slice the body under it is.
 
     ``part_offset`` is how many messages of this delivery the reader ALREADY
-    has from earlier attempts, and it continues the marker across them. Without
-    it a resumed 24-item digest numbers its remainder "1/2", "2/2" under a "1/3"
-    and "2/3" still on the reader's screen, which reads as a second digest
-    rather than the rest of one. The denominator is a running total and may
-    exceed what an earlier message named: "3/4" after "1/3" says the digest took
-    one message more than first planned, which is true, and is the honest
-    version of a count that restarts. It also means a resumed digest cannot take
-    the no-re-render shortcut above — ``message`` arrived without a marker.
+    has from earlier attempts, and it continues the marker across them: a
+    resumed digest would otherwise restart at "1/2" under the "2/3" on the
+    reader's screen. The denominator is a running total and may exceed what an
+    earlier message named. A resumed digest cannot take the no-re-render
+    shortcut, because ``message`` arrived without a marker.
 
     Nothing is ever dropped: an item too long to share a message gets one of its
     own. A SINGLE item that alone exceeds the ceiling is the one thing this
     cannot fix — it is returned as its own message and Telegram refuses it, so
     the delivery fails visibly instead of quietly losing the item.
     """
-    delivery_items = delivery.items if items is None else items
-    # What every part's HEADER describes, which on a resume is not what it
-    # lists. None means the two are the same set, which is every first attempt.
-    summarised_items = delivery_items if summary_items is None else summary_items
+    digest = request.digest
+    delivery_items = list(request.delivery.items) if items is None else items
 
     def render_part(
         part: list[AlertDeliveryItem], *, with_ai_note: bool, part_label: str = ""
     ) -> str:
-        text, part_format = _render_delivery_message(
-            delivery,
-            destination=destination,
-            rule=rule,
-            scan_name=scan_name,
-            project=project,
-            message_format_override=message_format,
-            session=session,
-            item_context_cache=item_context_cache,
-            metric_units_cache=metric_units_cache,
+        return _render_delivery_message(
+            request,
+            message_format,
             items=part,
-            # The header summarises the whole digest on EVERY part — see
-            # _build_template_context. Only the digest layout has a header that
-            # makes a claim about scope, so nothing else opts in.
-            summary_items=summarised_items if digest else None,
+            ai_explanation=ai_explanation if with_ai_note else None,
             part_label=part_label,
-            digest=digest,
-            # A digest carries its note INSIDE the layout, above the list, so it
-            # is rendered into the part rather than appended after it — and only
-            # into the first part, for the same reason the appended one is.
-            ai_explanation=ai_explanation if (digest and with_ai_note) else None,
-            project_timezone=project_timezone,
-            bucket_intervals=bucket_intervals,
         )
-        if with_ai_note and ai_explanation and not digest:
-            text = _append_ai_explanation(text, ai_explanation, part_format)
-        return text
 
     if len(delivery_items) <= 1 or telegram_visible_length(message, message_format) <= max_chars:
         if not (digest and part_offset):
@@ -1358,9 +1232,6 @@ def _recent_alert_history(
         sent_at = past.sent_at
         if sent_at is None:
             continue
-        # SQLite hands back naive datetimes where PostgreSQL is tz-aware; the
-        # subtraction below would raise on the mix.
-        sent_at = to_utc(sent_at)
         snapshot = past.payload_snapshot if isinstance(past.payload_snapshot, dict) else {}
         said = str(snapshot.get("ai_explanation") or "").strip()
         scopes = ", ".join(sorted({item.scope_name for item in past.items if item.scope_name})[:4])
@@ -1379,34 +1250,30 @@ def _recent_alert_history(
 
 
 def _build_ai_explanation(
-    delivery: AlertDelivery,
+    request: RenderRequest,
     *,
-    scan_name: str,
-    project_name: str,
-    item_context_cache: dict[uuid.UUID, tuple[str, ...]],
     session: Session | None = None,
     now: datetime | None = None,
-    max_items: int = _AI_EXPLANATION_MAX_ITEMS,
-    project_timezone: str | None = None,
 ) -> str | None:
     """LLM summary of the delivery's items, or None when AI is off or fails.
 
-    Reuses the (sparkline, top_movers) pairs already built for template
-    rendering — no extra DB queries. Failure here must never block the alert,
-    so any error degrades to None.
+    Quotes the facts the template rendering uses — no extra DB queries for them.
+    Failure here must never block the alert, so any error degrades to None.
 
     Bucket times are written in the project's zone, the zone the digest's lines
     and window use: a note saying "at 14:00" about a UTC bucket sat under lines
     reading 17:00.
     """
+    delivery = request.delivery
+    max_items = DIGEST_AI_EXPLANATION_MAX_ITEMS if request.digest else _AI_EXPLANATION_MAX_ITEMS
     # The project's organization's AI (F20 PR9), read from the database: the
     # worker has no request org. Unknown project or unreadable settings -> AI
     # off, never the operator's key (critique #19).
     ai_config = app_settings_service.get_ai_config_for_project_sync(session, delivery.project_id)
-    zone = resolve_timezone(project_timezone)
+    zone = resolve_timezone(request.project_timezone)
     lines: list[str] = [
-        f"Project: {project_name}",
-        f"Scan: {scan_name}",
+        f"Project: {request.project.name if request.project else ''}",
+        f"Scan: {request.scan_name}",
         f"Times are in {zone.key}.",
         "Alert items:",
     ]
@@ -1420,9 +1287,7 @@ def _build_ai_explanation(
         (item.bucket, item.direction) for item in delivery.items
     )
     for item in delivery.items[:max_items]:
-        sparkline, top_movers, attribution = _unpack_item_context(
-            item_context_cache.get(item.id, ())
-        )
+        facts = request.facts.get(item.id, _NO_FACTS)
         # Whether this incident was delivered before, from the item's own
         # snapshot. Without it the model read a months-old daily pattern as
         # something that broke this morning.
@@ -1438,43 +1303,15 @@ def _build_ai_explanation(
                 f"expected {plain_alert_number(item.expected_count)}{prior}"
             )
             continue
-        if item.scope_type == SCOPE_SOURCE_FRESHNESS:
-            # A delay, not a volume move: quoting "actual 7 vs expected 3" as
-            # counts would have the model explain a traffic drop that is really
-            # a late warehouse load.
-            lines.append(f"- [source freshness] {source_freshness_line(drift_facts(item))}{prior}")
-            continue
-        if item.scope_type == SCOPE_LIFECYCLE:
-            # A catalog-lifecycle fact (GH #258), not a volume move against a
-            # baseline: "actual 1240 vs expected 0" would read as a spike.
-            lines.append(f"- [event lifecycle] {lifecycle_line(drift_facts(item))}{prior}")
-            continue
-        if item.scope_type == SCOPE_PROPERTY_DRIFT:
-            # A plan-versus-data fact (F23), not a volume move: the presence
-            # rates ride actual/expected only for the audit row.
+        is_status = item.scope_type in _STATUS_SCOPES
+        if is_status or not scope_has_direction(item.scope_type):
+            # A delay, a catalog finding or a change of shape: its counts are not
+            # a volume move, so the model reads the line's own statement. A
+            # status statement names its subject itself.
+            subject = "" if is_status else f"{item.scope_name}: "
             lines.append(
-                f"- [property drift] {item.scope_name}: "
-                f"{property_drift_line(drift_facts(item))}{prior}"
-            )
-            continue
-        if item.scope_type in {"schema", "distribution"}:
-            drift_bits = " ".join(
-                part
-                for part in (
-                    item.drift_type or "",
-                    f"field={item.drift_field}" if item.drift_field else "",
-                    f"sample={item.sample_value}" if item.sample_value else "",
-                )
-                if part
-            )
-            lines.append(f"- [{item.scope_type} drift] {item.scope_name}: {drift_bits}{prior}")
-            continue
-        if item.scope_type == SCOPE_VARIABLE_VALUE_DRIFT:
-            # Values a variable had not taken before, not a volume move: its
-            # "actual" is how many there are, against an expected 0.
-            observed = f" observed {item.sample_value}" if item.sample_value else ""
-            lines.append(
-                f"- [value drift] {item.scope_name}: ${{{item.drift_field}}}{observed}{prior}"
+                f"- [{alert_scope_label(item.scope_type).lower()}] "
+                f"{subject}{drift_statement(drift_facts(item))}{prior}"
             )
             continue
         # "no baseline" rather than "+0%" for a zero-expected item: the note the
@@ -1486,15 +1323,15 @@ def _build_ai_explanation(
             f"({format_percent_delta(item.percent_delta, item.expected_count, spec='+.0f')}), "
             f"bucket {_prompt_time(item.bucket, zone)}"
         )
-        if sparkline:
-            line += f", recent trend (old→new): {sparkline}"
-        if attribution:
+        if facts.sparkline:
+            line += f", recent trend (old→new): {facts.sparkline}"
+        if facts.attribution:
             # The stored detection-time decomposition, the same sentence the
             # message line carries — so the note cannot credit a different
             # dimension than the alert body does.
-            line += f", attribution: {attribution}"
-        if top_movers:
-            line += f", top movers: {top_movers}"
+            line += f", attribution: {facts.attribution}"
+        if facts.top_movers:
+            line += f", top movers: {facts.top_movers}"
         line += prior
         if cofiring_sizes.get((item.bucket, item.direction), 0) > 1:
             line += " [co-fired with other items]"

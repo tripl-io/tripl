@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
-    DateTime,
     ForeignKey,
     Integer,
     String,
@@ -117,9 +116,7 @@ class Project(UUIDMixin, TimestampMixin, Base):
     )
     # When demo content last finished seeding — the anchor for retention and
     # runtime maintenance ticks. NULL until the first successful seed.
-    demo_seeded_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True, default=None
-    )
+    demo_seeded_at: Mapped[datetime | None] = mapped_column(nullable=True, default=None)
     # The history fill that runs once a demo is ready (``DemoHistoryStatus``):
     # ``filling``, ``complete`` or ``failed``. NULL on a real project and on a
     # demo built before the fill existed.
@@ -133,16 +130,12 @@ class Project(UUIDMixin, TimestampMixin, Base):
     # synthetic clock. NULL until the first tick. Diagnostic/observability only —
     # the tick's correctness comes from the seeded series + DB unique constraints,
     # not this stamp.
-    demo_last_tick_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True, default=None
-    )
+    demo_last_tick_at: Mapped[datetime | None] = mapped_column(nullable=True, default=None)
     # Last explicit activity on this demo (a GET on the project, a reset/run). The
     # tick uses this to pause demos nobody is looking at (older than
     # ``DEMO_IDLE_PAUSE_MINUTES``) so inactive demos stop consuming worker time;
     # the next access resumes them. NULL falls back to ``demo_seeded_at``.
-    demo_last_accessed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True, default=None
-    )
+    demo_last_accessed_at: Mapped[datetime | None] = mapped_column(nullable=True, default=None)
 
     # These four collections support the ORM-level delete cascade in
     # ``project_service.purge_project_rows``. SQLite tests also enable foreign-key

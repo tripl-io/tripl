@@ -96,19 +96,8 @@ from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks.metrics import detect as metrics_detect
 
 
-def _naive(moment: datetime) -> datetime:
-    """The UTC wall clock of ``moment``, without the offset.
-
-    SQLite has no time zones and drops the offset on a
-    ``DateTime(timezone=True)`` column, so the API echoes these buckets back
-    naive — the same normalisation ``test_alert_inbox`` and ``test_digest_watermark_dst`` do
-    before comparing a response timestamp with the one they seeded.
-    """
-    return moment.replace(tzinfo=None)
-
-
 def _buckets(points: list[dict]) -> list[datetime]:
-    return [_naive(datetime.fromisoformat(point["bucket"])) for point in points]
+    return [datetime.fromisoformat(point["bucket"]) for point in points]
 
 
 async def _seed_metric_scope_anomaly(
@@ -229,8 +218,8 @@ class TestBreakdownValueKind:
         assert resp.status_code == 200, resp.text
         us = next(item for item in resp.json()["series"] if item["breakdown_value"] == "US")
         assert [point["value"] for point in us["data"]] == [0.31, 0.29]
-        assert _buckets(us["data"]) == [_naive(B0), _naive(B2)]
-        assert _naive(B1) not in _buckets(us["data"])
+        assert _buckets(us["data"]) == [B0, B2]
+        assert B1 not in _buckets(us["data"])
 
     async def test_count_shaped_breakdown_still_zero_fills_its_gaps(
         self, client: AsyncClient, project: dict
@@ -260,7 +249,7 @@ class TestBreakdownValueKind:
         assert resp.status_code == 200, resp.text
         us = next(item for item in resp.json()["series"] if item["breakdown_value"] == "US")
         assert [point["value"] for point in us["data"]] == [3.0, 0.0, 5.0]
-        assert _buckets(us["data"]) == [_naive(B0), _naive(B1), _naive(B2)]
+        assert _buckets(us["data"]) == [B0, B1, B2]
 
 
 class TestVersionFold:
@@ -274,7 +263,7 @@ class TestVersionFold:
         whose values never leave [0, 1] plot "Other" at 0.58 here (0.30 + 0.28),
         and far higher on a real 30-day window with a stored warehouse tail row.
         The fold now takes the mean of the folded levels, which is always inside
-        ``[min, max]`` of them. Reverting ``_fold_bucket`` to the old ``+=``
+        ``[min, max]`` of them. A fold that adds the levels
         makes every assertion below fail.
         """
         slug = project["slug"]
@@ -384,7 +373,7 @@ class TestMetricGridIsolation:
         assert body["scan_config_id"] == str(new_config)
         assert body["interval"] == "1d"
         assert [point["value"] for point in body["data"]] == [4.0]
-        assert _buckets(body["data"]) == [_naive(B2)]
+        assert _buckets(body["data"]) == [B2]
 
     async def test_standalone_metric_series_is_unaffected_by_the_grid_filter(
         self, client: AsyncClient, project: dict, data_source: dict
@@ -444,7 +433,7 @@ class TestMetricGridIsolation:
         assert body["scan_config_id"] == str(android)
         assert body["interval"] == "1h"
         assert [point["value"] for point in body["data"]] == [8.0, 3.0, 7.0]
-        assert _buckets(body["data"]) == [_naive(B0), _naive(B1), _naive(B2)]
+        assert _buckets(body["data"]) == [B0, B1, B2]
         # The line and the band are now the same population: the plotted value
         # at the flagged bucket IS the actual the detector scored, so the dot
         # lands exactly where the stored z-score says it should — 6 sigma above
@@ -484,7 +473,7 @@ class TestMetricGridIsolation:
         body = resp.json()
         assert body["scan_config_id"] == str(ios)
         assert [point["value"] for point in body["data"]] == [8.0, 3.0, 7.0]
-        assert _buckets(body["data"]) == [_naive(B0), _naive(B1), _naive(B2)]
+        assert _buckets(body["data"]) == [B0, B1, B2]
 
     def test_the_detector_scores_the_population_the_chart_plots(
         self, sync_session_factory: sessionmaker[Session]
@@ -585,7 +574,7 @@ class TestNonFiniteValues:
         # The poisoned bucket is treated as absent — and this metric is
         # fractional, so an absent bucket is a null break, not a zero.
         assert [point["value"] for point in body["data"]] == [1.0, 3.0]
-        assert _buckets(body["data"]) == [_naive(B0), _naive(B2)]
+        assert _buckets(body["data"]) == [B0, B2]
 
 
 # --------------------------------------------------------------- events read

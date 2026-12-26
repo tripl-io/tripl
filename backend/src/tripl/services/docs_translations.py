@@ -35,6 +35,8 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tripl.jobs.catalog import TRANSLATE_DOC
+from tripl.jobs.queue import enqueue_now
 from tripl.models.doc_file import DocFile
 from tripl.models.doc_translation import DocTranslation, DocTranslationRevision
 from tripl.models.project import Project
@@ -65,10 +67,8 @@ from tripl.services.docs_access import (
 from tripl.services.docs_frontmatter import DocContentError, parse_frontmatter
 from tripl.services.docs_paths import (
     MAX_FILE_BYTES,
-    DocPathError,
     DocScope,
     content_bytes,
-    normalize_doc_path,
 )
 from tripl.services.docs_translate_text import (
     CHUNK_MAX_TOKENS,
@@ -78,7 +78,6 @@ from tripl.services.docs_translate_text import (
     normalize_lang,
     resolve_lang,
 )
-from tripl.worker.queue import enqueue_now
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +86,6 @@ ORIGINAL = "original"
 #: A translation may outgrow its original: Cyrillic or CJK text takes two to
 #: three bytes a character where English took one.
 MAX_TRANSLATION_BYTES = 3 * MAX_FILE_BYTES
-TASK_NAME = "tripl.worker.tasks.docs_translate.translate_doc"
 AI_OFF = "AI is not set up for this organization; an admin can add a key in Settings > AI"
 TRANSLATION_NOT_FOUND = "Translation not found"
 BEING_MADE = "The translation is being made; wait for it to finish"
@@ -107,14 +105,7 @@ async def _ai_config(session: AsyncSession, project: Project) -> AiConfig:
 
 
 async def _enqueue(translation_id: uuid.UUID) -> None:
-    await enqueue_now(TASK_NAME, str(translation_id))
-
-
-def _path(raw: str) -> str:
-    try:
-        return normalize_doc_path(raw)
-    except DocPathError as exc:
-        raise store.unprocessable(exc) from exc
+    await enqueue_now(TRANSLATE_DOC, str(translation_id))
 
 
 def lang_param(raw: str) -> str:
@@ -246,7 +237,7 @@ async def _editable_doc(
 ) -> tuple[Project, DocFile]:
     project = await project_lookup.resolve_project(session, slug)
     await require_doc_writer(session, caller, scope, project.organization_id)
-    doc = await store.get_doc(session, project, scope, _path(path))
+    doc = await store.get_doc(session, project, scope, store.valid_path(path))
     await require_editable(session, caller, project, doc)
     return project, doc
 
@@ -255,7 +246,7 @@ async def _readable_doc(
     session: AsyncSession, slug: str, scope: DocScope, path: str, caller: DocCaller
 ) -> tuple[Project, DocFile]:
     project = await project_lookup.resolve_project(session, slug)
-    doc = await store.get_doc(session, project, scope, _path(path))
+    doc = await store.get_doc(session, project, scope, store.valid_path(path))
     await require_readable(session, caller, project, doc, what="translation")
     return project, doc
 

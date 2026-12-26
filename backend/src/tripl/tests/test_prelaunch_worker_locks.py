@@ -19,8 +19,8 @@ from typing import Any
 import pytest
 from sqlalchemy.orm import Session
 
+from tripl.jobs.db import set_worker_session_factory
 from tripl.worker.app import COMMUNITY_SCHEDULES
-from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks import alert_flush, demo_runtime
 from tripl.worker.tasks.metrics import dry_run as anomaly_dry_run
 from tripl.worker.tasks.metrics import freshness_sweep

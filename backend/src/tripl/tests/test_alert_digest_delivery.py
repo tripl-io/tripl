@@ -151,7 +151,6 @@ def test_a_later_collection_of_an_older_bucket_never_rewinds_the_numbers(
 
 def test_the_flusher_mints_a_delivery_and_empties_the_buffer(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     with sync_session_factory() as session:
         config, destination, _rule, event_type = _seed(
@@ -163,7 +162,7 @@ def test_the_flusher_mints_a_delivery_and_empties_the_buffer(
         metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
         session.commit()
 
-    result, enqueued = _run_flush(monkeypatch, sync_session_factory)
+    result, enqueued = _run_flush(sync_session_factory)
 
     assert result["flushed"] == 1
     assert result["deliveries"] == 1
@@ -185,7 +184,6 @@ def test_the_flusher_mints_a_delivery_and_empties_the_buffer(
 
 def test_a_second_flush_inside_the_same_window_sends_nothing(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The compare-and-set on last_flushed_at is the no-double-send guard."""
     with sync_session_factory() as session:
@@ -198,8 +196,8 @@ def test_a_second_flush_inside_the_same_window_sends_nothing(
         metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
         session.commit()
 
-    first, first_enqueued = _run_flush(monkeypatch, sync_session_factory)
-    second, second_enqueued = _run_flush(monkeypatch, sync_session_factory)
+    first, first_enqueued = _run_flush(sync_session_factory)
+    second, second_enqueued = _run_flush(sync_session_factory)
 
     assert first["flushed"] == 1
     assert second["flushed"] == 0
@@ -212,7 +210,6 @@ def test_a_second_flush_inside_the_same_window_sends_nothing(
 
 def test_an_alert_that_arrives_after_the_claim_lands_in_the_next_digest_exactly_once(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The boundary race, which is the user's literal requirement.
 
@@ -231,7 +228,7 @@ def test_an_alert_that_arrives_after_the_claim_lands_in_the_next_digest_exactly_
         metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
         session.commit()
 
-    _run_flush(monkeypatch, sync_session_factory)
+    _run_flush(sync_session_factory)
 
     # Arrives after the first digest was claimed and sent.
     with sync_session_factory() as session:
@@ -248,7 +245,7 @@ def test_an_alert_that_arrives_after_the_claim_lands_in_the_next_digest_exactly_
         destination.last_flushed_at = datetime.now(UTC) - timedelta(hours=1)
         session.commit()
 
-    _run_flush(monkeypatch, sync_session_factory)
+    _run_flush(sync_session_factory)
 
     with sync_session_factory() as session:
         items = session.execute(select(AlertDeliveryItem).join(AlertDelivery)).scalars().all()
@@ -261,7 +258,6 @@ def test_an_alert_that_arrives_after_the_claim_lands_in_the_next_digest_exactly_
 
 def test_an_empty_window_sends_nothing_but_still_advances_the_watermark(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Not cosmetic: a watermark that did not advance would make the next
     alert to arrive flush within the minute, turning a daily destination back
@@ -270,7 +266,7 @@ def test_an_empty_window_sends_nothing_but_still_advances_the_watermark(
     with sync_session_factory() as session:
         _seed(session, cron=_DAILY, last_flushed_at=before)
 
-    result, enqueued = _run_flush(monkeypatch, sync_session_factory)
+    result, enqueued = _run_flush(sync_session_factory)
 
     assert result["flushed"] == 0
     assert enqueued == []
@@ -283,7 +279,6 @@ def test_an_empty_window_sends_nothing_but_still_advances_the_watermark(
 
 def test_a_destination_whose_cadence_has_not_come_round_is_left_alone(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     with sync_session_factory() as session:
         config, _destination, _rule, event_type = _seed(
@@ -293,7 +288,7 @@ def test_a_destination_whose_cadence_has_not_come_round_is_left_alone(
         metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
         session.commit()
 
-    result, enqueued = _run_flush(monkeypatch, sync_session_factory)
+    result, enqueued = _run_flush(sync_session_factory)
 
     assert result["flushed"] == 0
     assert enqueued == []
@@ -304,7 +299,6 @@ def test_a_destination_whose_cadence_has_not_come_round_is_left_alone(
 
 def test_a_destination_with_no_watermark_adopts_the_clock_without_dumping_a_backlog(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     with sync_session_factory() as session:
         config, _destination, _rule, event_type = _seed(
@@ -314,7 +308,7 @@ def test_a_destination_with_no_watermark_adopts_the_clock_without_dumping_a_back
         metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
         session.commit()
 
-    result, enqueued = _run_flush(monkeypatch, sync_session_factory)
+    result, enqueued = _run_flush(sync_session_factory)
 
     assert result["flushed"] == 0
     assert enqueued == []
@@ -326,7 +320,6 @@ def test_a_destination_with_no_watermark_adopts_the_clock_without_dumping_a_back
 
 def test_muting_a_monitor_during_the_hold_window_keeps_it_out_of_the_digest(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """On a daily cadence the hold window is a whole day, so suppression has to
     be re-checked when the digest is built, not only when it was buffered."""
@@ -343,7 +336,7 @@ def test_muting_a_monitor_during_the_hold_window_keeps_it_out_of_the_digest(
         session.get(AlertRule, rule.id).muted_until = datetime.now(UTC) + timedelta(hours=6)
         session.commit()
 
-    result, enqueued = _run_flush(monkeypatch, sync_session_factory)
+    result, enqueued = _run_flush(sync_session_factory)
 
     assert result["flushed"] == 0
     assert enqueued == []
@@ -355,7 +348,6 @@ def test_muting_a_monitor_during_the_hold_window_keeps_it_out_of_the_digest(
 
 def test_a_disabled_destination_is_never_flushed(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     with sync_session_factory() as session:
         config, destination, _rule, event_type = _seed(
@@ -368,7 +360,7 @@ def test_a_disabled_destination_is_never_flushed(
         session.get(AlertDestination, destination.id).enabled = False
         session.commit()
 
-    result, enqueued = _run_flush(monkeypatch, sync_session_factory)
+    result, enqueued = _run_flush(sync_session_factory)
 
     assert result["checked"] == 0
     assert enqueued == []
@@ -376,7 +368,6 @@ def test_a_disabled_destination_is_never_flushed(
 
 def test_buffer_rows_older_than_the_max_age_are_swept(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Backstop for a cadence that will not fire again in any useful time."""
     with sync_session_factory() as session:
@@ -390,7 +381,7 @@ def test_buffer_rows_older_than_the_max_age_are_swept(
         stale.updated_at = datetime.now(UTC) - alert_flush.PENDING_ITEM_MAX_AGE * 2
         session.commit()
 
-    result, _enqueued = _run_flush(monkeypatch, sync_session_factory)
+    result, _enqueued = _run_flush(sync_session_factory)
 
     assert result["swept"] == 1
     with sync_session_factory() as session:
@@ -399,7 +390,6 @@ def test_buffer_rows_older_than_the_max_age_are_swept(
 
 def test_switching_back_to_immediate_ships_what_was_still_being_held(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Turning the cadence off must not strand a day of alerts.
 
@@ -421,7 +411,7 @@ def test_switching_back_to_immediate_ships_what_was_still_being_held(
         session.get(AlertDestination, destination.id).delivery_schedule_cron = None
         session.commit()
 
-    result, enqueued = _run_flush(monkeypatch, sync_session_factory)
+    result, enqueued = _run_flush(sync_session_factory)
 
     assert result["flushed"] == 1
     assert len(enqueued) == 1
@@ -634,7 +624,6 @@ def test_the_buffered_incident_handle_is_the_one_the_digest_will_deliver(
 
 def test_two_rules_on_one_destination_become_one_message(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The whole point: a digest is one message, not one per rule."""
     with sync_session_factory() as session:
@@ -649,7 +638,7 @@ def test_two_rules_on_one_destination_become_one_message(
         session.commit()
 
     digests: list[list[str]] = []
-    result, per_delivery = _run_flush(monkeypatch, sync_session_factory, digests)
+    result, per_delivery = _run_flush(sync_session_factory, digests)
 
     assert result["deliveries"] == 2, "two rules matched, so two audit rows"
     # ...but ONE outbound task, carrying both.
@@ -660,7 +649,6 @@ def test_two_rules_on_one_destination_become_one_message(
 
 def test_a_single_rule_keeps_the_ordinary_per_delivery_path(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Nothing new happens when there is nothing to combine."""
     with sync_session_factory() as session:
@@ -674,7 +662,7 @@ def test_a_single_rule_keeps_the_ordinary_per_delivery_path(
         session.commit()
 
     digests: list[list[str]] = []
-    _result, per_delivery = _run_flush(monkeypatch, sync_session_factory, digests)
+    _result, per_delivery = _run_flush(sync_session_factory, digests)
 
     assert len(per_delivery) == 1
     assert digests == []
@@ -682,7 +670,6 @@ def test_a_single_rule_keeps_the_ordinary_per_delivery_path(
 
 def test_several_deliveries_of_one_rule_are_not_combined(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Routing counts RULES, not delivery rows.
 
@@ -722,7 +709,7 @@ def test_several_deliveries_of_one_rule_are_not_combined(
         session.commit()
 
     digests: list[list[str]] = []
-    _result, per_delivery = _run_flush(monkeypatch, sync_session_factory, digests)
+    _result, per_delivery = _run_flush(sync_session_factory, digests)
 
     assert digests == [], "one rule must never take the combined path"
     assert len(per_delivery) >= 1
@@ -744,7 +731,7 @@ def test_the_combined_send_posts_once_and_marks_every_member_sent(
         session.commit()
 
     digests: list[list[str]] = []
-    _run_flush(monkeypatch, sync_session_factory, digests)
+    _run_flush(sync_session_factory, digests)
     assert len(digests) == 1
 
     result, posts = _run_digest(monkeypatch, sync_session_factory, digests[0])
@@ -784,7 +771,7 @@ def test_a_failed_combined_send_marks_every_member_failed(
         session.commit()
 
     digests: list[list[str]] = []
-    _run_flush(monkeypatch, sync_session_factory, digests)
+    _run_flush(sync_session_factory, digests)
 
     result, posts = _run_digest(
         monkeypatch,
@@ -822,7 +809,7 @@ def test_a_member_already_sent_is_never_sent_again(
         session.commit()
 
     digests: list[list[str]] = []
-    _run_flush(monkeypatch, sync_session_factory, digests)
+    _run_flush(sync_session_factory, digests)
 
     first_result, first_posts = _run_digest(monkeypatch, sync_session_factory, digests[0])
     assert first_result["sent"] == 2
@@ -878,7 +865,6 @@ def test_an_immediate_destination_reports_nothing_held(
 
 def test_a_telegram_digest_is_one_delivery_whatever_the_item_count(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The message ceiling is met at send time, never by minting more deliveries."""
     with sync_session_factory() as session:
@@ -910,7 +896,7 @@ def test_a_telegram_digest_is_one_delivery_whatever_the_item_count(
             )
         session.commit()
 
-    _run_flush(monkeypatch, sync_session_factory, [])
+    _run_flush(sync_session_factory, [])
 
     with sync_session_factory() as session:
         deliveries = session.execute(select(AlertDelivery)).scalars().all()
@@ -945,7 +931,7 @@ def test_the_combined_send_uses_the_digest_layout(
         session.commit()
 
     digests: list[list[str]] = []
-    _run_flush(monkeypatch, sync_session_factory, digests)
+    _run_flush(sync_session_factory, digests)
 
     _result, posts = _run_digest(monkeypatch, sync_session_factory, digests[0])
 

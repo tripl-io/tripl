@@ -41,7 +41,7 @@ from tripl.models.organization import (
 from tripl.models.plan_branch import PlanBranch
 from tripl.services._search_documents import build_documents, embed_text_for
 from tripl.services.app_settings_service import env_ai_config
-from tripl.services.demo.scenario import DEMO_RECIPE_VERSION
+from tripl.services.demo.context import DEMO_RECIPE_VERSION
 from tripl.services.demo.search_embeddings import (
     DEFAULT_FIXTURE_PATH,
     embed_text_key,

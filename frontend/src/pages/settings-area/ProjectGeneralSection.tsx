@@ -391,7 +391,7 @@ function ProjectGeneralBody({
 
   const changes = changedFields(projectPayload(draft), projectPayload(base))
   // PATCH /projects/{slug} takes an editor AND the project's creator or an
-  // owner (`_require_project_manager`); an editor on someone else's project
+  // owner (`require_member_manager`); an editor on someone else's project
   // gets the same read-only form a viewer does, with a line saying why.
   const canEdit = canManageProject(user, projectQuery.data)
   // Reindex needs project mutation access, not project management: the backend

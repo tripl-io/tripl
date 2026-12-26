@@ -29,6 +29,7 @@ from tripl.core.analyzers.anomaly_detector import (
     detect_anomalies,
 )
 from tripl.core.demo_warehouse.schema import ACTIVE_SESSIONS_SQL
+from tripl.jobs.db import set_worker_session_factory
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import (
     MetricAggregation,
@@ -57,7 +58,6 @@ from tripl.schemas.metric_definition import (
 )
 from tripl.tests._catalog_seed import add_event
 from tripl.tests._sqlite import add_parents_first
-from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks.metrics import detect, metric_collect
 
 # Fixed clock, so the engine generates the same rows every run.

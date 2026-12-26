@@ -1,8 +1,8 @@
 import uuid
 from datetime import datetime
-from typing import Literal, cast
+from typing import Annotated, Literal, cast
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, Field, field_validator, model_validator
 
 from tripl.core.alert_schedule import validate_timezone
 from tripl.models.domain_enums import (
@@ -54,6 +54,21 @@ def reject_reserved_slug(value: str | None) -> str | None:
     return value
 
 
+def _check_timezone(value: str) -> str:
+    """Strip, then reject a zone ``zoneinfo`` cannot resolve.
+
+    The alert flusher degrades to UTC on an unresolvable zone so one bad project
+    cannot stop every other project's digest, so such a zone must never be
+    storable. Stripped because a pasted " Europe/Moscow " is an ordinary copy,
+    and so that two projects cannot hold one zone under two spellings.
+    """
+    return validate_timezone(value.strip())
+
+
+# ``max_length`` mirrors the String(64) column.
+Timezone = Annotated[str, Field(max_length=64), AfterValidator(_check_timezone)]
+
+
 class ProjectCreate(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     slug: str = Field(min_length=1, max_length=255, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -65,10 +80,8 @@ class ProjectCreate(BaseModel):
     )
     # IANA zone every wall-clock schedule in this project is read in —
     # today, alert digest cadences. 'UTC' is what every project had
-    # implicitly before the column existed. max_length mirrors the
-    # String(64) column; the longest real zone is 32 characters
-    # (America/Argentina/ComodRivadavia), so it constrains nothing valid.
-    timezone: str = Field("UTC", max_length=64)
+    # implicitly before the column existed.
+    timezone: Timezone = "UTC"
     # A built-in template (``GET /project-templates``) whose starter plan is
     # seeded onto a draft branch for review; main stays empty (F21, GH #274).
     # Not a Project column: ``create_project`` excludes it from the ORM kwargs.
@@ -80,31 +93,12 @@ class ProjectCreate(BaseModel):
         reject_reserved_slug(value)
         return value
 
-    @field_validator("timezone")
-    @classmethod
-    def check_timezone(cls, value: str | None) -> str | None:
-        """Normalise, then reject a zone ``zoneinfo`` cannot resolve.
-
-        The alert flusher degrades to UTC on an unresolvable zone so one bad
-        project cannot stop every other project's digest — which is precisely
-        why an unresolvable one must never be storable.
-
-        Stripped first because a timezone is something people paste, and
-        ``ZoneInfo`` does not forgive the surrounding space: " Europe/Moscow "
-        is a perfectly ordinary copy from a docs page and was answered with
-        "Unknown timezone". Stripping also means one spelling reaches the
-        column, so two projects cannot hold the same zone under two values.
-        """
-        if value is None:
-            return None
-        return validate_timezone(value.strip())
-
 
 # The update fields whose Project column is NOT NULL, so an explicit ``null``
 # from a client is a 422 naming the field and not a DB-level 500 — see
 # ``schemas/not_null_update``. ``timezone`` and ``app_version_keep_releases``
 # are absent because they refuse a null a second way, through the
-# ``Field(cast(T, None))`` spelling below; every other field here reaches
+# ``cast(T, None)`` default below; every other field here reaches
 # ``update_project``'s generic ``setattr`` loop unfiltered.
 _PROJECT_NOT_NULL_UPDATE_FIELDS = frozenset({"name", "slug", "description"})
 
@@ -125,7 +119,7 @@ class ProjectUpdate(BaseModel):
     # ``str`` with a None default makes the PATCH field optional while still
     # rejecting an explicitly supplied JSON null — the column is NOT NULL, and
     # the generic setattr loop in ``update_project`` would otherwise write it.
-    timezone: str = Field(cast(str, None), max_length=64)
+    timezone: Timezone = cast(str, None)
 
     @model_validator(mode="before")
     @classmethod
@@ -137,25 +131,6 @@ class ProjectUpdate(BaseModel):
     # on every save, so a project that already holds a now-reserved slug could
     # never be edited again. ``project_service.update_project`` refuses only a
     # CHANGE to a reserved slug.
-
-    @field_validator("timezone")
-    @classmethod
-    def check_timezone(cls, value: str | None) -> str | None:
-        """Normalise, then reject a zone ``zoneinfo`` cannot resolve.
-
-        The alert flusher degrades to UTC on an unresolvable zone so one bad
-        project cannot stop every other project's digest — which is precisely
-        why an unresolvable one must never be storable.
-
-        Stripped first because a timezone is something people paste, and
-        ``ZoneInfo`` does not forgive the surrounding space: " Europe/Moscow "
-        is a perfectly ordinary copy from a docs page and was answered with
-        "Unknown timezone". Stripping also means one spelling reaches the
-        column, so two projects cannot hold the same zone under two values.
-        """
-        if value is None:
-            return None
-        return validate_timezone(value.strip())
 
 
 class DetectionResetPeriod(BaseModel):

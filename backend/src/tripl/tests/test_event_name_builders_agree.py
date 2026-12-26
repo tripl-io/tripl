@@ -1,8 +1,8 @@
 """The two event-name builders, pinned against each other.
 
-``plan_events`` mints ``Event.source_name`` and ``_build_event_name_from_row``
-re-derives it once per metric row; the collector then looks the event up by that
-string (``events_by_name``). Every divergence between the two is therefore the
+``plan_events`` mints ``Event.source_name`` and ``_EventNameMemo`` re-derives it
+for the metric rows, both through ``event_plan.name_row``; the collector then
+looks the event up by that string (``events_by_name``). Every divergence is the
 same outage wearing a different hat: the row matches nothing, its volume leaves
 the coverage numerator, and real traffic is filed as an unplanned identity.
 
@@ -24,6 +24,7 @@ nothing here is blunted by the in-memory SQLite backend.
 """
 
 import uuid
+from collections.abc import Sequence
 
 import pytest
 
@@ -36,8 +37,37 @@ from tripl.core.analyzers.event_plan import (
 )
 from tripl.core.name_template import NameFormatError
 from tripl.models.scan_config import ScanConfig
-from tripl.worker.tasks.metrics.metric_rows import _build_event_name_from_row
+from tripl.worker.tasks.metrics.metric_rows import _EventNameMemo
 from tripl.worker.utils.reserved_columns import reserved_catalog_columns
+
+
+def _collector_name(
+    row: Sequence[object],
+    col_meta: dict[str, dict[str, object]],
+    reg_index: dict[str, int],
+    json_index: dict[str, int],
+    n_reg: int,
+    json_value_names: list[str],
+    event_name_format: str | None,
+    event_group_rules: list[dict[str, object]] | None = None,
+    *,
+    event_type_column: str | None = None,
+) -> str | None:
+    """The name the metric collector derives for one row of a statement."""
+    config = ScanConfig(
+        event_name_format=event_name_format,
+        event_group_rules=event_group_rules,
+        event_type_column=event_type_column,
+    )
+    names = _EventNameMemo(
+        config,
+        reg_index=reg_index,
+        json_index=json_index,
+        n_reg=n_reg,
+        json_value_names=json_value_names,
+    )
+    return names(row, col_meta)
+
 
 # --------------------------------------------------------------------------
 # group rules read the row, not just the catalog columns
@@ -97,7 +127,7 @@ def test_the_collector_applies_a_group_rule_keyed_on_a_column_without_a_field_de
     derived pipe-name. This row used to come back as
     ``"screen_name=Home | platform=ios"``.
     """
-    derived = _build_event_name_from_row(
+    derived = _collector_name(
         ["Home Screen View", "Home", "ios", 12],
         {
             "screen_name": {"is_json": False, "is_low": True},
@@ -175,7 +205,7 @@ def test_the_planner_and_the_collector_derive_the_same_identity_for_the_same_row
     assert len(plan.events) == 1
     assert plan.events_grouped == 1
 
-    derived = _build_event_name_from_row(
+    derived = _collector_name(
         row,
         plan.col_meta,
         reg_index,
@@ -245,7 +275,7 @@ def test_with_no_name_format_the_collector_derives_the_planners_name() -> None:
     plan = plan_events(analysis, {"payload": uuid.uuid4()})
     assert len(plan.events) == 1
 
-    derived = _build_event_name_from_row(
+    derived = _collector_name(
         analysis.rows[0],
         plan.col_meta,
         {},
@@ -270,7 +300,7 @@ def test_a_name_format_still_resolves_every_json_path_in_both_builders() -> None
     analysis = _payload_analysis()
     plan = plan_events(analysis, {"payload": uuid.uuid4()}, event_name_format=fmt)
 
-    derived = _build_event_name_from_row(
+    derived = _collector_name(
         analysis.rows[0],
         plan.col_meta,
         {},
@@ -282,6 +312,50 @@ def test_a_name_format_still_resolves_every_json_path_in_both_builders() -> None
 
     assert derived == plan.events[0].name
     assert derived == "checkout/${payload.screen}"
+
+
+@pytest.mark.parametrize("fmt", [None, "{kind}/{payload.user.id}/{payload.action}"])
+@pytest.mark.parametrize(
+    "paths",
+    [["user.name", "user.id", "action"], ("user.id",), "action", [], None],
+    ids=["list", "tuple", "bare-string", "empty", "null"],
+)
+def test_the_collector_names_a_nested_payload_row_as_the_planner_did(
+    paths: object, fmt: str | None
+) -> None:
+    """The plan stores the folded object token; the name keeps the leaves."""
+    row = ("click", paths, '"checkout"', 3)
+    analysis = BreakdownAnalysis(
+        results={
+            "kind": CardinalityResult(
+                column=ColumnInfo("kind", "String"), count=1, is_low=True, sample_values=["click"]
+            ),
+            "payload": CardinalityResult(
+                column=ColumnInfo("payload", "JSON"),
+                count=1,
+                is_low=False,
+                json_path_combos=[("action", "user.id", "user.name")],
+            ),
+        },
+        rows=[row],
+        reg_names=["kind"],
+        json_names=["payload"],
+        json_value_names=["payload.action"],
+    )
+    plan = plan_events(
+        analysis, {"kind": uuid.uuid4(), "payload": uuid.uuid4()}, event_name_format=fmt
+    )
+
+    derived = _collector_name(
+        row, plan.col_meta, {"kind": 0}, {"payload": 0}, 1, ["payload.action"], fmt
+    )
+
+    assert derived == plan.events[0].name
+    stored = plan.events[0].field_values[1][2]
+    if fmt is None and paths == ["user.name", "user.id", "action"]:
+        assert "${payload.user.id}" in derived
+        assert "${payload.user}" in stored
+        assert "${payload.user.id}" not in stored
 
 
 # --------------------------------------------------------------------------
@@ -344,7 +418,7 @@ def test_the_collector_tolerates_a_dotted_key_the_row_does_not_carry() -> None:
         event_name_format="{screen} / {event.category}",
     )
 
-    derived = _build_event_name_from_row(
+    derived = _collector_name(
         ["/about", ("other",), "null", 4],
         plan.col_meta,
         {"screen": 0},
@@ -554,7 +628,7 @@ def test_the_collector_names_the_event_type_column_the_planner_did() -> None:
         event_name_format=_EVENT_TYPE_NAME_FORMAT,
     )
 
-    derived = _build_event_name_from_row(
+    derived = _collector_name(
         ["/home", "click"],
         plan.col_meta,
         {"screen": 0, "action": 1},
@@ -576,7 +650,7 @@ def test_the_collector_still_declines_a_row_with_no_col_meta() -> None:
     definition, so a collector that minted ``"/home:click"`` here would derive an
     identity the planner never planned.
     """
-    derived = _build_event_name_from_row(
+    derived = _collector_name(
         ["/home", "click"],
         {},
         {"screen": 0, "action": 1},
@@ -597,7 +671,7 @@ def test_a_genuinely_missing_key_still_raises_the_curated_error() -> None:
     ``col_meta``, so it is still the loud failure that was made self-diagnosing.
     """
     with pytest.raises(NameFormatError) as excinfo:
-        _build_event_name_from_row(
+        _collector_name(
             ["home"],
             {"screen_name": {"is_json": False, "is_low": True}},
             {"screen_name": 0},

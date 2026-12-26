@@ -2608,9 +2608,10 @@ Settings › Scans › *Event names and grouping*:
 | `__event_name` | `^profile_click_` | `profile_click` |
 
 The rule rewrites the derived name before the plan is matched, so every future
-scan files the whole family under one event. It also works backwards: **Apply
-event groups** on the scan folds catalog events that already exist into the
-survivor, carrying over everything listed below.
+scan files the whole family under one event. A scan never touches the events the
+catalog already holds, and neither does saving a rule: to fold those into the
+survivor, run **Apply event groups** on the scan. It carries over everything
+listed below.
 
 Rules are tried in order and the first match wins, so put specific rules above a
 broad one such as `.*`. An event that already carries a rule's group name is
@@ -2630,8 +2631,8 @@ columns (event type, app version, platform) and the rule columns themselves are
 all matchable, and none of them becomes an event field. The one column a rule
 cannot match on is the **Time column**.
 
-**What a group merge carries over.** When a group rule folds several events into
-one, the survivor inherits the settings that pointed at the events it absorbed,
+**What a group merge carries over.** When **Apply event groups** folds several
+events into one, the survivor inherits the settings that pointed at the events it absorbed,
 so a merge does not quietly undo work you did:
 
 - **detector sensitivity.** A scope you tuned by marking false positives keeps
@@ -2668,7 +2669,7 @@ so a merge does not quietly undo work you did:
   look at even though nothing it absorbed had been.
 
 Property data moves too — see
-[Properties and templates](./variables-and-templates.md#when-a-scan-merges-events-into-a-group).
+[Properties and templates](./variables-and-templates.md#when-apply-event-groups-folds-events).
 
 **What deleting an event clears.** A merge has a survivor to move things onto; a
 delete does not, so the same references are removed instead. Deleting an event —
@@ -3062,7 +3063,7 @@ accepted undocumented event recorded):
   types and their fields are still added, since the collection counts the
   unplanned volume under them, and so are the properties of events the plan
   already has. Events the plan already has are still matched and updated as
-  usual, and a group rule merges only into a group event the plan has; the
+  usual, and a group rule files rows only under a group event the plan has; the
   others are counted in the run's summary (`events_left_unplanned`), and the
   next metrics collection files each one in
   [Reconciliation](#reconciliation)'s **Undocumented events** inbox, where **Accept**

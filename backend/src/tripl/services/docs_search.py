@@ -24,7 +24,12 @@ from tripl.models.doc_file import DocFile
 from tripl.schemas.docs import DocSearchHit, DocSearchResponse
 from tripl.services import _docs_store as store
 from tripl.services import search_service
-from tripl.services.docs_access import DocCaller, scope_filter, visible_docs_clause
+from tripl.services.docs_access import (
+    DocCaller,
+    any_scope_filter,
+    scope_filter,
+    visible_docs_clause,
+)
 from tripl.services.docs_paths import DocScope
 from tripl.services.docs_service import _resolve_project
 
@@ -63,7 +68,7 @@ async def search_docs(
             for doc in await session.scalars(
                 select(DocFile).where(
                     DocFile.id.in_(ids),
-                    store.any_scope_filter(project),
+                    any_scope_filter(project),
                     visible_docs_clause(caller.user.id),
                 )
             )
@@ -75,7 +80,7 @@ async def search_docs(
             continue
         hits.append(
             DocSearchHit(
-                scope=store.scope_of(doc),
+                scope=doc.scope,
                 path=doc.path,
                 title=doc.title,
                 description=doc.description,

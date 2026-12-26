@@ -79,7 +79,7 @@ from tripl.models.metric_definition import (
 from tripl.models.metric_value import MetricValue
 from tripl.models.metric_value_breakdown import MetricValueBreakdown
 from tripl.models.scan_config import ScanConfig
-from tripl.services import metric_definition_service
+from tripl.services import data_source_scope, metric_definition_service
 from tripl.services.data_source_scope import DATA_SOURCE_NOT_AVAILABLE
 from tripl.tests.conftest import TestSessionLocal
 
@@ -1310,7 +1310,7 @@ class TestDataSourceScopeIsOneSharedRule:
 
     def test_a_source_owned_by_another_project_is_out_of_scope(self):
         mine, theirs = uuid.uuid4(), uuid.uuid4()
-        assert metric_definition_service.data_source_out_of_project_scope(
+        assert data_source_scope.data_source_out_of_project_scope(
             self._source(theirs),
             project_id=mine,
             project_organization_id=self._ORG,
@@ -1319,7 +1319,7 @@ class TestDataSourceScopeIsOneSharedRule:
 
     def test_a_source_owned_by_this_project_is_in_scope(self):
         mine = uuid.uuid4()
-        assert not metric_definition_service.data_source_out_of_project_scope(
+        assert not data_source_scope.data_source_out_of_project_scope(
             self._source(mine),
             project_id=mine,
             project_organization_id=self._ORG,
@@ -1328,7 +1328,7 @@ class TestDataSourceScopeIsOneSharedRule:
 
     def test_a_workspace_global_source_nobody_scans_is_shared(self):
         """NULL ``project_id`` means shared — that is the normal case, not a gap."""
-        assert not metric_definition_service.data_source_out_of_project_scope(
+        assert not data_source_scope.data_source_out_of_project_scope(
             self._source(None),
             project_id=uuid.uuid4(),
             project_organization_id=self._ORG,
@@ -1337,7 +1337,7 @@ class TestDataSourceScopeIsOneSharedRule:
 
     def test_a_workspace_global_source_only_another_project_scans_is_theirs(self):
         mine, theirs = uuid.uuid4(), uuid.uuid4()
-        assert metric_definition_service.data_source_out_of_project_scope(
+        assert data_source_scope.data_source_out_of_project_scope(
             self._source(None),
             project_id=mine,
             project_organization_id=self._ORG,
@@ -1347,7 +1347,7 @@ class TestDataSourceScopeIsOneSharedRule:
     def test_another_organizations_source_is_out_of_scope(self):
         """Neither ownership nor sharing crosses an organization boundary."""
         mine = uuid.uuid4()
-        assert metric_definition_service.data_source_out_of_project_scope(
+        assert data_source_scope.data_source_out_of_project_scope(
             self._source(None),
             project_id=mine,
             project_organization_id=uuid.uuid4(),
@@ -1356,7 +1356,7 @@ class TestDataSourceScopeIsOneSharedRule:
 
     def test_a_workspace_global_source_this_project_also_scans_is_ours(self):
         mine, theirs = uuid.uuid4(), uuid.uuid4()
-        assert not metric_definition_service.data_source_out_of_project_scope(
+        assert not data_source_scope.data_source_out_of_project_scope(
             self._source(None),
             project_id=mine,
             project_organization_id=self._ORG,
@@ -1419,7 +1419,7 @@ class TestDataSourceScopeIsOneSharedRule:
         assert refused.json()["detail"] == DATA_SOURCE_NOT_AVAILABLE
 
         monkeypatch.setattr(
-            metric_definition_service,
+            data_source_scope,
             "data_source_out_of_project_scope",
             lambda *_args, **_kwargs: False,
         )

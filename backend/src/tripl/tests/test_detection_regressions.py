@@ -39,6 +39,7 @@ from tripl.core.analyzers.anomaly_detector import (
     expand_series,
     forecast_next_buckets,
 )
+from tripl.jobs.db import set_worker_session_factory
 from tripl.models.domain_enums import (
     MetricAggregation,
     MetricComposition,
@@ -52,12 +53,11 @@ from tripl.models.field_definition import FieldDefinition
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.scan_job import ScanJob, ScanJobStatus
-from tripl.semver import compare_versions, latest_previous_versions, order_versions
+from tripl.semver import compare_versions, order_versions
 from tripl.tests._catalog_seed import add_event_type
 from tripl.tests._fact_metrics import _make_single_metric, _seed_fact_table, _seed_project_and_ds
 from tripl.tests._memory_rows import RowsAdapter
 from tripl.tests._metrics_world import _create_scan_config
-from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks.metrics import catalog_sync as metrics_catalog_sync
 from tripl.worker.tasks.metrics import metric_collect
 from tripl.worker.tasks.metrics import tasks as metrics_tasks
@@ -184,8 +184,7 @@ def test_dotted_numeric_versions_sort_numerically() -> None:
 
 
 def test_a_two_part_marketing_release_is_the_latest() -> None:
-    assert latest_previous_versions(["15.7.3", "15.7.4", "15.8"]) == ("15.8", "15.7.4")
-    assert latest_previous_versions(["15.8", "15.7.4"]) == ("15.8", "15.7.4")
+    assert order_versions(["15.8", "15.7.4", "15.7.3"]) == ["15.7.3", "15.7.4", "15.8"]
 
 
 # ── trend rows are dated at the raw departure ────────────────

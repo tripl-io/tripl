@@ -359,15 +359,15 @@ async def test_project_summary_counts(client: AsyncClient):
         "scan_config_id": scan_config_id,
         "scan_name": "Production scan",
         "status": "completed",
-        "started_at": "2026-04-18T10:00:00",
-        "completed_at": "2026-04-18T10:05:00",
+        "started_at": "2026-04-18T10:00:00Z",
+        "completed_at": "2026-04-18T10:05:00Z",
         "result_summary": {
             "events_created": 4,
             "signals_added": 1,
             "alerts_queued": 1,
         },
         "error_message": None,
-        "created_at": "2026-04-18T10:05:00",
+        "created_at": "2026-04-18T10:05:00Z",
     }
     assert summary["latest_signal"] == {
         "scan_config_id": scan_config_id,
@@ -772,7 +772,7 @@ async def test_project_summary_counts_catalog_metric_signal(client: AsyncClient)
     ``str(metric_definition_id)``, so the project-summary query that inner-joins
     ScanConfig on ``scan_config_id`` silently drops them. ``_populate_monitoring_signals``
     must fold them into ``monitoring_signal_count`` by reusing the same open-signal
-    logic the AnomaliesPage uses (``metrics_insights_service._get_active_metric_signals``),
+    logic the AnomaliesPage uses (``metrics_insights_service.open_metric_signals``),
     so the sidebar / ProjectsPage badge agrees with the AnomaliesPage list. There is
     no event/scan-scope anomaly here, so the metric signal is the only one counted —
     proving the count is not gated by the ScanConfig-joined query's early return.

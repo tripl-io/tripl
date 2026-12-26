@@ -18,13 +18,14 @@ from __future__ import annotations
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tripl.core.demo_warehouse import SCHEMA_DRIFT_EVENT, roster
+from tripl.core.demo_warehouse import roster
+from tripl.core.demo_warehouse.roster import SCHEMA_DRIFT_EVENT
 from tripl.models.anomaly_scope_override import AnomalyScopeOverride
 from tripl.models.domain_enums import MetricScopeType
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.services.demo import noise
-from tripl.services.demo.scenario import DemoContext
+from tripl.services.demo.context import DemoContext
 
 #: A noisy, low-volume series the team quietened rather than muted.
 OVERRIDE_EVENT_NAME = "App Crash"

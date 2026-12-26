@@ -19,6 +19,7 @@ from tripl.models.metric_definition import MetricDefinition
 from tripl.models.metric_value import MetricValue
 from tripl.models.scan_config import ScanConfig
 from tripl.services import metric_definition_service, metric_series_service
+from tripl.services._open_signals import latest_metric_anomalies
 from tripl.tests.conftest import TestSessionLocal
 
 _SLUG = "grid-latest"
@@ -139,9 +140,7 @@ async def test_one_anomaly_row_is_loaded_per_metric(project_id: uuid.UUID) -> No
     event.listen(MetricAnomaly, "load", _on_load)
     try:
         async with TestSessionLocal() as session:
-            latest = await metric_definition_service._load_latest_metric_anomalies(
-                session, metric_ids
-            )
+            latest = await latest_metric_anomalies(session, metric_ids)
     finally:
         event.remove(MetricAnomaly, "load", _on_load)
 

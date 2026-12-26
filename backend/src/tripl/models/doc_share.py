@@ -22,7 +22,6 @@ from datetime import datetime
 
 from sqlalchemy import (
     CheckConstraint,
-    DateTime,
     ForeignKey,
     Index,
     String,
@@ -61,7 +60,7 @@ class DocShare(UUIDMixin, Base):
         ForeignKey("organization_groups.id", ondelete="CASCADE"), nullable=True, default=None
     )
     permission: Mapped[str] = mapped_column(String(8), default="view")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
 class DocFolderSetting(UUIDMixin, TimestampMixin, Base):
@@ -139,4 +138,4 @@ class DocFolderShare(UUIDMixin, Base):
         ForeignKey("organization_groups.id", ondelete="CASCADE"), nullable=True, default=None
     )
     permission: Mapped[str] = mapped_column(String(8), default="view")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())

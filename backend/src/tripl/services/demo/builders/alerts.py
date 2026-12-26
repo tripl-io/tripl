@@ -37,7 +37,7 @@ from tripl.models.domain_enums import (
     AlertRuleFilterField,
     AlertRuleFilterOperator,
 )
-from tripl.services.demo.scenario import DemoContext
+from tripl.services.demo.context import DemoContext
 
 DEMO_SINK_NAME = "Local demo sink"
 FLAKY_SINK_NAME = "Local demo sink (flaky)"

@@ -15,7 +15,6 @@ from pydantic import (
     model_validator,
 )
 
-from tripl.core.bucketing import to_utc
 from tripl.models.domain_enums import OrganizationRole
 from tripl.schemas.auth import (
     PASSWORD_MAX_LENGTH,
@@ -119,7 +118,7 @@ class InvitationResponse(BaseModel):
         expired-but-unused rows are deliberately still listed — an owner needs
         to see that a link they sent no longer works.
         """
-        return to_utc(self.expires_at) <= datetime.now(UTC)
+        return self.expires_at <= datetime.now(UTC)
 
 
 class InvitationCreatedResponse(BaseModel):

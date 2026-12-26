@@ -38356,16 +38356,6 @@
       },
       "AlertInboxBulkActionRequest": {
         "properties": {
-          "correlation_group_ids": {
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "type": "array",
-            "maxItems": 200,
-            "minItems": 1,
-            "title": "Correlation Group Ids"
-          },
           "action": {
             "type": "string",
             "enum": [
@@ -38401,15 +38391,25 @@
               }
             ],
             "title": "Muted Until"
+          },
+          "correlation_group_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Correlation Group Ids"
           }
         },
         "type": "object",
         "required": [
-          "correlation_group_ids",
-          "action"
+          "action",
+          "correlation_group_ids"
         ],
         "title": "AlertInboxBulkActionRequest",
-        "description": "One triage decision applied to several incidents at once.\n\nA TRIAGE SHORTCUT, not an incident record. There is no group-of-groups\nobject, no new table and no migration behind this body: whatever it says is\nCOPIED into each selected incident's own correlation state, so afterwards\nevery selected row carries the same note, the same ``acted_at`` and the same\n``acted_by`` and is indistinguishable from N single-incident clicks.\n\nA persistent supergroup was costed and rejected:\n``_release_incident_decisions`` runs inside the per-rule loop and resets member\nincidents individually, so a parent row would either never release \u2014 because\nno single member's release can speak for it \u2014 or leak the moment one member\nfired again. Copying the decision into the members has neither failure.\n\n``correlation_group_ids`` comes FIRST to match the ``<entity>_ids``-first\nconvention every other bulk body in the repo already uses\n(``EventBulkUpdate``, ``EventBulkDelete``, ``VariableBulkUpdate``,\n``MetricBulkUpdate``, ``DeadEventArchiveRequest``); the action fields that\nfollow are exactly ``AlertInboxActionRequest``'s, and mean exactly the same\nthings, so the two bodies stay readable side by side."
+        "description": "One triage decision applied to several incidents at once.\n\nA TRIAGE SHORTCUT, not an incident record. There is no group-of-groups\nobject, no new table and no migration behind this body: whatever it says is\nCOPIED into each selected incident's own correlation state, so afterwards\nevery selected row carries the same note, the same ``acted_at`` and the same\n``acted_by`` and is indistinguishable from N single-incident clicks.\n\nA persistent supergroup was costed and rejected:\n``_release_incident_decisions`` runs inside the per-rule loop and resets member\nincidents individually, so a parent row would either never release \u2014 because\nno single member's release can speak for it \u2014 or leak the moment one member\nfired again. Copying the decision into the members has neither failure.\n\n``action``, ``note`` and ``muted_until`` are ``AlertInboxActionRequest``'s and\nfollow the same rules; ``false_positive`` is refused."
       },
       "AlertInboxBulkActionResponse": {
         "properties": {
@@ -53079,6 +53079,54 @@
       },
       "FieldDefinitionCreate": {
         "properties": {
+          "contract_required_max_null_rate": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contract Required Max Null Rate"
+          },
+          "contract_regex": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contract Regex"
+          },
+          "contract_min_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contract Min Value"
+          },
+          "contract_max_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contract Max Value"
+          },
           "name": {
             "type": "string",
             "maxLength": 100,
@@ -53128,54 +53176,6 @@
           "sensitivity": {
             "$ref": "#/components/schemas/Sensitivity",
             "default": "none"
-          },
-          "contract_required_max_null_rate": {
-            "anyOf": [
-              {
-                "type": "number",
-                "maximum": 1.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Contract Required Max Null Rate"
-          },
-          "contract_regex": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 500,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Contract Regex"
-          },
-          "contract_min_value": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Contract Min Value"
-          },
-          "contract_max_value": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Contract Max Value"
           },
           "contract_max_bad_rate": {
             "type": "number",
@@ -53326,6 +53326,54 @@
       },
       "FieldDefinitionUpdate": {
         "properties": {
+          "contract_required_max_null_rate": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contract Required Max Null Rate"
+          },
+          "contract_regex": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contract Regex"
+          },
+          "contract_min_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contract Min Value"
+          },
+          "contract_max_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contract Max Value"
+          },
           "display_name": {
             "anyOf": [
               {
@@ -53407,54 +53455,6 @@
                 "type": "null"
               }
             ]
-          },
-          "contract_required_max_null_rate": {
-            "anyOf": [
-              {
-                "type": "number",
-                "maximum": 1.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Contract Required Max Null Rate"
-          },
-          "contract_regex": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 500,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Contract Regex"
-          },
-          "contract_min_value": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Contract Min Value"
-          },
-          "contract_max_value": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Contract Max Value"
           },
           "contract_max_bad_rate": {
             "anyOf": [
@@ -72144,15 +72144,6 @@
             ],
             "title": "Action"
           },
-          "scope": {
-            "type": "string",
-            "enum": [
-              "global",
-              "event"
-            ],
-            "title": "Scope",
-            "default": "global"
-          },
           "note": {
             "anyOf": [
               {
@@ -72176,6 +72167,15 @@
               }
             ],
             "title": "Snoozed Until"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "global",
+              "event"
+            ],
+            "title": "Scope",
+            "default": "global"
           }
         },
         "type": "object",

@@ -105,6 +105,19 @@ class ManagedOrg:
     #: PR14), not a membership; ``role`` is then ``member``.
     step_in: bool = False
 
+    @classmethod
+    def of(cls, org: Organization, role: str, *, step_in: bool = False) -> ManagedOrg:
+        return cls(
+            id=org.id,
+            slug=org.slug,
+            name=org.name,
+            role=OrganizationRole(str(role)),
+            status=str(org.status),
+            created_at=org.created_at,
+            default_project_role=str(org.default_project_role),
+            step_in=step_in,
+        )
+
 
 def org_response(org: ManagedOrg) -> OrgResponse:
     return OrgResponse(
@@ -165,16 +178,7 @@ async def resolve_managed_org(
         step_in = True
     elif str(org.status) == OrganizationStatus.suspended.value:
         raise OrgSuspendedError(slug)
-    return ManagedOrg(
-        id=org.id,
-        slug=org.slug,
-        name=org.name,
-        role=OrganizationRole(str(role)),
-        status=str(org.status),
-        created_at=org.created_at,
-        default_project_role=str(org.default_project_role),
-        step_in=step_in,
-    )
+    return ManagedOrg.of(org, role, step_in=step_in)
 
 
 async def list_my_orgs(
@@ -202,18 +206,7 @@ async def list_my_orgs(
     if only_org_id is not None:
         query = query.where(Organization.id == only_org_id)
     rows = (await session.execute(query)).all()
-    managed = [
-        ManagedOrg(
-            id=org.id,
-            slug=org.slug,
-            name=org.name,
-            role=OrganizationRole(str(role)),
-            status=str(org.status),
-            created_at=org.created_at,
-            default_project_role=str(org.default_project_role),
-        )
-        for org, role in rows
-    ]
+    managed = [ManagedOrg.of(org, role) for org, role in rows]
     if include_step_ins and only_org_id is None:
         admin = await session.get(User, user_id)
         if admin is not None:
@@ -233,16 +226,7 @@ async def list_my_orgs(
             )
         ).all()
         managed.extend(
-            ManagedOrg(
-                id=org.id,
-                slug=org.slug,
-                name=org.name,
-                role=OrganizationRole.member,
-                status=str(org.status),
-                created_at=org.created_at,
-                default_project_role=str(org.default_project_role),
-                step_in=True,
-            )
+            ManagedOrg.of(org, OrganizationRole.member, step_in=True)
             for org in stepped
             if org.id not in member_of
         )
@@ -269,15 +253,7 @@ async def create_org(session: AsyncSession, *, creator: User, slug: str, name: s
     )
     await session.flush()
     await session.refresh(org)
-    return ManagedOrg(
-        id=org.id,
-        slug=org.slug,
-        name=org.name,
-        role=OrganizationRole.owner,
-        status=str(org.status),
-        created_at=org.created_at,
-        default_project_role=str(org.default_project_role),
-    )
+    return ManagedOrg.of(org, OrganizationRole.owner)
 
 
 async def update_org(

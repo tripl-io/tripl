@@ -20,7 +20,7 @@ from sqlalchemy import select
 from tripl.config import Settings, settings
 from tripl.models.audit_log import AuditLog
 from tripl.models.user import User
-from tripl.services import oidc_login_service
+from tripl.services import instance_login
 from tripl.services.oidc import idp_http
 from tripl.services.oidc.id_tokens import IdTokenClaims
 from tripl.tests.conftest import TestSessionLocal
@@ -47,7 +47,7 @@ class Provider:
     def __init__(self) -> None:
         self.claims = EMPLOYEE
 
-    def authenticate(self, **_kwargs: object) -> IdTokenClaims:
+    def authenticate(self, _provider: object, **_kwargs: object) -> IdTokenClaims:
         return self.claims
 
 
@@ -59,7 +59,7 @@ def provider(monkeypatch: pytest.MonkeyPatch) -> Provider:
     monkeypatch.setattr(settings, "oidc_button_label", "Sign in with Okta")
     monkeypatch.setattr(idp_http, "fetch_discovery", lambda _issuer: DISCOVERY)
     fake = Provider()
-    monkeypatch.setattr(oidc_login_service, "_authenticate", fake.authenticate)
+    monkeypatch.setattr(instance_login, "authenticate", fake.authenticate)
     return fake
 
 

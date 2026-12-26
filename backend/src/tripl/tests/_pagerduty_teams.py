@@ -10,6 +10,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from tripl.jobs.catalog import RESOLVE_PAGERDUTY_INCIDENTS
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination
@@ -19,7 +20,6 @@ from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.models.worker_queue import WorkerJob
 from tripl.tests._sqlite import add_parents_first
-from tripl.worker.tasks import alerts_pagerduty
 
 ROUTING_KEY = "R0uT1nGkEy0123456789abcdefABCDEF"
 TEAMS_URL = "https://contoso.example.com/webhookb2/abc/IncomingWebhook/def/ghi"
@@ -39,7 +39,7 @@ def _capture_pagerduty(monkeypatch: pytest.MonkeyPatch, *, status: int = 202) ->
 
 
 QUEUED_RESOLVES = select(WorkerJob.args_json).where(
-    WorkerJob.task_name == alerts_pagerduty.RESOLVE_TASK_NAME
+    WorkerJob.task_name == RESOLVE_PAGERDUTY_INCIDENTS.name
 )
 
 

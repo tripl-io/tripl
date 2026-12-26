@@ -223,31 +223,6 @@ def test_scans_run_posts_to_the_run_route_and_reports_the_job(
     assert "tripl watch --project prod --scan 'prod events'" in out
 
 
-def test_scans_run_exits_one_when_the_returned_job_is_already_failed(
-    tripl_api: FakeInstance,
-    configured_env: None,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """A 201 is NOT success.
-
-    ``scan_service.trigger_scan`` catches a broker failure and still answers 201,
-    with the job already failed. A script reading only the status code would
-    report a scan that never started as started.
-    """
-    tripl_api.scan_run(
-        "prod",
-        "scan-1",
-        make_job(
-            job_id="job-dead",
-            status="failed",
-            error_message="Failed to dispatch task to worker (broker unavailable)",
-        ),
-    )
-    assert main(["scans", "run", "scan-1", "--project", "prod"]) == 1
-    captured = capsys.readouterr()
-    assert "broker unavailable" in captured.err
-
-
 def test_scans_run_with_a_read_only_key_surfaces_the_403_guidance(
     tripl_api: FakeInstance,
     configured_env: None,

@@ -231,7 +231,7 @@ async def test_only_a_platform_admin_reads_it(monkeypatch: pytest.MonkeyPatch) -
 
 def test_it_runs_daily() -> None:
     entry = {e.name: e for e in COMMUNITY_SCHEDULES}["send-telemetry"]
-    assert entry.task == "tripl.worker.tasks.telemetry.send_telemetry"
+    assert entry.task.name == "tripl.worker.tasks.telemetry.send_telemetry"
     assert entry.schedule.hour == frozenset({7})  # type: ignore[union-attr]
 
 

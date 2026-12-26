@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from tripl.models.base import Base, TimestampMixin, UUIDMixin
@@ -38,11 +38,11 @@ class AlertCorrelationState(UUIDMixin, TimestampMixin, Base):
         default=ALERT_GROUP_STATUS_OPEN,
         server_default=ALERT_GROUP_STATUS_OPEN,
     )
-    muted_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    muted_until: Mapped[datetime | None] = mapped_column(nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     false_positive_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
-    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    acted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    acted_at: Mapped[datetime | None] = mapped_column(nullable=True)
     acted_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
@@ -50,5 +50,5 @@ class AlertCorrelationState(UUIDMixin, TimestampMixin, Base):
     # Last move back to ``open`` and why. NULL = never reopened (or predates the
     # columns). A system reopen does NOT touch ``acted_at``: that stays the
     # moment a person closed the incident.
-    reopened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reopened_at: Mapped[datetime | None] = mapped_column(nullable=True)
     reopen_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)

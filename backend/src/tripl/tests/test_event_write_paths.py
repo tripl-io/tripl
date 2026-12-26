@@ -10,7 +10,7 @@ from httpx import AsyncClient
 from sqlalchemy import event as sa_event
 
 from tripl import cache
-from tripl.services import event_service
+from tripl.services import search_service
 from tripl.tests._event_seed import _seed_scan_name_rule
 from tripl.tests.conftest import engine
 
@@ -147,7 +147,7 @@ async def test_single_and_bulk_create_store_the_same_row(client: AsyncClient) ->
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("on_branch", [False, True])
-async def test_every_event_write_reindexes_commits_then_enqueues(
+async def test_every_event_write_reindexes_and_enqueues_in_its_commit(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch, on_branch: bool
 ) -> None:
     slug = f"ev-epilogue-{int(on_branch)}"
@@ -164,8 +164,8 @@ async def test_every_event_write_reindexes_commits_then_enqueues(
 
     steps: list[str] = []
     reindex, enqueue, bust = (
-        event_service._reindex_branch_documents,
-        event_service._queue_embedding_refresh,
+        search_service._reindex_branch_documents,
+        search_service._queue_embedding_refresh,
         cache.delete_prefix,
     )
 
@@ -185,8 +185,8 @@ async def test_every_event_write_reindexes_commits_then_enqueues(
     def _commit(_connection: Any) -> None:
         steps.append("commit")
 
-    monkeypatch.setattr(event_service, "_reindex_branch_documents", _reindex)
-    monkeypatch.setattr(event_service, "_queue_embedding_refresh", _enqueue)
+    monkeypatch.setattr(search_service, "_reindex_branch_documents", _reindex)
+    monkeypatch.setattr(search_service, "_queue_embedding_refresh", _enqueue)
     monkeypatch.setattr(cache, "delete_prefix", _bust)
 
     async def write(method: str, path: str, body: object = None) -> Any:
@@ -199,7 +199,7 @@ async def test_every_event_write_reindexes_commits_then_enqueues(
         assert resp.is_success, resp.text
         assert "reindex" in steps, (method, path)
         done = steps[steps.index("reindex") :]
-        assert done[:3] == ["reindex", "commit", "enqueue"], (method, path, steps)
+        assert done[:3] == ["reindex", "enqueue", "commit"], (method, path, steps)
         assert ("bust" in done) is not on_branch, (method, path, steps)
         return resp.json() if resp.content else None
 

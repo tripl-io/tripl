@@ -35,6 +35,7 @@ from tripl.alerting_matching import (
     DriftAlertCandidate,
     rule_matches_anomaly,
 )
+from tripl.jobs.catalog import SEND_ALERT_DELIVERY
 from tripl.models.alert_correlation_state import AlertCorrelationState
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
@@ -43,6 +44,7 @@ from tripl.models.alert_rule_state import AlertRuleState
 from tripl.models.domain_enums import AlertDriftType
 from tripl.models.scan_config import ScanConfig
 from tripl.tests._freshness_scans import _SCAN_NAME, _now, _seed
+from tripl.tests._queued_jobs import take_worker_queued
 from tripl.worker.tasks import alerts as alerts_task
 from tripl.worker.tasks.alerts_messages import _build_item_template_context
 from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
@@ -359,8 +361,12 @@ def test_repeated_collections_during_one_delay_mint_one_item(
 
 
 def _sweep(factory: sessionmaker[Session]) -> tuple[dict[str, int], list[uuid.UUID]]:
+    """One pass, and the deliveries it queued."""
     with factory() as session:
-        return freshness_sweep._sweep_overdue_sources(session)
+        summary = freshness_sweep._sweep_overdue_sources(session)
+    return summary, [
+        uuid.UUID(args[0]) for args in take_worker_queued(SEND_ALERT_DELIVERY, factory)
+    ]
 
 
 def test_the_sweep_alerts_once_on_a_stopped_scan(

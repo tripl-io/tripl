@@ -27,6 +27,7 @@ from tripl.core.property_contracts import (
     MAX_PROPERTY_CONTRACTS_PER_EVENT_TYPE,
     PropertyListing,
     TypedProperty,
+    load_typed_properties,
     property_contract_expectations,
 )
 from tripl.json_paths import MAX_PROPERTY_FIELDS, extract_json_path, split_property_field
@@ -43,7 +44,6 @@ from tripl.worker.tasks.metrics.metric_rows import (
     _collect_distribution_drift_rows,
     _is_supported_metric_breakdown_column,
 )
-from tripl.worker.tasks.metrics.property_contracts import load_typed_properties
 
 FROM = datetime(2026, 4, 1, tzinfo=UTC)
 TO = datetime(2026, 4, 2, tzinfo=UTC)
@@ -604,18 +604,18 @@ async def test_the_worker_loads_and_checks_the_types_properties(client: AsyncCli
     async with TestSessionLocal() as session:
         props = await session.run_sync(
             lambda sync: load_typed_properties(
-                sync, event_type_id=event_type_id, json_columns={"props"}
+                sync, event_type_ids=[event_type_id], json_columns={"props"}
             )
         )
         # Only the variable bound to a path of a column the run read.
-        assert [prop.source for prop in props] == ["props.plan"]
+        assert [prop.source for prop in props[event_type_id]] == ["props.plan"]
         assert (
             await session.run_sync(
                 lambda sync: load_typed_properties(
-                    sync, event_type_id=event_type_id, json_columns={"other"}
+                    sync, event_type_ids=[event_type_id], json_columns={"other"}
                 )
             )
-            == []
+            == {}
         )
 
     adapter = _RowsAdapter([("track", {"plan": "pro"}), ("track", {"plan": "Gold"}), ("track", {})])

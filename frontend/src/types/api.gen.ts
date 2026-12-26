@@ -6841,12 +6841,8 @@ export interface components {
          *     no single member's release can speak for it — or leak the moment one member
          *     fired again. Copying the decision into the members has neither failure.
          *
-         *     ``correlation_group_ids`` comes FIRST to match the ``<entity>_ids``-first
-         *     convention every other bulk body in the repo already uses
-         *     (``EventBulkUpdate``, ``EventBulkDelete``, ``VariableBulkUpdate``,
-         *     ``MetricBulkUpdate``, ``DeadEventArchiveRequest``); the action fields that
-         *     follow are exactly ``AlertInboxActionRequest``'s, and mean exactly the same
-         *     things, so the two bodies stay readable side by side.
+         *     ``action``, ``note`` and ``muted_until`` are ``AlertInboxActionRequest``'s and
+         *     follow the same rules; ``false_positive`` is refused.
          */
         AlertInboxBulkActionRequest: {
             /**

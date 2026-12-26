@@ -10,6 +10,8 @@ import pytest
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.alert_templates import ALERT_MESSAGE_FORMAT_PLAIN, ALERT_MESSAGE_FORMAT_SLACK_MRKDWN
+from tripl.jobs.catalog import SEND_ALERT_DELIVERY, SEND_ALERT_DIGEST
+from tripl.jobs.db import set_worker_session_factory
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination
@@ -21,8 +23,8 @@ from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.project import Project
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
+from tripl.tests._queued_jobs import take_worker_queued
 from tripl.tests._sqlite import add_parents_first
-from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks import alert_flush
 
 # Recent, hour-aligned UTC bucket matching persisted values.
@@ -162,33 +164,21 @@ def _fire_anomaly(
 
 
 def _run_flush(
-    monkeypatch: pytest.MonkeyPatch,
     factory: sessionmaker[Session],
     digests: list[list[str]] | None = None,
 ) -> tuple[dict[str, int], list[str]]:
-    """Run one flush tick, capturing BOTH dispatch routes.
+    """Run one flush tick, taking BOTH kinds of send job off the queue.
 
     `digests` collects the combined `send_alert_digest` calls. Every caller
     that does not pass one still asserts on the per-delivery list, so an
     accidental change of routing fails loudly instead of silently emptying it.
     """
-    enqueued: list[str] = []
-    from tripl.worker.tasks import alert_digest_send as digest_module
-    from tripl.worker.tasks import alerts as alerts_module
-
     set_worker_session_factory(factory)
-    monkeypatch.setattr(
-        alerts_module.send_alert_delivery,
-        "delay",
-        lambda delivery_id: enqueued.append(delivery_id),
-    )
-    sink = digests if digests is not None else []
-    monkeypatch.setattr(
-        digest_module.send_alert_digest,
-        "delay",
-        lambda delivery_ids: sink.append(list(delivery_ids)),
-    )
-    return alert_flush.flush_due_alert_digests.run(), enqueued
+    result = alert_flush.flush_due_alert_digests.run()
+    if digests is not None:
+        digests.extend(args[0] for args in take_worker_queued(SEND_ALERT_DIGEST, factory))
+    enqueued = [args[0] for args in take_worker_queued(SEND_ALERT_DELIVERY, factory)]
+    return result, enqueued
 
 
 def _add_rule(session: Session, destination: AlertDestination, name: str) -> AlertRule:

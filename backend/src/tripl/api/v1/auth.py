@@ -50,10 +50,9 @@ from tripl.services import (
     audit_service,
     auth_service,
     email_verification_service,
-    google_login_service,
+    instance_login,
     invitation_project,
     invitation_service,
-    oidc_login_service,
 )
 
 logger = logging.getLogger(__name__)
@@ -201,15 +200,16 @@ async def get_status(session: SessionDep) -> AuthStatusResponse:
     # Rate limited on its own bucket (never shares login/register quota), and
     # the database part is cached briefly (``_status_facts``).
     facts = await _status_facts(session, hosted=tenancy.multi_tenant())
+    oidc_sign_in = instance_login.oidc_provider().configured
     return AuthStatusResponse(
         has_users=facts.has_users,
         registration_enabled=facts.registration_enabled,
         email_configured=facts.email_configured,
         deployment_mode=settings.deployment_mode,
         email_verification_required=email_verification_service.verification_required(),
-        google_sign_in=google_login_service.enabled(),
-        oidc_sign_in=oidc_login_service.enabled(),
-        oidc_button_label=settings.oidc_button_label if oidc_login_service.enabled() else None,
+        google_sign_in=instance_login.google_provider().configured,
+        oidc_sign_in=oidc_sign_in,
+        oidc_button_label=settings.oidc_button_label if oidc_sign_in else None,
         public_demo=tenancy.public_demo(),
         multi_org=tenancy.policy().multi_org,
     )

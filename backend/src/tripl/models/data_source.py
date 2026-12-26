@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 
 import sqlalchemy as sa
 from sqlalchemy import (
-    DateTime,
     ForeignKey,
     ForeignKeyConstraint,
     Integer,
@@ -107,9 +106,7 @@ class DataSource(UUIDMixin, TimestampMixin, Base):
     json_path_discovery: Mapped[str | None] = mapped_column(String(16), nullable=True, default=None)
     extra_params: Mapped[dict[str, object] | None] = mapped_column(sa.JSON, nullable=True)
 
-    last_test_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True, default=None
-    )
+    last_test_at: Mapped[datetime | None] = mapped_column(nullable=True, default=None)
     last_test_status: Mapped[str | None] = mapped_column(
         db_enum(TestStatus, "data_source_test_status"), nullable=True, default=None
     )

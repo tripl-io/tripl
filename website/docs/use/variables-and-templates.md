@@ -812,9 +812,10 @@ editor and the monitor detail now say so where the scope is switched on, rather
 than leaving a rule to look enabled and stay silent — see
 [When a scope is on but nothing feeds it](alerting.md#when-a-scope-is-on-but-nothing-feeds-it).
 
-## When a scan merges events into a group
+## When Apply event groups folds events
 
-Scan **event group** rules can fold several existing events into one. The
+**Apply event groups** on a scan folds the existing events its **event group**
+rules match into one; a scan run itself never does. The
 surviving event keeps the property data of the events it absorbed: observed
 contexts, per-event documented-value overrides, and value-drift triage all move
 across rather than disappearing with the merged-away event.

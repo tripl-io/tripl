@@ -35,20 +35,14 @@ from tripl.services import project_access, project_links, project_member_service
 PROJECT_NOT_FOUND = "Project not found"
 ROLE_ABOVE_INVITER = "You cannot invite someone to a project at a role above your own in it."
 
-# Higher is more. ``owner`` is the project role an organization owner or admin
-# holds in every project of it.
-_PROJECT_ROLE_RANK: dict[str, int] = {
-    project_access.VIEWER: 1,
-    project_access.EDITOR: 2,
-    project_access.OWNER: 3,
-}
-
 
 def _within(role: str, inviter_role: str | None) -> bool:
     """Whether granting ``role`` stays within ``inviter_role``."""
     if inviter_role is None:
         return False
-    return _PROJECT_ROLE_RANK.get(role, 99) <= _PROJECT_ROLE_RANK.get(inviter_role, 0)
+    rank = project_access.PROJECT_ROLE_RANK
+    # A role without a rank is refused, asked for or held.
+    return rank.get(role, 99) <= rank.get(inviter_role, 0)
 
 
 async def _project_in(

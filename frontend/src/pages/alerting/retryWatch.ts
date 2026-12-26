@@ -63,6 +63,12 @@ export function watchRetriedDelivery(
       toast.error(`Still failing: ${detail.error_message ?? `${destinationName} refused it again.`}`)
       return
     }
+    // A transient error leaves the row pending while the worker retries it on its own.
+    if (detail.status === 'pending' && detail.error_message) {
+      invalidateAlertingConfig(qc, slug)
+      toast.error(`Still failing: ${detail.error_message} Retrying automatically.`)
+      return
+    }
     if (left > 1) timer = setTimeout(() => void look(left - 1), intervalMs)
   }
 

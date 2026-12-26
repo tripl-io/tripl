@@ -81,13 +81,6 @@ _INCOMPLETE_BASE_MESSAGE = (
 )
 
 
-def _worker_reindexes(session: AsyncSession) -> bool:
-    """A worker serves this database: PostgreSQL, never the SQLite of the tests."""
-    # Every session comes from a sessionmaker bound to an engine.
-    assert session.bind is not None
-    return session.bind.dialect.name == "postgresql"
-
-
 def _blockers(plan: ThreeWay) -> list[UpdateBlocker]:
     return [UpdateBlocker.model_validate(blocker) for blocker in plan.blockers]
 
@@ -310,24 +303,11 @@ async def update_from_main(
     await session.refresh(branch)
     for prefix in (cache.prefix_event_types(project_id), cache.prefix_meta_fields(project_id)):
         await cache.delete_prefix(prefix)
-    try:
-        from tripl.services.search_service import _queue_branch_reindex, reindex_project_branch
+    from tripl.services.search_service import refresh_committed_branch
 
-        # The worker rebuilds the branch's search documents: inline, that was
-        # two thirds of the call, with the person who resolved the overlaps
-        # watching "Updating…". A working branch is searched seconds later at
-        # the earliest. Inline only where no worker runs (SQLite) or the enqueue
-        # failed, so the branch never stays stale.
-        queued = _worker_reindexes(session) and await _queue_branch_reindex(
-            project_id, branch_row_id
-        )
-        if not queued:
-            async with AsyncSession(session.bind, expire_on_commit=False) as reindex_session:
-                await reindex_project_branch(
-                    reindex_session, project_id=project_id, branch_id=branch_row_id, slug=slug
-                )
-    except Exception:  # search staleness must never fail an update
-        logger.exception("Failed to reindex search after updating branch %s", branch_row_id)
+    await refresh_committed_branch(
+        session, project_id=project_id, branch_id=branch_row_id, slug=slug
+    )
 
     choice_counts = Counter(
         choices[(row["entity_type"], row["name"], row["field"])] for row in plan.rows

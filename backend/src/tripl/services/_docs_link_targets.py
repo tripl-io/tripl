@@ -28,7 +28,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import ColumnElement, Select, case, or_, select
+from sqlalchemy import Select, case, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.models.alert_destination import AlertDestination
@@ -45,7 +45,7 @@ from tripl.models.variable import Variable
 from tripl.schemas.docs import DocLinkReason, DocLinkResolution
 from tripl.services._docs_link_similar import NamePool, SuggestionBudget
 from tripl.services.data_source_scope import usable_by_project_clause
-from tripl.services.docs_access import visible_docs_clause
+from tripl.services.docs_access import any_scope_filter, visible_docs_clause
 from tripl.services.docs_frontmatter import split_frontmatter
 from tripl.services.docs_links import (
     MAX_POOL,
@@ -55,10 +55,8 @@ from tripl.services.docs_links import (
     raw_link,
     status_of,
 )
-from tripl.services.docs_paths import DocPathError, DocScope, normalize_doc_path, path_key
+from tripl.services.docs_paths import DocPathError, normalize_doc_path, path_key
 from tripl.services.project_links import project_url
-
-_SCOPE_LABEL: dict[str, str] = {"project": "Project notes", "organization": "Organization notes"}
 
 
 @dataclass(frozen=True)
@@ -281,17 +279,9 @@ async def _resolve_users(
     return out
 
 
-def _any_scope(project: Project) -> ColumnElement[bool]:
-    return or_(DocFile.project_id == project.id, DocFile.organization_id == project.organization_id)
-
-
-def _scope_of(doc: DocFile) -> DocScope:
-    return "project" if doc.project_id is not None else "organization"
-
-
 def _doc_route(org_slug: str, project: Project, doc: DocFile, anchor: str | None) -> str:
     fragment = f"#{anchor}" if anchor else ""
-    return project_url(org_slug, project.slug, f"/docs/{_scope_of(doc)}/{doc.path}{fragment}")
+    return project_url(org_slug, project.slug, f"/docs/{doc.scope}/{doc.path}{fragment}")
 
 
 def _typed_path_key(raw_path: str) -> str | None:
@@ -322,7 +312,7 @@ async def readable_docs_at_paths(
         return {}
     rows = await session.scalars(
         select(DocFile).where(
-            _any_scope(project),
+            any_scope_filter(project),
             DocFile.path_key.in_(set(keys.values())),
             visible_docs_clause(user_id),
         )
@@ -349,7 +339,7 @@ async def _resolve_docs(
     if ids:
         readable = case((visible_docs_clause(user_id), True), else_=False)
         rows = await session.execute(
-            select(DocFile, readable).where(DocFile.id.in_(ids), _any_scope(project))
+            select(DocFile, readable).where(DocFile.id.in_(ids), any_scope_filter(project))
         )
         docs = {str(doc.id): (doc, bool(can_read)) for doc, can_read in rows}
     # A hand-typed path the save could not turn into an id: offer the note now
@@ -383,7 +373,7 @@ async def _resolve_docs(
         found = _Found(
             id=doc.id,
             label=doc.title or doc.path,
-            detail=f"{_SCOPE_LABEL[_scope_of(doc)]} · {doc.path}",
+            detail=doc.location,
             route=_doc_route(org_slug, project, doc, ref.qualifier),
         )
         out[ref] = _resolution(ref, status="resolved", found=found, candidates=1)

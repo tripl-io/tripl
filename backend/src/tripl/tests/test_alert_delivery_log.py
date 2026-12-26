@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 import pytest
 from httpx import AsyncClient
 
+from tripl.jobs.catalog import SEND_ALERT_DELIVERY
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination
@@ -13,6 +14,7 @@ from tripl.models.alert_rule import AlertRule
 from tripl.models.data_source import DataSource
 from tripl.models.scan_config import ScanConfig
 from tripl.tests._alert_world import _seed_destination_rule_delivery
+from tripl.tests._queued_jobs import api_queued
 from tripl.tests.conftest import TestSessionLocal
 
 
@@ -265,10 +267,7 @@ async def test_alert_delivery_list_and_detail(client: AsyncClient) -> None:
 
 
 @pytest.mark.asyncio
-async def test_retry_failed_delivery_resets_and_re_enqueues(
-    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from tripl.worker.tasks.alerts import send_alert_delivery
+async def test_retry_failed_delivery_resets_and_re_enqueues(client: AsyncClient) -> None:
 
     project_resp = await client.post(
         "/api/v1/projects",
@@ -284,14 +283,12 @@ async def test_retry_failed_delivery_resets_and_re_enqueues(
         dispatch_attempts=3,
     )
 
-    enqueued: list[str] = []
-    monkeypatch.setattr(send_alert_delivery, "delay", lambda did: enqueued.append(did))
-
     resp = await client.post(f"/api/v1/projects/alert-retry/alert-deliveries/{delivery_id}/retry")
     assert resp.status_code == 200
     body = resp.json()
     assert body["status"] == "pending"
     assert body["error_message"] is None
+    enqueued = [args[0] for args in await api_queued(SEND_ALERT_DELIVERY)]
     assert enqueued == [delivery_id]
 
     async with TestSessionLocal() as session:
@@ -305,10 +302,7 @@ async def test_retry_failed_delivery_resets_and_re_enqueues(
 
 
 @pytest.mark.asyncio
-async def test_retry_non_failed_delivery_conflicts(
-    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from tripl.worker.tasks.alerts import send_alert_delivery
+async def test_retry_non_failed_delivery_conflicts(client: AsyncClient) -> None:
 
     project_resp = await client.post(
         "/api/v1/projects",
@@ -322,14 +316,12 @@ async def test_retry_non_failed_delivery_conflicts(
         status="sent",
     )
 
-    enqueued: list[str] = []
-    monkeypatch.setattr(send_alert_delivery, "delay", lambda did: enqueued.append(did))
-
     resp = await client.post(
         f"/api/v1/projects/alert-retry-sent/alert-deliveries/{delivery_id}/retry"
     )
     assert resp.status_code == 409
     # A sent delivery must never be re-dispatched.
+    enqueued = [args[0] for args in await api_queued(SEND_ALERT_DELIVERY)]
     assert enqueued == []
 
 

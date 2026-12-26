@@ -71,7 +71,7 @@ describe('friendlyScanError', () => {
   })
 
   it('passes the event-name-format failure through verbatim', () => {
-    // The real string from core/analyzers/event_generator._apply_name_format.
+    // The real string from core/analyzers/event_plan._apply_name_format.
     // It only survives because it starts with "Scan failed" — this test fails if
     // anyone drops that prefix, which would silently return the operator to the
     // bare "Scan failed." that hid a four-day outage.

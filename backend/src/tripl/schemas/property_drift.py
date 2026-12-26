@@ -1,14 +1,12 @@
 import uuid
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field
 
 from tripl.models.domain_enums import SchemaDriftStatus
 from tripl.models.property_drift import PropertyDriftKind
-from tripl.schemas.time_guards import require_future_instant
-
-PropertyDriftAction = Literal["accept", "snooze", "false_positive", "reopen"]
+from tripl.schemas.drift_action import DriftActionRequest
 
 
 class PropertyDriftResponse(BaseModel):
@@ -54,26 +52,10 @@ class PropertyDriftListResponse(BaseModel):
     total: int
 
 
-class PropertyDriftActionRequest(BaseModel):
+class PropertyDriftActionRequest(DriftActionRequest):
     """Triage one property drift.
 
     ``accept`` changes the plan to match what the scan saw: a new property
     joins the event's property list, a missing one stops being required, and
     a type change retypes the variable to the observed type.
     """
-
-    action: PropertyDriftAction
-    note: str | None = Field(None, max_length=2000)
-    snoozed_until: datetime | None = None
-
-    @model_validator(mode="after")
-    def validate_action(self) -> PropertyDriftActionRequest:
-        if self.action == "snooze":
-            if self.snoozed_until is None:
-                raise ValueError("snoozed_until is required when action is snooze")
-            self.snoozed_until = require_future_instant(
-                self.snoozed_until, field_name="snoozed_until"
-            )
-        elif self.snoozed_until is not None:
-            raise ValueError("snoozed_until is only meaningful when action is snooze")
-        return self

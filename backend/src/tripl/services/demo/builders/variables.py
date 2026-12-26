@@ -16,10 +16,11 @@ from __future__ import annotations
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tripl.core.demo_warehouse import DOCUMENTED_PRODUCTS, VARIABLE_DRIFT_EVENT, roster
+from tripl.core.demo_warehouse import roster
+from tripl.core.demo_warehouse.roster import DOCUMENTED_PRODUCTS, VARIABLE_DRIFT_EVENT
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
-from tripl.services.demo.scenario import DemoContext
+from tripl.services.demo.context import DemoContext
 
 #: The event whose ``${platform}`` is listed as required.
 PLATFORM_REQUIRED_EVENT = "Home Screen View"

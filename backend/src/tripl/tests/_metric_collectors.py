@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from tripl.core.adapters.base import AggregateSpec, ColumnInfo
 from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.bucketing import to_utc
+from tripl.jobs.db import set_worker_session_factory
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import (
     MetricAggregation,
@@ -24,7 +25,6 @@ from tripl.models.fact_table import FactTable
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
-from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks.metrics import metric_collect
 
 BASE = datetime(2026, 1, 1, 0, tzinfo=UTC)

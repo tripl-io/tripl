@@ -11,10 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl import cache, realtime
 from tripl.core.analyzers.anomaly_detector import (
-    SCOPE_METRIC,
     SCOPE_PROJECT_TOTAL,
 )
-from tripl.core.bucketing import to_utc
 from tripl.middleware.org_context import require_org_id
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
 from tripl.models.alert_destination import AlertDestination
@@ -53,14 +51,15 @@ from tripl.services._open_signals import (
     SCAN_SCOPES,
     open_counted_scan_signals,
     open_property_drift_counts,
+    signal_key,
 )
-from tripl.services.metrics_insights_service import (
-    _active_metric_signals_by_project,
-)
+from tripl.services.annotation_scope_names import PROJECT_TOTAL_NAME
+from tripl.services.metrics_insights_service import open_metric_signals
 from tripl.services.monitoring_utils import (
     summarize_monitor_states,
 )
 from tripl.services.project_lookup import project_slug_taken, resolve_project
+from tripl.services.signal_magnitude import is_significant_signal
 
 
 async def _get_project_summaries(
@@ -473,7 +472,7 @@ def _resolve_scope_name(
     event_type_names: dict[uuid.UUID, str],
 ) -> str:
     if anomaly.scope_type == SCOPE_PROJECT_TOTAL:
-        return "Project total"
+        return PROJECT_TOTAL_NAME
     if anomaly.event_type_id is not None:
         return event_type_names.get(anomaly.event_type_id, "Event type")
     if anomaly.event_id is not None:
@@ -490,46 +489,22 @@ async def _populate_monitoring_signals(
 
     project_ids = list(summaries)
 
-    # Catalog-metric anomalies carry a NULL scan_config_id and are keyed by
-    # metric_definition_id, so the ScanConfig-joined query in
-    # _open_signals.open_counted_scan_signals silently drops them. Fold them
-    # into the count here by reusing the exact open-signal logic the
-    # AnomaliesPage uses (metrics_insights_service._active_metric_signals_by_project,
-    # the batched sibling of _get_active_metric_signals, which classifies each
-    # metric's newest anomaly against its latest stored value bucket ON THAT
-    # METRIC'S OWN GRID), so the sidebar / ProjectsPage badge agrees with the
-    # AnomaliesPage list. The grid half of that claim was aspirational until
-    # the batched sibling passed no interval at all, so a daily
-    # catalog metric read open on the page and zero here. Batched to
-    # O(1) queries so listing N projects does not fan out to N per-project scans.
-    # These signals have no scan_config_id and so cannot populate ``latest_signal``
-    # (a ProjectLatestSignal requires one); they contribute to
-    # ``monitoring_signal_count`` only. This runs before the ``open_rows``
-    # early-return so a project with only metric-scope anomalies is still counted.
-    #
-    # Both halves drop signals a triage verdict hides (muted scope or marked
-    # expected), the same predicate the expanded list flags
-    # ``hidden``, and every signal that has a verdict — its own, or its
-    # incident's status (F01, #254) — the Anomalies page's default
-    # "Needs verdict" view, so the badge keeps counting what the page shows.
-    metric_signals = await _active_metric_signals_by_project(session, project_ids)
-    metric_hidden = await signal_triage_service.uncounted_signal_keys(
-        session,
-        {
-            project_id: [
-                signal_triage_service.signal_key(None, SCOPE_METRIC, scope_ref, bucket)
-                for scope_ref, bucket in keys
-            ]
-            for project_id, keys in metric_signals.items()
-        },
-    )
-    for project_id, keys in metric_signals.items():
+    # Catalog-metric signals are project-global (no scan config), so they come
+    # from their own loader, the one the Anomalies page reads. A
+    # ProjectLatestSignal requires a scan config, so they are only counted.
+    # Both halves drop signals a triage verdict hides or that have a verdict
+    # (F01, #254): the badge counts the page's default "Needs verdict" view.
+    metric_keys: dict[uuid.UUID, list[signal_triage_service.SignalKey]] = {}
+    for signal in await open_metric_signals(session, project_ids):
+        anomaly = signal.anomaly
+        if is_significant_signal(
+            anomaly.actual_count, anomaly.expected_count, count_shaped=signal.count_shaped
+        ):
+            metric_keys.setdefault(signal.project_id, []).append(signal_key(anomaly))
+    metric_hidden = await signal_triage_service.uncounted_signal_keys(session, metric_keys)
+    for project_id, keys in metric_keys.items():
         hidden = metric_hidden.get(project_id, set())
-        summaries[project_id].monitoring_signal_count += sum(
-            1
-            for scope_ref, bucket in keys
-            if signal_triage_service.signal_key(None, SCOPE_METRIC, scope_ref, bucket) not in hidden
-        )
+        summaries[project_id].monitoring_signal_count += sum(key not in hidden for key in keys)
 
     # The scan-backed half (project_total, event_type, per-event scopes) is the
     # shared open-signal rule the F15 health score also reads
@@ -551,7 +526,7 @@ async def _populate_monitoring_signals(
         summary = summaries[row.project_id]
         summary.monitoring_signal_count += 1
 
-        signal = ProjectLatestSignal(
+        latest = ProjectLatestSignal(
             scan_config_id=anomaly.scan_config_id,
             scan_name=row.scan_name,
             scope_type=anomaly.scope_type,
@@ -568,8 +543,8 @@ async def _populate_monitoring_signals(
             z_score=anomaly.z_score,
             direction=anomaly.direction,
         )
-        if summary.latest_signal is None or signal.bucket > summary.latest_signal.bucket:
-            summary.latest_signal = signal
+        if summary.latest_signal is None or latest.bucket > summary.latest_signal.bucket:
+            summary.latest_signal = latest
 
 
 async def _serialize_project(
@@ -710,7 +685,7 @@ class ProjectMutationScope:
     an editing role, the same rule ``api.deps.require_project_mutation_access``
     enforces on the routes; project-identity edits (rename, reset, delete) are
     narrower and stay with project role ``owner`` and the project's creator
-    (``api.v1.projects._is_project_manager``).
+    (``project_member_service.is_member_manager``).
     """
 
     project_id: uuid.UUID
@@ -801,7 +776,7 @@ def _should_touch_demo_access(project: Project) -> bool:
     last = project.demo_last_accessed_at
     if last is None:
         return True
-    return (datetime.now(UTC) - to_utc(last)).total_seconds() >= _DEMO_ACCESS_TOUCH_SECONDS
+    return (datetime.now(UTC) - last).total_seconds() >= _DEMO_ACCESS_TOUCH_SECONDS
 
 
 async def create_project(
@@ -816,7 +791,7 @@ async def create_project(
     always passes it; it stays optional so scripts/fixtures can create a
     creator-less project (which is then managed by the organization's owners
     and admins only, see
-    ``api.v1.projects._require_project_manager``).
+    ``project_member_service.is_member_manager``).
 
     ``data.template_id`` names a built-in template (F21, GH #274). It is resolved
     BEFORE any write, so an unknown id is a 422 that inserts nothing. The

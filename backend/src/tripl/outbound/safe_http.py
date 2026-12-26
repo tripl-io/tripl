@@ -2,9 +2,9 @@
 
 Alert channels and issue trackers (``outbound.http``) send through
 :func:`send_pinned` when outbound hosts must be public, and keep their own
-redirect-following urllib opener otherwise. An organization's own AI and
-embedding endpoints (``llm_service``, ``embedding_service``) always send
-through :func:`send_pinned`, whatever the deployment; the operator's keep urllib.
+redirect-following urllib opener otherwise. ``llm_service`` and
+``embedding_service`` choose with ``pinned``: an organization's own endpoint is
+always pinned, whatever the deployment; the operator's never is.
 
 The rules every such request shares, in one place:
 
@@ -333,15 +333,18 @@ def send(
     timeout: float,
     max_response_bytes: int,
     deadline: float | None = None,
+    pinned: bool | None = None,
 ) -> HttpResponse:
-    """Hosted: :func:`send_pinned`. Self-hosted: a no-redirect urllib opener.
+    """:func:`send_pinned` when ``pinned``, else a no-redirect urllib opener.
 
+    ``None`` pins when outbound hosts must be public
+    (``Settings.public_hosts_only``).
     A non-2xx answer (a 3xx included) is returned, not raised. Network
     failures raise ``OSError``; a request past ``deadline`` (seconds, default
-    ``timeout``) ``TimeoutError``; a private host (hosted)
+    ``timeout``) ``TimeoutError``; a private host (pinned)
     :class:`PrivateHostError`.
     """
-    if settings.public_hosts_only:
+    if settings.public_hosts_only if pinned is None else pinned:
         return send_pinned(
             method,
             url,

@@ -5,7 +5,6 @@ from datetime import datetime
 
 from sqlalchemy import (
     Boolean,
-    DateTime,
     Float,
     ForeignKey,
     Index,
@@ -15,7 +14,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
-from tripl.models.base import Base, UtcDateTime, UUIDMixin
+from tripl.models.base import Base, UUIDMixin
 from tripl.models.domain_enums import (
     AnomalyDirection,
     MetricBreakdownAnomalyKind,
@@ -65,7 +64,7 @@ class MetricBreakdownAnomaly(UUIDMixin, Base):
         ForeignKey("event_types.id", ondelete="SET NULL"),
         nullable=True,
     )
-    bucket: Mapped[datetime] = mapped_column(UtcDateTime())
+    bucket: Mapped[datetime]
     breakdown_column: Mapped[str] = mapped_column(String(255))
     breakdown_value: Mapped[str] = mapped_column(String(500))
     is_other: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -87,7 +86,4 @@ class MetricBreakdownAnomaly(UUIDMixin, Base):
     # "fractional". Backfills to "phase" for existing rows.
     detector_kind: Mapped[str] = mapped_column(String(16), nullable=False, server_default="phase")
     direction: Mapped[str] = mapped_column(db_enum(AnomalyDirection, "anomaly_direction"))
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        server_default=func.now(),
-    )
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())

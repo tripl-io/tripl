@@ -7,17 +7,12 @@ category ``done``, Linear state type ``completed``), flips the ticket closed and
 marks its covered events ``implemented``. ``comment_seen_in_data`` posts the
 auto-live "Seen in production data" comment the scan publishes.
 
-Async-bridge invariant: each sync task builds a THROWAWAY ``NullPool`` async
-engine inside the coroutine and disposes it in a ``finally``. asyncpg binds each
-connection to the loop that opened it, so the module-global pooled engine cannot
-be reused across the fresh ``asyncio.run`` loop each task invocation creates.
 The real logic lives in the ``_create_ticket`` / ``_sync_tickets`` coroutines so
 tests can drive them against a supplied session without spinning an engine.
 """
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import urllib.error
 import uuid
@@ -38,6 +33,11 @@ from tripl.alerting_validation import (
     validate_linear_team_id,
 )
 from tripl.core.bucketing import to_utc
+from tripl.jobs.catalog import (
+    COMMENT_SEEN_IN_DATA,
+    CREATE_IMPLEMENTATION_TICKET,
+    SYNC_IMPLEMENTATION_TICKETS,
+)
 from tripl.models.event import Event, EventStatus, event_status_rank
 from tripl.models.implementation_ticket import ImplementationTicket
 from tripl.models.project_tracker_config import ProjectTrackerConfig
@@ -51,7 +51,7 @@ from tripl.services.org_tracker_defaults_service import (
     effective_jira,
     effective_linear,
 )
-from tripl.worker.db import run_with_async_worker_session
+from tripl.worker.db import run_in_worker_session
 from tripl.worker.registry import worker_task
 
 logger = logging.getLogger(__name__)
@@ -525,38 +525,21 @@ async def _sync_tickets(session: AsyncSession) -> None:
             logger.exception("Failed to sync implementation ticket %s", ticket_id)
 
 
-@worker_task(
-    name="tripl.worker.tasks.implementation_tickets.create_implementation_ticket",
-    autoretry_for=(TransientTrackerError,),
-    retry_backoff=True,
-    retry_backoff_max=300,
-    retry_jitter=True,
-    max_retries=5,
-    lane="fast",
-)
+@worker_task(CREATE_IMPLEMENTATION_TICKET, autoretry_for=(TransientTrackerError,))
 def create_implementation_ticket(
     project_id: str,
     branch_id: str,
     event_ids: list[str],
     summary: str,
 ) -> None:
-    async def _run() -> None:
-        await run_with_async_worker_session(
-            lambda session: _create_ticket(session, project_id, branch_id, event_ids, summary)
-        )
-
-    asyncio.run(_run())
+    run_in_worker_session(
+        lambda session: _create_ticket(session, project_id, branch_id, event_ids, summary)
+    )
 
 
-@worker_task(
-    name="tripl.worker.tasks.implementation_tickets.sync_implementation_tickets",
-    lane="fast",
-)
+@worker_task(SYNC_IMPLEMENTATION_TICKETS)
 def sync_implementation_tickets() -> None:
-    async def _run() -> None:
-        await run_with_async_worker_session(_sync_tickets)
-
-    asyncio.run(_run())
+    run_in_worker_session(_sync_tickets)
 
 
 SEEN_IN_DATA_COMMENT = "Seen in production data at {seen_at}; marked live."
@@ -609,18 +592,13 @@ async def _comment_seen_in_data(
     )
 
 
-@worker_task(
-    name="tripl.worker.tasks.implementation_tickets.comment_seen_in_data",
-    lane="fast",
-)
+@worker_task(COMMENT_SEEN_IN_DATA)
 def comment_seen_in_data(ticket_id: str, event_ids: list[str], seen_at_iso: str) -> None:
     """Worker task for the auto-live ticket comment (GH #258).
 
     NOT auto-retried: the trackers take no idempotency key for a comment, so a
     retry after a create that actually landed would post it twice.
     """
-
-    async def _comment(session: AsyncSession) -> None:
-        await _comment_seen_in_data(session, ticket_id, event_ids, seen_at_iso)
-
-    asyncio.run(run_with_async_worker_session(_comment))
+    run_in_worker_session(
+        lambda session: _comment_seen_in_data(session, ticket_id, event_ids, seen_at_iso)
+    )

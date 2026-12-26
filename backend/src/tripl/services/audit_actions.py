@@ -25,8 +25,8 @@ from typing import get_args
 
 from tripl.schemas.alerting import AlertInboxAction
 from tripl.schemas.audit import AuditActionCatalog, AuditActionGroup
+from tripl.schemas.drift_action import DriftAction
 from tripl.schemas.plan_branch import BranchTransitionAction
-from tripl.schemas.schema_drift import SchemaDriftAction
 
 
 def _family(prefix: str, literal: object) -> list[str]:
@@ -73,7 +73,7 @@ PROJECT_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "relation.create",
             "relation.update",
             "relation.delete",
-            *_family("schema_drift", SchemaDriftAction),
+            *_family("schema_drift", DriftAction),
         ),
     ),
     (

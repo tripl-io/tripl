@@ -8,6 +8,8 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from tripl.jobs.catalog import CHECK_DEPRECATED_SUNSET_EVENTS, SEND_WEEKLY_PLAN_DIGEST
+from tripl.jobs.db import _get_sync_session
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.project import Project
 from tripl.outbound import http
@@ -18,7 +20,6 @@ from tripl.services.alerting.guards import (
     assert_destination_still_enabled,
     assert_egress_allowed,
 )
-from tripl.worker.db import _get_sync_session
 from tripl.worker.registry import worker_task
 from tripl.worker.tasks.alerts_messages import (
     _build_plan_digest_message,
@@ -168,7 +169,7 @@ def _send_per_project(
     return sent, failed
 
 
-@worker_task(name="tripl.worker.tasks.alerts.send_weekly_plan_digest", lane="fast")
+@worker_task(SEND_WEEKLY_PLAN_DIGEST)
 def send_weekly_plan_digest() -> dict[str, int]:
     session = _get_sync_session()
     try:
@@ -211,7 +212,7 @@ def send_weekly_plan_digest() -> dict[str, int]:
         session.close()
 
 
-@worker_task(name="tripl.worker.tasks.alerts.check_deprecated_sunset_events", lane="fast")
+@worker_task(CHECK_DEPRECATED_SUNSET_EVENTS)
 def check_deprecated_sunset_events() -> dict[str, int]:
     """Alert on deprecated events that keep receiving data past their sunset_at.
 

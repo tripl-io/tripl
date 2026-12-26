@@ -71,10 +71,10 @@ def index_events_by_identity(events: Sequence[Event]) -> dict[str, Event]:
     """
     by_identity: dict[str, Event] = {}
     for event in events:
-        if event.source_name is not None:
+        if event.source_name:
             by_identity.setdefault(event.source_name, event)
     for event in events:
-        if event.source_name is not None or event.name in by_identity:
+        if event.source_name or event.name in by_identity:
             continue
         # Legacy / API-created rows: adopt the current name as the identity
         # once, so subsequent scans match on it instead of re-creating duplicates.
@@ -93,7 +93,7 @@ def insert_event_claiming_identity(session: Session, event: Event) -> tuple[Even
     holder is the row every later run will route to, so the caller should treat
     it exactly as an existing event. Any other IntegrityError is re-raised.
 
-    Isolated in a SAVEPOINT like ``_ensure_variable`` so the violation does not
+    Isolated in a SAVEPOINT like ``ensure_variable`` so the violation does not
     poison the outer transaction. The savepoint holds nothing but this INSERT,
     so a rollback to it discards nothing the run has already done; the nested
     rollback expunges the pending ``event`` and expires only what was dirty

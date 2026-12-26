@@ -26,8 +26,6 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from tripl.core.bucketing import to_utc
-
 # A demo whose last explicit access (falling back to seed time) is older than this
 # is PAUSED — the scheduler skips it so a demo nobody is looking at stops
 # consuming worker time. The next access (``demo_last_accessed_at`` touched on GET
@@ -51,12 +49,8 @@ def is_demo_paused(
     A demo with neither stamp has no evidence of activity at all and reads as
     paused — in production that is a demo whose seeding has not finished, which
     nothing should be advancing or collecting behind the seeder's back.
-
-    ``to_utc`` rather than a local tz-normaliser because the two stamps arrive
-    tz-aware from PostgreSQL and naive from SQLite (tests), and the comparison has
-    to happen on one timeline either way.
     """
     activity = last_accessed or seeded_at
     if activity is None:
         return True
-    return to_utc(activity) < now - timedelta(minutes=DEMO_IDLE_PAUSE_MINUTES)
+    return activity < now - timedelta(minutes=DEMO_IDLE_PAUSE_MINUTES)

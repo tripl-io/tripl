@@ -18,10 +18,12 @@ from datetime import UTC, datetime
 from typing import cast
 
 from fastapi import HTTPException
-from sqlalchemy import ColumnElement, delete, or_, select
+from sqlalchemy import ColumnElement, delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.core.id_chunks import chunked
+from tripl.jobs.catalog import REINDEX_SEARCH_BRANCH
+from tripl.jobs.queue import enqueue_now
 from tripl.models.doc_file import DocFile, DocLink, DocRevision
 from tripl.models.plan_branch import BranchKind, PlanBranch
 from tripl.models.project import Project
@@ -41,20 +43,13 @@ from tripl.services.docs_paths import (
     DocPathError,
     DocScope,
     content_bytes,
+    normalize_doc_path,
+    normalize_prefix,
     path_key,
 )
 from tripl.services.search_service import reindex_main_branch, reindex_project_branch
-from tripl.worker.queue import enqueue_now
 
 logger = logging.getLogger(__name__)
-
-
-def any_scope_filter(project: Project) -> ColumnElement[bool]:
-    return or_(scope_filter(project, "project"), scope_filter(project, "organization"))
-
-
-def scope_of(doc: DocFile) -> DocScope:
-    return "project" if doc.project_id is not None else "organization"
 
 
 def as_audience(value: str) -> DocAudience:
@@ -77,6 +72,14 @@ def concurrent_write() -> HTTPException:
 
 def unprocessable(exc: DocPathError | DocContentError) -> HTTPException:
     return HTTPException(status_code=422, detail=str(exc))
+
+
+def valid_path(raw: str, *, folder: bool = False) -> str:
+    """The canonical form of a note (or folder) path a client sent, or 422."""
+    try:
+        return normalize_prefix(raw) if folder else normalize_doc_path(raw)
+    except DocPathError as exc:
+        raise unprocessable(exc) from exc
 
 
 async def find_doc(
@@ -210,31 +213,21 @@ async def rebuild_links(session: AsyncSession, doc: DocFile, body: str) -> None:
         )
 
 
-def safe_parse(doc: DocFile) -> ParsedDoc:
-    """Parse a STORED note; it was valid when written, so fall back rather than fail."""
+def safe_parse(doc: DocFile, content: str | None = None) -> ParsedDoc:
+    """Parse the STORED note, or a stored translation of it (``content``).
+
+    Either was valid when written, so fall back rather than fail.
+    """
+    text = doc.content if content is None else content
     try:
-        return parse_frontmatter(doc.content, doc.path)
+        return parse_frontmatter(text, doc.path)
     except DocContentError:
         return ParsedDoc(
             title=doc.title,
             description=doc.description,
             tags=list(doc.tags or []),
             audience=doc.audience,
-            body=doc.content,
-        )
-
-
-def _parse_served(doc: DocFile, content: str) -> ParsedDoc:
-    """A stored translation, parsed; it was valid when saved, so fall back rather than fail."""
-    try:
-        return parse_frontmatter(content, doc.path)
-    except DocContentError:
-        return ParsedDoc(
-            title=doc.title,
-            description=doc.description,
-            tags=list(doc.tags or []),
-            audience=doc.audience,
-            body=content,
+            body=text,
         )
 
 
@@ -246,7 +239,7 @@ def summary(
 ) -> DocSummary:
     """A note as the tree lists it; ``access`` is the caller's (F24)."""
     return DocSummary(
-        scope=scope_of(doc),
+        scope=doc.scope,
         path=doc.path,
         title=doc.title,
         description=doc.description,
@@ -280,7 +273,7 @@ async def file_response(
     original's: its body, title, description and links, the original's
     revision and everything else.
     """
-    parsed = safe_parse(doc) if served_content is None else _parse_served(doc, served_content)
+    parsed = safe_parse(doc, served_content)
     names = await user_names(session, [doc.created_by, doc.updated_by])
     links: list[DocLinkResolution] = []
     linked_from: list[DocBacklinkItem] = []
@@ -394,7 +387,7 @@ async def reindex_after_write(
             continue
         try:
             await enqueue_now(
-                "tripl.worker.tasks.search.reindex_search_branch",
+                REINDEX_SEARCH_BRANCH,
                 str(other_id),
                 str(other_branch_id),
             )

@@ -8,12 +8,12 @@ provider's (``auth_oidc``) are built here, each with its own login-state cookie.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import timedelta
-from typing import Annotated, Protocol
+from typing import Annotated
 
 from fastapi import APIRouter, Query, Request, status
 from fastapi.responses import RedirectResponse
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.api.deps import SessionDep
 from tripl.api.v1._auth_redirects import app_base_url, error_redirect
@@ -21,36 +21,18 @@ from tripl.api.v1.auth import _set_session_cookie
 from tripl.config import settings
 from tripl.middleware.rate_limit import allow, sso_rate_limiter
 from tripl.schemas.text_filters import FreeTextFilter
-from tripl.services.instance_login import STATE_TTL, SignedIn, StartedLogin
+from tripl.services import instance_login
 from tripl.services.oidc.flow import ERR_RATE_LIMITED, SignInFlowError
-
-
-class Start(Protocol):
-    async def __call__(self, *, next_path: str | None, app_base_url: str) -> StartedLogin: ...
-
-
-class Callback(Protocol):
-    async def __call__(
-        self,
-        session: AsyncSession,
-        *,
-        code: str | None,
-        state: str | None,
-        idp_error: str | None,
-        cookie: str | None,
-        app_base_url: str,
-    ) -> SignedIn: ...
 
 
 def build_router(
     *,
     prefix: str,
     state_cookie: str,
-    start_login: Start,
-    finish_login: Callback,
+    provider: Callable[[], instance_login.Provider],
     start_description: str,
     callback_description: str,
-    state_ttl: timedelta = STATE_TTL,
+    state_ttl: timedelta = instance_login.STATE_TTL,
 ) -> APIRouter:
     """``{prefix}/start`` and ``{prefix}/callback`` under ``/api/v1``."""
     router = APIRouter(prefix=prefix, tags=["auth"])
@@ -82,7 +64,7 @@ def build_router(
         if not await allow(sso_rate_limiter, request):
             return error_redirect(base, ERR_RATE_LIMITED)
         try:
-            started = await start_login(next_path=next_path, app_base_url=base)
+            started = await instance_login.start(provider(), next_path=next_path, app_base_url=base)
         except SignInFlowError as exc:
             return error_redirect(base, exc.code)
         response = RedirectResponse(started.authorization_url, status_code=status.HTTP_302_FOUND)
@@ -115,7 +97,8 @@ def build_router(
         if not await allow(sso_rate_limiter, request):
             return clear_state(error_redirect(base, ERR_RATE_LIMITED))
         try:
-            outcome = await finish_login(
+            outcome = await instance_login.callback(
+                provider(),
                 session,
                 code=code,
                 state=state,

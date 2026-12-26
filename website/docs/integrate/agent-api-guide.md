@@ -837,7 +837,7 @@ On every partial-update body in the API — events, event types, fields, meta
 fields, scan configs, data sources, properties and projects — omitting a field is
 how you leave it alone, and sending it as an explicit `null` means "clear it".
 A `null` on a field whose column cannot be empty is refused with a `422` naming
-the field (`Field(s) cannot be null: status`). On `EventUpdate` those are `name`,
+the field (`Field(s) cannot be null: status. Omit a field to leave it unchanged.`). On `EventUpdate` those are `name`,
 `description`, `status` and `reviewed`; `sunset_at`, `owner_id` and
 `superseded_by_event_id` all accept a `null` and clear, `title` reads a `null` as
 `""`, `metric_breakdown_columns` reads one as `[]`, and `tags`, `field_values`

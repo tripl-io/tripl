@@ -11,11 +11,10 @@ a running deployment. The name is a wire identifier, not a filename.
 
 from __future__ import annotations
 
-import logging
 import uuid
 from collections.abc import Collection, Mapping
+from contextlib import closing
 from dataclasses import dataclass
-from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -37,24 +36,23 @@ from tripl.core.name_template import NameFormatError
 from tripl.core.plan_scope import main_branch_id
 from tripl.core.scan_setup_preset import PRESET_EVENT_TYPE_NAME, is_event_properties_preset
 from tripl.core.warehouse_types import is_complex_type
+from tripl.jobs.catalog import DRY_RUN_SCAN_CONFIG_ASYNC
 from tripl.json_paths import group_json_value_paths
 from tripl.models.data_source import DataSource
 from tripl.models.event import Event
 from tripl.models.event_type import EventType
 from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_dry_run_job import ScanDryRunJob
-from tripl.models.scan_job import ScanJobStatus
-from tripl.worker.db import _build_adapter, _get_sync_session
+from tripl.worker.db import _build_adapter
 from tripl.worker.registry import worker_task
-from tripl.worker.tasks._errors import NO_EVENT_NAMING_MSG, ScanError, user_facing_error
+from tripl.worker.tasks._errors import NO_EVENT_NAMING_MSG, ScanError
+from tripl.worker.tasks._job_runs import mark_running, run_draft_job
 from tripl.worker.utils.event_types import event_type_name_rejection
 from tripl.worker.utils.name_warnings import dry_run_name_warnings
 from tripl.worker.utils.query_windows import TimeWindow, resolve_lookback_window
 from tripl.worker.utils.reserved_columns import reserved_catalog_columns
 from tripl.worker.utils.scan_naming import scan_group_column
 from tripl.worker.utils.scan_preset import preset_scan_columns
-
-logger = logging.getLogger(__name__)
 
 # How many refused group values are spelled out before the rest are counted. A
 # grouping column pointed at a URL or a free-text label can refuse hundreds, and
@@ -566,66 +564,29 @@ def _dry_run_config(session: Session, job: ScanDryRunJob) -> ScanConfig:
     )
 
 
-@worker_task(
-    # Wire identifier, NOT a module path: queued jobs carry this string, so it
-    # keeps the ``...tasks.scan...`` prefix even though the code now lives in
-    # ``tasks.scan_dry_run``. Renaming it strands in-flight jobs.
-    name="tripl.worker.tasks.scan.dry_run_scan_config_async",
-    bind=True,
-    max_retries=0,
-    lane="warehouse",
-)
+@worker_task(DRY_RUN_SCAN_CONFIG_ASYNC, bind=True)
 def dry_run_scan_config_async(self: object, job_id: str) -> dict[str, object]:
     """Compute "what would this scan create?" off the request path.
 
     A dry-run runs the same ``GROUP BY ALL`` a real scan runs, so it is strictly
     slower than the preview that already needed a worker job.
     """
-    session = _get_sync_session()
-    adapter: BaseAdapter | None = None
-    try:
-        job = session.get(ScanDryRunJob, uuid.UUID(job_id))
-        if job is None:
-            msg = f"ScanDryRunJob {job_id} not found"
-            raise ValueError(msg)
+    return run_draft_job(ScanDryRunJob, job_id, _compute_dry_run)
 
-        config = _dry_run_config(session, job)
-        ds = session.get(DataSource, config.data_source_id)
-        if ds is None:
-            msg = f"DataSource {config.data_source_id} not found"
-            raise ValueError(msg)
 
-        job.status = ScanJobStatus.running.value
-        job.started_at = datetime.now(UTC)
-        session.commit()
+def _compute_dry_run(session: Session, job: ScanDryRunJob) -> dict[str, object]:
+    config = _dry_run_config(session, job)
+    ds = session.get(DataSource, config.data_source_id)
+    if ds is None:
+        msg = f"DataSource {config.data_source_id} not found"
+        raise ValueError(msg)
 
-        adapter = _build_adapter(ds)
-        payload = build_dry_run_payload(
+    mark_running(session, job)
+
+    with closing(_build_adapter(ds)) as adapter:
+        return build_dry_run_payload(
             session,
             adapter,
             config,
             sample_row_limit=job.sample_row_limit,
         )
-
-        job.status = ScanJobStatus.completed.value
-        job.completed_at = datetime.now(UTC)
-        job.result_summary = payload
-        session.commit()
-        return payload
-    except Exception as e:
-        logger.exception(f"Scan dry run failed: {e}")
-        session.rollback()
-        try:
-            job = session.get(ScanDryRunJob, uuid.UUID(job_id))
-            if job:
-                job.status = ScanJobStatus.failed.value
-                job.completed_at = datetime.now(UTC)
-                job.error_message = user_facing_error(e)
-                session.commit()
-        except Exception:
-            logger.exception("Failed to update scan dry-run job status after error")
-        raise
-    finally:
-        if adapter is not None:
-            adapter.close()
-        session.close()

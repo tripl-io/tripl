@@ -68,8 +68,8 @@ ScanConfig ENTITY — as opposed to its columns — pulled in every scan job tha
 config had ever run, each with a JSON ``result_summary`` and an
 ``error_message``. Nothing reads the collection; it exists for the ORM delete
 cascade. The alert inbox is the caller this issue was filed against
-(``_INBOX_GROUP_SELECT`` selects the entity for its ``name``, at four call
-sites), but the scheduler pays it on every beat tick for every scheduled
+(``_INBOX_GROUP_SELECT`` selects the entity for its ``name``, on every inbox
+read), but the scheduler pays it on every beat tick for every scheduled
 config, and so do ``alert_flush``, the Scans tab and search.
 
 What makes it a defect rather than a waste is that the collection is
@@ -114,6 +114,8 @@ from tripl.core.analyzers import _event_generator_merge, _event_generator_merge_
 from tripl.core.analyzers._event_generator_merge_refs import move_dangling_event_references
 from tripl.core.analyzers.anomaly_detector import SCOPE_EVENT
 from tripl.core.bucketing import to_utc
+from tripl.jobs.catalog import SEND_ALERT_DELIVERY
+from tripl.jobs.db import set_worker_session_factory
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import SCOPE_NAME_MAX_LEN, AlertDeliveryItem, trim_scope_name
 from tripl.models.alert_destination import AlertDestination
@@ -133,8 +135,8 @@ from tripl.services.alerting.candidates import build_alert_scope_names
 from tripl.services.alerting_rendering import SCOPE_SCHEMA_DRIFT
 from tripl.services.app_settings_service import RuntimeConfig
 from tripl.tests._catalog_seed import add_event
+from tripl.tests._queued_jobs import take_worker_queued
 from tripl.tests._sqlite import add_parents_first
-from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
 from tripl.worker.tasks.metrics import urls as metrics_urls
 
@@ -1027,10 +1029,9 @@ def test_the_inbox_query_reads_scan_config_columns_and_no_scan_history(
 ) -> None:
     """The real ``_INBOX_GROUP_SELECT``, not a lookalike rebuilt here.
 
-    Imported from the service so the statement under test is the one all four
-    inbox call sites execute — the list's source rows, the silenced-orphan
-    rescue, the single-card rebuild and the per-group unwindowed fallback. A
-    hand-rolled copy would go on passing after someone changed the real one.
+    Imported from the service so the statement under test is the one
+    every inbox read executes, windowed or not. A hand-rolled copy would go on
+    passing after someone changed the real one.
 
     The exact table set is asserted rather than just the absence of
     ``scan_jobs``. Inbox cards read selected entity columns and do not need
@@ -1264,29 +1265,13 @@ def _put_on_a_cadence(session: Session, destination: AlertDestination) -> None:
     session.commit()
 
 
-def _run_flush(
-    monkeypatch: pytest.MonkeyPatch,
-    factory: sessionmaker[Session],
-) -> tuple[dict[str, int], list[str]]:
-    """One flush tick with both dispatch routes captured instead of enqueued."""
-    from tripl.worker.tasks import alert_digest_send as digest_module
+def _run_flush(factory: sessionmaker[Session]) -> tuple[dict[str, int], list[str]]:
+    """One flush tick, and the single deliveries it queued."""
     from tripl.worker.tasks import alert_flush
-    from tripl.worker.tasks import alerts as alerts_module
 
-    enqueued: list[str] = []
-    digests: list[list[str]] = []
     set_worker_session_factory(factory)
-    monkeypatch.setattr(
-        alerts_module.send_alert_delivery,
-        "delay",
-        lambda delivery_id: enqueued.append(delivery_id),
-    )
-    monkeypatch.setattr(
-        digest_module.send_alert_digest,
-        "delay",
-        lambda delivery_ids: digests.append(list(delivery_ids)),
-    )
-    return alert_flush.flush_due_alert_digests.run(), enqueued
+    result = alert_flush.flush_due_alert_digests.run()
+    return result, [args[0] for args in take_worker_queued(SEND_ALERT_DELIVERY, factory)]
 
 
 def test_creating_a_scan_config_cannot_move_the_metric_cooldown_anchor(
@@ -1418,7 +1403,6 @@ def test_a_buffered_metric_alert_survives_deleting_a_scan_config(
 
 def test_a_project_global_metric_alert_is_delivered_by_the_digest(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """THE GATE. A NULL-anchored buffered row must be SENT, not skipped and deleted.
 
@@ -1444,7 +1428,7 @@ def test_a_project_global_metric_alert_is_delivered_by_the_digest(
         _buffer_metric(session, config, destination, rule, scope_ref=scope_ref)
         config_id, config_name = config.id, config.name
 
-    result, enqueued = _run_flush(monkeypatch, sync_session_factory)
+    result, enqueued = _run_flush(sync_session_factory)
 
     assert result["deliveries"] == 1
     assert len(enqueued) == 1
@@ -1471,7 +1455,6 @@ def test_a_project_global_metric_alert_is_delivered_by_the_digest(
 
 def test_a_project_global_metric_row_with_no_scan_left_is_skipped_not_raised(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The genuinely unresolvable case still degrades the way the deleted-rule one does.
 
@@ -1486,7 +1469,7 @@ def test_a_project_global_metric_row_with_no_scan_left_is_skipped_not_raised(
         session.delete(config)
         session.commit()
 
-    result, enqueued = _run_flush(monkeypatch, sync_session_factory)
+    result, enqueued = _run_flush(sync_session_factory)
 
     assert result["deliveries"] == 0
     assert enqueued == []
@@ -1497,7 +1480,6 @@ def test_a_project_global_metric_row_with_no_scan_left_is_skipped_not_raised(
 
 def test_two_scans_buffer_one_row_and_one_digest_line_for_one_metric(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The upsert has to CONFLICT on the partial index, or the dedupe fails open.
 
@@ -1525,7 +1507,7 @@ def test_two_scans_buffer_one_row_and_one_digest_line_for_one_metric(
         assert buffered[0].scan_config_id is None
         assert buffered[0].observation_count == 2, "the second collection updated, not inserted"
 
-    result, _enqueued = _run_flush(monkeypatch, sync_session_factory)
+    result, _enqueued = _run_flush(sync_session_factory)
 
     assert result["deliveries"] == 1
     with sync_session_factory() as session:
@@ -2311,7 +2293,6 @@ def test_each_buffered_direction_carries_its_own_incident_handle(
 
 def test_acknowledging_one_direction_leaves_the_other_deliverable(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The consequence that makes folding the pair unsafe, end to end.
 
@@ -2362,7 +2343,7 @@ def test_acknowledging_one_direction_leaves_the_other_deliverable(
         acknowledged.status = "acknowledged"
         session.commit()
 
-    result, _enqueued = _run_flush(monkeypatch, sync_session_factory)
+    result, _enqueued = _run_flush(sync_session_factory)
 
     assert result["deliveries"] == 1, (
         "acknowledging the drop must not silence the spike — they are two incidents"

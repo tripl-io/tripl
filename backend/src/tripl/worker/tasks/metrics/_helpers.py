@@ -15,8 +15,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tripl.core.bucketing import EPOCH, WEEK_ORIGIN, to_utc
+from tripl.jobs.db import _get_sync_session
 from tripl.models.scan_job import ScanJob, ScanJobStatus
-from tripl.worker.db import _build_adapter, _get_sync_session
+from tripl.worker.db import _build_adapter
 
 __all__ = [
     "ACTIVE_SCAN_JOB_STATUSES",

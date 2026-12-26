@@ -275,7 +275,7 @@ def literal_prefix(template: str) -> str:
 
 
 #: What the scan writes into the event name for a key the row does not carry
-#: (a NULL column, a JSON path the row lacks): ``event_plan._format_value`` and
+#: (a NULL column, a JSON path the row lacks): ``format_value`` and
 #: the ``fmt_kwargs[key] = ""`` seed in ``event_plan``.
 SCAN_MISSING_VALUE: Final = ""
 

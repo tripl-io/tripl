@@ -57,7 +57,7 @@ from tripl.schemas.event_metric import (
     SignalVerdictResponse,
 )
 from tripl.schemas.metric_series import MetricSeriesPoint, MetricSeriesResponse
-from tripl.services import alerting_service, signal_triage_service, signal_verdict_report_service
+from tripl.services import alerting_service, signal_triage_service
 from tripl.services._signal_verdict_read import (
     INCIDENT_STATUS_VERDICT,
     VERDICT_ACTIONS,
@@ -69,6 +69,7 @@ from tripl.services._signal_verdict_read import (
     status_agrees,
 )
 from tripl.services._signal_verdict_rows import delete_verdict_rows
+from tripl.services.annotation_scope_names import PROJECT_TOTAL_NAME, resolve_scope_names
 from tripl.services.project_lookup import resolve_project
 from tripl.services.signal_triage_service import (
     EXPECTED_ANNOTATION_COLOR,
@@ -150,16 +151,6 @@ async def _verdict_rows(
         )
     ).scalars()
     return list(rows)
-
-
-async def _scope_name(
-    session: AsyncSession, project_id: uuid.UUID, scope_type: str, scope_ref: str
-) -> str | None:
-    """A label for the detection override a false-positive verdict writes."""
-    names = await signal_verdict_report_service.scope_names(
-        session, project_id, [(scope_type, scope_ref)]
-    )
-    return names[(scope_type, scope_ref)]
 
 
 async def _record_event_change(
@@ -275,6 +266,10 @@ async def set_verdict(
     elif verdict == SignalVerdict.false_positive and same is None:
         # Not routed, so there is no incident to carry the tuning: ratchet the
         # signal's own scope, through the one helper the inbox uses too.
+        scope = (target.scope_type, target.scope_ref)
+        names = await resolve_scope_names(
+            session, target.project_id, [scope], project_total_label=PROJECT_TOTAL_NAME
+        )
         await alerting_service.tune_false_positive_scopes(
             session,
             project_id=target.project_id,
@@ -283,9 +278,7 @@ async def set_verdict(
                     scan_config_id=target.scan_config_id,
                     scope_type=target.scope_type,
                     scope_ref=target.scope_ref,
-                    scope_name=await _scope_name(
-                        session, target.project_id, target.scope_type, target.scope_ref
-                    ),
+                    scope_name=names.get(scope),
                 )
             ],
         )
@@ -573,7 +566,6 @@ async def verdict_state(
     session: AsyncSession, project_id: uuid.UUID, key: SignalKey
 ) -> SignalVerdictResponse:
     """The signal's triage fields, verdict and incident after a write."""
-    state = await signal_triage_service.state_after_write(session, project_id, key)
     index = (
         await signal_triage_service.load_triage_indexes(session, [project_id], min_bucket=key[3])
     ).get(project_id) or TriageIndex()
@@ -587,7 +579,9 @@ async def verdict_state(
     incident: SignalIncidentBrief | None = incident_brief(ref)
     # A routed signal takes no acknowledge / mute / expected state unless its
     # own pre-routing verdict still prevails; mirror the lists (``apply_triage``).
-    base = state if ref is None or record_prevails(record, ref) else SignalTriageState()
+    base = (
+        index.state_for(key) if ref is None or record_prevails(record, ref) else SignalTriageState()
+    )
     return SignalVerdictResponse(
         **base.model_dump(),
         verdict=resolve_verdict(record, ref, names),

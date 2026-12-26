@@ -13,12 +13,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tripl.core.adapters.base import ColumnInfo
-from tripl.core.analyzers.cardinality import BreakdownAnalysis, CardinalityResult
-from tripl.core.analyzers.event_generator import (
+from tripl.core.analyzers._event_generator_merge import (
     apply_event_group_rules,
-    generate_events,
     merge_existing_events_for_group_rules,
 )
+from tripl.core.analyzers.cardinality import BreakdownAnalysis, CardinalityResult
+from tripl.core.analyzers.event_generator import generate_events
 from tripl.core.analyzers.event_plan import (
     breakdown_row_count,
     plan_events,
@@ -228,7 +228,7 @@ _NULL_ACTION = {
 def test_a_row_whose_name_resolves_to_empty_is_not_planned(project_and_type) -> None:
     """A NULL naming column used to mint a nameless catalog row.
 
-    ``_format_value(None)`` is ``""`` and ``_apply_name_format`` raises only for a
+    ``format_value(None)`` is ``""`` and ``_apply_name_format`` raises only for a
     placeholder the row cannot supply AT ALL, so ``{action}`` over a NULL
     ``action`` substituted silently and the run wrote ``Event(name="")`` — a
     zero-width unlabelled link the user cannot click, and a row the metric

@@ -51,7 +51,7 @@ catalog (F20 PR4: organization roles are the source of truth):
 Two helpers carry the rule, and every surface goes through one of them:
 :func:`effective_role` (Python, over the rows :func:`_role_rows` reads) and
 :func:`project_member_clause` (SQL, for the lists and fan-outs). They state the
-same four arms in the same order; change them together.
+same rule; change them together.
 
 The one known exception: creating or re-slugging a project onto a slug that is
 already taken in the same organization answers 409, member or not. Slugs are
@@ -105,6 +105,13 @@ ORG_ADMIN_ROLES: frozenset[str] = frozenset(
     {OrganizationRole.owner.value, OrganizationRole.admin.value}
 )
 
+#: Organization roles in order.
+ORG_ROLE_RANK: dict[str, int] = {
+    OrganizationRole.member.value: 0,
+    OrganizationRole.admin.value: 1,
+    OrganizationRole.owner.value: 2,
+}
+
 
 def is_org_admin_role(role: str | None) -> bool:
     """Whether an organization role (``None`` for a non-member) is owner or admin."""
@@ -154,11 +161,12 @@ def _granted(role: object | None) -> ProjectRole | None:
     return None
 
 
-_RANK: dict[ProjectRole | None, int] = {None: 0, VIEWER: 1, EDITOR: 2, OWNER: 3}
+#: Project roles in order; ``None`` is no role.
+PROJECT_ROLE_RANK: dict[str | None, int] = {None: 0, VIEWER: 1, EDITOR: 2, OWNER: 3}
 
 
 def _higher(a: ProjectRole | None, b: ProjectRole | None) -> ProjectRole | None:
-    return a if _RANK[a] >= _RANK[b] else b
+    return a if PROJECT_ROLE_RANK[a] >= PROJECT_ROLE_RANK[b] else b
 
 
 def effective_role(
@@ -399,12 +407,11 @@ def project_member_clause(
 ) -> ColumnElement[bool]:
     """SQL: ``user_id`` holds a role in ``project_id``; :func:`effective_role`'s twin.
 
-    An owner/admin membership of the organization that owns the project; OR a
-    ``project_members`` row other than ``none`` held by a member of that
-    organization; OR no row at all, a membership of that organization, and an
-    organization ``default_project_role`` other than ``none``; OR an extension
-    grant that counts (:func:`_grant_match`). Every arm needs a membership of
-    the project's organization, as :func:`effective_role` does.
+    A membership of the organization that owns the project, and either an
+    owner/admin role in it or a project role other than ``none``: the
+    ``project_members`` row's when there is one, else the organization's
+    ``default_project_role``; OR an extension grant that counts
+    (:func:`_grant_match`).
     Built on aliases so the subqueries never correlate with a
     ``project_members``/``projects``/``organizations`` table of the enclosing
     query; the arguments may be columns of that query (for fan-out joins) or
@@ -418,46 +425,26 @@ def project_member_clause(
             grant_project.id == project_id,
             *_grant_match(grants, user_id, grant_project.id, grant_project.organization_id),
         )
-    row = aliased(ProjectMember)
-    any_row = aliased(ProjectMember)
-    admin = aliased(OrganizationMember)
-    org_member = aliased(OrganizationMember)
-    row_member = aliased(OrganizationMember)
-    admin_project = aliased(Project)
-    row_project = aliased(Project)
     project = aliased(Project)
     org = aliased(Organization)
-    return or_(
-        exists().where(
-            admin_project.id == project_id,
-            admin.organization_id == admin_project.organization_id,
-            admin.user_id == user_id,
-            admin.role.in_(sorted(ORG_ADMIN_ROLES)),
-        ),
-        # The membership is a join at the same level, as in _grant_match: a
-        # nested EXISTS would not correlate with a fan-out's ``users.id``.
-        exists().where(
-            row.project_id == project_id,
-            row.user_id == user_id,
-            row.role != NO_ACCESS,
-            # Tied to the row, not to the arguments again: with plain values
-            # for both arguments the tables would be left unjoined.
-            row_project.id == row.project_id,
-            row_member.organization_id == row_project.organization_id,
-            row_member.user_id == row.user_id,
-        ),
-        and_(
-            ~exists().where(any_row.project_id == project_id, any_row.user_id == user_id),
-            exists().where(
-                project.id == project_id,
-                org.id == project.organization_id,
-                org.default_project_role != NO_ACCESS,
-                org_member.organization_id == project.organization_id,
-                org_member.user_id == user_id,
+    member = aliased(OrganizationMember)
+    row = aliased(ProjectMember)
+    held = (
+        select(project.id)
+        .join(org, org.id == project.organization_id)
+        .join(member, member.organization_id == org.id)
+        .outerjoin(row, and_(row.project_id == project.id, row.user_id == member.user_id))
+        .where(
+            project.id == project_id,
+            member.user_id == user_id,
+            or_(
+                member.role.in_(sorted(ORG_ADMIN_ROLES)),
+                func.coalesce(row.role, org.default_project_role) != NO_ACCESS,
             ),
-        ),
-        granted,
+        )
+        .exists()
     )
+    return or_(held, granted)
 
 
 def members_among_stmt(project_id: uuid.UUID, user_ids: Collection[uuid.UUID]) -> Select[uuid.UUID]:

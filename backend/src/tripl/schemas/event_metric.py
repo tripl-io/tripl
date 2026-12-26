@@ -194,7 +194,7 @@ class MetricSignalResponse(BaseModel):
     # whether a catalog metric's series is count-shaped, which decides whether
     # the denominator is floored at 1. Always a FINITE number: an
     # unbounded move off a zero baseline is reported as
-    # ``metrics_insights_service.MAX_RELATIVE_EFFECT``, because ``inf`` serializes
+    # ``signal_magnitude.MAX_RELATIVE_EFFECT``, because ``inf`` serializes
     # to JSON null and the client then re-derives a magnitude below the gate.
     # NULL only on a path that did not compute it; a client seeing
     # NULL should fall back to its own count-shaped estimate rather than treat the

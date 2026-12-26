@@ -315,7 +315,7 @@ describe('ProjectGeneralSection', () => {
   })
 
   it("renders another member's project read-only and says who can edit it", async () => {
-    // `_require_project_manager`: only the creator or an owner may PATCH, so
+    // `require_member_manager`: only the creator or an owner may PATCH, so
     // live fields here were a form whose Save could only answer 403.
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input)

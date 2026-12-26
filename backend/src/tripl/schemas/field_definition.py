@@ -1,5 +1,5 @@
 import uuid
-from typing import Any
+from typing import Any, Self
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -9,15 +9,7 @@ from tripl.schemas.integers import Int32
 from tripl.schemas.not_null_update import reject_explicit_nulls
 
 
-class FieldDefinitionCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=100)
-    display_name: str = Field(min_length=1, max_length=255)
-    field_type: FieldDefinitionType
-    is_required: bool = False
-    enum_options: list[str] | None = None
-    description: str = ""
-    order: Int32 = 0
-    sensitivity: Sensitivity = Sensitivity.none
+class _FieldContract(BaseModel):
     contract_required_max_null_rate: float | None = Field(None, ge=0, le=1)
     contract_regex: str | None = Field(None, min_length=1, max_length=500)
     # `allow_inf_nan=False` makes `-Infinity`, `1e400` and `NaN` a 422 here rather
@@ -30,7 +22,6 @@ class FieldDefinitionCreate(BaseModel):
     # passing through this schema, and rows predating the rule exist.
     contract_min_value: float | None = Field(None, allow_inf_nan=False)
     contract_max_value: float | None = Field(None, allow_inf_nan=False)
-    contract_max_bad_rate: float = Field(0.0, ge=0, le=1)
 
     @field_validator("contract_regex")
     @classmethod
@@ -67,7 +58,7 @@ class FieldDefinitionCreate(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def validate_contract_range(self) -> FieldDefinitionCreate:
+    def validate_contract_range(self) -> Self:
         if (
             self.contract_min_value is not None
             and self.contract_max_value is not None
@@ -75,6 +66,18 @@ class FieldDefinitionCreate(BaseModel):
         ):
             raise ValueError("contract_min_value must be <= contract_max_value")
         return self
+
+
+class FieldDefinitionCreate(_FieldContract):
+    name: str = Field(min_length=1, max_length=100)
+    display_name: str = Field(min_length=1, max_length=255)
+    field_type: FieldDefinitionType
+    is_required: bool = False
+    enum_options: list[str] | None = None
+    description: str = ""
+    order: Int32 = 0
+    sensitivity: Sensitivity = Sensitivity.none
+    contract_max_bad_rate: float = Field(0.0, ge=0, le=1)
 
 
 # The update fields whose FieldDefinition column is NOT NULL, so an explicit
@@ -96,7 +99,7 @@ _FIELD_NOT_NULL_UPDATE_FIELDS = frozenset(
 )
 
 
-class FieldDefinitionUpdate(BaseModel):
+class FieldDefinitionUpdate(_FieldContract):
     display_name: str | None = Field(None, min_length=1, max_length=255)
     field_type: FieldDefinitionType | None = None
     is_required: bool | None = None
@@ -104,46 +107,12 @@ class FieldDefinitionUpdate(BaseModel):
     description: str | None = None
     order: Int32 | None = None
     sensitivity: Sensitivity | None = None
-    contract_required_max_null_rate: float | None = Field(None, ge=0, le=1)
-    contract_regex: str | None = Field(None, min_length=1, max_length=500)
-    # Mirrors FieldDefinitionCreate above; the two classes are deliberate
-    # near-duplicates with no shared base, so a rule added to one has to be added
-    # to the other or a PATCH becomes the way around it.
-    contract_min_value: float | None = Field(None, allow_inf_nan=False)
-    contract_max_value: float | None = Field(None, allow_inf_nan=False)
     contract_max_bad_rate: float | None = Field(None, ge=0, le=1)
 
     @model_validator(mode="before")
     @classmethod
     def _reject_explicit_nulls(cls, data: object) -> object:
         return reject_explicit_nulls(data, _FIELD_NOT_NULL_UPDATE_FIELDS)
-
-    @field_validator("contract_regex")
-    @classmethod
-    def validate_contract_regex(cls, value: str | None) -> str | None:
-        """A typo screen, not a portability guarantee: see FieldDefinitionCreate.
-
-        The near-duplicate of the validator above, for the same reason the
-        ``contract_min_value`` comment gives: without it a PATCH is the way
-        around the rule.
-        """
-        if value is None:
-            return None
-        try:
-            compile_pattern(value)
-        except PatternError as exc:
-            raise ValueError(f"Invalid regex: {exc}") from exc
-        return value
-
-    @model_validator(mode="after")
-    def validate_contract_range(self) -> FieldDefinitionUpdate:
-        if (
-            self.contract_min_value is not None
-            and self.contract_max_value is not None
-            and self.contract_min_value > self.contract_max_value
-        ):
-            raise ValueError("contract_min_value must be <= contract_max_value")
-        return self
 
 
 class FieldDefinitionResponse(BaseModel):

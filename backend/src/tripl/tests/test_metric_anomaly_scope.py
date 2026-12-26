@@ -627,10 +627,9 @@ def test_sending_stamps_the_project_global_metric_state(
 def test_percent_metric_items_render_scaled_values_via_batched_unit_lookup(
     sync_session_factory: sessionmaker[Session],
 ) -> None:
-    """Live send path: _build_items_text resolves unit='%' for metric-scope
-    items with one batched MetricDefinition query and renders the stored
-    fractions ×100 with a '%' suffix; the cached units keep the session-less
-    fallback render (MarkdownV2 → plain) byte-identical."""
+    """Live send path: load_item_facts resolves unit='%' for metric-scope items
+    with one batched MetricDefinition query, and the render writes the stored
+    fractions ×100 with a '%' suffix."""
     from tripl.alert_templates import get_default_items_template
     from tripl.worker.tasks import alerts_messages
 
@@ -673,14 +672,14 @@ def test_percent_metric_items_render_scaled_values_via_batched_unit_lookup(
             _item(percent_metric, actual=0.08, expected=0.04),
             _item(plain_metric, actual=120.5, expected=60.0),
         ]
-        units_cache: dict[str, str | None] = {}
+        facts = alerts_messages.load_item_facts(
+            session, items, scan_config_id=config.id, scan_interval="1h"
+        )
         text = alerts_messages._build_items_text(
             items,
             message_format="plain",
             items_template=get_default_items_template("plain"),
-            session=session,
-            scan_config_id=None,
-            metric_units_cache=units_cache,
+            facts=facts,
         )
         assert "actual=8%" in text
         assert "expected=4%" in text
@@ -688,18 +687,7 @@ def test_percent_metric_items_render_scaled_values_via_batched_unit_lookup(
         # Non-percent metric on the same delivery stays raw.
         assert "actual=120.5" in text
         assert "expected=60," in text
-        assert units_cache == {str(percent_metric.id): "%", str(plain_metric.id): "ms"}
-
-        # Fallback re-render without a session reuses the cache: same text.
-        fallback = alerts_messages._build_items_text(
-            items,
-            message_format="plain",
-            items_template=get_default_items_template("plain"),
-            session=None,
-            scan_config_id=None,
-            metric_units_cache=units_cache,
-        )
-        assert fallback == text
+        assert [facts[item.id].metric_unit for item in items] == ["%", "ms"]
 
 
 # ---------------------------------------------------------------------------

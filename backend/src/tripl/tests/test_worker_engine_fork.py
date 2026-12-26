@@ -10,7 +10,7 @@ from sqlalchemy import Engine, text
 from sqlalchemy import create_engine as _sa_create_engine
 
 from tripl.config import settings
-from tripl.worker import db
+from tripl.jobs import db
 
 TEST_SYNC_DATABASE_URL = "sqlite:///:memory:"
 

@@ -21,6 +21,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any, cast
 
 from sqlalchemy import func as sa_func
@@ -36,6 +37,7 @@ from tripl.core.collection_progress import collection_progress_to
 from tripl.core.intervals import IntervalSpec, get_interval
 from tripl.core.json_string_columns import scan_source_query
 from tripl.core.plan_scope import main_branch_id
+from tripl.jobs.catalog import COLLECT_METRICS
 from tripl.models.data_source import DataSource, DBType
 from tripl.models.event_metric import EventMetric
 from tripl.models.event_type import EventType
@@ -45,6 +47,7 @@ from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.models.variable import Variable
 from tripl.models.variable_value import VariableValue
 from tripl.services import app_settings_service
+from tripl.services.alerting.send_queue import queue_delivery
 from tripl.services.shadow_identity import resolve_held_candidates
 from tripl.services.source_freshness import (
     compute_config_freshness,
@@ -140,9 +143,6 @@ SCHEDULED_BACKFILL_BUCKETS = 30
 # re-collected rather than trusted. Two buckets back from the exclusive progress
 # end is exactly the historical ``last_bucket - delta``.
 SCHEDULED_RESUME_OVERLAP_BUCKETS = 2
-
-COLLECT_METRICS_SOFT_TIME_LIMIT_SECONDS = 24 * 60 * 60
-COLLECT_METRICS_TIME_LIMIT_SECONDS = 25 * 60 * 60
 
 
 def _is_dispatcher_collection_job(result_summary: object) -> bool:
@@ -508,14 +508,7 @@ def _widen_for_held_buckets(
     return widened if time_from.tzinfo is not None else widened.replace(tzinfo=None)
 
 
-@worker_task(
-    name="tripl.worker.tasks.metrics.collect_metrics",
-    bind=True,
-    max_retries=0,
-    soft_time_limit=COLLECT_METRICS_SOFT_TIME_LIMIT_SECONDS,
-    time_limit=COLLECT_METRICS_TIME_LIMIT_SECONDS,
-    lane="warehouse",
-)
+@worker_task(COLLECT_METRICS, bind=True)
 def collect_metrics(
     self: object,
     scan_config_id: str,
@@ -1200,7 +1193,6 @@ def _summarise(run: _CollectionRun, outcome: _DetectionOutcome) -> dict[str, obj
         "events_created": sum(result.events_created for result in generated),
         "events_skipped": sum(result.events_skipped for result in generated),
         "events_grouped": sum(result.events_grouped for result in generated),
-        "events_merged": sum(result.events_merged for result in generated),
         "variables_created": sum(result.variables_created for result in generated),
         "columns_analyzed": max((result.columns_analyzed for result in generated), default=0),
         "scan_row_limit": run.scan_row_limit,
@@ -1310,12 +1302,8 @@ def _publish_collection_update(
     )
 
 
-def _announce(
-    run: _CollectionRun,
-    outcome: _DetectionOutcome,
-    enqueue_delivery: Callable[[str], object] | None,
-) -> None:
-    """After the commit: caches, live updates, alert sends, notifications."""
+def _announce(run: _CollectionRun, outcome: _DetectionOutcome) -> None:
+    """After the commit: caches, live updates, notifications."""
     session, config = run.session, run.config
     project = session.get(Project, config.project_id)
     # A cached entry would keep the old signals and project summaries on screen
@@ -1336,11 +1324,6 @@ def _announce(
                 realtime.EVENT_SIGNALS_UPDATED,
                 {"scan_config_id": str(config.id)},
             )
-    from tripl.worker.tasks.alerts import send_alert_delivery
-
-    enqueue = enqueue_delivery or send_alert_delivery.delay
-    for delivery_id in outcome.delivery_ids:
-        enqueue(str(delivery_id))
 
     # Last and best-effort (#259, F23): the anomalies are settled, and a failure
     # here can neither hold back a delivery nor fail the collection. Nobody is
@@ -1398,9 +1381,9 @@ def execute_collect_metrics(
     collection on the session it seeds with; the task wraps it with the
     worker's own session. Commits per chunk, as the task always has.
 
-    ``enqueue_delivery`` receives each committed alert delivery's id in place
-    of ``send_alert_delivery.delay``: provisioning collects them and enqueues
-    them once the demo is ready, rather than mid-seed.
+    ``enqueue_delivery`` receives each alert delivery's id in place of
+    ``queue_delivery``: provisioning collects them and enqueues them once the
+    demo is ready, rather than mid-seed.
 
     The last two are for that provisioning too, which collects a whole history
     in several jobs and scores it once; the task passes neither. With
@@ -1463,8 +1446,13 @@ def execute_collect_metrics(
             run, skip_detection=skip_detection, evaluation_from=evaluation_from
         )
         summary = _summarise(run, outcome)
+        # Before the job closes: its commit is the one that makes the deliveries
+        # visible, and their send jobs with them.
+        enqueue = enqueue_delivery or partial(queue_delivery, session)
+        for delivery_id in outcome.delivery_ids:
+            enqueue(str(delivery_id))
         _close_job(run, summary)
-        _announce(run, outcome, enqueue_delivery)
+        _announce(run, outcome)
         return summary
     except Exception as exc:
         logger.exception(f"Metrics collection failed for {scan_config_id}")

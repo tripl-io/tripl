@@ -32,7 +32,7 @@ TERMINAL_SCAN_JOB_STATUSES = (
 def read_job_status(session: Session, job_id: uuid.UUID) -> str | None:
     """The row's status THROUGH the database, never the in-session attribute.
 
-    The worker sessionmaker is ``expire_on_commit=False`` (``worker.db``), so a
+    The worker sessionmaker is ``expire_on_commit=False`` (``jobs.db``), so a
     task's in-memory ``job.status`` is frozen at whatever that task itself last
     wrote and can never observe a cancel or a reap that landed in another
     session. Reading the attribute instead of issuing this SELECT is the one way

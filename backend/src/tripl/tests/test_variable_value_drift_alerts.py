@@ -13,6 +13,7 @@ from tripl.alerting_matching import (
     rule_matches_anomaly,
 )
 from tripl.core.adapters.base import ColumnInfo
+from tripl.core.analyzers._event_generator_variables import ContextFacts
 from tripl.core.analyzers._variable_value_drift import detect_variable_value_drifts
 from tripl.core.analyzers.cardinality import BreakdownAnalysis, CardinalityResult
 from tripl.models.alert_rule import AlertRule
@@ -377,15 +378,12 @@ def test_rescan_without_a_scan_config_keeps_the_existing_attribution(sync_sessio
             branch_id=variable.branch_id,
             scan_config_id=scan_config_id,
             contexts={
-                (variable.id, event.id, field_definition.id): {
-                    "variable_id": variable.id,
-                    "event_id": event.id,
-                    "field_definition_id": field_definition.id,
-                    "source_column": "screen",
-                    "value_kind": "low",
-                    "observed_count": len(values),
-                    "values": values,
-                }
+                (variable.id, event.id, field_definition.id): ContextFacts(
+                    source_column="screen",
+                    value_kind="low",
+                    observed_count=len(values),
+                    values=values,
+                )
             },
         )
         sync_session.commit()

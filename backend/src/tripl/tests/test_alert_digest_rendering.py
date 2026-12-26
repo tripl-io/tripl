@@ -38,6 +38,7 @@ from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
+from tripl.tests._render_requests import render_request
 from tripl.worker.tasks import alerts_messages as am
 
 _URL = (
@@ -410,7 +411,7 @@ def _split_digest(
     )
     delivery.items = items
     project = Project(id=delivery.project_id, name="acme-ios", slug="acme-ios", description="")
-    text, fmt = am._render_delivery_message(
+    request = render_request(
         delivery,
         destination=destination,
         rule=rule,
@@ -419,18 +420,8 @@ def _split_digest(
         digest=True,
         project_timezone="Europe/Moscow",
     )
-    return am.split_telegram_messages(
-        delivery,
-        destination=destination,
-        rule=rule,
-        scan_name="Snowplow Events (iOS)",
-        project=project,
-        message=text,
-        message_format=fmt,
-        digest=True,
-        project_timezone="Europe/Moscow",
-        max_chars=max_chars,
-    )
+    text = am._render_delivery_message(request, message_format)
+    return am.split_telegram_messages(request, message_format, message=text, max_chars=max_chars)
 
 
 def test_every_part_of_a_split_digest_summarises_the_whole_digest() -> None:

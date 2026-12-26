@@ -10,8 +10,8 @@ The rule, per (event, field) the run observed:
 
 * more than one distinct value — the row is replaced with this run's tally;
 * exactly one — the row is deleted, because the field stopped varying;
-* not observed this run (archived, past ``max_events``, merged away, or a run
-  told not to record) — the row is left alone.
+* not observed this run (archived, past ``max_events``, or a run told not
+  to record) — the row is left alone.
 
 Counts are never added across runs: scan windows overlap, and a sum would count
 the same rows twice. "The last run that observed it" is the whole contract, and
@@ -28,7 +28,6 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tripl.models.event import Event
 from tripl.models.event_field_observation import EventFieldObservation
 
 #: Values kept per row — the same budget as a variable's value samples.
@@ -95,27 +94,20 @@ def record_field_observations(
     ``observed_fields`` maps event id -> field definition id -> the
     ``values_seen`` key the run tallied that field under. Only events the run
     actually wrote belong in it, so archived ones keep whatever they had.
-
-    Called after the merge pass, which may have deleted some of those events —
-    their rows went with them by ``ON DELETE CASCADE``, so they are filtered out
-    here rather than written against a missing parent.
     """
     if not observed_fields:
-        return
-    event_ids = set(
-        session.execute(select(Event.id).where(Event.id.in_(list(observed_fields)))).scalars()
-    )
-    if not event_ids:
         return
     existing = {
         (row.event_id, row.field_definition_id): row
         for row in session.execute(
-            select(EventFieldObservation).where(EventFieldObservation.event_id.in_(event_ids))
+            select(EventFieldObservation).where(
+                EventFieldObservation.event_id.in_(list(observed_fields))
+            )
         ).scalars()
     }
     observed_at = datetime.now(UTC)
-    for event_id in event_ids:
-        for fd_id, key in observed_fields[event_id].items():
+    for event_id, fields in observed_fields.items():
+        for fd_id, key in fields.items():
             counts = values_seen.get(key, {})
             row = existing.get((event_id, fd_id))
             if len(counts) <= 1:

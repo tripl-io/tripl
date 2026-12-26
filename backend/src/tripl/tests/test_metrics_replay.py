@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.analyzers.event_generator import GenerationResult
+from tripl.jobs.catalog import COLLECT_METRICS
 from tripl.models.event import Event
 from tripl.models.event_field_value import EventFieldValue
 from tripl.models.event_metric import EventMetric
@@ -68,10 +69,8 @@ def test_iter_window_chunks_splits_by_interval() -> None:
 
 
 def test_collect_metrics_uses_replay_safe_time_limit() -> None:
-    assert (
-        metrics.collect_metrics.soft_time_limit == metrics.COLLECT_METRICS_SOFT_TIME_LIMIT_SECONDS
-    )
-    assert metrics.collect_metrics.time_limit == metrics.COLLECT_METRICS_TIME_LIMIT_SECONDS
+    assert metrics.collect_metrics.soft_time_limit == COLLECT_METRICS.soft_time_limit
+    assert metrics.collect_metrics.time_limit == COLLECT_METRICS.time_limit
 
 
 class _ProgressWatchingWarehouse(FakeWarehouse):

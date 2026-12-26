@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import math
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Sequence
 from datetime import datetime, timedelta
 from functools import partial
 from typing import Any, Literal, cast
@@ -11,29 +11,16 @@ from typing import Any, Literal, cast
 from sqlalchemy import ColumnElement, and_, case
 from sqlalchemy.orm import Session
 
-from tripl.core import safe_regex
 from tripl.core.adapters.base import BaseAdapter
-from tripl.core.analyzers._event_generator_merge import group_rule_guard
+from tripl.core.analyzers._event_generator_merge import format_value
 from tripl.core.analyzers.distribution_drift import TopShift, compute_psi
-from tripl.core.analyzers.event_generator import (
-    GenerationResult,
-    _apply_name_format,
-    _format_value,
-    apply_event_group_rules,
-    event_name_format_columns,
-    json_name_format_keys,
-    raw_values_from_row,
-    render_default_event_name,
-    truncate_event_name,
-)
+from tripl.core.analyzers.event_generator import GenerationResult
+from tripl.core.analyzers.event_plan import RowNaming, name_row
 from tripl.core.bucketing import stored_bucket, to_utc
 from tripl.core.bulk_rows import Excluded, delete_keys, upsert
 from tripl.core.json_string_columns import scan_source_query
 from tripl.json_paths import (
     MAX_PROPERTY_FIELDS,
-    build_json_value,
-    decode_json_path_value,
-    format_json_path_value,
     group_json_value_paths,
     is_property_field,
     split_property_field,
@@ -58,7 +45,7 @@ type ScopeColumn = Literal["event_id", "event_type_id"]
 
 
 class _EventNameMemo:
-    """``_build_event_name_from_row`` over one statement's rows, each name built once.
+    """``event_plan.name_row`` over one statement's rows, each name built once.
 
     A time-bucketed statement repeats every combination of its dimension
     columns once per bucket (and per breakdown value), and the name is a
@@ -81,13 +68,17 @@ class _EventNameMemo:
         n_reg: int,
         json_value_names: list[str],
     ) -> None:
-        self._config = config
-        self._reg_index = reg_index
-        self._json_index = json_index
-        self._n_reg = n_reg
-        self._json_value_names = json_value_names
+        self._naming = RowNaming(
+            reg_index=reg_index,
+            json_index=json_index,
+            n_reg=n_reg,
+            json_value_names=json_value_names,
+            event_name_format=config.event_name_format,
+            event_group_rules=config.event_group_rules,
+            event_type_column=config.event_type_column,
+            time_column=config.time_column,
+        )
         self._names: dict[tuple[object, ...], str | None] = {}
-        self._group_guard = group_rule_guard()
 
     def __call__(
         self, data_row: Sequence[object], col_meta: dict[str, dict[str, object]]
@@ -96,159 +87,13 @@ class _EventNameMemo:
         key = (id(col_meta), tuple(map(type, cells)), tuple(map(str, cells)))
         if key in self._names:
             return self._names[key]
-        name = self._names[key] = self._build(data_row, col_meta)
+        named = name_row(data_row, col_meta, self._naming)
+        name = self._names[key] = None if named is None else named.name
         return name
-
-    def _build(
-        self, data_row: Sequence[object], col_meta: dict[str, dict[str, object]]
-    ) -> str | None:
-        config = self._config
-        return _build_event_name_from_row(
-            data_row,
-            col_meta,
-            self._reg_index,
-            self._json_index,
-            self._n_reg,
-            self._json_value_names,
-            config.event_name_format,
-            config.event_group_rules,
-            event_type_column=config.event_type_column,
-            time_column=config.time_column,
-            group_guard=self._group_guard,
-        )
-
-
-def _build_event_name_from_row(
-    data_row: Sequence[object],
-    col_meta: dict[str, dict[str, object]],
-    reg_index: dict[str, int],
-    json_index: dict[str, int],
-    n_reg: int,
-    json_value_names: list[str],
-    event_name_format: str | None,
-    event_group_rules: Sequence[Mapping[str, object]] | None = None,
-    *,
-    event_type_column: str | None = None,
-    time_column: str | None = None,
-    group_guard: safe_regex.PatternGuard | None = None,
-) -> str | None:
-    """Build event name from a CH row using col_meta (same logic as generate_events).
-
-    Every branch below has a counterpart in ``plan_events``, which mints the
-    ``Event.source_name`` this name is then looked up by. The two must agree
-    byte for byte or the row's volume is filed as an unplanned identity, so the
-    parts that used to be spelled twice — the default name, the truncation and
-    the group-rule value dict — are now imported from the planner rather than
-    re-derived here.
-    """
-    kwargs: dict[str, str] = {}
-    json_value_index = {
-        name: n_reg + len(json_index) + idx for idx, name in enumerate(json_value_names)
-    }
-    # Group rules see the whole row, not just the columns with a field
-    # definition: rule columns are reserved columns by construction, and a
-    # reserved column never enters ``col_meta``.
-    raw_values_by_field = raw_values_from_row(
-        data_row,
-        reg_index=reg_index,
-        json_index=json_index,
-        n_reg=n_reg,
-        json_value_names=json_value_names,
-        event_type_column=event_type_column,
-        time_column=time_column,
-    )
-
-    for col_name, meta in col_meta.items():
-        if meta.get("is_json"):
-            j = json_index.get(col_name)
-            if j is None:
-                continue
-            paths = data_row[n_reg + j]
-            if paths:
-                if isinstance(paths, (list, tuple)):
-                    sorted_paths = sorted(str(p) for p in paths)
-                else:
-                    sorted_paths = [str(paths)]
-                passthrough_paths = meta.get("json_passthrough_paths", [])
-                if not isinstance(passthrough_paths, list):
-                    passthrough_paths = []
-                preserved_values = {
-                    full_path: decode_json_path_value(data_row[json_value_index[full_path]])
-                    for full_path in passthrough_paths
-                    if full_path in json_value_index and full_path.startswith(f"{col_name}.")
-                }
-                value = build_json_value(
-                    col_name,
-                    sorted_paths,
-                    preserved_values=preserved_values,
-                )
-            else:
-                value = "{}"
-        elif meta.get("is_low"):
-            i = reg_index.get(col_name)
-            if i is None:
-                continue
-            value = _format_value(data_row[i])
-        else:
-            # High-cardinality: use template
-            template = meta.get("template")
-            if not isinstance(template, str):
-                continue
-            value = template
-
-        kwargs[col_name] = value
-        if meta.get("is_json") and paths:
-            for path in sorted_paths:
-                full_path = f"{col_name}.{path}"
-                if full_path in json_value_index:
-                    rendered = format_json_path_value(data_row[json_value_index[full_path]])
-                else:
-                    rendered = f"${{{full_path}}}"
-                # Only a name format can consume a per-path key. The default
-                # name is one segment per COLUMN, which is how ``plan_events``
-                # builds the ``source_name`` this has to match: appending a
-                # ``col.path=`` segment here matched nothing.
-                if event_name_format:
-                    kwargs[full_path] = rendered
-
-    if not kwargs:
-        return None
-
-    if event_name_format:
-        # The event type column has no ``col_meta`` entry — it is skipped there
-        # by design — but ``reserved_catalog_columns`` un-reserves it when the
-        # format names it, so the format is entitled to it and the row carries
-        # the value. The planner injects it the same way; this
-        # must stay AFTER the ``not kwargs`` guard so the collector never mints
-        # an identity the planner, which returns no events at all for an empty
-        # ``col_meta``, did not plan.
-        if event_type_column and event_type_column in event_name_format_columns(event_name_format):
-            et_idx = reg_index.get(event_type_column)
-            if et_idx is not None:
-                kwargs.setdefault(event_type_column, _format_value(data_row[et_idx]))
-        # A dotted placeholder whose path this row does not carry is an empty
-        # segment, exactly like a NULL regular column.
-        for key in json_name_format_keys(event_name_format, col_meta):
-            kwargs.setdefault(key, "")
-        # Second caller of ``_apply_name_format``. It raises ``NameFormatError``,
-        # which ``user_facing_error`` surfaces verbatim, so this path needs no
-        # try/except wrapper — do not add one.
-        res = _apply_name_format(event_name_format, kwargs)
-    else:
-        res = render_default_event_name(kwargs.items())
-
-    res = truncate_event_name(res)
-    raw_values_by_field["__event_name"] = res
-    raw_values_by_field.setdefault("event_name", res)
-    group_match = apply_event_group_rules(
-        res, raw_values_by_field, event_group_rules, guard=group_guard
-    )
-    res = group_match.event_name
-    return res
 
 
 def _normalize_breakdown_value(value: object) -> str:
-    formatted = _format_value(value)
+    formatted = format_value(value)
     if len(formatted) <= MAX_BREAKDOWN_VALUE_LENGTH:
         return formatted
     return formatted[:MAX_BREAKDOWN_VALUE_LENGTH]

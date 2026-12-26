@@ -4,7 +4,6 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
-    DateTime,
     Float,
     ForeignKey,
     Index,
@@ -33,7 +32,7 @@ class AlertPendingItem(UUIDMixin, TimestampMixin, Base):
 
     Deliberately NOT a held ``AlertDelivery``. A delivery parked in ``pending``
     is swept and sent by ``requeue_stranded_alert_deliveries`` within 15
-    minutes (worker/tasks/maintenance.py), so the feature would fail OPEN on a
+    minutes (``send_queue.STRANDED_DELIVERY_MINUTES``), so the feature would fail OPEN on a
     15-minute fuse; and a delivery is only ever born at flush time here, which
     keeps ``AlertDeliveryStatus``, the reaper's predicate, the Inbox, and the
     four ``created_at``-ordered read paths untouched.
@@ -171,7 +170,7 @@ class AlertPendingItem(UUIDMixin, TimestampMixin, Base):
         ForeignKey("events.id", ondelete="CASCADE"),
         nullable=True,
     )
-    bucket: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    bucket: Mapped[datetime]
     direction: Mapped[str] = mapped_column(db_enum(AnomalyDirection, "anomaly_direction"))
     actual_count: Mapped[float] = mapped_column(Float)
     expected_count: Mapped[float] = mapped_column(Float)
@@ -180,7 +179,7 @@ class AlertPendingItem(UUIDMixin, TimestampMixin, Base):
         db_enum(AlertDriftType, "alert_drift_type"), nullable=True
     )
     sample_value: Mapped[str | None] = mapped_column(String(500), nullable=True)
-    window_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    window_from: Mapped[datetime | None] = mapped_column(nullable=True)
 
     # Stamped at buffer time from the value dispatch already computed, NOT
     # recomputed at flush. The inbox holds acknowledgements against the id this
@@ -213,12 +212,12 @@ class AlertPendingItem(UUIDMixin, TimestampMixin, Base):
     # The first bucket of the CURRENT run: the latest unbroken sequence of
     # anomalous buckets, one bucket interval apart. A gap of more than one
     # interval starts a new run here (and a new episode below).
-    run_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    run_started_at: Mapped[datetime | None] = mapped_column(nullable=True)
     # The bucket with the largest move in the row's direction across the whole
     # window (every episode), and its reading. The digest line's numbers and its
     # ``bucket`` are these. ``peak_score`` is the ranking key
     # (``dispatch._peak_score``) and is never rendered.
-    peak_bucket: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    peak_bucket: Mapped[datetime | None] = mapped_column(nullable=True)
     peak_actual_count: Mapped[float | None] = mapped_column(Float, nullable=True)
     peak_expected_count: Mapped[float | None] = mapped_column(Float, nullable=True)
     peak_score: Mapped[float | None] = mapped_column(Float, nullable=True)

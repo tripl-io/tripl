@@ -19,6 +19,8 @@ from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.services import llm_service
 from tripl.services.app_settings_service import env_ai_config
 from tripl.services.ai_service import _parse_describe_response, _strip_markdown_fences
+from tripl.tests._render_requests import render_request
+from tripl.worker.tasks.alerts_messages import ItemFacts, _append_ai_explanation
 from tripl.worker.tasks import alerts as alerts_task
 
 
@@ -139,7 +141,7 @@ def test_llm_complete_retries_with_max_completion_tokens(monkeypatch: pytest.Mon
     monkeypatch.setattr(llm_service.settings, "ai_api_key", "sk-test")
     sent_payloads = []
 
-    def fake_post(url, payload, api_key, timeout):
+    def fake_post(url, payload, api_key, timeout, **_kwargs):
         sent_payloads.append(json.loads(json.dumps(payload)))
         if "max_tokens" in payload:
             return None, {"code": "unsupported_parameter", "param": "max_tokens"}
@@ -164,7 +166,7 @@ def test_llm_complete_drops_response_format_a_server_does_not_support(
     monkeypatch.setattr(llm_service.settings, "ai_api_key", "sk-test")
     sent_payloads = []
 
-    def fake_post(url, payload, api_key, timeout):
+    def fake_post(url, payload, api_key, timeout, **_kwargs):
         sent_payloads.append(json.loads(json.dumps(payload)))
         for param in ("max_tokens", "temperature", "response_format"):
             if param in payload:
@@ -190,7 +192,7 @@ def test_llm_complete_returns_none_on_non_retryable_error(monkeypatch: pytest.Mo
     monkeypatch.setattr(llm_service.settings, "ai_api_key", "sk-test")
     calls = []
 
-    def fake_post(url, payload, api_key, timeout):
+    def fake_post(url, payload, api_key, timeout, **_kwargs):
         calls.append(payload)
         return None, {"code": "invalid_api_key", "param": None}
 
@@ -380,12 +382,7 @@ def _delivery_with_item() -> AlertDelivery:
 
 def test_build_ai_explanation_returns_none_when_disabled():
     delivery = _delivery_with_item()
-    result = alerts_task._build_ai_explanation(
-        delivery,
-        scan_name="main",
-        project_name="AI",
-        item_context_cache={},
-    )
+    result = alerts_task._build_ai_explanation(render_request(delivery))
     assert result is None
 
 
@@ -402,10 +399,9 @@ def test_build_ai_explanation_includes_item_context(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr("tripl.services.llm_service.complete", fake_complete)
 
     result = alerts_task._build_ai_explanation(
-        delivery,
-        scan_name="main",
-        project_name="AI",
-        item_context_cache={item.id: ("▁▂▃", "platform=ios −90%")},
+        render_request(
+            delivery, facts={item.id: ItemFacts(sparkline="▁▂▃", top_movers="platform=ios −90%")}
+        )
     )
     assert result == "The drop is isolated to the home screen."
     assert "Home Page View" in captured["user_prompt"]
@@ -445,15 +441,10 @@ def test_build_ai_explanation_describes_a_value_drift_as_new_values(
     item.drift_field = "tier"
     item.sample_value = "platinum, diamond"
 
-    alerts_task._build_ai_explanation(
-        delivery,
-        scan_name="main",
-        project_name="AI",
-        item_context_cache={},
-    )
+    alerts_task._build_ai_explanation(render_request(delivery))
 
     assert (
-        "- [value drift] checkout:completed.tier: ${tier} observed platinum, diamond"
+        "- [property value drift] checkout:completed.tier: ${tier} observed platinum, diamond"
         in captured["user_prompt"]
     )
     assert "spike" not in captured["user_prompt"]
@@ -484,12 +475,7 @@ def test_build_ai_explanation_marks_items_that_co_fired(monkeypatch: pytest.Monk
     delivery.items[0].correlation_group_id = uuid.uuid4()
     delivery.items = [delivery.items[0], peer]
 
-    alerts_task._build_ai_explanation(
-        delivery,
-        scan_name="main",
-        project_name="AI",
-        item_context_cache={},
-    )
+    alerts_task._build_ai_explanation(render_request(delivery))
 
     assert captured["user_prompt"].count("[co-fired with other items]") == 2
 
@@ -502,12 +488,7 @@ def test_build_ai_explanation_does_not_claim_a_lone_item_co_fired(
     delivery = _delivery_with_item()
     delivery.items[0].correlation_group_id = uuid.uuid4()
 
-    alerts_task._build_ai_explanation(
-        delivery,
-        scan_name="main",
-        project_name="AI",
-        item_context_cache={},
-    )
+    alerts_task._build_ai_explanation(render_request(delivery))
 
     assert "co-fired" not in captured["user_prompt"]
 
@@ -530,12 +511,7 @@ def test_build_ai_explanation_does_not_tell_the_model_nothing_changed(
     item.absolute_delta = 137
     item.percent_delta = 0.0
 
-    alerts_task._build_ai_explanation(
-        delivery,
-        scan_name="main",
-        project_name="AI",
-        item_context_cache={},
-    )
+    alerts_task._build_ai_explanation(render_request(delivery))
 
     assert "(+0%)" not in captured["user_prompt"]
     assert "no baseline" in captured["user_prompt"]
@@ -550,17 +526,12 @@ def test_build_ai_explanation_swallows_llm_errors(monkeypatch: pytest.MonkeyPatc
         raise RuntimeError("provider down")
 
     monkeypatch.setattr("tripl.services.llm_service.complete", boom)
-    result = alerts_task._build_ai_explanation(
-        delivery,
-        scan_name="main",
-        project_name="AI",
-        item_context_cache={},
-    )
+    result = alerts_task._build_ai_explanation(render_request(delivery))
     assert result is None
 
 
 def test_append_ai_explanation_escapes_for_format():
-    text = alerts_task._append_ai_explanation("body", "a<b & c", "telegram_html")
+    text = _append_ai_explanation("body", "a<b & c", "telegram_html")
     assert text.startswith("body\n\nAI: ")
     assert "<b" not in text.split("AI: ", 1)[1]
 
@@ -709,13 +680,7 @@ def test_build_ai_explanation_tells_the_model_what_it_already_said(
         lambda session, d, *, now: ['- 3h ago. You already told them: "Dropped after 4.2."'],
     )
 
-    result = alerts_task._build_ai_explanation(
-        delivery,
-        scan_name="main",
-        project_name="AI",
-        item_context_cache={},
-        session=object(),
-    )
+    result = alerts_task._build_ai_explanation(render_request(delivery), session=object())
 
     assert result == "Still falling, now 90% below expected."
     prompt = captured["user_prompt"]
@@ -735,12 +700,7 @@ def test_build_ai_explanation_without_a_session_is_unchanged(monkeypatch: pytest
     monkeypatch.setattr("tripl.services.llm_service.is_enabled", lambda *_a, **_k: True)
     monkeypatch.setattr("tripl.services.llm_service.complete", fake_complete)
 
-    assert (
-        alerts_task._build_ai_explanation(
-            delivery, scan_name="main", project_name="AI", item_context_cache={}
-        )
-        == "First time."
-    )
+    assert alerts_task._build_ai_explanation(render_request(delivery)) == "First time."
     assert "Previously sent" not in captured["user_prompt"]
 
 
@@ -767,7 +727,7 @@ def test_llm_complete_drops_a_parameter_a_provider_refuses_in_words(
     monkeypatch.setattr(llm_service.settings, "ai_api_key", "sk-test")
     sent = []
 
-    def fake_post(url, payload, api_key, timeout):
+    def fake_post(url, payload, api_key, timeout, **_kwargs):
         sent.append(dict(payload))
         if "response_format" in payload:
             return None, error
@@ -789,7 +749,7 @@ def test_llm_complete_does_not_retry_an_error_that_names_no_refused_parameter(
     monkeypatch.setattr(llm_service.settings, "ai_api_key", "sk-test")
     calls = []
 
-    def fake_post(url, payload, api_key, timeout):
+    def fake_post(url, payload, api_key, timeout, **_kwargs):
         calls.append(payload)
         return None, {"type": "authentication_error", "message": "invalid x-api-key"}
 

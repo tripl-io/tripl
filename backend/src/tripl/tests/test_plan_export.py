@@ -30,7 +30,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy import update as sql_update
 
-from tripl.core.demo_warehouse import DOCUMENTED_PRODUCTS
+from tripl.core.demo_warehouse.roster import DOCUMENTED_PRODUCTS
 from tripl.core.plan_validation import (
     EventContext,
     PlanEvent,

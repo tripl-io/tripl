@@ -50,7 +50,8 @@ from tripl.models.organization import Organization
 from tripl.models.project import Project
 from tripl.models.scan_job import ScanJobStatus
 from tripl.services import plan_branch_service
-from tripl.services.demo import DemoContext, pipeline
+from tripl.services.demo import pipeline
+from tripl.services.demo.context import DemoContext
 
 logger = logging.getLogger(__name__)
 
@@ -229,12 +230,12 @@ async def _fill(
             await set_fill_status(session, project_id, DemoHistoryStatus.complete)
             return "complete"
         await pipeline.fill_history(session, ctx, deliveries=deliveries, between_jobs=between_jobs)
-    if not await set_fill_status(session, project_id, DemoHistoryStatus.complete):
-        return "skipped"
-    # Looked up at call time: the seam a suite without a queue replaces.
+    # Looked up at call time: the seam a test suite replaces.
     from tripl.services import demo_service
 
-    await demo_service.enqueue_alert_deliveries(deliveries)
+    await demo_service.enqueue_alert_deliveries(session, deliveries)
+    if not await set_fill_status(session, project_id, DemoHistoryStatus.complete):
+        return "skipped"
     return "complete"
 
 
@@ -325,7 +326,7 @@ async def _queue_the_rest(session: AsyncSession, project_id: uuid.UUID) -> bool:
         await demo_service.enqueue_demo_history_fill(session, project_id, current_request_id())
     except Exception:
         logger.warning(
-            "demo.history_fill.requeue_failed project_id=%s error=broker_unavailable",
+            "demo.history_fill.requeue_failed project_id=%s error=enqueue_failed",
             project_id,
             exc_info=True,
         )

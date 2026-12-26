@@ -26,12 +26,13 @@ from tripl.api.deps import (
     require_org_creator,
     require_platform_admin,
 )
+from tripl.jobs.catalog import COLLECT_METRICS
 from tripl.main import app
 from tripl.tests._members import add_member_by_slug
+from tripl.tests._queued_jobs import api_queued
 from tripl.tests._rbac_accounts import MIN_API_ROUTES
 from tripl.tests._route_gates import gate_calls
 from tripl.tests.test_rbac import iter_api_routes
-from tripl.worker.tasks import metrics
 
 PASSWORD = "Password123!"
 REPLAY_WINDOW = {"time_from": "2026-04-01T00:00:00Z", "time_to": "2026-04-02T00:00:00Z"}
@@ -251,15 +252,9 @@ async def replayable_scan(client: AsyncClient) -> dict[str, str]:
 async def test_owner_write_key_can_replay_scan_metrics(
     client: AsyncClient,
     replayable_scan: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The corner this change exists for: before it, this was 403."""
-    dispatched: list[tuple[str, str, str, str]] = []
 
-    def fake_delay(scan_config_id: str, scan_job_id: str, time_from: str, time_to: str) -> None:
-        dispatched.append((scan_config_id, scan_job_id, time_from, time_to))
-
-    monkeypatch.setattr(metrics.collect_metrics, "delay", fake_delay)
     token = await _mint_key(client, "agent", "write")
 
     async with _bearer_client() as bearer:
@@ -273,6 +268,7 @@ async def test_owner_write_key_can_replay_scan_metrics(
     body = resp.json()
     assert body["status"] == "pending"
     # The window the caller named must reach the worker, not a default one.
+    dispatched = await api_queued(COLLECT_METRICS)
     assert dispatched == [
         (
             replayable_scan["scan_id"],
@@ -345,12 +341,10 @@ async def test_editor_write_key_cannot_replay(
 async def test_org_admin_write_key_can_replay(
     client: AsyncClient,
     replayable_scan: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """``admin`` passes the owner gates exactly like ``owner`` does."""
     from tripl.tests._rbac_accounts import _set_role
 
-    monkeypatch.setattr(metrics.collect_metrics, "delay", lambda *args: None)
     async with _bearer_client() as admin_session:
         registered = await admin_session.post(
             "/api/v1/auth/register",

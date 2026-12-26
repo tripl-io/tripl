@@ -87,7 +87,7 @@ async def _build_snapshot(building_db: Path, meta_tmp: Path) -> None:
         async with building_sessionmaker() as session:
             yield session
 
-    async def _record_deliveries(delivery_ids: list[str]) -> None:
+    async def _record_deliveries(_session: AsyncSession, delivery_ids: list[str]) -> None:
         captured.extend(delivery_ids)
 
     try:

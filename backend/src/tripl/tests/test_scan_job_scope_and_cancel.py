@@ -407,7 +407,7 @@ def test_run_scan_cancelled_mid_run_writes_nothing_and_stays_cancelled(
     no write lock, which is both the realistic moment and the only one pysqlite
     will let a test reproduce.
 
-    DISABLE-THE-FIX: remove the ``job_is_cancelled`` block from ``run_scan`` and
+    DISABLE-THE-FIX: remove the check from ``commit_unless_cancelled`` and
     the job comes back ``completed`` with both recorders fired.
     """
     with sync_session_factory() as session:
@@ -572,8 +572,8 @@ def test_run_scan_failing_after_a_cancel_keeps_the_cancellation(
     over the user's own cancellation replaces an explanation they recognise with
     one that reads like a product fault.
 
-    DISABLE-THE-FIX: restore the unconditional ``failed`` write in ``run_scan``'s
-    ``except`` branch and both assertions below go red.
+    DISABLE-THE-FIX: make the ``failed`` write in ``run_scan_job``
+    unconditional and both assertions below go red.
     """
     with sync_session_factory() as session:
         _, config_id, job_id = _seed_single_type_scan(session)
@@ -610,8 +610,8 @@ def test_apply_event_groups_cancelled_during_the_reindex_keeps_the_verdict(
     surviving group event carries a search document. A Stop landing there cannot
     bring the deleted sources back, but it still owns the row.
 
-    DISABLE-THE-FIX: make ``apply_event_groups``' ``completed`` write
-    unconditional again and both assertions go red.
+    DISABLE-THE-FIX: make the ``completed`` write in ``run_scan_job``
+    unconditional and both assertions go red.
     """
     config_id = uuid.uuid4()
     job_id = uuid.uuid4()

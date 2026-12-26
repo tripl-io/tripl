@@ -34,6 +34,6 @@ def reject_explicit_nulls(data: object, not_null_fields: Collection[str]) -> obj
     nulled = sorted(field for field in not_null_fields if field in data and data[field] is None)
     if nulled:
         fields = ", ".join(nulled)
-        msg = f"Field(s) cannot be null: {fields}"
+        msg = f"Field(s) cannot be null: {fields}. Omit a field to leave it unchanged."
         raise ValueError(msg)
     return data

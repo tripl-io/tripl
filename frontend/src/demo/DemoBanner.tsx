@@ -247,7 +247,7 @@ function DemoBannerFor({
   const [expanded, setExpanded] = useState(false)
   const panelId = useId()
 
-  // The backend's own pair of gates (EditorUserDep + `_require_demo_manager`):
+  // The backend's own pair of gates (EditorUserDep + `require_member_manager`):
   // a creator since demoted to viewer is refused, so they are not offered it.
   const canManage = canManageProject(user, project)
 

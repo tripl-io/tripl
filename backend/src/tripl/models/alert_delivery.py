@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 import sqlalchemy as sa
-from sqlalchemy import DateTime, ForeignKey, Index, Text
+from sqlalchemy import ForeignKey, Index, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from tripl.models.alert_destination import AlertDestinationType
@@ -56,14 +56,13 @@ class AlertDelivery(UUIDMixin, TimestampMixin, Base):
     )
     channel: Mapped[str] = mapped_column(db_enum(AlertDestinationType, "alert_destination_type"))
     matched_count: Mapped[int] = mapped_column(default=0, server_default="0")
-    # Number of times the reaper has re-enqueued this delivery after it was
-    # left stranded in `pending`. Bounds retries so a permanently broken
-    # delivery is eventually marked failed instead of re-enqueued forever.
+    # Automatic attempts after the first: the send job's own retries and the
+    # reaper's redispatches both count, up to ``send_queue.MAX_DISPATCH_ATTEMPTS``.
     dispatch_attempts: Mapped[int] = mapped_column(default=0, server_default="0")
     # The single-flight lease held by the worker currently sending this
     # delivery. Non-NULL means "an attempt is in flight", so a
-    # second worker handed the same id — the reaper re-enqueues a `pending` row
-    # on age alone, and a worker runs several jobs at once — loses the
+    # second worker handed the same id — the reaper redispatches a `pending` row
+    # whose job is gone, and a worker runs several jobs at once — loses the
     # compare-and-set in ``alerts._claim_delivery`` and returns without
     # sending. Every send path clears it when its attempt ends, sent or failed.
     #
@@ -73,12 +72,12 @@ class AlertDelivery(UUIDMixin, TimestampMixin, Base):
     # failed` is the lifecycle the docs promise. A stale value is survivable
     # because this is a LEASE: a worker killed mid-send leaves it set with
     # nothing to roll it back, and the row becomes claimable again after
-    # ``maintenance.STRANDED_DELIVERY_MINUTES`` — the same horizon that decides
+    # ``send_queue.STRANDED_DELIVERY_MINUTES`` — the same horizon that decides
     # the row was stranded in the first place.
-    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    claimed_at: Mapped[datetime | None] = mapped_column(nullable=True)
     payload_snapshot: Mapped[dict[str, object] | None] = mapped_column(sa.JSON, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
-    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    sent_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
     destination: Mapped[AlertDestination] = relationship(back_populates="deliveries")
     items: Mapped[list[AlertDeliveryItem]] = relationship(

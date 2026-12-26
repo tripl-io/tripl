@@ -39,6 +39,8 @@ from sqlalchemy.orm import Session
 
 from tripl.alerting_matching import AlertMatchCandidate, rule_matches_anomaly
 from tripl.core.bucketing import to_utc
+from tripl.jobs.catalog import SWEEP_OVERDUE_SOURCES
+from tripl.jobs.db import _get_sync_session
 from tripl.models.alert_destination import AlertDestination
 from tripl.models.alert_rule import AlertRule
 from tripl.models.alert_rule_state import AlertRuleState
@@ -47,8 +49,8 @@ from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.services.active_org_scope import project_in_active_org
 from tripl.services.alerting.candidates import build_alert_scope_names
+from tripl.services.alerting.send_queue import queue_delivery
 from tripl.services.source_freshness import STATUS_OVERDUE
-from tripl.worker.db import _get_sync_session
 from tripl.worker.registry import worker_task
 from tripl.worker.tasks._demo_pause import is_demo_paused
 from tripl.worker.tasks.metrics.alert_payload import _load_enabled_alert_destinations
@@ -181,11 +183,10 @@ def _sweep_overdue_sources(
     session: Session,
     *,
     now: datetime | None = None,
-) -> tuple[dict[str, int], list[uuid.UUID]]:
+) -> dict[str, int]:
     """One sweep pass; commits per config so one failure cannot sink the rest."""
     reference = to_utc(now) if now is not None else datetime.now(UTC)
     summary = {"checked": 0, "overdue": 0, "alerts_queued": 0, "alerts_buffered": 0, "failed": 0}
-    delivery_ids: list[uuid.UUID] = []
     for config in _sweep_candidate_configs(session, now=reference):
         summary["checked"] += 1
         config_id = config.id
@@ -199,23 +200,22 @@ def _sweep_overdue_sources(
             ids, buffered = _deliver_freshness_candidates(
                 session, config, list(candidates.values()), now=reference
             )
+            for delivery_id in ids:
+                queue_delivery(session, delivery_id)
             session.commit()
         except Exception:
             session.rollback()
             summary["failed"] += 1
             logger.exception("sweep_overdue_sources: scan config %s failed", config_id)
             continue
-        delivery_ids.extend(ids)
         summary["alerts_queued"] += len(ids)
         summary["alerts_buffered"] += buffered
-    return summary, delivery_ids
+    return summary
 
 
-@worker_task(name="tripl.worker.tasks.metrics.sweep_overdue_sources", lane="fast")
+@worker_task(SWEEP_OVERDUE_SOURCES)
 def sweep_overdue_sources() -> dict[str, int]:
     """Scheduled entry point: alert on every scheduled scan that stopped collecting."""
-    from tripl.worker.tasks.alerts import send_alert_delivery
-
     session = _get_sync_session()
     lock_conn = None
     try:
@@ -223,12 +223,7 @@ def sweep_overdue_sources() -> dict[str, int]:
         if not acquired:
             logger.info("sweep_overdue_sources: another sweep holds the lock; skipping")
             return {"checked": 0, "overdue": 0, "alerts_queued": 0, "alerts_buffered": 0}
-        summary, delivery_ids = _sweep_overdue_sources(session)
-        # After the per-config commits, so a worker never picks up a delivery
-        # row that is not visible yet.
-        for delivery_id in delivery_ids:
-            send_alert_delivery.delay(str(delivery_id))
-        return summary
+        return _sweep_overdue_sources(session)
     finally:
         release_advisory_lock(
             lock_conn, _FRESHNESS_SWEEP_ADVISORY_LOCK_KEY, name="sweep_overdue_sources"

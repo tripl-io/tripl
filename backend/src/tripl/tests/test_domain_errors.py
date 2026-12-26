@@ -77,7 +77,6 @@ _REFUSALS: list[tuple[type[DomainError], int, str]] = [
         "Verify your email address before accepting an invitation.",
     ),
     (fact_table_introspection_service.FactTableIntrospectionError, 400, "x"),
-    (fact_table_introspection_service.DataSourceNotAvailableError, 404, "x"),
 ]
 
 

@@ -137,7 +137,7 @@ def test_the_nightly_task_is_scheduled() -> None:
 
     tasks, schedules = load_worker_registry()
     assert any(
-        entry.task == "tripl.worker.tasks.holiday_calendar.sync_holiday_calendars"
+        entry.task.name == "tripl.worker.tasks.holiday_calendar.sync_holiday_calendars"
         for entry in schedules.values()
     )
     assert holiday_task.sync_holiday_calendars.name in tasks

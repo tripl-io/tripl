@@ -62,6 +62,7 @@ from tripl.core.bucketing import floor_to_bucket, to_utc
 from tripl.core.bulk_rows import delete_window
 from tripl.core.collection_progress import collection_progress_to
 from tripl.core.intervals import IntervalSpec, get_interval
+from tripl.jobs.catalog import COLLECT_FACT_METRICS_BATCH, COLLECT_METRIC_DEFINITIONS
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import (
     MetricAggregation,
@@ -191,11 +192,6 @@ def mark_collection_error(definition: MetricDefinition, message: str) -> None:
     """
     definition.mark_collection_error(message)
 
-
-# Same per-task budget shape as collect_metrics, scaled down: catalog metrics do
-# not run the multi-hour event-catalog replay path.
-COLLECT_METRIC_DEFINITIONS_SOFT_TIME_LIMIT_SECONDS = 30 * 60
-COLLECT_METRIC_DEFINITIONS_TIME_LIMIT_SECONDS = 35 * 60
 
 # First-collection lookback for fact / sql metrics (in interval buckets),
 # mirroring collect_metrics' ``time_to - delta * 30`` default.
@@ -1692,12 +1688,12 @@ def _reject_foreign_data_source(
 ) -> None:
     """Fail the collection if the stored data source is another project's.
 
-    The save doors (``load_project_data_source`` for a ``sql`` metric,
-    ``fact_table_service._verify_data_source`` for a fact table) are SAVE-time,
-    and rows written before them walked in while they were open: this collector
-    resolves the credential by primary key alone and the scheduler dispatches every
-    active metric with no scoping join, so such a row kept running its project's
-    free-text SELECT under a foreign warehouse credential, unattended, forever.
+    The save door (``data_source_scope.load_project_data_source``, for ``sql``
+    metrics and fact tables alike) is SAVE-time, and rows written before it
+    walked in while it was open: this collector resolves the credential by primary
+    key alone and the scheduler dispatches every active metric with no scoping
+    join, so such a row kept running its project's free-text SELECT under a
+    foreign warehouse credential, unattended, forever.
 
     Called on EVERY credential this module opens, not just the ``sql`` one: the
     fact half reaches its warehouse through ``fact_tables.data_source_id``, and
@@ -2191,14 +2187,7 @@ _COLLECTORS = {
 }
 
 
-@worker_task(
-    name="tripl.worker.tasks.metrics.collect_metric_definitions",
-    bind=True,
-    max_retries=0,
-    soft_time_limit=COLLECT_METRIC_DEFINITIONS_SOFT_TIME_LIMIT_SECONDS,
-    time_limit=COLLECT_METRIC_DEFINITIONS_TIME_LIMIT_SECONDS,
-    lane="warehouse",
-)
+@worker_task(COLLECT_METRIC_DEFINITIONS, bind=True)
 def collect_metric_definitions(
     self: object,
     metric_definition_id: str,
@@ -2377,14 +2366,7 @@ def _run_fact_metrics_batch(
     return totals
 
 
-@worker_task(
-    name="tripl.worker.tasks.metrics.collect_fact_metrics_batch",
-    bind=True,
-    max_retries=0,
-    soft_time_limit=COLLECT_METRIC_DEFINITIONS_SOFT_TIME_LIMIT_SECONDS,
-    time_limit=COLLECT_METRIC_DEFINITIONS_TIME_LIMIT_SECONDS,
-    lane="warehouse",
-)
+@worker_task(COLLECT_FACT_METRICS_BATCH, bind=True)
 def collect_fact_metrics_batch(
     self: object,
     metric_ids: list[str],

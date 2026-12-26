@@ -347,11 +347,11 @@ def test_the_sweep_deletes_only_old_unreferenced_photo_blobs(
 
 
 def test_the_sweep_is_on_the_beat_schedule() -> None:
+    from tripl.jobs.schedules import CronSchedule
     from tripl.worker.app import COMMUNITY_SCHEDULES
-    from tripl.worker.schedules import CronSchedule
 
     entry = {e.name: e for e in COMMUNITY_SCHEDULES}["sweep-orphan-photo-blobs"]
-    assert entry.task == "tripl.worker.tasks.maintenance.sweep_orphan_photo_blobs"
+    assert entry.task.name == "tripl.worker.tasks.maintenance.sweep_orphan_photo_blobs"
     assert isinstance(entry.schedule, CronSchedule)
 
 

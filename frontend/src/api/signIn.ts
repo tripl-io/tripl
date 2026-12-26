@@ -35,7 +35,7 @@ export function oidcStartUrl(next?: string | null): string {
  * The codes the callback puts on `/auth?sso_error=`; never the provider's own
  * text. Exactly the constants of `backend/src/tripl/services/oidc/flow.py` and
  * `sso_login_service.py` (an organization's), plus Sign in with Google's
- * `signup_closed` (`google_login_service.py`).
+ * `signup_closed` (`instance_login.py`).
  */
 export type SignInErrorCode =
   | 'signup_closed'

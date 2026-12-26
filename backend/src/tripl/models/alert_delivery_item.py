@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, String, Uuid
+from sqlalchemy import Float, ForeignKey, Index, Integer, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from tripl.models.base import Base, UUIDMixin
@@ -91,7 +91,7 @@ class AlertDeliveryItem(UUIDMixin, Base):
         ForeignKey("events.id", ondelete="SET NULL"),
         nullable=True,
     )
-    bucket: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    bucket: Mapped[datetime]
     direction: Mapped[str] = mapped_column(db_enum(AnomalyDirection, "anomaly_direction"))
     # Floats: fractional catalog metrics deliver sub-unit actuals/deltas;
     # count scopes keep writing whole numbers.
@@ -113,7 +113,7 @@ class AlertDeliveryItem(UUIDMixin, Base):
     # ReleaseRegression at render time because those rows are deleted and
     # rewritten on every scan, so a delivery retried from the Inbox would find
     # nothing and silently render an unqualified line.
-    window_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    window_from: Mapped[datetime | None] = mapped_column(nullable=True)
     # The handle for one ongoing INCIDENT, and the id the alert inbox acts on
     # (``POST /alert-inbox/{correlation_group_id}/actions``).
     #
@@ -152,16 +152,14 @@ class AlertDeliveryItem(UUIDMixin, Base):
     # reached. For a digest it is the last collection that updated the
     # buffered line, not the moment the digest was sent. NULL on rows written
     # before it existed.
-    detected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    detected_at: Mapped[datetime | None] = mapped_column(nullable=True)
     # The incident's history when this item was minted: how many earlier SENT
     # deliveries carried the same ``correlation_group_id``, and when the first
     # of them went out. Snapshotted rather than counted at render time so a
     # retry renders the same "recurring" mark the first attempt did. Both NULL
     # on rows written before they existed; 0 and NULL for a first delivery.
     group_prior_deliveries: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    group_first_delivered_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    group_first_delivered_at: Mapped[datetime | None] = mapped_column(nullable=True)
     # How long the incident lasted inside a digest window, snapshotted from the
     # buffered row (``AlertPendingItem``) when the digest was minted. On such a
     # row ``bucket`` and the numbers above are the PEAK — the bucket with the
@@ -171,8 +169,8 @@ class AlertDeliveryItem(UUIDMixin, Base):
     # anomalous bucket the window saw and ``episodes`` the separate runs they
     # formed. All NULL on immediate deliveries, which carry one bucket each, and
     # on rows written before they existed; a NULL span renders as ``bucket``.
-    span_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    span_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    span_from: Mapped[datetime | None] = mapped_column(nullable=True)
+    span_to: Mapped[datetime | None] = mapped_column(nullable=True)
     anomalous_buckets: Mapped[int | None] = mapped_column(Integer, nullable=True)
     episodes: Mapped[int | None] = mapped_column(Integer, nullable=True)
 

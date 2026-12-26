@@ -696,9 +696,8 @@ organization stays in the deleting state and the job runs again later (see
 below), so no stored file is left behind with nothing pointing at it. The slug
 is free again once the job finishes.
 
-If the job cannot be queued (the worker queue is unreachable), the request answers
-`503` and the organization is active again. Its audit log shows the
-`org.delete_request` followed by an `org.delete_cancel`.
+The job is queued together with the change of state: if the request fails, the
+organization stays active and nothing is queued.
 
 If the job fails for good (it retries a few times), an hourly check queues it
 again for any organization that has sat in the deleting state for two hours
@@ -716,7 +715,7 @@ Every organization action is audited: `org.create`, `org.update` (a rename
 and/or the [default access to projects](#default-access-to-projects), with the
 changed fields before and after; entries written before this release record a
 rename as `org.rename`),
-`org.delete_request`, `org.delete_cancel`, `org.delete_complete`,
+`org.delete_request`, `org.delete_complete`,
 `org.member_role_update`,
 `org.member_remove`, `org.transfer_ownership`, for groups `org.group.create`,
 `org.group.update`, `org.group.delete`, `org.group.member_add` and

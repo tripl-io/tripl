@@ -9,12 +9,12 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy.orm import Session, sessionmaker
 
+from tripl.jobs.db import set_worker_session_factory
 from tripl.models.anomaly_settings_dry_run_job import AnomalySettingsDryRunJob
 from tripl.models.domain_enums import AnomalyDryRunStatus
 from tripl.models.project import Project
 from tripl.tests._anomaly_dry_run_support import add_job, run_job, seeded_database
 from tripl.tests._scoring_series import _Fixture
-from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks.metrics import dry_run
 
 _PENDING = AnomalyDryRunStatus.pending.value

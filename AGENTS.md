@@ -182,6 +182,7 @@ Backend layers:
 - `backend/src/tripl/middleware`: request-id, security headers, rate limiting.
 - `backend/src/tripl/crypto.py`: at-rest encryption of stored secrets (one source of truth for all callers): Fernet under `ENCRYPTION_KEY`, or an extension's cipher (`Extension.secret_cipher`). Every stored secret is listed in `services/stored_secrets.py`; a new `*_encrypted` column or `encrypt_value` caller must be added there.
 - `backend/src/tripl/logging_config.py`: log handler/formatter wiring.
+- `backend/src/tripl/jobs`: the job queue (`queue.py`), one `TaskSpec` per task (`catalog.py`), schedule types and the sync session factory. Below `services`; callers enqueue a spec, never a task function.
 - `backend/src/tripl/worker/tasks`: async task entrypoints.
 - `backend/src/tripl/outbound`: HTTP, SMTP, chat-channel and tracker clients, below `services`.
 - `backend/src/tripl/core/analyzers`: scan/anomaly analysis logic.

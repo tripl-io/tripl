@@ -30,7 +30,6 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tripl.core.bucketing import to_utc
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.domain_enums import MetricScopeType
 from tripl.models.metric_anomaly import ANOMALY_RETENTION_DAYS, MetricAnomaly
@@ -57,7 +56,7 @@ def _key_of(
     bucket: datetime,
 ) -> _Key:
     partition = None if scope_type == _PROJECT_GLOBAL_SCOPE else scan_config_id
-    return (partition, scope_type, scope_ref, to_utc(bucket))
+    return (partition, scope_type, scope_ref, bucket)
 
 
 async def still_flagged_by_item(
@@ -72,15 +71,13 @@ async def still_flagged_by_item(
     checkable = [
         item
         for item in items
-        if item.scope_type in _SERIES_SCOPES
-        and item.bucket is not None
-        and to_utc(item.bucket) >= horizon
+        if item.scope_type in _SERIES_SCOPES and item.bucket is not None and item.bucket >= horizon
     ]
     result: dict[uuid.UUID, bool | None] = {item.id: None for item in items}
     if not checkable:
         return result
     refs = sorted({item.scope_ref for item in checkable})
-    buckets = sorted({to_utc(item.bucket) for item in checkable})
+    buckets = sorted({item.bucket for item in checkable})
     rows = (
         await session.execute(
             select(

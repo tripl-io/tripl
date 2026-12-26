@@ -43,6 +43,7 @@ from tripl.services.alerting.candidates import (
     build_event_type_by_event_id,
     load_drift_candidates,
 )
+from tripl.services.alerting.guards import SILENCING_INBOX_STATUSES
 from tripl.worker.tasks.alerts_pagerduty import queue_pagerduty_resolves
 from tripl.worker.tasks.metrics.alert_payload import (
     _build_attribution_lines,
@@ -175,7 +176,7 @@ def _correlation_group_id(
     group alerted again. Leaving it out makes the group live as
     long as the incident does, and it must stay out.
 
-    The SCOPE is present because ``_SUPPRESSING_INBOX_STATUSES`` gates the whole
+    The SCOPE is present because ``SILENCING_INBOX_STATUSES`` gates the whole
     group. Keyed on scan_config:rule:direction alone, one inbox action would silence
     every other scope the rule watches.
 
@@ -197,13 +198,6 @@ def _correlation_group_id(
     )
 
 
-# Statuses that stop re-delivery. ``acknowledged`` means "seen, being worked on"
-# — it belongs here: an operator who acked an incident and kept getting paged
-# for it every hour reported the inbox as decorative, which it was, since ack
-# was the one action with no effect on delivery at all.
-_SUPPRESSING_INBOX_STATUSES = ("acknowledged", "resolved", "false_positive", "muted")
-
-
 def _suppressed_correlation_group_ids(
     session: Session,
     *,
@@ -213,7 +207,7 @@ def _suppressed_correlation_group_ids(
     rows = session.execute(
         select(AlertCorrelationState).where(
             AlertCorrelationState.project_id == project_id,
-            AlertCorrelationState.status.in_(_SUPPRESSING_INBOX_STATUSES),
+            AlertCorrelationState.status.in_(SILENCING_INBOX_STATUSES),
         )
     ).scalars()
     suppressed: set[uuid.UUID] = set()
@@ -263,7 +257,7 @@ def _unsent_incident_should_resend(
 
     The re-send that recovers a delivery which never landed. A NEWER bucket is
     news and always goes; the same reading does not while a delivery for this
-    very incident is still queued (a worker backlog, or the reaper's retry of a
+    very incident is still queued (a worker backlog, or the send job's retry of a
     transient failure): that one will land, and a sibling minted beside it
     doubled the alert.
     """
@@ -459,18 +453,7 @@ def _touch_correlation_state(
     ).scalar_one_or_none()
     if state is None:
         return
-    # The maximum, written as a guarded assignment rather than ``max(...)`` so
-    # the value STORED is the one that was read rather than a normalised copy of
-    # it. Only the COMPARISON is normalized to UTC: ``last_seen_at`` and
-    # every ``bucket`` that reaches ``seen_at`` are plain
-    # ``DateTime(timezone=True)`` columns rather than the module's ``UtcDateTime``
-    # decorator, so a driver that drops tzinfo hands back a naive value on one
-    # side of this while a caller holding an aware one raises on the comparison
-    # alone. Postgres hands back aware values and SQLite naive ones, which is why
-    # every mute-expiry and cooldown check in this module normalizes first.
-    stored = optional_to_utc(state.last_seen_at)
-    observed = to_utc(seen_at)
-    if stored is None or stored < observed:
+    if state.last_seen_at is None or state.last_seen_at < seen_at:
         state.last_seen_at = seen_at
 
 

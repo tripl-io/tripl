@@ -4,15 +4,12 @@ import asyncio
 import logging
 import uuid
 
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import Session
-from sqlalchemy.pool import NullPool
 
-from tripl.config import settings
 from tripl.core.plan_scope import main_branch_id
-from tripl.db_config import postgres_connect_args
 from tripl.models.project import Project
 from tripl.services.search_service import reindex_project_branch
+from tripl.worker.db import run_in_worker_session
 
 logger = logging.getLogger(__name__)
 
@@ -45,35 +42,6 @@ def reindex_branch_from_worker(
 
     slug = project.slug
 
-    async def _run() -> None:
-        # A forked worker child is long-lived and reaches this via a fresh
-        # asyncio.run() (a brand-new event loop) on every scan/metrics refresh.
-        # asyncpg binds each connection to the loop that opened it, so reusing
-        # the module-global pooled async engine would hand a later loop a
-        # connection created under an already-closed loop ("got Future attached
-        # to a different loop"). Build a throwaway NullPool engine whose
-        # connections live and die entirely inside this loop, and dispose it
-        # before the loop closes. See tripl.db_config for the documented
-        # async(api)/sync(worker)/async-NullPool(worker-bridge) split — this is
-        # the worker-bridge case, so it intentionally skips the shared pool
-        # constants and uses NullPool.
-        engine = create_async_engine(
-            settings.database_url,
-            poolclass=NullPool,
-            connect_args=postgres_connect_args(settings.database_url),
-        )
-        try:
-            session_factory = async_sessionmaker(engine, expire_on_commit=False)
-            async with session_factory() as async_db:
-                await reindex_project_branch(
-                    async_db,
-                    project_id=project_id,
-                    branch_id=branch_id,
-                    slug=slug,
-                )
-        finally:
-            await engine.dispose()
-
     try:
         asyncio.get_running_loop()
     except RuntimeError:
@@ -86,7 +54,11 @@ def reindex_branch_from_worker(
         logger.debug("Skipping worker reindex inside a running event loop (project %s)", slug)
         return
     try:
-        asyncio.run(_run())
+        run_in_worker_session(
+            lambda async_session: reindex_project_branch(
+                async_session, project_id=project_id, branch_id=branch_id, slug=slug
+            )
+        )
     except Exception:
         logger.exception(
             "Failed to reindex search documents for project %s branch %s",

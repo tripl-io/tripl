@@ -24,14 +24,16 @@ from sqlalchemy.orm import Session, sessionmaker
 
 import tripl.core.adapters.registry as adapter_registry
 from tripl.core.adapters.registry import set_adapter_factory
+from tripl.jobs.catalog import COLLECT_METRIC_DEFINITIONS
+from tripl.jobs.db import set_worker_session_factory
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import MetricKind, MetricStatus, ScanInterval
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.metric_value import MetricValue
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
+from tripl.tests._queued_jobs import api_queued
 from tripl.tests.conftest import TestSessionLocal
-from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks.metrics import metric_collect
 
 # The metric is far behind: its own resume window opens ten days before the
@@ -323,37 +325,16 @@ async def data_source(client: AsyncClient, project: dict) -> dict:
     return created
 
 
-class _FakeAsyncResult:
-    def __init__(self, task_id: str) -> None:
-        self.id = task_id
-
-
-class _DispatchRecorder:
-    """Records the positional args of a patched task ``.delay`` call."""
-
-    def __init__(self, task_id: str) -> None:
-        self.task_id = task_id
-        self.calls: list[tuple[object, ...]] = []
-
-    def __call__(self, *args: object) -> _FakeAsyncResult:
-        self.calls.append(args)
-        return _FakeAsyncResult(self.task_id)
-
-
 async def test_sql_collect_now_dispatches_the_manual_backfill_flag(
     client: AsyncClient,
     project: dict,
     data_source: dict,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The worker-side widening is dead code unless the click sets the flag.
 
     The fifth positional task argument is what tells the worker its bounded
     window is a floor to widen from, not a replacement.
     """
-    recorder = _DispatchRecorder("task-sql")
-    monkeypatch.setattr(metric_collect.collect_metric_definitions, "delay", recorder)
-
     created = await client.post(
         f"/api/v1/projects/{project['slug']}/metrics",
         json={
@@ -371,8 +352,7 @@ async def test_sql_collect_now_dispatches_the_manual_backfill_flag(
     resp = await client.post(f"/api/v1/projects/{project['slug']}/metrics/{metric['id']}/collect")
     assert resp.status_code == 202, resp.text
 
-    assert len(recorder.calls) == 1
-    args = recorder.calls[0]
+    [args] = await api_queued(COLLECT_METRIC_DEFINITIONS)
     assert args[0] == metric["id"]
     assert args[3] is True  # force, so a draft metric is not skipped on status
     assert args[4] is True  # manual_backfill: widen the resume window, never replace it

@@ -20,9 +20,9 @@ reference the organization ``ON DELETE RESTRICT`` on purpose. So:
    its storage versions stay (``deleting``), so the prefix is not forgotten.
 
 The purge is idempotent: a job that died half-way is simply run again, each
-project committed as it goes. A job that ran out of retries, or one that was never
-queued, is picked up by :func:`requeue_stranded_deletions`, run hourly by
-the ``org_delete.requeue_stranded_org_deletions`` scheduled task.
+project committed as it goes. A job that ran out of retries is
+picked up by :func:`requeue_stranded_deletions`, run hourly by the
+``org_delete.requeue_stranded_org_deletions`` scheduled task.
 """
 
 from __future__ import annotations
@@ -39,6 +39,8 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl import cache, extensions
+from tripl.jobs.catalog import PURGE_ORGANIZATION
+from tripl.jobs.queue import enqueue_in_tx
 from tripl.models.api_key import ApiKey
 from tripl.models.app_setting import AppSetting
 from tripl.models.data_source import DataSource
@@ -50,7 +52,6 @@ from tripl.models.invitation import Invitation
 from tripl.models.organization import DEFAULT_ORG_ID, Organization, OrganizationMember
 from tripl.models.photo_storage_config import PhotoStorageConfig
 from tripl.models.project import Project
-from tripl.models.user import User
 from tripl.services import (
     audit_service,
     org_group_service,
@@ -124,7 +125,10 @@ class PurgeResult:
 async def request_deletion(
     session: AsyncSession, *, org_id: uuid.UUID, slug: str, confirm_slug: str
 ) -> None:
-    """Mark the organization ``deleting``. Does NOT commit (the caller audits first)."""
+    """Mark the organization ``deleting`` and queue its purge.
+
+    Does NOT commit: the caller audits in the same transaction.
+    """
     if org_id == DEFAULT_ORG_ID:
         raise DefaultOrgUndeletableError
     if confirm_slug != slug:
@@ -149,35 +153,13 @@ async def request_deletion(
             select(Organization.status).where(Organization.id == org_id)
         )
         raise OrgNotActiveError(suspended=current == OrganizationStatus.suspended.value)
-    await session.flush()
+    await _queue_purge(session, org_id)
 
 
-async def cancel_deletion(session: AsyncSession, org_id: uuid.UUID, *, user: User) -> None:
-    """Put a ``deleting`` organization back, when its purge job could not be queued.
-
-    The ``org.delete_request`` row is already committed (the request must be
-    durable before the job is queued, or the worker could find the row still
-    ``active`` and skip it), so the undo is filed as ``org.delete_cancel`` in
-    the same commit that restores the status: the organization's feed never
-    shows a deletion request for an organization that is still there without
-    also showing that it was called off.
-    """
-    org = await session.get(Organization, org_id)
-    if org is None or org.status != OrganizationStatus.deleting.value:
-        return
-    org.status = OrganizationStatus.active.value
-    await audit_service.record(
-        session,
-        user=user,
-        action="org.delete_cancel",
-        target_type="organization",
-        target_id=org.id,
-        target_name=org.slug,
-        payload={"slug": org.slug, "reason": "the purge job could not be queued"},
-        organization_id=org.id,
-        commit=False,
+async def _queue_purge(session: AsyncSession, org_id: uuid.UUID) -> None:
+    await enqueue_in_tx(
+        session, PURGE_ORGANIZATION, str(org_id), dedup_key=f"purge_organization:{org_id}"
     )
-    await session.commit()
 
 
 async def purge_organization(session: AsyncSession, org_id: uuid.UUID) -> PurgeResult | None:
@@ -280,15 +262,14 @@ async def purge_organization(session: AsyncSession, org_id: uuid.UUID) -> PurgeR
 async def requeue_stranded_deletions(
     session: AsyncSession, *, now: datetime | None = None
 ) -> list[uuid.UUID]:
-    """Claim the ``deleting`` organizations no purge job has touched for a while. Commits.
+    """Queue the purge of ``deleting`` organizations no job has touched for a while. Commits.
 
-    The purge task retries a few times and then gives up, and a message can be
-    lost outright; nothing else ever looks at a ``deleting`` row, and its owner
-    cannot retry (the organization answers 404). So a row untouched for
+    The purge task retries a few times and then gives up; nothing else ever
+    looks at a ``deleting`` row, and its owner cannot retry (the
+    organization answers 404). So a row untouched for
     :data:`STRANDED_DELETION_GRACE` — longer than a task may run — has no job
     working on it. Its ``updated_at`` is bumped so the next pass leaves it alone
-    for another grace period, and the caller queues a purge for each id
-    returned. Safe because the purge is idempotent.
+    for another grace period. Safe because the purge is idempotent.
     """
     at = now if now is not None else datetime.now(UTC)
     ids = list(
@@ -306,6 +287,8 @@ async def requeue_stranded_deletions(
         await session.execute(
             update(Organization).where(Organization.id.in_(ids)).values(updated_at=at)
         )
+        for org_id in ids:
+            await _queue_purge(session, org_id)
         await session.commit()
     return ids
 

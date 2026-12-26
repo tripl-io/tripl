@@ -1,4 +1,4 @@
-"""An empty ``source_name`` is no identity: the API and SQL readers fall through to the name."""
+"""An empty ``source_name`` is no identity: every reader falls through to the name."""
 
 import uuid
 from datetime import UTC, datetime
@@ -7,6 +7,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy import select, update
 
+from tripl.core.analyzers._event_identity import index_events_by_identity
 from tripl.models.data_source import DataSource
 from tripl.models.event import Event, EventStatus
 from tripl.models.scan_config import ScanConfig
@@ -200,3 +201,18 @@ async def test_create_and_the_identity_probe_agree_on_who_holds_an_identity(
     assert await held_by_probe() == []
     created = await client.post(f"{base}/events", json=item)
     assert created.status_code == 201, created.text
+
+
+@pytest.mark.parametrize("source_name", [None, ""])
+def test_a_scan_adopts_the_name_of_an_event_without_identity(source_name: str | None) -> None:
+    unnamed = Event(name="tap", source_name=source_name)
+    assert index_events_by_identity([unnamed]) == {"tap": unnamed}
+    assert unnamed.source_name == "tap"
+
+
+@pytest.mark.parametrize("source_name", [None, ""])
+def test_an_established_identity_beats_an_adopted_name(source_name: str | None) -> None:
+    unnamed = Event(name="tap", source_name=source_name)
+    established = Event(name="renamed", source_name="tap")
+    assert index_events_by_identity([unnamed, established]) == {"tap": established}
+    assert unnamed.source_name == source_name

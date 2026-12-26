@@ -130,9 +130,8 @@ _CONNECTION_HINTS = (
 def is_transient_send_error(text: str | None) -> bool:
     """Whether persisted error text describes a transient network failure.
 
-    Classifies a stored ``error_message`` for retry eligibility: the alert
-    delivery reaper auto-retries a failed delivery only when its recorded
-    failure looks like an egress blip that a later attempt can outlive.
+    Decides retry eligibility: an alert or plan change send job retries itself
+    only when the error looks like an egress blip that a later attempt can outlive.
     Deliberately matches the same substrings that categorize scan failures
     above — a delivery send and a scan reach the outside world through the
     same egress, so the texts describing its momentary absence are the same.

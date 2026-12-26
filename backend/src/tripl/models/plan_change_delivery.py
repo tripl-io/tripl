@@ -8,7 +8,7 @@ from sqlalchemy import JSON, ForeignKey, Index, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from tripl.models.alert_delivery import AlertDeliveryStatus
-from tripl.models.base import Base, TimestampMixin, UtcDateTime, UUIDMixin
+from tripl.models.base import Base, TimestampMixin, UUIDMixin
 
 
 class PlanChangeDelivery(UUIDMixin, TimestampMixin, Base):
@@ -45,8 +45,8 @@ class PlanChangeDelivery(UUIDMixin, TimestampMixin, Base):
     )
     attempts: Mapped[int] = mapped_column(default=0, server_default="0")
     # Single-flight lease, same pattern as ``alert_deliveries.claimed_at``.
-    claimed_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
-    sent_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    claimed_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    sent_at: Mapped[datetime | None] = mapped_column(nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     # What the message is built from: the changelog items plus the branch name,
     # author, link and counts, frozen when the merge happened.

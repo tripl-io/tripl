@@ -98,6 +98,7 @@ from tripl.models.project import Project
 from tripl.tests._alert_digests import slack_post
 from tripl.tests._alert_world import _seed_telegram_length_case
 from tripl.tests._catalog_seed import add_event_type
+from tripl.tests._render_requests import render_request
 from tripl.tests._sqlite import add_parents_first
 from tripl.tests._sunset_findings import open_sunset_finding
 from tripl.worker.app import load_worker_registry
@@ -306,7 +307,7 @@ def test_the_sunset_alert_is_scheduled_and_the_name_it_is_scheduled_under_is_reg
     )
 
     entry = schedules[_BEAT_ENTRY]
-    assert entry.task == _TASK_NAME
+    assert entry.task.name == _TASK_NAME
     assert _TASK_NAME in tasks, (
         "schedule names a task the worker will not have registered at run time"
     )
@@ -603,22 +604,20 @@ def _digest_delivery(count: int):
     return delivery, destination, rule, project, items
 
 
-def _render_remainder(delivery, destination, rule, project, remainder, *, summary_items):
-    """The unsplit render ``send_alert_delivery`` performs before it splits.
-
-    Passing ``summary_items`` here is the landed half of that fix; this file is
-    about what happens to that answer when the result then has to be split.
-    """
+def _render_remainder(delivery, destination, rule, project, remainder):
+    """The unsplit render ``send_alert_delivery`` performs before it splits."""
     return am._render_delivery_message(
-        delivery,
-        destination=destination,
-        rule=rule,
-        scan_name="Snowplow Events (iOS)",
-        project=project,
+        render_request(
+            delivery,
+            destination=destination,
+            rule=rule,
+            scan_name="Snowplow Events (iOS)",
+            project=project,
+            digest=True,
+            project_timezone="Europe/Moscow",
+        ),
+        _TG,
         items=remainder,
-        summary_items=summary_items,
-        digest=True,
-        project_timezone="Europe/Moscow",
     )
 
 
@@ -629,28 +628,26 @@ def _resume_parts(
     project,
     remainder,
     *,
-    summary_items,
     part_offset,
     max_chars,
 ):
     """Split that render exactly as the send task's Telegram arm does."""
-    message, fmt = _render_remainder(
-        delivery, destination, rule, project, remainder, summary_items=summary_items
-    )
+    message = _render_remainder(delivery, destination, rule, project, remainder)
     return am.split_telegram_messages(
-        delivery,
-        destination=destination,
-        rule=rule,
-        scan_name="Snowplow Events (iOS)",
-        project=project,
+        render_request(
+            delivery,
+            destination=destination,
+            rule=rule,
+            scan_name="Snowplow Events (iOS)",
+            project=project,
+            digest=True,
+            project_timezone="Europe/Moscow",
+        ),
+        _TG,
         message=message,
-        message_format=fmt,
         items=remainder,
-        summary_items=summary_items,
-        digest=True,
         part_offset=part_offset,
         max_chars=max_chars,
-        project_timezone="Europe/Moscow",
     )
 
 
@@ -685,18 +682,10 @@ def _markers(parts) -> list[str]:
 def test_every_part_of_a_resumed_digest_summarises_the_whole_digest() -> None:
     """A retry that needs two messages must not summarise the leftovers twice.
 
-    ``send_alert_delivery`` already works out the whole digest and hands it to
-    the unsplit render. ``split_telegram_messages`` then RE-RENDERS every part
-    it packs, and it used to derive the summary from the items it was handed —
-    which on a resume is the remainder — throwing that answer away again. The
-    reader ends up holding "1/3" and "2/3" saying "12 alerts" over an 11:00
-    window, then two more messages saying "8 alerts" over a 15:00 one.
-
-    The line under test is ``summary_items=summarised_items if digest else
-    None`` in ``render_part``. Put ``delivery_items`` back in its place and both
-    header assertions fail: the headline reads "8 alerts" and the window opens
-    at 15:00. Deleting the parameter from the signature instead makes this a
-    TypeError, which is the same revert caught earlier.
+    ``split_telegram_messages`` renders every part it packs from the remainder,
+    and the header must still describe the delivery: otherwise the reader holds
+    "1/3" and "2/3" saying "12 alerts" over an 11:00 window, then two more
+    messages saying "8 alerts" over a 15:00 one.
 
     The body assertion holds either way, deliberately: a "fix" that summarised
     the whole digest by re-listing it would be no fix, and this is where that
@@ -711,7 +700,6 @@ def test_every_part_of_a_resumed_digest_summarises_the_whole_digest() -> None:
         rule,
         project,
         remainder,
-        summary_items=list(items),
         part_offset=2,
         max_chars=400 + _wrapper_width(project),
     )
@@ -752,7 +740,6 @@ def test_a_resumed_digest_numbers_its_parts_after_the_ones_already_sent() -> Non
         rule,
         project,
         remainder,
-        summary_items=list(items),
         part_offset=2,
         max_chars=400 + _wrapper_width(project),
     )
@@ -762,7 +749,6 @@ def test_a_resumed_digest_numbers_its_parts_after_the_ones_already_sent() -> Non
         rule,
         project,
         remainder,
-        summary_items=list(items),
         part_offset=0,
         max_chars=400 + _wrapper_width(project),
     )
@@ -803,7 +789,6 @@ def test_the_last_remaining_message_of_a_resumed_digest_says_it_is_the_last() ->
         rule,
         project,
         remainder,
-        summary_items=list(items),
         part_offset=2,
         max_chars=4096,
     )
@@ -813,7 +798,6 @@ def test_the_last_remaining_message_of_a_resumed_digest_says_it_is_the_last() ->
         rule,
         project,
         remainder,
-        summary_items=list(items),
         part_offset=0,
         max_chars=4096,
     )
@@ -827,9 +811,7 @@ def test_the_last_remaining_message_of_a_resumed_digest_says_it_is_the_last() ->
 
     # The same single item at the one ceiling the shortcut declines, so the
     # packer returns the lone part instead.
-    message, fmt = _render_remainder(
-        delivery, destination, rule, project, remainder, summary_items=list(items)
-    )
+    message = _render_remainder(delivery, destination, rule, project, remainder)
     marker_cost = len(am._WINDOW_LABEL_SEPARATOR) + len("3/3")
     packed = _resume_parts(
         delivery,
@@ -837,9 +819,8 @@ def test_the_last_remaining_message_of_a_resumed_digest_says_it_is_the_last() ->
         rule,
         project,
         remainder,
-        summary_items=list(items),
         part_offset=2,
-        max_chars=am.telegram_visible_length(message, fmt) + marker_cost - 1,
+        max_chars=am.telegram_visible_length(message, _TG) + marker_cost - 1,
     )
     assert len(packed) == 1, "one item cannot be split, so this is the packer's lone-part return"
     assert _markers(packed) == ["3/3"]
@@ -871,10 +852,8 @@ def test_the_continued_marker_never_pushes_a_part_over_the_ceiling() -> None:
     """
     delivery, destination, rule, project, items = _digest_delivery(12)
     lone = items[8:]
-    message, fmt = _render_remainder(
-        delivery, destination, rule, project, lone, summary_items=list(items)
-    )
-    base = am.telegram_visible_length(message, fmt)
+    message = _render_remainder(delivery, destination, rule, project, lone)
+    base = am.telegram_visible_length(message, _TG)
     marker_cost = len(am._WINDOW_LABEL_SEPARATOR) + len("3/3")
 
     fits = _resume_parts(
@@ -883,12 +862,11 @@ def test_the_continued_marker_never_pushes_a_part_over_the_ceiling() -> None:
         rule,
         project,
         lone,
-        summary_items=list(items),
         part_offset=2,
         max_chars=base + marker_cost,
     )
     assert _markers(fits) == ["3/3"]
-    assert am.telegram_visible_length(fits[0][0], fmt) <= base + marker_cost
+    assert am.telegram_visible_length(fits[0][0], _TG) <= base + marker_cost
 
     # One unit short: the marker no longer fits, so it splits rather than
     # sending something Telegram would refuse.
@@ -898,13 +876,12 @@ def test_the_continued_marker_never_pushes_a_part_over_the_ceiling() -> None:
         rule,
         project,
         lone,
-        summary_items=list(items),
         part_offset=2,
         max_chars=base + marker_cost - 1,
     )
     assert len(splits) > 1
     for text, _part_items in splits:
-        assert am.telegram_visible_length(text, fmt) <= base + marker_cost - 1
+        assert am.telegram_visible_length(text, _TG) <= base + marker_cost - 1
 
     remainder = items[4:]
     wrapper = _wrapper_width(project)
@@ -914,13 +891,12 @@ def test_the_continued_marker_never_pushes_a_part_over_the_ceiling() -> None:
         rule,
         project,
         remainder,
-        summary_items=list(items),
         part_offset=97,
         max_chars=296 + wrapper,
     )
     assert len(pinned) > 1, "a single part would never have been measured against the budget"
     for text, _part_items in pinned:
-        assert am.telegram_visible_length(text, fmt) <= 296 + wrapper, _markers(pinned)
+        assert am.telegram_visible_length(text, _TG) <= 296 + wrapper, _markers(pinned)
 
     # Every ceiling in the band, because which ones sit within the deficit of a
     # part boundary is a property of the rendered text, not something to guess.
@@ -932,12 +908,11 @@ def test_the_continued_marker_never_pushes_a_part_over_the_ceiling() -> None:
                 rule,
                 project,
                 remainder,
-                summary_items=list(items),
                 part_offset=part_offset,
                 max_chars=max_chars,
             )
             for text, _part_items in parts:
-                assert am.telegram_visible_length(text, fmt) <= max_chars, (
+                assert am.telegram_visible_length(text, _TG) <= max_chars, (
                     part_offset,
                     max_chars,
                 )
@@ -954,9 +929,8 @@ def test_the_send_task_tells_the_splitter_the_whole_digest_and_where_to_resume(
     to need two real messages, the splitter is replaced by a recorder — what is
     under test is the arguments, and the packing is somebody else's test.
 
-    Delete ``summary_items=_digest_summary_items(...)`` from the split call and
-    the summary assertion fails; delete ``part_offset=already_delivered_parts``
-    and the offset one does. ``telegram_message_parts`` is seeded to a DIFFERENT
+    Delete ``part_offset=already_delivered_parts`` from the split call and the
+    offset assertion fails. ``telegram_message_parts`` is seeded to a DIFFERENT
     number on purpose: it is the nearest-looking key, it is what the filed issue
     proposed reading, and reading it would make the offset 3.
 
@@ -987,8 +961,8 @@ def test_the_send_task_tells_the_splitter_the_whole_digest_and_where_to_resume(
 
     calls: list[dict] = []
 
-    def recording_split(delivery, **kwargs):
-        calls.append(kwargs)
+    def recording_split(request, _message_format, **kwargs):
+        calls.append({"request": request, **kwargs})
         return [("resumed body", list(kwargs["items"]))]
 
     monkeypatch.setattr(
@@ -1007,9 +981,9 @@ def test_the_send_task_tells_the_splitter_the_whole_digest_and_where_to_resume(
     kwargs = calls[0]
     # It packs the remainder...
     assert {item.scope_name for item in kwargs["items"]} == pending_names
-    # ...and is told the whole delivery is what the header describes.
-    assert kwargs["summary_items"] is not None
-    assert len(kwargs["summary_items"]) == len(scope_names)
+    # ...of a digest whose header describes the whole delivery.
+    assert kwargs["request"].digest
+    assert len(kwargs["request"].delivery.items) == len(scope_names)
     # ...and where the reader's numbering had got to.
     assert kwargs["part_offset"] == 2
 

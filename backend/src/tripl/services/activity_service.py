@@ -32,6 +32,7 @@ from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob
 from tripl.schemas.activity import ActivityAction, ActivityItemResponse
+from tripl.services.annotation_scope_names import PROJECT_TOTAL_NAME
 from tripl.services.monitoring_utils import (
     LATEST_SCAN_STALE_INTERVALS,
     scan_interval_to_timedelta,
@@ -221,7 +222,6 @@ async def _anomaly_items(
             row.scope_type,
             event_name=row.event_name,
             event_type_name=row.event_type_name,
-            project_name=row.project_name,
         )
         expected = round(float(row.expected_count))
         z_score = float(row.z_score)
@@ -635,14 +635,13 @@ def _scope_name(
     *,
     event_name: str | None,
     event_type_name: str | None,
-    project_name: str,
 ) -> str:
     if scope_type == SCOPE_EVENT:
         return event_name or "event"
     if scope_type == SCOPE_EVENT_TYPE:
         return event_type_name or "event type"
     if scope_type == SCOPE_PROJECT_TOTAL:
-        return f"{project_name} total"
+        return PROJECT_TOTAL_NAME
     return "metric"
 
 

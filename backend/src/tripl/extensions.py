@@ -66,6 +66,7 @@ if TYPE_CHECKING:
 
     from tripl.core.plan_policy import PlanPolicyContext, PolicyViolation
     from tripl.crypto import SecretCipher
+    from tripl.jobs.schedules import ScheduleEntry
     from tripl.middleware.org_context import OrgRef
     from tripl.models.audit_log import AuditLog
     from tripl.models.domain_enums import OrganizationRole
@@ -73,7 +74,6 @@ if TYPE_CHECKING:
     from tripl.models.user import User
     from tripl.services.stored_secrets import SecretSlot
     from tripl.tenancy import TenancyPolicy
-    from tripl.worker.schedules import ScheduleEntry
 
 logger = logging.getLogger(__name__)
 

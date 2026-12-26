@@ -32,9 +32,9 @@ from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.schemas.alerting import AlertDeliveryItemResponse, SimulatedRuleFiring
 from tripl.services.alerting_rendering import render_firing_item
+from tripl.tests._render_requests import render_request
 from tripl.worker.tasks.alerts_messages import (
     TELEGRAM_MESSAGE_MAX_CHARS,
-    _append_ai_explanation,
     _build_items_text,
     _is_telegram_markdown_parse_error,
     _is_telegram_message_too_long_error,
@@ -204,23 +204,14 @@ def _split(
     max_chars: int = TELEGRAM_MESSAGE_MAX_CHARS,
 ) -> list[tuple[str, list[AlertDeliveryItem]]]:
     delivery, destination, rule, project = _telegram_delivery(items)
-    text, message_format = _render_delivery_message(
-        delivery,
-        destination=destination,
-        rule=rule,
-        scan_name="Snowplow Events (iOS)",
-        project=project,
+    request = render_request(delivery, destination=destination, rule=rule, project=project)
+    text = _render_delivery_message(
+        request, ALERT_MESSAGE_FORMAT_PLAIN, ai_explanation=ai_explanation
     )
-    if ai_explanation:
-        text = _append_ai_explanation(text, ai_explanation, message_format)
     return split_telegram_messages(
-        delivery,
-        destination=destination,
-        rule=rule,
-        scan_name="Snowplow Events (iOS)",
-        project=project,
+        request,
+        ALERT_MESSAGE_FORMAT_PLAIN,
         message=text,
-        message_format=message_format,
         ai_explanation=ai_explanation,
         max_chars=max_chars,
     )

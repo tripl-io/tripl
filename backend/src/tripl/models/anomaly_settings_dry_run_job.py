@@ -7,7 +7,7 @@ import sqlalchemy as sa
 from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from tripl.models.base import Base, TimestampMixin, UtcDateTime, UUIDMixin
+from tripl.models.base import Base, TimestampMixin, UUIDMixin
 from tripl.models.domain_enums import AnomalyDryRunStatus
 
 
@@ -39,8 +39,8 @@ class AnomalySettingsDryRunJob(UUIDMixin, TimestampMixin, Base):
     )
     ignore_overrides: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     weeks: Mapped[int] = mapped_column(Integer, default=2)
-    window_start: Mapped[datetime] = mapped_column(UtcDateTime())
-    window_end: Mapped[datetime] = mapped_column(UtcDateTime())
+    window_start: Mapped[datetime]
+    window_end: Mapped[datetime]
 
     # The v1 knobs in force on each side, and a hash of the stored per-scope
     # overrides at the time of the request.
@@ -52,9 +52,9 @@ class AnomalySettingsDryRunJob(UUIDMixin, TimestampMixin, Base):
     scopes_total: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     scopes_done: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     cancel_requested: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
-    heartbeat_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
-    started_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
-    completed_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
     result_summary: Mapped[dict[str, object] | None] = mapped_column(sa.JSON, nullable=True)
     # The differing signals, newest bucket first, capped (see the service).

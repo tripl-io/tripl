@@ -279,13 +279,6 @@ def incidents_between(t0: datetime, t1: datetime) -> list[Incident]:
     return out
 
 
-def latest_incident(at: datetime) -> Incident:
-    """The most recent incident that has started by ``at``."""
-    day = _day(at)
-    incident = incident_on(day)
-    return incident if incident.start <= at else incident_on(day - 1)
-
-
 # -- weekly promo ----------------------------------------------------------------
 
 PROMO_EVENT = "Paywall View"

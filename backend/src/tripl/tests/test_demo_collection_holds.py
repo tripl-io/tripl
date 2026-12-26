@@ -8,12 +8,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.config import settings
+from tripl.jobs.db import set_worker_session_factory
 from tripl.models.data_source import DataSource
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.tests._demo_pause import _seed_scan_config
-from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks.metrics import schedule as metrics_schedule
 
 _HOLDS = ["runtime_off", "seeding", "failed", "filling", "paused", "legacy"]

@@ -150,7 +150,7 @@ async def get_service_settings(session: AsyncSession) -> dict[str, Any]:
 
 
 def _open_sync_session() -> Session:
-    from tripl.worker.db import SyncSessionLocal
+    from tripl.jobs.db import SyncSessionLocal
 
     return SyncSessionLocal()
 
@@ -383,7 +383,7 @@ def apply_startup_service_overrides(session: Session | None = None) -> list[str]
         if session is not None:
             overrides = get_service_overrides_sync(session)
         else:
-            from tripl.worker.db import SyncSessionLocal
+            from tripl.jobs.db import SyncSessionLocal
 
             with SyncSessionLocal() as own_session:
                 overrides = get_service_overrides_sync(own_session)

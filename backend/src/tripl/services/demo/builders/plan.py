@@ -31,7 +31,7 @@ from tripl.models.event_type_relation import EventTypeRelation
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.meta_field_definition import MetaFieldDefinition
 from tripl.services.demo import noise
-from tripl.services.demo.scenario import DemoContext
+from tripl.services.demo.context import DemoContext
 
 #: The warehouse column a demo event is named by. Every event type carries it
 #: as a field because the scan's name format ``{event_name}`` reads it: a

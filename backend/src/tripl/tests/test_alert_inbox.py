@@ -390,16 +390,6 @@ async def test_alert_inbox_false_positive_ratchets_only_the_marked_scope(
         assert overrides[0].false_positive_count == 2
 
 
-def _drop_tz(value: datetime) -> datetime:
-    """Compare timestamps regardless of tzinfo.
-
-    ``TimestampMixin`` uses a plain ``DateTime(timezone=True)`` and SQLite hands
-    those back NAIVE, so a seeded aware timestamp and the one the API echoes back
-    after the round trip cannot be compared directly. Everything is UTC.
-    """
-    return value.replace(tzinfo=None)
-
-
 @pytest.mark.asyncio
 async def test_inbox_group_reports_magnitude_scope_types_and_rules(client: AsyncClient) -> None:
     """Two firings of one scope were near-identical cards: status, item count and
@@ -471,8 +461,8 @@ async def test_inbox_group_reports_magnitude_scope_types_and_rules(client: Async
     assert group["rule_names"] == ["Release rule", "Volume rule"]
     assert "rule_ids" not in group
     # How long this has been going, not just when it last spoke.
-    assert _drop_tz(datetime.fromisoformat(group["first_delivery_at"])) == _drop_tz(first_at)
-    assert _drop_tz(datetime.fromisoformat(group["latest_delivery_at"])) > _drop_tz(first_at)
+    assert datetime.fromisoformat(group["first_delivery_at"]) == first_at
+    assert datetime.fromisoformat(group["latest_delivery_at"]) > first_at
     # Nobody has acted, so there is no name to show.
     assert group["acted_by_name"] is None
 
@@ -791,9 +781,7 @@ async def test_note_action_records_the_note_and_nothing_else(client: AsyncClient
     assert second_note.status_code == 200
     assert second_note.json()["group"]["status"] == "acknowledged"
     assert second_note.json()["group"]["note"] == "Still watching"
-    assert _drop_tz(datetime.fromisoformat(second_note.json()["group"]["acted_at"])) == _drop_tz(
-        datetime.fromisoformat(acted_at)
-    )
+    assert second_note.json()["group"]["acted_at"] == acted_at
 
 
 @pytest.mark.asyncio

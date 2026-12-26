@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import uuid
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, Protocol
+from typing import Protocol
 
 from fastapi import HTTPException
-from sqlalchemy import func, literal, select, union_all
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl import cache
@@ -55,6 +56,7 @@ from tripl.services import (
     anomaly_attribution_service,
     signal_triage_service,
 )
+from tripl.services._open_signals import OpenSignal, latest_metric_anomalies, open_scan_signals
 from tripl.services.metrics_service import (
     _get_anomaly_rows,
     _get_metric_rows,
@@ -67,403 +69,95 @@ from tripl.services.metrics_service import (
 )
 from tripl.services.monitoring_utils import (
     classify_signal_state,
-    latest_bucket_by_scan,
     scan_interval_to_timedelta,
     scan_liveness_cutoff,
 )
 from tripl.services.project_lookup import resolve_project
+from tripl.services.signal_magnitude import (
+    SIGNIFICANT_MIN_REL_EFFECT,
+    is_significant_signal,
+    relative_effect,
+)
 from tripl.services.signal_triage_service import SignalKey
 from tripl.worker.analyzers.metric_value_kind import is_count_shaped
 
 
-async def _get_latest_anomaly_rows_multi(
-    session: AsyncSession,
-    *,
-    project_id: uuid.UUID,
-    scope_types: list[str],
-    event_ids: list[uuid.UUID] | None = None,
-) -> list[MetricAnomaly]:
-    """Latest MetricAnomaly row per (scan_config_id, scope_type, scope_ref),
-    across all requested scope_types in a single round-trip."""
-    if not scope_types:
-        return []
-    latest_subquery = (
-        select(
-            MetricAnomaly.scan_config_id.label("scan_config_id"),
-            MetricAnomaly.scope_type.label("scope_type"),
-            MetricAnomaly.scope_ref.label("scope_ref"),
-            func.max(MetricAnomaly.bucket).label("bucket"),
-        )
-        .join(ScanConfig, ScanConfig.id == MetricAnomaly.scan_config_id)
-        .where(
-            ScanConfig.project_id == project_id,
-            MetricAnomaly.scope_type.in_(scope_types),
-            # Expected by a planned event (F18): drawn on the chart, never open.
-            MetricAnomaly.planned_event_id.is_(None),
-        )
-        .group_by(
-            MetricAnomaly.scan_config_id,
-            MetricAnomaly.scope_type,
-            MetricAnomaly.scope_ref,
-        )
-        .subquery()
-    )
-    query = (
-        select(MetricAnomaly)
-        .join(
-            latest_subquery,
-            (MetricAnomaly.scan_config_id == latest_subquery.c.scan_config_id)
-            & (MetricAnomaly.scope_type == latest_subquery.c.scope_type)
-            & (MetricAnomaly.scope_ref == latest_subquery.c.scope_ref)
-            & (MetricAnomaly.bucket == latest_subquery.c.bucket),
-        )
-        .order_by(MetricAnomaly.bucket.desc())
-    )
-    if SCOPE_EVENT in scope_types and event_ids is not None:
-        # Keep other scope_types unfiltered; restrict only the EVENT-scope rows.
-        query = query.where(
-            (MetricAnomaly.scope_type != SCOPE_EVENT) | MetricAnomaly.event_id.in_(event_ids)
-        )
-    result = await session.execute(query)
-    return list(result.scalars().all())
+@dataclass(frozen=True, slots=True)
+class OpenMetricSignal:
+    """One open catalog-metric signal; no magnitude or triage filter applied."""
+
+    project_id: uuid.UUID
+    anomaly: MetricAnomaly
+    state: str
+    # Whether the magnitude is measured like a count's (``relative_effect``).
+    count_shaped: bool
 
 
-async def _get_latest_metric_buckets_multi(
-    session: AsyncSession,
-    *,
-    project_id: uuid.UUID,
-    scope_types: list[str],
-    event_ids: list[uuid.UUID] | None = None,
-) -> dict[tuple[uuid.UUID, str, str], datetime]:
-    """Single-round-trip UNION of the scope-specific metric-bucket queries.
-
-    ``scope_ref`` stays as a native UUID in the SQL layer (all three branches
-    project a UUID column), and we stringify once in Python — this matches
-    ``MetricAnomaly.scope_ref`` which is also ``str(uuid)`` (hyphenated). A
-    SQL-level ``CAST(uuid AS VARCHAR)`` would diverge between dialects
-    (SQLite returns 32-char hex, Postgres returns hyphenated) and break
-    key-matching against MetricAnomaly on SQLite tests.
-    """
-    subs: list[Any] = []
-    if SCOPE_PROJECT_TOTAL in scope_types:
-        subs.append(
-            select(
-                EventMetric.scan_config_id.label("scan_config_id"),
-                literal(SCOPE_PROJECT_TOTAL).label("scope_type"),
-                EventMetric.scan_config_id.label("scope_ref_uuid"),
-                func.max(EventMetric.bucket).label("bucket"),
-            )
-            .join(ScanConfig, ScanConfig.id == EventMetric.scan_config_id)
-            .where(
-                ScanConfig.project_id == project_id,
-                EventMetric.event_id.is_(None),
-                EventMetric.event_type_id.is_not(None),
-            )
-            .group_by(EventMetric.scan_config_id)
-        )
-    if SCOPE_EVENT_TYPE in scope_types:
-        subs.append(
-            select(
-                EventMetric.scan_config_id.label("scan_config_id"),
-                literal(SCOPE_EVENT_TYPE).label("scope_type"),
-                EventMetric.event_type_id.label("scope_ref_uuid"),
-                func.max(EventMetric.bucket).label("bucket"),
-            )
-            .join(ScanConfig, ScanConfig.id == EventMetric.scan_config_id)
-            .where(
-                ScanConfig.project_id == project_id,
-                EventMetric.event_id.is_(None),
-                EventMetric.event_type_id.is_not(None),
-            )
-            .group_by(EventMetric.scan_config_id, EventMetric.event_type_id)
-        )
-    if SCOPE_EVENT in scope_types:
-        event_sub = (
-            select(
-                EventMetric.scan_config_id.label("scan_config_id"),
-                literal(SCOPE_EVENT).label("scope_type"),
-                EventMetric.event_id.label("scope_ref_uuid"),
-                func.max(EventMetric.bucket).label("bucket"),
-            )
-            .join(ScanConfig, ScanConfig.id == EventMetric.scan_config_id)
-            .where(
-                ScanConfig.project_id == project_id,
-                EventMetric.event_id.is_not(None),
-            )
-            .group_by(EventMetric.scan_config_id, EventMetric.event_id)
-        )
-        if event_ids:
-            event_sub = event_sub.where(EventMetric.event_id.in_(event_ids))
-        subs.append(event_sub)
-
-    if not subs:
-        return {}
-
-    combined = union_all(*subs).subquery()
-    rows = (
-        await session.execute(
-            select(
-                combined.c.scan_config_id,
-                combined.c.scope_type,
-                combined.c.scope_ref_uuid,
-                combined.c.bucket,
-            )
-        )
-    ).all()
-    return {
-        (scan_config_id, scope_type, str(scope_ref_uuid)): bucket
-        for scan_config_id, scope_type, scope_ref_uuid, bucket in rows
-        if scope_ref_uuid is not None
-    }
-
-
-async def _get_active_metric_signals(
-    session: AsyncSession,
-    *,
-    project_id: uuid.UUID,
-    recent_window: timedelta | None = None,
-) -> list[MetricSignalResponse]:
-    """Open ``metric``-scope signals for a project's MONITORED catalog metrics.
+async def open_metric_signals(
+    session: AsyncSession, project_ids: Sequence[uuid.UUID]
+) -> list[OpenMetricSignal]:
+    """Open ``metric``-scope signals of the projects' MONITORED catalog metrics.
 
     Monitored is ``active`` AND ``anomaly_detection_enabled``
-    (``tripl.metric_monitoring``), the same predicate detection scores on.
-
-    Catalog metric anomalies carry a NULL ``scan_config_id`` and are keyed by
-    ``scope_ref = str(metric_definition_id)``, so they are loaded on their own
-    (the event-scope multi-query joins ScanConfig on scan_config_id and would
-    drop them). Each metric's newest anomaly is classified against its latest
-    stored value bucket and surfaces while that classification is open — either
-    state, ``latest_scan`` or ``recent``. (It said "only latest_scan" for a
-    while; ingestion settling makes that branch unreachable for a scope that is
-    still emitting, so it would have described an empty set.)
-
-    ``recent_window`` is the project's configured freshness window; callers that
-    already hold it pass it in so this does not re-query, and omitting it keeps
-    the default 24h window.
-    """
-    # The grid rides along because each metric is scored on its OWN grid, so its
-    # freshness window has to be measured on that grid too — including the one an
-    # ``event_composition`` metric inherits from its source scan, which its own
-    # (NULL) ``interval`` column does not carry.
-    grids = metric_grids(
-        (
-            await session.execute(
-                metric_grid_stmt(
-                    MetricDefinition.project_id == project_id,
-                    *monitored_metric_criteria(),
-                )
-            )
-        ).all()
-    )
-    if not grids:
-        return []
-    metric_ids = list(grids)
-    interval_by_ref = {str(metric_id): grid.interval for metric_id, grid in grids.items()}
-
-    scope_refs = [str(metric_id) for metric_id in metric_ids]
-    latest_value_buckets: dict[str, datetime] = {
-        str(metric_definition_id): bucket
-        for metric_definition_id, bucket in (
-            await session.execute(
-                select(MetricValue.metric_definition_id, func.max(MetricValue.bucket))
-                .where(MetricValue.metric_definition_id.in_(metric_ids))
-                .group_by(MetricValue.metric_definition_id)
-            )
-        ).all()
-    }
-
-    latest_anomalies: dict[str, MetricAnomaly] = {}
-    for anomaly in (
-        await session.execute(
-            select(MetricAnomaly)
-            .where(
-                MetricAnomaly.scope_type == SCOPE_METRIC,
-                MetricAnomaly.scope_ref.in_(scope_refs),
-                MetricAnomaly.planned_event_id.is_(None),
-            )
-            .order_by(MetricAnomaly.bucket.desc())
-        )
-    ).scalars():
-        latest_anomalies.setdefault(anomaly.scope_ref, anomaly)
-
-    if recent_window is None:
-        recent_window = await _get_project_recent_signal_window(session, project_id)
-
-    signals: list[MetricSignalResponse] = []
-    for scope_ref, anomaly in latest_anomalies.items():
-        state = classify_signal_state(
-            anomaly_bucket=anomaly.bucket,
-            latest_metric_bucket=latest_value_buckets.get(scope_ref),
-            interval=scan_interval_to_timedelta(interval_by_ref.get(scope_ref)),
-            recent_window=recent_window,
-        )
-        if state is not None:
-            signals.append(_signal_from_anomaly(anomaly, state=state))
-    return signals
-
-
-# Magnitude gate shared with the AnomaliesPage default "Significant" filter
-# (frontend AnomaliesPage.MAGNITUDE_PRESETS -> minRelEffect 0.5). The sidebar /
-# Overview badge (``monitoring_signal_count``) counts a signal only when its
-# relative effect clears this bar, so the badge equals the page's default
-# (significant) open-signal count across every scope.
-SIGNIFICANT_MIN_REL_EFFECT = 0.5
-
-# The magnitude a move off a zero baseline is reported as, and the ceiling every
-# other magnitude is clamped to. It has to be FINITE: this number is shipped on
-# ``MetricSignalResponse.relative_effect``, and Pydantic serializes ``inf`` to
-# JSON null, so an unbounded value reached the client as "not computed" and the
-# client re-derived a count-shaped estimate that lands below the gate. The badge,
-# which gates in-process where ``inf`` still compares, counted such a signal while
-# every page it links to hid it. Far above the highest magnitude
-# preset ("Major", 1.0) so it cannot be mistaken for a measured ratio.
-MAX_RELATIVE_EFFECT = 1e6
-
-
-def relative_effect(actual: float, expected: float, *, count_shaped: bool = True) -> float:
-    """How big a signal is, relative to what was expected.
-
-    For a COUNT the denominator is floored at 1: dividing by a sub-unit
-    expectation would let a scope with essentially no traffic outrank a real
-    move on a busy one, which is why the floor is there and why it stays.
-
-    A fractional series is not a count, and the floor is a category error on it.
-    A conversion ratio expected at 0.12 and observed at 0.04 is a two-thirds
-    collapse; divided by 1 it scores 0.08 and never clears the 0.5 gate, so the
-    metric anomalies the detector deliberately admits (``detect.py`` drops the
-    zero-fill and min-expected gates for fractional metrics) were invisible at
-    the default magnitude level. Shape is decided the one way the
-    codebase already decides it, ``metric_value_kind.is_count_shaped``.
-
-    Measured when this was written: of 191 open signals on production, all were
-    event scope and none were affected — the fault was latent, waiting for the
-    first percent-unit metric to move.
-
-    Every branch is clamped to ``MAX_RELATIVE_EFFECT`` because the result travels
-    over JSON, where a non-finite float becomes null (see that constant).
-    """
-    if count_shaped:
-        return min(abs(actual - expected) / max(expected, 1.0), MAX_RELATIVE_EFFECT)
-    if expected == 0:
-        # No baseline to be relative to. Anything non-zero is unbounded change;
-        # nothing from nothing is no change.
-        return MAX_RELATIVE_EFFECT if actual != 0 else 0.0
-    # A near-zero (but non-zero) fractional baseline overflows to inf on its own.
-    return min(abs(actual - expected) / abs(expected), MAX_RELATIVE_EFFECT)
-
-
-def is_significant_signal(actual: float, expected: float, *, count_shaped: bool = True) -> bool:
-    """Whether a signal clears the shared "Significant" magnitude threshold."""
-    return (
-        relative_effect(actual, expected, count_shaped=count_shaped) >= SIGNIFICANT_MIN_REL_EFFECT
-    )
-
-
-async def _active_metric_signals_by_project(
-    session: AsyncSession,
-    project_ids: list[uuid.UUID],
-) -> dict[uuid.UUID, list[tuple[str, datetime]]]:
-    """Batched per-project ``(scope_ref, bucket)`` of open, significant ``metric``-scope signals.
-
-    A single-project :func:`_get_active_metric_signals` call issues three queries;
-    the ProjectsPage / sidebar badge needs these counts for N projects at once, so
-    this loads the same three datasets once for all projects and classifies in
-    Python (O(1) queries in N). Catalog-metric anomalies carry a NULL
-    ``scan_config_id`` and are keyed by ``scope_ref = str(metric_definition_id)``,
-    so project ownership and the latest stored value bucket are resolved on the
-    hyphenated ``str(uuid)`` keys the anomalies store — a SQL-level cast would
-    diverge SQLite vs Postgres (see ``_get_latest_metric_buckets_multi``).
-    Classification reuses ``classify_signal_state`` exactly as
-    :func:`_get_active_metric_signals` does — each metric measured on its own
-    grid (``tripl.metric_grid``) and each project's own configured freshness
-    window applied. That parity was claimed here long before it was true: this
-    query did not even select an interval, so every catalog metric was judged
-    against a bare 24h window and a DAILY metric read OPEN on the Anomalies page
-    and ZERO on the badge.
+    (``tripl.metric_monitoring``), the same predicate detection scores on. Each
+    metric's newest anomaly is classified against its latest stored value, on
+    the metric's own grid (``tripl.metric_grid``) and with its project's
+    freshness window. Batched: the number of queries does not depend on the
+    number of projects.
     """
     if not project_ids:
-        return {}
+        return []
     grids = metric_grids(
         (
             await session.execute(
                 metric_grid_stmt(
-                    MetricDefinition.project_id.in_(project_ids),
+                    MetricDefinition.project_id.in_(list(project_ids)),
                     *monitored_metric_criteria(),
                 )
             )
         ).all()
     )
-    if not grids:
-        return {}
-    grid_by_scope_ref = {str(metric_id): grid for metric_id, grid in grids.items()}
-    metric_ids = list(grids)
-    scope_refs = list(grid_by_scope_ref)
-
-    latest_value_buckets: dict[str, datetime] = {
-        str(metric_definition_id): bucket
-        for metric_definition_id, bucket in (
+    latest_anomalies = await latest_metric_anomalies(session, list(grids))
+    if not latest_anomalies:
+        return []
+    latest_buckets = {
+        metric_id: bucket
+        for metric_id, bucket in (
             await session.execute(
                 select(MetricValue.metric_definition_id, func.max(MetricValue.bucket))
-                .where(MetricValue.metric_definition_id.in_(metric_ids))
+                .where(MetricValue.metric_definition_id.in_(list(latest_anomalies)))
                 .group_by(MetricValue.metric_definition_id)
             )
         ).all()
     }
-
-    # This counter sees ONLY metric scopes, which is the population where the
-    # magnitude floor is a category error — a ratio expected at 0.12 is not a
-    # count. One batched lookup, same rule the detector uses.
-    fractional_refs = {
-        str(metric.id)
-        for metric in (
-            await session.execute(
-                select(MetricDefinition).where(MetricDefinition.id.in_(metric_ids))
-            )
-        ).scalars()
-        if not is_count_shaped(metric)
-    }
-
-    latest_anomalies: dict[str, MetricAnomaly] = {}
-    for anomaly in (
-        await session.execute(
-            select(MetricAnomaly)
-            .where(
-                MetricAnomaly.scope_type == SCOPE_METRIC,
-                MetricAnomaly.scope_ref.in_(scope_refs),
-                MetricAnomaly.planned_event_id.is_(None),
-            )
-            .order_by(MetricAnomaly.bucket.desc())
-        )
-    ).scalars():
-        latest_anomalies.setdefault(anomaly.scope_ref, anomaly)
-
-    # One query for every project's configured freshness window, so the loop below
-    # stays free of per-signal (and per-project) lookups.
-    recent_windows = await _get_project_recent_signal_windows(session, project_ids)
-
+    recent_windows = await _get_project_recent_signal_windows(session, list(project_ids))
     now = datetime.now(UTC)
-    keys: dict[uuid.UUID, list[tuple[str, datetime]]] = defaultdict(list)
-    for scope_ref, anomaly in latest_anomalies.items():
-        grid = grid_by_scope_ref.get(scope_ref)
-        project_id = grid.project_id if grid is not None else None
+    states: dict[uuid.UUID, str] = {}
+    for metric_id, anomaly in latest_anomalies.items():
+        grid = grids[metric_id]
         state = classify_signal_state(
             anomaly_bucket=anomaly.bucket,
-            latest_metric_bucket=latest_value_buckets.get(scope_ref),
+            latest_metric_bucket=latest_buckets.get(metric_id),
             now=now,
-            interval=scan_interval_to_timedelta(grid.interval if grid is not None else None),
-            recent_window=recent_windows.get(project_id) if project_id is not None else None,
+            interval=scan_interval_to_timedelta(grid.interval),
+            recent_window=recent_windows.get(grid.project_id),
         )
-        if (
-            state is not None
-            and project_id is not None
-            and is_significant_signal(
-                anomaly.actual_count,
-                anomaly.expected_count,
-                count_shaped=scope_ref not in fractional_refs,
-            )
-        ):
-            keys[project_id].append((scope_ref, anomaly.bucket))
-    return dict(keys)
+        if state is not None:
+            states[metric_id] = state
+    if not states:
+        return []
+    metrics = (
+        await session.execute(select(MetricDefinition).where(MetricDefinition.id.in_(list(states))))
+    ).scalars()
+    return [
+        OpenMetricSignal(
+            project_id=metric.project_id,
+            anomaly=latest_anomalies[metric.id],
+            state=states[metric.id],
+            count_shaped=is_count_shaped(metric),
+        )
+        for metric in metrics
+    ]
 
 
 IncidentKey = tuple[uuid.UUID | None, datetime, str]
@@ -698,84 +392,11 @@ async def get_active_signals(
     if event_ids or expanded:
         scope_types.append(SCOPE_EVENT)
 
-    # Two round-trips (anomalies + metrics) for all scope types combined,
-    # instead of 2×per-scope (4–6 RTTs) in the old loop.
-    latest_anomalies = await _get_latest_anomaly_rows_multi(
-        session, project_id=project.id, scope_types=scope_types, event_ids=event_ids
-    )
-    latest_metrics = await _get_latest_metric_buckets_multi(
-        session, project_id=project.id, scope_types=scope_types, event_ids=event_ids
-    )
-
-    # A long-interval (daily/weekly) scan needs its freshness horizon widened to
-    # max(24h, 3*interval); without the interval, classify_signal_state falls back
-    # to the default 24h window and prematurely closes a still-open daily signal.
-    # Load the intervals for this batch's scan_configs in one query.
-    scan_config_ids = {
-        anomaly.scan_config_id for anomaly in latest_anomalies if anomaly.scan_config_id is not None
-    }
-    interval_map: dict[uuid.UUID, str | None] = {}
-    if scan_config_ids:
-        interval_map = {
-            scan_config_id: interval
-            for scan_config_id, interval in (
-                await session.execute(
-                    select(ScanConfig.id, ScanConfig.interval).where(
-                        ScanConfig.id.in_(scan_config_ids)
-                    )
-                )
-            ).all()
-        }
-
-    # One lookup for the project's configured open-signal window, reused by every
-    # anomaly below and by the catalog-metric pass — these loops run over hundreds
-    # of rows, so it must never be resolved per signal.
-    recent_window = await _get_project_recent_signal_window(session, project.id)
-
-    # Scan liveness, derived from the rows already loaded above (no extra query):
-    # an outage anchor is only still open while its scan is still collecting
-    # SOMETHING. Same rule as the sidebar badge, via the shared helper.
-    scan_latest_buckets = latest_bucket_by_scan(
-        (scan_config_id, bucket)
-        for (scan_config_id, _scope_type, _scope_ref), bucket in latest_metrics.items()
-    )
-
-    now = datetime.now(UTC)
-    signals: list[MetricSignalResponse] = []
-    for anomaly in latest_anomalies:
-        # Event-scope rows always carry a scan_config_id (the multi-query joins
-        # ScanConfig); the NULL-config ``metric`` scope is handled separately.
-        if anomaly.scan_config_id is None:
-            continue
-        key = (anomaly.scan_config_id, anomaly.scope_type, anomaly.scope_ref)
-        latest_metric_bucket = latest_metrics.get(key)
-        state = classify_signal_state(
-            anomaly_bucket=anomaly.bucket,
-            latest_metric_bucket=latest_metric_bucket,
-            now=now,
-            interval=scan_interval_to_timedelta(interval_map.get(anomaly.scan_config_id)),
-            recent_window=recent_window,
-            # An outage announced once and never re-emitted is re-checked against
-            # the current series rather than its own age — but
-            # only while the anchor had volume to lose, or a scope expected to
-            # emit nothing would sit in this list, and in the "N of M open"
-            # denominator it feeds, forever.
-            anomaly_actual_count=anomaly.actual_count,
-            anomaly_expected_count=anomaly.expected_count,
-            scan_latest_bucket=scan_latest_buckets.get(anomaly.scan_config_id),
-        )
-        if state is not None:
-            signals.append(_signal_from_anomaly(anomaly, state=state))
-
-    # Catalog metric signals are project-global (NULL scan_config_id) and so are
-    # loaded separately from the event-scope multi-query above.
-    signals.extend(
-        await _get_active_metric_signals(
-            session,
-            project_id=project.id,
-            recent_window=recent_window,
-        )
-    )
+    open_signals: list[OpenSignal | OpenMetricSignal] = [
+        *await open_scan_signals(session, [project.id], scope_types, event_ids=event_ids or None),
+        *await open_metric_signals(session, [project.id]),
+    ]
+    signals = [_signal_from_anomaly(signal.anomaly, state=signal.state) for signal in open_signals]
 
     # The expanded list keeps each incident's child rows, tagged
     # ``incident_child``, so the AnomaliesPage can show the full breakdown. The

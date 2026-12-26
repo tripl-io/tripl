@@ -211,9 +211,7 @@ async def test_inbox_filters_by_when_the_incident_last_fired(client: AsyncClient
         str(groups["release"])
     ]
 
-    # A bare date carries no zone. The stored column is naive under SQLite and
-    # aware under Postgres, so an un-normalized comparison is a TypeError on one
-    # engine and correct on the other — the worst shape a comparison can have.
+    # A bare date carries no zone; compared as it came, it is a TypeError.
     naive = await client.get(
         base, params={"last_fired_from": (now - timedelta(days=1)).replace(tzinfo=None).isoformat()}
     )

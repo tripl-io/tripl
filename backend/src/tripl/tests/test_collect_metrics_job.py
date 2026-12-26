@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.analyzers.event_generator import GenerationResult
+from tripl.jobs.catalog import COLLECT_METRICS
 from tripl.models.distribution_drift import DistributionDrift
 from tripl.models.event import Event
 from tripl.models.event_metric import EventMetric
@@ -929,9 +930,7 @@ def test_worker_lease_renewal_interval_is_below_lease_duration() -> None:
     assert config.heartbeat_seconds < config.lease_seconds
     # A worker is still counted as active after it misses two heartbeats.
     assert config.heartbeat_seconds * 3 <= _LIVE_WORKER_WINDOW.total_seconds()
-    assert metrics.COLLECT_METRICS_TIME_LIMIT_SECONDS > (
-        metrics.COLLECT_METRICS_SOFT_TIME_LIMIT_SECONDS
-    )
+    assert COLLECT_METRICS.time_limit > (COLLECT_METRICS.soft_time_limit)
 
 
 def test_collect_metrics_uses_configured_metrics_row_limit(

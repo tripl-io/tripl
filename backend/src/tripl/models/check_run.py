@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String
+from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Index, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from tripl.models.base import Base, TimestampMixin, UUIDMixin
@@ -63,10 +63,8 @@ class CheckRun(UUIDMixin, TimestampMixin, Base):
     is_current: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa.false())
     pipeline_url: Mapped[str | None] = mapped_column(String(2000), nullable=True)
     # What the CI said about when: they order two default-branch runs.
-    pipeline_created_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    committed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    pipeline_created_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    committed_at: Mapped[datetime | None] = mapped_column(nullable=True)
     strict: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa.false())
     calls_total: Mapped[int] = mapped_column(Integer)
     calls_ok: Mapped[int] = mapped_column(Integer)

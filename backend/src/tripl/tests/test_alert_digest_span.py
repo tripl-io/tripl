@@ -47,6 +47,7 @@ from tripl.tests._alert_digests import (
     _run_flush,
     _seed,
 )
+from tripl.tests._render_requests import render_request
 from tripl.worker.tasks import alerts_messages as am
 from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
 
@@ -290,7 +291,6 @@ def test_the_collection_path_buffers_the_span_too(
 
 def test_the_delivered_item_carries_the_peak_and_the_span(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     start = datetime(2026, 11, 26, 14, tzinfo=UTC)
     with sync_session_factory() as session:
@@ -307,7 +307,7 @@ def test_the_delivered_item_carries_the_peak_and_the_span(
                 actual=actual,
             )
 
-    result, _enqueued = _run_flush(monkeypatch, sync_session_factory)
+    result, _enqueued = _run_flush(sync_session_factory)
     assert result["deliveries"] == 1
 
     with sync_session_factory() as session:
@@ -323,7 +323,6 @@ def test_the_delivered_item_carries_the_peak_and_the_span(
 
 def test_a_one_bucket_incident_is_delivered_as_before(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     with sync_session_factory() as session:
         config, destination, rule, _event_type = _seed(
@@ -331,7 +330,7 @@ def test_a_one_bucket_incident_is_delivered_as_before(
         )
         _offer(session, config, destination, rule, bucket=_BUCKET, actual=300.0)
 
-    _run_flush(monkeypatch, sync_session_factory)
+    _run_flush(sync_session_factory)
 
     with sync_session_factory() as session:
         item = session.execute(select(AlertDeliveryItem)).scalars().one()
@@ -361,7 +360,6 @@ def test_an_immediate_delivery_leaves_the_span_empty(
 
 def test_the_headline_s_worst_is_ranked_by_the_peak(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A scope that peaked at +3900% and is back near +100% is still the worst.
 
@@ -385,7 +383,7 @@ def test_the_headline_s_worst_is_ranked_by_the_peak(
             scope_name="search_used",
         )
 
-    _run_flush(monkeypatch, sync_session_factory)
+    _run_flush(sync_session_factory)
 
     with sync_session_factory() as session:
         items = list(session.execute(select(AlertDeliveryItem)).scalars().all())
@@ -462,11 +460,14 @@ def _render(
         "scan_name": "App events",
         "project": Project(id=delivery.project_id, name="shop", slug="shop", description=""),
     }
-    text, _fmt = am._render_delivery_message(
-        **fixtures,
-        digest=True,
-        project_timezone=zone,
-        bucket_intervals={item.id: interval for item in items},
+    text = am._render_delivery_message(
+        render_request(
+            **fixtures,
+            digest=True,
+            project_timezone=zone,
+            bucket_intervals={item.id: interval for item in items},
+        ),
+        message_format,
     )
     return text.splitlines()
 

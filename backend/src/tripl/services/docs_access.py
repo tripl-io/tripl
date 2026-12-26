@@ -125,6 +125,11 @@ def scope_filter(project: Project, scope: DocScope) -> ColumnElement[bool]:
     return DocFile.organization_id == project.organization_id
 
 
+def any_scope_filter(project: Project) -> ColumnElement[bool]:
+    """Every note seen from ``project``: its own and its organization's."""
+    return or_(scope_filter(project, "project"), scope_filter(project, "organization"))
+
+
 # ── The rule, as SQL ──────────────────────────────────────────────────────────
 
 
@@ -430,7 +435,7 @@ async def record_break_glass(
         target_name=doc.path,
         project=project,
         payload={
-            "scope": "project" if doc.project_id is not None else "organization",
+            "scope": doc.scope,
             "path": doc.path,
             "read": what,
             "via_api_key": caller.via_api_key,

@@ -23,6 +23,8 @@ from tripl.core.adapters.measure_validator import (
 from tripl.core.bucketing import floor_to_bucket, to_utc
 from tripl.core.collection_progress import collection_progress_to
 from tripl.core.intervals import get_interval
+from tripl.jobs.catalog import COLLECT_FACT_METRICS_BATCH, COLLECT_METRIC_DEFINITIONS
+from tripl.jobs.queue import enqueue_now
 from tripl.metric_grid import MetricGrid, grid_population_filter, metric_grid_stmt, metric_grids
 from tripl.metric_monitoring import is_metric_monitored
 from tripl.models.data_source import DataSource
@@ -55,12 +57,9 @@ from tripl.schemas.metric_definition import (
     SqlMetricDefinition,
 )
 from tripl.services._alerting_destinations import drop_deleted_metric_from_rule_filters
-from tripl.services.data_source_scope import (
-    DATA_SOURCE_NOT_AVAILABLE,
-    data_source_out_of_project_scope,
-    project_organization_id,
-    scanning_project_ids_for,
-)
+from tripl.services._open_signals import latest_metric_anomalies
+from tripl.services.data_source_scope import load_project_data_source
+from tripl.services.fact_table_dependents import metric_fact_table_ids, metric_operands
 from tripl.services.metrics_service import (
     _get_project_recent_signal_window,
     _signal_from_anomaly,
@@ -69,7 +68,6 @@ from tripl.services.monitoring_utils import classify_signal_state, scan_interval
 from tripl.services.owner_membership import require_project_member_owners
 from tripl.services.project_lookup import resolve_project_id
 from tripl.services.search_service import reindex_main_branch
-from tripl.worker.queue import enqueue_now
 
 logger = logging.getLogger(__name__)
 
@@ -92,60 +90,6 @@ _PATTERN_CONDITION_OPERATORS = frozenset({"contains", "not_contains", "like", "n
 _BOOLEAN_CONDITION_OPERATORS = frozenset(
     {"eq", "ne", "in", "not_in", "is_null", "is_not_null", "is_true", "is_false"}
 )
-
-
-async def load_project_data_source(
-    session: AsyncSession, project_id: uuid.UUID, data_source_id: uuid.UUID
-) -> DataSource:
-    """Load a data source this project is allowed to point a metric at.
-
-    A ``sql`` metric's ``data_source_id`` selects the warehouse CREDENTIAL its
-    free-text SELECT runs under. This check used to be a bare existence test with
-    no project term, so an editor in project A could SAVE a metric against
-    project B's credential by supplying its UUID — and the catalog scheduler then ran
-    that query every five minutes, unattended, with nobody watching the result.
-    Preview is a request the user sees; this is not.
-
-    Consistent with ``scan_service._verify_data_source``, which fences a demo
-    source (``DEMO_DB_TYPES``) to its own demo project: a demo source carries its
-    demo project's ``project_id``, so the ownership rule below refuses it to every
-    other project.
-
-    WHAT IT REFUSES is :func:`data_source_out_of_project_scope`, the ownership
-    rule shared with the fact-table save and preview doors — see
-    ``services/data_source_scope`` for why ownership and not "bound by a
-    ``ScanConfig``", and for what that lets through. The short of it: a ``sql``
-    metric needs no scan at all, creating a scan config is owner-only, and this
-    check re-runs on every definition update, so a binding rule would 404 a
-    colour-only PATCH on a metrics-only warehouse.
-
-    Refusing by ownership still closes the hole the check was added for — an
-    editor supplying another project's data source UUID so the catalog scheduler runs
-    their free-text SELECT under it every five minutes, unattended.
-
-    WHAT THIS STILL DOES NOT COVER. It is a SAVE-time door, and rows written
-    before it existed walked in while it was open.
-    ``metric_collect._reject_foreign_data_source``, called from
-    ``metric_collect._collect_sql``, re-applies the same predicate to the stored
-    ``data_source_id`` before it opens the adapter, so a legacy
-    ``sql`` row now fails its collection loudly instead of running under a
-    foreign credential — but the row itself stays as saved until someone edits
-    it.
-
-    Returns the row so a caller that needs the credential does not re-query it.
-    """
-    # Both branches raise the SAME message on purpose — see DATA_SOURCE_NOT_AVAILABLE.
-    data_source = await session.get(DataSource, data_source_id)
-    if data_source is None:
-        raise HTTPException(status_code=404, detail=DATA_SOURCE_NOT_AVAILABLE)
-    if data_source_out_of_project_scope(
-        data_source,
-        project_id=project_id,
-        project_organization_id=await project_organization_id(session, project_id),
-        scanning_project_ids=await scanning_project_ids_for(session, data_source),
-    ):
-        raise HTTPException(status_code=404, detail=DATA_SOURCE_NOT_AVAILABLE)
-    return data_source
 
 
 async def _verify_composition_refs(
@@ -461,19 +405,14 @@ def _persisted_fact_table_id(metric: MetricDefinition) -> uuid.UUID | None:
     Single operand: the metric's own column. Ratio: the numerator's table out of
     ``config`` (the denominator must match it whenever breakdowns exist).
     """
-    if metric.fact_table_id is not None:
-        return metric.fact_table_id
-    config = metric.config if isinstance(metric.config, Mapping) else {}
-    numerator = config.get("numerator")
-    if not isinstance(numerator, Mapping):
-        return None
-    raw_id = numerator.get("fact_table_id")
-    if raw_id is None:
-        return None
-    try:
-        return raw_id if isinstance(raw_id, uuid.UUID) else uuid.UUID(str(raw_id))
-    except ValueError:
-        return None
+    return next(
+        (
+            table_id
+            for role, table_id, _operand in metric_operands(metric)
+            if table_id is not None and role != "denominator"
+        ),
+        None,
+    )
 
 
 # The ``MetricDefinitionUpdate`` fields that change which columns a metric's
@@ -699,7 +638,7 @@ async def _fact_table_reader_ids(
         .scalars()
         .all()
     )
-    return [metric.id for metric in fact_metrics if fact_table_id in _metric_fact_table_ids(metric)]
+    return [metric.id for metric in fact_metrics if fact_table_id in metric_fact_table_ids(metric)]
 
 
 async def list_metric_definitions(
@@ -743,7 +682,7 @@ async def list_metric_definitions(
     # "Used by" on the fact tables list opens the catalog narrowed to the
     # metrics that read one table (F7). A ratio's denominator table lives only
     # in ``config`` JSON, so the reader set is decided the way the list's own
-    # ``metric_count`` decides it — ``_metric_fact_table_ids`` over the
+    # ``metric_count`` decides it — ``metric_fact_table_ids`` over the
     # project's fact metrics — and then narrows both queries by id, so the
     # count and the Used-by number always agree.
     if fact_table_id is not None:
@@ -842,48 +781,6 @@ async def _load_latest_values(
     return result
 
 
-async def _load_latest_metric_anomalies(
-    session: AsyncSession,
-    metric_ids: list[uuid.UUID],
-) -> dict[uuid.UUID, MetricAnomaly]:
-    """One batched query for the latest unplanned anomaly per metric.
-
-    Catalog-metric anomalies live in ``MetricAnomaly`` under
-    ``scope_type = 'metric'`` and ``scope_ref = str(metric_definition_id)``
-    (the ``MetricScopeType.metric`` scope). Both columns
-    are matched so a foreign-scope row reusing the same UUID cannot leak in.
-    """
-    if not metric_ids:
-        return {}
-    scope_refs = [str(metric_id) for metric_id in metric_ids]
-    by_ref = {str(metric_id): metric_id for metric_id in metric_ids}
-    ranked = (
-        select(
-            MetricAnomaly.id.label("id"),
-            func.row_number()
-            .over(
-                partition_by=MetricAnomaly.scope_ref,
-                order_by=(MetricAnomaly.bucket.desc(), MetricAnomaly.id.desc()),
-            )
-            .label("rn"),
-        )
-        .where(
-            MetricAnomaly.scope_type == MetricScopeType.metric.value,
-            MetricAnomaly.scope_ref.in_(scope_refs),
-            MetricAnomaly.planned_event_id.is_(None),
-        )
-        .subquery()
-    )
-    rows = (
-        await session.execute(
-            select(MetricAnomaly).join(
-                ranked, and_(ranked.c.id == MetricAnomaly.id, ranked.c.rn == 1)
-            )
-        )
-    ).scalars()
-    return {by_ref[anomaly.scope_ref]: anomaly for anomaly in rows}
-
-
 async def _build_list_enrichment(
     session: AsyncSession,
     metrics: list[MetricDefinition],
@@ -915,7 +812,7 @@ async def _build_list_enrichment(
     # place, so a row here reporting an open signal off those leftovers made the
     # metrics list disagree with the Anomalies page and the badge the moment the
     # metric was archived or switched off.
-    latest_anomalies = await _load_latest_metric_anomalies(
+    latest_anomalies = await latest_metric_anomalies(
         session,
         [metric.id for metric in metrics if is_metric_monitored(metric)],
     )
@@ -1593,18 +1490,12 @@ async def _dispatch_metric_collection(
     organization_id: uuid.UUID | None = None,
 ) -> str | None:
     """Enqueue the per-kind collection task and return its job id (if any)."""
-    # Imported here to avoid circular imports at module level.
-    from tripl.worker.tasks.metrics.metric_collect import (
-        collect_fact_metrics_batch,
-        collect_metric_definitions,
-    )
-
     window_from = window[0].isoformat() if window is not None else None
     window_to = window[1].isoformat() if window is not None else None
     if kind is MetricKind.fact:
         metric_ids = fact_metric_ids or [metric_id]
         enqueued = await enqueue_now(
-            collect_fact_metrics_batch,
+            COLLECT_FACT_METRICS_BATCH,
             [str(item) for item in metric_ids],
             window_from,
             window_to,
@@ -1615,7 +1506,7 @@ async def _dispatch_metric_collection(
         )
     else:
         enqueued = await enqueue_now(
-            collect_metric_definitions,
+            COLLECT_METRIC_DEFINITIONS,
             str(metric_id),
             window_from,
             window_to,
@@ -1623,34 +1514,7 @@ async def _dispatch_metric_collection(
             window is not None,
             organization_id=organization_id,
         )
-    return getattr(enqueued, "id", None)
-
-
-def _metric_fact_table_ids(metric: MetricDefinition) -> set[uuid.UUID]:
-    """Every fact table read by one fact metric, including both ratio operands."""
-    kind = metric.kind if isinstance(metric.kind, MetricKind) else MetricKind(metric.kind)
-    if kind is not MetricKind.fact:
-        return set()
-
-    ids: set[uuid.UUID] = set()
-    if metric.fact_table_id is not None:
-        ids.add(metric.fact_table_id)
-    config = metric.config if isinstance(metric.config, Mapping) else {}
-    for role in ("numerator", "denominator"):
-        raw = config.get(role)
-        if not isinstance(raw, Mapping):
-            continue
-        raw_id = raw.get("fact_table_id")
-        if raw_id is None:
-            continue
-        try:
-            ids.add(uuid.UUID(str(raw_id)))
-        except ValueError:
-            # Persisted config is defensively parsed by the worker, which will
-            # stamp the metric error. Dependency discovery must not turn a valid
-            # clicked metric into an API 500 because a sibling row is corrupt.
-            continue
-    return ids
+    return enqueued.id
 
 
 async def _fact_collection_group(
@@ -1686,12 +1550,12 @@ async def _fact_collection_group(
     )
     metrics_by_table: dict[uuid.UUID, list[MetricDefinition]] = {}
     for candidate in active:
-        for table_id in _metric_fact_table_ids(candidate):
+        for table_id in metric_fact_table_ids(candidate):
             metrics_by_table.setdefault(table_id, []).append(candidate)
 
     selected: dict[uuid.UUID, MetricDefinition] = {clicked.id: clicked}
     # Sorted throughout so an over-large graph truncates the same way every time.
-    pending_tables = deque(sorted(_metric_fact_table_ids(clicked), key=str))
+    pending_tables = deque(sorted(metric_fact_table_ids(clicked), key=str))
     reached_tables = set(pending_tables)
     truncated = False
     while pending_tables and not truncated:
@@ -1706,7 +1570,7 @@ async def _fact_collection_group(
                 truncated = True
                 break
             selected[candidate.id] = candidate
-            for next_table in sorted(_metric_fact_table_ids(candidate), key=str):
+            for next_table in sorted(metric_fact_table_ids(candidate), key=str):
                 if next_table not in reached_tables:
                     reached_tables.add(next_table)
                     pending_tables.append(next_table)

@@ -3,10 +3,10 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, Float, ForeignKey, Index, UniqueConstraint, func, text
+from sqlalchemy import Float, ForeignKey, Index, UniqueConstraint, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from tripl.models.base import Base, UtcDateTime, UUIDMixin
+from tripl.models.base import Base, UUIDMixin
 
 
 class MetricValue(UUIDMixin, Base):
@@ -45,9 +45,6 @@ class MetricValue(UUIDMixin, Base):
         ForeignKey("scan_configs.id", ondelete="CASCADE"),
         nullable=True,
     )
-    bucket: Mapped[datetime] = mapped_column(UtcDateTime())
+    bucket: Mapped[datetime]
     value: Mapped[float] = mapped_column(Float)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        server_default=func.now(),
-    )
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())

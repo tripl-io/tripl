@@ -240,7 +240,7 @@ that forks `WORKER_CONCURRENCY` child processes (default 4, with
 `WORKER_MAX_WAREHOUSE_PER_ORG` capping concurrent warehouse tasks per
 organization via advisory locks). Each child opens one shared sync SQLAlchemy
 engine + connection pool on first use (see
-[`worker/db.py`](https://github.com/tripl-io/tripl/blob/main/backend/src/tripl/worker/db.py)).
+[`jobs/db.py`](https://github.com/tripl-io/tripl/blob/main/backend/src/tripl/jobs/db.py)).
 The periodic scheduler is coordinated with a database lease in
 `worker_schedules`, so scaling `worker` replicas never duplicates scheduled
 ticks:

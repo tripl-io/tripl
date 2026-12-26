@@ -134,17 +134,21 @@ def test_format_metric_alert_value_percent_rules() -> None:
 
 def test_metric_scope_percent_item_renders_scaled_values() -> None:
     from tripl.alert_templates import get_default_items_template, render_alert_template
-    from tripl.worker.tasks.alerts_messages import _build_item_template_context
+    from tripl.worker.tasks.alerts_messages import ItemFacts, _build_item_template_context
 
     item = _metric_scope_delivery_item(actual=0.08, expected=0.04, delta=0.04)
-    context = _build_item_template_context(item, message_format="plain", metric_unit="%")
+    context = _build_item_template_context(
+        item, message_format="plain", facts=ItemFacts(metric_unit="%")
+    )
     rendered = render_alert_template(get_default_items_template("plain"), context)
     assert "actual=8%" in rendered
     assert "expected=4%" in rendered
     assert "delta=4% (100.0%)" in rendered
 
     fractional = _metric_scope_delivery_item(actual=0.083, expected=0.04, delta=0.043)
-    context = _build_item_template_context(fractional, message_format="plain", metric_unit="%")
+    context = _build_item_template_context(
+        fractional, message_format="plain", facts=ItemFacts(metric_unit="%")
+    )
     rendered = render_alert_template(get_default_items_template("plain"), context)
     assert "actual=8.3%" in rendered
     assert "delta=4.3% (100.0%)" in rendered
@@ -153,14 +157,16 @@ def test_metric_scope_percent_item_renders_scaled_values() -> None:
 def test_metric_scope_non_percent_and_event_items_render_unchanged() -> None:
     """Regression: only unit='%' opts in — other units and scopes stay raw."""
     from tripl.alert_templates import get_default_items_template, render_alert_template
-    from tripl.worker.tasks.alerts_messages import _build_item_template_context
+    from tripl.worker.tasks.alerts_messages import ItemFacts, _build_item_template_context
 
     template = get_default_items_template("plain")
     item = _metric_scope_delivery_item(actual=12.0, expected=4.0, delta=8.0)
     for unit in (None, "users", "ms"):
         rendered = render_alert_template(
             template,
-            _build_item_template_context(item, message_format="plain", metric_unit=unit),
+            _build_item_template_context(
+                item, message_format="plain", facts=ItemFacts(metric_unit=unit)
+            ),
         )
         assert "actual=12" in rendered
         assert "expected=4," in rendered

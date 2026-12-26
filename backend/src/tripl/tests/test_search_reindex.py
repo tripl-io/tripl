@@ -20,8 +20,9 @@ from unittest.mock import AsyncMock, MagicMock
 
 from sqlalchemy.pool import NullPool
 
+from tripl.jobs.db import set_worker_session_factory
+from tripl.worker import db as worker_db
 from tripl.worker import search_reindex
-from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks import search as search_tasks
 
 
@@ -63,8 +64,8 @@ def _patch_async_deps(monkeypatch):
 
     reindex = AsyncMock(return_value=1)
 
-    monkeypatch.setattr(search_reindex, "create_async_engine", fake_create_async_engine)
-    monkeypatch.setattr(search_reindex, "async_sessionmaker", fake_async_sessionmaker)
+    monkeypatch.setattr(worker_db, "create_async_engine", fake_create_async_engine)
+    monkeypatch.setattr(worker_db, "async_sessionmaker", fake_async_sessionmaker)
     monkeypatch.setattr(search_reindex, "reindex_project_branch", reindex)
     return created, reindex
 
@@ -97,6 +98,29 @@ def test_non_postgresql_bind_short_circuits_without_touching_async(monkeypatch) 
     assert created == [], "no async engine should be built for non-postgresql binds"
     assert reindex.await_count == 0
     session.get.assert_not_called()
+
+
+def test_a_failed_reindex_is_logged_and_never_raised(monkeypatch) -> None:
+    created, reindex = _patch_async_deps(monkeypatch)
+    reindex.side_effect = RuntimeError("no such table")
+
+    search_reindex.reindex_main_branch_from_worker(
+        _fake_pg_session(MagicMock(slug="demo"), uuid.uuid4()), uuid.uuid4()
+    )
+
+    assert reindex.await_count == 1
+    assert [engine.disposed for engine in created] == [True]
+
+
+async def test_inside_a_running_event_loop_the_reindex_is_left_to_the_caller(monkeypatch) -> None:
+    created, reindex = _patch_async_deps(monkeypatch)
+
+    search_reindex.reindex_main_branch_from_worker(
+        _fake_pg_session(MagicMock(slug="demo"), uuid.uuid4()), uuid.uuid4()
+    )
+
+    assert created == []
+    assert reindex.await_count == 0
 
 
 def test_reindex_search_branch_task_parses_its_ids_and_closes_its_session(monkeypatch) -> None:

@@ -31,6 +31,7 @@ from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
 from tripl.services.alert_owner_routing import OWNER_EMAIL_REASON, build_owner_email
 from tripl.tests._alert_messages import _assert_strict_markdownv2
+from tripl.tests._render_requests import render_request
 from tripl.worker.tasks import alert_digest_send
 from tripl.worker.tasks import alerts_messages as am
 
@@ -100,14 +101,17 @@ def _render(
     )
     delivery.items = items
     project = Project(id=delivery.project_id, name=project_name, slug="shop", description="")
-    text, _fmt = am._render_delivery_message(
-        delivery,
-        destination=destination,
-        rule=rule,
-        scan_name="Production events",
-        project=project,
-        digest=digest,
-        project_timezone="UTC",
+    text = am._render_delivery_message(
+        render_request(
+            delivery,
+            destination=destination,
+            rule=rule,
+            scan_name="Production events",
+            project=project,
+            digest=digest,
+            project_timezone="UTC",
+        ),
+        message_format,
     )
     return text
 

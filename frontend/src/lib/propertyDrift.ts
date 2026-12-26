@@ -140,7 +140,7 @@ export function typeChangeSentence(drift: PropertyDrift): string {
 
 /**
  * The observed types a property type admits besides its own. Mirrors the
- * backend's `_ALSO_ADMITS` (`core/property_drift.py`), which refuses the
+ * backend's `_ALSO_ADMITS` (`core/property_schema.py`), which refuses the
  * Accept this disables.
  */
 const ALSO_ADMITS: Partial<Record<string, readonly string[]>> = {

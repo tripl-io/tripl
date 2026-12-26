@@ -70,12 +70,3 @@ def test_other_columns_are_untouched() -> None:
         row_count=1,
     )
     assert fold_json_properties([row], ["payload"]) == ([row], {})
-
-
-def test_folding_two_events_keeps_the_higher_measured_rate() -> None:
-    from tripl.core.analyzers._event_generator_merge import _fold_presence
-
-    assert _fold_presence(None, 0.4) == 0.4
-    assert _fold_presence(0.4, None) == 0.4
-    assert _fold_presence(0.4, 0.9) == 0.9
-    assert _fold_presence(None, None) is None

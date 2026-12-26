@@ -1,7 +1,7 @@
 """Background worker application loader and Community schedule table.
 
 Only this module (and tests that inspect
-the full registry) imports the 24 task modules; task modules themselves only
+the full registry) imports the task modules; task modules themselves only
 import the leaf ``tripl.worker.registry``.
 """
 
@@ -12,11 +12,39 @@ import logging
 
 from tripl import extensions, tenancy
 from tripl.crypto import check_cipher
+from tripl.jobs.catalog import (
+    CHECK_DEPRECATED_SUNSET_EVENTS,
+    CHECK_LIFECYCLE_FINDINGS,
+    CHECK_METRIC_DEFINITIONS_DUE,
+    CHECK_METRICS_DUE,
+    CLEANUP_CHECK_RUNS,
+    CLEANUP_DISTRIBUTION_DRIFTS,
+    CLEANUP_SCAN_JOBS,
+    CLEANUP_SCHEMA_DRIFTS,
+    FLUSH_DUE_ALERT_DIGESTS,
+    PRUNE_DEMO_HISTORY,
+    REINDEX_STALE_SEARCH_DOCUMENTS,
+    REQUEUE_STRANDED_ALERT_DELIVERIES,
+    REQUEUE_STRANDED_ANOMALY_DRY_RUNS,
+    REQUEUE_STRANDED_ORG_DELETIONS,
+    REQUEUE_STRANDED_SEARCH_EMBEDDINGS,
+    SEND_NOTIFICATION_DIGEST,
+    SEND_NOTIFICATION_EMAILS,
+    SEND_REVIEW_REMINDERS,
+    SEND_TELEMETRY,
+    SEND_WEEKLY_PLAN_DIGEST,
+    SNAPSHOT_PROJECT_HEALTH,
+    SWEEP_ORPHAN_PHOTO_BLOBS,
+    SWEEP_OVERDUE_SOURCES,
+    SYNC_HOLIDAY_CALENDARS,
+    SYNC_IMPLEMENTATION_TICKETS,
+    WRITE_DEMO_WAREHOUSE,
+)
+from tripl.jobs.schedules import CronSchedule, ScheduleEntry
 from tripl.logging_config import configure_logging
 from tripl.observability.tracing import setup_worker_tracing
 from tripl.services.app_settings_service import apply_startup_service_overrides
 from tripl.worker.registry import TASKS, TaskHandle
-from tripl.worker.schedules import CronSchedule, ScheduleEntry
 
 logger = logging.getLogger(__name__)
 
@@ -50,179 +78,152 @@ TASK_MODULES: tuple[str, ...] = (
 COMMUNITY_SCHEDULES: tuple[ScheduleEntry, ...] = (
     ScheduleEntry(
         name="check-metrics-due",
-        task="tripl.worker.tasks.metrics.check_metrics_due",
+        task=CHECK_METRICS_DUE,
         schedule=CronSchedule(minute="*/5"),
         expires_seconds=5 * 60,
-        catchup="skip",
     ),
     ScheduleEntry(
         name="check-metric-definitions-due",
-        task="tripl.worker.tasks.metrics.check_metric_definitions_due",
+        task=CHECK_METRIC_DEFINITIONS_DUE,
         schedule=CronSchedule(minute="*/5"),
         expires_seconds=5 * 60,
-        catchup="skip",
     ),
     ScheduleEntry(
         name="cleanup-schema-drifts",
-        task="tripl.worker.tasks.maintenance.cleanup_schema_drifts",
+        task=CLEANUP_SCHEMA_DRIFTS,
         schedule=CronSchedule(hour=3, minute=0),
-        catchup="coalesce_one",
     ),
     ScheduleEntry(
         name="cleanup-scan-jobs",
-        task="tripl.worker.tasks.maintenance.cleanup_scan_jobs",
+        task=CLEANUP_SCAN_JOBS,
         schedule=CronSchedule(hour=4, minute=0),
-        catchup="coalesce_one",
     ),
     ScheduleEntry(
         name="cleanup-check-runs",
-        task="tripl.worker.tasks.maintenance.cleanup_check_runs",
+        task=CLEANUP_CHECK_RUNS,
         schedule=CronSchedule(hour=4, minute=30),
-        catchup="coalesce_one",
     ),
     ScheduleEntry(
         name="cleanup-distribution-drifts",
-        task="tripl.worker.tasks.maintenance.cleanup_distribution_drifts",
+        task=CLEANUP_DISTRIBUTION_DRIFTS,
         schedule=CronSchedule(hour=5, minute=0),
-        catchup="coalesce_one",
     ),
     ScheduleEntry(
         name="sweep-orphan-photo-blobs",
-        task="tripl.worker.tasks.maintenance.sweep_orphan_photo_blobs",
+        task=SWEEP_ORPHAN_PHOTO_BLOBS,
         schedule=CronSchedule(hour=5, minute=30),
-        catchup="coalesce_one",
     ),
     ScheduleEntry(
         name="requeue-stranded-alert-deliveries",
-        task="tripl.worker.tasks.maintenance.requeue_stranded_alert_deliveries",
+        task=REQUEUE_STRANDED_ALERT_DELIVERIES,
         schedule=CronSchedule(minute="*/5"),
         expires_seconds=5 * 60,
-        catchup="skip",
     ),
     ScheduleEntry(
         name="requeue-stranded-org-deletions",
-        task="tripl.worker.tasks.org_delete.requeue_stranded_org_deletions",
+        task=REQUEUE_STRANDED_ORG_DELETIONS,
         schedule=CronSchedule(minute=17),
         expires_seconds=60 * 60,
-        catchup="skip",
     ),
     ScheduleEntry(
         name="sync-holiday-calendars",
-        task="tripl.worker.tasks.holiday_calendar.sync_holiday_calendars",
+        task=SYNC_HOLIDAY_CALENDARS,
         schedule=CronSchedule(minute=17, hour=2),
-        catchup="coalesce_one",
     ),
     ScheduleEntry(
         name="send-weekly-plan-digest",
-        task="tripl.worker.tasks.alerts.send_weekly_plan_digest",
+        task=SEND_WEEKLY_PLAN_DIGEST,
         schedule=CronSchedule(day_of_week=1, hour=8, minute=0),
-        catchup="coalesce_one",
     ),
     ScheduleEntry(
         name="check-deprecated-sunset-events",
-        task="tripl.worker.tasks.alerts.check_deprecated_sunset_events",
+        task=CHECK_DEPRECATED_SUNSET_EVENTS,
         schedule=CronSchedule(hour=6, minute=0),
-        catchup="coalesce_one",
     ),
     ScheduleEntry(
         name="check-lifecycle-findings",
-        task="tripl.worker.tasks.lifecycle.check_lifecycle_findings",
+        task=CHECK_LIFECYCLE_FINDINGS,
         schedule=CronSchedule(hour=5, minute=45),
-        catchup="coalesce_one",
     ),
     ScheduleEntry(
         name="send-telemetry",
-        task="tripl.worker.tasks.telemetry.send_telemetry",
+        task=SEND_TELEMETRY,
         schedule=CronSchedule(hour=7, minute=13),
-        catchup="coalesce_one",
     ),
     ScheduleEntry(
         name="snapshot-project-health",
-        task="tripl.worker.tasks.health.snapshot_project_health",
+        task=SNAPSHOT_PROJECT_HEALTH,
         schedule=CronSchedule(hour=5, minute=55),
-        catchup="coalesce_one",
     ),
     ScheduleEntry(
         name="sync-implementation-tickets",
-        task="tripl.worker.tasks.implementation_tickets.sync_implementation_tickets",
+        task=SYNC_IMPLEMENTATION_TICKETS,
         schedule=CronSchedule(minute="*/5"),
         expires_seconds=5 * 60,
-        catchup="skip",
     ),
     ScheduleEntry(
         name="reindex-stale-search-documents",
-        task="tripl.worker.tasks.search.reindex_stale_search_documents",
+        task=REINDEX_STALE_SEARCH_DOCUMENTS,
         schedule=CronSchedule(minute="*/10"),
         expires_seconds=10 * 60,
-        catchup="skip",
     ),
     ScheduleEntry(
         name="requeue-stranded-search-embeddings",
-        task="tripl.worker.tasks.search.requeue_stranded_search_embeddings",
+        task=REQUEUE_STRANDED_SEARCH_EMBEDDINGS,
         schedule=CronSchedule(minute="*/15"),
         expires_seconds=15 * 60,
-        catchup="skip",
     ),
     ScheduleEntry(
         name="flush-due-alert-digests",
-        task="tripl.worker.tasks.alert_flush.flush_due_alert_digests",
+        task=FLUSH_DUE_ALERT_DIGESTS,
         schedule=CronSchedule(minute="*"),
         expires_seconds=60,
-        catchup="skip",
     ),
     ScheduleEntry(
         name="sweep-overdue-sources",
-        task="tripl.worker.tasks.metrics.sweep_overdue_sources",
+        task=SWEEP_OVERDUE_SOURCES,
         schedule=CronSchedule(minute="*/15"),
         expires_seconds=15 * 60,
-        catchup="skip",
     ),
     ScheduleEntry(
         name="prune-demo-history",
-        task="tripl.worker.tasks.demo_runtime.prune_demo_history",
+        task=PRUNE_DEMO_HISTORY,
         schedule=CronSchedule(minute=17, hour=3),
-        catchup="coalesce_one",
     ),
     ScheduleEntry(
         name="write-demo-warehouse",
-        task="tripl.worker.tasks.demo_warehouse.write_demo_warehouse",
+        task=WRITE_DEMO_WAREHOUSE,
         schedule=CronSchedule(minute="*/5"),
         expires_seconds=5 * 60,
-        catchup="skip",
     ),
     ScheduleEntry(
         name="requeue-stranded-anomaly-dry-runs",
-        task="tripl.worker.tasks.metrics.dry_run.requeue_stranded_anomaly_dry_runs",
+        task=REQUEUE_STRANDED_ANOMALY_DRY_RUNS,
         schedule=CronSchedule(minute="*/5"),
         expires_seconds=5 * 60,
-        catchup="skip",
     ),
     ScheduleEntry(
         name="send-instant-notification-emails",
-        task="tripl.worker.tasks.notification_email.send_notification_emails",
+        task=SEND_NOTIFICATION_EMAILS,
         schedule=CronSchedule(minute="*"),
         expires_seconds=60,
-        catchup="skip",
     ),
     ScheduleEntry(
         name="send-branch-review-reminders",
-        task="tripl.worker.tasks.review_reminders.send_review_reminders",
+        task=SEND_REVIEW_REMINDERS,
         schedule=CronSchedule(hour=6, minute=50),
-        catchup="coalesce_one",
     ),
     ScheduleEntry(
         name="send-notification-digest-daily",
-        task="tripl.worker.tasks.notification_email.send_notification_digest",
+        task=SEND_NOTIFICATION_DIGEST,
         schedule=CronSchedule(hour=7, minute=0),
         args=("daily",),
-        catchup="coalesce_one",
     ),
     ScheduleEntry(
         name="send-notification-digest-weekly",
-        task="tripl.worker.tasks.notification_email.send_notification_digest",
+        task=SEND_NOTIFICATION_DIGEST,
         schedule=CronSchedule(day_of_week=1, hour=7, minute=15),
         args=("weekly",),
-        catchup="coalesce_one",
     ),
 )
 

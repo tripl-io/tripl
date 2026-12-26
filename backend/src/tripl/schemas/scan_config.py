@@ -1,8 +1,16 @@
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    Field,
+    ValidationInfo,
+    computed_field,
+    field_validator,
+    model_validator,
+)
 
 from tripl.core.adapters.measure_validator import validate_select_sql_safety
 from tripl.core.bucketing import to_utc
@@ -139,11 +147,59 @@ def _apply_preset_to_model(model: BaseModel) -> None:
         setattr(model, key, value)
 
 
+def _normalize_scalar_columns(value: list[str], info: ValidationInfo) -> list[str]:
+    """Trim and dedupe a breakdown / distribution-drift selection.
+
+    An entry is a scalar column or a property: ``<json_column>.<path>``, the
+    ``json_value_paths`` format (F23, #306). A property must follow the path
+    grammar every adapter extracts safely, and at most ``MAX_PROPERTY_FIELDS``
+    of them may be listed, since each one parses the JSON document per row.
+    """
+    normalized: list[str] = []
+    seen: set[str] = set()
+    properties = 0
+    for item in value:
+        column = item.strip()
+        if not column:
+            continue
+        try:
+            is_property = split_property_field(column) is not None
+        except ValueError as exc:
+            raise ValueError(f"{info.field_name}: {exc}") from exc
+        if column in seen:
+            continue
+        if is_property:
+            properties += 1
+            if properties > MAX_PROPERTY_FIELDS:
+                raise ValueError(
+                    f"{info.field_name} can list at most {MAX_PROPERTY_FIELDS} properties"
+                )
+        normalized.append(column)
+        seen.add(column)
+    return normalized
+
+
+def _normalize_json_value_paths(value: list[str]) -> list[str]:
+    normalized = normalize_json_value_paths(value)
+    if set(value) - set(normalized):
+        raise ValueError("json_value_paths must use <json_column>.<nested.path> format")
+    return normalized
+
+
+# The request fields of every scan body: create, patch, preview and dry run.
+# ``SafeSelect`` is the one gate free-text SQL passes before it runs against a
+# stored credential.
+SafeSelect = Annotated[str, Field(min_length=1), AfterValidator(validate_select_sql_safety)]
+JsonValuePaths = Annotated[list[str], AfterValidator(_normalize_json_value_paths)]
+JsonStringColumns = Annotated[list[str], AfterValidator(normalize_json_string_columns)]
+ScalarColumns = Annotated[list[str], AfterValidator(_normalize_scalar_columns)]
+
+
 class ScanConfigCreate(BaseModel):
     data_source_id: uuid.UUID
     event_type_id: uuid.UUID | None = None
     name: str = Field(min_length=1, max_length=255)
-    base_query: str = Field(min_length=1)
+    base_query: SafeSelect
     event_type_column: str | None = Field(None, max_length=255)
     time_column: str | None = Field(None, max_length=255)
     # Bounded to the width of ``scan_configs.event_name_format`` (String(500)).
@@ -152,7 +208,7 @@ class ScanConfigCreate(BaseModel):
     # INSERT as a Postgres StringDataRightTruncation — a generic 500 for a body
     # this layer had already accepted.
     event_name_format: str | None = Field(None, max_length=500)
-    json_value_paths: list[str] = Field(default_factory=list)
+    json_value_paths: JsonValuePaths = Field(default_factory=list)
     event_group_rules: list[EventGroupRule] = Field(default_factory=list)
     # "event_properties": names come from ``event_name_column`` and every key of
     # ``properties_column`` is catalogued as a property; the name format, JSON
@@ -163,10 +219,10 @@ class ScanConfigCreate(BaseModel):
     properties_column: str | None = Field(default=None, min_length=1, max_length=255)
     # String (ClickHouse) / STRING (BigQuery) columns to parse as JSON, so their
     # keys become properties like a JSON column's (``core.json_string_columns``).
-    json_string_columns: list[str] = Field(default_factory=list)
-    metric_breakdown_columns: list[str] = Field(default_factory=list)
+    json_string_columns: JsonStringColumns = Field(default_factory=list)
+    metric_breakdown_columns: ScalarColumns = Field(default_factory=list)
     metric_breakdown_values_limit: int | None = Field(default=None, ge=1, le=INT32_MAX)
-    distribution_drift_fields: list[str] = Field(default_factory=list)
+    distribution_drift_fields: ScalarColumns = Field(default_factory=list)
     cardinality_threshold: int = Field(default=100, ge=1, le=INT32_MAX)
     interval: ScanInterval | None = None
     replay_chunk_interval: ScanInterval | None = None
@@ -185,41 +241,6 @@ class ScanConfigCreate(BaseModel):
     _validate_prerelease_pattern = field_validator("app_version_prerelease_pattern")(
         validate_prerelease_pattern
     )
-
-    @field_validator("base_query")
-    @classmethod
-    def validate_base_query(cls, value: str) -> str:
-        return validate_select_sql_safety(value)
-
-    @field_validator("json_value_paths")
-    @classmethod
-    def validate_json_value_paths(cls, value: list[str]) -> list[str]:
-        normalized = normalize_json_value_paths(value)
-        invalid = sorted(set(value) - set(normalized))
-        if invalid:
-            raise ValueError("json_value_paths must use <json_column>.<nested.path> format")
-        return normalized
-
-    @field_validator("json_string_columns")
-    @classmethod
-    def validate_json_string_columns(cls, value: list[str]) -> list[str]:
-        return normalize_json_string_columns(value)
-
-    @field_validator("metric_breakdown_columns")
-    @classmethod
-    def validate_metric_breakdown_columns(cls, value: list[str]) -> list[str]:
-        return _normalize_scalar_columns(
-            value,
-            field_name="metric_breakdown_columns",
-        )
-
-    @field_validator("distribution_drift_fields")
-    @classmethod
-    def validate_distribution_drift_fields(cls, value: list[str]) -> list[str]:
-        return _normalize_scalar_columns(
-            value,
-            field_name="distribution_drift_fields",
-        )
 
     @model_validator(mode="after")
     def validate_monitoring_selection(self) -> ScanConfigCreate:
@@ -250,36 +271,6 @@ class ScanConfigCreate(BaseModel):
         return self
 
 
-def _normalize_scalar_columns(value: list[str], *, field_name: str) -> list[str]:
-    """Trim and dedupe a breakdown / distribution-drift selection.
-
-    An entry is a scalar column or a property: ``<json_column>.<path>``, the
-    ``json_value_paths`` format (F23, #306). A property must follow the path
-    grammar every adapter extracts safely, and at most ``MAX_PROPERTY_FIELDS``
-    of them may be listed, since each one parses the JSON document per row.
-    """
-    normalized: list[str] = []
-    seen: set[str] = set()
-    properties = 0
-    for item in value:
-        column = item.strip()
-        if not column:
-            continue
-        try:
-            is_property = split_property_field(column) is not None
-        except ValueError as exc:
-            raise ValueError(f"{field_name}: {exc}") from exc
-        if column in seen:
-            continue
-        if is_property:
-            properties += 1
-            if properties > MAX_PROPERTY_FIELDS:
-                raise ValueError(f"{field_name} can list at most {MAX_PROPERTY_FIELDS} properties")
-        normalized.append(column)
-        seen.add(column)
-    return normalized
-
-
 # The update fields whose ScanConfig column is NOT NULL, so an explicit ``null``
 # is a 422 naming the field and not a DB-level 500 out of
 # ``update_scan_config``'s generic ``setattr`` loop — see
@@ -305,21 +296,21 @@ _SCAN_CONFIG_NOT_NULL_UPDATE_FIELDS = frozenset(
 class ScanConfigUpdate(BaseModel):
     event_type_id: uuid.UUID | None = None
     name: str | None = Field(None, min_length=1, max_length=255)
-    base_query: str | None = Field(None, min_length=1)
+    base_query: SafeSelect | None = None
     event_type_column: str | None = Field(None, max_length=255)
     time_column: str | None = Field(None, max_length=255)
     # Same bound as on create: the PATCH writes the same column.
     event_name_format: str | None = Field(None, max_length=500)
-    json_value_paths: list[str] | None = None
+    json_value_paths: JsonValuePaths | None = None
     event_group_rules: list[EventGroupRule] | None = None
     # Checked by ``scan_service.update_scan_config`` on the merged config.
     setup_preset: ScanSetupPreset | None = None
     event_name_column: str | None = Field(default=None, max_length=255)
     properties_column: str | None = Field(default=None, max_length=255)
-    json_string_columns: list[str] | None = None
-    metric_breakdown_columns: list[str] | None = None
+    json_string_columns: JsonStringColumns | None = None
+    metric_breakdown_columns: ScalarColumns | None = None
     metric_breakdown_values_limit: int | None = Field(default=None, ge=1, le=INT32_MAX)
-    distribution_drift_fields: list[str] | None = None
+    distribution_drift_fields: ScalarColumns | None = None
     cardinality_threshold: int | None = Field(None, ge=1, le=INT32_MAX)
     interval: ScanInterval | None = None
     replay_chunk_interval: ScanInterval | None = None
@@ -340,41 +331,6 @@ class ScanConfigUpdate(BaseModel):
     @classmethod
     def _reject_explicit_nulls(cls, data: object) -> object:
         return reject_explicit_nulls(data, _SCAN_CONFIG_NOT_NULL_UPDATE_FIELDS)
-
-    @field_validator("base_query")
-    @classmethod
-    def validate_base_query(cls, value: str | None) -> str | None:
-        return value if value is None else validate_select_sql_safety(value)
-
-    @field_validator("json_value_paths")
-    @classmethod
-    def validate_json_value_paths(cls, value: list[str] | None) -> list[str] | None:
-        if value is None:
-            return None
-        normalized = normalize_json_value_paths(value)
-        invalid = sorted(set(value) - set(normalized))
-        if invalid:
-            raise ValueError("json_value_paths must use <json_column>.<nested.path> format")
-        return normalized
-
-    @field_validator("json_string_columns")
-    @classmethod
-    def validate_json_string_columns(cls, value: list[str] | None) -> list[str] | None:
-        return value if value is None else normalize_json_string_columns(value)
-
-    @field_validator("metric_breakdown_columns")
-    @classmethod
-    def validate_metric_breakdown_columns(cls, value: list[str] | None) -> list[str] | None:
-        if value is None:
-            return None
-        return _normalize_scalar_columns(value, field_name="metric_breakdown_columns")
-
-    @field_validator("distribution_drift_fields")
-    @classmethod
-    def validate_distribution_drift_fields(cls, value: list[str] | None) -> list[str] | None:
-        if value is None:
-            return None
-        return _normalize_scalar_columns(value, field_name="distribution_drift_fields")
 
 
 SourceFreshnessStatus = Literal["fresh", "late", "overdue", "unknown"]
@@ -497,9 +453,9 @@ class ScanPreviewJsonColumnResponse(BaseModel):
 
 class ScanConfigPreviewRequest(BaseModel):
     data_source_id: uuid.UUID
-    base_query: str = Field(min_length=1)
+    base_query: SafeSelect
     limit: int = Field(default=10, ge=1, le=50)
-    json_value_paths: list[str] = Field(default_factory=list)
+    json_value_paths: JsonValuePaths = Field(default_factory=list)
     time_column: str | None = Field(default=None, min_length=1, max_length=255)
     scan_lookback_hours: int | None = Field(default=None, ge=1, le=INT32_MAX)
     # When true, run the slow JSON path discovery instead of the fast preview.
@@ -510,26 +466,7 @@ class ScanConfigPreviewRequest(BaseModel):
     properties_column: str | None = Field(default=None, min_length=1, max_length=255)
     # The draft's String columns to parse as JSON: the preview reads the source
     # the way the saved scan will, so their keys are discovered too.
-    json_string_columns: list[str] = Field(default_factory=list)
-
-    @field_validator("base_query")
-    @classmethod
-    def validate_base_query(cls, value: str) -> str:
-        return validate_select_sql_safety(value)
-
-    @field_validator("json_string_columns")
-    @classmethod
-    def validate_json_string_columns(cls, value: list[str]) -> list[str]:
-        return normalize_json_string_columns(value)
-
-    @field_validator("json_value_paths")
-    @classmethod
-    def validate_json_value_paths(cls, value: list[str]) -> list[str]:
-        normalized = normalize_json_value_paths(value)
-        invalid = sorted(set(value) - set(normalized))
-        if invalid:
-            raise ValueError("json_value_paths must use <json_column>.<nested.path> format")
-        return normalized
+    json_string_columns: JsonStringColumns = Field(default_factory=list)
 
 
 class ScanPreviewEventProperty(BaseModel):
@@ -586,7 +523,7 @@ class ScanDryRunRequest(BaseModel):
 
     scan_config_id: uuid.UUID | None = None
     data_source_id: uuid.UUID | None = None
-    base_query: str | None = Field(default=None, min_length=1)
+    base_query: SafeSelect | None = None
     event_type_id: uuid.UUID | None = None
     event_type_column: str | None = Field(None, max_length=255)
     time_column: str | None = Field(None, max_length=255)
@@ -594,11 +531,11 @@ class ScanDryRunRequest(BaseModel):
     # ``scan_dry_run_jobs.event_name_format`` is String(500) like the real one.
     event_name_format: str | None = Field(None, max_length=500)
     event_group_rules: list[EventGroupRule] = Field(default_factory=list)
-    json_value_paths: list[str] = Field(default_factory=list)
+    json_value_paths: JsonValuePaths = Field(default_factory=list)
     setup_preset: ScanSetupPreset = "custom"
     event_name_column: str | None = Field(default=None, min_length=1, max_length=255)
     properties_column: str | None = Field(default=None, min_length=1, max_length=255)
-    json_string_columns: list[str] = Field(default_factory=list)
+    json_string_columns: JsonStringColumns = Field(default_factory=list)
     cardinality_threshold: int = Field(default=100, ge=1, le=INT32_MAX)
     app_version_column: str | None = Field(default=None, min_length=1, max_length=255)
     platform_column: str | None = Field(default=None, min_length=1, max_length=255)
@@ -609,27 +546,6 @@ class ScanDryRunRequest(BaseModel):
     # How many breakdown combinations the dry-run may examine. Bounded at both
     # ends: below 100 the answer is noise, above 20000 it is a production scan.
     sample_row_limit: int = Field(default=5000, ge=100, le=20000)
-
-    @field_validator("base_query")
-    @classmethod
-    def validate_base_query(cls, value: str | None) -> str | None:
-        # The same gate ScanConfigCreate applies. Reused, never re-implemented:
-        # this endpoint executes free-text SQL against a stored credential.
-        return value if value is None else validate_select_sql_safety(value)
-
-    @field_validator("json_string_columns")
-    @classmethod
-    def validate_json_string_columns(cls, value: list[str]) -> list[str]:
-        return normalize_json_string_columns(value)
-
-    @field_validator("json_value_paths")
-    @classmethod
-    def validate_json_value_paths(cls, value: list[str]) -> list[str]:
-        normalized = normalize_json_value_paths(value)
-        invalid = sorted(set(value) - set(normalized))
-        if invalid:
-            raise ValueError("json_value_paths must use <json_column>.<nested.path> format")
-        return normalized
 
     @model_validator(mode="after")
     def validate_target(self) -> ScanDryRunRequest:

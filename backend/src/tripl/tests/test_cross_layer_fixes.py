@@ -28,9 +28,11 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from tripl.alerting_validation import validate_sender_address
+from tripl.jobs.catalog import SEND_ALERT_DELIVERY
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
@@ -39,11 +41,11 @@ from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import MetricScopeType
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
+from tripl.models.worker_queue import WorkerJob
 from tripl.schemas.alerting import AlertDestinationCreate, AlertDestinationUpdate
 from tripl.schemas.app_settings import EmailSettingsUpdate
 from tripl.services import alerting_service
 from tripl.tests._sqlite import add_parents_first, enable_sqlite_foreign_keys
-from tripl.worker.tasks import alerts as alerts_task
 from tripl.worker.tasks.alerts import _claim_delivery
 from tripl.worker.tasks.maintenance import STRANDED_DELIVERY_MINUTES
 
@@ -138,7 +140,7 @@ def _seed_failed_delivery(session, *, slug: str, claimed_at: datetime) -> uuid.U
 
 @pytest.mark.asyncio
 async def test_retry_hands_the_send_task_a_row_it_can_claim(
-    sync_db_path, sync_session_factory, monkeypatch
+    sync_db_path, sync_session_factory
 ) -> None:
     """Retry must not report success over a send that cannot happen.
 
@@ -178,13 +180,6 @@ async def test_retry_hands_the_send_task_a_row_it_can_claim(
     enable_sqlite_foreign_keys(async_engine.sync_engine)
     session_local = async_sessionmaker(async_engine, expire_on_commit=False)
 
-    enqueued: list[str] = []
-    monkeypatch.setattr(
-        alerts_task.send_alert_delivery,
-        "delay",
-        lambda delivery_id: enqueued.append(delivery_id),
-    )
-
     with sync_session_factory() as session:
         delivery_id = _seed_failed_delivery(session, slug=slug, claimed_at=held_at)
         session.commit()
@@ -194,7 +189,6 @@ async def test_retry_hands_the_send_task_a_row_it_can_claim(
             retried = await alerting_service.retry_delivery(session, slug, delivery_id)
 
         assert retried.status == AlertDeliveryStatus.pending
-        assert enqueued == [str(delivery_id)], "the retry never reached the broker"
     finally:
         # Fully released before the sync engine opens the same file.
         await async_engine.dispose()
@@ -207,6 +201,10 @@ async def test_retry_hands_the_send_task_a_row_it_can_claim(
         assert delivery.error_message is None
         assert delivery.sent_at is None
         assert delivery.dispatch_attempts == 0
+        [job] = session.scalars(
+            select(WorkerJob).where(WorkerJob.task_name == SEND_ALERT_DELIVERY.name)
+        )
+        assert job.args_json == [str(delivery_id)], "the retry never reached the queue"
 
         claimed = _claim_delivery(session, delivery, now=datetime.now(UTC))
         assert claimed is True, (

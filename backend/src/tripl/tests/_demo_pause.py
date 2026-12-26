@@ -6,16 +6,17 @@ import uuid
 from datetime import datetime, timedelta
 from typing import NamedTuple
 
-from _pytest.monkeypatch import MonkeyPatch
 from sqlalchemy.orm import Session
 
 import tripl.worker.app  # noqa: F401
+from tripl.jobs.catalog import COLLECT_METRICS
 from tripl.models.data_source import DataSource
 from tripl.models.event_metric import EventMetric
 from tripl.models.event_type import EventType
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob, ScanJobStatus
+from tripl.tests._queued_jobs import take_worker_queued
 from tripl.worker.tasks.metrics import schedule as metrics_schedule
 from tripl.worker.tasks.metrics import tasks as metrics_tasks
 
@@ -122,12 +123,7 @@ def _seed_scan_config(
     return _Seeded(project_id=project.id, scan_config_id=config.id)
 
 
-def _run_dispatcher(monkeypatch: MonkeyPatch) -> tuple[dict[str, int], list[tuple[str, str]]]:
+def _run_dispatcher() -> tuple[dict[str, int], list[tuple[str, str]]]:
     """Run ``check_metrics_due`` against the test DB, capturing what it dispatched."""
-    dispatched: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        metrics_schedule.collect_metrics,
-        "delay",
-        lambda scan_config_id, scan_job_id: dispatched.append((scan_config_id, scan_job_id)),
-    )
-    return metrics_schedule.check_metrics_due.run(), dispatched
+    result = metrics_schedule.check_metrics_due.run()
+    return result, take_worker_queued(COLLECT_METRICS)

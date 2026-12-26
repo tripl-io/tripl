@@ -13,8 +13,8 @@ from sqlalchemy import false, select
 from sqlalchemy.orm import Session
 
 from tripl.core.adapters.base import ColumnInfo
+from tripl.core.analyzers._event_generator_merge import merge_existing_events_for_group_rules
 from tripl.core.analyzers.cardinality import BreakdownAnalysis, CardinalityResult
-from tripl.core.analyzers.event_generator import merge_existing_events_for_group_rules
 from tripl.core.analyzers.event_plan import plan_events
 from tripl.models.data_source import DataSource
 from tripl.models.event import Event

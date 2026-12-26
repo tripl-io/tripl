@@ -36,6 +36,7 @@ from tripl.core.adapters.base import ColumnInfo
 from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.bucketing import floor_to_bucket
 from tripl.core.intervals import INTERVALS, get_interval
+from tripl.jobs.catalog import COLLECT_METRICS
 from tripl.models.data_source import DataSource
 from tripl.models.event import Event
 from tripl.models.event_metric import EventMetric
@@ -45,7 +46,7 @@ from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.tests._catalog_seed import add_event
-from tripl.worker.tasks import metrics
+from tripl.tests._queued_jobs import api_queued, take_worker_queued
 from tripl.worker.tasks._errors import ScanError, user_facing_error
 from tripl.worker.tasks.metrics import schedule as metrics_schedule
 from tripl.worker.tasks.metrics import tasks as metrics_tasks
@@ -250,7 +251,6 @@ async def _create_replayable_scan(client: AsyncClient, *, interval: str) -> tupl
 
 async def test_replay_rejects_a_period_reaching_into_the_incomplete_interval(
     client: AsyncClient,
-    monkeypatch: MonkeyPatch,
 ) -> None:
     """No job, no dispatch: the API answers what the worker would only fail on.
 
@@ -258,12 +258,6 @@ async def test_replay_rejects_a_period_reaching_into_the_incomplete_interval(
     that could never succeed, and a ScanJob row recording it.
     """
     slug, scan_id = await _create_replayable_scan(client, interval="1d")
-    dispatched: list[tuple[str, ...]] = []
-    monkeypatch.setattr(
-        metrics.collect_metrics,
-        "delay",
-        lambda *args: dispatched.append(args),
-    )
 
     now = datetime.now(UTC)
     resp = await client.post(
@@ -278,6 +272,7 @@ async def test_replay_rejects_a_period_reaching_into_the_incomplete_interval(
     detail = resp.json()["detail"]
     assert "complete bucket" in detail
     assert f"{floor_to_bucket(now, '1d'):%Y-%m-%d %H:%M}" in detail
+    dispatched = await api_queued(COLLECT_METRICS)
     assert dispatched == []
     jobs = await client.get(f"/api/v1/projects/{slug}/scans/{scan_id}/jobs")
     assert jobs.status_code == 200
@@ -286,16 +281,9 @@ async def test_replay_rejects_a_period_reaching_into_the_incomplete_interval(
 
 async def test_replay_accepts_a_period_ending_on_the_last_complete_boundary(
     client: AsyncClient,
-    monkeypatch: MonkeyPatch,
 ) -> None:
     """Guards the new check against being off by a whole interval."""
     slug, scan_id = await _create_replayable_scan(client, interval="1d")
-    dispatched: list[tuple[str, ...]] = []
-    monkeypatch.setattr(
-        metrics.collect_metrics,
-        "delay",
-        lambda *args: dispatched.append(args),
-    )
 
     boundary = floor_to_bucket(datetime.now(UTC), "1d")
     resp = await client.post(
@@ -307,6 +295,7 @@ async def test_replay_accepts_a_period_ending_on_the_last_complete_boundary(
     )
 
     assert resp.status_code == 201, resp.text
+    dispatched = await api_queued(COLLECT_METRICS)
     assert len(dispatched) == 1
     assert dispatched[0][3] == boundary.isoformat()
 
@@ -737,14 +726,9 @@ def _demo_config_with_job(
     return config.id
 
 
-def _run_dispatcher(monkeypatch: MonkeyPatch) -> list[tuple[str, str]]:
-    dispatched: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        metrics_schedule.collect_metrics,
-        "delay",
-        lambda scan_config_id, scan_job_id: dispatched.append((scan_config_id, scan_job_id)),
-    )
+def _run_dispatcher() -> list[tuple[str, str]]:
     metrics_schedule.check_metrics_due.run()
+    dispatched = take_worker_queued(COLLECT_METRICS)
     return dispatched
 
 
@@ -763,7 +747,6 @@ def _run_dispatcher(monkeypatch: MonkeyPatch) -> list[tuple[str, str]]:
 )
 def test_demo_cooldown_ignores_jobs_the_dispatcher_did_not_create(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
     result_summary: object,
 ) -> None:
     """Anyone pressing Run scan or Replay on a demo used to mute its collection.
@@ -776,12 +759,11 @@ def test_demo_cooldown_ignores_jobs_the_dispatcher_did_not_create(
     with sync_session_factory() as session:
         _demo_config_with_job(session, result_summary=result_summary, age=timedelta(minutes=5))
 
-    assert len(_run_dispatcher(monkeypatch)) == 1
+    assert len(_run_dispatcher()) == 1
 
 
 def test_demo_cooldown_skips_past_a_manual_scan_to_the_real_collection(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     """A foreign job is skipped, not treated as the end of the search.
 
@@ -807,12 +789,11 @@ def test_demo_cooldown_skips_past_a_manual_scan_to_the_real_collection(
         )
         session.commit()
 
-    assert _run_dispatcher(monkeypatch) == []
+    assert _run_dispatcher() == []
 
 
 def test_demo_cooldown_counts_a_failed_dispatcher_job(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     """Status is deliberately not filtered: a failed run still consumed the slot.
 
@@ -828,7 +809,7 @@ def test_demo_cooldown_counts_a_failed_dispatcher_job(
             status=ScanJobStatus.failed.value,
         )
 
-    assert _run_dispatcher(monkeypatch) == []
+    assert _run_dispatcher() == []
 
 
 def test_the_dispatcher_reads_the_collection_identity_from_one_place() -> None:

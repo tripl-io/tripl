@@ -11,8 +11,6 @@ from tripl.models import ScanConfig
 from tripl.models.audit_log import AuditLog
 from tripl.tests._project_ids import project_id_by_slug
 from tripl.tests.conftest import TestSessionLocal
-from tripl.worker.tasks import scan as scan_tasks
-from tripl.worker.tasks import scan_dry_run as dry_run_tasks
 
 _SLUG = "draft-audit"
 _SQL = "SELECT * FROM events"
@@ -20,9 +18,7 @@ _ACTIONS = {"preview": "scan_config.preview", "dry-run": "scan_config.dry_run"}
 
 
 @pytest.fixture
-async def source_id(client: AsyncClient, monkeypatch: pytest.MonkeyPatch) -> str:
-    monkeypatch.setattr(scan_tasks.preview_scan_config_async, "delay", lambda *_a: None)
-    monkeypatch.setattr(dry_run_tasks.dry_run_scan_config_async, "delay", lambda *_a: None)
+async def source_id(client: AsyncClient) -> str:
     project = await client.post("/api/v1/projects", json={"name": "Draft", "slug": _SLUG})
     assert project.status_code == 201, project.text
     source = await client.post(

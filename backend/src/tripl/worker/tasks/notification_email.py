@@ -46,6 +46,8 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import ColumnElement, and_, func, or_, select, update
 from sqlalchemy.orm import Session
 
+from tripl.jobs.catalog import SEND_NOTIFICATION_DIGEST, SEND_NOTIFICATION_EMAILS
+from tripl.jobs.db import _get_sync_session
 from tripl.models.notification import Notification, NotificationKind
 from tripl.models.project import Project
 from tripl.models.user import User
@@ -58,7 +60,6 @@ from tripl.models.user_notification_prefs import (
 from tripl.services import alert_owner_routing, app_settings_service
 from tripl.services.active_org_scope import project_in_active_org
 from tripl.services.project_access import project_member_clause
-from tripl.worker.db import _get_sync_session
 from tripl.worker.registry import worker_task
 
 logger = logging.getLogger(__name__)
@@ -110,7 +111,7 @@ class _Row:
 # --- entry points ---------------------------------------------------------------
 
 
-@worker_task(name="tripl.worker.tasks.notification_email.send_notification_emails", lane="fast")
+@worker_task(SEND_NOTIFICATION_EMAILS)
 def send_notification_emails(notification_ids: list[str] | None = None) -> dict[str, object]:
     """Instant emails: for ``notification_ids``, or (scheduled, no ids) a sweep of recent rows."""
     ids = _parse_ids(notification_ids) if notification_ids is not None else None
@@ -121,7 +122,7 @@ def send_notification_emails(notification_ids: list[str] | None = None) -> dict[
         session.close()
 
 
-@worker_task(name="tripl.worker.tasks.notification_email.send_notification_digest", lane="fast")
+@worker_task(SEND_NOTIFICATION_DIGEST)
 def send_notification_digest(mode: str) -> dict[str, object]:
     """The daily / weekly digest (scheduled ``send-notification-digest-daily`` / ``-weekly``)."""
     if mode not in DIGEST_LOOKBACK:

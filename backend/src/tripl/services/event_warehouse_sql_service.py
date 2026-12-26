@@ -239,7 +239,7 @@ def _equals(column: str, value: str, field_type: str, dialect: SqlDialect) -> st
     except ValueError:
         return None
     if value == "":
-        # The scan writes a NULL as "" (``event_plan._format_value``).
+        # The scan writes a NULL as "" (``format_value``).
         if field_type in (FieldDefinitionType.number, FieldDefinitionType.boolean):
             return f"{quoted} IS NULL"
         return f"({quoted} IS NULL OR {quoted} = '')"

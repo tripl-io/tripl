@@ -617,6 +617,44 @@ async def request_password_reset(session: AsyncSession, email: str) -> tuple[Use
     return user, raw_token
 
 
+async def revoke_all_credentials(
+    session: AsyncSession,
+    user: User,
+    *,
+    new_password_hash: str,
+    now: datetime,
+    keep_reset_token_id: uuid.UUID | None = None,
+) -> None:
+    """Replace ``user``'s password and end everything minted under the old one. No commit.
+
+    Sessions and password reset tokens go (``keep_reset_token_id``, the one
+    being redeemed, stays); API keys are revoked, not deleted, so the audit
+    trail keeps their rows.
+    """
+    # Lock the row first: a password sign-in re-reads the hash under a share
+    # lock before it creates a session, so one that verified the old password
+    # either finishes before this runs (and its session is deleted below) or
+    # waits and sees the new hash.
+    current_epoch = await session.scalar(
+        select(User.credential_epoch).where(User.id == user.id).with_for_update()
+    )
+    user.password_hash = new_password_hash
+    user.credential_epoch = (current_epoch or 0) + 1
+    await session.execute(
+        delete(UserSession)
+        .where(UserSession.user_id == user.id)
+        .execution_options(synchronize_session=False)
+    )
+    await session.execute(_reset_tokens_of(user.id, exclude_id=keep_reset_token_id))
+    await session.execute(
+        update(ApiKey)
+        .where(ApiKey.user_id == user.id, ApiKey.revoked_at.is_(None))
+        .values(revoked_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    await session.flush()
+
+
 async def confirm_password_reset(session: AsyncSession, raw_token: str, new_password: str) -> None:
     """Consume a reset token and set the user's new password.
 
@@ -669,9 +707,8 @@ async def confirm_password_reset(session: AsyncSession, raw_token: str, new_pass
                 detail=_PASSWORD_RESET_INVALID_MESSAGE,
             )
 
-    current_epoch = await session.scalar(
-        select(User.credential_epoch).where(User.id == user.id).with_for_update()
-    )
+    # Locked before the re-read: two redemptions of one link cannot both pass it.
+    await session.execute(select(User.id).where(User.id == user.id).with_for_update())
     fresh_row = await session.scalar(
         select(PasswordResetToken)
         .where(PasswordResetToken.id == row.id)
@@ -682,29 +719,17 @@ async def confirm_password_reset(session: AsyncSession, raw_token: str, new_pass
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=_PASSWORD_RESET_INVALID_MESSAGE,
         )
-    user.password_hash = await asyncio.to_thread(hash_password, new_password)
-    user.credential_epoch = (current_epoch or 0) + 1
+    await revoke_all_credentials(
+        session,
+        user,
+        new_password_hash=await asyncio.to_thread(hash_password, new_password),
+        now=now,
+        keep_reset_token_id=fresh_row.id,
+    )
     # The address is proven or vouched for (see the docstring). No
     # platform-admin grant here: only a confirmed verification link does that.
     # A link an owner or admin handed over reached whoever they gave it to,
     # not necessarily the address, so it proves nothing about the address.
     email_verification_service.mark_verified(user, now=now, proven=row.issued_by_id is None)
     fresh_row.used_at = now
-    await session.execute(_reset_tokens_of(user.id, exclude_id=fresh_row.id))
-    # A password reset invalidates existing sessions: whoever reset the password
-    # gets a fresh login, and any other live session is forced to re-authenticate.
-    await session.execute(
-        delete(UserSession)
-        .where(UserSession.user_id == user.id)
-        .execution_options(synchronize_session=False)
-    )
-    # ... and so does every API key: revoked (``revoked_at``), the same
-    # convention as ``api_key_service.revoke_key``, so the audit trail keeps
-    # the rows.
-    await session.execute(
-        update(ApiKey)
-        .where(ApiKey.user_id == user.id, ApiKey.revoked_at.is_(None))
-        .values(revoked_at=now)
-        .execution_options(synchronize_session=False)
-    )
     await session.commit()

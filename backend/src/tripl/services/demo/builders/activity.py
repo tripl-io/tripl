@@ -22,13 +22,12 @@ from datetime import datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tripl.core.bucketing import to_utc
 from tripl.models.domain_enums import EventPhotoKind
 from tripl.models.event import Event
 from tripl.models.event_change import EventChange
 from tripl.models.event_photo import EventPhoto
 from tripl.models.event_photo_comment import EventPhotoComment
-from tripl.services.demo.scenario import DemoContext
+from tripl.services.demo.context import DemoContext
 
 _FIGMA_URL = "https://www.figma.com/file/DEMO0paywall/Paywall-Spec?node-id=0-1"
 
@@ -78,12 +77,8 @@ def _edit_instant(now: datetime, days_ago: int, created_at: datetime) -> datetim
     every event at least ~2 days old, so these offsets sit safely inside that
     window today — but a recipe change that made one event younger would
     otherwise seed an edit dated before the event existed.
-
-    ``to_utc`` because ``created_at`` comes back from the database: SQLite drops
-    the offset on a timezone-aware column and hands back a naive datetime, which
-    cannot be compared with the aware ``ctx.now`` at all.
     """
-    return max(now - timedelta(days=days_ago), to_utc(created_at) + timedelta(hours=1))
+    return max(now - timedelta(days=days_ago), created_at + timedelta(hours=1))
 
 
 # Event discussion threads: (event name, days ago, top-level body, replies).

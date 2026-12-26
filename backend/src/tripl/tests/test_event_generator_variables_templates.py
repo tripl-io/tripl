@@ -12,6 +12,7 @@ from sqlalchemy import inspect
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.adapters.base import ColumnInfo
+from tripl.core.analyzers._event_generator_lock import lock_project_catalog
 from tripl.core.analyzers._event_generator_merge import _merge_event_into_group
 from tripl.core.analyzers._event_generator_variables import (
     VariableIndex,
@@ -19,7 +20,6 @@ from tripl.core.analyzers._event_generator_variables import (
     ensure_variable,
 )
 from tripl.core.analyzers.cardinality import BreakdownAnalysis, CardinalityResult
-from tripl.core.analyzers.event_generator import lock_project_catalog
 from tripl.core.analyzers.event_plan import plan_column_meta
 from tripl.core.analyzers.variable_detector import detect_variables
 from tripl.core.name_template import resolve_dotted_keys

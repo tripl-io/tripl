@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from sqlalchemy import ForeignKey, Index, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
-from tripl.models.base import Base, UtcDateTime, UUIDMixin
+from tripl.models.base import Base, UUIDMixin
 
 
 class PlatformStepIn(UUIDMixin, Base):
@@ -36,7 +36,7 @@ class PlatformStepIn(UUIDMixin, Base):
     )
     reason: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
-        UtcDateTime(), default=lambda: datetime.now(UTC), server_default=func.now()
+        default=lambda: datetime.now(UTC), server_default=func.now()
     )
-    expires_at: Mapped[datetime] = mapped_column(UtcDateTime())
-    ended_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    expires_at: Mapped[datetime]
+    ended_at: Mapped[datetime | None] = mapped_column(nullable=True)

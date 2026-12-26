@@ -25,7 +25,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql.compiler import SQLCompiler
 from sqlalchemy.sql.elements import ColumnElement
 
-from tripl.models.base import Base, TimestampMixin, UtcDateTime, UUIDMixin
+from tripl.models.base import Base, TimestampMixin, UUIDMixin
 from tripl.models.domain_enums import OrganizationRole, OrganizationStatus, ProjectMemberRole
 from tripl.models.enum_types import db_enum
 
@@ -117,7 +117,7 @@ class Organization(UUIDMixin, TimestampMixin, Base):
     )
     # Set with ``status = suspended`` by a platform admin (F20 PR14), cleared on
     # unsuspend. The reason is operator-facing: members see only the status.
-    suspended_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    suspended_at: Mapped[datetime | None] = mapped_column(nullable=True)
     suspended_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 

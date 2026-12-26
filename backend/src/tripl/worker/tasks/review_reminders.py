@@ -10,12 +10,13 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from tripl.worker.db import _get_sync_session
+from tripl.jobs.catalog import SEND_REVIEW_REMINDERS
+from tripl.jobs.db import _get_sync_session
 from tripl.worker.registry import worker_task
 from tripl.worker.tasks.notification_producers import produce_notifications
 
 
-@worker_task(name="tripl.worker.tasks.review_reminders.send_review_reminders", lane="fast")
+@worker_task(SEND_REVIEW_REMINDERS)
 def send_review_reminders() -> dict[str, int]:
     """Write a reminder for every review due one; the number written."""
     session = _get_sync_session()

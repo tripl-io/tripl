@@ -47,6 +47,7 @@ from tripl.models.project import Project
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
 from tripl.tests._catalog_seed import add_event
+from tripl.tests._render_requests import render_request
 from tripl.tests._sqlite import add_parents_first
 from tripl.worker.tasks import alert_flush
 from tripl.worker.tasks import alerts_messages as am
@@ -224,10 +225,11 @@ def _fixtures(
 def _render(
     items: list[AlertDeliveryItem], message_format: str, items_template: str | None = None
 ) -> str:
-    text, _fmt = am._render_delivery_message(
-        **_fixtures(items, message_format, items_template),
-        digest=True,
-        project_timezone=_ZONE,
+    text = am._render_delivery_message(
+        render_request(
+            **_fixtures(items, message_format, items_template), digest=True, project_timezone=_ZONE
+        ),
+        message_format,
     )
     return text
 
@@ -387,11 +389,9 @@ def test_the_ai_prompt_carries_each_incident_s_history_and_the_guidance(
     captured = _capture_prompt(monkeypatch)
 
     am._build_ai_explanation(
-        _fixtures(_morning(), ALERT_MESSAGE_FORMAT_PLAIN)["delivery"],
-        scan_name="App events",
-        project_name="shop",
-        item_context_cache={},
-        project_timezone=_ZONE,
+        render_request(
+            _fixtures(_morning(), ALERT_MESSAGE_FORMAT_PLAIN)["delivery"], project_timezone=_ZONE
+        )
     )
 
     prompt = captured["user_prompt"]
@@ -411,10 +411,7 @@ def test_a_window_with_no_recurring_item_gets_no_recurring_guidance(
     captured = _capture_prompt(monkeypatch)
 
     am._build_ai_explanation(
-        _fixtures(_morning()[2:], ALERT_MESSAGE_FORMAT_PLAIN)["delivery"],
-        scan_name="s",
-        project_name="p",
-        item_context_cache={},
+        render_request(_fixtures(_morning()[2:], ALERT_MESSAGE_FORMAT_PLAIN)["delivery"])
     )
 
     assert RECURRING_GUIDANCE not in captured["user_prompt"]
@@ -571,7 +568,6 @@ def _history(
 
 def test_a_digest_item_keeps_its_detection_time_and_its_incident_history(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     with sync_session_factory() as session:
         config, destination, rule, event_type = _seed(
@@ -593,11 +589,6 @@ def test_a_digest_item_keeps_its_detection_time_and_its_incident_history(
             start=_AUG_8,
         )
 
-    from tripl.worker.tasks import alert_digest_send as digest_module
-    from tripl.worker.tasks import alerts as alerts_module
-
-    monkeypatch.setattr(alerts_module.send_alert_delivery, "delay", lambda _id: None)
-    monkeypatch.setattr(digest_module.send_alert_digest, "delay", lambda _ids: None)
     alert_flush.flush_due_alert_digests.run()
 
     with sync_session_factory() as session:
@@ -712,14 +703,7 @@ def test_the_ai_prompt_quotes_the_stream_totals_beside_a_week_earlier(
         delivery.scan_config_id = config.id
         delivery.project_id = config.project_id
 
-        am._build_ai_explanation(
-            delivery,
-            scan_name="App events",
-            project_name="Shop",
-            item_context_cache={},
-            session=session,
-            project_timezone="UTC",
-        )
+        am._build_ai_explanation(render_request(delivery, project_timezone="UTC"), session=session)
 
     prompt = captured["user_prompt"]
     week_before = drop_at - timedelta(days=7)

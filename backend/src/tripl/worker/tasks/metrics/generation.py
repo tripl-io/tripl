@@ -23,13 +23,14 @@ from sqlalchemy.orm import Session, selectinload
 
 from tripl.core.adapters.base import ColumnInfo
 from tripl.core.analyzers._event_generator_variables import (
-    VARIABLE_VALUE_SAMPLE_LIMIT,
+    ContextFacts,
     VariableIndex,
     build_variable_index,
 )
 from tripl.core.analyzers._json_object_properties import is_object_property
 from tripl.core.analyzers.cardinality import _is_json_type
-from tripl.core.analyzers.event_generator import GenerationResult, event_name_format_columns
+from tripl.core.analyzers.event_generator import GenerationResult
+from tripl.core.analyzers.event_plan import event_name_format_columns
 from tripl.core.intervals import get_interval
 from tripl.core.name_template import VARIABLE_TOKEN_PATTERN
 from tripl.core.plan_scope import main_branch_id
@@ -411,95 +412,31 @@ def _merge_replay_variable_samples(
             continue
 
         current = existing_by_key.get(key)
+        stored = None if current is None else ContextFacts.of_row(current)
+        # The full union, before the fold cuts the stored list to the sample.
+        payload["values"] = merged = _extend_unique_values(stored.values if stored else [], values)
+        observed = ContextFacts(
+            source_column=cast(str, payload["source_column"]),
+            value_kind=VariableValueKind.low.value,
+            observed_count=len(merged),
+            values=merged,
+        )
+        folded = (stored or observed).fold(observed, cardinality_threshold=cardinality_threshold)
+        if folded == stored:
+            continue
         if current is None:
-            kind = (
-                VariableValueKind.low.value
-                if len(values) <= cardinality_threshold
-                else VariableValueKind.high.value
-            )
-            new_row = VariableValue(
+            current = VariableValue(
                 id=uuid.uuid4(),
                 project_id=project_id,
                 variable_id=cast(uuid.UUID, payload["variable_id"]),
                 event_id=cast(uuid.UUID, payload["event_id"]),
                 field_definition_id=cast(uuid.UUID, payload["field_definition_id"]),
-                source_column=cast(str, payload["source_column"]),
-                value_kind=kind,
-                observed_count=len(values),
-                values=(
-                    values
-                    if kind == VariableValueKind.low.value
-                    else values[:VARIABLE_VALUE_SAMPLE_LIMIT]
-                ),
             )
             if branch_id is not None:
-                new_row.branch_id = branch_id
-            session.add(new_row)
-            touched.add(key)
-            continue
-
-        if current.value_kind == VariableValueKind.low.value:
-            # A low context promises the reader "All values" — the popover says
-            # exactly that — so this list must not be trimmed to a sample the
-            # way the high branch is, or the badge starts lying. What it can do
-            # is stop being low: the kind means "fewer distinct values than the
-            # threshold", and merging window after window is precisely how a
-            # column that once looked low grows past it. So the threshold, not
-            # a sample size, is the bound here; crossing it demotes the row and
-            # the sample cap then applies — the same rule the new-row branch
-            # above uses on first write. Without this the list grew forever.
-            merged = _extend_unique_values(current.values or [], values)
-            # Counted BEFORE any truncation, because the two columns answer
-            # different questions: ``values`` is what we can show, and
-            # ``observed_count`` is how many distinct values were seen. Taking
-            # the count off the truncated list makes a row that has just seen
-            # its 101st value report 100 — the sample size masquerading as a
-            # measurement.
-            distinct_seen = len(merged)
-            # The demotion is its own reason to write, not a rider on the values
-            # changing: a row holding 20 values that this merge grows past the
-            # threshold truncates straight back to the same 20, so comparing
-            # lists alone would report "nothing happened" about a row whose kind
-            # just changed — and leave it out of the run's touched count.
-            demoted = distinct_seen > cardinality_threshold
-            if demoted:
-                payload["values"] = merged
-                merged = merged[:VARIABLE_VALUE_SAMPLE_LIMIT]
-            # And the count is a third reason, for the same reason the demotion
-            # is a second one: a row whose stored count sits below the distinct
-            # values it already holds — the scan path can write one, since it
-            # maxes two observations' counts while unioning their values — would
-            # otherwise never be corrected by a merge that shows it nothing new.
-            count_grew = distinct_seen > current.observed_count
-            if demoted or count_grew or merged != (current.values or []):
-                if demoted:
-                    current.value_kind = VariableValueKind.high.value
-                current.values = merged
-                current.observed_count = max(current.observed_count, distinct_seen)
-                touched.add(key)
-        else:
-            # Existing high-cardinality contexts still benefit from sampled
-            # examples in replay results (bounded list for UI visibility).
-            # Same split as the low branch: count every distinct value seen,
-            # store only the sample.
-            merged = _extend_unique_values(current.values or [], values)
-            distinct_seen = len(merged)
-            payload["values"] = merged
-            merged = merged[:VARIABLE_VALUE_SAMPLE_LIMIT]
-            # The count growing is this branch's own reason to write, and here it
-            # is the ONLY one that can ever fire again on a row already holding
-            # the sample cap: from that moment the truncated list is identical
-            # every run, so a values-only test freezes ``observed_count`` at
-            # whatever it was when the row filled up — which is the one number
-            # counting before truncation exists to keep honest, and fixing one
-            # sibling and not the other is how the pair drifts apart. Both
-            # conditions together are exactly "this write would change the row",
-            # so ``touched`` still counts changes rather than visits.
-            count_grew = distinct_seen > current.observed_count
-            if count_grew or merged != (current.values or []):
-                current.values = merged
-                current.observed_count = max(current.observed_count, distinct_seen)
-                touched.add(key)
+                current.branch_id = branch_id
+            session.add(current)
+        folded.write_to(current)
+        touched.add(key)
 
     return touched
 

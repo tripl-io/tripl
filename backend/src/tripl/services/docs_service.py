@@ -65,6 +65,7 @@ from tripl.services.docs_access import (
     DocCaller,
     DocPermission,
     access_of,
+    any_scope_filter,
     can_manage_sharing,
     docs_with_access,
     level_rights,
@@ -82,11 +83,8 @@ from tripl.services.docs_paths import (
     MAX_BUNDLE_FILES,
     MAX_FILE_BYTES,
     MAX_FILES_PER_SCOPE,
-    DocPathError,
     DocScope,
     content_bytes,
-    normalize_doc_path,
-    normalize_prefix,
     path_key,
 )
 
@@ -96,29 +94,15 @@ async def _resolve_project(session: AsyncSession, slug: str) -> Project:
     return await project_lookup.resolve_project(session, slug)
 
 
-def _path(raw: str) -> str:
-    try:
-        return normalize_doc_path(raw)
-    except DocPathError as exc:
-        raise store.unprocessable(exc) from exc
-
-
-def _prefix(raw: str) -> str:
-    try:
-        return normalize_prefix(raw)
-    except DocPathError as exc:
-        raise store.unprocessable(exc) from exc
-
-
 async def list_tree(session: AsyncSession, slug: str, caller: DocCaller) -> DocTreeResponse:
     """The notes of the project and its organization that the caller can see."""
     project = await _resolve_project(session, slug)
     organization = await session.get(Organization, project.organization_id)
-    pairs = await docs_with_access(session, caller.user.id, store.any_scope_filter(project))
+    pairs = await docs_with_access(session, caller.user.id, any_scope_filter(project))
     rights = await level_rights(session, caller, project)
     names = await store.user_names(session, [doc.updated_by for doc, _ in pairs])
     summaries = [
-        store.summary(doc, names, access, my_permission(access, rights, store.scope_of(doc)))
+        store.summary(doc, names, access, my_permission(access, rights, doc.scope))
         for doc, access in pairs
     ]
     return DocTreeResponse(
@@ -156,7 +140,7 @@ async def read_file(
     ``original``, or None for the project's agent default.
     """
     project = await _resolve_project(session, slug)
-    doc = await store.get_doc(session, project, scope, _path(path))
+    doc = await store.get_doc(session, project, scope, store.valid_path(path))
     access, break_glass = await require_readable(session, caller, project, doc, what="file")
     return await file_response_for(
         session,
@@ -189,9 +173,7 @@ async def file_response_for(
     if access is None:
         access = (await access_of(session, caller.user.id, [doc.id]))[doc.id]
     rights = await level_rights(session, caller, project)
-    permission: DocPermission = (
-        "view" if break_glass else my_permission(access, rights, store.scope_of(doc))
-    )
+    permission: DocPermission = "view" if break_glass else my_permission(access, rights, doc.scope)
     view = await docs_translations.served(session, project, doc, lang)
     response = await store.file_response(
         session,
@@ -267,7 +249,7 @@ async def _can_see_doc_id(
     found = await session.scalar(
         select(DocFile.id).where(
             DocFile.id == uuid.UUID(doc_id),
-            store.any_scope_filter(project),
+            any_scope_filter(project),
             visible_docs_clause(caller.user.id),
         )
     )
@@ -341,7 +323,7 @@ async def write_file(
     project = await _resolve_project(session, slug)
     await require_doc_writer(session, caller, scope, project.organization_id)
     user = caller.user
-    normalized = _path(path)
+    normalized = store.valid_path(path)
     if content_bytes(body.content) > MAX_FILE_BYTES:
         raise HTTPException(
             status_code=413, detail=f"Doc is larger than {MAX_FILE_BYTES // 1024} KiB"
@@ -464,14 +446,17 @@ async def _move_plan(
     """``(doc, new path)`` for every note the move touches, validated, before any change."""
     scope = body.scope
     if body.folder:
-        source, target = _prefix(body.from_path), _prefix(body.to_path)
+        source, target = (
+            store.valid_path(body.from_path, folder=True),
+            store.valid_path(body.to_path, folder=True),
+        )
         if path_key(target) == path_key(source) or path_key(target).startswith(
             path_key(source) + "/"
         ):
             raise HTTPException(status_code=422, detail="A folder cannot be moved into itself")
         docs = await folder_docs_for_write(session, caller, project, scope, source)
-        return [(doc, _path(target + doc.path[len(source) :])) for doc in docs]
-    source, target = _path(body.from_path), _path(body.to_path)
+        return [(doc, store.valid_path(target + doc.path[len(source) :])) for doc in docs]
+    source, target = store.valid_path(body.from_path), store.valid_path(body.to_path)
     doc = await store.get_doc(session, project, scope, source)
     await require_editable(session, caller, project, doc)
     return [(doc, target)]
@@ -597,7 +582,10 @@ async def move(
             # setting (and those below it) go with them where that changes no
             # other note, and stay behind only while notes hidden from the
             # caller still live under the old path.
-            source, target = _prefix(body.from_path), _prefix(body.to_path)
+            source, target = (
+                store.valid_path(body.from_path, folder=True),
+                store.valid_path(body.to_path, folder=True),
+            )
             await docs_folders.carry_folder_settings(
                 session, project, body.scope, source, target, user, moving_ids
             )
@@ -608,7 +596,7 @@ async def move(
             project,
             body.scope,
             [item.from_path for item in moved],
-            under=_prefix(body.from_path) if body.folder else None,
+            under=store.valid_path(body.from_path, folder=True) if body.folder else None,
         )
         await session.flush()
         await audit_service.record(
@@ -643,7 +631,7 @@ async def delete_file(
     project = await _resolve_project(session, slug)
     await require_doc_writer(session, caller, scope, project.organization_id)
     user = caller.user
-    doc = await store.get_doc(session, project, scope, _path(path))
+    doc = await store.get_doc(session, project, scope, store.valid_path(path))
     await require_editable(session, caller, project, doc)
     await audit_service.record(
         session,
@@ -682,7 +670,7 @@ async def delete_folder(
         session, caller, scope, project.organization_id, "delete folders of"
     )
     user = caller.user
-    folder = _prefix(prefix)
+    folder = store.valid_path(prefix, folder=True)
     docs = await folder_docs_for_write(session, caller, project, scope, folder)
     deleted = [doc.path for doc in docs]
     await audit_service.record(

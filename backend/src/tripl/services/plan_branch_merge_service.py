@@ -12,6 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl import cache, extensions
 from tripl.core.plan_policy import PlanPolicyContext, blocking, refusal_detail
+from tripl.jobs.catalog import CREATE_IMPLEMENTATION_TICKET
+from tripl.jobs.queue import enqueue_now
 from tripl.models.event import Event
 from tripl.models.event_photo_comment import EventPhotoComment
 from tripl.models.event_type import EventType
@@ -61,7 +63,6 @@ from tripl.services.plan_revision_service import (
 )
 from tripl.services.project_branch_settings_service import read_branch_merge_policy
 from tripl.services.project_links import project_link
-from tripl.worker.queue import enqueue_now
 
 logger = logging.getLogger(__name__)
 
@@ -624,10 +625,8 @@ async def _enqueue_implementation_ticket(
         if config is None or not config.enabled:
             return
         summary = f"Implement {len(event_ids)} event(s) from branch '{branch_name}'"
-        from tripl.worker.tasks.implementation_tickets import create_implementation_ticket
-
         await enqueue_now(
-            create_implementation_ticket,
+            CREATE_IMPLEMENTATION_TICKET,
             str(project_id),
             str(branch_id),
             event_ids,

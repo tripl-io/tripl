@@ -6,19 +6,14 @@ from fastapi import HTTPException
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import MetricKind
 from tripl.models.fact_table import FactTable
 from tripl.models.metric_definition import MetricDefinition
 from tripl.schemas.fact_table import FactTableCreate, FactTableListItem, FactTableUpdate
-from tripl.services.data_source_scope import (
-    DATA_SOURCE_NOT_AVAILABLE,
-    data_source_out_of_project_scope,
-    project_organization_id,
-    scanning_project_ids_for,
-)
+from tripl.services.data_source_scope import load_project_data_source
 from tripl.services.fact_table_dependents import (
     fact_table_conflict_detail,
+    metric_fact_table_ids,
     metrics_depending_on,
     metrics_needing_column,
     metrics_needing_filter,
@@ -29,32 +24,6 @@ from tripl.services.search_service import reindex_main_branch
 # Defensive cap on the list query; realistic projects have well under this many
 # fact tables.
 _LIST_HARD_CAP = 1000
-
-
-async def _verify_data_source(
-    session: AsyncSession, project_id: uuid.UUID, data_source_id: uuid.UUID
-) -> None:
-    """Assert this project may use the data source before persisting a link.
-
-    Blocks an editor from binding a fact table to another project's warehouse by
-    supplying a foreign data source id (multi-tenant isolation).
-
-    The rule is OWNERSHIP, shared verbatim with the fact-table preview door and
-    with the ``sql``-metric save and preview doors — see
-    ``services/data_source_scope``. It used to be "at least one ``ScanConfig``
-    links the two", which answered the same question differently from the metric
-    doors and refused a workspace-global warehouse nobody scans.
-    """
-    data_source = await session.get(DataSource, data_source_id)
-    if data_source is None:
-        raise HTTPException(status_code=404, detail=DATA_SOURCE_NOT_AVAILABLE)
-    if data_source_out_of_project_scope(
-        data_source,
-        project_id=project_id,
-        project_organization_id=await project_organization_id(session, project_id),
-        scanning_project_ids=await scanning_project_ids_for(session, data_source),
-    ):
-        raise HTTPException(status_code=404, detail=DATA_SOURCE_NOT_AVAILABLE)
 
 
 def _stored_names(rows: object) -> list[str]:
@@ -285,10 +254,6 @@ async def list_fact_table_items(
     the tally in Python (bounded by the project's metric count, never a query
     per row); the column and identifier counts come off the row's own JSON.
     """
-    # Function-local for the reason ``metrics_depending_on`` gives: a
-    # module-level import of the metrics service here would close an import loop.
-    from tripl.services.metric_definition_service import _metric_fact_table_ids
-
     fact_tables, total = await list_fact_tables(
         session, slug, search=search, offset=offset, limit=limit
     )
@@ -308,7 +273,7 @@ async def list_fact_table_items(
             .all()
         )
         for metric in fact_metrics:
-            for fact_table_id in _metric_fact_table_ids(metric) & listed_ids:
+            for fact_table_id in metric_fact_table_ids(metric) & listed_ids:
                 metric_counts[fact_table_id] = metric_counts.get(fact_table_id, 0) + 1
     items = [
         FactTableListItem.model_validate(fact_table).model_copy(
@@ -352,7 +317,7 @@ async def create_fact_table(session: AsyncSession, slug: str, data: FactTableCre
         )
 
     if data.data_source_id is not None:
-        await _verify_data_source(session, project_id, data.data_source_id)
+        await load_project_data_source(session, project_id, data.data_source_id)
 
     order = await _next_order(session, project_id)
     fact_table = FactTable(project_id=project_id, order=order, **data.to_create_values())
@@ -375,7 +340,7 @@ async def update_fact_table(
 
     new_data_source_id = update_data.get("data_source_id")
     if "data_source_id" in update_data and new_data_source_id is not None:
-        await _verify_data_source(session, fact_table.project_id, new_data_source_id)
+        await load_project_data_source(session, fact_table.project_id, new_data_source_id)
 
     # Before the blind ``setattr`` loop below: the loop has no referential
     # validation of any kind, so anything that could strand a saved metric has to

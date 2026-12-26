@@ -55,7 +55,7 @@ from tripl.services.docs_access import (
     record_folder_break_glass,
     scope_filter,
 )
-from tripl.services.docs_paths import DocPathError, DocScope, normalize_doc_path, normalize_prefix
+from tripl.services.docs_paths import DocScope
 from tripl.services.docs_paths import path_key as key_of
 from tripl.services.docs_service import _resolve_project
 
@@ -68,13 +68,6 @@ NOT_A_FOLDER_MANAGER = (
 )
 
 _ShareRow = DocShare | DocFolderShare
-
-
-def _path(raw: str, *, folder: bool) -> str:
-    try:
-        return normalize_prefix(raw) if folder else normalize_doc_path(raw)
-    except DocPathError as exc:
-        raise store.unprocessable(exc) from exc
 
 
 async def _items(session: AsyncSession, rows: Sequence[_ShareRow]) -> list[DocShareItem]:
@@ -244,7 +237,7 @@ async def _load_file(
     PUT is audited as ``doc.share_update`` instead.
     """
     project = await _resolve_project(session, slug)
-    doc = await store.get_doc(session, project, scope, _path(path, folder=False))
+    doc = await store.get_doc(session, project, scope, store.valid_path(path))
     access = (await access_of(session, caller.user.id, [doc.id]))[doc.id]
     rights = await level_rights(session, caller, project)
     if not access.readable and not rights.org_admin:
@@ -397,7 +390,7 @@ async def get_folder_sharing(
     session: AsyncSession, slug: str, scope: DocScope, path: str, caller: DocCaller
 ) -> DocSharingResponse:
     project = await _resolve_project(session, slug)
-    folder = _path(path, folder=True)
+    folder = store.valid_path(path, folder=True)
     sees, can_manage, break_glass = await _folder_rights(session, caller, project, scope, folder)
     if not sees:
         raise HTTPException(status_code=404, detail="Folder not found")
@@ -416,7 +409,7 @@ async def update_folder_sharing(
 ) -> DocSharingResponse:
     """Set or clear a folder's visibility and shares; audited as ``doc.share_update``."""
     project = await _resolve_project(session, slug)
-    folder = _path(path, folder=True)
+    folder = store.valid_path(path, folder=True)
     sees, can_manage, _ = await _folder_rights(session, caller, project, scope, folder)
     if not sees:
         raise HTTPException(status_code=404, detail="Folder not found")

@@ -48,7 +48,7 @@ from tripl.schemas.search import SearchEntityType
 from tripl.services import search_service
 from tripl.services._docs_link_targets import NAME_KINDS
 from tripl.services._search_query import sanitize_query
-from tripl.services.docs_access import visible_docs_clause
+from tripl.services.docs_access import any_scope_filter, visible_docs_clause
 from tripl.services.docs_links import raw_link
 from tripl.services.plan_branch_service import resolve_branch_id
 
@@ -77,7 +77,6 @@ _ALL_KINDS: tuple[DocLinkKind, ...] = (
     "data_source",
     "user",
 )
-_SCOPE_LABEL = {"project": "Project notes", "organization": "Organization notes"}
 
 
 def _insert(kind: str, target: str, qualifier: str | None = None) -> str:
@@ -215,9 +214,8 @@ async def _searched(ctx: _Context, kinds: Sequence[str]) -> list[DocLinkSuggesti
 
 
 async def _docs(ctx: _Context) -> list[DocLinkSuggestion]:
-    project = ctx.project
     stmt = select(DocFile).where(
-        or_(DocFile.project_id == project.id, DocFile.organization_id == project.organization_id),
+        any_scope_filter(ctx.project),
         visible_docs_clause(ctx.user.id),
     )
     if ctx.q:
@@ -227,13 +225,12 @@ async def _docs(ctx: _Context) -> list[DocLinkSuggestion]:
     ).limit(ctx.limit)
     out: list[DocLinkSuggestion] = []
     for doc in (await ctx.session.scalars(stmt)).all():
-        scope = "project" if doc.project_id is not None else "organization"
         out.append(
             DocLinkSuggestion(
                 kind="doc",
                 id=doc.id,
                 label=doc.title or doc.path,
-                detail=f"{_SCOPE_LABEL[scope]} · {doc.path}",
+                detail=doc.location,
                 insert=_insert("doc", str(doc.id)),
             )
         )

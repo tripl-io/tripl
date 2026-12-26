@@ -18,7 +18,6 @@ from typing import Any
 from sqlalchemy import (
     JSON,
     Boolean,
-    DateTime,
     Index,
     Integer,
     String,
@@ -100,24 +99,22 @@ class WorkerJob(Base):
     kwargs_json: Mapped[dict[str, Any]] = mapped_column(_JSON_TYPE, nullable=False, default=dict)
     trace_context: Mapped[dict[str, str] | None] = mapped_column(_JSON_TYPE, nullable=True)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default=JOB_STATUS_QUEUED)
-    run_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=_utcnow
-    )
-    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    run_at: Mapped[datetime] = mapped_column(nullable=False, default=_utcnow)
+    expires_at: Mapped[datetime | None] = mapped_column(nullable=True)
     schedule_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
     dedup_key: Mapped[str | None] = mapped_column(String(200), nullable=True)
     worker_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
     lease_generation: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    lease_until: Mapped[datetime | None] = mapped_column(nullable=True)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(nullable=True)
     retry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     lost_lease_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=_utcnow, server_default=func.now()
+        nullable=False, default=_utcnow, server_default=func.now()
     )
-    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
 
 class WorkerScheduleRow(Base):
@@ -127,10 +124,10 @@ class WorkerScheduleRow(Base):
 
     name: Mapped[str] = mapped_column(String(120), primary_key=True)
     task_name: Mapped[str] = mapped_column(String(200), nullable=False)
-    next_run_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    next_run_at: Mapped[datetime] = mapped_column(nullable=False)
+    last_run_at: Mapped[datetime | None] = mapped_column(nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=_utcnow, server_default=func.now()
+        nullable=False, default=_utcnow, server_default=func.now()
     )
 
 
@@ -147,5 +144,5 @@ class WorkerHeartbeat(Base):
     active_jobs: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     scheduler_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     paused: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    heartbeat_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    started_at: Mapped[datetime] = mapped_column(nullable=False)
+    heartbeat_at: Mapped[datetime] = mapped_column(nullable=False)

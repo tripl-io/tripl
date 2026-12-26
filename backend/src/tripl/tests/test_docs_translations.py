@@ -18,6 +18,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
+from tripl.jobs.db import set_worker_session_factory
 from tripl.main import app
 from tripl.models.doc_translation import DocTranslation
 from tripl.services import docs_translations, llm_service
@@ -25,7 +26,6 @@ from tripl.services._docs_translation_rows import PENDING_STALE_AFTER
 from tripl.tests._docs_helpers import create_project, get_doc, put_doc, register
 from tripl.tests._members import add_member_by_slug
 from tripl.tests.conftest import TestSessionLocal
-from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks import docs_translate
 
 BASE = "/api/v1/projects/{slug}/docs"

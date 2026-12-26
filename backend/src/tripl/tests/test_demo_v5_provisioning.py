@@ -34,16 +34,16 @@ from sqlalchemy import func, select
 from tripl.config import settings
 from tripl.core.adapters.demo_memory import DemoMemoryAdapter
 from tripl.core.adapters.memory_sql import InMemorySqlAdapter
-from tripl.core.demo_warehouse import (
+from tripl.core.demo_warehouse import roster
+from tripl.core.demo_warehouse.calendar import incidents_between
+from tripl.core.demo_warehouse.roster import (
     DEAD_EVENT,
-    EVENTS_SCAN_SQL,
     KEPT_EVENT_NAMES,
     KEPT_EVENT_TYPES,
     SCHEMA_DRIFT_EVENT,
     VARIABLE_DRIFT_EVENT,
-    incidents_between,
-    roster,
 )
+from tripl.core.demo_warehouse.schema import EVENTS_SCAN_SQL
 from tripl.models import Base
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_destination import AlertDestination
@@ -63,9 +63,10 @@ from tripl.models.schema_drift import SchemaDrift
 from tripl.models.signal_triage import SignalTriage
 from tripl.models.variable_value_drift import VariableValueDrift
 from tripl.services import demo_service
-from tripl.services.demo import DEMO_RECIPE_VERSION, noise, pipeline
+from tripl.services.demo import noise, pipeline
 from tripl.services.demo.builders import alerts as alert_builder
 from tripl.services.demo.builders import warehouse as warehouse_builder
+from tripl.services.demo.context import DEMO_RECIPE_VERSION
 from tripl.tests._full_demo_snapshot import (
     FullDemoEnv,
     ensure_full_demo_snapshot,
@@ -91,7 +92,7 @@ def queued_deliveries(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """The deliveries the seed would hand to the broker (the suite has none)."""
     queued: list[str] = []
 
-    async def _capture(delivery_ids: list[str]) -> None:
+    async def _capture(_session: object, delivery_ids: list[str]) -> None:
         queued.extend(delivery_ids)
 
     monkeypatch.setattr(demo_service, "enqueue_alert_deliveries", _capture)

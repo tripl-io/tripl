@@ -41,7 +41,6 @@ from tripl.models.user import User
 from tripl.tests._members import PASSWORD_HASH_PLACEHOLDER
 from tripl.tests._metrics_world import _ANOMALY_BASE, _seed_alert_rule, _seed_anomaly_scan_state
 from tripl.tests.conftest import TestSessionLocal
-from tripl.worker.tasks.alerts import send_alert_delivery
 from tripl.worker.tasks.metrics import catalog_sync as metrics_catalog_sync
 from tripl.worker.tasks.metrics import tasks as metrics_tasks
 from tripl.worker.tasks.metrics.attribution import (
@@ -449,7 +448,6 @@ def test_collect_metrics_stores_the_attribution_before_the_alert_snapshot(
         )
         return real_prepare(session, config, **kwargs)
 
-    queued: list[str] = []
     monkeypatch.setattr(metrics_tasks, "is_holding", lambda freshness: False)
     set_adapter_factory(lambda ds: FakeAdapter())
     monkeypatch.setattr(
@@ -463,9 +461,6 @@ def test_collect_metrics_stores_the_attribution_before_the_alert_snapshot(
     monkeypatch.setattr(metrics_catalog_sync, "generate_events", fake_generate_events)
     monkeypatch.setattr(metrics_tasks, "_recalculate_metric_anomalies", with_platform_split)
     monkeypatch.setattr(metrics_tasks, "_prepare_alert_deliveries", prepare_spy)
-    monkeypatch.setattr(
-        send_alert_delivery, "delay", lambda delivery_id: queued.append(delivery_id)
-    )
 
     result = metrics_tasks.collect_metrics.run(config_id)
 

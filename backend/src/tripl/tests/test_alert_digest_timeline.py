@@ -47,6 +47,7 @@ from tripl.models.project import Project
 from tripl.schemas.alerting import SimulatedRuleFiring
 from tripl.services.alerting_rendering import render_firing_item
 from tripl.tests._alert_messages import _assert_strict_markdownv2
+from tripl.tests._render_requests import render_request
 from tripl.worker.tasks import alerts_messages as am
 
 _ALL_FORMATS = (
@@ -161,13 +162,18 @@ def _render_digest(
     *,
     items_template: str | None = None,
     timezone: str = _MOSCOW,
+    ai_explanation: str | None = None,
     **extra: Any,
 ) -> str:
-    text, _fmt = am._render_delivery_message(
-        **_fixtures(items, message_format, items_template),
-        digest=True,
-        project_timezone=timezone,
-        **extra,
+    text = am._render_delivery_message(
+        render_request(
+            **_fixtures(items, message_format, items_template),
+            digest=True,
+            project_timezone=timezone,
+            **extra,
+        ),
+        message_format,
+        ai_explanation=ai_explanation,
     )
     return text
 
@@ -291,8 +297,6 @@ def test_a_metric_with_its_own_daily_interval_is_dated_in_an_hourly_scan() -> No
     intervals = am.resolve_bucket_intervals(session, [metric, event], "1h")  # type: ignore[arg-type]
 
     assert intervals == {metric.id: "1d", event.id: "1h"}
-    # Without a session (or for a metric with no interval) the scan's applies.
-    assert am.resolve_bucket_intervals(None, [metric], "1h") == {metric.id: "1h"}
 
 
 def test_an_unusable_zone_writes_utc_rather_than_raising() -> None:
@@ -590,13 +594,7 @@ def test_the_ai_prompt_carries_both_patterns_in_the_project_clock(
     captured = _capture_prompt(monkeypatch)
     delivery = _fixtures(_windy_items(), ALERT_MESSAGE_FORMAT_SLACK_MRKDWN)["delivery"]
 
-    am._build_ai_explanation(
-        delivery,
-        scan_name="Snowplow Events (iOS)",
-        project_name="windy-ios",
-        item_context_cache={},
-        project_timezone=_MOSCOW,
-    )
+    am._build_ai_explanation(render_request(delivery, project_timezone=_MOSCOW))
 
     prompt = captured["user_prompt"]
     assert "Times are in Europe/Moscow." in prompt
@@ -627,10 +625,7 @@ def test_the_ai_prompt_claims_no_pattern_the_items_do_not_show(
     ]
 
     am._build_ai_explanation(
-        _fixtures(items, ALERT_MESSAGE_FORMAT_PLAIN)["delivery"],
-        scan_name="s",
-        project_name="p",
-        item_context_cache={},
+        render_request(_fixtures(items, ALERT_MESSAGE_FORMAT_PLAIN)["delivery"])
     )
 
     prompt = captured["user_prompt"]
@@ -676,11 +671,9 @@ def test_a_shared_spike_with_no_drop_before_it_is_not_called_late_data(
     ]
 
     am._build_ai_explanation(
-        _fixtures(items, ALERT_MESSAGE_FORMAT_PLAIN)["delivery"],
-        scan_name="s",
-        project_name="p",
-        item_context_cache={},
-        project_timezone=_MOSCOW,
+        render_request(
+            _fixtures(items, ALERT_MESSAGE_FORMAT_PLAIN)["delivery"], project_timezone=_MOSCOW
+        )
     )
 
     prompt = captured["user_prompt"]

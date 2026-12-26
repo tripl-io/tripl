@@ -75,9 +75,7 @@ class Variable(UUIDMixin, Base):
     # the samples showed, so a property whose values stay text or mixed leaves
     # that candidate set. Scan bookkeeping, not plan content — no API field, no
     # branch copy, no revision snapshot. Editing the bindings clears it.
-    type_checked_at: Mapped[datetime | None] = mapped_column(
-        sa.DateTime(timezone=True), nullable=True
-    )
+    type_checked_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
     project: Mapped[Project] = relationship(back_populates="variables")
     # Never eager: contexts grow as events times variables, each with its value list.

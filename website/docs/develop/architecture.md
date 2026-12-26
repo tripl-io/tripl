@@ -69,7 +69,7 @@ Locally, all of the above (except the warehouses) run under Docker Compose:
   **adapters**, **analyzers** (anomaly/drift/scan logic), and interval helpers —
   lives in a neutral `src/tripl/core` kernel that imports neither `services` nor
   `worker`; the request path hands work to the worker through the PostgreSQL job
-  queue (`worker/queue.py`).
+  queue (`jobs/queue.py`), naming each task by its spec in `jobs/catalog.py`.
 - `src/tripl/outbound` holds the HTTP, SMTP, chat-channel and tracker clients,
   below `services`.
 - `src/tripl/tests/test_architecture.py` holds the table of which layer may
@@ -132,7 +132,7 @@ Locally, all of the above (except the warehouses) run under Docker Compose:
 
 ## Worker (`backend/src/tripl/worker/`)
 
-- **PostgreSQL-backed queue and supervisor** (`worker/queue.py`, `worker/supervisor.py`, `worker/registry.py`) with `fast` and `warehouse` lanes, per-org concurrency caps, fenced leases, and DB-leased periodic scheduling (`worker_schedules`).
+- **PostgreSQL-backed queue and supervisor** (`jobs/queue.py`, `worker/supervisor.py`, `worker/registry.py`) with `fast` and `warehouse` lanes, per-org concurrency caps, fenced leases, and DB-leased periodic scheduling (`worker_schedules`).
 - **Warehouse adapters** (`core/adapters`) provide a common interface over
   **ClickHouse**, **BigQuery**, **Databricks**, **Snowflake**, and **PostgreSQL** source databases (PostgreSQL's adapter also serves **Greenplum** and **Amazon Redshift** through dialect subclasses), plus **Trino** and **Amazon Athena** (one Trino SQL layer, two drivers). A common
   interface is not the same as identical behavior, and it is emphatically not the
@@ -512,7 +512,7 @@ features show in Community as tagged teasers in Settings.
    sets `meta['is_low']` from the window's cardinality, `plan_events` emits a
    LITERAL instead of the `${token}` template on every event of the type at
    once, `_upsert_field_values` rewrites the stored values in place, and
-   `delete_variable_contexts_for_event_type` drops that field's contexts because
+   `sync_variable_contexts` drops that field's contexts because
    the run rewrote it — leaving a live variable with no token and no context,
    which is exactly `plan_retirement`'s definition of retirable. That rewrite
    predates the sweep and loses the observed-value history with or without one;
@@ -546,11 +546,10 @@ is the **pure** half: it turns breakdown rows into event identities by applying
 the name format, the group rules and the cardinality collapse, and it touches no
 `Session`. `core/analyzers/event_generator.generate_events` is the persistence
 tail: it calls `plan_events` and then materialises the plan — variables, field
-values, variable contexts, merges. The split exists so a *dry run* can ask the
+values, variable contexts. It never merges events the catalog already holds:
+only the `apply_event_groups` job does. The split exists so a *dry run* can ask the
 question without answering it in a second implementation: `generate_events`
-persists at eleven sites and cannot be made not to with a flag, and a
-savepoint-and-rollback was rejected because it really executes `session.delete()`
-on events and metrics.
+persists at many sites and cannot be made not to with a flag.
 
 Two invariants the split must preserve:
 

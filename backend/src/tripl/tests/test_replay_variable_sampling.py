@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.analyzers._event_generator_variables import (
+    VARIABLE_VALUE_SAMPLE_LIMIT,
     VariableIndex,
 )
 from tripl.models.event import Event
@@ -811,7 +812,7 @@ def _stored_value_context(factory: sessionmaker[Session]) -> VariableValue:
 def test_replay_merge_keeps_a_low_context_whole_past_the_sample_cap(
     sync_session_factory: sessionmaker[Session],
 ) -> None:
-    cap = metrics_generation.VARIABLE_VALUE_SAMPLE_LIMIT
+    cap = VARIABLE_VALUE_SAMPLE_LIMIT
     stored = [f"u{index}" for index in range(cap - 2)]
     arriving = [f"u{index}" for index in range(cap - 2, cap + 2)]
 
@@ -842,7 +843,7 @@ def test_replay_merge_keeps_a_low_context_whole_past_the_sample_cap(
 def test_replay_merge_demotes_a_low_context_that_outgrows_the_threshold(
     sync_session_factory: sessionmaker[Session],
 ) -> None:
-    cap = metrics_generation.VARIABLE_VALUE_SAMPLE_LIMIT
+    cap = VARIABLE_VALUE_SAMPLE_LIMIT
     distinct_total = cap + 5
     arriving = [f"u{index}" for index in range(1, distinct_total)]
 
@@ -872,7 +873,7 @@ def test_replay_merge_demotes_a_low_context_that_outgrows_the_threshold(
 def test_replay_merge_records_a_demotion_that_changes_no_visible_value(
     sync_session_factory: sessionmaker[Session],
 ) -> None:
-    cap = metrics_generation.VARIABLE_VALUE_SAMPLE_LIMIT
+    cap = VARIABLE_VALUE_SAMPLE_LIMIT
     stored = [f"u{index}" for index in range(cap)]
 
     with sync_session_factory() as session:
@@ -902,7 +903,7 @@ def test_replay_merge_records_a_demotion_that_changes_no_visible_value(
 def test_replay_merge_counts_every_distinct_value_a_high_context_saw(
     sync_session_factory: sessionmaker[Session],
 ) -> None:
-    cap = metrics_generation.VARIABLE_VALUE_SAMPLE_LIMIT
+    cap = VARIABLE_VALUE_SAMPLE_LIMIT
     distinct_total = cap + 5
     arriving = [f"u{index}" for index in range(distinct_total)]
 
@@ -937,7 +938,7 @@ def test_replay_merge_counts_new_values_a_full_high_context_cannot_show(
     ``observed_count`` freezes at the moment the row filled up — the exact
     number the count-before-truncation split exists to keep honest.
     """
-    cap = metrics_generation.VARIABLE_VALUE_SAMPLE_LIMIT
+    cap = VARIABLE_VALUE_SAMPLE_LIMIT
     stored = [f"u{index}" for index in range(cap)]
     arriving = [f"v{index}" for index in range(cap)]
 
@@ -967,7 +968,7 @@ def test_replay_merge_leaves_a_full_high_context_that_saw_nothing_new(
     sync_session_factory: sessionmaker[Session],
 ) -> None:
     """The other half of the pair: ``touched`` counts changes, not visits."""
-    cap = metrics_generation.VARIABLE_VALUE_SAMPLE_LIMIT
+    cap = VARIABLE_VALUE_SAMPLE_LIMIT
     stored = [f"u{index}" for index in range(cap)]
 
     with sync_session_factory() as session:

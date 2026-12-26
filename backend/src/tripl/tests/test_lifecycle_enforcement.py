@@ -29,6 +29,7 @@ from httpx import AsyncClient
 from sqlalchemy import select, text, update
 from sqlalchemy.orm import Session, sessionmaker
 
+from tripl.jobs.catalog import COMMENT_SEEN_IN_DATA
 from tripl.models.data_source import DataSource
 from tripl.models.event import Event, EventStatus
 from tripl.models.event_change import (
@@ -383,9 +384,7 @@ def test_ticket_comment_is_published_after_commit_only(
         with sync_session_factory() as reader:
             rows = (
                 reader.execute(
-                    select(WorkerJob).where(
-                        WorkerJob.task_name == metrics_collect.SEEN_IN_DATA_COMMENT_TASK
-                    )
+                    select(WorkerJob).where(WorkerJob.task_name == COMMENT_SEEN_IN_DATA.name)
                 )
                 .scalars()
                 .all()
@@ -440,7 +439,7 @@ def test_ticket_comment_is_published_after_commit_only(
 
     assert _committed_sent() == [
         (
-            metrics_collect.SEEN_IN_DATA_COMMENT_TASK,
+            COMMENT_SEEN_IN_DATA.name,
             [ticket_id, [covered_id], bucket.isoformat()],
         )
     ]
@@ -611,7 +610,7 @@ def test_sweep_ignores_traffic_before_the_sunset(
 def test_beat_schedules_the_sweep_daily() -> None:
     tasks, schedules = worker_app_module.load_worker_registry()
     entry = schedules["check-lifecycle-findings"]
-    assert entry.task == "tripl.worker.tasks.lifecycle.check_lifecycle_findings"
+    assert entry.task.name == "tripl.worker.tasks.lifecycle.check_lifecycle_findings"
     assert entry.schedule.hour == frozenset({5})  # type: ignore[union-attr]
     assert "tripl.worker.tasks.lifecycle.check_lifecycle_findings" in tasks
 

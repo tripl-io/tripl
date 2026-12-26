@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.adapters.base import AggregateSpec, ColumnInfo
 from tripl.core.adapters.registry import set_adapter_factory
+from tripl.jobs.db import set_worker_session_factory
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination
@@ -50,7 +51,6 @@ from tripl.models.project import Project
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
 from tripl.tests._catalog_seed import add_event
-from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks.metrics import detect as metrics_detect
 from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
 from tripl.worker.tasks.metrics import metric_collect

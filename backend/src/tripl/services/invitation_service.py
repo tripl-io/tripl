@@ -28,6 +28,7 @@ from tripl.services import (
 )
 from tripl.services.domain_errors import DomainError
 from tripl.services.org_resolution import ORG_IS_ACTIVE
+from tripl.services.project_access import ORG_ROLE_RANK
 
 # Long enough that an owner can hand the link over out of band (SMTP is
 # optional, so "paste it into Slack" is a first-class path), short enough that a
@@ -65,14 +66,6 @@ def _expires_at() -> datetime:
     return datetime.now(UTC) + timedelta(hours=INVITATION_TTL_HOURS)
 
 
-# Highest first: an invitation "outranks" a role when it grants a role above it.
-_ROLE_RANK = {
-    OrganizationRole.member.value: 0,
-    OrganizationRole.admin.value: 1,
-    OrganizationRole.owner.value: 2,
-}
-
-
 async def drop_pending_invitations(
     session: AsyncSession,
     organization_id: uuid.UUID,
@@ -104,9 +97,9 @@ async def drop_pending_invitations(
         condition,
     )
     if above_role is not None:
-        floor = _ROLE_RANK[OrganizationRole(above_role).value]
+        floor = ORG_ROLE_RANK[OrganizationRole(above_role).value]
         query = query.where(
-            Invitation.org_role.in_([role for role, rank in _ROLE_RANK.items() if rank > floor])
+            Invitation.org_role.in_([role for role, rank in ORG_ROLE_RANK.items() if rank > floor])
         )
     result = await session.execute(query.execution_options(synchronize_session=False))
     return int(getattr(result, "rowcount", 0) or 0)

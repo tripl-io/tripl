@@ -15,12 +15,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tripl.core.adapters.base import ColumnInfo
+from tripl.core.analyzers._event_generator_merge import merge_existing_events_for_group_rules
 from tripl.core.analyzers.cardinality import BreakdownAnalysis, CardinalityResult
-from tripl.core.analyzers.event_generator import (
-    GenerationResult,
-    generate_events,
-    merge_existing_events_for_group_rules,
-)
+from tripl.core.analyzers.event_generator import GenerationResult, generate_events
 from tripl.models.event import Event
 from tripl.models.event_field_value import EventFieldValue
 from tripl.models.event_type import EventType
@@ -127,7 +124,6 @@ def test_every_scan_keeps_the_specific_group(
     assert identity in second.events_by_name
     assert len(after_first) == 2
     assert _ids(sync_session, catalog[0]) == after_first, "a rescan re-minted an event"
-    assert (first.events_merged, second.events_merged) == (0, 0)
     assert (first.events_created, second.events_created) == (2, 0)
 
 

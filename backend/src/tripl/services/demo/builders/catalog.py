@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tripl.core.demo_warehouse import ACTIVE_SESSIONS_SQL, ORDERS_SQL
+from tripl.core.demo_warehouse.schema import ACTIVE_SESSIONS_SQL, ORDERS_SQL
 from tripl.models.domain_enums import (
     MetricAggregation,
     MetricComposition,
@@ -36,7 +36,7 @@ from tripl.schemas.metric_definition import (
     SqlConfig,
     SqlMetricCreate,
 )
-from tripl.services.demo.scenario import DemoContext
+from tripl.services.demo.context import DemoContext
 
 #: The catalog metric the planned promo and the metric breakdown are about.
 REVENUE_METRIC_NAME = "revenue_completed"

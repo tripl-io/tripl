@@ -1468,12 +1468,12 @@ async def test_create_event_is_atomic_with_reindex(client: AsyncClient, monkeypa
     write and the index rebuild share a single transaction."""
     et_id, field_id, _ = await _setup_events(client, "ev-atomic")
 
-    from tripl.services import event_service
+    from tripl.services import search_service
 
     async def _boom(*_args: object, **_kwargs: object) -> None:
         raise RuntimeError("reindex failed")
 
-    monkeypatch.setattr(event_service, "_reindex_branch_documents", _boom)
+    monkeypatch.setattr(search_service, "_reindex_branch_documents", _boom)
 
     before = await _count_search_docs("ev-atomic")
     # The shared `client` fixture's transport re-raises app exceptions, so issue

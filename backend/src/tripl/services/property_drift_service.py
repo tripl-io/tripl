@@ -1,9 +1,7 @@
 """Read and triage ``PropertyDrift`` rows (F23, #306).
 
-Mirrors ``variable_value_drift_service``: the same read-time retention and the
-same notion of active (``core.drift_activity``), and an ``accept`` that changes
-the plan on the variable's branch (main: property drift, like value drift, is
-only detected against main).
+An ``accept`` changes the plan on the variable's branch (main: property drift,
+like value drift, is only detected against main).
 """
 
 from __future__ import annotations
@@ -28,6 +26,7 @@ from tripl.schemas.property_drift import (
     PropertyDriftListResponse,
     PropertyDriftResponse,
 )
+from tripl.services._drift_triage import apply_triage
 from tripl.services.project_lookup import resolve_project_id
 from tripl.services.search_service import reindex_project_branch
 
@@ -149,32 +148,9 @@ async def apply_property_drift_action(
     if row is None:
         raise HTTPException(status_code=404, detail="Property drift not found")
     drift, variable = row
-    now = datetime.now(UTC)
     if data.action == "accept":
         await _accept(session, drift, variable)
-        drift.status = "accepted"
-        drift.resolved_at = now
-        drift.resolved_by = user.id
-        drift.snoozed_until = None
-    elif data.action == "snooze":
-        drift.status = "snoozed"
-        drift.snoozed_until = data.snoozed_until
-        drift.resolved_at = None
-        drift.resolved_by = user.id
-    elif data.action == "false_positive":
-        drift.status = "false_positive"
-        drift.resolved_at = now
-        drift.resolved_by = user.id
-        drift.snoozed_until = None
-    else:
-        drift.status = "open"
-        drift.resolved_at = None
-        drift.resolved_by = None
-        drift.snoozed_until = None
-    if data.action == "reopen":
-        drift.resolution_note = None
-    elif "note" in data.model_fields_set:
-        drift.resolution_note = data.note
+    apply_triage(drift, data, user)
     await session.commit()
     await session.refresh(drift)
     if data.action == "accept":

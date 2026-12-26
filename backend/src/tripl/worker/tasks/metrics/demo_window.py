@@ -34,7 +34,7 @@ from datetime import datetime, timedelta
 
 from tripl.config import settings
 from tripl.core.bucketing import floor_to_bucket, to_utc
-from tripl.core.demo_warehouse import warehouse_status
+from tripl.core.demo_warehouse.status import warehouse_status
 from tripl.core.intervals import get_interval
 from tripl.worker.tasks._errors import ScanError
 

@@ -6,7 +6,7 @@ from datetime import datetime
 from sqlalchemy import CheckConstraint, ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column
 
-from tripl.models.base import Base, TimestampMixin, UtcDateTime, UUIDMixin
+from tripl.models.base import Base, TimestampMixin, UUIDMixin
 from tripl.models.domain_enums import OrganizationRole
 from tripl.models.enum_types import db_enum
 
@@ -61,8 +61,8 @@ class Invitation(UUIDMixin, TimestampMixin, Base):
     invited_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
-    expires_at: Mapped[datetime] = mapped_column(UtcDateTime(), index=True)
-    used_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(index=True)
+    used_at: Mapped[datetime | None] = mapped_column(nullable=True)
     # The project the invitee starts in, with ``project_role`` there, both chosen
     # by someone who manages that project's members. ``None`` for an
     # organization-only invitation. ``SET NULL`` when the project is deleted: the

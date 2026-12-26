@@ -29,7 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tripl.core.analyzers.distribution_drift import PSI_BAND_MINOR, PSI_BAND_SIGNIFICANT
 from tripl.core.bucketing import to_utc
-from tripl.core.demo_warehouse import incidents_between, releases_between, roster
+from tripl.core.demo_warehouse import roster
 from tripl.core.demo_warehouse.calendar import (
     INCIDENT_KINDS,
     PROMO_EVENT,
@@ -37,6 +37,8 @@ from tripl.core.demo_warehouse.calendar import (
     PROMO_WEEKDAY,
     REGRESSION_ROTATION,
     Incident,
+    incidents_between,
+    releases_between,
 )
 from tripl.core.demo_warehouse.roster import COUNTRY_MIX, PLATFORMS
 from tripl.models.chart_annotation import ChartAnnotation

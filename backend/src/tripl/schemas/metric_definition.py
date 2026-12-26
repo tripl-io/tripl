@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -357,6 +357,14 @@ class SqlConfig(BaseModel):
 # ── Shared catalog fields ────────────────────────────────────────────────────
 
 
+class _CreateHalves(Protocol):
+    """A create variant: these presentation fields mixed with a kind definition."""
+
+    def _shared_values(self) -> dict[str, object]: ...
+
+    def to_definition_values(self) -> dict[str, object]: ...
+
+
 class _MetricDefinitionBase(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     display_name: str = Field(min_length=1, max_length=255)
@@ -406,6 +414,9 @@ class _MetricDefinitionBase(BaseModel):
             "platform_column": self.platform_column,
             "anomaly_detection_enabled": self.anomaly_detection_enabled,
         }
+
+    def to_create_values(self: _CreateHalves) -> dict[str, object]:
+        return {**self._shared_values(), **self.to_definition_values()}
 
 
 # ── Kind-specific definition variants (kind + collection config) ─────────────
@@ -677,18 +688,15 @@ class EventCompositionMetricDefinition(BaseModel):
 
 
 class FactMetricCreate(_MetricDefinitionBase, FactMetricDefinition):
-    def to_create_values(self) -> dict[str, object]:
-        return {**self._shared_values(), **self.to_definition_values()}
+    pass
 
 
 class SqlMetricCreate(_MetricDefinitionBase, SqlMetricDefinition):
-    def to_create_values(self) -> dict[str, object]:
-        return {**self._shared_values(), **self.to_definition_values()}
+    pass
 
 
 class EventCompositionMetricCreate(_MetricDefinitionBase, EventCompositionMetricDefinition):
-    def to_create_values(self) -> dict[str, object]:
-        return {**self._shared_values(), **self.to_definition_values()}
+    pass
 
 
 def _validate_single_ref(

@@ -11,10 +11,8 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from tripl.core.analyzers import _event_generator_merge
-from tripl.core.analyzers.event_generator import (
-    lock_project_catalog,
-    merge_existing_events_for_group_rules,
-)
+from tripl.core.analyzers._event_generator_lock import lock_project_catalog
+from tripl.core.analyzers._event_generator_merge import merge_existing_events_for_group_rules
 from tripl.tests._pg_url import _engine_or_skip
 
 _RULES = [

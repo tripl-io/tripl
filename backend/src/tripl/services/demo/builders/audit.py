@@ -60,7 +60,6 @@ from datetime import datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tripl.core.bucketing import to_utc
 from tripl.models.alert_destination import AlertDestination
 from tripl.models.alert_rule import AlertRule
 from tripl.models.audit_log import AuditLog
@@ -79,7 +78,7 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.user import User
 from tripl.models.variable_event_value_override import VariableEventValueOverride
 from tripl.services.demo.builders import branches
-from tripl.services.demo.scenario import DemoContext
+from tripl.services.demo.context import DemoContext
 
 # Entries with no instant of their own are spread backwards from an anchor so the
 # log has a real chronology (schema first, then sources, then alerting) instead of
@@ -308,7 +307,7 @@ async def _branch_entries(session: AsyncSession, ctx: DemoContext) -> list[tuple
         entries.append(
             (
                 _Entry("plan_branch.create", "plan_branch", branch.id, branch.name),
-                to_utc(branch.created_at),
+                branch.created_at,
             )
         )
         if branch.status == BranchStatus.merged.value and branch.merged_at is not None:
@@ -321,7 +320,7 @@ async def _branch_entries(session: AsyncSession, ctx: DemoContext) -> list[tuple
                         branch.name,
                         payload={"status": branch.status},
                     ),
-                    to_utc(branch.merged_at),
+                    branch.merged_at,
                 )
             )
             continue
@@ -362,7 +361,7 @@ async def _open_branch_entries(
                     branch_id=branch.id,
                     branch_name=branch.name,
                 ),
-                to_utc(edited.updated_at),
+                edited.updated_at,
             )
         )
     reviewers = (
@@ -386,7 +385,7 @@ async def _open_branch_entries(
                 "",
                 payload={"user_id": str(reviewer.user_id)},
             ),
-            to_utc(reviewer.created_at),
+            reviewer.created_at,
         )
         for reviewer in reviewers
     ]
@@ -453,7 +452,7 @@ async def _authored_events(session: AsyncSession, ctx: DemoContext) -> list[Even
         .scalars()
         .all()
     )
-    return sorted(rows, key=lambda event: (to_utc(event.created_at), event.id))
+    return sorted(rows, key=lambda event: (event.created_at, event.id))
 
 
 def _event_creation_entries(events: list[Event]) -> list[tuple[_Entry, datetime]]:
@@ -464,13 +463,9 @@ def _event_creation_entries(events: list[Event]) -> list[tuple[_Entry, datetime]
     is staggered across ~3 weeks, so a row dated from the seed instant would claim
     an event was created hours ago that the catalog shows as three weeks old — and
     would land AFTER the edits below, which are dated days back.
-
-    ``to_utc`` on every instant read back from the database: SQLite drops the
-    offset on a timezone-aware column, and a naive value cannot be compared with
-    the aware ones the rest of the trail is built from.
     """
     return [
-        (_Entry("event.create", "event", event.id, event.name), to_utc(event.created_at))
+        (_Entry("event.create", "event", event.id, event.name), event.created_at)
         for event in events
     ]
 
@@ -517,7 +512,7 @@ async def _event_edit_entries(
         # both an ``event.create`` and an ``event.update`` at the same instant,
         # for one creation.
         if change.event_id in names and change.field != "created":
-            grouped[(change.event_id, to_utc(change.created_at))][change.field] = change.new_value
+            grouped[(change.event_id, change.created_at)][change.field] = change.new_value
 
     return [
         (
@@ -562,7 +557,7 @@ async def _doc_entries(session: AsyncSession, ctx: DemoContext) -> list[tuple[_E
                 doc.path,
                 payload={"scope": "project", "path": doc.path, "revision": doc.revision},
             ),
-            to_utc(doc.created_at),
+            doc.created_at,
         )
         for doc in docs
     ]
@@ -622,7 +617,7 @@ async def build_audit(session: AsyncSession, ctx: DemoContext) -> None:
     # whatever that window becomes. Connecting a warehouse and setting up alerting
     # are dated up to the generation instant, which is when they really happened,
     # and end before the feature branch opens, which carries its own instants.
-    schema_until = to_utc(events[0].created_at) if events else ctx.now
+    schema_until = events[0].created_at if events else ctx.now
     operations_until = min((at for _entry, at in branch_entries), default=ctx.now)
     plan_entries = _plan_entries(ctx) + await _authored_plan_entries(session, ctx)
     dated = _spread_backwards(plan_entries, until=schema_until)

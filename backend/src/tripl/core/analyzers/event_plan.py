@@ -1,14 +1,8 @@
 """Plan the events a breakdown analysis WOULD produce, writing nothing.
 
-This is the pure half of :mod:`tripl.core.analyzers.event_generator`. It was
-extracted so a dry-run can answer "what would this scan create?" through the
-*same* code that a real run uses. ``generate_events`` persists at eleven sites
-and cannot be made not to with a ``dry_run`` flag; a savepoint-and-rollback was
-rejected because it really executes ``session.delete(Event)`` and
-``delete(EventMetric)`` (``_event_generator_merge``). Re-implementing name
-formatting, grouping and cardinality collapse for the preview would be a second
-copy of the rules — a bug class this repository has already shipped twice — so
-the rules live here once and both callers read them.
+This is the pure half of :mod:`tripl.core.analyzers.event_generator`: a dry-run
+answers "what would this scan create?" through the *same* code a real run uses,
+and the metric collector names its rows with the same :func:`name_row`.
 
 The split is: everything from the breakdown rows up to and including the group
 rules is here; everything that touches a ``Session`` stays in
@@ -36,10 +30,14 @@ import re
 import uuid
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import Any
 
+from tripl.core import safe_regex
 from tripl.core.analyzers._event_generator_merge import (
+    EventGroupMatch,
     apply_event_group_rules,
+    format_value,
     group_rule_guard,
 )
 from tripl.core.analyzers._event_generator_variables import (
@@ -47,7 +45,7 @@ from tripl.core.analyzers._event_generator_variables import (
     sample_variable_values,
 )
 from tripl.core.analyzers.cardinality import BreakdownAnalysis
-from tripl.core.analyzers.variable_detector import DetectedPattern, detect_variables
+from tripl.core.analyzers.variable_detector import detect_variables
 from tripl.core.name_template import NAME_FORMAT_PATTERN, NameFormatError, format_keys
 from tripl.json_paths import (
     build_json_value,
@@ -97,12 +95,8 @@ _DEFAULT_NAME_VALUE_MAX_LEN = 80
 def render_default_event_name(entries: Iterable[tuple[str, str]]) -> str:
     """The name a row gets when the scan has no ``event_name_format``.
 
-    One segment per COLUMN, never per JSON path. The metric collector used to
-    append a ``col.path=`` segment for every path on the row while this planner
-    — the builder that wrote the ``Event.source_name`` the collector then looks
-    itself up by — appended none, so a JSON-column scan with no name format
-    matched none of its own events and filed its whole volume as unplanned.
-    Both builders call this now so they cannot drift again.
+    One segment per COLUMN, never per JSON path: this string is the
+    ``Event.source_name`` the metric collector looks a row up by.
     """
     parts = []
     for key, value in entries:
@@ -116,12 +110,7 @@ def render_default_event_name(entries: Iterable[tuple[str, str]]) -> str:
 
 
 def truncate_event_name(name: str) -> str:
-    """Clamp a derived name to what ``events.name`` can hold.
-
-    Shared for the same reason as :func:`render_default_event_name`: the planner
-    and the collector must produce the same string for the same row, and a cap
-    applied at one of two spellings is a divergence waiting to happen.
-    """
+    """Clamp a derived name to what ``events.name`` can hold."""
     if len(name) > _EVENT_NAME_MAX_LEN:
         return name[: _EVENT_NAME_MAX_LEN - 3] + "..."
     return name
@@ -340,7 +329,7 @@ def _value_kind_for(observed_count: int, cardinality_threshold: int) -> str:
     return VariableValueKind.high.value
 
 
-def plan_column_meta(  # noqa: C901
+def plan_column_meta(
     analysis: BreakdownAnalysis,
     field_ids: Mapping[str, uuid.UUID],
     *,
@@ -517,7 +506,7 @@ def plan_column_meta(  # noqa: C901
                 # ``high``/0/``[]`` this used to hardcode, which was the single
                 # reason a scheduled scan could never show a JSON path's values.
                 # Nothing regresses on a thin sample either:
-                # ``preserve_existing_variable_context_values`` max()es the count
+                # ``ContextFacts.fold`` max()es the count
                 # and keeps an existing ``high`` row high.
                 # Sampled values are ALWAYS ``high``, however few come back, and
                 # this is the one place the JSON branch must NOT borrow the
@@ -556,12 +545,6 @@ def plan_column_meta(  # noqa: C901
                 pattern = detect_variables(
                     col_name, card_result.sample_values, cardinality_threshold
                 )
-                if pattern is None:
-                    pattern = DetectedPattern(
-                        template=f"${{{col_name}}}",
-                        variables=[],
-                        coverage_pct=100.0,
-                    )
                 regular_variable_observations: list[VariableObservation] = []
                 for var in pattern.variables:
                     if not need_variable(var.name, var.inferred_type):
@@ -585,7 +568,154 @@ def plan_column_meta(  # noqa: C901
     return col_meta, variables_needed, details, columns_analyzed
 
 
-def plan_events(  # noqa: C901, PLR0915
+@dataclass(frozen=True)
+class RowNaming:
+    """Where a statement's cells are, and the scan's naming rules over them."""
+
+    reg_index: Mapping[str, int]
+    json_index: Mapping[str, int]
+    n_reg: int
+    json_value_names: Sequence[str]
+    event_name_format: str | None
+    event_group_rules: Sequence[Mapping[str, object]] | None
+    event_type_column: str | None
+    time_column: str | None
+    # One per statement: a rule pattern that timed out on a row is not run again.
+    group_guard: safe_regex.PatternGuard = field(default_factory=group_rule_guard)
+
+    @cached_property
+    def json_value_index(self) -> dict[str, int]:
+        offset = self.n_reg + len(self.json_index)
+        return {name: offset + idx for idx, name in enumerate(self.json_value_names)}
+
+
+@dataclass(frozen=True)
+class JsonCell:
+    """One JSON column of one row: its sorted leaf paths and the kept values."""
+
+    paths: list[str]
+    preserved_values: dict[str, object]
+
+
+@dataclass(frozen=True)
+class NamedRow:
+    # The scan identity: the formatted name after group rules. May be empty.
+    name: str
+    group_match: EventGroupMatch
+    # What the name was built from, per column. A JSON column's is its unfolded
+    # leaf template, not the folded one an event stores.
+    values: dict[str, str]
+    json_cells: dict[str, JsonCell]
+    # The format's dotted JSON placeholders this row had a value for.
+    carried_json_keys: frozenset[str]
+
+
+def name_row(
+    row: Sequence[object], col_meta: Mapping[str, Mapping[str, Any]], naming: RowNaming
+) -> NamedRow | None:
+    """The event identity of one warehouse row; ``None`` when no column resolves.
+
+    The planner mints ``Event.source_name`` with this and the metric collector
+    looks rows up by it, so a row always gets the name its event was stored
+    under. The collector runs it per row: anything only the planner needs (the
+    folded JSON template) is left to the planner.
+    """
+    values: dict[str, str] = {}
+    json_cells: dict[str, JsonCell] = {}
+    for col_name, meta in col_meta.items():
+        if meta.get("is_json"):
+            j = naming.json_index.get(col_name)
+            if j is None:
+                continue
+            raw_paths = row[naming.n_reg + j]
+            if isinstance(raw_paths, (list, tuple)):
+                paths = sorted(str(path) for path in raw_paths)
+            else:
+                paths = [str(raw_paths)] if raw_paths else []
+            cell = JsonCell(
+                paths=paths,
+                preserved_values={
+                    full_path: decode_json_path_value(row[naming.json_value_index[full_path]])
+                    for full_path in (meta.get("json_passthrough_paths") or () if paths else ())
+                    if full_path in naming.json_value_index and full_path.startswith(f"{col_name}.")
+                },
+            )
+            json_cells[col_name] = cell
+            values[col_name] = build_json_value(
+                col_name, paths, preserved_values=cell.preserved_values
+            )
+        elif meta.get("is_low"):
+            i = naming.reg_index.get(col_name)
+            if i is not None:
+                values[col_name] = format_value(row[i])
+        elif isinstance(template := meta.get("template"), str):
+            values[col_name] = template
+
+    if not values:
+        return None
+
+    carried_json_keys: frozenset[str] = frozenset()
+    if naming.event_name_format:
+        kwargs = dict(values)
+        # The event type column never has a ``col_meta`` entry, but a format may
+        # name it: ``reserved_catalog_columns`` un-reserves it then. Read off the
+        # row, so the column still gets no field value.
+        event_type_column = naming.event_type_column
+        if event_type_column and event_type_column in event_name_format_columns(
+            naming.event_name_format
+        ):
+            et_idx = naming.reg_index.get(event_type_column)
+            if et_idx is not None:
+                kwargs.setdefault(event_type_column, format_value(row[et_idx]))
+        for col_name, cell in json_cells.items():
+            for path in cell.paths:
+                full_path = f"{col_name}.{path}"
+                value_idx = naming.json_value_index.get(full_path)
+                kwargs[full_path] = (
+                    f"${{{full_path}}}"
+                    if value_idx is None
+                    else format_json_path_value(row[value_idx])
+                )
+        # A placeholder whose path this row lacks is an empty segment, like a
+        # NULL regular column.
+        json_keys = json_name_format_keys(naming.event_name_format, col_meta)
+        carried_json_keys = frozenset(key for key in json_keys if key in kwargs)
+        for key in json_keys:
+            kwargs.setdefault(key, "")
+        name = _apply_name_format(naming.event_name_format, kwargs)
+    else:
+        name = render_default_event_name(values.items())
+    name = truncate_event_name(name)
+
+    if naming.event_group_rules:
+        # The whole row, not only the columns with a field definition: a rule
+        # column is reserved, so it never enters ``col_meta``.
+        raw_values = raw_values_from_row(
+            row,
+            reg_index=naming.reg_index,
+            json_index=naming.json_index,
+            n_reg=naming.n_reg,
+            json_value_names=naming.json_value_names,
+            event_type_column=naming.event_type_column,
+            time_column=naming.time_column,
+        )
+        raw_values["__event_name"] = name
+        raw_values.setdefault("event_name", name)
+        group_match = apply_event_group_rules(
+            name, raw_values, naming.event_group_rules, guard=naming.group_guard
+        )
+    else:
+        group_match = EventGroupMatch(event_name=name)
+    return NamedRow(
+        name=group_match.event_name,
+        group_match=group_match,
+        values=values,
+        json_cells=json_cells,
+        carried_json_keys=carried_json_keys,
+    )
+
+
+def plan_events(
     analysis: BreakdownAnalysis,
     field_ids: Mapping[str, uuid.UUID],
     *,
@@ -635,17 +765,16 @@ def plan_events(  # noqa: C901, PLR0915
         plan.details.append("No columns matched field definitions")
         return plan
 
-    reg_index = {name: i for i, name in enumerate(analysis.reg_names)}
-    json_index = {name: i for i, name in enumerate(analysis.json_names)}
-    n_reg = len(analysis.reg_names)
-    json_value_index = {
-        name: n_reg + len(analysis.json_names) + idx
-        for idx, name in enumerate(analysis.json_value_names)
-    }
-    row_width = n_reg + len(analysis.json_names) + len(analysis.json_value_names)
-    # Placeholders the format names, and of those the dotted ones a row is
-    # allowed not to carry. Both are row-independent, so they are derived once.
-    name_columns = event_name_format_columns(event_name_format)
+    naming = RowNaming(
+        reg_index={name: i for i, name in enumerate(analysis.reg_names)},
+        json_index={name: i for i, name in enumerate(analysis.json_names)},
+        n_reg=len(analysis.reg_names),
+        json_value_names=analysis.json_value_names,
+        event_name_format=event_name_format,
+        event_group_rules=event_group_rules,
+        event_type_column=event_type_column,
+        time_column=time_column,
+    )
     json_format_keys = json_name_format_keys(event_name_format, col_meta)
     distinct_names: set[str] = set()
     unnamed_rows = 0
@@ -653,7 +782,6 @@ def plan_events(  # noqa: C901, PLR0915
     # Which of ``json_format_keys`` some row of this analysis actually carried.
     # The complement is reported below; see ``absent_json_path_detail``.
     carried_json_keys: set[str] = set()
-    group_guard = group_rule_guard()
 
     for row in analysis.rows:
         if max_events is not None and len(distinct_names) >= max_events:
@@ -662,153 +790,35 @@ def plan_events(  # noqa: C901, PLR0915
             break
 
         rows_examined += 1
-        field_values: list[tuple[uuid.UUID, str, str]] = []
-        # What the event name reads per column: the stored value, except that a
-        # JSON column's is its unfolded leaf template (see the docstring).
-        name_values: list[tuple[str, str]] = []
-        # ``apply_event_group_rules`` returns on an empty rule list without
-        # reading this dict, and nothing else consumes it, so a scan with no
-        # group rules skips a whole-row scan per row rather than building a dict
-        # it will not open.
-        raw_values_by_field: dict[str, str] = (
-            raw_values_from_row(
-                row,
-                reg_index=reg_index,
-                json_index=json_index,
-                n_reg=n_reg,
-                json_value_names=analysis.json_value_names,
-                event_type_column=event_type_column,
-                time_column=time_column,
-            )
-            if event_group_rules
-            else {}
-        )
-
-        for col_name, meta in col_meta.items():
-            if meta["is_json"]:
-                j = json_index.get(col_name)
-                if j is None:
-                    continue
-                paths = row[n_reg + j]
-                if paths:
-                    if isinstance(paths, (list, tuple)):
-                        sorted_paths = sorted(str(p) for p in paths)
-                    else:
-                        sorted_paths = [str(paths)]
-                    preserved_values = {
-                        full_path: decode_json_path_value(row[json_value_index[full_path]])
-                        for full_path in meta.get("json_passthrough_paths", [])
-                        if full_path in json_value_index and full_path.startswith(f"{col_name}.")
-                    }
-                    name_value = build_json_value(
-                        col_name,
-                        sorted_paths,
-                        preserved_values=preserved_values,
-                    )
-                    value = build_json_value(
-                        col_name,
-                        sorted_paths,
-                        preserved_values=preserved_values,
-                        property_paths=meta.get("json_object_paths"),
-                    )
-                else:
-                    value = name_value = "{}"
-                field_values.append((meta["fd_id"], col_name, value))
-                name_values.append((col_name, name_value))
-                continue
-            elif meta["is_low"]:
-                i = reg_index.get(col_name)
-                if i is None:
-                    continue
-                value = _format_value(row[i])
-            else:
-                value = meta["template"]
-
-            field_values.append((meta["fd_id"], col_name, value))
-            name_values.append((col_name, value))
-
-        # Build event name
-        if event_name_format:
-            fmt_kwargs: dict[str, str] = {}
-            for col_name, value in name_values:
-                fmt_kwargs[col_name] = value
-            # The event type column is never in ``col_meta`` — ``plan_column_meta``
-            # skips it outright, and in the grouped shape ``_process_breakdown``
-            # does not even leave it in ``analysis.results``. But
-            # ``reserved_catalog_columns`` deliberately UN-reserves it when the
-            # format names it, so the format is entitled to it and
-            # the row carries the value. Reading it straight off the row is what
-            # makes ``{category}:{action}`` work at all; it is
-            # deliberately NOT routed through ``col_meta``, so the column still
-            # gets no EventFieldValue and the snapshot shape is unchanged.
-            if event_type_column and event_type_column in name_columns:
-                et_idx = reg_index.get(event_type_column)
-                if et_idx is not None:
-                    fmt_kwargs.setdefault(event_type_column, _format_value(row[et_idx]))
-            for col_name, meta in col_meta.items():
-                if not meta["is_json"]:
-                    continue
-                j = json_index.get(col_name)
-                if j is None:
-                    continue
-                paths = row[n_reg + j]
-                if not paths:
-                    continue
-                if isinstance(paths, (list, tuple)):
-                    sorted_paths = sorted(str(path) for path in paths)
-                else:
-                    sorted_paths = [str(paths)]
-                for path in sorted_paths:
-                    full_path = f"{col_name}.{path}"
-                    if full_path in json_value_index:
-                        fmt_kwargs[full_path] = format_json_path_value(
-                            row[json_value_index[full_path]]
-                        )
-                    else:
-                        fmt_kwargs[full_path] = f"${{{full_path}}}"
-            # A path the row DOES carry keeps its real value: this only rescues
-            # the rows that would otherwise abort the run. Recording which keys
-            # got that far is what lets the plan report a path no row carried at
-            # all — the rename and the typo, which the seed alone would swallow.
-            for key in json_format_keys:
-                if key in fmt_kwargs:
-                    carried_json_keys.add(key)
-                else:
-                    fmt_kwargs[key] = ""
-            event_name = _apply_name_format(event_name_format, fmt_kwargs)
-        else:
-            event_name = render_default_event_name(name_values)
-
-        # Truncate event_name to respect VARCHAR(500) database limit
-        event_name = truncate_event_name(event_name)
-
-        raw_values_by_field["__event_name"] = event_name
-        raw_values_by_field.setdefault("event_name", event_name)
-        group_match = apply_event_group_rules(
-            event_name,
-            raw_values_by_field,
-            event_group_rules,
-            guard=group_guard,
-        )
+        named = name_row(row, col_meta, naming)
+        if named is None:
+            unnamed_rows += 1
+            continue
+        carried_json_keys |= named.carried_json_keys
+        event_name = named.name
+        group_match = named.group_match
         if group_match.matched_rule_name is not None:
             plan.events_grouped += 1
-            event_name = group_match.event_name
-            if group_match.field_value_overrides:
-                # A JSON column keeps its template: the regex literal
-                # would replace every ``${col.path}`` token at once, and
-                # ``_move_variable_contexts`` then deletes each context whose
-                # target value no longer names its variable. The rule still
-                # groups the row; it just does not rewrite the blob.
-                field_values = [
-                    (
-                        fd_id,
+
+        field_values: list[tuple[uuid.UUID, str, str]] = []
+        for col_name, value in named.values.items():
+            meta = col_meta[col_name]
+            if meta["is_json"]:
+                # A JSON column stores the folded template, and keeps it under a
+                # group rule: the rule's regex literal would replace every
+                # ``${col.path}`` token, and ``_move_variable_contexts`` deletes
+                # a context whose target value no longer names its variable.
+                cell = named.json_cells[col_name]
+                if meta["json_object_paths"]:
+                    value = build_json_value(
                         col_name,
-                        value
-                        if col_meta[col_name]["is_json"]
-                        else group_match.field_value_overrides.get(col_name, value),
+                        cell.paths,
+                        preserved_values=cell.preserved_values,
+                        property_paths=meta["json_object_paths"],
                     )
-                    for fd_id, col_name, value in field_values
-                ]
+            else:
+                value = group_match.field_value_overrides.get(col_name, value)
+            field_values.append((meta["fd_id"], col_name, value))
 
         # A derived name of exactly "" is not an event, it is a row the rest of
         # the pipeline already ignores. The metric collector gates
@@ -842,7 +852,7 @@ def plan_events(  # noqa: C901, PLR0915
                 name=event_name,
                 field_values=tuple(field_values),
                 matched_rule_name=group_match.matched_rule_name,
-                row_count=_row_count(row, row_width),
+                row_count=breakdown_row_count(analysis, row),
             )
         )
 
@@ -871,25 +881,12 @@ def breakdown_row_count(analysis: BreakdownAnalysis, row: tuple[object, ...]) ->
     adapter orders by it descending.
     """
     row_width = len(analysis.reg_names) + len(analysis.json_names) + len(analysis.json_value_names)
-    return _row_count(row, row_width)
-
-
-def _row_count(row: tuple[object, ...], row_width: int) -> int | None:
     if len(row) <= row_width:
         return None
     raw = row[-1]
     if isinstance(raw, bool) or not isinstance(raw, (int, float)):
         return None
     return int(raw)
-
-
-def _format_value(raw_val: object) -> str:
-    """Format a value for display, showing ints without decimal point."""
-    if raw_val is None:
-        return ""
-    if isinstance(raw_val, float) and raw_val.is_integer():
-        return str(int(raw_val))
-    return str(raw_val)
 
 
 def raw_values_from_row(
@@ -904,14 +901,10 @@ def raw_values_from_row(
 ) -> dict[str, str]:
     """What an event group rule may match on, for one breakdown row.
 
-    EVERY column of the row, not only the ones that earned a FieldDefinition.
-    That distinction is the whole point of sharing this: a group rule is keyed
-    on a column by name, and the columns rules are usually keyed on — the event
-    type column, and the rule columns themselves — are exactly the ones
-    ``reserved_catalog_columns`` denies a FieldDefinition, so building this dict
-    from ``col_meta`` made the metric collector match no rule the catalog pass
-    had already matched. Grouped events then lost their volume to shadow
-    candidates.
+    EVERY column of the row, not only the ones that earned a FieldDefinition:
+    the columns rules are usually keyed on — the event type column, and the rule
+    columns themselves — are exactly the ones ``reserved_catalog_columns`` denies
+    one.
 
     Keyed off index maps rather than a :class:`BreakdownAnalysis` so the sync
     worker, which never has one, calls the same code.
@@ -938,7 +931,7 @@ def raw_values_from_row(
         # before the index is built) and load-bearing on the planner side.
         if col_name == time_column:
             continue
-        values[col_name] = _format_value(row[idx])
+        values[col_name] = format_value(row[idx])
 
     for col_name, idx in json_index.items():
         if col_name in (event_type_column, time_column):

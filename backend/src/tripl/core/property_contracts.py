@@ -32,7 +32,9 @@ The documented rules are strict claims, so a property's enum, regex and range
 contracts tolerate no bad rows (threshold 0): there is no per-property
 ``contract_max_bad_rate`` to loosen them with.
 
-Pure: the worker loads the rows and calls in.
+Pure but for ``load_typed_properties``, the one read of the rows: a scan checks
+the contracts with it and event health scores them with it, so the two cannot
+count a different set of events or variables.
 """
 
 from __future__ import annotations
@@ -43,11 +45,17 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
 from tripl.core.adapters.base import FieldContractExpectation
 from tripl.core.analyzers._event_generator_variables import VariableIndex
+from tripl.core.id_chunks import chunked
 from tripl.core.property_drift import effective_threshold
 from tripl.json_paths import split_property_field
+from tripl.models.event import Event, EventStatus
 from tripl.models.variable import Variable
+from tripl.models.variable_event_value_override import VariableEventValueOverride
 
 #: How many properties of one event type get contracts in one check. Every
 #: property adds up to four expectations to the shared contract statement, and
@@ -124,12 +132,13 @@ def typed_properties_by_type(
     event_counts: dict[uuid.UUID, int] = {}
     for event_type_id, _threshold in events.values():
         event_counts[event_type_id] = event_counts.get(event_type_id, 0) + 1
-    listings: dict[tuple[uuid.UUID, uuid.UUID], list[PropertyListing]] = {}
+    # variable -> event type -> its entries in that type's events.
+    listings: dict[uuid.UUID, dict[uuid.UUID, list[PropertyListing]]] = {}
     for variable_id, event_id, required, values in listing_rows:
         if event_id not in events:
             continue
         event_type_id, threshold = events[event_id]
-        listings.setdefault((event_type_id, variable_id), []).append(
+        listings.setdefault(variable_id, {}).setdefault(event_type_id, []).append(
             PropertyListing(
                 required=bool(required),
                 values=None if values is None else [str(value) for value in values],
@@ -143,9 +152,7 @@ def typed_properties_by_type(
         source = property_source(variable, json_columns)
         if source is None:
             continue
-        for (event_type_id, variable_id), entries in listings.items():
-            if variable_id != variable.id:
-                continue
+        for event_type_id, entries in listings.get(variable.id, {}).items():
             out.setdefault(event_type_id, {}).setdefault(
                 source,
                 TypedProperty(
@@ -161,6 +168,50 @@ def typed_properties_by_type(
         event_type_id: sorted(props.values(), key=lambda prop: prop.source)
         for event_type_id, props in out.items()
     }
+
+
+def load_typed_properties(
+    session: Session,
+    *,
+    event_type_ids: Sequence[uuid.UUID],
+    json_columns: Collection[str] | None = None,
+) -> dict[uuid.UUID, list[TypedProperty]]:
+    """Each type's typed properties, of ``json_columns`` only when given."""
+    events: dict[uuid.UUID, tuple[uuid.UUID, float | None]] = {}
+    for chunk in chunked(event_type_ids):
+        for event_id, event_type_id, threshold in session.execute(
+            select(Event.id, Event.event_type_id, Event.required_presence_threshold).where(
+                Event.event_type_id.in_(chunk),
+                Event.status != EventStatus.archived.value,
+            )
+        ):
+            events[event_id] = (event_type_id, threshold)
+    listing_rows: list[ListingRow] = []
+    for chunk in chunked(list(events)):
+        listing_rows.extend(
+            session.execute(
+                select(
+                    VariableEventValueOverride.variable_id,
+                    VariableEventValueOverride.event_id,
+                    VariableEventValueOverride.required,
+                    VariableEventValueOverride.values,
+                ).where(VariableEventValueOverride.event_id.in_(chunk))
+            ).tuples()
+        )
+    variables: list[Variable] = []
+    for chunk in chunked(list({row[0] for row in listing_rows})):
+        variables.extend(
+            session.scalars(
+                select(Variable).where(
+                    Variable.id.in_(chunk),
+                    # Excluding a variable from scans is an instruction to stop judging it.
+                    Variable.excluded_from_scans.is_(False),
+                )
+            )
+        )
+    return typed_properties_by_type(
+        events=events, listing_rows=listing_rows, variables=variables, json_columns=json_columns
+    )
 
 
 def _finite_number(value: object) -> float | None:

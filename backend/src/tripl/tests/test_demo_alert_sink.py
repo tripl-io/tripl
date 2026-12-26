@@ -20,6 +20,7 @@ import pytest
 from sqlalchemy import select
 
 from tripl.crypto import encrypt_value
+from tripl.jobs.catalog import SEND_ALERT_DELIVERY
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
@@ -31,6 +32,7 @@ from tripl.services import alerting_service
 from tripl.services.demo import pipeline
 from tripl.services.demo.builders.alerts import DEMO_SINK_NAME, FIRING_RULE_NAME, FLAKY_SINK_NAME
 from tripl.services.demo_service import create_demo_project
+from tripl.tests._queued_jobs import api_queued
 from tripl.tests._sqlite import add_parents_first
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks import alerts as alerts_task
@@ -315,18 +317,12 @@ async def test_demo_sink_seeded_scenario_is_local_and_no_network(monkeypatch) ->
         failed.error_message = "simulated prior failure"
         await session.commit()
 
-        enqueued: list[str] = []
-        monkeypatch.setattr(
-            alerts_task.send_alert_delivery,
-            "delay",
-            lambda delivery_id: enqueued.append(delivery_id),
-        )
         retried = await alerting_service.retry_delivery(session, slug, local_delivery.id)
         # retry_delivery itself performs no network: it resets the row and hands
-        # the delivery to the worker via .delay (whose local no-network body is
+        # the delivery to the worker (whose local no-network body is
         # proven by the sync test above).
         assert retried.status == AlertDeliveryStatus.pending
-        assert enqueued == [str(local_delivery.id)]
+        assert await api_queued(SEND_ALERT_DELIVERY) == [(str(local_delivery.id),)]
 
 
 @pytest.mark.asyncio

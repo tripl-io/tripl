@@ -161,8 +161,7 @@ def _register_run(
         description=(
             "Trigger a run of a stored scan configuration. Needs a tk_w_ key backed by an "
             "editor or owner. Does NOT prompt: it executes SQL an owner already authored on "
-            "a schedule that already runs it. Exits 1 if the returned job is already failed - "
-            "the API answers 201 even when the broker was unreachable."
+            "a schedule that already runs it."
         ),
     )
     parser.add_argument("scan", metavar="<scan>", help="scan config name or id (exact match)")
@@ -369,17 +368,6 @@ def run_run(args: argparse.Namespace, config: Config) -> int:
         result=result,
     )
     emit_mutation(outcome, base_url=base_url, config=config, as_json=as_json)
-    if result is not None and text_of(result, "status") == "failed":
-        # A 201 is NOT success. `scan_service.trigger_scan` catches a broker
-        # failure and returns the job with status="failed" and an error_message,
-        # still 201 - so a script reading the status code alone would report a
-        # scan that never started as started.
-        print(
-            f"tripl: the job was created but is already failed: "
-            f"{text_of(result, 'error_message') or 'no error message'}",
-            file=sys.stderr,
-        )
-        return EXIT_FAILURE
     return EXIT_OK
 
 

@@ -44,8 +44,9 @@ from tripl.schemas.docs import (
     DocLinkStatus,
 )
 from tripl.services._docs_link_similar import NamePool, SuggestionBudget
-from tripl.services.docs_access import visible_docs_clause
-from tripl.services.docs_paths import MAX_LINKS_PER_FILE, DocScope
+from tripl.services.docs_access import any_scope_filter, visible_docs_clause
+from tripl.services.docs_fences import blank, blank_fences
+from tripl.services.docs_paths import MAX_LINKS_PER_FILE
 from tripl.services.plan_branch_service import resolve_branch_id
 from tripl.services.project_links import project_org_slugs, project_url
 
@@ -73,7 +74,6 @@ LINK_PATTERN = re.compile(
     + "|".join(re.escape(syntax) for syntax in sorted(_KIND_BY_SYNTAX, key=len, reverse=True))
     + r"):([^\]|\n]{1,500})(?:\|([^\]\n]{1,200}))?\]\]"
 )
-_FENCE = re.compile(r"^(?P<indent> {0,3})(?P<fence>`{3,}|~{3,})")
 _INLINE_CODE = re.compile(r"(`+)(?:(?!\1).)+?\1", re.DOTALL)
 
 
@@ -88,39 +88,8 @@ class ParsedLink:
     raw: str
 
 
-def _blank(text: str) -> str:
-    """The same text with every character that is not a newline turned into a space.
-
-    Blanking rather than deleting keeps offsets stable, so a link's ``start`` and
-    ``end`` still index the original body.
-    """
-    return re.sub(r"[^\n]", " ", text)
-
-
 def _strip_code(body: str) -> str:
-    lines = body.split("\n")
-    out: list[str] = []
-    fence: str | None = None
-    for line in lines:
-        match = _FENCE.match(line)
-        if fence is None and match:
-            fence = match.group("fence")[0] * len(match.group("fence"))
-            out.append(_blank(line))
-            continue
-        if fence is not None:
-            closing = _FENCE.match(line)
-            if (
-                closing
-                and closing.group("fence")[0] == fence[0]
-                and len(closing.group("fence")) >= len(fence)
-                and not line.strip()[len(closing.group("fence")) :].strip()
-            ):
-                fence = None
-            out.append(_blank(line))
-            continue
-        out.append(line)
-    joined = "\n".join(out)
-    return _INLINE_CODE.sub(lambda match: _blank(match.group(0)), joined)
+    return _INLINE_CODE.sub(lambda match: blank(match.group(0)), blank_fences(body))
 
 
 def canonical_id(text: str) -> str | None:
@@ -534,10 +503,7 @@ async def backlinks(
         .join(DocLink, DocLink.doc_file_id == DocFile.id)
         .where(
             *conditions,
-            or_(
-                DocFile.project_id == project.id,
-                DocFile.organization_id == project.organization_id,
-            ),
+            any_scope_filter(project),
             visible_docs_clause(user_id),
         )
         .order_by(DocFile.organization_id.is_not(None), func.lower(DocFile.path))
@@ -548,10 +514,9 @@ async def backlinks(
         if doc.id in seen:
             continue
         seen.add(doc.id)
-        scope: DocScope = "project" if doc.project_id is not None else "organization"
         items.append(
             DocBacklinkItem(
-                scope=scope,
+                scope=doc.scope,
                 path=doc.path,
                 title=doc.title,
                 description=doc.description,

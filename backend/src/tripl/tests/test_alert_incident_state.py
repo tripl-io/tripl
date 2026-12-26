@@ -60,7 +60,7 @@ def test_correlation_group_id_is_the_same_across_buckets() -> None:
 def test_correlation_group_id_separates_scopes() -> None:
     """One inbox action must not silence every other scope of the rule.
 
-    Keyed on scan_config:rule:direction alone, ``_SUPPRESSING_INBOX_STATUSES``
+    Keyed on scan_config:rule:direction alone, ``SILENCING_INBOX_STATUSES``
     gated all of them together and ``_release_incident_decisions`` could not release
     them, because it waited for a scope that suppression was keeping alive. On
     prod one operator note covered 7 unrelated scopes under group bd6c96f5.

@@ -28,7 +28,6 @@ class DetectedVariable:
 class DetectedPattern:
     template: str
     variables: list[DetectedVariable] = field(default_factory=list)
-    coverage_pct: float = 0.0
 
 
 _NUMERIC_RE = re.compile(r"^-?\d+(\.\d+)?$")
@@ -57,77 +56,49 @@ def _distinct_values(values: list[str]) -> list[str]:
     return sorted({value for value in values if value != ""})
 
 
-def detect_variables(
-    column_name: str,
-    values: list[str],
-    cardinality_threshold: int = 100,
-) -> DetectedPattern | None:
-    """Detect variable patterns in a list of sample values for a high-cardinality column.
-
-    Returns a DetectedPattern with a template and variable list, or None if
-    the column should be treated as a plain variable (no structural pattern).
-    """
-    if not values:
-        return None
-
-    # 1. Try JSON detection
-    json_result = _detect_json_pattern(column_name, values, cardinality_threshold)
-    if json_result is not None:
-        return json_result
-
-    # 2. Try URL/path detection
-    path_result = _detect_path_pattern(column_name, values, cardinality_threshold)
-    if path_result is not None:
-        return path_result
-
-    # 3. Pure numeric → single variable
-    if all(_is_numeric(v) for v in values if v):
-        return DetectedPattern(
-            template=f"${{{column_name}}}",
-            variables=[
-                DetectedVariable(
-                    name=column_name,
-                    inferred_type="number",
-                    distinct_count=len(_distinct_values(values)),
-                    values=_distinct_values(values),
-                )
-            ],
-            coverage_pct=100.0,
-        )
-
-    # 4. Pure UUIDs → single variable
-    if all(_is_uuid(v) for v in values if v):
-        return DetectedPattern(
-            template=f"${{{column_name}}}",
-            variables=[
-                DetectedVariable(
-                    name=column_name,
-                    inferred_type="string",
-                    distinct_count=len(_distinct_values(values)),
-                    values=_distinct_values(values),
-                )
-            ],
-            coverage_pct=100.0,
-        )
-
-    # 5. Generic string with tokenization
-    generic_result = _detect_generic_string_pattern(column_name, values, cardinality_threshold)
-    if generic_result is not None:
-        return generic_result
-
-    # 6. Fallback: entire value is the variable
+def _whole_value(column_name: str, values: list[str], inferred_type: str) -> DetectedPattern:
+    """The entire value is one variable named after the column."""
+    distinct = _distinct_values(values)
     return DetectedPattern(
         template=f"${{{column_name}}}",
         variables=[
             DetectedVariable(
                 name=column_name,
-                inferred_type="string",
-                distinct_count=len(_distinct_values(values)),
-                values=_distinct_values(values),
+                inferred_type=inferred_type,
+                distinct_count=len(distinct),
+                values=distinct,
             )
         ],
-        coverage_pct=100.0,
     )
+
+
+def detect_variables(
+    column_name: str,
+    values: list[str],
+    cardinality_threshold: int = 100,
+) -> DetectedPattern:
+    """The template of a high-cardinality column and the variables it names.
+
+    An empty sample still templates the column but declares no variable: nothing
+    was observed to type one from.
+    """
+    if not values:
+        return DetectedPattern(template=f"${{{column_name}}}")
+
+    structured = _detect_json_pattern(
+        column_name, values, cardinality_threshold
+    ) or _detect_path_pattern(column_name, values, cardinality_threshold)
+    if structured is not None:
+        return structured
+
+    if all(_is_numeric(v) for v in values if v):
+        return _whole_value(column_name, values, "number")
+    # Ahead of the tokenizer, which would split a UUID on its dashes.
+    if all(_is_uuid(v) for v in values if v):
+        return _whole_value(column_name, values, "string")
+    return _detect_generic_string_pattern(
+        column_name, values, cardinality_threshold
+    ) or _whole_value(column_name, values, "string")
 
 
 def _detect_json_pattern(
@@ -197,11 +168,7 @@ def _detect_json_pattern(
             )
 
     template = json.dumps(template_obj, ensure_ascii=False, sort_keys=True)
-    return DetectedPattern(
-        template=template,
-        variables=variables,
-        coverage_pct=100.0,
-    )
+    return DetectedPattern(template=template, variables=variables)
 
 
 def _detect_path_pattern(
@@ -274,8 +241,7 @@ def _detect_path_pattern(
         return None
 
     template = "/".join(template_parts)
-    coverage = len(matching_paths) / len(paths) * 100
-    return DetectedPattern(template=template, variables=variables, coverage_pct=coverage)
+    return DetectedPattern(template=template, variables=variables)
 
 
 def _position_unique_name(name: str, position: int, taken: list[DetectedVariable]) -> str:
@@ -345,7 +311,6 @@ def _detect_generic_string_pattern(
 
         if has_variable:
             template = delimiter.join(template_parts)
-            coverage = len(matching) / len(values) * 100
-            return DetectedPattern(template=template, variables=variables, coverage_pct=coverage)
+            return DetectedPattern(template=template, variables=variables)
 
     return None

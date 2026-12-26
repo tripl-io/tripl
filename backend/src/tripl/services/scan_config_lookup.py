@@ -22,7 +22,7 @@ from collections.abc import Sequence
 from sqlalchemy import and_, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tripl.core.analyzers.event_generator import name_format_base_columns
+from tripl.core.analyzers.event_plan import name_format_base_columns
 from tripl.models.event_type import EventType
 from tripl.models.plan_branch import BranchKind, PlanBranch
 from tripl.models.scan_config import ScanConfig
@@ -34,7 +34,6 @@ __all__ = [
     "governing_name_format",
     "load_governing_scan_configs",
     "load_governing_scan_configs_by_type",
-    "name_format_base_columns",
     "name_format_conflict_detail",
     "scan_configs_binding_event_types",
     "scan_configs_blocking_field_removal",
@@ -192,13 +191,7 @@ def governing_config(configs: Sequence[ScanConfig]) -> ScanConfig | None:
 
 
 def configs_naming_column(configs: Sequence[ScanConfig], column: str) -> list[ScanConfig]:
-    """The subset of ``configs`` whose event name format needs ``column``.
-
-    ``name_format_base_columns`` lives in ``core.analyzers.event_generator``,
-    beside the ``{key}`` grammar it reduces and beside the ``col_meta`` gate that
-    makes a dotted placeholder depend on its base column's FieldDefinition. It is
-    re-exported here so a caller guarding a deletion has one import, not two.
-    """
+    """The subset of ``configs`` whose event name format needs ``column``."""
     return [
         config for config in configs if column in name_format_base_columns(config.event_name_format)
     ]

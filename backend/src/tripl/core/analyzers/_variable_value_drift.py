@@ -38,6 +38,7 @@ from typing import Any
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from tripl.core.analyzers._event_generator_variables import PendingVariableContexts
 from tripl.core.bulk_rows import Excluded, upsert
 from tripl.models.schema_drift import SCHEMA_DRIFT_STATUS_ACCEPTED, SCHEMA_DRIFT_STATUS_OPEN
 from tripl.models.variable import Variable
@@ -128,12 +129,12 @@ def detect_variable_value_drifts(
     project_id: uuid.UUID,
     branch_id: uuid.UUID | None,
     scan_config_id: uuid.UUID | None,
-    contexts: dict[tuple[uuid.UUID, uuid.UUID, uuid.UUID], dict[str, Any]],
+    contexts: PendingVariableContexts,
 ) -> int:
     """Upsert drift rows for observed values missing from documented lists.
 
     ``contexts`` is the in-memory (variable_id, event_id, field_definition_id)
-    → payload map that ``generate_events`` just persisted. The documented list
+    → facts map that ``generate_events`` just persisted. The documented list
     for a (variable, event) pair is the per-event override when one exists,
     else the variable's global ``allowed_values``; an empty documented list
     means "no contract" and produces no drift. Returns the number of
@@ -176,17 +177,11 @@ def detect_variable_value_drifts(
         documented = overrides.get((variable_id, event_id), list(variable.allowed_values or []))
         if not documented:
             continue
-        # Only an authored-token context names a kind (see
-        # ``authored_token_observations``); the variable's own type stands in
-        # for a field typed ``string``. The planner's contexts are compared as
-        # text, as before.
-        kind: str | None = None
-        if "canonical_kind" in context:
-            kind = context["canonical_kind"] or (
-                variable.variable_type if variable.variable_type in ("number", "boolean") else None
-            )
-            if kind is not None:
-                kind_by_pair.setdefault((variable_id, event_id), kind)
+        # Only an authored-token context names a kind; the planner's contexts
+        # are compared as text.
+        kind = context.canonical_kind
+        if kind is not None:
+            kind_by_pair.setdefault((variable_id, event_id), kind)
         documented_set = {canonical_value(value, kind) for value in documented}
         # What an acceptance can be trusted to have resolved: the pair's own
         # documented list, plus the variable's global list. The union covers the
@@ -197,7 +192,7 @@ def detect_variable_value_drifts(
             canonical_value(value, kind) for value in variable.allowed_values or []
         }
         novel = novel_by_pair.setdefault((variable_id, event_id), [])
-        for raw in context.get("values") or []:
+        for raw in context.values:
             value = canonical_value(raw, kind)
             if value not in documented_set and value not in novel:
                 novel.append(value)

@@ -46,6 +46,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tripl import tenancy
 from tripl.alerting_validation import reject_private_host
 from tripl.config import refused_photo_mime, settings
+from tripl.jobs.catalog import REINDEX_ORG_SEARCH_DOCUMENTS
+from tripl.jobs.queue import enqueue_now
 from tripl.services import app_settings_service, embedding_service, org_storage_csp
 from tripl.services._app_settings_fields import (
     AI_CHAT_FIELDS,
@@ -70,7 +72,6 @@ from tripl.storage.photo_storage import (
     UnsafeServiceAccount,
     pinned_service_account_info,
 )
-from tripl.worker.queue import enqueue_now
 
 logger = logging.getLogger(__name__)
 
@@ -121,9 +122,6 @@ HOSTED_LOCAL_STORAGE_REFUSED = (
 #: GCS bucket naming (cloud.google.com/storage/docs/buckets#naming), loosely.
 _BUCKET_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]$")
 _REQUIRED_CREDENTIAL_KEYS: tuple[str, ...] = ("type", "client_email", "private_key")
-
-#: The worker task a change of an organization's embedding identity enqueues.
-ORG_REINDEX_TASK = "tripl.worker.tasks.search.reindex_org_search_documents"
 
 #: The operator's embedding endpoint is ``SEARCH_EMBEDDING_BASE_URL``, never a
 #: stored value; a self-hosted default organization writes the operator scope.
@@ -506,7 +504,7 @@ async def embedding_identity(session: AsyncSession, org_id: uuid.UUID) -> tuple[
 async def enqueue_org_search_reindex(org_id: uuid.UUID) -> bool:
     """Queue the reindex of ONE organization's projects; never raises."""
     try:
-        await enqueue_now(ORG_REINDEX_TASK, str(org_id))
+        await enqueue_now(REINDEX_ORG_SEARCH_DOCUMENTS, str(org_id))
     except Exception:
         logger.exception("Failed to queue the search reindex of organization %s", org_id)
         return False
