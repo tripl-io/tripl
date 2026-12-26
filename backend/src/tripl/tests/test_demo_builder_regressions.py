@@ -39,6 +39,7 @@ from tripl.schemas.alerting import SimulatedRuleFiring
 from tripl.services import demo_service
 from tripl.tests._demo_hour_counts import hour_counts
 from tripl.tests.conftest import TestSessionLocal
+from tripl.worker.demo import provision as demo_provision
 from tripl.worker.tasks import scan as scan_task
 from tripl.worker.tasks.metrics import tasks as metrics_tasks
 
@@ -152,7 +153,7 @@ async def test_a_demo_created_after_a_delete_does_not_repeat_a_live_name(
     async def _nothing(_session: object, **_kwargs: object) -> None:
         return None
 
-    monkeypatch.setattr(demo_service, "_seed_demo_content", _nothing)
+    monkeypatch.setattr(demo_provision, "_seed_demo_content", _nothing)
 
     first = (await client.post("/api/v1/projects/demo")).json()
     second = (await client.post("/api/v1/projects/demo")).json()

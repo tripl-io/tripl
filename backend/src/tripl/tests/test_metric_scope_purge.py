@@ -78,9 +78,9 @@ from tripl.models.project import Project
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
 from tripl.services._alerting_deliveries import _build_inbox_group_response
+from tripl.services.alerting_rendering import digest_groups, digest_headline
 from tripl.tests._sqlite import add_parents_first
 from tripl.tests.conftest import TestSessionLocal
-from tripl.worker.tasks.alerts_messages import _digest_groups, _digest_headline
 from tripl.worker.tasks.metrics import detect as metrics_detect
 from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
 
@@ -1015,7 +1015,7 @@ def _delivery_item(
 def test_digest_files_a_signed_metric_as_a_drop_not_as_unbaselined() -> None:
     """A negative baseline is a baseline, in the headline and in the groups.
 
-    ``_digest_headline`` and ``_digest_groups`` bucket the same list and must
+    ``digest_headline`` and ``digest_groups`` bucket the same list and must
     bucket it the SAME way — the heading says "1 down" and the group under it
     holds the item. Asking ``expected_count > 0`` filed the signed row under
     "new", which is the group for a counter that fired from nothing: it is sorted
@@ -1036,15 +1036,15 @@ def test_digest_files_a_signed_metric_as_a_drop_not_as_unbaselined() -> None:
         scope_name="first_sighting",
     )
 
-    headline = _digest_headline([signed, unbaselined], 2)
+    headline = digest_headline([signed, unbaselined], 2)
     assert "1 down" in headline
     assert "1 new" in headline
     # Named as the worst mover, which the "new" bucket is never eligible for.
     assert "worst net_margin down 200%" in headline
 
-    labels = [label for label, _ in _digest_groups([signed, unbaselined])]
+    labels = [label for label, _ in digest_groups([signed, unbaselined])]
     assert labels == ["1 down", "1 new"]
-    groups = dict(_digest_groups([signed, unbaselined]))
+    groups = dict(digest_groups([signed, unbaselined]))
     assert groups["1 down"] == [signed]
     assert groups["1 new"] == [unbaselined]
 
@@ -1151,7 +1151,7 @@ _BASELINE_MODULES = (
     "tripl.schemas.alerting",
     "tripl.services._alerting_deliveries",
     "tripl.services.alerting_rendering",
-    "tripl.services.demo.builders.alerts",
+    "tripl.worker.demo.builders.alerts",
     "tripl.worker.tasks.alerts_messages",
     "tripl.worker.tasks.metrics.alert_payload",
     "tripl.worker.tasks.metrics.dispatch",

@@ -13,7 +13,7 @@ import pytest
 from fastapi import HTTPException
 from httpx import AsyncClient
 
-from tripl.middleware.org_context import (
+from tripl.context import (
     OrgContextMissing,
     OrgRef,
     bound_org,

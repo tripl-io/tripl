@@ -1,6 +1,6 @@
 """Which app versions earn an automatic "Release <version>" chart annotation.
 
-Pure functions only, like :mod:`tripl.services.version_activation` whose gate
+Pure functions only, like :mod:`tripl.core.analyzers.version_activation` whose gate
 they reuse: the metrics worker loads the per-version series and writes the rows,
 and the demo seeder draws its marker with the same label and colour, so a real
 scan of the demo cannot add a second marker for the same release.
@@ -19,7 +19,7 @@ import re
 from collections.abc import Mapping
 from datetime import datetime
 
-from tripl.services.version_activation import (
+from tripl.core.analyzers.version_activation import (
     DEFAULT_ACTIVATION_MIN_BUCKETS,
     DEFAULT_ACTIVE_SHARE_MIN,
     DEFAULT_MIN_RELEASE_VOLUME,

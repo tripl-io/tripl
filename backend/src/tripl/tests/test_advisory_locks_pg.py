@@ -29,6 +29,7 @@ from fastapi import HTTPException
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from tripl.core.collection_schedule import METRIC_DEFINITION_DISPATCH_ADVISORY_LOCK_KEY
 from tripl.models import Base
 from tripl.models.domain_enums import OrganizationRole, ProjectMemberRole
 from tripl.models.organization import DEFAULT_ORG_ID, Organization, OrganizationMember
@@ -39,7 +40,6 @@ from tripl.schemas.auth import RegisterRequest
 from tripl.services import auth_service, metric_definition_service, project_member_service
 from tripl.tests._pg_app import _SEARCH_CONFIGURATIONS
 from tripl.tests._pg_url import _engine_or_skip, asyncpg_url
-from tripl.worker.tasks.metrics.schedule import _METRIC_DEFINITION_DISPATCH_ADVISORY_LOCK_KEY
 
 # Long enough that a call which is NOT blocked has finished by then on any CI
 # runner; blocked ones are released explicitly, so this is no timeout.
@@ -264,7 +264,7 @@ async def test_adding_a_project_member_waits_for_a_removal_from_the_organization
 async def test_the_manual_dispatch_lock_is_the_schedulers_key_and_is_transaction_scoped(
     pg_sessions: async_sessionmaker[AsyncSession],
 ) -> None:
-    key = _METRIC_DEFINITION_DISPATCH_ADVISORY_LOCK_KEY
+    key = METRIC_DEFINITION_DISPATCH_ADVISORY_LOCK_KEY
     async with pg_sessions() as dispatch:
         assert await metric_definition_service._try_acquire_metric_dispatch_transaction_lock(
             dispatch
@@ -282,7 +282,7 @@ async def test_a_manual_collect_is_refused_while_the_scheduler_holds_the_lock(
 ) -> None:
     """The beat tick holds the SESSION-level lock on the same key; a manual
     collect in that window must not read, decide and dispatch beside it."""
-    key = _METRIC_DEFINITION_DISPATCH_ADVISORY_LOCK_KEY
+    key = METRIC_DEFINITION_DISPATCH_ADVISORY_LOCK_KEY
     async with pg_sessions() as scheduler:
         assert await scheduler.scalar(text("SELECT pg_try_advisory_lock(:key)"), {"key": key})
         try:

@@ -21,7 +21,9 @@ from tripl.core.analyzers.event_generator import GenerationResult
 from tripl.core.analyzers.event_plan import raw_values_from_row
 from tripl.core.bucketing import stored_bucket
 from tripl.core.bulk_rows import delete_keys, delete_window, upsert
+from tripl.core.errors import CollectionError
 from tripl.core.json_string_columns import scan_source_query
+from tripl.core.scan_naming import group_column_index
 from tripl.models.coverage_metric import CoverageMetric
 from tripl.models.distribution_drift import DistributionDrift
 from tripl.models.event import Event
@@ -30,7 +32,6 @@ from tripl.models.event_metric_breakdown import EventMetricBreakdown
 from tripl.models.event_type import EventType
 from tripl.models.scan_config import ScanConfig
 from tripl.models.shadow_event_candidate import SHADOW_SAMPLE_LIMIT, SHADOW_STATUS_NEW
-from tripl.worker.tasks._errors import ScanError
 from tripl.worker.tasks.metrics.collect import _bump_event_last_seen
 from tripl.worker.tasks.metrics.generation import (
     ReplayGenerationResult,
@@ -48,7 +49,6 @@ from tripl.worker.tasks.metrics.metric_rows import (
     _upsert_shadow_event_candidates,
 )
 from tripl.worker.tasks.metrics.shared_breakdown import TickRows
-from tripl.worker.utils.scan_naming import group_column_index
 
 logger = logging.getLogger(__name__)
 
@@ -359,8 +359,8 @@ def process_chunk(  # noqa: C901, PLR0915
     rows = rows[:metrics_row_limit]
     stats.rows_scanned = len(rows)
     if query_truncated:
-        # ScanError, not ValueError: this message already names the setting to
-        # change, and only a ScanError survives ``user_facing_error`` verbatim.
+        # CollectionError, not ValueError: this message already names the setting to
+        # change, and only a CollectionError survives ``user_facing_error`` verbatim.
         # As a ValueError it was replaced on ScanJob.error_message by the generic
         # "Scan failed due to an internal error.", so the one thing that would
         # have told the user what to do only ever reached the worker log.
@@ -370,7 +370,7 @@ def process_chunk(  # noqa: C901, PLR0915
             f"{chunk_from.isoformat()}..{chunk_to.isoformat()}; "
             "increase metrics_row_limit to avoid partial metrics"
         )
-        raise ScanError(msg)
+        raise CollectionError(msg)
     logger.info(
         "Got %s bucketed rows from warehouse for %s..%s",
         len(rows),
@@ -567,7 +567,7 @@ def process_chunk(  # noqa: C901, PLR0915
         event_names=event_name_of,
     )
     if breakdown_truncated:
-        # ScanError so the "increase metrics_row_limit" instruction survives
+        # CollectionError so the "increase metrics_row_limit" instruction survives
         # user_facing_error and lands on ScanJob.error_message.
         msg = (
             "Metrics breakdown query reached configured row limit "
@@ -575,7 +575,7 @@ def process_chunk(  # noqa: C901, PLR0915
             f"{chunk_from.isoformat()}..{chunk_to.isoformat()}; "
             "increase metrics_row_limit to avoid partial breakdown metrics"
         )
-        raise ScanError(msg)
+        raise CollectionError(msg)
 
     # App-version series are stored on the same breakdown path (same table and
     # row shape) but use SemVer-aware latest-N retention instead of top-N by
@@ -619,7 +619,7 @@ def process_chunk(  # noqa: C901, PLR0915
         et_by_name=et_by_name,
     )
     if drifts_truncated:
-        # ScanError so the "increase metrics_row_limit" instruction survives
+        # CollectionError so the "increase metrics_row_limit" instruction survives
         # user_facing_error and lands on ScanJob.error_message.
         msg = (
             "Distribution drift query reached configured row limit "
@@ -627,7 +627,7 @@ def process_chunk(  # noqa: C901, PLR0915
             f"{chunk_from.isoformat()}..{chunk_to.isoformat()}; "
             "increase metrics_row_limit to avoid partial drift detection"
         )
-        raise ScanError(msg)
+        raise CollectionError(msg)
 
     if is_replay:
         event_delete_keys: list[tuple[uuid.UUID, datetime]] = [

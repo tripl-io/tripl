@@ -608,7 +608,7 @@ _DIGEST_DELIVERED = 8
 # assertion vacuous; the helper below spreads them from here, an hour apart.
 _DIGEST_FIRST_BUCKET = datetime(2026, 4, 11, 9, tzinfo=UTC)
 
-# Far enough from the seed's uniform 51.9 that ``_digest_headline`` names this
+# Far enough from the seed's uniform 51.9 that ``digest_headline`` names this
 # item the worst mover, and stamped on an item the reader ALREADY has: the
 # resumed message has to name it in the headline while not listing it in the
 # body.

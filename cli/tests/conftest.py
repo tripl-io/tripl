@@ -16,7 +16,7 @@ BASE_URL = "http://tripl.test"
 API_BASE = f"{BASE_URL}/api/v1"
 API_KEY = "tk_r_test-key"
 
-# backend/src/tripl/worker/tasks/metrics/tasks.py::METRICS_COLLECTION_MODE.
+# backend/src/tripl/core/collection_schedule.py::METRICS_COLLECTION_MODE.
 DISPATCHER_MODE = "metrics_collection"
 # ...and METRICS_REPLAY_MODE, the one that carries chunk progress.
 REPLAY_MODE = "metrics_replay"

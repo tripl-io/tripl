@@ -53,15 +53,15 @@ from tripl.core.adapters.measure_validator import (
 )
 from tripl.core.adapters.multi_aggregate_sql import compile_time_bucketed_multi_aggregate_sql
 from tripl.core.adapters.registry import build_adapter, supported_db_types
+from tripl.core.adapters.settings import DatabricksSettings
 from tripl.core.bucketing import floor_to_bucket
+from tripl.core.safe_http import HttpResponse
 from tripl.core.warehouse_types import ComplexKind, TimeKind, classify_complex, classify_time
 from tripl.crypto import encrypt_value
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import MetricAggregation
-from tripl.outbound.safe_http import HttpResponse
 from tripl.schemas.data_source import (
     ConnectionSettingsError,
-    DatabricksSettings,
     parse_connection_settings,
 )
 from tripl.services.fact_table_introspection_service import bucket_warehouse_type
@@ -584,7 +584,7 @@ def test_oauth_m2m_exchanges_client_credentials_through_safe_http(
         sent.append((method, url, headers, body))
         return HttpResponse(200, json.dumps({"access_token": "tok", "expires_in": 3600}).encode())
 
-    from tripl.outbound import safe_http
+    from tripl.core import safe_http
 
     monkeypatch.setattr(safe_http, "send", fake_send)
     source = _source(auth_type="oauth_m2m")
@@ -605,7 +605,7 @@ def test_oauth_m2m_exchanges_client_credentials_through_safe_http(
 
 
 def test_a_refused_token_request_is_an_actionable_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    from tripl.outbound import safe_http
+    from tripl.core import safe_http
 
     monkeypatch.setattr(safe_http, "send", lambda *_a, **_k: HttpResponse(401, b"{}"))
     provider = databricks_auth.ServicePrincipalCredentials("h", "id", "secret", timeout=5)
@@ -656,7 +656,7 @@ def test_public_hosts_only_refuses_a_private_address(monkeypatch: pytest.MonkeyP
     source = _source()
     source.host = "10.0.0.5.cloud.databricks.com"
     monkeypatch.setattr(
-        "tripl.outbound.safe_http._resolve",
+        "tripl.core.safe_http._resolve",
         lambda *_a, **_k: [(None, None, None, None, ("10.0.0.5", 443))],
     )
     with pytest.raises(WarehouseCapabilityError, match="private or internal address"):

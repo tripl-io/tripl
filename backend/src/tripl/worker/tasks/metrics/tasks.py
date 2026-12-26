@@ -34,9 +34,22 @@ from tripl.core.analyzers._json_object_properties import is_object_property
 from tripl.core.analyzers.cardinality import _is_json_type
 from tripl.core.bucketing import to_utc
 from tripl.core.collection_progress import collection_progress_to
+from tripl.core.collection_schedule import (
+    METRICS_COLLECTION_MODE,
+    RECENT_JOB_SCAN_LIMIT,
+    is_dispatcher_collection_job,
+)
+from tripl.core.errors import CollectionError
 from tripl.core.intervals import IntervalSpec, get_interval
 from tripl.core.json_string_columns import scan_source_query
+from tripl.core.metrics.windows import (
+    ceil_to_interval,
+    floor_to_interval,
+    iter_window_chunks,
+    parse_task_datetime,
+)
 from tripl.core.plan_scope import main_branch_id
+from tripl.core.scan_naming import scan_group_column
 from tripl.jobs.catalog import COLLECT_METRICS
 from tripl.models.data_source import DataSource, DBType
 from tripl.models.event_metric import EventMetric
@@ -56,13 +69,10 @@ from tripl.services.source_freshness import (
 )
 from tripl.worker.registry import worker_task
 from tripl.worker.search_reindex import reindex_main_branch_from_worker
-from tripl.worker.tasks._errors import ScanError, user_facing_error
+from tripl.worker.tasks._errors import user_facing_error
 from tripl.worker.tasks.metrics._helpers import (
     _build_adapter,
-    _ceil_to_interval,
-    _floor_to_interval,
     _get_sync_session,
-    _parse_task_datetime,
 )
 from tripl.worker.tasks.metrics.attribution import recompute_anomaly_attributions
 from tripl.worker.tasks.metrics.catalog_sync import CatalogSyncResult, sync_catalog
@@ -87,7 +97,6 @@ from tripl.worker.tasks.metrics.freshness import (
 from tripl.worker.tasks.metrics.generation import (
     _accumulate_replay_json_samples_from_events,
     _augment_json_value_paths_for_replay_tokens,
-    _iter_window_chunks,
     _merge_replay_variable_samples,
 )
 from tripl.worker.tasks.metrics.metric_rows import _get_scan_json_value_path_map
@@ -108,7 +117,6 @@ from tripl.worker.utils.job_status import (
 )
 from tripl.worker.utils.query_windows import TimeWindow, resolve_lookback_window
 from tripl.worker.utils.reserved_columns import reserved_catalog_columns
-from tripl.worker.utils.scan_naming import scan_group_column
 from tripl.worker.utils.scan_preset import preset_scan_columns
 from tripl.worker.variable_sweep import retire_unused_variables, retired_details_line
 
@@ -117,21 +125,7 @@ logger = logging.getLogger(__name__)
 # (variable, event, field): the key of a variable's stored observations.
 _ContextKey = tuple[uuid.UUID, uuid.UUID, uuid.UUID]
 
-# ``ScanJob.result_summary["mode"]`` for the two things collect_metrics does.
-# ScanJob is shared with manual catalog scans, replays and event-group applies on
-# the same scan_config_id, and only this key tells them apart — the dispatcher
-# stamps it at job CREATION (schedule.py) so a run that fails before writing its
-# summary is still identifiable as a scheduled collection.
-METRICS_COLLECTION_MODE = "metrics_collection"
 METRICS_REPLAY_MODE = "metrics_replay"
-
-# How far back to walk a config's job history when reading the collection
-# watermark. ``scan_jobs`` is shared with manual scans, replays, event-group
-# applies and the demo's hourly runtime tick, so this bounds ROWS, not
-# dispatcher jobs; 40 covers several intervals of that traffic and keeps the
-# read a cheap indexed one. A window holding no dispatcher job yields no
-# watermark, which only makes the resume point EARLIER — the safe direction.
-_RECENT_JOB_SCAN_LIMIT = 40
 
 # How far back a scheduled collection reaches when the config has never been
 # collected: enough history for the detector to have a baseline on the first run.
@@ -143,26 +137,6 @@ SCHEDULED_BACKFILL_BUCKETS = 30
 # re-collected rather than trusted. Two buckets back from the exclusive progress
 # end is exactly the historical ``last_bucket - delta``.
 SCHEDULED_RESUME_OVERLAP_BUCKETS = 2
-
-
-def _is_dispatcher_collection_job(result_summary: object) -> bool:
-    """Whether a ScanJob is one the dispatcher created for metrics collection.
-
-    Positive identification, not exclusion: ``scan_jobs`` is keyed on
-    ``scan_config_id`` and shared with manual catalog scans (``run_scan``),
-    metrics replays, event-group applies and the demo runtime tick. Only the
-    ``mode`` stamp distinguishes them, and the dispatcher writes it at job
-    creation so a failure that never reached its summary still carries it.
-
-    The shared identity test for all three readers of a config's job history:
-    the collection watermark below, the demo cooldown and the failure streak
-    (both in ``schedule``). Rows written before this stamp existed have no
-    ``mode`` and simply do not count — which can only make a config look due
-    earlier or reach further back, never the reverse.
-    """
-    return isinstance(result_summary, dict) and result_summary.get("mode") == (
-        METRICS_COLLECTION_MODE
-    )
 
 
 def _last_collected_window_to(session: Session, scan_config_id: uuid.UUID) -> datetime | None:
@@ -206,16 +180,16 @@ def _last_collected_window_to(session: Session, scan_config_id: uuid.UUID) -> da
             ScanJob.status == ScanJobStatus.completed.value,
         )
         .order_by(ScanJob.created_at.desc())
-        .limit(_RECENT_JOB_SCAN_LIMIT)
+        .limit(RECENT_JOB_SCAN_LIMIT)
     ).scalars()
     for summary in summaries:
-        if summary is None or not _is_dispatcher_collection_job(summary):
+        if summary is None or not is_dispatcher_collection_job(summary):
             continue
         raw_to = summary.get("time_to")
         if not isinstance(raw_to, str):
             continue
         try:
-            return _parse_task_datetime(raw_to)
+            return parse_task_datetime(raw_to)
         except ValueError:
             continue
     return None
@@ -318,7 +292,7 @@ def _get_replay_resume_completed_chunks(
 
 def _latest_complete_boundary(delta: timedelta) -> datetime:
     """Where the interval still filling now starts, in UTC."""
-    return to_utc(_floor_to_interval(datetime.now(UTC), delta))
+    return to_utc(floor_to_interval(datetime.now(UTC), delta))
 
 
 def _resolve_collection_window(
@@ -347,16 +321,16 @@ def _resolve_collection_window(
 
     time_to = _latest_complete_boundary(delta)
     if manual_time_from is not None and manual_time_to is not None:
-        requested_from = _parse_task_datetime(manual_time_from)
-        requested_to = _parse_task_datetime(manual_time_to)
+        requested_from = parse_task_datetime(manual_time_from)
+        requested_to = parse_task_datetime(manual_time_to)
         if requested_from >= requested_to:
             msg = "time_from must be earlier than time_to"
             raise ValueError(msg)
 
-        effective_from = to_utc(_floor_to_interval(requested_from, delta))
-        effective_to = to_utc(_ceil_to_interval(requested_to, delta))
+        effective_from = to_utc(floor_to_interval(requested_from, delta))
+        effective_to = to_utc(ceil_to_interval(requested_to, delta))
         if effective_to > time_to:
-            # ``ScanError``, not ``ValueError``: this is the one refusal in here
+            # ``CollectionError``, not ``ValueError``: this is the one refusal in here
             # a user can actually provoke (the Replay dialog's own defaults used
             # to land on it), and a bare ValueError is sanitised down to "Scan
             # failed due to an internal error." on the run report. The API
@@ -367,14 +341,14 @@ def _resolve_collection_window(
                 f"{config.interval} interval, which is still filling. Choose an end at or "
                 f"before {time_to:%Y-%m-%d %H:%M} UTC."
             )
-            raise ScanError(msg)
+            raise CollectionError(msg)
         if effective_from >= effective_to:
             # Unreachable in production: ``requested_from < requested_to`` is
             # checked above and ``floor(x) <= x <= ceil(x)``, so the floored start
             # is always below the ceiled end. Kept as a guard, and curated for the
             # same reason as the branch above.
             msg = "the replay period does not contain a single complete interval."
-            raise ScanError(msg)
+            raise CollectionError(msg)
         return effective_from, effective_to, True
 
     last_bucket = session.execute(
@@ -400,9 +374,9 @@ def _resolve_collection_window(
         # ``min`` so a future-dated bucket (clock skew on the source) cannot push
         # the start past the end and invert the window.
         #
-        # ``_floor_to_interval`` because neither input is guaranteed to sit on
+        # ``floor_to_interval`` because neither input is guaranteed to sit on
         # THIS config's grid, and every bound handed to the warehouse must:
-        # ``_floor_to_interval(bound, delta) == bound`` is the invariant the
+        # ``floor_to_interval(bound, delta) == bound`` is the invariant the
         # helper's own docstring states and ``generation`` relies on. Two ways it
         # is broken without the floor. A watermark recorded before the weekly
         # origin moved to Monday is a Saturday, and wins the ``max`` whenever
@@ -413,7 +387,7 @@ def _resolve_collection_window(
         # the window's delete does not reach but the upsert still overwrites,
         # replacing a complete bucket's count with the tail of it. Flooring can
         # only move the start earlier, so no data is ever skipped.
-        resume_from = to_utc(_floor_to_interval(min(progress_to, time_to), delta))
+        resume_from = to_utc(floor_to_interval(min(progress_to, time_to), delta))
         time_from = resume_from - delta * SCHEDULED_RESUME_OVERLAP_BUCKETS
     return time_from, time_to, False
 
@@ -499,7 +473,7 @@ def _widen_for_held_buckets(
     previous = compute_config_freshness(session, config, config.project_id, datetime.now(UTC))
     if not is_holding(previous):
         return time_from
-    first_missing = to_utc(_floor_to_interval(to_utc(previous_event_at), delta)) + delta
+    first_missing = to_utc(floor_to_interval(to_utc(previous_event_at), delta)) + delta
     cap = to_utc(time_to) - delta * SCHEDULED_BACKFILL_BUCKETS
     widened = max(first_missing, cap)
     if widened >= to_utc(time_from):
@@ -700,7 +674,7 @@ def _prepare_run(
         # ...and the writer may not have finished the newest hour yet.
         time_to = clamp_demo_window_end(time_from, time_to, interval_code=config.interval)
 
-    chunks = _iter_window_chunks(
+    chunks = iter_window_chunks(
         time_from,
         time_to,
         interval_delta=interval.delta,

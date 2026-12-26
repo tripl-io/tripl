@@ -24,8 +24,8 @@ import sqlalchemy as sa
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.exc import IntegrityError
 
+from tripl.context import OrgContextMissing
 from tripl.main import app
-from tripl.middleware.org_context import OrgContextMissing
 from tripl.models.api_key import ApiKey
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import ProjectGenerationStatus

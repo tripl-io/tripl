@@ -229,7 +229,7 @@ CLI layers (`cli/src/tripl_cli`):
   snapshot-to-events function, `render.py` is its JSON Lines and ASCII output.
 - User-facing reference: [website/docs/run/cli.md](website/docs/run/cli.md).
   `scan_checks.py` mirrors the backoff constants in
-  `backend/src/tripl/worker/tasks/metrics/schedule.py` — change one, change both.
+  `backend/src/tripl/core/collection_schedule.py` — change one, change both.
 
 ## Domain Model Cheat Sheet
 
@@ -246,7 +246,7 @@ Core planning entities:
   Org roles and project roles are the only permission source (the old
   instance role, `users.role`, is dropped), and `app_settings` reads must filter `organization_id IS NULL` (operator scope).
   Org context: every authenticated request acts in one organization,
-  bound in `middleware/org_context.py` by `api/deps.py` (`get_current_user` /
+  bound in `context.py` by `api/deps.py` (`get_current_user` /
   `_resolve_api_key_user` via `services/org_resolution.py`) BEFORE any slug is
   resolved. Order: API key's org (a differing path org is 404); else the path
   org from `/api/v1/orgs/{org}/...` (membership required, else 404); else
@@ -544,6 +544,7 @@ If the task is about metrics or anomaly detection:
 - `backend/src/tripl/services/metrics_service.py`
 - `backend/src/tripl/services/metric_definition_service.py`
 - `backend/src/tripl/services/metric_series_service.py`
+- `backend/src/tripl/core/metrics/` and `backend/src/tripl/core/collection_schedule.py`
 - `backend/src/tripl/worker/tasks/metrics/`
 - `backend/src/tripl/core/analyzers/anomaly_detector.py`
 - `backend/src/tripl/models/event_metric.py`

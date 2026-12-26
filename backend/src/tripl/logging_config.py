@@ -12,7 +12,7 @@ import sys
 from typing import Any
 
 from tripl.config import settings
-from tripl.middleware.request_id import current_request_id
+from tripl.context import current_request_id
 
 
 class _RequestIDFilter(logging.Filter):

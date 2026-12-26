@@ -44,6 +44,7 @@ from tripl.models.project_member import ProjectMember
 from tripl.models.scan_config import ScanConfig
 from tripl.models.user import User
 from tripl.services.alert_owner_routing import OwnerContact
+from tripl.services.alerting_rendering import build_items_text
 from tripl.tests._alert_messages import _assert_strict_markdownv2
 from tripl.worker.tasks import alerts_messages as am
 
@@ -316,9 +317,7 @@ def test_a_status_item_does_not_print_its_line_twice(
         expected_count=0.0,
         **drift,
     )
-    text = am._build_items_text(
-        [item], message_format=ALERT_MESSAGE_FORMAT_PLAIN, items_template=None
-    )
+    text = build_items_text([item], message_format=ALERT_MESSAGE_FORMAT_PLAIN, items_template=None)
     assert text.startswith(f"- {expected}\n")
     assert text.count(drift["sample_value"]) == 1
 
@@ -534,7 +533,7 @@ def test_the_send_names_the_events_own_owner_else_its_types(
         items = [
             _item(name, event_id=None, scope_ref=str(event.id)) for name, event in events.items()
         ]
-        text = am._build_items_text(
+        text = build_items_text(
             items,
             message_format=ALERT_MESSAGE_FORMAT_PLAIN,
             items_template="${summary_sentence}",

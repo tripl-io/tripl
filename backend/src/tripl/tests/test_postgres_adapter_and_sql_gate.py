@@ -29,11 +29,6 @@ from decimal import Decimal
 import psycopg
 import pytest
 
-# Imported first and for its side effect: the worker task package is import-order
-# sensitive, and entering it anywhere but ``celery_app`` raises ImportError on a
-# half-initialised module. Only the _fact_conditions block needs it, but it has to
-# run before that import.
-import tripl.worker.app  # noqa: F401
 from tripl.core.adapters import postgres as postgres_module
 from tripl.core.adapters.base import ColumnInfo, FieldContractExpectation
 from tripl.core.adapters.measure_validator import (
@@ -43,9 +38,10 @@ from tripl.core.adapters.measure_validator import (
     validate_sql_fragment,
 )
 from tripl.core.adapters.postgres import _FINITE_NUMBER_RE, PostgresAdapter
+from tripl.core.errors import CollectionError
+from tripl.core.metrics import fact_conditions
 from tripl.core.warehouse_types import ComplexKind, TimeKind, classify_complex, classify_time
 from tripl.models.fact_table import FactTable
-from tripl.worker.tasks.metrics import _fact_conditions
 
 # --- the contract range comparison ----------------------------
 
@@ -406,12 +402,12 @@ def _fact_table(*columns: dict[str, str]) -> FactTable:
 
 
 def _gte_fragment(column: dict[str, str], dialect: SqlDialect) -> str | None:
-    return _fact_conditions._resolve_combined_filter(
+    return fact_conditions.resolve_combined_filter(
         _fact_table(column),
         dialect=dialect,
         row_filters=(),
         filter_sql=None,
-        conditions=(_fact_conditions._FactCondition("order_date", "gte", "2026-01-01"),),
+        conditions=(fact_conditions.FactCondition("order_date", "gte", "2026-01-01"),),
     )
 
 
@@ -478,13 +474,13 @@ def test_the_normalized_type_still_drives_value_validation() -> None:
         {"name": "amount", "type": "number", "native_type": "Float64"},
     )
 
-    with pytest.raises(_fact_conditions.ScanError, match="numeric column"):
-        _fact_conditions._resolve_combined_filter(
+    with pytest.raises(CollectionError, match="numeric column"):
+        fact_conditions.resolve_combined_filter(
             fact_table,
             dialect=SqlDialect.bigquery,
             row_filters=(),
             filter_sql=None,
-            conditions=(_fact_conditions._FactCondition("amount", "gte", "lots"),),
+            conditions=(fact_conditions.FactCondition("amount", "gte", "lots"),),
         )
 
 

@@ -39,6 +39,7 @@ from tripl.models.alert_pending_item import AlertPendingItem
 from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
+from tripl.services import alerting_rendering as ar
 from tripl.tests._alert_digests import (
     _ALWAYS_DUE,
     _BUCKET,
@@ -387,7 +388,7 @@ def test_the_headline_s_worst_is_ranked_by_the_peak(
 
     with sync_session_factory() as session:
         items = list(session.execute(select(AlertDeliveryItem)).scalars().all())
-        assert "worst cart_opened up 3900%" in am._digest_headline(items, len(items))
+        assert "worst cart_opened up 3900%" in ar.digest_headline(items, len(items))
 
 
 # ── rendering ─────────────────────────────────────────────────────────────

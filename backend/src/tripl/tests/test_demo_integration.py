@@ -18,6 +18,7 @@ from tripl.models.event_type import EventType
 from tripl.models.project import Project
 from tripl.services import demo_service
 from tripl.tests.conftest import TestSessionLocal
+from tripl.worker.demo import provision as demo_provision
 
 
 async def _slugs_in_list(client: AsyncClient) -> set[str]:
@@ -33,7 +34,7 @@ async def test_provisioning_rollback_leaves_nothing_visible(
     async def _boom(*args: object, **kwargs: object) -> None:
         raise RuntimeError("injected seed failure")
 
-    monkeypatch.setattr(demo_service, "_seed_demo_content", _boom)
+    monkeypatch.setattr(demo_provision, "_seed_demo_content", _boom)
     created = await client.post("/api/v1/projects/demo")
     # The seed runs on the worker: the request itself was accepted.
     assert created.status_code == 202

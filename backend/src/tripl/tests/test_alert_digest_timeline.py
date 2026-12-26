@@ -45,6 +45,7 @@ from tripl.models.alert_destination import AlertDestination, AlertDestinationTyp
 from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
 from tripl.schemas.alerting import SimulatedRuleFiring
+from tripl.services import alerting_rendering as ar
 from tripl.services.alerting_rendering import render_firing_item
 from tripl.tests._alert_messages import _assert_strict_markdownv2
 from tripl.tests._render_requests import render_request
@@ -294,7 +295,7 @@ def test_a_metric_with_its_own_daily_interval_is_dated_in_an_hourly_scan() -> No
         execute=lambda _stmt: SimpleNamespace(all=lambda: [(metric_id, "1d")])
     )
 
-    intervals = am.resolve_bucket_intervals(session, [metric, event], "1h")  # type: ignore[arg-type]
+    intervals = ar.resolve_bucket_intervals(session, [metric, event], "1h")  # type: ignore[arg-type]
 
     assert intervals == {metric.id: "1d", event.id: "1h"}
 
@@ -324,7 +325,7 @@ def test_one_scope_s_lines_sit_together_oldest_first() -> None:
         _item("checkout", "drop", 0, 100, bucket=datetime(2026, 11, 26, 12, tzinfo=UTC)),
     ]
 
-    ((heading, group),) = am._digest_groups(items)
+    ((heading, group),) = ar.digest_groups(items)
 
     assert heading == "3 down"
     assert [(i.scope_name, i.bucket.hour) for i in group] == [
@@ -338,10 +339,10 @@ def test_a_scope_that_dropped_and_spiked_keeps_a_line_in_each_group() -> None:
     """The headline counts incidents per direction, so the groups must too."""
     items = _windy_items()
 
-    groups = am._digest_groups(items)
+    groups = ar.digest_groups(items)
 
     assert [heading for heading, _ in groups] == ["3 down", "8 up"]
-    assert "3 down, 8 up" in am._digest_headline(items, len(items))
+    assert "3 down, 8 up" in ar.digest_headline(items, len(items))
 
 
 def test_a_scope_that_moved_one_way_has_no_timeline() -> None:
@@ -360,7 +361,7 @@ def test_a_split_digest_still_names_the_spike_in_the_other_message() -> None:
     items = _windy_items()
     drop = items[0]
 
-    text = am._build_items_text(
+    text = ar.build_items_text(
         [drop],
         message_format=ALERT_MESSAGE_FORMAT_TELEGRAM_HTML,
         items_template=None,
@@ -767,7 +768,7 @@ def test_a_scope_with_many_incidents_shows_each_line_its_own() -> None:
     ]
     last = items[-1]
 
-    text = am._build_items_text(
+    text = ar.build_items_text(
         [last],
         message_format=ALERT_MESSAGE_FORMAT_PLAIN,
         items_template=None,
@@ -779,7 +780,7 @@ def test_a_scope_with_many_incidents_shows_each_line_its_own() -> None:
     assert (
         "↕ +2 earlier, dropped at 05:00, spiked at 06:00, dropped at 07:00, spiked at 08:00" in text
     )
-    first = am._build_items_text(
+    first = ar.build_items_text(
         [items[0]],
         message_format=ALERT_MESSAGE_FORMAT_PLAIN,
         items_template=None,

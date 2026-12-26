@@ -52,6 +52,11 @@ from tripl.models.user import User
 from tripl.schemas.alert_owner import NotifyOwnersResponse
 from tripl.schemas.event_metric import SignalTriageScope
 from tripl.services import alert_owner_routing, app_settings_service
+from tripl.services.alerting_rendering import (
+    ItemFacts,
+    build_items_text,
+    resolve_bucket_intervals,
+)
 from tripl.services.annotation_scope_names import PROJECT_TOTAL_NAME, resolve_scope_names
 from tripl.services.anomaly_attribution_service import _anomaly_in_project
 from tripl.services.project_lookup import resolve_project
@@ -84,12 +89,6 @@ def _items_text(
     ``scan_config_ids`` is each item's scan, in step with ``items``: it says how
     long the item's bucket is.
     """
-    from tripl.worker.tasks.alerts_messages import (
-        ItemFacts,
-        _build_items_text,
-        resolve_bucket_intervals,
-    )
-
     by_scan: dict[uuid.UUID | None, list[AlertDeliveryItem]] = {}
     for item, scan_config_id in zip(items, scan_config_ids, strict=True):
         by_scan.setdefault(scan_config_id, []).append(item)
@@ -98,7 +97,7 @@ def _items_text(
         scan = session.get(ScanConfig, scan_config_id) if scan_config_id else None
         intervals.update(resolve_bucket_intervals(session, group, scan.interval if scan else None))
     clock = bucket_clock(items, project_timezone, intervals)
-    text = _build_items_text(
+    text = build_items_text(
         items,
         message_format=ALERT_MESSAGE_FORMAT_PLAIN,
         # The defaults, picked per item: a drift has its own.

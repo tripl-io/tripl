@@ -33,7 +33,7 @@ _SERVER: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tripl.jobs.catalog", ("PURGE_ORGANIZATION",)),
     ("tripl.worker.db", ("run_in_worker_session",)),
     # The audit webhook's request.
-    ("tripl.outbound.safe_http", ("HttpResponse", "PrivateHostError", "check_https_url", "send")),
+    ("tripl.core.safe_http", ("HttpResponse", "PrivateHostError", "check_https_url", "send")),
     # The escalation's destination step: the demo zero-egress check, then the
     # plain send the destination Test button uses.
     ("tripl.services.alerting.guards", ("assert_egress_allowed",)),
@@ -67,9 +67,9 @@ _TEST_SEAMS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tripl.crypto", ("_fernet",)),
     ("tripl.extensions", ("_load",)),
     ("tripl.services.auth_service", ("_get_user_by_email",)),
-    ("tripl.services.demo_service", ("_seed_demo_content",)),
+    ("tripl.worker.demo.provision", ("_seed_demo_content",)),
     ("tripl.services.oidc.idp_http", ("_send",)),
-    ("tripl.outbound.safe_http", ("_WatchedHTTPSHandler",)),
+    ("tripl.core.safe_http", ("_WatchedHTTPSHandler",)),
     ("tripl.worker.tasks._demo_pause", ("is_demo_paused",)),
     ("tripl.outbound.http", ("post_json",)),
     ("tripl.outbound.smtp", ("send",)),

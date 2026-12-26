@@ -16,10 +16,10 @@ import pytest
 from pydantic import ValidationError
 
 from tripl.core.adapters.measure_validator import SqlDialect
+from tripl.core.errors import CollectionError
+from tripl.core.metrics import fact_conditions
 from tripl.models.fact_table import FactTable
 from tripl.schemas.fact_table import FactTableCreate, FactTableResponse, FactTableUpdate
-from tripl.worker.tasks._errors import ScanError
-from tripl.worker.tasks.metrics import _fact_conditions
 
 # A quote after a backslash: today's gate refuses it, older ones did not.
 _LEGACY_SQL = "path LIKE 'C:\\'"
@@ -81,8 +81,8 @@ def test_a_create_or_update_still_refuses_an_injected_filter() -> None:
 def test_collecting_with_a_refused_named_filter_names_the_filter() -> None:
     fact_table = FactTable(row_filters=[{"name": "legacy", "sql": _LEGACY_SQL}])
 
-    with pytest.raises(ScanError, match="row filter 'legacy': Filter must not contain"):
-        _fact_conditions._resolve_combined_filter(
+    with pytest.raises(CollectionError, match="row filter 'legacy': Filter must not contain"):
+        fact_conditions.resolve_combined_filter(
             fact_table,
             dialect=SqlDialect.clickhouse,
             row_filters=("legacy",),
@@ -93,8 +93,8 @@ def test_collecting_with_a_refused_named_filter_names_the_filter() -> None:
 def test_collecting_with_a_refused_filter_sql_says_so() -> None:
     fact_table = FactTable(row_filters=[])
 
-    with pytest.raises(ScanError, match="filter_sql: Filter must not contain"):
-        _fact_conditions._resolve_combined_filter(
+    with pytest.raises(CollectionError, match="filter_sql: Filter must not contain"):
+        fact_conditions.resolve_combined_filter(
             fact_table,
             dialect=SqlDialect.clickhouse,
             row_filters=(),

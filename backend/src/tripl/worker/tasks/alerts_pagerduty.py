@@ -30,16 +30,12 @@ from __future__ import annotations
 import logging
 import uuid
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
-from typing import Any
+from collections.abc import Sequence
 
 from sqlalchemy import exists, select
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from tripl.alerting_validation import validate_pagerduty_routing_key
-from tripl.jobs.catalog import RESOLVE_PAGERDUTY_INCIDENTS
-from tripl.jobs.queue import enqueue_in_tx, enqueue_in_tx_sync
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
@@ -56,71 +52,6 @@ from tripl.outbound.pagerduty import (
 from tripl.services.alerting.guards import assert_egress_allowed
 
 logger = logging.getLogger(__name__)
-
-# Two places decide an incident is over: the collection that finds a scope no
-# longer firing (``dispatch._prepare_alert_deliveries`` closing an
-# ``AlertRuleState``) and a person pressing Resolve in the Inbox
-# (``_alerting_deliveries._apply_inbox_action_to_state``). Neither may be held
-# up by PagerDuty, and neither should page anyone's phone about a decision that
-# then rolled back — so both only insert the task row into their own transaction.
-
-
-def _triggered_here(project_id: uuid.UUID, group_ids: Iterable[uuid.UUID]) -> Any:
-    """EXISTS: a PagerDuty delivery of this project carries one of these ids.
-
-    Any status: a failed or still-running delivery may already have paged.
-
-    The cheap filter that keeps every other project — and every close that
-    never reached PagerDuty, which is nearly all of them — from publishing a
-    task at all. The task re-checks everything that matters (enabled, demo,
-    already resolved) when it runs.
-    """
-    return select(
-        exists()
-        .where(
-            AlertDeliveryItem.delivery_id == AlertDelivery.id,
-            AlertDeliveryItem.correlation_group_id.in_(list(group_ids)),
-            AlertDelivery.project_id == project_id,
-            AlertDelivery.channel == AlertDestinationType.pagerduty.value,
-        )
-        .correlate(None)
-    )
-
-
-def queue_pagerduty_resolves(
-    session: Session, project_id: uuid.UUID, group_ids: Iterable[uuid.UUID]
-) -> None:
-    """Sync (worker) side: resolve these incidents atomically with this transaction."""
-    ids = sorted(set(group_ids), key=str)
-    if not ids or not session.execute(_triggered_here(project_id, ids)).scalar():
-        return
-    org_id = session.scalar(select(Project.organization_id).where(Project.id == project_id))
-    with session.begin_nested():
-        enqueue_in_tx_sync(
-            session,
-            RESOLVE_PAGERDUTY_INCIDENTS,
-            str(project_id),
-            [str(group_id) for group_id in ids],
-            organization_id=org_id,
-        )
-
-
-async def queue_pagerduty_resolves_async(
-    session: AsyncSession, project_id: uuid.UUID, group_ids: Iterable[uuid.UUID]
-) -> None:
-    """Async (API) side of :func:`queue_pagerduty_resolves`."""
-    ids = sorted(set(group_ids), key=str)
-    if not ids or not await session.scalar(_triggered_here(project_id, ids)):
-        return
-    org_id = await session.scalar(select(Project.organization_id).where(Project.id == project_id))
-    async with session.begin_nested():
-        await enqueue_in_tx(
-            session,
-            RESOLVE_PAGERDUTY_INCIDENTS,
-            str(project_id),
-            [str(group_id) for group_id in ids],
-            organization_id=org_id,
-        )
 
 
 def resolve_incidents(

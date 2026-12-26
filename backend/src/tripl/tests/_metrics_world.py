@@ -24,7 +24,6 @@ from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
 from tripl.models.variable import Variable
 from tripl.tests._fake_warehouse import FakeWarehouse
-from tripl.worker.tasks.metrics import schedule as metrics_schedule
 from tripl.worker.tasks.metrics import tasks as metrics
 
 
@@ -215,7 +214,9 @@ def _seed_drop_anomaly(
 
 def _current_hour_boundary() -> datetime:
     """The boundary the dispatcher will floor to for a 1h config (its own helper)."""
-    return metrics_schedule._floor_to_interval(datetime.now(UTC), timedelta(hours=1))
+    from tripl.core.metrics.windows import floor_to_interval
+
+    return floor_to_interval(datetime.now(UTC), timedelta(hours=1))
 
 
 def _sampling_warehouse() -> FakeWarehouse:

@@ -687,7 +687,7 @@ def test_public_hosts_only_refuses_a_private_address(monkeypatch: pytest.MonkeyP
         resolved.append(host)
         return [(None, None, None, None, ("10.0.0.5", 443))]
 
-    monkeypatch.setattr("tripl.outbound.safe_http._resolve", fake_resolve)
+    monkeypatch.setattr("tripl.core.safe_http._resolve", fake_resolve)
     source = _source()
     source.host = "acct.privatelink"
     with pytest.raises(WarehouseCapabilityError, match="private or internal address"):

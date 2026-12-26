@@ -3,7 +3,7 @@
 A live collection checks the plan's field contracts against the rows of its
 window (``catalog_sync``); a replay skips the check. A demo's first build,
 when a history fill follows it, leaves its live collection to the fill
-(``services.demo.pipeline.run_history_stage``), so without this the demo would
+(``worker.demo.pipeline.run_history_stage``), so without this the demo would
 open without the contract violations the warehouse carries, and the tour's
 schema-drift step would wait for the fill. It stores the drifts the check
 finds and nothing else: no buckets, no catalog changes, no detection.
@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from tripl.core.json_string_columns import scan_source_query
 from tripl.core.plan_scope import main_branch_id
+from tripl.core.scan_naming import scan_group_column
 from tripl.models.data_source import DataSource
 from tripl.models.event_type import EventType
 from tripl.models.scan_config import ScanConfig
@@ -26,7 +27,6 @@ from tripl.services import app_settings_service
 from tripl.worker.db import _build_adapter
 from tripl.worker.tasks.metrics.schema_drift import _detect_field_contract_violations
 from tripl.worker.utils.reserved_columns import reserved_catalog_columns
-from tripl.worker.utils.scan_naming import scan_group_column
 from tripl.worker.utils.scan_preset import preset_scan_columns
 
 

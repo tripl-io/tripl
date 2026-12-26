@@ -229,7 +229,7 @@ _CLAUSE_NAMES: dict[str, str] = {"group": "GROUP BY"}
 _SQL_WORD_RE = re.compile(r"(?<![a-z0-9_])[a-z_][a-z0-9_]*")
 
 #: ``SELECT <projection> FROM (`` at the very start of a statement — the shape
-#: ``_fact_conditions._resolve_fact_operand_query`` wraps a fact source in, and
+#: ``core.metrics.fact_conditions.resolve_fact_operand_query`` wraps a fact source in, and
 #: the one every warehouse adapter wraps ``base_query`` in too. Matched on the
 #: literal mask, lower-cased; the projection may contain neither a parenthesis
 #: nor a second ``FROM``, so a function call or an earlier statement (``… UNION

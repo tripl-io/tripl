@@ -26,13 +26,13 @@ from pathlib import Path
 
 import pytest
 
-from tripl.core.intervals import INTERVALS
-from tripl.worker.tasks.metrics.schedule import (
+from tripl.core.collection_schedule import (
     FAILURE_BACKOFF_AFTER,
     FAILURE_BACKOFF_CEILING,
     FAILURE_BACKOFF_MAX_INTERVALS,
+    METRICS_COLLECTION_MODE,
 )
-from tripl.worker.tasks.metrics.tasks import METRICS_COLLECTION_MODE
+from tripl.core.intervals import INTERVALS
 
 # tests -> tripl -> src -> backend -> repository root.
 _REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -43,8 +43,7 @@ _SCAN_CHECKS = _DIAGNOSTICS / "scan_checks.py"
 # every command including the verdict-free ones, so they were moved out.
 _MODEL = _PACKAGE / "model.py"
 
-_SCHEDULE = "backend/src/tripl/worker/tasks/metrics/schedule.py"
-_TASKS = "backend/src/tripl/worker/tasks/metrics/tasks.py"
+_SCHEDULE = "backend/src/tripl/core/collection_schedule.py"
 _INTERVALS = "backend/src/tripl/core/intervals.py"
 
 # Every mirrored fact: where the CLI keeps it, and what this backend says it is.
@@ -73,7 +72,7 @@ _MIRRORED: tuple[tuple[Path, str, object, str], ...] = (
         _SCAN_CHECKS,
         "DISPATCHER_MODE",
         METRICS_COLLECTION_MODE,
-        f"{_TASKS}::METRICS_COLLECTION_MODE",
+        f"{_SCHEDULE}::METRICS_COLLECTION_MODE",
     ),
     (
         _MODEL,

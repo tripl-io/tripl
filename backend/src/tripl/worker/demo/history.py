@@ -1,8 +1,8 @@
 """The second phase of a demo build: the history the demo opened without.
 
 A demo is promoted to ``ready`` with the last two days of its history replayed
-and scored (``pipeline.FIRST_BUILD_HISTORY``), which takes seconds; the rest of
-``DEMO_HISTORY_DAYS`` is replayed afterwards by ``fill_demo_history`` on the
+and scored (``demo_status.FIRST_BUILD_HISTORY``), which takes seconds; the rest
+of ``DEMO_HISTORY_DAYS`` is replayed afterwards by ``fill_demo_history`` on the
 worker, while the visitor is already looking around. The project says so in
 ``demo_history_status`` (``filling`` → ``complete``, or ``failed``) and the API
 reports the fill's progress from its replay jobs. The fill's scoring pass files
@@ -22,8 +22,8 @@ One fill of a project runs at a time: a slice holds the project's fill lock
 (:func:`fill_lock_key`), and a task that finds it taken leaves the fill to its
 holder. Any error marks the fill ``failed``; a worker that dies outright leaves
 it ``filling``, and the stall sweep (``check_metrics_due``) re-queues it, or
-fails it after :data:`HISTORY_FILL_MAX_REQUEUES` tries
-(:func:`stalled_fill_action`).
+fails it after :data:`tripl.services.demo_status.HISTORY_FILL_MAX_REQUEUES`
+tries (:func:`tripl.services.demo_status.stalled_fill_action`).
 """
 
 from __future__ import annotations
@@ -32,43 +32,32 @@ import hashlib
 import logging
 import time
 import uuid
-from datetime import UTC, datetime, timedelta
-from typing import Literal
+from datetime import datetime, timedelta
 
 from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
 from tripl import cache
+from tripl.context import OrgRef, bound_org, current_request_id
 from tripl.core.bucketing import to_utc
 from tripl.core.demo_warehouse.calendar import PROMO_EVENT
-from tripl.middleware.org_context import OrgRef, bound_org
-from tripl.middleware.request_id import current_request_id
-from tripl.models.domain_enums import DemoHistoryStatus, ProjectGenerationStatus
+from tripl.jobs.catalog import FILL_DEMO_HISTORY
+from tripl.jobs.queue import enqueue_now
+from tripl.models.domain_enums import DemoHistoryStatus
 from tripl.models.event import Event
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.organization import Organization
 from tripl.models.project import Project
-from tripl.models.scan_job import ScanJobStatus
-from tripl.services import plan_branch_service
-from tripl.services.demo import pipeline
-from tripl.services.demo.context import DemoContext
+from tripl.services import demo_status, plan_branch_service
+from tripl.worker.demo import pipeline
+from tripl.worker.demo.context import DemoContext
 
 logger = logging.getLogger(__name__)
-
-DEMO_HISTORY_FILL_FAILED_EVENT = "demo.history_fill.failed"
-
-#: How long a ``filling`` demo refuses a manual run or replay without a sign of
-#: life from the fill. A fill whose worker died must not lock the scan's Run
-#: button forever; a live one commits a replay job at least every few minutes.
-HISTORY_FILL_STALL = timedelta(hours=1)
 
 #: How long one fill task works before it queues the rest and frees its worker
 #: slot. A replay job is never cut: the slice ends at the first job boundary
 #: past it.
 FILL_SLICE = timedelta(seconds=30)
-
-#: How many times the stall sweep re-queues a fill before it marks it ``failed``.
-HISTORY_FILL_MAX_REQUEUES = 3
 
 # Tag mixed into the per-project fill lock key, so it is stable across releases
 # and apart from the other per-project keys (see auth_service.owner_set_lock_key).
@@ -143,6 +132,17 @@ def needs_fill(now: datetime) -> bool:
     return bool(pipeline.fill_windows(now))
 
 
+async def enqueue_demo_history_fill(
+    session: AsyncSession, project_id: uuid.UUID, request_id: str | None
+) -> None:
+    """Hand the history fill to the worker. A module attribute, so tests can run it inline.
+
+    ``session`` is unused here, as in :func:`tripl.services.demo_service.enqueue_demo_seed`.
+    """
+    del session
+    await enqueue_now(FILL_DEMO_HISTORY, str(project_id), request_id)
+
+
 async def finish_demo_history(
     session: AsyncSession, project_id: uuid.UUID, *, budget: timedelta | None = None
 ) -> str:
@@ -163,7 +163,7 @@ async def finish_demo_history(
     Any error marks the fill ``failed`` (unless the demo went away meanwhile),
     wherever it is raised: a demo is never left ``filling`` by an exception.
     """
-    if not _is_filling(await session.get(Project, project_id)):
+    if not demo_status.is_filling(await session.get(Project, project_id)):
         return "skipped"
     lock = _FillLock(session, project_id)
     if not await lock.acquire():
@@ -179,11 +179,11 @@ async def finish_demo_history(
         return "busy"
     except Exception as exc:
         await session.rollback()
-        if not _is_filling(await _fresh(session, project_id)):
+        if not demo_status.is_filling(await _fresh(session, project_id)):
             return "skipped"
         logger.warning(
             "%s project_id=%s error=%s",
-            DEMO_HISTORY_FILL_FAILED_EVENT,
+            demo_status.DEMO_HISTORY_FILL_FAILED_EVENT,
             project_id,
             type(exc).__name__,
             exc_info=exc,
@@ -202,7 +202,7 @@ async def _fill(
     # the fill, and its last steps (the scoring pass, the deliveries) must not
     # run twice.
     project = await _fresh(session, project_id)
-    if not _is_filling(project):
+    if not demo_status.is_filling(project):
         return "skipped"
     assert project is not None
     seeded_at = project.demo_seeded_at
@@ -230,79 +230,10 @@ async def _fill(
             await set_fill_status(session, project_id, DemoHistoryStatus.complete)
             return "complete"
         await pipeline.fill_history(session, ctx, deliveries=deliveries, between_jobs=between_jobs)
-    # Looked up at call time: the seam a test suite replaces.
-    from tripl.services import demo_service
-
-    await demo_service.enqueue_alert_deliveries(session, deliveries)
+    await pipeline.enqueue_alert_deliveries(session, deliveries)
     if not await set_fill_status(session, project_id, DemoHistoryStatus.complete):
         return "skipped"
     return "complete"
-
-
-async def fill_progress(session: AsyncSession, project: Project) -> int | None:
-    """0-100 through a ``filling`` demo's history fill; None otherwise."""
-    if not _is_filling(project) or project.demo_seeded_at is None:
-        return None
-    config_id = await pipeline.demo_scan_config_id(session, project.id)
-    if config_id is None:
-        return 0
-    summaries = await pipeline.replay_summaries(
-        session, config_id, statuses=(ScanJobStatus.completed, ScanJobStatus.running)
-    )
-    return pipeline.fill_progress(summaries, to_utc(project.demo_seeded_at))
-
-
-async def fill_in_progress(session: AsyncSession, project_id: uuid.UUID) -> bool:
-    """Whether a live history fill owns the project's scan (a manual run must wait).
-
-    ``filling`` alone is not enough: a fill whose worker died leaves the status
-    behind, so a fill counts as live only while its newest replay job, or the
-    build itself, is younger than :data:`HISTORY_FILL_STALL`.
-    """
-    project = await session.get(Project, project_id)
-    if not _is_filling(project):
-        return False
-    assert project is not None
-    from tripl.models.scan_config import ScanConfig
-    from tripl.models.scan_job import ScanJob
-
-    newest = await session.scalar(
-        select(ScanJob.updated_at)
-        .join(ScanConfig, ScanConfig.id == ScanJob.scan_config_id)
-        .where(ScanConfig.project_id == project_id)
-        .order_by(ScanJob.updated_at.desc())
-        .limit(1)
-    )
-    markers = [m for m in (newest, project.demo_seeded_at) if m is not None]
-    if not markers:
-        return False
-    return datetime.now(UTC) - max(to_utc(m) for m in markers) < HISTORY_FILL_STALL
-
-
-def stalled_fill_action(
-    last_activity: datetime, attempts: int, now: datetime
-) -> Literal["wait", "requeue", "fail"]:
-    """What the stall sweep does with a ``filling`` demo last alive at ``last_activity``.
-
-    ``last_activity`` is the newest of the build and its scan's jobs (as in
-    :func:`fill_in_progress`); ``attempts`` the re-queues already made. Each
-    re-queue waits one :data:`HISTORY_FILL_STALL` longer than the one before,
-    so a fill merely queued behind other work is not queued twice, and one
-    that dies the same way every time is failed after
-    :data:`HISTORY_FILL_MAX_REQUEUES`, not retried forever.
-    """
-    if now - to_utc(last_activity) < HISTORY_FILL_STALL * (attempts + 1):
-        return "wait"
-    return "requeue" if attempts < HISTORY_FILL_MAX_REQUEUES else "fail"
-
-
-def _is_filling(project: Project | None) -> bool:
-    return (
-        project is not None
-        and project.is_demo
-        and project.generation_status == ProjectGenerationStatus.ready.value
-        and project.demo_history_status == DemoHistoryStatus.filling.value
-    )
 
 
 async def _fresh(session: AsyncSession, project_id: uuid.UUID) -> Project | None:
@@ -313,17 +244,14 @@ async def _fresh(session: AsyncSession, project_id: uuid.UUID) -> Project | None
 
 
 async def _raise_if_gone(session: AsyncSession, project_id: uuid.UUID) -> None:
-    if not _is_filling(await _fresh(session, project_id)):
+    if not demo_status.is_filling(await _fresh(session, project_id)):
         raise _Gone
 
 
 async def _queue_the_rest(session: AsyncSession, project_id: uuid.UUID) -> bool:
     """Hand the rest of the fill to a task of its own; False if the enqueue fails."""
-    # Looked up at call time: the seam a suite without a queue replaces.
-    from tripl.services import demo_service
-
     try:
-        await demo_service.enqueue_demo_history_fill(session, project_id, current_request_id())
+        await enqueue_demo_history_fill(session, project_id, current_request_id())
     except Exception:
         logger.warning(
             "demo.history_fill.requeue_failed project_id=%s error=enqueue_failed",
@@ -336,7 +264,7 @@ async def _queue_the_rest(session: AsyncSession, project_id: uuid.UUID) -> bool:
 
 async def _fill_context(session: AsyncSession, project: Project) -> DemoContext | None:
     """What the fill needs of the build, read back from what the build wrote."""
-    config_id = await pipeline.demo_scan_config_id(session, project.id)
+    config_id = await demo_status.demo_scan_config_id(session, project.id)
     if config_id is None or project.demo_seeded_at is None:
         return None
     branch_id = await plan_branch_service.ensure_main_branch_id(session, project.id)

@@ -10,17 +10,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl import extensions, tenancy
 from tripl.config import settings
-from tripl.database import get_session
-from tripl.middleware.app_path import app_path
-from tripl.middleware.branch_context import bound_branch
-from tripl.middleware.org_context import (
+from tripl.context import (
     OrgRef,
     bind_org,
+    bound_branch,
     current_org,
     current_org_id,
-    path_org_slug,
     require_org_id,
 )
+from tripl.database import get_session
+from tripl.middleware.app_path import app_path
+from tripl.middleware.org_context import path_org_slug
 from tripl.models.domain_enums import ApiKeyScope, OrganizationRole
 from tripl.models.plan_branch import BranchKind, BranchStatus, PlanBranch
 from tripl.models.project import Project
@@ -174,7 +174,7 @@ async def _bind_request_org(
 
     No reset here: the request's fence is ``OrgPathRewriteMiddleware``, which
     unbinds whatever this bound when the request ends
-    (:mod:`tripl.middleware.org_context`).
+    (:mod:`tripl.context`).
     """
     if key_org_id is None and _is_org_free(request):
         return
@@ -1150,7 +1150,7 @@ async def get_branch_id_override(
 
     A generator rather than a plain ``async def`` because this is also the ONE
     place that binds the request's branch for ``audit_service.record`` — see
-    :mod:`tripl.middleware.branch_context` — and the binding needs a teardown
+    :mod:`tripl.context` — and the binding needs a teardown
     point. Every raise below, the replayed gate's 403 included, stays ahead of
     the first ``yield``, so the 400, 403, 404 and 409 contracts hold. A yield
     dependency's teardown runs in the same task, and so the same ``Context``, as

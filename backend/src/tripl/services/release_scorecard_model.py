@@ -15,13 +15,13 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
 
-from tripl.semver import compare_versions, order_versions, parse_version
-from tripl.services.version_activation import (
+from tripl.core.analyzers.version_activation import (
     DEFAULT_MIN_RELEASE_VOLUME,
     activation_bucket,
     is_prerelease_version,
     resolve_share_min,
 )
+from tripl.semver import compare_versions, order_versions, parse_version
 
 ReleaseStatus = Literal["not_seen", "rolling_out", "live", "prerelease"]
 EventVerdict = Literal["arrived", "arrived_late", "too_early", "missing", "not_in_scan", "unknown"]

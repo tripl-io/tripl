@@ -6,7 +6,7 @@ reverted:
 * ``GET /metrics/{id}/generated-sql`` promises "the exact adapter
   SQL used by collection" and then disclosed ``LIMIT 100000`` for a statement the
   collector runs as ``LIMIT 100001``. The ``+ 1`` is the probe row
-  ``_reject_truncated_rows`` needs, so the two numbers can never be equal; the
+  ``reject_truncated_rows`` needs, so the two numbers can never be equal; the
   endpoint has to disclose the executed one.
 * a fact-table edit could strand a saved metric: renaming or
   dropping a named row filter, unbinding the data source, or deleting the table
@@ -75,7 +75,6 @@ from tripl.tests._fact_table_api import (
 )
 from tripl.tests._queued_jobs import api_queued
 from tripl.tests.conftest import TestSessionLocal
-from tripl.worker.tasks.metrics import metric_collect
 
 # ── Seeding helpers ──────────────────────────────────────────────────────────
 #
@@ -400,7 +399,7 @@ async def test_generated_sql_names_the_broken_metric_instead_of_404ing(
     The operand's ``fact_table_id`` lives in opaque config JSON with no foreign key
     behind it, so a row written before the delete guard existed can still point at
     a table that is gone. ``get_fact_table`` raises ``HTTPException(404)``, which is
-    neither ``ScanError`` nor ``ValueError`` and used to walk straight past the
+    neither ``CollectionError`` nor ``ValueError`` and used to walk straight past the
     handler and 404 the whole ``/generated-sql`` request.
     """
     project = await _create_project(client)
@@ -487,7 +486,9 @@ async def test_generated_sql_discloses_the_executed_limit_and_window(
     assert resp.status_code == 200, resp.text
     queries = resp.json()["queries"]
     assert queries, "expected at least one compiled statement"
-    executed_limit = metric_collect.METRIC_QUERY_ROW_LIMIT + 1
+    from tripl.core.metrics import fact_aggregation
+
+    executed_limit = fact_aggregation.METRIC_QUERY_ROW_LIMIT + 1
     for query in queries:
         assert f"LIMIT {executed_limit}" in query["sql"], query["sql"][-120:]
 
@@ -539,13 +540,17 @@ def test_fetch_limit_follows_a_patched_ceiling() -> None:
 
     A module-level ``METRIC_QUERY_FETCH_LIMIT = METRIC_QUERY_ROW_LIMIT + 1`` would
     be frozen at import and would NOT follow
-    ``monkeypatch.setattr(metric_collect, "METRIC_QUERY_ROW_LIMIT", n)``, which is
+    ``monkeypatch.setattr(fact_aggregation, "METRIC_QUERY_ROW_LIMIT", n)``, which is
     what ``test_scans`` and ``test_metric_collector_column_guards`` already do.
     """
+    from tripl.core.metrics import fact_aggregation
+
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(metric_collect, "METRIC_QUERY_ROW_LIMIT", 7)
-        assert metric_collect.metric_query_fetch_limit() == 8
-    assert metric_collect.metric_query_fetch_limit() == metric_collect.METRIC_QUERY_ROW_LIMIT + 1
+        patch.setattr(fact_aggregation, "METRIC_QUERY_ROW_LIMIT", 7)
+        assert fact_aggregation.metric_query_fetch_limit() == 8
+    assert (
+        fact_aggregation.metric_query_fetch_limit() == fact_aggregation.METRIC_QUERY_ROW_LIMIT + 1
+    )
 
 
 # ── Project scoping of a metric's data source ────────────────────────────────

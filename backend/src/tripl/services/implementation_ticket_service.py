@@ -19,6 +19,8 @@ from tripl.services.org_tracker_defaults_service import (
     NO_DEFAULTS,
     OrgTrackerDefaults,
     defaults_for_project_sync,
+    resolve_jira_config,
+    resolve_linear_config,
 )
 from tripl.services.plan_branch_service import resolve_branch_id
 from tripl.services.project_lookup import resolve_project_id
@@ -180,20 +182,15 @@ def _post_ticket_comment(
         if not text.strip():
             return False
 
-        from tripl.worker.tasks.implementation_tickets import (
-            _resolve_jira_config,
-            _resolve_linear_config,
-        )
-
         if ticket.tracker_type == TRACKER_LINEAR:
-            linear = _resolve_linear_config(config, defaults)
+            linear = resolve_linear_config(config, defaults)
             issue_ref = ticket.external_id or ticket.external_key
             if linear is None or not issue_ref:
                 return False
             api_key, _team_id = linear
             return trackers.add_linear_comment(api_key=api_key, issue_id=issue_ref, body=text)
 
-        jira = _resolve_jira_config(config, defaults)
+        jira = resolve_jira_config(config, defaults)
         if jira is None or not ticket.external_key:
             return False
         base_url, auth_email, api_token, _project_key, _issue_type = jira

@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 
-from tripl.outbound import safe_http
+from tripl.core import safe_http
 from tripl.services import (
     _settings_probe,
     embedding_service,

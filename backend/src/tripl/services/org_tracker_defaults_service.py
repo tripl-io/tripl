@@ -43,9 +43,11 @@ from sqlalchemy.orm import Session
 
 from tripl import crypto
 from tripl.alerting_validation import (
+    HostResolutionError,
     validate_jira_api_token,
     validate_jira_auth_email,
     validate_jira_base_url,
+    validate_jira_issue_type,
     validate_jira_project_key,
     validate_linear_api_key,
     validate_linear_team_id,
@@ -245,6 +247,41 @@ def effective_linear(config: ProjectTrackerConfig, defaults: OrgTrackerDefaults)
     api_key, sources["api_token"] = _pick(_project_token(config), defaults.linear_api_key)
     team_id, sources["team_id"] = _pick(config.project_key, defaults.linear_team_id)
     return EffectiveLinear(api_key=api_key, team_id=team_id, sources=sources)
+
+
+def resolve_jira_config(
+    config: ProjectTrackerConfig, defaults: OrgTrackerDefaults = NO_DEFAULTS
+) -> tuple[str, str, str, str, str] | None:
+    """Validate and decrypt a Jira tracker config for outbound use, or return None.
+
+    Propagates ``HostResolutionError`` when the site does not resolve so callers
+    can distinguish transient DNS failures from invalid configuration.
+    """
+    target = effective_jira(config, defaults)
+    try:
+        base_url = validate_jira_base_url(target.base_url)
+        auth_email = validate_jira_auth_email(target.auth_email)
+        api_token = validate_jira_api_token(target.api_token)
+        project_key = validate_jira_project_key(target.project_key)
+        issue_type = validate_jira_issue_type(target.issue_type)
+    except HostResolutionError:
+        raise
+    except ValueError:
+        return None
+    return base_url, auth_email, api_token, project_key, issue_type
+
+
+def resolve_linear_config(
+    config: ProjectTrackerConfig, defaults: OrgTrackerDefaults = NO_DEFAULTS
+) -> tuple[str, str] | None:
+    """Validate and decrypt a Linear tracker config, returning ``(api_key, team_id)`` or None."""
+    target = effective_linear(config, defaults)
+    try:
+        api_key = validate_linear_api_key(target.api_key)
+        team_id = validate_linear_team_id(target.team_id)
+    except ValueError:
+        return None
+    return api_key, team_id
 
 
 def inherited_fields(config: ProjectTrackerConfig, defaults: OrgTrackerDefaults) -> list[str]:

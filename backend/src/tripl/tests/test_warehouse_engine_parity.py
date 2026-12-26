@@ -53,10 +53,10 @@ from tripl.core.adapters.postgres import PostgresAdapter
 from tripl.core.adapters.redshift import RedshiftAdapter
 from tripl.core.adapters.snowflake import SnowflakeAdapter
 from tripl.core.adapters.trino import TrinoAdapter
+from tripl.core.errors import CollectionError
 from tripl.models.domain_enums import MetricAggregation
 from tripl.schemas.field_definition import FieldDefinitionCreate, FieldDefinitionUpdate
 from tripl.tests._memory_rows import RowsAdapter
-from tripl.worker.tasks._errors import ScanError
 from tripl.worker.tasks.metrics import schema_drift as metrics_schema_drift
 
 _FROM = datetime(2026, 4, 1)
@@ -2299,7 +2299,7 @@ def test_a_contract_check_that_fails_costs_the_check_and_not_the_collection(
 def test_a_curated_failure_still_reaches_the_user_verbatim() -> None:
     """The swallow is scoped: an author-written, actionable message is re-raised.
 
-    ``ScanError`` / ``NameFormatError`` / ``WarehouseCapabilityError`` name the
+    ``CollectionError`` / ``NameFormatError`` / ``WarehouseCapabilityError`` name the
     setting to change and ``user_facing_error`` surfaces them verbatim. Catching
     one here would trade a diagnosable failure for an undiagnosable success,
     which is the objection this whole branch has to answer.
@@ -2307,8 +2307,8 @@ def test_a_curated_failure_still_reaches_the_user_verbatim() -> None:
     Red on revert: nothing is caught at all, so this passes for the wrong reason
     — which is why the test above, not this one, is the one that proves the fix.
     """
-    with pytest.raises(ScanError, match="raise the row limit"):
-        _detect(_RaisingContractAdapter(ScanError("Scan failed: raise the row limit")))
+    with pytest.raises(CollectionError, match="raise the row limit"):
+        _detect(_RaisingContractAdapter(CollectionError("Scan failed: raise the row limit")))
 
 
 def test_a_check_that_ran_reports_what_it_found_and_no_failure() -> None:

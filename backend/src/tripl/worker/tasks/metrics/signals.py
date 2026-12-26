@@ -31,6 +31,7 @@ from sqlalchemy import func as sa_func
 from sqlalchemy.orm import Session
 
 from tripl.alert_confirmation import notification_bucket
+from tripl.alert_templates import trim_alert_text
 from tripl.alerting_matching import (
     SCOPE_SOURCE_FRESHNESS,
     DriftAlertCandidate,
@@ -57,7 +58,6 @@ from tripl.models.project import Project
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
 from tripl.services.alerting.candidates import LiveRows
-from tripl.services.alerting_rendering import trim_alert_text
 from tripl.services.monitoring_utils import (
     RECENT_SIGNAL_WINDOW,
     classify_signal_state,

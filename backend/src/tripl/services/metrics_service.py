@@ -21,6 +21,15 @@ from tripl.core.analyzers.anomaly_detector import (
     expand_series,
     forecast_next_buckets,
 )
+from tripl.core.analyzers.version_activation import (
+    DEFAULT_ACTIVE_SHARE_MIN,
+    compile_prerelease_pattern,
+    resolve_share_min,
+)
+from tripl.core.collection_schedule import (
+    load_collection_progress,
+    scan_config_collection_schedule,
+)
 from tripl.core.intervals import get_interval
 from tripl.models.anomaly_scope_override import AnomalyScopeOverride
 from tripl.models.domain_enums import MetricBreakdownAnomalyKind
@@ -39,7 +48,6 @@ from tripl.models.project_anomaly_settings import (
 )
 from tripl.models.release_regression import ReleaseComparability, ReleaseRegression
 from tripl.models.scan_config import ScanConfig
-from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.schemas.event_metric import (
     AppVersionAdoptionResponse,
     AppVersionInfo,
@@ -75,11 +83,6 @@ from tripl.services.monitoring_utils import (
 )
 from tripl.services.plan_branch_service import ensure_main_branch_id, resolve_branch_id
 from tripl.services.project_lookup import resolve_project
-from tripl.services.version_activation import (
-    DEFAULT_ACTIVE_SHARE_MIN,
-    compile_prerelease_pattern,
-    resolve_share_min,
-)
 from tripl.services.version_rollup import rollup_versions
 
 
@@ -940,25 +943,9 @@ async def _get_collection_timing(
     least three intervals back, and a newest bucket older than that leaves the
     config due whatever its exact value — so no second ``event_metrics`` read.
     The job read is the one ``_last_collected_window_to`` makes, capped the same
-    way. Imported lazily, like ``metric_definition_service``'s scheduler read,
-    to keep the request path out of the worker import graph until it is used.
+    way.
     """
-    from tripl.worker.tasks.metrics.schedule import (
-        scan_config_collection_progress,
-        scan_config_collection_schedule,
-    )
-    from tripl.worker.tasks.metrics.tasks import _RECENT_JOB_SCAN_LIMIT
-
-    rows = await session.execute(
-        select(ScanJob.result_summary, ScanJob.completed_at)
-        .where(
-            ScanJob.scan_config_id == scan_config_id,
-            ScanJob.status == ScanJobStatus.completed.value,
-        )
-        .order_by(ScanJob.created_at.desc())
-        .limit(_RECENT_JOB_SCAN_LIMIT)
-    )
-    last_collected_at, watermark = scan_config_collection_progress(rows.tuples().all())
+    last_collected_at, watermark = await load_collection_progress(session, scan_config_id)
     delta = scan_interval_to_timedelta(interval)
     if delta is None:
         return last_collected_at, None

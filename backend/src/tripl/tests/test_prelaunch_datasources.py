@@ -18,13 +18,13 @@ from httpx import AsyncClient, Response
 
 import tripl.core.adapters.registry as adapter_registry
 from tripl.core.adapters.errors import WarehouseCapabilityError
-from tripl.models.data_source import DataSource, DBType
-from tripl.models.scan_config import ScanConfig
-from tripl.schemas.connection_settings_base import (
+from tripl.core.adapters.settings import (
     MAX_SCHEMA_ALLOWLIST,
     object_name,
     object_name_list,
 )
+from tripl.models.data_source import DataSource, DBType
+from tripl.models.scan_config import ScanConfig
 from tripl.schemas.data_source import (
     ConnectionSettingsError,
     DataSourceUpdate,

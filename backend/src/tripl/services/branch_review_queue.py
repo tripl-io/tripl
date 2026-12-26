@@ -35,8 +35,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import Select
 
+from tripl.context import require_org_id
 from tripl.core.bucketing import to_utc
-from tripl.middleware.org_context import require_org_id
 from tripl.models.notification import Notification, NotificationKind
 from tripl.models.organization import Organization, OrganizationMember
 from tripl.models.plan_branch import BranchKind, BranchStatus, PlanBranch

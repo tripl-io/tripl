@@ -1,8 +1,8 @@
 """A demo opens on its last two days and fills the rest of its history after.
 
 The first build (``POST /projects/demo``) replays and scores
-``pipeline.FIRST_BUILD_HISTORY`` and promotes the demo; the history fill
-(``demo_history_service.finish_demo_history``, a task of its own) replays the
+``demo_status.FIRST_BUILD_HISTORY`` and promotes the demo; the history fill
+(``worker.demo.history.finish_demo_history``, a task of its own) replays the
 rest of ``DEMO_HISTORY_DAYS`` back to the history's start, re-scores the whole
 history, files the alerts two days of baseline could not, and runs the
 steps that read the whole history. Here the fill is held when the build queues it and run by the
@@ -25,15 +25,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.config import settings
 from tripl.core.bucketing import to_utc
+from tripl.core.metrics.windows import iter_window_chunks
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.project import Project
 from tripl.models.schema_drift import SchemaDrift
 from tripl.models.signal_triage import SignalTriage
-from tripl.services import demo_history_service, demo_service
-from tripl.services.demo import noise, pipeline
-from tripl.services.demo.context import DemoContext
+from tripl.services import demo_status
 from tripl.tests.conftest import TestSessionLocal
-from tripl.worker.tasks.metrics.generation import _iter_window_chunks
+from tripl.worker.demo import history as demo_history
+from tripl.worker.demo import pipeline
+from tripl.worker.demo.context import DemoContext
 
 
 @pytest.fixture
@@ -45,8 +46,8 @@ def held_fills(monkeypatch: pytest.MonkeyPatch) -> list[uuid.UUID]:
         held.append(project_id)
 
     monkeypatch.setattr(settings, "demo_warehouse_mode", "memory")
-    monkeypatch.setattr(settings, "demo_history_days", noise.DEMO_HISTORY_DAYS)
-    monkeypatch.setattr(demo_service, "enqueue_demo_history_fill", _hold)
+    monkeypatch.setattr(settings, "demo_history_days", demo_status.DEMO_HISTORY_DAYS)
+    monkeypatch.setattr(demo_history, "enqueue_demo_history_fill", _hold)
     return held
 
 
@@ -68,9 +69,9 @@ async def test_a_demo_opens_on_two_days_and_the_fill_completes_it(
         seeded_at = to_utc(
             await session.scalar(select(Project.demo_seeded_at).where(Project.id == project_id))
         )
-        config_id = await pipeline.demo_scan_config_id(session, project_id)
+        config_id = await demo_status.demo_scan_config_id(session, project_id)
         assert config_id is not None
-        replays = await pipeline.replay_summaries(session, config_id)
+        replays = await demo_status.replay_summaries(session, config_id)
         deliveries = await session.scalar(select(func.count()).select_from(AlertDelivery))
         contract_drifts = (
             await session.execute(
@@ -81,7 +82,7 @@ async def test_a_demo_opens_on_two_days_and_the_fill_completes_it(
         ).all()
     # The first build replayed its two days only.
     assert replays
-    assert min(_starts(replays)) >= pipeline.first_build_start(seeded_at)
+    assert min(_starts(replays)) >= demo_status.first_build_start(seeded_at)
     # Its live collection waits for the fill, but not its field-contract check:
     # the tour's schema-drift step is there when the demo opens.
     assert ("currency", "enum_violation") in {(name, str(kind)) for name, kind in contract_drifts}
@@ -98,7 +99,7 @@ async def test_a_demo_opens_on_two_days_and_the_fill_completes_it(
     slices = 0
     while True:
         async with TestSessionLocal() as session:
-            outcome = await demo_history_service.finish_demo_history(
+            outcome = await demo_history.finish_demo_history(
                 session, project_id, budget=timedelta(0)
             )
         if outcome != "continued":
@@ -115,7 +116,7 @@ async def test_a_demo_opens_on_two_days_and_the_fill_completes_it(
     assert filled["demo_history_status"] == "complete"
     assert filled["demo_history_progress"] is None
     async with TestSessionLocal() as session:
-        replays = await pipeline.replay_summaries(session, config_id)
+        replays = await demo_status.replay_summaries(session, config_id)
         refiled = await session.scalar(select(func.count()).select_from(AlertDelivery))
         verdicts = await session.scalar(
             select(func.count())
@@ -123,11 +124,11 @@ async def test_a_demo_opens_on_two_days_and_the_fill_completes_it(
             .where(SignalTriage.note == pipeline.DEMO_WEEKLY_PROMO_NOTE)
         )
         # A redelivered task after the fill ended finds nothing to do.
-        assert await demo_history_service.finish_demo_history(session, project_id) == "skipped"
+        assert await demo_history.finish_demo_history(session, project_id) == "skipped"
     # The whole history is stored now, the full baseline found the volume
     # incident the two days could not and its alert is filed and queued, and
     # every weekly send in the scored weeks holds its expected verdict.
-    assert min(_starts(replays)) == noise.history_start(seeded_at)
+    assert min(_starts(replays)) == demo_status.history_start(seeded_at)
     assert refiled is not None and deliveries is not None and refiled > deliveries
     assert len(demo_enqueued_deliveries) == refiled
     assert verdicts and verdicts >= 3
@@ -138,14 +139,14 @@ def test_the_fill_meets_the_first_build() -> None:
     for hour in range(0, 24 * 7, 5):
         now = datetime(2026, 10, 12, tzinfo=UTC) + timedelta(hours=hour)
         windows = pipeline.fill_windows(now) + pipeline.history_windows(
-            now, pipeline.first_build_start(now)
+            now, demo_status.first_build_start(now)
         )
-        assert windows[0][0] == noise.history_start(now)
+        assert windows[0][0] == demo_status.history_start(now)
         assert windows[-1][1] == now
         for (_, end), (start, _) in zip(windows, windows[1:], strict=False):
             assert end == start
         assert all(end - start <= pipeline.REPLAY_JOB_SPAN for start, end in windows)
-        assert pipeline.fill_progress([], now) == 0
+        assert demo_status.fill_history_progress([], now) == 0
 
 
 def test_every_fill_window_but_the_oldest_is_a_whole_day(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -154,10 +155,10 @@ def test_every_fill_window_but_the_oldest_is_a_whole_day(monkeypatch: pytest.Mon
     The short remainder (the history starts at midnight, the first build at the
     build hour) is the oldest window, the one replayed last.
     """
-    monkeypatch.setattr(settings, "demo_history_days", noise.DEMO_HISTORY_DAYS)
+    monkeypatch.setattr(settings, "demo_history_days", demo_status.DEMO_HISTORY_DAYS)
     for hour in range(0, 24 * 7, 5):
         now = datetime(2026, 10, 12, tzinfo=UTC) + timedelta(hours=hour)
-        start, end = noise.history_start(now), pipeline.first_build_start(now)
+        start, end = demo_status.history_start(now), demo_status.first_build_start(now)
         windows = pipeline.fill_windows(now)
         assert end - start >= pipeline.FILL_JOB_SPAN
         assert windows[-1] == (end - pipeline.FILL_JOB_SPAN, end)
@@ -175,11 +176,11 @@ def test_a_fill_job_replays_one_chunk(monkeypatch: pytest.MonkeyPatch) -> None:
     last two days, a gap, and a week growing towards them. The interval and
     chunk interval are the demo scan's (``builders.warehouse``).
     """
-    monkeypatch.setattr(settings, "demo_history_days", noise.DEMO_HISTORY_DAYS)
+    monkeypatch.setattr(settings, "demo_history_days", demo_status.DEMO_HISTORY_DAYS)
     for hour in range(0, 24 * 7, 5):
         now = datetime(2026, 10, 12, tzinfo=UTC) + timedelta(hours=hour)
         for start, end in pipeline.fill_windows(now):
-            chunks = _iter_window_chunks(
+            chunks = iter_window_chunks(
                 start, end, interval_delta=timedelta(hours=1), chunk_interval_code="1d"
             )
             assert chunks == [(start, end)]
@@ -225,12 +226,12 @@ async def _replayed_windows(
 
     monkeypatch.setattr(pipeline, "_new_job", _job)
     monkeypatch.setattr(pipeline, "_require_completed", _completed)
-    monkeypatch.setattr(pipeline, "replay_summaries", _summaries)
+    monkeypatch.setattr(demo_status, "replay_summaries", _summaries)
     monkeypatch.setattr(pipeline, "scoring_window", _leave_loop)
     monkeypatch.setattr(
         demo_window,
         "demo_warehouse_horizon",
-        lambda _now: horizon if horizon is not None else noise.history_start(now),
+        lambda _now: horizon if horizon is not None else demo_status.history_start(now),
     )
     ctx = DemoContext(project_id=uuid.uuid4(), branch_id=uuid.uuid4(), slug="fill-order", now=now)
     ctx.scan_config_id = uuid.uuid4()
@@ -248,7 +249,7 @@ def _iso(windows: Sequence[tuple[datetime, datetime]]) -> list[tuple[str, str]]:
 
 
 async def test_the_fill_replays_newest_first(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(settings, "demo_history_days", noise.DEMO_HISTORY_DAYS)
+    monkeypatch.setattr(settings, "demo_history_days", demo_status.DEMO_HISTORY_DAYS)
     windows = pipeline.fill_windows(_FILL_NOW)
     assert len(windows) > 1
     assert await _replayed_windows(monkeypatch, _FILL_NOW) == _iso(windows[::-1])
@@ -263,7 +264,7 @@ async def test_a_fill_window_past_the_horizon_is_skipped(
     whole fill with it; skipped, the fill goes on to its scoring pass, and the
     skip is logged, since that window holds the history's first promo send.
     """
-    monkeypatch.setattr(settings, "demo_history_days", noise.DEMO_HISTORY_DAYS)
+    monkeypatch.setattr(settings, "demo_history_days", demo_status.DEMO_HISTORY_DAYS)
     oldest, *newer = pipeline.fill_windows(_FILL_NOW)
     with caplog.at_level(logging.WARNING, logger=pipeline.__name__):
         replayed = await _replayed_windows(monkeypatch, _FILL_NOW, horizon=oldest[1])
@@ -280,7 +281,7 @@ async def test_a_fill_window_past_the_horizon_is_skipped(
 
 async def test_a_clamped_completed_window_counts_as_done(monkeypatch: pytest.MonkeyPatch) -> None:
     """A completed job whose start the horizon clamped records a later ``time_from``."""
-    monkeypatch.setattr(settings, "demo_history_days", noise.DEMO_HISTORY_DAYS)
+    monkeypatch.setattr(settings, "demo_history_days", demo_status.DEMO_HISTORY_DAYS)
     oldest, *newer = pipeline.fill_windows(_FILL_NOW)
     clamped = {
         "time_from": (oldest[0] + timedelta(hours=3)).isoformat(),

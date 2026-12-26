@@ -16,6 +16,7 @@ from datetime import datetime
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tripl.core.analyzers.version_activation import compile_prerelease_pattern
 from tripl.models.event_metric_breakdown import EventMetricBreakdown
 from tripl.models.scan_config import ScanConfig
 from tripl.services.metric_series_service import load_project_version_rows
@@ -25,7 +26,6 @@ from tripl.services.release_scorecard_model import (
     counts_as_target,
     release_state,
 )
-from tripl.services.version_activation import compile_prerelease_pattern
 
 
 def _type_level_rows(config: ScanConfig) -> tuple[ColumnElement[bool], ...]:

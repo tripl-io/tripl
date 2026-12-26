@@ -19,9 +19,9 @@ from httpx import AsyncClient
 from tripl.config import settings
 from tripl.core.adapters import registry
 from tripl.core.adapters.errors import WarehouseCapabilityError
+from tripl.core.google_service_account import GOOGLE_TOKEN_URI
 from tripl.models.data_source import DataSource
 from tripl.services.datasource_service import _run_adapter_test
-from tripl.storage.photo_storage import GOOGLE_TOKEN_URI
 from tripl.tests._tenancy import use_public_demo
 
 
@@ -77,7 +77,7 @@ def test_hosted_refuses_a_name_that_resolves_privately(
     hosted: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """``postgres`` is the instance's own database inside compose."""
-    import tripl.outbound.safe_http as safe_http
+    import tripl.core.safe_http as safe_http
 
     monkeypatch.setattr(
         safe_http, "_resolve", lambda *_a, **_k: [(0, 0, 0, "", ("172.18.0.3", 5432))]
@@ -97,7 +97,7 @@ def test_postgres_connects_to_the_vetted_address(
 def test_clickhouse_connects_to_the_vetted_address_and_verifies_the_name(
     hosted: None, captured: dict[str, dict[str, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import tripl.outbound.safe_http as safe_http
+    import tripl.core.safe_http as safe_http
 
     monkeypatch.setattr(safe_http, "_resolve", lambda *_a, **_k: [(0, 0, 0, "", ("8.8.4.4", 8443))])
     registry.build_adapter(_source("clickhouse", "ch.example.com", 8443))

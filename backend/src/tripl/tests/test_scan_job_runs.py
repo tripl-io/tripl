@@ -10,6 +10,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from tripl.core.errors import CollectionError
 from tripl.models.data_source import DataSource
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
@@ -17,7 +18,6 @@ from tripl.models.scan_dry_run_job import ScanDryRunJob
 from tripl.models.scan_job import ScanJob
 from tripl.models.scan_preview_job import ScanPreviewJob
 from tripl.worker.tasks import _job_runs
-from tripl.worker.tasks._errors import ScanError
 
 CLOSED_AT = datetime(2026, 9, 12, 8, 0)
 SUMMARY: dict[str, object] = {"mode": "probe"}
@@ -204,7 +204,7 @@ def test_a_closed_job_never_starts(
 
 
 def _fail() -> None:
-    raise ScanError("raise the row limit")
+    raise CollectionError("raise the row limit")
 
 
 def test_a_failed_job_is_failed_counted_and_published(
@@ -213,7 +213,7 @@ def test_a_failed_job_is_failed_counted_and_published(
     _, config_id, job_id = _seed(sync_session_factory)
     counter = _Counter()
 
-    with pytest.raises(ScanError):
+    with pytest.raises(CollectionError):
         _run(sync_session_factory, config_id, job_id, counter, before_commit=_fail)
 
     job, name = _rows(sync_session_factory)
@@ -255,7 +255,7 @@ def test_a_draft_job_stores_its_payload_or_its_error(
         return SUMMARY
 
     if fails:
-        with pytest.raises(ScanError):
+        with pytest.raises(CollectionError):
             _job_runs.run_draft_job(model, str(job_id), body)
     else:
         assert _job_runs.run_draft_job(model, str(job_id), body) == SUMMARY

@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.adapters.registry import set_adapter_factory
+from tripl.core.errors import CollectionError
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import (
     MetricAggregation,
@@ -47,7 +48,7 @@ from tripl.models.scan_config import ScanConfig
 from tripl.services import metrics_service
 from tripl.tests._fake_warehouse import FakeWarehouse
 from tripl.tests.conftest import TestSessionLocal
-from tripl.worker.tasks._errors import ScanError, user_facing_error
+from tripl.worker.tasks._errors import user_facing_error
 from tripl.worker.tasks.metrics import metric_collect, metric_rows
 
 _BUCKET = datetime(2026, 1, 1, 10, tzinfo=UTC)
@@ -180,9 +181,9 @@ def _seed_fact_metric(
 class _CredentialOpened(RuntimeError):
     """Raised by the stand-in adapter factory when a credential is opened.
 
-    Deliberately NOT a ``ScanError``: every guard below is supposed to refuse
+    Deliberately NOT a ``CollectionError``: every guard below is supposed to refuse
     before the warehouse connection is built, so a test that expects a
-    ``ScanError`` fails loudly — rather than passing on the wrong exception — if
+    ``CollectionError`` fails loudly — rather than passing on the wrong exception — if
     the guard is removed and the collector walks on to build an adapter.
     """
 
@@ -237,7 +238,7 @@ class TestCollectionRefusesAForeignWarehouse:
     ) -> None:
         """Reverting: delete the ``_reject_foreign_data_source`` call in
         ``_collect_sql`` and this raises ``_CredentialOpened`` instead of
-        ``ScanError`` — i.e. the collection reached the foreign credential."""
+        ``CollectionError`` — i.e. the collection reached the foreign credential."""
         with sync_session_factory() as session:
             project = _seed_project(session, "owner")
             other = _seed_project(session, "intruder")
@@ -246,7 +247,7 @@ class TestCollectionRefusesAForeignWarehouse:
 
             _forbid_adapters()
 
-            with pytest.raises(ScanError, match="belongs to another project"):
+            with pytest.raises(CollectionError, match="belongs to another project"):
                 metric_collect._collect_sql(session, definition=definition)
 
     @pytest.mark.parametrize(
@@ -312,7 +313,7 @@ class TestCollectionRefusesAForeignWarehouse:
         workspace-global source); B must still be refused.
 
         Reverting: change the resolve guard back to ``if adapter is None:`` and
-        B's call returns A's cached adapter with no ``ScanError`` at all, so the
+        B's call returns A's cached adapter with no ``CollectionError`` at all, so the
         ``pytest.raises`` below fails.
         """
         with sync_session_factory() as session:
@@ -337,7 +338,7 @@ class TestCollectionRefusesAForeignWarehouse:
             assert fact_table.id == scanning_ft.id
             assert builds == [shared_ds.id]
 
-            with pytest.raises(ScanError, match="belongs to another project"):
+            with pytest.raises(CollectionError, match="belongs to another project"):
                 context.resolve(borrower_ft.id, project_id=borrower.id)
 
             # The refusal cost no second connection either.
@@ -380,10 +381,10 @@ class TestStoredSqlReportsTheValidatorsMessage:
         ``user_facing_error``, so it was persisted as "Scan failed due to an
         internal error." on a mistake the user can fix in one edit.
 
-        Reverting: remove the ``except ValueError: raise ScanError(str(exc))``
+        Reverting: remove the ``except ValueError: raise CollectionError(str(exc))``
         around ``validate_select_sql`` and the ``ValueError`` escapes, so
-        ``pytest.raises(ScanError)`` fails. Downgrading the message to a generic
-        ScanError fails the ``user_facing_error`` assertion instead.
+        ``pytest.raises(CollectionError)`` fails. Downgrading the message to a generic
+        CollectionError fails the ``user_facing_error`` assertion instead.
         """
         with sync_session_factory() as session:
             project = _seed_project(session, "owner")
@@ -397,7 +398,7 @@ class TestStoredSqlReportsTheValidatorsMessage:
 
             _forbid_adapters()
 
-            with pytest.raises(ScanError) as caught:
+            with pytest.raises(CollectionError) as caught:
                 metric_collect._collect_sql(session, definition=definition)
 
         surfaced = user_facing_error(caught.value)

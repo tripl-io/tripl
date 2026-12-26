@@ -19,6 +19,7 @@ from sqlalchemy import select
 from tripl.core.adapters.base import ColumnInfo
 from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.analyzers.preview import build_preview_payload, summarize_event_properties
+from tripl.core.errors import CollectionError
 from tripl.core.scan_setup_preset import PRESET_EVENT_TYPE_NAME, apply_setup_preset
 from tripl.models import DataSource, Project, ScanConfig, ScanJob
 from tripl.models.event import Event
@@ -28,7 +29,6 @@ from tripl.models.scan_dry_run_job import ScanDryRunJob
 from tripl.models.variable import Variable
 from tripl.worker.tasks import scan as scan_tasks
 from tripl.worker.tasks import scan_dry_run as dry_run_tasks
-from tripl.worker.tasks._errors import ScanError
 from tripl.worker.utils.scan_preset import preset_scan_columns
 
 # ---------------------------------------------------------------------------
@@ -337,11 +337,11 @@ class TestPresetScanColumns:
         assert preset_scan_columns(config, list(_COLUMNS)) == _COLUMNS
 
     def test_refuses_a_properties_column_that_is_not_json(self) -> None:
-        with pytest.raises(ScanError, match="not a JSON column"):
+        with pytest.raises(CollectionError, match="not a JSON column"):
             preset_scan_columns(_config(properties_column="user_id"), list(_COLUMNS))
 
     def test_refuses_a_column_missing_from_the_query(self) -> None:
-        with pytest.raises(ScanError, match="not in the base query"):
+        with pytest.raises(CollectionError, match="not in the base query"):
             preset_scan_columns(_config(event_name_column="name"), list(_COLUMNS))
 
 
@@ -494,7 +494,7 @@ class TestPresetRun:
             session.commit()
         set_adapter_factory(lambda ds: _PresetAdapter())
 
-        with pytest.raises(ScanError):
+        with pytest.raises(CollectionError):
             scan_tasks.run_scan.run(str(config_id), str(job_id))
         with sync_session_factory() as session:
             job = session.get(ScanJob, job_id)

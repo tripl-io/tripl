@@ -15,10 +15,13 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tripl.core.collection_schedule import (
+    load_collection_progress,
+    scan_config_collection_schedule,
+)
 from tripl.models.event_metric import EventMetric
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
-from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.schemas.scan_config import (
     ScanConfigDetailResponse,
     ScanConfigResponse,
@@ -146,29 +149,12 @@ async def _metrics_schedule(
     The dispatcher collects only a config with an interval AND a time column
     (``check_metrics_due``), so either missing means no next run. The next run
     is the scheduler's bucket-half due check
-    (``schedule.scan_config_collection_schedule``): the earliest moment the
-    config is due, which the dispatcher may still hold back (a live job, the
+    (``core.collection_schedule.scan_config_collection_schedule``): the earliest
+    moment the config is due, which the dispatcher may still hold back (a live job, the
     failure backoff, a demo's cooldown) — the same promise the monitoring
-    drilldown's ``next_collection_at`` makes. Imported lazily, like
-    ``metrics_service``'s scheduler read, to keep the request path out of the
-    worker import graph until it is used.
+    drilldown's ``next_collection_at`` makes.
     """
-    from tripl.worker.tasks.metrics.schedule import (
-        scan_config_collection_progress,
-        scan_config_collection_schedule,
-    )
-    from tripl.worker.tasks.metrics.tasks import _RECENT_JOB_SCAN_LIMIT
-
-    rows = await session.execute(
-        select(ScanJob.result_summary, ScanJob.completed_at)
-        .where(
-            ScanJob.scan_config_id == config.id,
-            ScanJob.status == ScanJobStatus.completed.value,
-        )
-        .order_by(ScanJob.created_at.desc())
-        .limit(_RECENT_JOB_SCAN_LIMIT)
-    )
-    last_run_at, watermark = scan_config_collection_progress(rows.tuples().all())
+    last_run_at, watermark = await load_collection_progress(session, config.id)
 
     delta = scan_interval_to_timedelta(config.interval)
     if delta is None or not config.time_column:

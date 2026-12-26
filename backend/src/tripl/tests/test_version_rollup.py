@@ -6,10 +6,10 @@ from datetime import datetime, timedelta
 
 import pytest
 
+from tripl.core.analyzers.version_activation import DEFAULT_ACTIVE_SHARE_MIN
 from tripl.semver import APP_VERSION_OTHER_LABEL
 from tripl.services.metric_series_service import _build_metric_version_series
 from tripl.services.metrics_service import _build_app_version_series
-from tripl.services.version_activation import DEFAULT_ACTIVE_SHARE_MIN
 from tripl.services.version_rollup import VersionKey, VersionRollup, rollup_versions
 
 _DAYS = [datetime(2026, 3, 1) + timedelta(days=day) for day in range(3)]

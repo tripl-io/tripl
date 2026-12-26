@@ -842,7 +842,7 @@ async def test_ask_plan_sends_the_bound_organizations_key(
 ) -> None:
     from types import SimpleNamespace
 
-    from tripl.middleware.org_context import OrgRef, bound_org
+    from tripl.context import OrgRef, bound_org
     from tripl.services import ai_service
 
     async with TestSessionLocal() as session:

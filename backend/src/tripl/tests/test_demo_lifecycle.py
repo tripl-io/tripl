@@ -20,6 +20,7 @@ from tripl.models.event_type import EventType
 from tripl.models.project import Project
 from tripl.services import demo_service, project_service
 from tripl.tests.conftest import TestSessionLocal
+from tripl.worker.demo import provision as demo_provision_runner
 
 
 def _aware(value: str) -> datetime:
@@ -123,7 +124,7 @@ async def test_injected_seed_failure_leaves_no_visible_demo(
     async def _boom(*args: object, **kwargs: object) -> None:
         raise RuntimeError("injected seed failure")
 
-    monkeypatch.setattr(demo_service, "_seed_demo_content", _boom)
+    monkeypatch.setattr(demo_provision_runner, "_seed_demo_content", _boom)
 
     resp = await client.post("/api/v1/projects/demo")
     # The seed runs on the worker: the request itself was accepted.
@@ -166,10 +167,10 @@ async def test_provision_failure_logs_traceback_and_request_id(
     async def _boom(*args: object, **kwargs: object) -> None:
         raise RuntimeError("injected seed failure")
 
-    monkeypatch.setattr(demo_service, "_seed_demo_content", _boom)
+    monkeypatch.setattr(demo_provision_runner, "_seed_demo_content", _boom)
 
     request_id = "demo-seed-correlation-1"
-    with caplog.at_level(logging.WARNING, logger="tripl.services.demo_service"):
+    with caplog.at_level(logging.WARNING, logger="tripl.worker.demo.provision"):
         resp = await client.post(
             "/api/v1/projects/demo", headers={settings.request_id_header: request_id}
         )
@@ -272,7 +273,7 @@ async def test_a_reset_whose_seed_fails_leaves_a_failed_shell_under_the_same_nam
     async def _boom(*args: object, **kwargs: object) -> None:
         raise RuntimeError("injected reset seed failure")
 
-    monkeypatch.setattr(demo_service, "_seed_demo_content", _boom)
+    monkeypatch.setattr(demo_provision_runner, "_seed_demo_content", _boom)
 
     reset = await client.post(f"/api/v1/projects/demo/{slug}/reset")
     assert reset.status_code == 200, reset.text
@@ -423,14 +424,14 @@ async def test_a_redelivered_seed_task_changes_nothing(client: AsyncClient) -> N
     assert before > 0
 
     async with TestSessionLocal() as session:
-        outcome = await demo_service.finish_demo_provision(session, project_id)
+        outcome = await demo_provision_runner.finish_demo_provision(session, project_id)
 
     assert outcome == "skipped"
     assert await _event_type_count(project_id) == before
 
 
 def test_seed_task_binds_the_creating_request_id(monkeypatch: pytest.MonkeyPatch) -> None:
-    from tripl.middleware.request_id import current_request_id
+    from tripl.context import current_request_id
     from tripl.worker.tasks import demo_provision
 
     seen: list[str | None] = []
@@ -472,7 +473,7 @@ async def test_promotion_stamps_the_recipe_the_worker_seeded(
         return None
 
     monkeypatch.setattr(demo_service, "enqueue_demo_seed", _hold)
-    monkeypatch.setattr(demo_service, "_seed_demo_content", _nothing)
+    monkeypatch.setattr(demo_provision_runner, "_seed_demo_content", _nothing)
 
     resp = await client.post("/api/v1/projects/demo")
     assert resp.status_code == 202, resp.text
@@ -489,7 +490,7 @@ async def test_promotion_stamps_the_recipe_the_worker_seeded(
         await session.commit()
 
     async with TestSessionLocal() as session:
-        assert await demo_service.finish_demo_provision(session, project_id) == "ready"
+        assert await demo_provision_runner.finish_demo_provision(session, project_id) == "ready"
 
     async with TestSessionLocal() as session:
         ready = await session.get(Project, project_id)

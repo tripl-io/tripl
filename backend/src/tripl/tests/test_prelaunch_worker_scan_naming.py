@@ -5,7 +5,7 @@ picks a column and then a fixed Event type, and tells them the column then
 names nothing. The manual run and the dry run agreed; the scheduled collection,
 a replay and the metric-row collectors let the column win, so every tick filed
 the volume under event types named after the column's values. All of them now
-ask ``worker.utils.scan_naming``.
+ask ``core.scan_naming``.
 
 A config that names its events neither way now fails a scheduled run with the
 curated message instead of "Scan failed due to an internal error.".
@@ -24,13 +24,15 @@ import tripl.worker.app  # noqa: F401
 from tripl.core.adapters.base import ColumnInfo
 from tripl.core.analyzers.cardinality import BreakdownAnalysis, CardinalityResult
 from tripl.core.analyzers.event_generator import GenerationResult
+from tripl.core.errors import CollectionError
+from tripl.core.scan_naming import group_column_index, scan_group_column
 from tripl.models.data_source import DataSource
 from tripl.models.event import Event
 from tripl.models.event_type import EventType
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
-from tripl.worker.tasks._errors import NO_EVENT_NAMING_MSG, ScanError, user_facing_error
+from tripl.worker.tasks._errors import NO_EVENT_NAMING_MSG, user_facing_error
 from tripl.worker.tasks.metrics import catalog_sync as metrics_catalog_sync
 from tripl.worker.tasks.metrics.generation import _load_existing_generation_results
 from tripl.worker.tasks.metrics.metric_rows import (
@@ -38,7 +40,6 @@ from tripl.worker.tasks.metrics.metric_rows import (
     _collect_distribution_drift_rows,
     _collect_metric_breakdown_rows,
 )
-from tripl.worker.utils.scan_naming import group_column_index, scan_group_column
 
 _BOUND = uuid.UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
 _COLUMN_TYPE = uuid.UUID("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
@@ -199,7 +200,7 @@ def test_a_scheduled_run_that_names_nothing_says_so(sync_session: Session) -> No
     config.event_type_id = None
     config.event_type_column = None
 
-    with pytest.raises(ScanError) as excinfo:
+    with pytest.raises(CollectionError) as excinfo:
         _sync(sync_session, config, grouped_calls=[], generate_calls=[])
 
     assert str(excinfo.value) == NO_EVENT_NAMING_MSG

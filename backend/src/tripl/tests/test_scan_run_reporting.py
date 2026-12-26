@@ -20,6 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.analyzers.cardinality import BreakdownAnalysis
+from tripl.core.collection_schedule import METRICS_COLLECTION_MODE
 from tripl.models.event_metric import EventMetric
 from tripl.models.project import Project
 from tripl.models.scan_job import ScanJob, ScanJobStatus
@@ -36,7 +37,6 @@ from tripl.worker.tasks.metrics.chunk_processing import (
     _shadow_sample,
 )
 from tripl.worker.tasks.metrics.metric_rows import _upsert_shadow_event_candidates
-from tripl.worker.tasks.metrics.tasks import METRICS_COLLECTION_MODE
 from tripl.worker.tasks.scan import _warehouse_rows
 
 HOUR = timedelta(hours=1)

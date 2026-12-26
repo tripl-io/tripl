@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tripl.core.bucketing import EPOCH, WEEK_ORIGIN, to_utc
+from tripl.core.bucketing import to_utc
+from tripl.core.collection_schedule import STALE_ACTIVE_SCAN_JOB_TIMEOUT
 from tripl.jobs.db import _get_sync_session
 from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.worker.db import _build_adapter
@@ -22,16 +23,12 @@ from tripl.worker.db import _build_adapter
 __all__ = [
     "ACTIVE_SCAN_JOB_STATUSES",
     "MAX_BREAKDOWN_VALUE_LENGTH",
-    "STALE_ACTIVE_SCAN_JOB_TIMEOUT",
     "_build_adapter",
-    "_ceil_to_interval",
     "_fail_stale_active_scan_job",
-    "_floor_to_interval",
     "_get_active_scan_job",
     "_get_active_scan_jobs",
     "_get_scan_job_activity_at",
     "_get_sync_session",
-    "_parse_task_datetime",
 ]
 
 logger = logging.getLogger(__name__)
@@ -40,50 +37,7 @@ ACTIVE_SCAN_JOB_STATUSES = (
     ScanJobStatus.pending.value,
     ScanJobStatus.running.value,
 )
-# Must exceed the default task hard ``time_limit`` (60 min, see
-# ``worker/registry.py``). Metrics collection has a longer per-task override for replay,
-# and replay jobs additionally heartbeat ``ScanJob.updated_at`` per chunk so
-# progress is visible to ``_get_scan_job_activity_at``. A genuinely dead job
-# (worker OOM/redeploy, no heartbeat) is still cleaned up after this window.
-STALE_ACTIVE_SCAN_JOB_TIMEOUT = timedelta(minutes=75)
 MAX_BREAKDOWN_VALUE_LENGTH = 500
-
-
-#: A week, as ``get_interval("1w").delta``. Only the weekly grid has an origin of
-#: its own, so this is the test for "is this the week interval" without needing
-#: the interval code here — the callers only ever have the delta.
-_WEEK = timedelta(weeks=1)
-
-
-def _floor_to_interval(dt: datetime, delta: timedelta) -> datetime:
-    """Floor a datetime to the start of its bucket, on the contract's grid.
-
-    MUST agree with :func:`tripl.core.bucketing.floor_to_bucket` for every
-    interval code: these bounds are the window the warehouse's own ``GROUP BY``
-    is evaluated over, so a bound off the bucket grid splits a bucket across two
-    chunks and lets an incomplete bucket be written as complete. Weeks therefore
-    bin from ``WEEK_ORIGIN`` (Monday) like every adapter does; everything else
-    bins from ``EPOCH``. The anchor this replaces was 2000-01-01, a *Saturday*,
-    so weekly windows opened and closed five days off the buckets they covered.
-
-    Takes a delta rather than an interval code: it is all its callers hold.
-    """
-    origin = WEEK_ORIGIN if delta % _WEEK == timedelta(0) else EPOCH
-    if dt.tzinfo is None:
-        origin = origin.replace(tzinfo=None)
-    return origin + ((dt - origin) // delta) * delta
-
-
-def _ceil_to_interval(dt: datetime, delta: timedelta) -> datetime:
-    floored = _floor_to_interval(dt, delta)
-    if floored == dt:
-        return floored
-    return floored + delta
-
-
-def _parse_task_datetime(value: str) -> datetime:
-    """An ISO-8601 task argument as aware UTC; malformed text raises ``ValueError``."""
-    return to_utc(datetime.fromisoformat(value))
 
 
 def _get_active_scan_job(session: Session, scan_config_id: uuid.UUID) -> ScanJob | None:

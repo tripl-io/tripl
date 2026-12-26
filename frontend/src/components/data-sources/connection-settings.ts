@@ -81,7 +81,7 @@ export const TRINO_SCHEME_OPTIONS: { value: TrinoHttpScheme; label: string }[] =
 // How many schemas one schema allowlist may name: Databricks, Snowflake, Trino
 // and Athena alike. Their browse is one information_schema query whatever the
 // count, so the cap is about the statement's size, not its cost. Mirrors
-// MAX_SCHEMA_ALLOWLIST in backend/src/tripl/schemas/connection_settings_base.py.
+// MAX_SCHEMA_ALLOWLIST in backend/src/tripl/core/adapters/settings.py.
 export const MAX_SCHEMA_ALLOWLIST = 50
 
 // Mirrors _S3_URI_RE on the backend: where Athena writes query results.
@@ -154,7 +154,7 @@ export const DEFAULT_MAX_BILLED_BYTES_LABEL = '107374182400'
 // A BigQuery schema browse costs one job per dataset, so it is hard-capped;
 // the connection's own default dataset always takes the first slot, which is
 // why the allowlist accepts one fewer. Mirrors MAX_SCHEMA_DATASETS /
-// _MAX_DATASET_ALLOWLIST in backend/src/tripl/schemas/data_source.py. Derived
+// _MAX_DATASET_ALLOWLIST in backend/src/tripl/core/adapters/settings.py. Derived
 // from one number here as it is there, rather than two literals in the help
 // text: the backend split them once and the write path went on accepting 50
 // datasets that the browse silently truncated to 20, which is the same drift

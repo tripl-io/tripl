@@ -28,8 +28,8 @@ from tripl.core.demo_warehouse.calendar import incidents_between
 from tripl.models.organization import DEFAULT_ORG_ID
 from tripl.models.project import Project
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
-from tripl.services.demo.builders.alerts import FLAKY_RULE_NAME
 from tripl.tests.conftest import TestSessionLocal
+from tripl.worker.demo.builders.alerts import FLAKY_RULE_NAME
 from tripl.worker.tasks.metrics.signals import _alert_recent_window
 
 #: The day after a two-hour incident, five minutes before its signals turned a

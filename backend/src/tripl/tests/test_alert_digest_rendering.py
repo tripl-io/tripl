@@ -38,6 +38,7 @@ from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
+from tripl.services import alerting_rendering as ar
 from tripl.tests._render_requests import render_request
 from tripl.worker.tasks import alerts_messages as am
 
@@ -100,7 +101,7 @@ def test_drops_lead_because_they_are_the_actionable_class() -> None:
         _item("session:start:cold", 88000, 0, "spike"),
     ]
 
-    headings = [heading for heading, _group in am._digest_groups(items)]
+    headings = [heading for heading, _group in ar.digest_groups(items)]
 
     assert headings == ["1 down", "1 up", "1 new"]
 
@@ -114,7 +115,7 @@ def test_a_scope_with_no_baseline_gets_its_own_trailing_group() -> None:
         _item("community:post_seen", 276, 136, "spike"),
     ]
 
-    groups = dict(am._digest_groups(items))
+    groups = dict(ar.digest_groups(items))
 
     assert [i.scope_name for i in groups["1 up"]] == ["community:post_seen"]
     assert [i.scope_name for i in groups["1 new"]] == ["session:start:cold"]
@@ -127,7 +128,7 @@ def test_within_a_group_the_biggest_mover_is_first() -> None:
         _item("medium", 50, 100, "drop"),
     ]
 
-    ((_heading, group),) = am._digest_groups(items)
+    ((_heading, group),) = ar.digest_groups(items)
 
     assert [i.scope_name for i in group] == ["huge", "medium", "small"]
 
@@ -151,7 +152,7 @@ def test_the_arrow_leads_the_line_because_the_heading_scrolls_away() -> None:
     """Direction is otherwise carried only by the group heading, and the sign
     does not carry it: format_percent_delta prints an unsigned magnitude for a
     spike too."""
-    text = am._build_items_text(
+    text = ar.build_items_text(
         [_item("checkout:complete:annual", 42, 310, "drop")],
         message_format=ALERT_MESSAGE_FORMAT_PLAIN,
         items_template=get_digest_items_template(ALERT_MESSAGE_FORMAT_PLAIN),
@@ -184,17 +185,17 @@ def test_a_drift_is_grouped_as_a_drift_not_as_up_or_new() -> None:
         _item("session:start:cold", 88000, 0, "spike"),
     ]
 
-    groups = am._digest_groups(items)
+    groups = ar.digest_groups(items)
 
     assert [heading for heading, _group in groups] == ["1 down", "2 drifts", "1 new"]
     assert dict(groups)["2 drifts"] == [distribution, schema]
-    assert "1 down, 2 drifts, 1 new" in am._digest_headline(items, len(items))
+    assert "1 down, 2 drifts, 1 new" in ar.digest_headline(items, len(items))
     # Nothing ranks a drift, so it is never the worst mover.
-    assert am._digest_headline([distribution], 1) == "1 alerts · 1 drift"
+    assert ar.digest_headline([distribution], 1) == "1 alerts · 1 drift"
 
 
 def test_a_digest_names_a_drift_s_kind_and_quotes_no_counts() -> None:
-    text = am._build_items_text(
+    text = ar.build_items_text(
         [_drift("screen_view.platform", "distribution", 1200, 1200)],
         message_format=ALERT_MESSAGE_FORMAT_PLAIN,
         items_template=None,
@@ -222,7 +223,7 @@ def test_the_headline_is_deterministic_and_names_the_worst_drop() -> None:
         _item("session:start:cold", 88000, 0, "spike"),
     ]
 
-    headline = am._digest_headline(items, len(items))
+    headline = ar.digest_headline(items, len(items))
 
     assert headline.startswith("3 alerts")
     assert "1 down, 1 up, 1 new" in headline
@@ -302,7 +303,7 @@ def test_telegram_counts_the_text_after_entities_not_the_wire() -> None:
     is what made hyperlinks buy nothing — the URL simply moved from a visible
     line into an href and kept splitting the message."""
     items = [_item(f"event:number:{n}", 100 + n, 50, "spike") for n in range(24)]
-    text = am._build_items_text(
+    text = ar.build_items_text(
         items,
         message_format=ALERT_MESSAGE_FORMAT_TELEGRAM_HTML,
         items_template=get_digest_items_template(ALERT_MESSAGE_FORMAT_TELEGRAM_HTML),
@@ -350,7 +351,7 @@ def test_without_the_digest_flag_nothing_changes() -> None:
     items = [_item("community:post_seen", 276, 136, "spike")]
     fmt = ALERT_MESSAGE_FORMAT_PLAIN
 
-    immediate = am._build_items_text(
+    immediate = ar.build_items_text(
         items, message_format=fmt, items_template=get_default_items_template(fmt)
     )
 

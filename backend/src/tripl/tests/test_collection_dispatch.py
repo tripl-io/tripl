@@ -7,6 +7,12 @@ import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from tripl.core.collection_schedule import (
+    FAILURE_BACKOFF_AFTER,
+    METRICS_COLLECTION_MODE,
+    STALE_ACTIVE_SCAN_JOB_TIMEOUT,
+    failure_backoff_delay,
+)
 from tripl.core.intervals import get_interval
 from tripl.jobs.catalog import COLLECT_METRICS
 from tripl.models.event_metric import EventMetric
@@ -17,7 +23,6 @@ from tripl.tests._metrics_world import source_never_late as source_never_late
 from tripl.tests._queued_jobs import take_worker_queued
 from tripl.worker.tasks.metrics import schedule as metrics_schedule
 from tripl.worker.tasks.metrics import tasks as metrics
-from tripl.worker.tasks.metrics._helpers import STALE_ACTIVE_SCAN_JOB_TIMEOUT
 
 
 def test_check_metrics_due_skips_dispatch_when_active_job_exists(
@@ -78,7 +83,7 @@ def _prepare_demo_dispatch(
                 completed_at=now - timedelta(hours=1),
                 # What the dispatcher writes: the positive ``mode`` stamp is what
                 # marks a job as a scheduled collection.
-                result_summary={"mode": metrics.METRICS_COLLECTION_MODE},
+                result_summary={"mode": METRICS_COLLECTION_MODE},
             )
         )
     if manual_job:
@@ -320,7 +325,7 @@ def _seed_job_history(
     *,
     statuses: list[str],
     newest_age: timedelta,
-    mode: str | None = metrics.METRICS_COLLECTION_MODE,
+    mode: str | None = METRICS_COLLECTION_MODE,
 ) -> None:
     """Write one terminal ScanJob per status, newest first, spaced an hour apart.
 
@@ -367,7 +372,7 @@ def test_check_metrics_due_backs_off_after_consecutive_failures(
         _seed_job_history(
             session,
             config_id,
-            statuses=[ScanJobStatus.failed.value] * metrics_schedule.FAILURE_BACKOFF_AFTER,
+            statuses=[ScanJobStatus.failed.value] * FAILURE_BACKOFF_AFTER,
             # Well inside the one-interval (1h) wait the third failure earns.
             newest_age=timedelta(minutes=10),
         )
@@ -384,7 +389,7 @@ def test_check_metrics_due_backs_off_after_consecutive_failures(
             .scalars()
             .all()
         )
-    assert len(jobs) == metrics_schedule.FAILURE_BACKOFF_AFTER
+    assert len(jobs) == FAILURE_BACKOFF_AFTER
     assert {job.status for job in jobs} == {ScanJobStatus.failed.value}
 
 
@@ -406,7 +411,7 @@ def test_failure_streak_ignores_jobs_this_dispatcher_did_not_create(
         _seed_job_history(
             session,
             config_id,
-            statuses=[ScanJobStatus.failed.value] * (metrics_schedule.FAILURE_BACKOFF_AFTER + 2),
+            statuses=[ScanJobStatus.failed.value] * (FAILURE_BACKOFF_AFTER + 2),
             newest_age=timedelta(minutes=5),
             mode=None,
         )
@@ -423,7 +428,7 @@ def test_failure_streak_ignores_jobs_this_dispatcher_did_not_create(
         _seed_job_history(
             session,
             config_id,
-            statuses=[ScanJobStatus.failed.value] * metrics_schedule.FAILURE_BACKOFF_AFTER,
+            statuses=[ScanJobStatus.failed.value] * FAILURE_BACKOFF_AFTER,
             newest_age=timedelta(minutes=10),
         )
         _seed_job_history(
@@ -448,7 +453,7 @@ def test_check_metrics_due_retries_once_the_backoff_window_has_elapsed(
         _seed_job_history(
             session,
             config.id,
-            statuses=[ScanJobStatus.failed.value] * metrics_schedule.FAILURE_BACKOFF_AFTER,
+            statuses=[ScanJobStatus.failed.value] * FAILURE_BACKOFF_AFTER,
             # Past the 1h (one interval) wait for the first backed-off attempt.
             newest_age=timedelta(minutes=90),
         )
@@ -473,7 +478,7 @@ def test_check_metrics_due_does_not_back_off_below_the_failure_threshold(
         _seed_job_history(
             session,
             config.id,
-            statuses=[ScanJobStatus.failed.value] * (metrics_schedule.FAILURE_BACKOFF_AFTER - 1),
+            statuses=[ScanJobStatus.failed.value] * (FAILURE_BACKOFF_AFTER - 1),
             newest_age=timedelta(minutes=1),
         )
 
@@ -498,7 +503,7 @@ def test_check_metrics_due_dispatches_healthy_config_despite_older_failures(
             config.id,
             statuses=[
                 ScanJobStatus.completed.value,
-                *[ScanJobStatus.failed.value] * (metrics_schedule.FAILURE_BACKOFF_AFTER + 2),
+                *[ScanJobStatus.failed.value] * (FAILURE_BACKOFF_AFTER + 2),
             ],
             newest_age=timedelta(minutes=1),
         )
@@ -515,24 +520,24 @@ def test_failure_backoff_delay_grows_then_holds_at_a_bounded_ceiling() -> None:
 
     # Below the threshold there is no wait at all — nothing changes for a config
     # that merely blipped.
-    for streak in range(metrics_schedule.FAILURE_BACKOFF_AFTER):
-        assert metrics_schedule._failure_backoff_delay(streak, hour) is None
+    for streak in range(FAILURE_BACKOFF_AFTER):
+        assert failure_backoff_delay(streak, hour) is None
 
     # 1x, 2x, 4x, 8x the interval, then held at FAILURE_BACKOFF_MAX_INTERVALS.
-    assert metrics_schedule._failure_backoff_delay(3, hour) == hour
-    assert metrics_schedule._failure_backoff_delay(4, hour) == 2 * hour
-    assert metrics_schedule._failure_backoff_delay(5, hour) == 4 * hour
-    assert metrics_schedule._failure_backoff_delay(6, hour) == 8 * hour
-    assert metrics_schedule._failure_backoff_delay(9, hour) == 8 * hour
+    assert failure_backoff_delay(3, hour) == hour
+    assert failure_backoff_delay(4, hour) == 2 * hour
+    assert failure_backoff_delay(5, hour) == 4 * hour
+    assert failure_backoff_delay(6, hour) == 8 * hour
+    assert failure_backoff_delay(9, hour) == 8 * hour
 
     # A short interval hits the 8x multiple long before the absolute ceiling...
     quarter = timedelta(minutes=15)
-    assert metrics_schedule._failure_backoff_delay(20, quarter) == 2 * hour
+    assert failure_backoff_delay(20, quarter) == 2 * hour
 
     # ...while a coarse one is held at its own interval rather than being pushed
     # out to 8 weeks, so a fixed weekly config is not left looking dead.
     week = timedelta(weeks=1)
-    assert metrics_schedule._failure_backoff_delay(20, week) == week
+    assert failure_backoff_delay(20, week) == week
 
 
 @pytest.mark.parametrize("interval", ["15m", "1h", "6h", "1d", "1w"])
@@ -545,9 +550,9 @@ def test_failure_backoff_delay_holds_for_a_long_streak(interval: str) -> None:
     for 15m), which aborted ``check_metrics_due`` for every config each tick.
     """
     delta = get_interval(interval).delta
-    ceiling = metrics_schedule._failure_backoff_delay(20, delta)
+    ceiling = failure_backoff_delay(20, delta)
     for streak in range(20, 200):
-        assert metrics_schedule._failure_backoff_delay(streak, delta) == ceiling
+        assert failure_backoff_delay(streak, delta) == ceiling
 
 
 def _seed_completed_collection(
@@ -556,7 +561,7 @@ def _seed_completed_collection(
     *,
     window_to: datetime,
     completed_ago: timedelta = timedelta(minutes=1),
-    mode: str = metrics.METRICS_COLLECTION_MODE,
+    mode: str = METRICS_COLLECTION_MODE,
 ) -> None:
     """Write the ScanJob a FINISHED collection leaves behind, and nothing else.
 

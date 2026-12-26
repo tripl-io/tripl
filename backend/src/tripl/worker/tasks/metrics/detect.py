@@ -37,6 +37,7 @@ from tripl.core.analyzers.anomaly_detector import (
 from tripl.core.bucketing import floor_to_bucket, to_utc
 from tripl.core.bulk_rows import delete_window, upsert
 from tripl.core.intervals import get_interval
+from tripl.core.metrics.value_kind import is_count_shaped
 from tripl.event_monitoring import events_are_scored
 from tripl.metric_grid import MetricGrid, grid_population_filter, metric_grid_stmt, metric_grids
 from tripl.metric_monitoring import is_metric_monitored, monitored_metric_criteria
@@ -60,7 +61,6 @@ from tripl.services.source_freshness import (
     is_holding,
     load_settling_delay,
 )
-from tripl.worker.analyzers.metric_value_kind import is_count_shaped
 from tripl.worker.tasks.metrics.coverage import covered_buckets_from_scan_jobs
 
 # Fractional (ratio/average/sql) catalog metrics drop the count-shaped
@@ -119,8 +119,9 @@ _SERIES_BATCH = 50
 # It is a real decision, not an accident of the first value that arrived:
 #
 #  * ``core.bucketing`` already declares it for the whole pipeline ("a naive
-#    datetime is ASSUMED to be UTC"), and ``metric_composition.normalize_series``
-#    already enforces it at the other junction where two series meet;
+#    datetime is ASSUMED to be UTC"), and
+#    ``core.metrics.composition.normalize_series`` already enforces it at the
+#    other junction where two series meet;
 #  * PostgreSQL — what production runs on — hands back aware values from every
 #    ``timestamptz`` bucket column, so aware is the majority convention already;
 #  * the alternative (strip to naive) would have to UNDO a correct annotation on

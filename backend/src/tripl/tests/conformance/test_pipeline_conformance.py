@@ -112,7 +112,7 @@ from tripl.worker.tasks.metrics import detect as metrics_detect
 from tripl.worker.tasks.metrics import metric_collect
 from tripl.worker.tasks.metrics import tasks as metrics_tasks
 
-#: The replay is chunked so ``_iter_window_chunks`` actually splits the window and the
+#: The replay is chunked so ``iter_window_chunks`` actually splits the window and the
 #: per-chunk delete/UPSERT path runs more than once against a live warehouse.
 REPLAY_CHUNK = "6h"
 
@@ -531,8 +531,8 @@ def _run_pipeline(
                 # crashed right here with ``TypeError: can't compare offset-naive and
                 # offset-aware datetimes`` (now fixed): ClickHouse hands
                 # back NAIVE bucket cells where PostgreSQL hands back AWARE ones, and
-                # ``_collect_distinct_user_series`` was the one collection path that did
-                # not launder its cells through ``_coerce_bucket``, so the naive
+                # ``collect_distinct_user_series`` was the one collection path that did
+                # not launder its cells through ``coerce_bucket``, so the naive
                 # denominator met the aware numerator read out of ``event_metrics``.
                 #
                 # Every pre-existing test missed it because the fake adapter returns
@@ -722,8 +722,8 @@ def test_per_distinct_user_matches_the_reference(run: PipelineRun) -> None:
     This is the shape that broke. The numerator comes out of ``event_metrics``
     (PostgreSQL, tz-AWARE); the denominator is a ``count_distinct`` the collector runs
     against the warehouse *right now* — and ClickHouse returns that bucket tz-NAIVE.
-    ``_collect_distinct_user_series`` was the one collection path that did not normalize
-    its cells through ``_coerce_bucket``, so the two met unnormalized in
+    ``collect_distinct_user_series`` was the one collection path that did not normalize
+    its cells through ``coerce_bucket``, so the two met unnormalized in
     ``evaluate_composition`` and ``sorted()`` raised ``TypeError: can't compare
     offset-naive and offset-aware datetimes``. Every per_distinct_user metric on a
     ClickHouse source failed collection outright.

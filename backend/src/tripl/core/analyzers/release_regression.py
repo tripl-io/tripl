@@ -33,18 +33,18 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
-from tripl.semver import order_versions
-from tripl.services.version_activation import (
+from tripl.core.analyzers.version_activation import (
     DEFAULT_ACTIVATION_MIN_BUCKETS,
     DEFAULT_ACTIVE_SHARE_MIN,
     DEFAULT_MIN_RELEASE_VOLUME,
     activation_bucket,
     released_versions,
 )
+from tripl.semver import order_versions
 
 # Model defaults, now defined here rather than in a note. The activation-gate
 # constants live in
-# ``tripl.services.version_activation`` (the single source of truth shared with
+# ``tripl.core.analyzers.version_activation`` (the single source of truth shared with
 # the app-version series selection) and are re-exported here for backward
 # compatibility. Promote to ScanConfig columns only if tuning demand appears.
 DEFAULT_WINDOW_DAYS = 14

@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl import cache
 from tripl.core.bucketing import floor_to_bucket, to_utc
+from tripl.core.collection_schedule import STALE_ACTIVE_SCAN_JOB_TIMEOUT
 from tripl.core.json_string_columns import (
     check_json_string_columns_roles,
     check_json_string_db_type,
@@ -40,6 +41,7 @@ from tripl.schemas.scan_config import (
     check_replay_chunk_against_interval,
     check_scalar_columns_unreserved,
 )
+from tripl.services import demo_status
 from tripl.services._job_start import start_job
 from tripl.services.plan_branch_service import resolve_branch_id
 from tripl.services.project_lookup import resolve_project_id
@@ -522,9 +524,6 @@ async def _reject_if_already_running(session: AsyncSession, scan_config_id: uuid
     activity marker is older than STALE_ACTIVE_SCAN_JOB_TIMEOUT is a corpse the
     reaper will clear, and must not block a new run forever.
     """
-    from tripl.services import demo_history_service
-    from tripl.worker.tasks.metrics._helpers import STALE_ACTIVE_SCAN_JOB_TIMEOUT
-
     project_id = await session.scalar(
         select(ScanConfig.project_id)
         .where(ScanConfig.id == scan_config_id)
@@ -533,7 +532,7 @@ async def _reject_if_already_running(session: AsyncSession, scan_config_id: uuid
     )
     # A demo's history fill replays this config job after job; a run between
     # two of them would interleave with the next one the same way.
-    if project_id is not None and await demo_history_service.fill_in_progress(session, project_id):
+    if project_id is not None and await demo_status.fill_in_progress(session, project_id):
         raise HTTPException(
             status_code=409,
             detail="This demo is still filling in its history. Try again in a few minutes.",
@@ -599,7 +598,7 @@ async def trigger_metrics_replay(
     # filling — it holds no complete bucket to replay — and it refuses it AFTER
     # the job exists, so the caller got a 201 and then an unexplained failed run.
     # Answer it here instead, before any ScanJob row is created. This is the same
-    # boundary the worker computes: ``_floor_to_interval`` is
+    # boundary the worker computes: ``floor_to_interval`` is
     # ``floor_to_bucket``'s grid, and the worker's ``now`` is never earlier than
     # this one, so a window accepted here cannot be refused there.
     latest_complete = floor_to_bucket(datetime.now(UTC), config.interval)

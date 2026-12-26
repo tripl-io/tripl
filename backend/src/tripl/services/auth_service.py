@@ -21,7 +21,7 @@ from tripl.auth_utils import (
     verify_password,
 )
 from tripl.config import REGISTRATION_OPEN, settings
-from tripl.middleware.org_context import current_org
+from tripl.context import current_org
 from tripl.models.api_key import ApiKey
 from tripl.models.domain_enums import ApiKeyScope, OrganizationRole, OrganizationStatus
 from tripl.models.organization import DEFAULT_ORG_ID, Organization, OrganizationMember

@@ -1,9 +1,9 @@
 """Per-request UUID propagated via header and contextvar.
 
 Adds an inbound/outbound ``X-Request-ID`` header (configurable name) and makes
-the value available to loggers via :func:`current_request_id`. If the client
-sent a header value, we honor it after a light sanity check; otherwise we
-generate a fresh UUID4.
+the value available to loggers via :func:`tripl.context.current_request_id`. If
+the client sent a header value, we honor it after a light sanity check;
+otherwise we generate a fresh UUID4.
 
 The id is also mirrored onto the ASGI scope, for the one caller that runs after
 the contextvar has been reset — see :func:`request_id_from_scope`.
@@ -12,16 +12,12 @@ the contextvar has been reset — see :func:`request_id_from_scope`.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
-from contextlib import contextmanager
-from contextvars import ContextVar
 from typing import Final
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from tripl.config import settings
-
-_request_id_var: ContextVar[str | None] = ContextVar("tripl_request_id", default=None)
+from tripl.context import bound_request_id
 
 # Cap the inbound id to bound memory in pathological inputs and keep log lines tidy.
 _MAX_LEN: Final[int] = 128
@@ -37,11 +33,6 @@ _MAX_LEN: Final[int] = 128
 _SCOPE_KEY: Final[str] = "tripl_request_id"
 
 
-def current_request_id() -> str | None:
-    """Return the request id for the current async task, or None outside a request."""
-    return _request_id_var.get()
-
-
 def request_id_from_scope(scope: Scope) -> str | None:
     """Return the id stashed on an ASGI scope, or None if this middleware never ran.
 
@@ -51,23 +42,6 @@ def request_id_from_scope(scope: Scope) -> str | None:
     """
     value = scope.get(_SCOPE_KEY)
     return value if isinstance(value, str) else None
-
-
-@contextmanager
-def bound_request_id(request_id: str) -> Iterator[None]:
-    """Re-bind the contextvar for a block that runs outside the middleware.
-
-    Needed because ``logging_config._RequestIDFilter`` stamps every record from
-    :func:`current_request_id` and would overwrite an explicit
-    ``extra={"request_id": ...}``. Binding the recovered id around the log call
-    is therefore the only way to get the real id onto a log line emitted from
-    ServerErrorMiddleware.
-    """
-    token = _request_id_var.set(request_id)
-    try:
-        yield
-    finally:
-        _request_id_var.reset(token)
 
 
 def _is_safe_inbound(value: str) -> bool:
@@ -93,8 +67,7 @@ class RequestIDMiddleware:
         request_id = inbound if _is_safe_inbound(inbound) else uuid.uuid4().hex
 
         scope[_SCOPE_KEY] = request_id
-        token = _request_id_var.set(request_id)
-        try:
+        with bound_request_id(request_id):
 
             async def send_with_header(message: Message) -> None:
                 if message["type"] == "http.response.start":
@@ -104,5 +77,3 @@ class RequestIDMiddleware:
                 await send(message)
 
             await self.app(scope, receive, send_with_header)
-        finally:
-            _request_id_var.reset(token)

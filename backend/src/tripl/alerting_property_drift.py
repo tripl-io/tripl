@@ -38,6 +38,7 @@ from typing import Any
 
 from sqlalchemy.sql.elements import ColumnElement
 
+from tripl.alert_templates import trim_alert_text
 from tripl.alerting_matching import (
     SCOPE_PROPERTY_DRIFT,
     DriftAlertCandidate,
@@ -45,7 +46,6 @@ from tripl.alerting_matching import (
 from tripl.core.drift_activity import active_drift_clauses
 from tripl.models.property_drift import PropertyDrift, PropertyDriftKind
 from tripl.models.variable import Variable
-from tripl.services.alerting_rendering import trim_alert_text
 
 # Property drift is always reported as a spike: "something the plan did not
 # say", like the other drift scopes, so a rule's direction toggle reads the

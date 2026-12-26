@@ -36,15 +36,14 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from tripl import crypto
 from tripl.config import settings
+from tripl.context import OrgRef, bind_org, bound_org, reset_org
+from tripl.core import safe_http
 from tripl.jobs.db import set_worker_session_factory
-from tripl.middleware import org_context
-from tripl.middleware.org_context import OrgRef, bound_org
 from tripl.models.app_setting import SERVICE_SETTINGS_KEY, AppSetting
 from tripl.models.organization import DEFAULT_ORG_ID, Organization
 from tripl.models.plan_branch import PlanBranch
 from tripl.models.project import Project
 from tripl.models.search_document import SearchDocument
-from tripl.outbound import safe_http
 from tripl.services import app_settings_service, embedding_service, org_settings_service
 from tripl.services._search_documents import DOCUMENT_BUILDER_VERSION
 from tripl.services.app_settings_service import ai_config_for, resolve_settings
@@ -687,7 +686,7 @@ async def test_the_query_uses_the_projects_organizations_provenance() -> None:
                 session, project_id=project.id
             )
         # No request bound (the relevance harness): the project's organization.
-        token = org_context._org_var.set(None)
+        token = bind_org(None)
         try:
             unbound = await app_settings_service.get_search_embedding_config(
                 session, project_id=project.id
@@ -696,7 +695,7 @@ async def test_the_query_uses_the_projects_organizations_provenance() -> None:
                 session, project_id=uuid.uuid4()
             )
         finally:
-            org_context._org_var.reset(token)
+            reset_org(token)
         # A request bound to another organization: neither config, semantic off.
         with bound_org(OrgRef(id=DEFAULT_ORG_ID, slug="default")):
             foreign = await app_settings_service.get_search_embedding_config(

@@ -17,6 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.adapters.registry import set_adapter_factory
+from tripl.core.metrics.fact_conditions import breakdown_population_filter
 from tripl.models.domain_enums import (
     MetricAggregation,
     MetricComposition,
@@ -29,7 +30,6 @@ from tripl.models.metric_value_breakdown import MetricValueBreakdown
 from tripl.tests._fact_metrics import _seed_fact_table, _seed_project_and_ds
 from tripl.tests._memory_rows import RowsAdapter
 from tripl.worker.tasks.metrics import metric_collect
-from tripl.worker.tasks.metrics._fact_conditions import _breakdown_population_filter
 
 BUCKET = datetime(2026, 1, 1, 10, tzinfo=UTC)
 WINDOW = (BUCKET, datetime(2026, 1, 1, 11, tzinfo=UTC))
@@ -210,4 +210,4 @@ def test_a_breakdown_scan_is_shared_only_by_metrics_that_rank_the_same_rows(
 def test_population_filter(
     filters: tuple[str | None, ...], values_limit: int | None, expected: str | None
 ) -> None:
-    assert _breakdown_population_filter(filters, values_limit=values_limit) == expected
+    assert breakdown_population_filter(filters, values_limit=values_limit) == expected

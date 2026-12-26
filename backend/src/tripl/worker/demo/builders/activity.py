@@ -27,7 +27,7 @@ from tripl.models.event import Event
 from tripl.models.event_change import EventChange
 from tripl.models.event_photo import EventPhoto
 from tripl.models.event_photo_comment import EventPhotoComment
-from tripl.services.demo.context import DemoContext
+from tripl.worker.demo.context import DemoContext
 
 _FIGMA_URL = "https://www.figma.com/file/DEMO0paywall/Paywall-Spec?node-id=0-1"
 

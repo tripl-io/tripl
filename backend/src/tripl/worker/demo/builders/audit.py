@@ -77,8 +77,8 @@ from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.models.user import User
 from tripl.models.variable_event_value_override import VariableEventValueOverride
-from tripl.services.demo.builders import branches
-from tripl.services.demo.context import DemoContext
+from tripl.worker.demo.constants import CHANGED_EVENT_NAME
+from tripl.worker.demo.context import DemoContext
 
 # Entries with no instant of their own are spread backwards from an anchor so the
 # log has a real chronology (schema first, then sources, then alerting) instead of
@@ -338,7 +338,7 @@ async def _open_branch_entries(
                 select(Event).where(
                     Event.project_id == ctx.project_id,
                     Event.branch_id == branch.id,
-                    Event.name == branches.CHANGED_EVENT_NAME,
+                    Event.name == CHANGED_EVENT_NAME,
                 )
             )
         )

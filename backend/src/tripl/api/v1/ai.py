@@ -4,7 +4,7 @@ from fastapi import APIRouter, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.api.deps import BranchIdDep, CurrentUserDep, EditorUserDep, SessionDep
-from tripl.middleware.org_context import require_org_id
+from tripl.context import require_org_id
 from tripl.schemas.ai import (
     AiAskRequest,
     AiAskResponse,

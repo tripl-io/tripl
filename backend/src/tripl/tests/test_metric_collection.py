@@ -17,6 +17,10 @@ from sqlalchemy.orm import Session, sessionmaker
 from tripl.core.adapters.measure_validator import SqlDialect
 from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.bucketing import floor_to_bucket
+from tripl.core.collection_schedule import STALE_ACTIVE_SCAN_JOB_TIMEOUT
+from tripl.core.errors import CollectionError
+from tripl.core.metrics import coercion, fact_aggregation, fact_conditions, windows
+from tripl.core.metrics.composition import evaluate_composition
 from tripl.jobs.catalog import COLLECT_FACT_METRICS_BATCH, COLLECT_METRIC_DEFINITIONS
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import (
@@ -36,9 +40,7 @@ from tripl.models.scan_config import ScanConfig
 from tripl.tests._catalog_seed import add_event
 from tripl.tests._fake_warehouse import FakeWarehouse
 from tripl.tests._queued_jobs import take_worker_queued
-from tripl.worker.analyzers.metric_composition import evaluate_composition
-from tripl.worker.tasks._errors import ScanError
-from tripl.worker.tasks.metrics import _fact_conditions, metric_collect
+from tripl.worker.tasks.metrics import metric_collect
 from tripl.worker.tasks.metrics import schedule as metrics_schedule
 
 
@@ -238,7 +240,7 @@ def test_collect_fact_floors_naive_bucket_to_utc(
     """fact buckets are interval-floored + UTC-coerced like the sql path.
 
     A warehouse adapter returning a naive, interval-unaligned datetime must be
-    normalized through ``_coerce_bucket`` before storage (so a later
+    normalized through ``coerce_bucket`` before storage (so a later
     ``_resolve_value_window`` cannot mix naive and aware bounds), not stored
     verbatim as the old ``cast(datetime, row[0])`` did.
     """
@@ -526,7 +528,7 @@ def test_truncated_breakdown_query_fails_instead_of_erasing_the_window(
     # Now the same two rows come back over a ceiling of one: the probe row makes
     # that detectable, where asking for exactly the limit could not tell a full
     # window from a cut-off one.
-    monkeypatch.setattr(metric_collect, "METRIC_QUERY_ROW_LIMIT", 1)
+    monkeypatch.setattr(fact_aggregation, "METRIC_QUERY_ROW_LIMIT", 1)
 
     assert metric_collect.collect_fact_metrics_batch.run([def_id])["errors"] == 1
 
@@ -1074,19 +1076,19 @@ def test_coerce_bucket_makes_naive_datetime_utc_aware_and_floored() -> None:
     # A naive, unaligned warehouse bucket is coerced to UTC and floored to the
     # interval -- the normalization the fact path relies on so stored
     # buckets never mix naive/aware bounds across collection runs.
-    coerced = metric_collect._coerce_bucket(datetime(2026, 1, 1, 10, 37), "1h")
+    coerced = coercion.coerce_bucket(datetime(2026, 1, 1, 10, 37), "1h")
     assert coerced == datetime(2026, 1, 1, 10, tzinfo=UTC)
     assert coerced.tzinfo is UTC
 
 
 def test_coerce_weekly_bucket_uses_canonical_monday_grid() -> None:
-    coerced = metric_collect._coerce_bucket(datetime(2026, 1, 8, 10, 37), "1w")
+    coerced = coercion.coerce_bucket(datetime(2026, 1, 8, 10, 37), "1w")
 
     assert coerced == datetime(2026, 1, 5, tzinfo=UTC)
 
 
 def test_manual_weekly_window_ends_on_canonical_monday() -> None:
-    time_from, time_to = metric_collect.compute_manual_collect_window("1w")
+    time_from, time_to = windows.compute_manual_collect_window("1w")
 
     assert time_to.weekday() == 0
     assert time_to.hour == 0
@@ -1160,8 +1162,6 @@ def test_check_metric_definitions_due_skips_when_running(
 def test_check_metric_definitions_due_reaps_stale_running(
     sync_session_factory: sessionmaker[Session],
 ) -> None:
-    from tripl.worker.tasks.metrics._helpers import STALE_ACTIVE_SCAN_JOB_TIMEOUT
-
     stale_at = datetime.now(UTC) - STALE_ACTIVE_SCAN_JOB_TIMEOUT - timedelta(minutes=10)
     with sync_session_factory() as session:
         project, data_source = _seed_project_and_ds(session)
@@ -1315,9 +1315,9 @@ def _filter_operand(
     *,
     row_filters: tuple[str, ...] = (),
     filter_sql: str | None = None,
-    conditions: tuple[_fact_conditions._FactCondition, ...] = (),
-) -> _fact_conditions._FactOperand:
-    return _fact_conditions._FactOperand(
+    conditions: tuple[fact_conditions.FactCondition, ...] = (),
+) -> fact_conditions.FactOperand:
+    return fact_conditions.FactOperand(
         fact_table_id=uuid.uuid4(),
         aggregation=MetricAggregation.count,
         measure_column=None,
@@ -1337,7 +1337,7 @@ _CH = SqlDialect.clickhouse
 def test_combined_filter_empty_is_none() -> None:
     fact_table = _filter_fact_table()
     assert (
-        _fact_conditions._resolve_combined_filter(
+        fact_conditions.resolve_combined_filter(
             fact_table, dialect=_CH, row_filters=(), filter_sql=None
         )
         is None
@@ -1346,7 +1346,7 @@ def test_combined_filter_empty_is_none() -> None:
 
 def test_combined_filter_single_named_is_parenthesised() -> None:
     fact_table = _filter_fact_table()
-    combined = _fact_conditions._resolve_combined_filter(
+    combined = fact_conditions.resolve_combined_filter(
         fact_table, dialect=_CH, row_filters=("positive",), filter_sql=None
     )
     assert combined == "(amount > 0)"
@@ -1354,7 +1354,7 @@ def test_combined_filter_single_named_is_parenthesised() -> None:
 
 def test_combined_filter_multiple_named_are_anded() -> None:
     fact_table = _filter_fact_table()
-    combined = _fact_conditions._resolve_combined_filter(
+    combined = fact_conditions.resolve_combined_filter(
         fact_table, dialect=_CH, row_filters=("positive", "big"), filter_sql=None
     )
     assert combined == "(amount > 0) AND (amount > 100)"
@@ -1362,7 +1362,7 @@ def test_combined_filter_multiple_named_are_anded() -> None:
 
 def test_combined_filter_free_text_only() -> None:
     fact_table = _filter_fact_table()
-    combined = _fact_conditions._resolve_combined_filter(
+    combined = fact_conditions.resolve_combined_filter(
         fact_table, dialect=_CH, row_filters=(), filter_sql="status = 'paid'"
     )
     assert combined == "(status = 'paid')"
@@ -1372,7 +1372,7 @@ def test_combined_filter_free_text_only() -> None:
 def test_free_text_filters_stay_verbatim_on_every_dialect(dialect: SqlDialect) -> None:
     """Free-text SQL is the user's own dialect-specific text: never rewritten."""
     fact_table = _filter_fact_table()
-    combined = _fact_conditions._resolve_combined_filter(
+    combined = fact_conditions.resolve_combined_filter(
         fact_table,
         dialect=dialect,
         row_filters=("positive",),
@@ -1383,7 +1383,7 @@ def test_free_text_filters_stay_verbatim_on_every_dialect(dialect: SqlDialect) -
 
 def test_combined_filter_named_and_free_text_are_anded() -> None:
     fact_table = _filter_fact_table()
-    combined = _fact_conditions._resolve_combined_filter(
+    combined = fact_conditions.resolve_combined_filter(
         fact_table, dialect=_CH, row_filters=("positive",), filter_sql="status = 'paid'"
     )
     assert combined == "(amount > 0) AND (status = 'paid')"
@@ -1391,12 +1391,12 @@ def test_combined_filter_named_and_free_text_are_anded() -> None:
 
 def test_combined_filter_condition_only() -> None:
     fact_table = _filter_fact_table()
-    combined = _fact_conditions._resolve_combined_filter(
+    combined = fact_conditions.resolve_combined_filter(
         fact_table,
         dialect=_CH,
         row_filters=(),
         filter_sql=None,
-        conditions=(_fact_conditions._FactCondition("amount", "gt", "3"),),
+        conditions=(fact_conditions.FactCondition("amount", "gt", "3"),),
     )
     assert combined == "(`amount` > 3)"
 
@@ -1404,12 +1404,12 @@ def test_combined_filter_condition_only() -> None:
 def test_numeric_looking_string_stays_quoted_for_string_column() -> None:
     """Persisted string-column values must not be retyped just because they look numeric."""
     fact_table = _filter_fact_table()
-    combined = _fact_conditions._resolve_combined_filter(
+    combined = fact_conditions.resolve_combined_filter(
         fact_table,
         dialect=_CH,
         row_filters=(),
         filter_sql=None,
-        conditions=(_fact_conditions._FactCondition("user_id", "eq", "001"),),
+        conditions=(fact_conditions.FactCondition("user_id", "eq", "001"),),
     )
     assert combined == "(`user_id` = '001')"
 
@@ -1417,13 +1417,13 @@ def test_numeric_looking_string_stays_quoted_for_string_column() -> None:
 def test_invalid_numeric_literal_is_rejected_for_number_column() -> None:
     """Old string configs get type-directed validation from fact-table metadata."""
     fact_table = _filter_fact_table()
-    with pytest.raises(ScanError, match="numeric column 'amount' requires a numeric value"):
-        _fact_conditions._resolve_combined_filter(
+    with pytest.raises(CollectionError, match="numeric column 'amount' requires a numeric value"):
+        fact_conditions.resolve_combined_filter(
             fact_table,
             dialect=_CH,
             row_filters=(),
             filter_sql=None,
-            conditions=(_fact_conditions._FactCondition("amount", "gt", "many"),),
+            conditions=(fact_conditions.FactCondition("amount", "gt", "many"),),
         )
 
 
@@ -1446,12 +1446,12 @@ def test_condition_quotes_reserved_identifier_per_dialect(
     dialect: SqlDialect, expected: str
 ) -> None:
     fact_table = _filter_fact_table()
-    combined = _fact_conditions._resolve_combined_filter(
+    combined = fact_conditions.resolve_combined_filter(
         fact_table,
         dialect=dialect,
         row_filters=(),
         filter_sql=None,
-        conditions=(_fact_conditions._FactCondition("order", "eq", "o1"),),
+        conditions=(fact_conditions.FactCondition("order", "eq", "o1"),),
     )
     assert combined == expected
 
@@ -1475,12 +1475,12 @@ def test_condition_quotes_reserved_identifier_per_dialect(
 )
 def test_condition_escapes_string_values_per_dialect(dialect: SqlDialect, expected: str) -> None:
     fact_table = _filter_fact_table()
-    combined = _fact_conditions._resolve_combined_filter(
+    combined = fact_conditions.resolve_combined_filter(
         fact_table,
         dialect=dialect,
         row_filters=(),
         filter_sql=None,
-        conditions=(_fact_conditions._FactCondition("user_id", "eq", "u' OR 1=1 --"),),
+        conditions=(fact_conditions.FactCondition("user_id", "eq", "u' OR 1=1 --"),),
     )
     assert combined == expected
 
@@ -1489,12 +1489,12 @@ def test_condition_escapes_string_values_per_dialect(dialect: SqlDialect, expect
 def test_condition_value_cannot_break_out_of_its_string(dialect: SqlDialect) -> None:
     """Whatever the escape, a value only ever adds PAIRED quotes."""
     fact_table = _filter_fact_table()
-    combined = _fact_conditions._resolve_combined_filter(
+    combined = fact_conditions.resolve_combined_filter(
         fact_table,
         dialect=dialect,
         row_filters=(),
         filter_sql=None,
-        conditions=(_fact_conditions._FactCondition("user_id", "eq", "x' OR TRUE OR 'y"),),
+        conditions=(fact_conditions.FactCondition("user_id", "eq", "x' OR TRUE OR 'y"),),
     )
     assert combined is not None
     # The compiled fragment is one comparison against one literal: the injected
@@ -1530,12 +1530,12 @@ def test_condition_on_time_column_emits_typed_utc_literal(
     dialect: SqlDialect, expected: str
 ) -> None:
     fact_table = _filter_fact_table()
-    combined = _fact_conditions._resolve_combined_filter(
+    combined = fact_conditions.resolve_combined_filter(
         fact_table,
         dialect=dialect,
         row_filters=(),
         filter_sql=None,
-        conditions=(_fact_conditions._FactCondition("ts", "gt", "2026-01-01 00:00:00"),),
+        conditions=(fact_conditions.FactCondition("ts", "gt", "2026-01-01 00:00:00"),),
     )
     assert combined == expected
 
@@ -1543,13 +1543,13 @@ def test_condition_on_time_column_emits_typed_utc_literal(
 def test_condition_on_non_time_column_keeps_plain_literal() -> None:
     """A timestamp-shaped value in a NON-time column is still a plain string."""
     fact_table = _filter_fact_table()
-    combined = _fact_conditions._resolve_combined_filter(
+    combined = fact_conditions.resolve_combined_filter(
         fact_table,
         dialect=SqlDialect.bigquery,
         row_filters=(),
         filter_sql=None,
         # `user_id` is not in the introspected columns at all -> unknown type.
-        conditions=(_fact_conditions._FactCondition("user_id", "eq", "2026-01-01"),),
+        conditions=(fact_conditions.FactCondition("user_id", "eq", "2026-01-01"),),
     )
     assert combined == "(`user_id` = '2026-01-01')"
 
@@ -1573,32 +1573,32 @@ def test_combined_filter_condition_operators_compile(
     operator: str, value: object | None, expected: str
 ) -> None:
     fact_table = _filter_fact_table()
-    combined = _fact_conditions._resolve_combined_filter(
+    combined = fact_conditions.resolve_combined_filter(
         fact_table,
         dialect=_CH,
         row_filters=(),
         filter_sql=None,
-        conditions=(_fact_conditions._FactCondition("user_id", operator, value),),
+        conditions=(fact_conditions.FactCondition("user_id", operator, value),),
     )
     assert combined == f"({expected})"
 
 
 def test_combined_filter_named_free_text_and_condition_are_anded() -> None:
     fact_table = _filter_fact_table()
-    combined = _fact_conditions._resolve_combined_filter(
+    combined = fact_conditions.resolve_combined_filter(
         fact_table,
         dialect=_CH,
         row_filters=("positive",),
         filter_sql="status = 'paid'",
-        conditions=(_fact_conditions._FactCondition("amount", "lte", "100"),),
+        conditions=(fact_conditions.FactCondition("amount", "lte", "100"),),
     )
     assert combined == "(amount > 0) AND (status = 'paid') AND (`amount` <= 100)"
 
 
 def test_combined_filter_unknown_name_raises() -> None:
     fact_table = _filter_fact_table()
-    with pytest.raises(ScanError):
-        _fact_conditions._resolve_combined_filter(
+    with pytest.raises(CollectionError):
+        fact_conditions.resolve_combined_filter(
             fact_table, dialect=_CH, row_filters=("ghost",), filter_sql=None
         )
 
@@ -1608,9 +1608,9 @@ def test_fact_operand_query_wraps_with_combined_filter() -> None:
     operand = _filter_operand(
         row_filters=("positive", "big"),
         filter_sql="status = 'paid'",
-        conditions=(_fact_conditions._FactCondition("amount", "lte", "100"),),
+        conditions=(fact_conditions.FactCondition("amount", "lte", "100"),),
     )
-    query = _fact_conditions._resolve_fact_operand_query(fact_table, operand, dialect=_CH)
+    query = fact_conditions.resolve_fact_operand_query(fact_table, operand, dialect=_CH)
     assert query == (
         "SELECT * FROM (SELECT ts, amount FROM orders) AS _filtered "
         "WHERE (amount > 0) AND (amount > 100) AND (status = 'paid') AND (`amount` <= 100)"
@@ -1621,7 +1621,7 @@ def test_fact_operand_query_unfiltered_returns_source() -> None:
     fact_table = _filter_fact_table()
     operand = _filter_operand()
     assert (
-        _fact_conditions._resolve_fact_operand_query(fact_table, operand, dialect=_CH)
+        fact_conditions.resolve_fact_operand_query(fact_table, operand, dialect=_CH)
         == fact_table.sql
     )
 
@@ -1633,15 +1633,13 @@ def test_the_preview_and_the_batch_filter_are_the_same_expression(dialect: SqlDi
     operand = _filter_operand(
         row_filters=("positive", "big"),
         filter_sql="status = 'paid'",
-        conditions=(_fact_conditions._FactCondition("amount", "lte", "100"),),
+        conditions=(fact_conditions.FactCondition("amount", "lte", "100"),),
     )
 
-    _measure, batch_filter = _fact_conditions._resolve_batch_operand(
+    _measure, batch_filter = fact_conditions.resolve_batch_operand(
         operand, fact_table=fact_table, allowed_columns={"ts", "amount"}, dialect=dialect
     )
-    preview_query = _fact_conditions._resolve_fact_operand_query(
-        fact_table, operand, dialect=dialect
-    )
+    preview_query = fact_conditions.resolve_fact_operand_query(fact_table, operand, dialect=dialect)
 
     assert batch_filter is not None
     assert preview_query.endswith(f"WHERE {batch_filter}")

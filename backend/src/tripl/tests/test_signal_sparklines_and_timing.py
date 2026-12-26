@@ -16,14 +16,14 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from httpx import AsyncClient
 
-from tripl.models.event_metric import EventMetric
-from tripl.models.scan_job import ScanJob, ScanJobStatus
-from tripl.tests.conftest import TestSessionLocal
-from tripl.worker.tasks.metrics.schedule import (
+from tripl.core.collection_schedule import (
+    METRICS_COLLECTION_MODE,
     scan_config_collection_progress,
     scan_config_collection_schedule,
 )
-from tripl.worker.tasks.metrics.tasks import METRICS_COLLECTION_MODE
+from tripl.models.event_metric import EventMetric
+from tripl.models.scan_job import ScanJob, ScanJobStatus
+from tripl.tests.conftest import TestSessionLocal
 
 HOUR = timedelta(hours=1)
 

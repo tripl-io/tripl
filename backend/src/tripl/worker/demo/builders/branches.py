@@ -35,9 +35,10 @@ from tripl.models.plan_branch_comment import PlanBranchComment
 from tripl.models.plan_branch_reviewer import PlanBranchReviewer
 from tripl.models.plan_revision import PlanRevision, PlanRevisionKind
 from tripl.models.subscription import Subscription, SubscriptionEntityType, SubscriptionReason
-from tripl.services.demo.context import DemoContext
 from tripl.services.plan_branch_service import deep_copy_plan_to_branch
 from tripl.services.plan_revision_service import build_plan_snapshot, plan_snapshot_hash
+from tripl.worker.demo.constants import CHANGED_EVENT_NAME
+from tripl.worker.demo.context import DemoContext
 
 _BRANCH_NAME = "feature/checkout-funnel"
 _BRANCH_DESCRIPTION = "Redesign the checkout funnel: paywall copy and Buy CTA placement."
@@ -46,10 +47,6 @@ _COMMENT_BODY = (
     "copy and moves the Buy CTA above the fold — see the linked Figma spec."
 )
 
-# The single branch-side edit (the pending change). Keyed by event name so the
-# diff reports exactly one changed event; the copy matches the branch's story —
-# the paywall CTA copy moves from "Buy now" to "Start free trial".
-CHANGED_EVENT_NAME = "Buy Button Click"
 CHANGED_EVENT_DESCRIPTION = (
     "User taps the primary CTA on the paywall. Checkout-funnel redesign: CTA "
     "copy changes from 'Buy now' to 'Start free trial', moved above the fold."

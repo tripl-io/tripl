@@ -1,6 +1,6 @@
 /**
  * The demo recipe this build's server seeds. Mirrors
- * `services/demo/scenario.py:DEMO_RECIPE_VERSION` in the backend; bump both
+ * `services/demo_status.py:DEMO_RECIPE_VERSION` in the backend; bump both
  * together.
  *
  * Version 5 moved demos onto the shared demo warehouse: their history is

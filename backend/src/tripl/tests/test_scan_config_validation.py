@@ -4,11 +4,11 @@ from typing import Any, cast
 import pytest
 from httpx import AsyncClient
 
+from tripl.core.analyzers.version_activation import compile_prerelease_pattern
 from tripl.models.event_type import EventType
 from tripl.models.plan_branch import PlanBranch
 from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.services import scan_service
-from tripl.services.version_activation import compile_prerelease_pattern
 from tripl.tests.conftest import TestSessionLocal
 
 

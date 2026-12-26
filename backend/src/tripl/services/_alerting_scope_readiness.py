@@ -160,7 +160,7 @@ async def load_scope_readiness(
     # services/alerting/candidates.py) reads DistributionDrift ROWS, not the
     # scan's configured field list. The seeded demo is exactly that shape — drift
     # rows collected against a config whose ``distribution_drift_fields`` is
-    # empty (services/demo/builders/warehouse.py) — so dropping this would paint
+    # empty (worker/demo/builders/warehouse.py) — so dropping this would paint
     # a warning across the demo the demo exists to disprove.
     #
     # Mirrors that builder's BAND filter for the same reason the value-drift
@@ -172,7 +172,7 @@ async def load_scope_readiness(
     # crossing the significant threshold, then cleared the field list, would
     # otherwise read as ready off a pile of rows no dispatch can ever turn into
     # a candidate. The demo survives the filter: its ladder is built to climb
-    # stable -> minor -> significant (services/demo/noise.py), so its newest
+    # stable -> minor -> significant (worker/demo/noise.py), so its newest
     # bucket is a significant row.
     #
     # The builder's ``bucket == latest_bucket`` clause is deliberately NOT

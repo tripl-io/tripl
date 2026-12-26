@@ -11,6 +11,7 @@ from typing import cast, override
 from google.cloud import bigquery
 from google.oauth2 import service_account
 
+from tripl.config import settings
 from tripl.core.adapters.base import (
     ColumnInfo,
     FieldContractExpectation,
@@ -22,6 +23,7 @@ from tripl.core.adapters.dialect_sql_adapter import (
     double_out_of_range,
 )
 from tripl.core.adapters.errors import WarehouseCapabilityError
+from tripl.core.adapters.settings import MAX_SCHEMA_DATASETS
 from tripl.core.adapters.sql_common import (
     IDENTIFIER_PART_RE,
     SCHEMA_QUERY_TIMEOUT_SECONDS,
@@ -31,10 +33,10 @@ from tripl.core.adapters.sql_common import (
     truncate_sql,
 )
 from tripl.core.bucketing import EPOCH, format_utc_literal, to_utc
+from tripl.core.google_service_account import UnsafeServiceAccount, pinned_service_account_info
 from tripl.core.intervals import IntervalUnit
 from tripl.core.warehouse_types import ComplexKind, TimeKind, classify_complex
 from tripl.json_paths import split_property_field
-from tripl.schemas.data_source import MAX_SCHEMA_DATASETS
 
 logger = logging.getLogger(__name__)
 
@@ -55,14 +57,12 @@ _BQ_IDENTIFIER_MAX_LEN = 1024
 # the contract forbids. So: one job per dataset, hard-capped, so an autocomplete
 # keystroke can never fan out into an unbounded number of billed jobs.
 #
-# The number itself is declared in ``schemas.data_source`` and only aliased here: it
+# The number itself is declared in ``core.adapters.settings`` and only aliased here: it
 # is simultaneously the bound this module truncates to and the bound the
 # ``dataset_allowlist`` write path validates against, and while it was two literals
-# the write path accepted 50 datasets that this one silently dropped to 20. The
-# dependency runs schemas -> adapters, the direction ``adapters.registry`` already
-# imports ``DEFAULT_BIGQUERY_MAXIMUM_BYTES_BILLED`` in; the reverse is not available,
-# because this module imports ``google.cloud.bigquery`` at module scope and the
-# schema layer is imported by every API request.
+# the write path accepted 50 datasets that this one silently dropped to 20. Keeping it
+# in ``core.adapters.settings`` lets schemas import it without importing
+# ``google.cloud.bigquery`` at module scope.
 _MAX_SCHEMA_DATASETS = MAX_SCHEMA_DATASETS
 
 # GoogleSQL keeps TIMESTAMP/DATETIME/DATE in separate type families, each with its
@@ -140,9 +140,6 @@ def _hosted_service_account(info: dict[str, object]) -> dict[str, object]:
     refresh, so a tenant's key could otherwise point the server at any host,
     an internal one included. Same rule as an organization's storage key.
     """
-    from tripl.config import settings
-    from tripl.storage.photo_storage import UnsafeServiceAccount, pinned_service_account_info
-
     if not settings.public_hosts_only:
         return info
     try:

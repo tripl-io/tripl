@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tripl.services.demo.context import DemoContext
-from tripl.services.demo.scenario import finish_authored_content, seed_authored_plan
+from tripl.worker.demo.context import DemoContext
+from tripl.worker.demo.scenario import finish_authored_content, seed_authored_plan
 
 
 async def seed_demo_content(session: AsyncSession, ctx: DemoContext) -> None:

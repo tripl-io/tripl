@@ -34,13 +34,13 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from tripl.core.bucketing import to_utc
-from tripl.services.version_activation import (
+from tripl.core.analyzers.version_activation import (
     DEFAULT_ACTIVATION_MIN_BUCKETS,
     DEFAULT_ACTIVE_SHARE_MIN,
     DEFAULT_MIN_RELEASE_VOLUME,
     released_versions,
 )
+from tripl.core.bucketing import to_utc
 
 # How many columns an attribution keeps, and how many values per column.
 TOP_COLUMNS = 3

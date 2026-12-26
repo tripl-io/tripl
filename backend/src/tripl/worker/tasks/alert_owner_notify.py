@@ -40,7 +40,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from tripl.alert_templates import ALERT_MESSAGE_FORMAT_PLAIN
-from tripl.alert_timeline import BucketClock
+from tripl.alert_timeline import BucketClock, bucket_clock
 from tripl.core.bucketing import optional_to_utc, to_utc
 from tripl.jobs.catalog import NOTIFY_OWNERS
 from tripl.jobs.db import _get_sync_session
@@ -56,6 +56,7 @@ from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.services import alert_owner_routing, app_settings_service
+from tripl.services.alerting_rendering import build_items_text, resolve_bucket_intervals
 from tripl.worker.registry import worker_task
 
 logger = logging.getLogger(__name__)
@@ -100,9 +101,6 @@ def _delivery_clock(
     owner's line reads "13:00" or "Nov 26 13:00" exactly where the channel's
     line for the same incident does.
     """
-    from tripl.alert_timeline import bucket_clock
-    from tripl.worker.tasks.alerts_messages import resolve_bucket_intervals
-
     scan_config = session.get(ScanConfig, delivery.scan_config_id)
     items = list(delivery.items)
     scan_interval = scan_config.interval if scan_config else None
@@ -125,9 +123,9 @@ def _items_text(
     The lines carry their bucket time, and the email has no window line to say
     which zone that is in, so it says so above them.
     """
-    from tripl.worker.tasks.alerts_messages import _build_items_text, load_item_facts
+    from tripl.worker.tasks.alerts_messages import load_item_facts
 
-    text = _build_items_text(
+    text = build_items_text(
         items,
         message_format=ALERT_MESSAGE_FORMAT_PLAIN,
         items_template=None,

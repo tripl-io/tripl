@@ -62,17 +62,17 @@ from tripl.models.scan_job import ScanJob
 from tripl.models.schema_drift import SchemaDrift
 from tripl.models.signal_triage import SignalTriage
 from tripl.models.variable_value_drift import VariableValueDrift
-from tripl.services import demo_service
-from tripl.services.demo import noise, pipeline
-from tripl.services.demo.builders import alerts as alert_builder
-from tripl.services.demo.builders import warehouse as warehouse_builder
-from tripl.services.demo.context import DEMO_RECIPE_VERSION
+from tripl.services import demo_service, demo_status
+from tripl.services.demo_status import DEMO_RECIPE_VERSION
 from tripl.tests._full_demo_snapshot import (
     FullDemoEnv,
     ensure_full_demo_snapshot,
     open_full_demo_env,
 )
 from tripl.tests.conftest import TestSessionLocal
+from tripl.worker.demo import pipeline
+from tripl.worker.demo.builders import alerts as alert_builder
+from tripl.worker.demo.builders import warehouse as warehouse_builder
 from tripl.worker.utils.query_windows import resolve_lookback_window
 
 #: Generous next to the budgets (four minutes for the full history, twenty
@@ -95,7 +95,7 @@ def queued_deliveries(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     async def _capture(_session: object, delivery_ids: list[str]) -> None:
         queued.extend(delivery_ids)
 
-    monkeypatch.setattr(demo_service, "enqueue_alert_deliveries", _capture)
+    monkeypatch.setattr(pipeline, "enqueue_alert_deliveries", _capture)
     return queued
 
 
@@ -348,7 +348,7 @@ def test_every_build_hour_scans_the_undocumented_product_on_trials(now: datetime
 def test_the_history_progress_reads_the_replay_jobs() -> None:
     now = datetime(2026, 10, 14, 9, tzinfo=UTC)
     windows = pipeline.history_windows(now)
-    assert windows[0][0] == noise.history_start(now)
+    assert windows[0][0] == demo_status.history_start(now)
     assert windows[-1][1] == now
     half = [
         {
@@ -359,11 +359,11 @@ def test_the_history_progress_reads_the_replay_jobs() -> None:
         }
         for index, (start, end) in enumerate(windows)
     ]
-    progress = pipeline.history_progress(half)
+    progress = demo_status.history_progress(half)
     assert 0 < progress < 99
     done = [{**row, "replay_chunks_completed": 4} for row in half]
-    assert pipeline.history_progress(done) == 99
-    assert pipeline.history_progress([]) == 0
+    assert demo_status.history_progress(done) == 99
+    assert demo_status.history_progress([]) == 0
 
 
 @pytest.mark.parametrize("hour", range(0, 24 * 7, 1))
@@ -376,11 +376,11 @@ def test_every_creation_hour_has_an_incident_to_alert_on(
     The first build's windows are the ones checked: they hold the split, and
     the history fill's re-scoring ends at the same instant.
     """
-    monkeypatch.setattr(settings, "demo_history_days", noise.DEMO_HISTORY_DAYS)
+    monkeypatch.setattr(settings, "demo_history_days", demo_status.DEMO_HISTORY_DAYS)
     now = datetime(2026, 10, 12, tzinfo=UTC) + timedelta(hours=hour)
-    windows = pipeline.history_windows(now, pipeline.first_build_start(now))
+    windows = pipeline.history_windows(now, demo_status.first_build_start(now))
     # Contiguous, oldest first, the first build's two days, no window too wide.
-    assert windows[0][0] == pipeline.first_build_start(now)
+    assert windows[0][0] == demo_status.first_build_start(now)
     assert windows[-1][1] == now
     # The last window is the live collection, which resumes where a replay
     # stopped: a replay always comes first, an incident still running at the
@@ -406,10 +406,14 @@ def test_every_creation_hour_has_an_incident_to_alert_on(
     # whole history (the weekly promo's first send included).
     scored_from, scored_to = pipeline.scoring_window(now)
     assert scored_to - timedelta(hours=1) in alertable
-    assert scored_from == noise.history_start(now) == noise.history_start(now).replace(hour=0)
+    assert (
+        scored_from
+        == demo_status.history_start(now)
+        == demo_status.history_start(now).replace(hour=0)
+    )
     # The first build scores its two days up to the same instant.
-    first_from, first_to = pipeline.scoring_window(now, pipeline.first_build_start(now))
-    assert (first_from, first_to) == (pipeline.first_build_start(now), scored_to)
+    first_from, first_to = pipeline.scoring_window(now, demo_status.first_build_start(now))
+    assert (first_from, first_to) == (demo_status.first_build_start(now), scored_to)
 
 
 _ROW_COLUMNS = [

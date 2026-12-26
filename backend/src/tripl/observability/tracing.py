@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit, urlunsplit
 
 from tripl.config import settings
+from tripl.context import current_request_id
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -70,8 +71,6 @@ def _bind_request_id(span: Any, _scope: Any) -> None:  # pragma: no cover — ho
     id from the request_id contextvar (set by RequestIDMiddleware from the
     ``X-Request-ID`` header). No-op when there's no id or no recording span.
     """
-    from tripl.middleware.request_id import current_request_id
-
     request_id = current_request_id()
     if request_id and span is not None and span.is_recording():
         span.set_attribute("request.id", request_id)

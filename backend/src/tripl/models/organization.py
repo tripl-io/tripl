@@ -4,7 +4,7 @@ Every project, data source, API key and invitation belongs to exactly one
 organization. The PR1 migration put every existing row and every existing user
 in the default one below. Since PR5 there is no ORM or server default on those
 ``organization_id`` columns: every write names its organization (the bound one,
-``middleware.org_context``) and a write that forgets fails on NOT NULL instead
+``tripl.context``) and a write that forgets fails on NOT NULL instead
 of landing in the default organization. Since PR4 ``organization_members.role``
 is the source of truth for every organization-level permission
 (``services.project_access``, ``api.deps``); the instance-wide ``users.role``

@@ -31,11 +31,10 @@ from tripl.models.event_type import EventType
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.schemas.alerting import AlertDeliveryItemResponse, SimulatedRuleFiring
-from tripl.services.alerting_rendering import render_firing_item
+from tripl.services.alerting_rendering import build_items_text, render_firing_item
 from tripl.tests._render_requests import render_request
 from tripl.worker.tasks.alerts_messages import (
     TELEGRAM_MESSAGE_MAX_CHARS,
-    _build_items_text,
     _is_telegram_markdown_parse_error,
     _is_telegram_message_too_long_error,
     _render_delivery_message,
@@ -153,7 +152,7 @@ def _item(index: int, *, scope_type: str = "event") -> AlertDeliveryItem:
 
 
 def _render(items: list[AlertDeliveryItem]) -> str:
-    return _build_items_text(
+    return build_items_text(
         items,
         message_format=ALERT_MESSAGE_FORMAT_PLAIN,
         items_template=get_default_items_template(ALERT_MESSAGE_FORMAT_PLAIN),
@@ -357,7 +356,7 @@ def _zero_baseline_item() -> AlertDeliveryItem:
 
 
 def _render_in(item: AlertDeliveryItem, message_format: str) -> str:
-    return _build_items_text(
+    return build_items_text(
         [item],
         message_format=message_format,
         items_template=get_default_items_template(message_format),
@@ -468,12 +467,12 @@ def test_a_saved_custom_template_still_prints_the_bare_number() -> None:
     """
     item = _zero_baseline_item()
 
-    raw = _build_items_text(
+    raw = build_items_text(
         [item],
         message_format=ALERT_MESSAGE_FORMAT_PLAIN,
         items_template="${scope_name}: ${percent_delta}%",
     )
-    labelled = _build_items_text(
+    labelled = build_items_text(
         [item],
         message_format=ALERT_MESSAGE_FORMAT_PLAIN,
         items_template="${scope_name}: ${percent_delta_label}",

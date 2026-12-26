@@ -22,7 +22,7 @@ from sqlalchemy import delete
 from starlette.requests import Request
 
 from tripl.api import deps
-from tripl.middleware.org_context import OrgRef, bound_org
+from tripl.context import OrgRef, bound_org
 from tripl.models.domain_enums import OrganizationRole
 from tripl.models.organization import (
     DEFAULT_ORG_ID,

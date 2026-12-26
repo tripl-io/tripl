@@ -7,13 +7,23 @@ from pathlib import Path
 import pytest
 from sqlalchemy.orm import Session, sessionmaker
 
+from tripl.core.collection_schedule import (
+    FAILURE_BACKOFF_AFTER,
+    NO_INTERVAL_ERROR_BACKOFF,
+    failure_backoff_delay,
+    metric_definition_error_backoff,
+)
+from tripl.core.errors import CollectionError
 from tripl.jobs.catalog import COLLECT_METRIC_DEFINITIONS
 from tripl.models.event_metric import EventMetric
+from tripl.models.metric_definition import (
+    COLLECTION_STATUS_ERROR,
+    COLLECTION_STATUS_SUCCESS,
+)
 from tripl.models.scan_config import ScanConfig
 from tripl.tests._metrics_world import _create_scan_config, _current_hour_boundary
 from tripl.tests._metrics_world import source_never_late as source_never_late
 from tripl.tests._queued_jobs import take_worker_queued
-from tripl.worker.tasks._errors import ScanError
 from tripl.worker.tasks.metrics import schedule as metrics_schedule
 
 
@@ -83,7 +93,7 @@ def test_errored_catalog_metric_is_not_redispatched_on_the_next_tick(
         _create_active_sql_metric(
             session,
             config,
-            last_collection_status=metrics_schedule.COLLECTION_STATUS_ERROR,
+            last_collection_status=COLLECTION_STATUS_ERROR,
             # Well inside the one-interval (1h) cooldown the error earns.
             updated_ago=timedelta(minutes=10),
         )
@@ -103,7 +113,7 @@ def test_errored_catalog_metric_retries_once_its_interval_has_elapsed(
         metric_id = _create_active_sql_metric(
             session,
             config,
-            last_collection_status=metrics_schedule.COLLECTION_STATUS_ERROR,
+            last_collection_status=COLLECTION_STATUS_ERROR,
             updated_ago=timedelta(minutes=90),
         )
 
@@ -117,7 +127,6 @@ def test_successful_catalog_metric_dispatches_without_any_cooldown(
     sync_session_factory: sessionmaker[Session],
 ) -> None:
     """The cooldown keys on the ERROR marker only — a healthy metric is untouched."""
-    from tripl.worker.tasks.metrics.metric_collect import COLLECTION_STATUS_SUCCESS
 
     with sync_session_factory() as session:
         config = _create_scan_config(session)
@@ -173,7 +182,7 @@ def test_errored_event_composition_metric_uses_the_no_interval_floor(
         )
         session.add(definition)
         session.commit()
-        definition.last_collection_status = metrics_schedule.COLLECTION_STATUS_ERROR
+        definition.last_collection_status = COLLECTION_STATUS_ERROR
         definition.updated_at = datetime.now(UTC) - timedelta(minutes=10)
         session.commit()
         metric_id = definition.id
@@ -187,7 +196,7 @@ def test_errored_event_composition_metric_uses_the_no_interval_floor(
     with sync_session_factory() as session:
         reloaded = session.get(MetricDefinition, metric_id)
         assert reloaded is not None
-        reloaded.updated_at = datetime.now(UTC) - metrics_schedule.NO_INTERVAL_ERROR_BACKOFF
+        reloaded.updated_at = datetime.now(UTC) - NO_INTERVAL_ERROR_BACKOFF
         session.commit()
 
     result, dispatched = _run_definitions_dispatcher()
@@ -214,15 +223,13 @@ def test_the_cooldown_survives_an_unrelated_write_to_the_metric(
         metric_id = _create_active_sql_metric(
             session,
             config,
-            last_collection_status=metrics_schedule.COLLECTION_STATUS_ERROR,
+            last_collection_status=COLLECTION_STATUS_ERROR,
             updated_ago=timedelta(minutes=30),
         )
 
         definition = session.get(MetricDefinition, metric_id)
         assert definition is not None
-        before = metrics_schedule._metric_definition_error_backoff(
-            definition, now=datetime.now(UTC)
-        )
+        before = metric_definition_error_backoff(definition, now=datetime.now(UTC))
         assert before is not None
 
         # The edit: any field, committed the ordinary way, which is what bumps
@@ -230,7 +237,7 @@ def test_the_cooldown_survives_an_unrelated_write_to_the_metric(
         definition.display_name = "Renamed while broken"
         session.commit()
 
-        after = metrics_schedule._metric_definition_error_backoff(definition, now=datetime.now(UTC))
+        after = metric_definition_error_backoff(definition, now=datetime.now(UTC))
 
     assert after is not None
     waited_before, _ = before
@@ -258,16 +265,14 @@ def test_a_metric_that_failed_before_the_column_existed_still_cools_down(
         metric_id = _create_active_sql_metric(
             session,
             config,
-            last_collection_status=metrics_schedule.COLLECTION_STATUS_ERROR,
+            last_collection_status=COLLECTION_STATUS_ERROR,
             updated_ago=timedelta(minutes=5),
             stamp_failed_at=False,
         )
         definition = session.get(MetricDefinition, metric_id)
         assert definition is not None
         assert definition.last_collection_failed_at is None
-        backoff = metrics_schedule._metric_definition_error_backoff(
-            definition, now=datetime.now(UTC)
-        )
+        backoff = metric_definition_error_backoff(definition, now=datetime.now(UTC))
 
     assert backoff is not None, "a legacy error row must still be held back"
     waited, delay = backoff
@@ -339,7 +344,7 @@ def test_metric_error_cooldown_is_the_shared_backoff_curves_first_step(
     """Pins the two dispatchers to ONE curve instead of two drifting constants.
 
     The catalog path cannot count a failure streak (there is no job table for
-    metrics), so it applies ``_failure_backoff_delay`` at the threshold. If that
+    metrics), so it applies ``failure_backoff_delay`` at the threshold. If that
     curve's first step ever changes, this must move with it rather than leaving
     the catalog metrics retrying on a private schedule.
     """
@@ -351,20 +356,16 @@ def test_metric_error_cooldown_is_the_shared_backoff_curves_first_step(
         metric_id = _create_active_sql_metric(
             session,
             config,
-            last_collection_status=metrics_schedule.COLLECTION_STATUS_ERROR,
+            last_collection_status=COLLECTION_STATUS_ERROR,
             updated_ago=timedelta(minutes=1),
         )
         definition = session.get(MetricDefinition, metric_id)
         assert definition is not None
-        backoff = metrics_schedule._metric_definition_error_backoff(
-            definition, now=datetime.now(UTC)
-        )
+        backoff = metric_definition_error_backoff(definition, now=datetime.now(UTC))
 
     assert backoff is not None
     _waited, delay = backoff
-    assert delay == metrics_schedule._failure_backoff_delay(
-        metrics_schedule.FAILURE_BACKOFF_AFTER, hour
-    )
+    assert delay == failure_backoff_delay(FAILURE_BACKOFF_AFTER, hour)
     assert delay == hour  # the metric's own interval, spelled out
 
 
@@ -418,7 +419,7 @@ def test_a_composition_metric_with_no_operand_at_all_reports_a_failure(
             numerator_event_id=None,
             numerator_event_type_id=None,
         )
-        with pytest.raises(ScanError) as excinfo:
+        with pytest.raises(CollectionError) as excinfo:
             _collect_event_composition(session, definition=definition)
 
     assert "numerator" in str(excinfo.value)
@@ -447,7 +448,7 @@ def test_a_ratio_whose_denominator_lost_its_binding_reports_a_failure(
             denominator_event_id=None,
             denominator_event_type_id=None,
         )
-        with pytest.raises(ScanError) as excinfo:
+        with pytest.raises(CollectionError) as excinfo:
             _collect_event_composition(session, definition=definition)
 
     assert "denominator" in str(excinfo.value)

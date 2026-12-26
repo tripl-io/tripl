@@ -11,7 +11,7 @@ import logging
 import re
 import uuid
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, tzinfo
 from html import unescape
@@ -30,13 +30,9 @@ from tripl.alert_templates import (
     escape_alert_value,
     footer_suffix,
     format_alert_bold,
-    format_alert_link,
     format_percent_delta,
-    get_default_items_template,
     get_default_message_template,
-    get_digest_items_template,
     get_digest_message_template,
-    has_baseline,
     normalize_message_template,
     percent_delta_or_none,
     plain_alert_number,
@@ -46,17 +42,12 @@ from tripl.alert_templates import (
     scope_has_direction,
 )
 from tripl.alert_timeline import (
-    BucketClock,
     CatchUp,
     SharedSpike,
     bucket_clock,
     find_catch_ups,
     find_shared_spikes,
-    is_recurring,
     item_span,
-    recurrence_text,
-    reversing_scopes,
-    scope_key,
 )
 from tripl.alerting_matching import (
     SCOPE_LIFECYCLE,
@@ -98,7 +89,13 @@ from tripl.services.alert_owner_routing import (
     resolve_owners_sync,
 )
 from tripl.services.alerting.candidates import build_alert_scope_names, load_metric_units
-from tripl.services.alerting_rendering import drift_facts, item_template_variables
+from tripl.services.alerting_rendering import (
+    ItemFacts,
+    build_items_text,
+    digest_headline,
+    drift_facts,
+    resolve_bucket_intervals,
+)
 from tripl.services.attribution_text import attribution_line_for_scope
 from tripl.services.project_access import project_member_clause
 from tripl.services.project_links import project_org_slugs_sync, project_url
@@ -221,18 +218,6 @@ def telegram_visible_length(text: str, message_format: str) -> int:
     return telegram_message_length(text)
 
 
-@dataclass(frozen=True, slots=True)
-class ItemFacts:
-    """What an item's line shows beyond the item's own row."""
-
-    sparkline: str = ""
-    top_movers: str = ""
-    attribution: str = ""
-    owners: tuple[str, ...] = ()
-    metric_unit: str | None = None
-    bucket_interval: str | None = None
-
-
 _NO_FACTS = ItemFacts()
 
 
@@ -328,44 +313,6 @@ def load_item_facts(
             bucket_interval=intervals.get(item.id),
         )
     return facts
-
-
-def resolve_bucket_intervals(
-    session: Session,
-    items: list[AlertDeliveryItem],
-    scan_interval: str | None,
-) -> dict[uuid.UUID, str | None]:
-    """The interval each item's bucket was collected at, by item id.
-
-    The delivery's scan interval, except for a catalog metric that collects on
-    an interval of its own: a daily ``fact`` metric alerting through an hourly
-    scan has a daily bucket, and printing its midnight as a time of day would
-    pass the bucket's start off as the moment it fired. One batched query.
-    """
-    metric_ids: set[uuid.UUID] = set()
-    for item in items:
-        if item.scope_type != SCOPE_METRIC:
-            continue
-        try:
-            metric_ids.add(uuid.UUID(item.scope_ref))
-        except ValueError:
-            continue
-    metric_intervals: dict[str, str | None] = {}
-    if metric_ids:
-        for metric_id, interval in session.execute(
-            select(MetricDefinition.id, MetricDefinition.interval).where(
-                MetricDefinition.id.in_(metric_ids)
-            )
-        ).all():
-            metric_intervals[str(metric_id)] = interval
-    return {
-        item.id: (
-            metric_intervals.get(item.scope_ref) or scan_interval
-            if item.scope_type == SCOPE_METRIC
-            else scan_interval
-        )
-        for item in items
-    }
 
 
 # Only the volume scopes get a stored attribution (GH #255): the worker computes
@@ -485,128 +432,6 @@ def _load_item_attribution(
         return ""
 
 
-def _build_item_template_context(
-    item: AlertDeliveryItem,
-    *,
-    message_format: str,
-    facts: ItemFacts = _NO_FACTS,
-    clock: BucketClock | None = None,
-    scope_timeline: str = "",
-) -> AlertTemplateContext:
-    """The per-item variables.
-
-    ``clock`` writes ``${bucket_label}``; None writes it in UTC. ``scope_timeline``
-    is already-escaped markup (see :func:`_scope_timeline`), empty outside a
-    digest.
-    """
-    item_clock = clock or bucket_clock([item], None)
-    # A digest line covers a run of buckets, not one: its numbers and
-    # ``bucket_label`` are the PEAK bucket's, the span is the latest run's and
-    # the episode count says the scope fired in separate runs inside the window
-    # (``alert_flush._rehydrate``). A single-bucket line has none of the three.
-    episodes = getattr(item, "episodes", None) or 1
-    variables = item_template_variables(
-        item,
-        message_format=message_format,
-        bucket_label=item_clock.item_label(item),
-        span_label=item_clock.run_label(item, facts.bucket_interval),
-        when=item_clock.span_label(item.bucket, facts.bucket_interval),
-        metric_unit=facts.metric_unit,
-        owners=facts.owners,
-        peak_label=item_clock.peak_label(item),
-        episodes_label=f" · {episodes} episodes" if episodes > 1 else "",
-        scope_timeline=scope_timeline,
-        recurrence=recurrence_text(item, item_clock.zone),
-        details_path=item.details_path or "",
-        monitoring_path=item.monitoring_path or "",
-        sparkline=facts.sparkline,
-        top_movers=facts.top_movers,
-        attribution=facts.attribution,
-    )
-    return AlertTemplateContext(variables=variables, message_format=message_format)
-
-
-def _digest_split(
-    items: list[AlertDeliveryItem],
-) -> tuple[
-    list[AlertDeliveryItem],
-    list[AlertDeliveryItem],
-    list[AlertDeliveryItem],
-    list[AlertDeliveryItem],
-]:
-    """``(drops, spikes, drifts, unbaselined)``: one split for the headline and the groups.
-
-    The headline says "3 new" and ``_digest_groups`` builds the group under it,
-    so the two cannot be allowed to bucket one item differently. A drift is
-    asked first: it went neither up nor down (``scope_has_direction``), and a
-    schema drift's expected count of 0 would otherwise file it as new.
-    ``has_baseline`` decides "new", never a sign test: a signed catalog metric
-    at a baseline of -100 is an ordinary drop or spike with a real percent, and
-    filing it under "new" both miscounted the headline and made it ineligible
-    to be named the worst mover.
-    """
-    drops: list[AlertDeliveryItem] = []
-    spikes: list[AlertDeliveryItem] = []
-    drifts: list[AlertDeliveryItem] = []
-    unbaselined: list[AlertDeliveryItem] = []
-    for item in items:
-        if not scope_has_direction(item.scope_type):
-            drifts.append(item)
-        elif not has_baseline(item.expected_count):
-            unbaselined.append(item)
-        elif item.direction == "spike":
-            spikes.append(item)
-        else:
-            drops.append(item)
-    return drops, spikes, drifts, unbaselined
-
-
-def _drift_count(count: int) -> str:
-    return f"{count} drift" if count == 1 else f"{count} drifts"
-
-
-def _digest_headline(items: list[AlertDeliveryItem], total: int) -> str:
-    """ "24 alerts · 7 down, 17 up · worst checkout:complete:annual -86%".
-
-    Deterministic on purpose. This is the line that lands in a phone's
-    notification preview, so it must be true on the delivery where the LLM is
-    off, times out, or spends its first 230 characters clearing its throat —
-    and it must name the worst DROP, because that is what a reader triaging a
-    morning digest is looking for.
-    """
-    if not items:
-        return f"{total} alerts"
-    downs, ups, drifts, new = _digest_split(items)
-    parts = [f"{total} alerts"]
-    counts = [
-        f"{len(downs)} down" if downs else "",
-        f"{len(ups)} up" if ups else "",
-        _drift_count(len(drifts)) if drifts else "",
-        f"{len(new)} new" if new else "",
-    ]
-    counted = ", ".join(part for part in counts if part)
-    if counted:
-        parts.append(counted)
-    # A drop before a spike, and a first-time incident before a recurring one:
-    # a scope that has fired every day for months is the least likely line to
-    # be the news, and naming it here made a routine morning read like an
-    # outage. A recurring item is still named when nothing else moved.
-    fresh_downs = [item for item in downs if not is_recurring(item)]
-    fresh_ups = [item for item in ups if not is_recurring(item)]
-    worst = next(
-        (
-            max(group, key=lambda i: abs(i.percent_delta))
-            for group in (fresh_downs, fresh_ups, downs, ups)
-            if group
-        ),
-        None,
-    )
-    if worst is not None:
-        arrow = "down" if worst.direction != "spike" else "up"
-        parts.append(f"worst {worst.scope_name} {arrow} {abs(worst.percent_delta):.0f}%")
-    return " · ".join(parts)
-
-
 _WINDOW_LABEL_SEPARATOR = " · "
 
 
@@ -618,229 +443,6 @@ def _join_window_label(window_label: str, part_label: str) -> str:
     part — so this never leaves a dangling separator for the reader to wonder at.
     """
     return _WINDOW_LABEL_SEPARATOR.join(part for part in (window_label, part_label) if part)
-
-
-def _digest_groups(
-    items: list[AlertDeliveryItem],
-) -> list[tuple[str, list[AlertDeliveryItem]]]:
-    """Order a digest's items the way a person triages one.
-
-    DROPS FIRST, and that ordering is the whole point. A drop needs an existing
-    baseline to be a drop at all, so it is structurally the smaller class — and
-    a fall in a checkout, login or payment event is close to always the thing
-    worth acting on before a rise in an impression counter. Ordered the other
-    way round, on a real 24-item morning the two revenue-shaped drops sat about
-    thirty phone-lines below the fold.
-
-    NO-BASELINE ITEMS GET THEIR OWN TRAILING GROUP rather than the top of the
-    spikes. Sorting by percent puts them first by construction (an undefined
-    ratio has no magnitude to rank), which is exactly backwards: a counter that
-    went from nothing to something is usually a new event shipping, not an
-    incident, and it was crowding out the items that were.
-
-    DRIFTS GET A GROUP OF THEIR OWN, ahead of the new ones. A schema,
-    distribution, value or property drift went neither up nor down, and its
-    counts are rows of the windows compared, so under "up" it was a false
-    spike, and under "new" it was a false first sighting. Nothing ranks a drift,
-    so the group keeps the delivery's order.
-
-    ONE SCOPE'S LINES STAY TOGETHER, oldest first. A scope that fired twice in
-    one direction is ranked by its bigger move and its two lines follow each
-    other, each with its own time, rather than being split by whatever ranked
-    between them. A scope that dropped AND spiked keeps one line under each
-    heading — the headline counts incidents per direction and the groups must
-    count the same — and the two lines name each other through
-    ``${scope_timeline}``.
-
-    RECURRING SCOPES GO LAST INSIDE EACH GROUP. A scope whose incident was
-    delivered before (``alert_timeline.is_recurring``) is listed after every
-    first-time one, so what is new this morning is read first. It stays under
-    its direction's heading, so the counts do not move, and its line carries
-    ``${recurrence}`` to say why it sits low.
-    """
-    drops, spikes, drifts, unbaselined = _digest_split(items)
-
-    by_percent = lambda item: -abs(item.percent_delta)  # noqa: E731
-    by_absolute = lambda item: -abs(item.actual_count - item.expected_count)  # noqa: E731
-    in_order = lambda _item: 0.0  # noqa: E731
-    groups: list[tuple[str, list[AlertDeliveryItem]]] = []
-    if drops:
-        groups.append((f"{len(drops)} down", _by_scope_then_time(drops, by_percent)))
-    if spikes:
-        groups.append((f"{len(spikes)} up", _by_scope_then_time(spikes, by_percent)))
-    if drifts:
-        groups.append((_drift_count(len(drifts)), _by_scope_then_time(drifts, in_order)))
-    if unbaselined:
-        groups.append((f"{len(unbaselined)} new", _by_scope_then_time(unbaselined, by_absolute)))
-    return groups
-
-
-def _by_scope_then_time(
-    group: list[AlertDeliveryItem],
-    rank: Callable[[AlertDeliveryItem], float],
-) -> list[AlertDeliveryItem]:
-    """``group`` ordered by each scope's best ``rank``, then each scope's lines by time.
-
-    First-time scopes come before recurring ones; a scope counts as recurring
-    only when every line of it in ``group`` is. Ties between scopes keep the
-    delivery's order, which is what the drift group, ranked by nothing,
-    relies on.
-    """
-    best: dict[tuple[str, str], float] = {}
-    first_seen: dict[tuple[str, str], int] = {}
-    fresh: set[tuple[str, str]] = set()
-    for index, item in enumerate(group):
-        key = scope_key(item)
-        best[key] = min(best.get(key, rank(item)), rank(item))
-        first_seen.setdefault(key, index)
-        if not is_recurring(item):
-            fresh.add(key)
-    return sorted(
-        group,
-        key=lambda item: (
-            scope_key(item) not in fresh,
-            best[scope_key(item)],
-            first_seen[scope_key(item)],
-            to_utc(item.bucket),
-        ),
-    )
-
-
-# A scope rarely has more than two incidents in one digest (the collection keeps
-# one line per scope and direction), but a drained backlog can carry more, and
-# the timeline must stay one short line.
-_SCOPE_TIMELINE_MAX_INCIDENTS = 4
-_SCOPE_TIMELINE_VERBS = {"drop": "dropped", "spike": "spiked"}
-
-
-def _scope_timeline(
-    item: AlertDeliveryItem,
-    timelines: Mapping[tuple[str, str], list[AlertDeliveryItem]],
-    clock: BucketClock,
-    message_format: str,
-) -> str:
-    """ " ↕ dropped at 03:00, spiked at 14:00", each part linked to its incident.
-
-    The same text on every line of the scope, in time order, so whichever of
-    the two lines a reader meets first tells them the order and offers the
-    other. Each part is escaped as a link label by ``format_alert_link``, and
-    the separators go through the escaper too, so nothing reaches a MarkdownV2
-    body unescaped. Empty for a scope that moved one way only.
-    """
-    incidents = timelines.get(scope_key(item))
-    if not incidents:
-        return ""
-    # A scope with more incidents than fit shows the run that holds this
-    # line's own incident, so no line points only at the others.
-    own = next((index for index, other in enumerate(incidents) if other.id == item.id), 0)
-    start = min(
-        max(own - _SCOPE_TIMELINE_MAX_INCIDENTS + 1, 0),
-        max(len(incidents) - _SCOPE_TIMELINE_MAX_INCIDENTS, 0),
-    )
-    shown = incidents[start : start + _SCOPE_TIMELINE_MAX_INCIDENTS]
-    parts = [
-        format_alert_link(
-            f"{_SCOPE_TIMELINE_VERBS.get(incident.direction, incident.direction)} "
-            f"at {clock.item_label(incident, after=shown[index - 1] if index else None)}",
-            incident.details_path or "",
-            message_format,
-        )
-        for index, incident in enumerate(shown)
-    ]
-    if start:
-        parts.insert(0, escape_alert_value(f"+{start} earlier", message_format))
-    later = len(incidents) - start - len(shown)
-    if later:
-        parts.append(escape_alert_value(f"+{later} more", message_format))
-    separator = escape_alert_value(", ", message_format)
-    return f" {escape_alert_value('↕', message_format)} {separator.join(parts)}"
-
-
-def _build_items_text(
-    items: list[AlertDeliveryItem],
-    *,
-    message_format: str,
-    items_template: str | None,
-    facts: Mapping[uuid.UUID, ItemFacts] | None = None,
-    digest: bool = False,
-    clock: BucketClock | None = None,
-    timeline_items: list[AlertDeliveryItem] | None = None,
-    group_notes: bool = False,
-) -> str:
-    """Render every item it is given, whole.
-
-    It has no length budget: a channel with a per-message ceiling sends more
-    messages instead (:func:`split_telegram_messages`), because an item left out
-    here would still be stamped as notified.
-
-    ``items_template`` None renders each item through the format's default, a
-    drift through the drift default, which drops the direction and counts.
-
-    ``clock`` writes each item's ``${bucket_label}``; None writes them in UTC.
-    ``timeline_items`` is the whole digest when ``items`` is one message's
-    share of it, so a drop in this message still names the spike in the next.
-
-    ``group_notes`` adds ``_digest_group_note`` beside a digest's headings. Only
-    the default templates ask for it: a saved template renders without them.
-    """
-    item_facts = facts or {}
-    item_clock = clock or bucket_clock(items, None)
-    timelines = (
-        reversing_scopes(items if timeline_items is None else timeline_items) if digest else {}
-    )
-
-    def render_one(item: AlertDeliveryItem) -> str:
-        template = items_template
-        if template is None:
-            template = (
-                get_digest_items_template(message_format, item.scope_type)
-                if digest
-                else get_default_items_template(message_format, item.scope_type)
-            )
-        return render_alert_template(
-            template,
-            _build_item_template_context(
-                item,
-                message_format=message_format,
-                facts=item_facts.get(item.id, _NO_FACTS),
-                clock=item_clock,
-                scope_timeline=_scope_timeline(item, timelines, item_clock, message_format),
-            ),
-        ).rstrip()
-
-    if not digest:
-        return "\n".join(line for line in (render_one(item) for item in items) if line)
-
-    # Headings are ESCAPED FIRST and bolded second. Wrapping first and escaping
-    # the result turns the markup into literal text; and a heading is the one
-    # string in the body built at runtime rather than read off an item, which
-    # is where that has been got wrong before.
-    blocks: list[str] = []
-    for heading, group in _digest_groups(items):
-        rendered = [line for line in (render_one(item) for item in group) if line]
-        if not rendered:
-            continue
-        label = format_alert_bold(escape_alert_value(heading, message_format), message_format)
-        note = (
-            escape_alert_value(_digest_group_note(group[0]), message_format) if group_notes else ""
-        )
-        blocks.append("\n".join([label + note, *rendered]))
-    return "\n\n".join(blocks)
-
-
-def _digest_group_note(item: AlertDeliveryItem) -> str:
-    """What a drift or "new" group means, said beside its heading; "" for up and down.
-
-    For the reader who did not set the rule up: "3 new" alone reads as three
-    breakages, when a scope with no earlier volume is usually something that
-    just shipped, and "2 drifts" says nothing about what moved. "down" and "up"
-    need no note. Bucketed exactly as ``_digest_split``.
-    """
-    if not scope_has_direction(item.scope_type):
-        return " (the data changed shape, not volume)"
-    if not has_baseline(item.expected_count):
-        return " (usually a launch, not a breakage)"
-    return ""
 
 
 def _org_slug_of(project: Project | None, session: Session | None = None) -> str:
@@ -881,7 +483,7 @@ def _render_delivery_message(
     rule, project, digest = request.rule, request.project, request.digest
     # Gated separately: a rule with a custom message template and the default
     # item template still gets the compact digest items. None: the defaults,
-    # which ``_build_items_text`` picks per item, since a drift has its own.
+    # which ``build_items_text`` picks per item, since a drift has its own.
     message_template = normalize_message_template(rule.message_template)
     items_template = normalize_message_template(rule.items_template)
     rendered_items = delivery.items if items is None else items
@@ -906,7 +508,7 @@ def _render_delivery_message(
         "scan_name": escape_alert_value(request.scan_name, message_format),
         "matched_count": escape_alert_value(rendered_count, message_format),
         "items_count": escape_alert_value(rendered_count, message_format),
-        "items_text": _build_items_text(
+        "items_text": build_items_text(
             rendered_items,
             message_format=message_format,
             items_template=items_template,
@@ -921,7 +523,7 @@ def _render_delivery_message(
         # true on every delivery including the one where the LLM is off, times
         # out, or writes 230 characters of preamble before saying anything.
         "headline": escape_alert_value(
-            _digest_headline(summarised_items, summarised_count), message_format
+            digest_headline(summarised_items, summarised_count), message_format
         ),
         # An immediate alert arrives AT the anomaly, so "when" is implicit. A
         # digest is decoupled from its data by up to a whole day, and nothing

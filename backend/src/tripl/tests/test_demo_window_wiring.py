@@ -30,12 +30,12 @@ from tripl.config import settings
 from tripl.core.bucketing import to_utc
 from tripl.core.demo_warehouse import status as warehouse_status_module
 from tripl.core.demo_warehouse.schema import EVENTS_SCAN_SQL
+from tripl.core.errors import CollectionError
 from tripl.models.data_source import DataSource, DBType
 from tripl.models.event_metric import EventMetric
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob, ScanJobStatus
-from tripl.worker.tasks._errors import ScanError
 from tripl.worker.tasks.metrics import demo_window
 from tripl.worker.tasks.metrics import tasks as metrics_tasks
 
@@ -127,7 +127,7 @@ def test_a_window_the_warehouse_no_longer_holds_is_refused_not_stored(
 ) -> None:
     config_id = _demo_config(sync_session_factory)
     horizon = _horizon()
-    with sync_session_factory() as session, pytest.raises(ScanError, match="holds data from"):
+    with sync_session_factory() as session, pytest.raises(CollectionError, match="holds data from"):
         metrics_tasks.execute_collect_metrics(
             session,
             str(config_id),

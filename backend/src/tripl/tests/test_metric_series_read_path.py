@@ -552,7 +552,7 @@ class TestNonFiniteValues:
         """one poisoned bucket must not 500 the metric page.
 
         ClickHouse returns ``inf`` for ``x/0`` in a user-written sql metric, and
-        neither ``_coerce_value`` nor ``_build_metric_value_rows`` checks
+        neither ``coerce_value`` nor ``_build_metric_value_rows`` checks
         finiteness, so the value reaches the plain Float column verbatim. Before
         the ``isfinite`` filter in ``_densify_value_rows`` the page answered 500 on
         every visit until retention dropped the row.

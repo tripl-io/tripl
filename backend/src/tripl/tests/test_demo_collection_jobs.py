@@ -17,8 +17,9 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.config import settings
-from tripl.services.demo import noise, pipeline
-from tripl.services.demo.context import DemoContext
+from tripl.services import demo_status
+from tripl.worker.demo import pipeline
+from tripl.worker.demo.context import DemoContext
 from tripl.worker.tasks.metrics import demo_window
 from tripl.worker.tasks.metrics.tasks import execute_collect_metrics
 
@@ -63,12 +64,12 @@ def completed(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     async def _stop(*_args: object, **_kwargs: object) -> None:
         raise _JobsDone
 
-    monkeypatch.setattr(settings, "demo_history_days", noise.DEMO_HISTORY_DAYS)
+    monkeypatch.setattr(settings, "demo_history_days", demo_status.DEMO_HISTORY_DAYS)
     monkeypatch.setattr(pipeline, "_new_job", _new_job)
     # Its full collection after every job is minutes over these stubbed ones.
     monkeypatch.setattr(pipeline, "_collector_paused", nullcontext)
     monkeypatch.setattr(pipeline, "_require_completed", _require_completed)
-    monkeypatch.setattr(pipeline, "replay_summaries", _no_summaries)
+    monkeypatch.setattr(demo_status, "replay_summaries", _no_summaries)
     monkeypatch.setattr(pipeline, "collect_catalog_metrics", _stop)
     monkeypatch.setattr(
         demo_window, "demo_warehouse_horizon", lambda _now: datetime(2000, 1, 1, tzinfo=UTC)
@@ -110,7 +111,7 @@ async def test_the_first_build_scores_once(hour: int, completed: list[str]) -> N
     ctx, session, deliveries = _ctx(hour), _JobSession(), list[str]()
     await pipeline.run_history_stage(cast(AsyncSession, session), ctx, deliveries=deliveries)
 
-    start = pipeline.first_build_start(ctx.now)
+    start = demo_status.first_build_start(ctx.now)
     _assert_one_scoring_job(session.jobs, pipeline.scoring_window(ctx.now, start), ctx.now)
     _assert_deliveries_reach(session.jobs, deliveries)
     assert completed == [

@@ -2,7 +2,7 @@
 
 After a scan stores its per-version series, every app version that was absent
 at the start of the loaded slice and then ACTIVATED inside it
-(:mod:`tripl.services.version_activation`'s gate) gets one project-wide chart
+(:mod:`tripl.core.analyzers.version_activation`'s gate) gets one project-wide chart
 annotation at its activation bucket, with ``source = release``. Inert when the
 scan has no ``app_version_column``.
 
@@ -37,18 +37,18 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from tripl.core.analyzers.release_annotations import (
+    RELEASE_ANNOTATION_COLOR,
+    release_annotation_label,
+    releases_to_annotate,
+)
 from tripl.core.analyzers.release_regression import DEFAULT_WINDOW_DAYS
+from tripl.core.analyzers.version_activation import compile_prerelease_pattern, resolve_share_min
 from tripl.core.bucketing import to_utc
 from tripl.models.chart_annotation import RELEASE_ANNOTATION_UNIQUE_WHERE, ChartAnnotation
 from tripl.models.domain_enums import ChartAnnotationSource
 from tripl.models.event_metric_breakdown import EventMetricBreakdown
 from tripl.models.scan_config import ScanConfig
-from tripl.services.release_annotations import (
-    RELEASE_ANNOTATION_COLOR,
-    release_annotation_label,
-    releases_to_annotate,
-)
-from tripl.services.version_activation import compile_prerelease_pattern, resolve_share_min
 
 logger = logging.getLogger(__name__)
 

@@ -85,8 +85,12 @@ from tripl.schemas.scan_config import (
 )
 from tripl.schemas.variable import _VARIABLE_NOT_NULL_UPDATE_FIELDS, VariableUpdate
 from tripl.services import event_service
-from tripl.services.demo.builders import audit as audit_builder
-from tripl.services.demo.builders.alerts import (
+from tripl.services.project_service import demo_data_source_name
+from tripl.tests._audit_feed import org_audit
+from tripl.tests._project_ids import project_id_by_slug
+from tripl.tests.conftest import TestSessionLocal
+from tripl.worker.demo.builders import audit as audit_builder
+from tripl.worker.demo.builders.alerts import (
     DEMO_SINK_NAME,
     DISABLED_EXTERNAL_NAME,
     FIRING_RULE_NAME,
@@ -94,11 +98,7 @@ from tripl.services.demo.builders.alerts import (
     FLAKY_SINK_NAME,
     HEALTHY_RULE_NAME,
 )
-from tripl.services.demo.context import DemoContext
-from tripl.services.project_service import demo_data_source_name
-from tripl.tests._audit_feed import org_audit
-from tripl.tests._project_ids import project_id_by_slug
-from tripl.tests.conftest import TestSessionLocal
+from tripl.worker.demo.context import DemoContext
 
 # --- helpers ------------------------------------------------------------------
 

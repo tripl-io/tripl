@@ -1,8 +1,9 @@
 """Column guards and the bounded resume region of the metric collectors.
 
-Three defects, one worker module (``worker/tasks/metrics/metric_collect.py``):
+Three defects in ``worker/tasks/metrics/metric_collect.py`` and
+``core/metrics/fact_aggregation.py``:
 
-* ``_collect_distinct_user_series`` queried the warehouse without
+* ``collect_distinct_user_series`` queried the warehouse without
   ever calling ``get_columns``, so the adapter's column allowlist stayed empty and
   every membership check short-circuited; and a fact metric's missing measure
   column escaped as a plain ``ValueError``, which ``user_facing_error`` replaces
@@ -32,11 +33,17 @@ from sqlalchemy.orm import Session, sessionmaker
 from tripl.core.adapters.base import AggregateSpec
 from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.bucketing import to_utc
+from tripl.core.errors import CollectionError
+from tripl.core.metrics import fact_aggregation
 from tripl.models.domain_enums import (
     MetricAggregation,
     MetricComposition,
 )
-from tripl.models.metric_definition import MetricDefinition
+from tripl.models.metric_definition import (
+    COLLECTION_STATUS_ERROR,
+    COLLECTION_STATUS_SUCCESS,
+    MetricDefinition,
+)
 from tripl.models.metric_value import MetricValue
 from tripl.models.metric_value_breakdown import MetricValueBreakdown
 from tripl.models.scan_config import ScanConfig
@@ -54,7 +61,6 @@ from tripl.tests._metric_collectors import (
     _seed_project_and_ds,
     _seed_scan_config,
 )
-from tripl.worker.tasks._errors import ScanError
 from tripl.worker.tasks.metrics import metric_collect
 
 
@@ -100,7 +106,7 @@ def _collection_error(session_factory: sessionmaker[Session], def_id: str) -> st
     with session_factory() as session:
         definition = session.get(MetricDefinition, uuid.UUID(def_id))
         assert definition is not None
-        assert definition.last_collection_status == metric_collect.COLLECTION_STATUS_ERROR
+        assert definition.last_collection_status == COLLECTION_STATUS_ERROR
         assert definition.last_collection_error is not None
         return definition.last_collection_error
 
@@ -139,7 +145,7 @@ def test_collect_fact_records_a_null_aggregate_bucket_as_absent(
         assert {(row.bucket, row.value) for row in rows} == {(_b(10), 5.0)}
         definition = session.get(MetricDefinition, uuid.UUID(def_id))
         assert definition is not None
-        assert definition.last_collection_status == metric_collect.COLLECTION_STATUS_SUCCESS
+        assert definition.last_collection_status == COLLECTION_STATUS_SUCCESS
         assert definition.last_collection_error is None
 
 
@@ -375,7 +381,7 @@ def test_per_distinct_user_rejects_a_column_the_source_scan_does_not_project(
     adapter = _RefusingDistinctUserAdapter(columns=["ts", "uid"])
     set_adapter_factory(lambda ds: adapter)
 
-    with pytest.raises(ScanError):
+    with pytest.raises(CollectionError):
         metric_collect.collect_metric_definitions.run(def_id)
 
     message = _collection_error(sync_session_factory, def_id)
@@ -398,7 +404,7 @@ def test_per_distinct_user_fails_loudly_when_the_source_query_has_no_columns(
     adapter = _RefusingDistinctUserAdapter(columns=[])
     set_adapter_factory(lambda ds: adapter)
 
-    with pytest.raises(ScanError):
+    with pytest.raises(CollectionError):
         metric_collect.collect_metric_definitions.run(def_id)
 
     assert "no columns" in _collection_error(sync_session_factory, def_id)
@@ -521,7 +527,7 @@ def test_per_distinct_user_survives_a_history_longer_than_the_row_limit(
 
     # A ceiling the resume window clears (4 buckets: b17..b20) and the full
     # history does not (21 buckets).
-    monkeypatch.setattr(metric_collect, "METRIC_QUERY_ROW_LIMIT", 4)
+    monkeypatch.setattr(fact_aggregation, "METRIC_QUERY_ROW_LIMIT", 4)
     _append_numerator_bucket(sync_session_factory, scan_config, numerator_event_id, 20)
 
     result = metric_collect.collect_metric_definitions.run(def_id)
@@ -531,7 +537,7 @@ def test_per_distinct_user_survives_a_history_longer_than_the_row_limit(
     with sync_session_factory() as session:
         definition = session.get(MetricDefinition, uuid.UUID(def_id))
         assert definition is not None
-        assert definition.last_collection_status == metric_collect.COLLECTION_STATUS_SUCCESS
+        assert definition.last_collection_status == COLLECTION_STATUS_SUCCESS
         head = session.execute(
             select(MetricValue.value).where(
                 MetricValue.metric_definition_id == uuid.UUID(def_id),
@@ -720,7 +726,7 @@ def _stored_buckets(session_factory: sessionmaker[Session], def_id: str) -> set[
 
     ``to_utc`` because ``MetricValue.bucket`` reads back naive on sqlite and aware
     on PostgreSQL, and the composed values that went in were aware either way
-    (``metric_composition.normalize_series``). The EXPECTATION therefore has to be
+    (``core.metrics.composition.normalize_series``). The EXPECTATION therefore has to be
     stamped as well — ``_b()`` is the file's naive fixture anchor, and an aware set
     never equals a naive one even bucket for bucket.
     """

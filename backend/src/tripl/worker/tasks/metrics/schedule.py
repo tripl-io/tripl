@@ -9,10 +9,8 @@ Tests monkey-patch the helper globals of THIS module.
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import uuid
-from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func as sa_func
@@ -24,6 +22,16 @@ from tripl import cache
 from tripl.config import settings
 from tripl.core.bucketing import floor_to_bucket, to_utc
 from tripl.core.collection_progress import collection_progress_to
+from tripl.core.collection_schedule import (
+    METRIC_DEFINITION_DISPATCH_ADVISORY_LOCK_KEY,
+    METRICS_COLLECTION_MODE,
+    RECENT_JOB_SCAN_LIMIT,
+    failure_backoff_delay,
+    is_dispatcher_collection_job,
+    metric_collection_in_progress,
+    metric_definition_error_backoff,
+    scan_config_collection_schedule,
+)
 from tripl.core.intervals import get_interval
 from tripl.jobs.catalog import CHECK_METRIC_DEFINITIONS_DUE, CHECK_METRICS_DUE
 from tripl.models.data_source import DataSource, DBType
@@ -34,34 +42,27 @@ from tripl.models.domain_enums import (
     ProjectGenerationStatus,
 )
 from tripl.models.event_metric import EventMetric
-from tripl.models.metric_definition import MetricDefinition
+from tripl.models.metric_definition import COLLECTION_STATUS_RUNNING, MetricDefinition
 from tripl.models.metric_value import MetricValue
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob, ScanJobStatus
+from tripl.services import demo_status
 from tripl.services.active_org_scope import in_active_org, project_in_active_org
 from tripl.worker.registry import worker_task
 from tripl.worker.tasks._demo_pause import is_demo_paused
 from tripl.worker.tasks.metrics._helpers import (
-    STALE_ACTIVE_SCAN_JOB_TIMEOUT,
     _fail_stale_active_scan_job,
-    _floor_to_interval,
     _get_active_scan_jobs,
     _get_sync_session,
-    _parse_task_datetime,
 )
 from tripl.worker.tasks.metrics.metric_collect import (
-    COLLECTION_STATUS_ERROR,
-    COLLECTION_STATUS_RUNNING,
     collect_fact_metrics_batch,
     collect_metric_definitions,
     event_composition_binding_error,
     mark_collection_error,
 )
 from tripl.worker.tasks.metrics.tasks import (
-    _RECENT_JOB_SCAN_LIMIT,
-    METRICS_COLLECTION_MODE,
-    _is_dispatcher_collection_job,
     _last_collected_window_to,
     collect_metrics,
 )
@@ -107,7 +108,7 @@ def _hours_since_last_scheduled_collection(
     consumed the slot this cooldown rations, and repeated failure is the failure
     backoff's job, not this one's.
 
-    ``_RECENT_JOB_SCAN_LIMIT`` bounds ROWS, and the stricter filter skips more of
+    ``RECENT_JOB_SCAN_LIMIT`` bounds ROWS, and the stricter filter skips more of
     them, so a demo with a long run of manual scans can bury its dispatcher job
     and read as "no recent collection". That errs toward collecting, which is the
     safe direction and the same one the CLI's ``scan_history_window_full``
@@ -117,10 +118,10 @@ def _hours_since_last_scheduled_collection(
         select(ScanJob.created_at, ScanJob.result_summary)
         .where(ScanJob.scan_config_id == scan_config_id)
         .order_by(ScanJob.created_at.desc())
-        .limit(_RECENT_JOB_SCAN_LIMIT)
+        .limit(RECENT_JOB_SCAN_LIMIT)
     ).all()
     for created_at, result_summary in rows:
-        if not _is_dispatcher_collection_job(result_summary):
+        if not is_dispatcher_collection_job(result_summary):
             continue
         created = to_utc(created_at)
         if created is None:
@@ -129,47 +130,9 @@ def _hours_since_last_scheduled_collection(
     return None
 
 
-# Consecutive-failure backoff for a config that can never succeed.
-#
-# "Due" is derived from how far collection has actually got — the written metrics
-# (``max(EventMetric.bucket)``) or the window a COMPLETED job recorded — and a
-# collection that dies before writing its first row advances NEITHER, so the
-# config is due again on the very next scheduler tick — every 300 s, forever, ignoring
-# its own interval (the zero-row twin of this is a separate bug). Prod ran
-# 200 consecutive failed jobs in 17 h for one 1h-interval config, each a ~30 s
-# warehouse query, and the junk rows pushed real scan history out of the API's
-# 200-row window.
-#
-# Backoff engages only after a RUN of failures, so a single blip — including a
-# job the stale-job reaper above has just marked failed in this very tick —
-# still retries immediately, exactly as before. A config that has never
-# collected has no failures either, so its first run is untouched.
-FAILURE_BACKOFF_AFTER = 3
-
-# The delay doubles per failure past the threshold, in units of the config's OWN
-# interval: 1x, 2x, 4x, ... So a failing config is never retried more often than
-# a healthy one would run, which is the actual pathology here.
-#
-# Two ceilings, because one is not enough across a 15m..1w interval range:
-#   * ``MAX_INTERVALS`` keeps the delay a small bounded multiple, so a 15m config
-#     tops out at 2h rather than drifting into days;
-#   * ``CEILING`` caps the absolute wait, so a 1w config does not end up on an
-#     8-week retry (a fixed config would look dead for two months).
-# The final delay is floored at one interval, which is what makes 1d/1w configs
-# simply retry at their own cadence instead of being slowed below it.
-FAILURE_BACKOFF_MAX_INTERVALS = 8
-FAILURE_BACKOFF_CEILING = timedelta(hours=24)
-
-# How far back to walk the job history when measuring the streak. The delay stops
-# growing at ``FAILURE_BACKOFF_AFTER + 3`` failures, so this is comfortably past
-# saturation; truncating an even longer streak can only SHORTEN the delay, which
-# is the safe direction. Keeping it small also keeps this a cheap indexed read
-# (mirrors ``_RECENT_JOB_SCAN_LIMIT`` above).
-# Sized like ``_RECENT_JOB_SCAN_LIMIT`` rather than to the streak that saturates
-# the delay: the LIMIT counts ROWS, and manual scans and replays
-# sit between two dispatcher jobs, so a tight bound would fill with rows
-# the streak then skips and never reach the failures underneath.
-_FAILURE_STREAK_SCAN_LIMIT = _RECENT_JOB_SCAN_LIMIT
+# Not the streak length that saturates the delay: the LIMIT counts ROWS, and manual
+# scans and replays sit between dispatcher jobs.
+_FAILURE_STREAK_SCAN_LIMIT = RECENT_JOB_SCAN_LIMIT
 
 
 def _consecutive_failure_streak(
@@ -198,91 +161,17 @@ def _consecutive_failure_streak(
     streak = 0
     last_failure_at: datetime | None = None
     for status, completed_at, created_at, result_summary in rows:
-        if not _is_dispatcher_collection_job(result_summary):
+        if not is_dispatcher_collection_job(result_summary):
             continue
         if status != ScanJobStatus.failed.value:
             break
         streak += 1
         if last_failure_at is None:
-            # ``completed_at`` is when the failure was recorded; fall back to
-            # ``created_at`` for a row that somehow never got stamped, so a NULL
-            # can't be read as "failed infinitely long ago" and defeat the wait.
+            # ``created_at`` fallback: a NULL ``completed_at`` must not read as failed
+            # infinitely long ago.
             stamped = completed_at if completed_at is not None else created_at
             last_failure_at = to_utc(stamped)
     return streak, last_failure_at
-
-
-def _failure_backoff_delay(streak: int, interval_delta: timedelta) -> timedelta | None:
-    """How long to wait after ``streak`` consecutive failures, or None for no wait."""
-    if streak < FAILURE_BACKOFF_AFTER:
-        return None
-    ceiling = max(
-        interval_delta,
-        min(interval_delta * FAILURE_BACKOFF_MAX_INTERVALS, FAILURE_BACKOFF_CEILING),
-    )
-    # Pinned to int because ``int.__pow__`` is typed as returning Any (it yields a
-    # float for a negative exponent); this exponent is >= 0 by the guard above.
-    # The multiplier is capped BEFORE it touches the timedelta: the ceiling is
-    # never more than ``FAILURE_BACKOFF_MAX_INTERVALS`` intervals, so a larger
-    # multiple changes nothing, and ``interval * 2**37`` raises OverflowError,
-    # which aborted the whole due check for every config.
-    multiplier: int = min(2 ** (streak - FAILURE_BACKOFF_AFTER), FAILURE_BACKOFF_MAX_INTERVALS)
-    return min(interval_delta * multiplier, ceiling)
-
-
-def scan_config_collection_schedule(
-    *,
-    last_bucket: datetime | None,
-    watermark: datetime | None,
-    delta: timedelta,
-    now: datetime,
-) -> tuple[datetime, bool]:
-    """``(next_collection_at, due)`` for a scan config — the bucket half of the due check.
-
-    Pure, so the async read path (``metrics_service``'s drilldown responses) can
-    report the same answer the dispatcher acts on without porting the rule. When
-    the collected grid lags the current interval boundary the config is due now
-    and ``next_collection_at`` is ``now``; otherwise the next dispatch becomes
-    due at the next boundary. The scheduler ticks every 300 s, so the value is the
-    earliest due moment, not a second-exact promise.
-
-    Deliberately only the bucket half: the dispatcher can still hold a due config
-    back (a live job, the failure backoff, a demo's pause or cooldown). Those read
-    job history and project state, so they stay in ``check_metrics_due``.
-    """
-    current_boundary = _floor_to_interval(now, delta)
-    progress_to = collection_progress_to(last_bucket=last_bucket, watermark=watermark, delta=delta)
-    if progress_to is None or progress_to < current_boundary:
-        return now, True
-    return current_boundary + delta, False
-
-
-def scan_config_collection_progress(
-    jobs: Iterable[tuple[object, datetime | None]],
-) -> tuple[datetime | None, datetime | None]:
-    """``(last_collected_at, watermark)`` from completed jobs, newest first.
-
-    ``jobs`` are ``(result_summary, completed_at)`` pairs of a config's COMPLETED
-    ``scan_jobs`` ordered by ``created_at`` descending — the rows
-    ``_last_collected_window_to`` reads. Only dispatcher collection jobs count
-    (``_is_dispatcher_collection_job``); ``last_collected_at`` is the newest such
-    job's completion and ``watermark`` the newest parseable ``time_to``, so the
-    read path and the worker agree on what "collected up to" means.
-    """
-    last_collected_at: datetime | None = None
-    watermark: datetime | None = None
-    for summary, completed_at in jobs:
-        if not isinstance(summary, dict) or not _is_dispatcher_collection_job(summary):
-            continue
-        if last_collected_at is None and completed_at is not None:
-            last_collected_at = to_utc(completed_at)
-        raw_to = summary.get("time_to")
-        if watermark is None and isinstance(raw_to, str):
-            with contextlib.suppress(ValueError):
-                watermark = _parse_task_datetime(raw_to)
-        if last_collected_at is not None and watermark is not None:
-            break
-    return last_collected_at, watermark
 
 
 def _scan_config_collection_due(
@@ -325,12 +214,6 @@ def _scan_config_collection_due(
 # run makes any overlapping run a no-op instead. No-op on non-Postgres backends
 # (e.g. SQLite in tests).
 _DISPATCH_ADVISORY_LOCK_KEY = 4_021_968_017
-
-# A SECOND, distinct advisory lock for the catalog-metric dispatcher so it
-# serialises across workers WITHOUT contending with ``check_metrics_due``. Using
-# a separate key means catalog-metric dispatch never starves (nor is starved by)
-# event-metric collection — the two dispatchers run independently.
-_METRIC_DEFINITION_DISPATCH_ADVISORY_LOCK_KEY = 4_021_968_018
 
 
 @worker_task(CHECK_METRICS_DUE)
@@ -427,7 +310,7 @@ def check_metrics_due() -> dict[str, int]:
                 # 300 s scheduler tick — and, its newest job being a success, gets
                 # streak 0 and dispatches unchanged.
                 streak, last_failure_at = _consecutive_failure_streak(session, config.id)
-                backoff = _failure_backoff_delay(streak, delta)
+                backoff = failure_backoff_delay(streak, delta)
                 if backoff is not None and last_failure_at is not None:
                     waited = now - last_failure_at
                     if waited < backoff:
@@ -523,11 +406,10 @@ def _sweep_stalled_history_fills(session: Session, *, now: datetime) -> None:
     A fill marks itself ``failed`` on any error, but a worker that dies (killed,
     out of memory, a deploy) leaves it ``filling``, and the demo would wait for
     it forever: its scheduled collections and catalog metrics are held while it
-    fills. ``demo_history_service.stalled_fill_action`` decides from the fill's
+    fills. ``demo_status.stalled_fill_action`` decides from the fill's
     last sign of life; a re-queued task that finds the fill alive after all
     leaves it to its holder (the fill lock).
     """
-    from tripl.services import demo_history_service
     from tripl.worker.tasks.demo_provision import fill_demo_history
 
     filling = session.execute(
@@ -547,7 +429,7 @@ def _sweep_stalled_history_fills(session: Session, *, now: datetime) -> None:
         markers = [to_utc(m) for m in (newest_job, seeded_at) if m is not None]
         if not markers:
             continue
-        action = demo_history_service.stalled_fill_action(max(markers), attempts, now)
+        action = demo_status.stalled_fill_action(max(markers), attempts, now)
         if action == "wait":
             continue
         claim = (
@@ -571,7 +453,7 @@ def _sweep_stalled_history_fills(session: Session, *, now: datetime) -> None:
         if action == "fail":
             logger.warning(
                 "%s project_id=%s error=stalled attempts=%s",
-                demo_history_service.DEMO_HISTORY_FILL_FAILED_EVENT,
+                demo_status.DEMO_HISTORY_FILL_FAILED_EVENT,
                 project_id,
                 attempts,
             )
@@ -588,20 +470,6 @@ def _sweep_stalled_history_fills(session: Session, *, now: datetime) -> None:
                 project_id,
                 exc_info=True,
             )
-
-
-def _metric_collection_in_progress(definition: MetricDefinition, *, now: datetime) -> bool:
-    """Whether a non-stale collection is already running for this metric.
-
-    The single ``last_collection_status`` column doubles as the one-active-job
-    guard (there is no separate job table for catalog metrics). A ``running``
-    marker older than the staleness window is treated as dead, so a crashed run
-    can be re-dispatched instead of wedging the metric forever.
-    """
-    if definition.last_collection_status != COLLECTION_STATUS_RUNNING:
-        return False
-    activity_at = to_utc(definition.updated_at)
-    return now - activity_at < STALE_ACTIVE_SCAN_JOB_TIMEOUT
 
 
 def _max_event_metric_bucket(
@@ -679,87 +547,6 @@ def _metric_definition_due(
     return progress_to is None or progress_to < current_boundary
 
 
-# Retry floor for a metric that has no interval of ITS OWN.
-#
-# ``event_composition`` re-derives from already-collected event_metrics on the
-# source scan grid, which this dispatcher never loads, so the metric's natural
-# cadence is not available here. An hour is 12x the 300 s tick that produced the
-# storm, and deferring costs nothing: ``_collect_event_composition`` ignores its
-# window and recomputes the FULL stored series on every run, so a skipped attempt
-# loses no bucket — it only delays recovery by up to an hour after a fix.
-NO_INTERVAL_ERROR_BACKOFF = timedelta(hours=1)
-
-
-def _metric_definition_error_backoff(
-    definition: MetricDefinition, *, now: datetime
-) -> tuple[timedelta, timedelta] | None:
-    """``(waited, delay)`` while a metric sits out its post-error cooldown, else None.
-
-    Same pathology and same remedy as the scan-config backoff above: due-ness is
-    derived from how far the WRITTEN values have advanced, and a collection that
-    dies writes neither a value nor the ``last_collection_window_to`` watermark —
-    so a metric that can never succeed is re-dispatched on every 300 s tick,
-    ignoring its own interval, exactly as a broken scan config was before
-    the fix for that.
-
-    It cannot climb the exponential curve, though: the catalog path has no job
-    table — a single ``last_collection_status`` column is the entire history — so
-    the RUN of consecutive failures the curve is indexed on cannot be measured
-    without a schema change. What it does take from ``_failure_backoff_delay`` is
-    that curve's first step, so the one fact both dispatchers must agree on ("a
-    failing collection is never retried more often than a healthy one would run")
-    keeps a single definition, and giving it a real streak later is a change of
-    argument rather than a second curve.
-    """
-    if definition.last_collection_status != COLLECTION_STATUS_ERROR:
-        return None
-    delta = (
-        get_interval(str(definition.interval)).delta
-        if definition.interval is not None
-        else NO_INTERVAL_ERROR_BACKOFF
-    )
-    delay = _failure_backoff_delay(FAILURE_BACKOFF_AFTER, delta)
-    if delay is None:  # pragma: no cover - the curve is None only below the threshold
-        return None
-    # ``last_collection_failed_at`` is written ONLY by the collection cycle, so
-    # it means exactly what this reads it as. ``updated_at`` did not: it carries
-    # ``onupdate=func.now()``, so any write moved it, and an operator editing a
-    # broken metric in order to fix it restarted the cooldown they were waiting
-    # out.
-    #
-    # The fallback is for rows that failed BEFORE the column existed and carry
-    # NULL. Treating those as "never failed" would release every one of them on
-    # the first tick after deploy — the retry storm this backoff exists to stop,
-    # produced by the fix for it. They keep the old reading until their next
-    # real failure stamps the column.
-    failed_at = definition.last_collection_failed_at or definition.updated_at
-    waited = now - to_utc(failed_at)
-    if waited >= delay:
-        return None
-    return waited, delay
-
-
-def metric_definition_cooldown_until(
-    definition: MetricDefinition, *, now: datetime
-) -> datetime | None:
-    """When a metric sitting out a post-error cooldown becomes dispatchable, else None.
-
-    Exists so the metric drilldown can answer "when does this collect next" with
-    the SAME rule the dispatcher applies. Without it the API computed due-ness
-    from the watermark alone and told the operator a collection was due now
-    while this scheduler would skip it for up to a full interval — two answers
-    to one question, which is the divergence this repository keeps paying for.
-
-    Derived from ``_metric_definition_error_backoff`` rather than recomputing
-    the curve, so the two cannot drift even if the curve changes.
-    """
-    backoff = _metric_definition_error_backoff(definition, now=now)
-    if backoff is None:
-        return None
-    waited, delay = backoff
-    return now + (delay - waited)
-
-
 def _demo_projects_held(
     session: Session, project_ids: set[uuid.UUID], *, now: datetime
 ) -> set[uuid.UUID]:
@@ -818,7 +605,7 @@ def check_metric_definitions_due() -> dict[str, int]:
     lock_conn = None
     try:
         lock_conn, acquired = try_acquire_advisory_lock(
-            session, _METRIC_DEFINITION_DISPATCH_ADVISORY_LOCK_KEY
+            session, METRIC_DEFINITION_DISPATCH_ADVISORY_LOCK_KEY
         )
         if not acquired:
             logger.info(
@@ -858,7 +645,7 @@ def check_metric_definitions_due() -> dict[str, int]:
         for definition in definitions:
             if definition.project_id in held:
                 continue
-            if _metric_collection_in_progress(definition, now=now):
+            if metric_collection_in_progress(definition, now=now):
                 logger.info(
                     "Skipping collect_metric_definitions for %r: collection already running",
                     definition.name,
@@ -869,7 +656,7 @@ def check_metric_definitions_due() -> dict[str, int]:
             # Measured only once the due check has passed, mirroring the
             # scan-config backoff: a healthy metric never reaches this branch on
             # the ticks between its own boundaries.
-            error_backoff = _metric_definition_error_backoff(definition, now=now)
+            error_backoff = metric_definition_error_backoff(definition, now=now)
             if error_backoff is not None:
                 waited, delay = error_backoff
                 logger.info(
@@ -955,7 +742,7 @@ def check_metric_definitions_due() -> dict[str, int]:
     finally:
         release_advisory_lock(
             lock_conn,
-            _METRIC_DEFINITION_DISPATCH_ADVISORY_LOCK_KEY,
+            METRIC_DEFINITION_DISPATCH_ADVISORY_LOCK_KEY,
             name="check_metric_definitions_due",
         )
         session.close()

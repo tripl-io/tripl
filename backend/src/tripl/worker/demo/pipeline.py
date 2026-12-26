@@ -9,10 +9,10 @@ first week with tripl would:
   values and variable contexts, and finds the open value drift the warehouse
   carries;
 * **history** — a real metrics replay (``tasks.metrics.execute_collect_metrics``)
-  over the last :data:`FIRST_BUILD_HISTORY` in one-day chunks, so the demo
-  opens in seconds rather than minutes. One job ends just after the newest
-  incident's first complete hour; that job alone also runs detection,
-  attribution and dispatch, once, over what the build holds
+  over the last :data:`tripl.services.demo_status.FIRST_BUILD_HISTORY` in
+  one-day chunks, so the demo opens in seconds rather than minutes. One job ends
+  just after the newest incident's first complete hour; that job alone also runs
+  detection, attribution and dispatch, once, over what the build holds
   (:func:`scoring_window`). The window after it is the scheduler's first live
   collection, up to the seed hour: it runs the field-contract check a replay
   skips (the warehouse breaks the ``currency`` enum with GBP and the
@@ -28,15 +28,15 @@ first week with tripl would:
   marked expected, the planned promo over a catalog metric, a note on the
   newest incident. The search index is rebuilt last.
 
-Each stage commits as the worker does. ``demo_service`` owns the stages, the
-cancel checks between them and the cleanup on failure.
+Each stage commits as the worker does. :mod:`tripl.worker.demo.provision` owns
+the stages, the cancel checks between them and the cleanup on failure.
 
-The rest of the history (back to :func:`~.noise.history_days`) is filled once
-the demo is open, by a task of its own (:func:`fill_history`): one-day replay
-jobs that only store, newest first — a visitor looks at the last days first,
-so the history grows back from the first build a day at a time — then one
-detection, attribution and dispatch pass over the whole history, then the
-steps that read the whole history — the composition metrics derived from it,
+The rest of the history (back to :func:`tripl.services.demo_status.history_days`)
+is filled once the demo is open, by a task of its own (:func:`fill_history`):
+one-day replay jobs that only store, newest first — a visitor looks at the last
+days first, so the history grows back from the first build a day at a time —
+then one detection, attribution and dispatch pass over the whole history, then
+the steps that read the whole history — the composition metrics derived from it,
 the weekly promo verdicts, the planned-window tags, the lifecycle pass, the
 note on the newest incident.
 """
@@ -47,7 +47,7 @@ import asyncio
 import gc
 import logging
 import uuid
-from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
@@ -56,7 +56,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from tripl.config import settings
+from tripl.core.adapters import registry as adapter_registry
 from tripl.core.bucketing import to_utc
+from tripl.core.demo_warehouse import status as demo_warehouse_status
+from tripl.core.demo_warehouse import writer as demo_warehouse_writer
 from tripl.core.demo_warehouse.calendar import (
     PROMO_EVENT,
     PROMO_TITLE,
@@ -78,21 +81,20 @@ from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.metric_value import MetricValue
 from tripl.models.planned_event import PlannedEvent
-from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.models.signal_triage import SignalTriage
-from tripl.services.demo import noise
-from tripl.services.demo.builders.catalog import REVENUE_METRIC_NAME
-from tripl.services.demo.context import DemoContext
+from tripl.services import demo_status
+from tripl.services.alerting.send_queue import queue_delivery_async
 from tripl.services.planned_event_service import retag_planned_anomalies
 from tripl.services.search_service import reindex_project_branch
+from tripl.worker.demo.constants import REVENUE_METRIC_NAME
+from tripl.worker.demo.context import DemoContext
+from tripl.worker.tasks import lifecycle as lifecycle_tasks
+from tripl.worker.tasks import scan as scan_tasks
+from tripl.worker.tasks.metrics import contract_check, demo_window, metric_collect
+from tripl.worker.tasks.metrics import tasks as metrics_tasks
 
 logger = logging.getLogger(__name__)
-
-STAGE_PLAN = "plan"
-STAGE_SCAN = "scan"
-STAGE_HISTORY = "history"
-STAGE_SIGNALS = "signals"
 
 _HOUR = timedelta(hours=1)
 _DAY = timedelta(days=1)
@@ -145,13 +147,10 @@ def bring_warehouse_current(now: datetime) -> None:
     ``DEMO_WAREHOUSE_MODE=postgres`` asked for the warehouse, so there the
     failure fails the build.
     """
-    from tripl.core.demo_warehouse import writer
-    from tripl.core.demo_warehouse.status import mark_unreachable, warehouse_status
-
     if settings.demo_warehouse_mode == "memory":
         return
     try:
-        writer.write(None, wait_seconds=WAREHOUSE_CATCH_UP_WAIT_SECONDS)
+        demo_warehouse_writer.write(None, wait_seconds=WAREHOUSE_CATCH_UP_WAIT_SECONDS)
     except Exception as exc:
         if settings.demo_warehouse_mode == "postgres":
             raise
@@ -161,10 +160,12 @@ def bring_warehouse_current(now: datetime) -> None:
             type(exc).__name__,
             exc_info=True,
         )
-        warehouse_status(refresh=True)
-        mark_unreachable(f"the warehouse writer failed ({type(exc).__name__})")
+        demo_warehouse_status.warehouse_status(refresh=True)
+        demo_warehouse_status.mark_unreachable(
+            f"the warehouse writer failed ({type(exc).__name__})"
+        )
         return
-    warehouse_status(refresh=True)
+    demo_warehouse_status.warehouse_status(refresh=True)
 
 
 async def run_scan_stage(session: AsyncSession, ctx: DemoContext) -> None:
@@ -172,10 +173,7 @@ async def run_scan_stage(session: AsyncSession, ctx: DemoContext) -> None:
     await asyncio.to_thread(bring_warehouse_current, ctx.now)
     config_id = _require(ctx.scan_config_id, "scan config")
     job_id = await _new_job(session, config_id)
-
-    from tripl.worker.tasks.scan import execute_scan
-
-    await session.run_sync(execute_scan, str(config_id), str(job_id))
+    await session.run_sync(scan_tasks.execute_scan, str(config_id), str(job_id))
     await _require_completed(session, job_id, "catalog scan")
     await session.run_sync(_stamp_connection, _require(ctx.data_source_id, "data source"), ctx.now)
     await session.commit()
@@ -183,12 +181,10 @@ async def run_scan_stage(session: AsyncSession, ctx: DemoContext) -> None:
 
 def _stamp_connection(session: Session, data_source_id: uuid.UUID, now: datetime) -> None:
     """Which engine served the scan, as a test of the source would say it."""
-    from tripl.core.adapters.registry import build_adapter
-
     data_source = session.get(DataSource, data_source_id)
     if data_source is None:
         return
-    adapter = build_adapter(data_source)
+    adapter = adapter_registry.build_adapter(data_source)
     try:
         adapter.test_connection()
         data_source.last_test_status = TestStatus.success
@@ -214,24 +210,6 @@ REPLAY_JOB_SPAN = timedelta(days=7)
 FILL_JOB_SPAN = timedelta(days=1)
 
 
-#: The history the first build replays before the demo opens; the rest is
-#: filled afterwards (:func:`fill_history`). Two days hold the incident the
-#: build alerts on (:func:`_alert_split` looks back that far) and enough hours
-#: for every scope's baseline to clear ``min_history_buckets``.
-FIRST_BUILD_HISTORY = timedelta(days=2)
-
-
-def first_build_start(now: datetime) -> datetime:
-    """The first hour the first build replays: :data:`FIRST_BUILD_HISTORY` back."""
-    end = now.replace(minute=0, second=0, microsecond=0)
-    return max(noise.history_start(now), end - FIRST_BUILD_HISTORY)
-
-
-def first_build_span() -> timedelta:
-    """How much history the first build replays (its progress bar's 100 %)."""
-    return min(FIRST_BUILD_HISTORY, timedelta(days=noise.history_days()))
-
-
 def history_windows(
     now: datetime, start: datetime | None = None
 ) -> list[tuple[datetime, datetime]]:
@@ -245,7 +223,7 @@ def history_windows(
     incident at the head of its series; the rest is cut into
     :data:`REPLAY_JOB_SPAN` jobs.
     """
-    start = noise.history_start(now) if start is None else start
+    start = demo_status.history_start(now) if start is None else start
     end = now.replace(minute=0, second=0, microsecond=0)
     split = _alert_split(end)
     cuts = [start]
@@ -281,12 +259,12 @@ def scoring_window(now: datetime, start: datetime | None = None) -> tuple[dateti
     only before the hour-of-week baseline has three weeks of sends to expect it
     from, that is in the history's first 21 days, and the planned-window
     suggestion needs three verdicts: every send of those 21 days (exactly three,
-    :func:`.noise.history_start`), the first one included.
+    :func:`tripl.services.demo_status.history_start`), the first one included.
     """
     end = now.replace(minute=0, second=0, microsecond=0)
     split = _alert_split(end)
     scored_to = split if split is not None else end
-    return (noise.history_start(now) if start is None else start), scored_to
+    return (demo_status.history_start(now) if start is None else start), scored_to
 
 
 def _alert_split(end: datetime) -> datetime | None:
@@ -332,19 +310,19 @@ async def run_history_stage(
 ) -> None:
     """Collect the first build's history; collect the alert deliveries it files.
 
-    The last :data:`FIRST_BUILD_HISTORY` only (:func:`fill_history` replays the
-    rest once the demo is open, and then runs the live window this leaves out
-    when there is a rest to fill; of that window this runs only the
-    field-contract check). Every job stores its window, and one of them —
-    the job ending at the alerting split — also scores :func:`scoring_window`:
-    a single detection, attribution and dispatch pass, where a job each would
-    re-fit every scope's seasonal model once per job.
+    The last :data:`tripl.services.demo_status.FIRST_BUILD_HISTORY` only
+    (:func:`fill_history` replays the rest once the demo is open, and then runs
+    the live window this leaves out when there is a rest to fill; of that window
+    this runs only the field-contract check). Every job stores its window, and
+    one of them — the job ending at the alerting split — also scores
+    :func:`scoring_window`: a single detection, attribution and dispatch pass,
+    where a job each would re-fit every scope's seasonal model once per job.
 
     ``between_jobs`` is awaited after each committed job (the caller's cancel
     check); the deliveries are enqueued by the caller once the demo is ready.
     """
     config_id = _require(ctx.scan_config_id, "scan config")
-    start = first_build_start(ctx.now)
+    start = demo_status.first_build_start(ctx.now)
     windows = history_windows(ctx.now, start)
     scored_from, scored_to = scoring_window(ctx.now, start)
     contracts_only: tuple[datetime, datetime] | None = None
@@ -374,10 +352,8 @@ async def run_history_stage(
         if between_jobs is not None:
             await between_jobs()
     if contracts_only is not None:
-        from tripl.worker.tasks.metrics.contract_check import check_field_contracts
-
         await session.run_sync(
-            check_field_contracts,
+            contract_check.check_field_contracts,
             config_id,
             time_from=contracts_only[0],
             time_to=contracts_only[1],
@@ -399,13 +375,11 @@ async def _collect(
     stops. The job only stores what it reads unless ``score_from`` is given: it
     then also detects, attributes and dispatches from that instant on.
     """
-    from tripl.worker.tasks.metrics.tasks import execute_collect_metrics
-
     time_from, time_to = (stamp.isoformat() for stamp in window) if window else (None, None)
     job_id = await _new_job(session, config_id)
     with _collector_paused():
         await session.run_sync(
-            execute_collect_metrics,
+            metrics_tasks.execute_collect_metrics,
             str(config_id),
             str(job_id),
             time_from,
@@ -440,68 +414,25 @@ def _collector_paused() -> Iterator[None]:
         gc.collect()
 
 
-def history_progress(
-    summaries: Sequence[Mapping[str, object]],
-    *,
-    span: timedelta | None = None,
-    until: datetime | None = None,
-) -> int:
-    """0-100 through a replay, from the replay jobs' own progress summaries.
-
-    Each replay job records its window and completed chunks as it goes
-    (``tasks.metrics._heartbeat_replay_progress``); the share of ``span``
-    (default: the whole history, :func:`.noise.history_days`) they cover is the
-    progress. ``until`` counts only the jobs that end by it — the history fill's
-    jobs, not the first build's. A window two jobs covered (one left behind by
-    a worker that died, and the one that resumed it) counts once, at the
-    furthest either got. 99 at most: a replay is done only when the
-    provisioning says so.
-    """
-    total = (span or timedelta(days=noise.history_days())).total_seconds()
-    if total <= 0:
-        return 0
-    shares: dict[tuple[datetime, datetime], float] = {}
-    for summary in summaries:
-        try:
-            time_from = to_utc(datetime.fromisoformat(str(summary["time_from"])))
-            time_to = to_utc(datetime.fromisoformat(str(summary["time_to"])))
-            done = int(str(summary.get("replay_chunks_completed") or 0))
-            chunks = int(str(summary.get("replay_chunks_total") or 0))
-        except KeyError, ValueError, TypeError:
-            continue
-        if chunks <= 0 or (until is not None and time_to > until):
-            continue
-        window = (time_from, time_to)
-        shares[window] = max(shares.get(window, 0.0), min(done, chunks) / chunks)
-    covered = sum((end - start).total_seconds() * share for (start, end), share in shares.items())
-    return max(0, min(99, int(100 * covered / total)))
-
-
 # -- history fill -----------------------------------------------------------------
 
 
 def fill_windows(now: datetime) -> list[tuple[datetime, datetime]]:
     """The history the first build left out, in :data:`FILL_JOB_SPAN` jobs, oldest first.
 
-    Cut BACKWARDS from :func:`first_build_start`: :func:`fill_history` runs the
-    windows newest first, so each one is a whole day ending where the newer
-    history begins, and the short remainder — the history starts at midnight,
-    the first build at the build hour — is the oldest window, the last one
-    replayed. Listed oldest first all the same, so the list reads as the
-    history's tiling.
+    Cut BACKWARDS from :func:`tripl.services.demo_status.first_build_start`:
+    :func:`fill_history` runs the windows newest first, so each one is a whole
+    day ending where the newer history begins, and the short remainder — the
+    history starts at midnight, the first build at the build hour — is the
+    oldest window, the last one replayed. Listed oldest first all the same, so
+    the list reads as the history's tiling.
     """
-    start, end = noise.history_start(now), first_build_start(now)
+    start, end = demo_status.history_start(now), demo_status.first_build_start(now)
     cuts = [end]
     while cuts[-1] > start:
         cuts.append(max(cuts[-1] - FILL_JOB_SPAN, start))
     cuts.reverse()
     return list(zip(cuts, cuts[1:], strict=False))
-
-
-def fill_progress(summaries: Sequence[Mapping[str, object]], now: datetime) -> int:
-    """0-100 through :func:`fill_history`, for a demo built at ``now``."""
-    end = first_build_start(now)
-    return history_progress(summaries, span=end - noise.history_start(now), until=end)
 
 
 async def fill_history(
@@ -532,8 +463,6 @@ async def fill_history(
     """
     config_id = _require(ctx.scan_config_id, "scan config")
 
-    from tripl.worker.tasks.metrics import demo_window
-
     # Keyed on the window's END only: a job whose start the warehouse horizon
     # clamped (``demo_window.clamp_demo_window_start``) records a later
     # ``time_from`` than the window it ran, and would never match it again.
@@ -541,7 +470,7 @@ async def fill_history(
     # before ``first_build_start``, while every first-build job ends after it.
     done = {
         str(summary.get("time_to"))
-        for summary in await replay_summaries(
+        for summary in await demo_status.replay_summaries(
             session, config_id, statuses=(ScanJobStatus.completed,)
         )
     }
@@ -606,10 +535,10 @@ async def fill_history(
     # "volume in the last 24 hours" off the one or two stored hours after the
     # alerting split. A deprecated event at about one row an hour (Promo
     # Applied) had none there some days, and the sunset finding was missing.
-    from tripl.worker.tasks.lifecycle import compute_lifecycle_findings
-
     await session.run_sync(
-        compute_lifecycle_findings, now=datetime.now(UTC), project_id=ctx.project_id
+        lifecycle_tasks.compute_lifecycle_findings,
+        now=datetime.now(UTC),
+        project_id=ctx.project_id,
     )
     await session.commit()
     await note_newest_incident(session, ctx)
@@ -620,10 +549,10 @@ async def fill_history(
 
 async def run_signals_stage(session: AsyncSession, ctx: DemoContext) -> None:
     await collect_catalog_metrics(session, ctx)
-    from tripl.worker.tasks.lifecycle import compute_lifecycle_findings
-
     await session.run_sync(
-        compute_lifecycle_findings, now=datetime.now(UTC), project_id=ctx.project_id
+        lifecycle_tasks.compute_lifecycle_findings,
+        now=datetime.now(UTC),
+        project_id=ctx.project_id,
     )
     await session.commit()
     await mark_weekly_promo_expected(session, ctx)
@@ -651,7 +580,7 @@ async def collect_catalog_metrics(
     stored event series, so the history fill collects it again.
     """
     day_end = ctx.now.replace(hour=0, minute=0, second=0, microsecond=0)
-    window = (day_end - noise.history_days() * _DAY, day_end)
+    window = (day_end - demo_status.history_days() * _DAY, day_end)
     await session.run_sync(
         _collect_metrics, list(ctx.metric_ids.values()), kinds=kinds, window=window
     )
@@ -665,11 +594,6 @@ def _collect_metrics(
     kinds: Collection[MetricKind] | None,
     window: tuple[datetime, datetime],
 ) -> None:
-    from tripl.worker.tasks.metrics.metric_collect import (
-        _run_fact_metrics_batch,
-        execute_collect_metric_definition,
-    )
-
     definitions = list(
         session.scalars(select(MetricDefinition).where(MetricDefinition.id.in_(metric_ids)))
     )
@@ -678,8 +602,10 @@ def _collect_metrics(
     facts = [metric for metric in definitions if metric.kind == MetricKind.fact]
     for metric in definitions:
         if metric not in facts:
-            execute_collect_metric_definition(session, str(metric.id), window=window)
-    totals = _run_fact_metrics_batch(session, definitions=facts, window_override=window)
+            metric_collect.execute_collect_metric_definition(session, str(metric.id), window=window)
+    totals = metric_collect._run_fact_metrics_batch(
+        session, definitions=facts, window_override=window
+    )
     if totals["errors"]:
         # The batch records a failed metric and goes on; a demo missing one is a
         # failed build.
@@ -706,7 +632,7 @@ async def mark_weekly_promo_expected(session: AsyncSession, ctx: DemoContext) ->
     event_id = ctx.event_ids.get(PROMO_EVENT)
     if event_id is None or ctx.scan_config_id is None:
         return 0
-    start = noise.history_start(ctx.now)
+    start = demo_status.history_start(ctx.now)
     windows = promo_windows(start, ctx.now)
     anomalies = (
         (
@@ -855,6 +781,15 @@ async def note_newest_incident(session: AsyncSession, ctx: DemoContext) -> None:
     await session.commit()
 
 
+async def enqueue_alert_deliveries(session: AsyncSession, delivery_ids: list[str]) -> None:
+    """Queue the deliveries the replay filed, with the commit that opens the demo.
+
+    The seam a test suite replaces (looked up on this module at call time).
+    """
+    for delivery_id in delivery_ids:
+        await queue_delivery_async(session, delivery_id)
+
+
 # -- helpers ----------------------------------------------------------------------
 
 
@@ -885,40 +820,3 @@ async def _require_completed(session: AsyncSession, job_id: uuid.UUID, what: str
     if status != ScanJobStatus.completed.value:
         msg = f"The demo {what} ended {status}: {error or 'no error recorded'}"
         raise DemoPipelineError(msg)
-
-
-async def replay_summaries(
-    session: AsyncSession,
-    scan_config_id: uuid.UUID,
-    *,
-    statuses: Collection[ScanJobStatus] | None = None,
-) -> list[Mapping[str, object]]:
-    """The progress summaries of the config's replay jobs (for the UI's percentage).
-
-    ``statuses`` keeps only the jobs in one of them: the completed ones are
-    what a resumed fill skips, and those plus the running one are its progress
-    (a failed job's chunks are replayed again).
-    """
-    query = select(ScanJob.result_summary).where(
-        ScanJob.scan_config_id == scan_config_id,
-        ScanJob.result_summary.is_not(None),
-    )
-    if statuses is not None:
-        query = query.where(ScanJob.status.in_([status.value for status in statuses]))
-    rows = (await session.execute(query)).scalars()
-    return [
-        summary
-        for summary in rows
-        if isinstance(summary, dict) and summary.get("replay_chunks_total") is not None
-    ]
-
-
-async def demo_scan_config_id(session: AsyncSession, project_id: uuid.UUID) -> uuid.UUID | None:
-    return (
-        await session.execute(
-            select(ScanConfig.id)
-            .where(ScanConfig.project_id == project_id)
-            .order_by(ScanConfig.created_at)
-            .limit(1)
-        )
-    ).scalar_one_or_none()

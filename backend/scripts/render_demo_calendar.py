@@ -12,7 +12,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from tripl.core.demo_warehouse.calendar_doc import replace_block
-from tripl.services.demo.builders.warehouse import DISTRIBUTION_DRIFT_FIELDS
+from tripl.worker.demo.builders.warehouse import DISTRIBUTION_DRIFT_FIELDS
 
 PAGE = Path(__file__).resolve().parents[2] / "website" / "docs" / "use" / "demo-workspace.md"
 

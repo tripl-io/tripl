@@ -1,6 +1,6 @@
 """A demo's history fill always ends: an error fails it, a dead worker is swept.
 
-The fill (``demo_history_service.finish_demo_history``) marks itself
+The fill (``worker.demo.history.finish_demo_history``) marks itself
 ``failed`` on any error, wherever it is raised. A worker that dies outright
 leaves it ``filling``, and while it fills the demo's scheduled collection and
 catalog metrics are held; the stall sweep in ``check_metrics_due`` re-queues
@@ -22,15 +22,16 @@ from tripl.config import settings
 from tripl.models.domain_enums import DemoHistoryStatus
 from tripl.models.project import Project
 from tripl.models.scan_job import ScanJob
-from tripl.services import demo_history_service
-from tripl.services.demo import pipeline
-from tripl.services.demo_history_service import (
+from tripl.services import demo_status
+from tripl.services.demo_status import (
     HISTORY_FILL_MAX_REQUEUES,
     HISTORY_FILL_STALL,
     stalled_fill_action,
 )
 from tripl.tests._demo_pause import _run_dispatcher, _seed_scan_config
 from tripl.tests.conftest import TestSessionLocal
+from tripl.worker.demo import history as demo_history
+from tripl.worker.demo import pipeline
 from tripl.worker.tasks import demo_provision
 from tripl.worker.tasks.metrics import schedule as metrics_schedule
 
@@ -186,9 +187,9 @@ async def test_an_error_outside_the_replays_fails_the_fill(
     async def _broken(*_args: object) -> None:
         raise RuntimeError("the build could not be read back")
 
-    monkeypatch.setattr(demo_history_service, "_fill_context", _broken)
+    monkeypatch.setattr(demo_history, "_fill_context", _broken)
     async with TestSessionLocal() as session:
-        assert await demo_history_service.finish_demo_history(session, project_id) == "failed"
+        assert await demo_history.finish_demo_history(session, project_id) == "failed"
         status = await session.scalar(
             select(Project.demo_history_status).where(Project.id == project_id)
         )
@@ -210,9 +211,11 @@ def test_fill_progress_counts_a_window_once(monkeypatch: pytest.MonkeyPatch) -> 
             "replay_chunks_total": 4,
         }
 
-    once = pipeline.fill_progress([summary(first, 4), summary(second, 2)], now)
+    once = demo_status.fill_history_progress([summary(first, 4), summary(second, 2)], now)
     assert once > 0
     assert (
-        pipeline.fill_progress([summary(first, 4), summary(second, 1), summary(second, 2)], now)
+        demo_status.fill_history_progress(
+            [summary(first, 4), summary(second, 1), summary(second, 2)], now
+        )
         == once
     )

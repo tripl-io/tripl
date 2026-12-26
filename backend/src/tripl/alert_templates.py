@@ -342,7 +342,7 @@ DIGEST_ALERT_ITEMS_TEMPLATES: dict[str, str] = {
 }
 
 # A drift in a digest: its kind and scope, under the drift group's heading
-# (``alerts_messages._digest_groups``). No "actual vs expected": for a drift
+# (``services.alerting_rendering.digest_groups``). No "actual vs expected": for a drift
 # those are row counts, not what changed — the link carries that. The time,
 # like every digest line's, so the drift group reads in the same clock.
 DIGEST_DRIFT_ALERT_ITEMS_TEMPLATES: dict[str, str] = {
@@ -1246,3 +1246,10 @@ def summary_sentence(facts: SummaryFacts) -> str:
         text = _volume_sentence(facts)
     text = text.rstrip().removesuffix(".") + _owners_clause(facts.owners)
     return f"{text}."
+
+
+def trim_alert_text(value: str | None, *, max_length: int = 500) -> str | None:
+    """Cut alert text to ``max_length`` characters, ending in ``...`` when cut."""
+    if value is None or len(value) <= max_length:
+        return value
+    return value[: max_length - 3] + "..."

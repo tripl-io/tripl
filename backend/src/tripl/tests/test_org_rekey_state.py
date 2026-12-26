@@ -34,7 +34,7 @@ from sqlalchemy import select
 
 from tripl import cache, realtime
 from tripl.api import deps
-from tripl.middleware.org_context import OrgRef, bound_org
+from tripl.context import OrgRef, bound_org
 from tripl.models.data_source import DataSource, DBType
 from tripl.models.domain_enums import OrganizationRole
 from tripl.models.organization import (

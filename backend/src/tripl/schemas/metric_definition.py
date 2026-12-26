@@ -282,7 +282,7 @@ class FactOperand(BaseModel):
 
 
 # The value column a ``sql`` metric projects when ``value_column`` is None. Must
-# match ``metric_collect.SQL_VALUE_COLUMN``, the fallback the collector applies.
+# match ``core.metrics.coercion.SQL_VALUE_COLUMN``, the fallback the collector applies.
 DEFAULT_SQL_VALUE_COLUMN = "value"
 
 
@@ -320,7 +320,7 @@ class SqlConfig(BaseModel):
         its own docstring flags as "no column check". The worker's ``_collect_sql``
         then runs the FULL ``validate_select_sql``, which additionally requires
         that the outer projection textually name the time and value columns — and
-        it raises a bare ``ValueError``, not a ``ScanError``, so the failure
+        it raises a bare ``ValueError``, not a ``CollectionError``, so the failure
         reaches the user as "Scan failed due to an internal error." A save that
         returned 201 therefore produced a metric that could never collect and
         could not say why. The classic shape is a CTE finished

@@ -27,26 +27,26 @@ from tripl.worker.tasks.metrics import tasks as metrics
 
 
 def test_iter_window_chunks_splits_by_interval() -> None:
+    from tripl.core.metrics.windows import iter_window_chunks
+
     start = datetime(2026, 1, 1, 8)
     end = datetime(2026, 1, 1, 11)
     hour = timedelta(hours=1)
 
     # No chunk code → single whole-window pass (legacy behavior).
-    assert metrics._iter_window_chunks(
-        start, end, interval_delta=hour, chunk_interval_code=None
-    ) == [(start, end)]
+    assert iter_window_chunks(start, end, interval_delta=hour, chunk_interval_code=None) == [
+        (start, end)
+    ]
 
     # chunk == interval → one bucket per chunk.
-    assert metrics._iter_window_chunks(
-        start, end, interval_delta=hour, chunk_interval_code="1h"
-    ) == [
+    assert iter_window_chunks(start, end, interval_delta=hour, chunk_interval_code="1h") == [
         (datetime(2026, 1, 1, 8), datetime(2026, 1, 1, 9)),
         (datetime(2026, 1, 1, 9), datetime(2026, 1, 1, 10)),
         (datetime(2026, 1, 1, 10), datetime(2026, 1, 1, 11)),
     ]
 
     # chunk coarser than interval → many buckets per chunk, trailing chunk clipped.
-    assert metrics._iter_window_chunks(
+    assert iter_window_chunks(
         datetime(2026, 1, 1, 0),
         datetime(2026, 1, 2, 5),
         interval_delta=hour,
@@ -57,7 +57,7 @@ def test_iter_window_chunks_splits_by_interval() -> None:
     ]
 
     # chunk finer than interval is clamped to one bucket (never below a bucket).
-    assert metrics._iter_window_chunks(
+    assert iter_window_chunks(
         start,
         datetime(2026, 1, 1, 10),
         interval_delta=hour,

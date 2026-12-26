@@ -20,11 +20,11 @@ warehouse.
   and refuses with the same message; the worker's collection
   does not call it.
 * ``preview_fact_operand`` compiles a draft ``fact`` operand's row filter with
-  the worker's OWN ``_resolve_fact_operand_query`` (fed the very config dict a
+  the collector's OWN ``resolve_fact_operand_query`` (fed the very config dict a
   save would persist) and executes the result, bounded to one row.
 * ``preview_metric_series`` is the series dry run for the two kinds that have
   no SELECT of their own: a ``fact`` draft runs one
-  ``_aggregate_fact_window`` per operand over the last closed buckets
+  ``aggregate_fact_window`` per operand over the last closed buckets
   (``fact_series_preview_window``), and an ``event_composition`` draft
   composes the already-collected event counts of one scan grid with the
   collector's ``evaluate_composition``.
@@ -42,12 +42,11 @@ import logging
 import uuid
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from fastapi import HTTPException
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import Session
 
 from tripl.core.adapters.errors import WarehouseCapabilityError
 from tripl.core.adapters.measure_validator import (
@@ -59,8 +58,38 @@ from tripl.core.adapters.measure_validator import (
     validate_measure_column,
     validate_select_sql,
 )
+from tripl.core.adapters.multi_aggregate_sql import (
+    compile_time_bucketed_multi_aggregate_sql,
+)
 from tripl.core.bucketing import floor_to_bucket, to_utc
+from tripl.core.errors import CollectionError
 from tripl.core.intervals import get_interval
+from tripl.core.metrics.coercion import (
+    DEFAULT_USER_ID_COLUMN,
+    SQL_VALUE_COLUMN,
+    coerce_bucket,
+    coerce_value,
+)
+from tripl.core.metrics.composition import evaluate_composition
+from tripl.core.metrics.fact_aggregation import (
+    SpecRegistry,
+    aggregate_fact_window,
+    collect_distinct_user_series,
+    metric_query_fetch_limit,
+)
+from tripl.core.metrics.fact_conditions import (
+    FactOperand as ResolvedFactOperand,
+)
+from tripl.core.metrics.fact_conditions import (
+    fact_operand_measure,
+    operand_from_config,
+    resolve_batch_operand,
+    resolve_fact_operand_query,
+)
+from tripl.core.metrics.windows import (
+    batch_chunk_interval_code,
+    iter_window_chunks,
+)
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import MetricComposition, MetricKind, enum_text
 from tripl.models.event_metric import EventMetric
@@ -89,10 +118,7 @@ from tripl.services.warehouse_failure import (
 )
 
 if TYPE_CHECKING:
-    # Type-only: the worker package stays out of this module's import graph,
-    # and the adapter base is only named in annotations.
     from tripl.core.adapters.base import BaseAdapter
-    from tripl.worker.tasks.metrics._fact_conditions import _FactOperand
 
 logger = logging.getLogger(__name__)
 
@@ -330,14 +356,13 @@ async def _load_project_fact_table(
 
     ``get_saved_fact_metric_sql`` walks a saved metric's operands, and an operand
     can name a fact table that is gone. That is a fact about ONE metric in the
-    batch, so it must reach the ``except (ScanError, ValueError)`` handler and come
+    batch, so it must reach the ``except (CollectionError, ValueError)`` handler and come
     back as the 422 that names the metric — not escape as a bare
     ``HTTPException(404, "Fact table not found")`` telling the client the metric
     it asked for does not exist.
 
-    A ``ValueError`` rather than a ``ScanError`` because nothing about this is a
-    warehouse failure, and because ``ValueError`` costs the module no worker
-    import. The 404 caught here can only be the fact table's own: the caller
+    A ``ValueError`` rather than a ``CollectionError`` because nothing about this is a
+    warehouse failure. The 404 caught here can only be the fact table's own: the caller
     resolved the slug before reaching this, through ``get_metric_definition``,
     which raises 404 for an unknown project itself.
     """
@@ -436,15 +461,6 @@ async def preview_sql_metric(
     value cell yields no point for that bucket — the same gap a collection
     would store. Nothing is persisted and the full SQL is never logged here.
     """
-    # Reuses the worker's bucket/value coercion so preview points match what a
-    # collection would store. Imported lazily to keep the worker stack
-    # out of module import (mirrors metric_definition_service).
-    from tripl.worker.tasks.metrics.metric_collect import (
-        SQL_VALUE_COLUMN,
-        _coerce_bucket,
-        _coerce_value,
-    )
-
     project_id = await resolve_project_id(session, slug)  # 404 for an unknown project
     # Project-scoped, not a bare id lookup. This function OPENS A CONNECTION with
     # the selected data source's credential and runs the user's free-text SELECT
@@ -512,9 +528,9 @@ async def preview_sql_metric(
     values: dict[datetime, float | None] = {}
     try:
         for row in rows:
-            bucket = _coerce_bucket(row[time_index], data.interval)
+            bucket = coerce_bucket(row[time_index], data.interval)
             cell = row[value_index]
-            values[bucket] = None if cell is None else _coerce_value(cell)
+            values[bucket] = None if cell is None else coerce_value(cell)
     except (TypeError, ValueError) as exc:
         return _error_response(_trimmed_error(exc), columns=list(columns))
 
@@ -544,12 +560,12 @@ async def preview_fact_operand(
 
     Divergence is designed out rather than tested for. The request body IS a
     :class:`FactOperand`, so ``to_config()`` produces the exact dict a save would
-    persist; that dict is parsed by the worker's own ``_operand_from_config`` and
-    compiled by the worker's own ``_resolve_fact_operand_query`` for the fact
+    persist; that dict is parsed by the collector's own ``operand_from_config`` and
+    compiled by the collector's own ``resolve_fact_operand_query`` for the fact
     table's data-source dialect. The SQL previewed here is therefore the SQL the
     collection will run — not a re-implementation of it. The measure/distinct
     column is then checked against the columns the filtered query actually
-    returned, exactly as ``_aggregate_fact_window`` does before aggregating.
+    returned, exactly as ``aggregate_fact_window`` does before aggregating.
 
     Read-only boundary: unchanged and un-weakened. Free-text filters clear
     ``validate_sql_fragment`` at the ``FactOperand`` schema boundary (no comments,
@@ -559,15 +575,6 @@ async def preview_fact_operand(
     of its own and relaxes nothing: it can only execute a string the collector
     would have executed anyway.
     """
-    # Imported lazily so the worker stack stays out of module import (same
-    # reason ``preview_sql_metric`` defers its import of the collector helpers).
-    from tripl.worker.tasks._errors import ScanError
-    from tripl.worker.tasks.metrics._fact_conditions import (
-        _fact_operand_measure,
-        _operand_from_config,
-        _resolve_fact_operand_query,
-    )
-
     # Project-scoped: 404 for an unknown project or a fact table in another one.
     fact_table = await get_fact_table(session, slug, data.fact_table_id)
     if fact_table.data_source_id is None:
@@ -578,9 +585,9 @@ async def preview_fact_operand(
 
     try:
         dialect = dialect_for_db_type(ds.db_type)
-        operand = _operand_from_config(data.to_config())
-        base_query = _resolve_fact_operand_query(fact_table, operand, dialect=dialect)
-    except (ScanError, ValueError) as exc:
+        operand = operand_from_config(data.to_config())
+        base_query = resolve_fact_operand_query(fact_table, operand, dialect=dialect)
+    except (CollectionError, ValueError) as exc:
         # Compile-time rejections (unknown named filter, unsupported operator,
         # unquotable value). tripl-authored messages — safe verbatim.
         return _fact_error_response(_trimmed_error(exc))
@@ -602,7 +609,7 @@ async def preview_fact_operand(
         return _fact_error_response(_warehouse_error_message(exc))
 
     if requires_measure(operand.aggregation):
-        measure = _fact_operand_measure(operand)
+        measure = fact_operand_measure(operand)
         if measure is None:
             return _fact_error_response(
                 f"Aggregation {operand.aggregation.value!r} requires a "
@@ -642,7 +649,7 @@ def fact_series_preview_window(interval_code: str, *, now: datetime) -> tuple[da
     """``[time_from, time_to)`` of a fact draft's series preview, on the bucket grid.
 
     Both edges sit on bucket boundaries, as the collector's windows do
-    (``_floor_to_interval``): an unaligned start would draw a first bucket
+    (``core.metrics.windows.floor_to_interval``): an unaligned start would draw a first bucket
     holding a fraction of its interval, and ``now`` as the end would draw the
     still-open bucket — neither is a value a collection would store. The span
     is ``PREVIEW_WINDOW_BUCKETS`` buckets, capped at
@@ -659,7 +666,7 @@ def fact_series_preview_window(interval_code: str, *, now: datetime) -> tuple[da
 
 
 def _run_fact_series(
-    targets: list[tuple[_FactOperand, FactTable, DataSource, SqlDialect]],
+    targets: list[tuple[ResolvedFactOperand, FactTable, DataSource, SqlDialect]],
     *,
     interval_code: str,
     time_from: datetime,
@@ -667,19 +674,16 @@ def _run_fact_series(
 ) -> list[dict[datetime, float]]:
     """Aggregate each operand over one window with the collector's guards.
 
-    Runs in a worker thread (sync warehouse drivers). Each operand gets its own
-    adapter and its own introspection of the RAW fact SQL, so the
-    measure and condition columns are checked against what the warehouse
-    returns today rather than what was recorded when the table was saved.
+    Runs in a worker thread (sync warehouse drivers). Each operand introspects
+    the RAW fact SQL on its own adapter, so columns are checked against what the
+    warehouse returns today, not against what was recorded at save time.
     """
-    from tripl.worker.tasks.metrics.metric_collect import _aggregate_fact_window
-
     series: list[dict[datetime, float]] = []
     for operand, fact_table, ds, dialect in targets:
         adapter = _connect(ds)
         try:
             allowed_columns = {column.name for column in adapter.get_columns(fact_table.sql)}
-            values = _aggregate_fact_window(
+            values = aggregate_fact_window(
                 adapter,
                 fact_table=fact_table,
                 operand=operand,
@@ -700,15 +704,6 @@ async def _preview_fact_series(
     session: AsyncSession, slug: str, project_id: uuid.UUID, data: FactMetricDefinition
 ) -> MetricPreviewResponse:
     """Dry-run a ``fact`` draft: one bucketed aggregate per operand, then compose."""
-    from tripl.worker.analyzers.metric_composition import evaluate_composition
-    from tripl.worker.tasks._errors import ScanError
-    from tripl.worker.tasks.metrics._fact_conditions import (
-        _operand_from_config,
-        _resolve_fact_operand_query,
-    )
-
-    # The exact config dict a save would persist, parsed by the worker's own
-    # reader — the same route ``get_saved_fact_metric_sql`` takes.
     config = data.to_definition_values()["config"]
     assert isinstance(config, dict)
     is_ratio = data.composition is MetricComposition.ratio
@@ -724,11 +719,11 @@ async def _preview_fact_series(
             }
         ]
 
-    targets: list[tuple[_FactOperand, FactTable, DataSource, SqlDialect]] = []
+    targets: list[tuple[ResolvedFactOperand, FactTable, DataSource, SqlDialect]] = []
     for raw in raw_operands:
         try:
-            operand = _operand_from_config(raw)
-        except (ScanError, ValueError) as exc:
+            operand = operand_from_config(raw)
+        except (CollectionError, ValueError) as exc:
             return _error_response(_trimmed_error(exc))
         # Project-scoped: 404 for a fact table in another project.
         fact_table = await get_fact_table(session, slug, operand.fact_table_id)
@@ -737,15 +732,11 @@ async def _preview_fact_series(
                 f"Fact table {fact_table.display_name!r} has no data source bound; "
                 "bind one before previewing."
             )
-        # The credential the collector would open, fenced the way the SQL
-        # preview fences its own (``_reject_foreign_data_source`` at collection).
         ds = await load_project_data_source(session, project_id, fact_table.data_source_id)
         try:
             dialect = dialect_for_db_type(ds.db_type)
-            # Compile-time rejections (unknown named filter, unquotable value)
-            # answered here, before a connection is opened.
-            _resolve_fact_operand_query(fact_table, operand, dialect=dialect)
-        except (ScanError, ValueError) as exc:
+            resolve_fact_operand_query(fact_table, operand, dialect=dialect)
+        except (CollectionError, ValueError) as exc:
             return _error_response(_trimmed_error(exc))
         targets.append((operand, fact_table, ds, dialect))
 
@@ -759,7 +750,7 @@ async def _preview_fact_series(
             time_from=time_from,
             time_to=time_to,
         )
-    except ScanError as exc:
+    except CollectionError as exc:
         # tripl-authored: a measure or condition column the query no longer
         # returns, a truncated window.
         return _error_response(_trimmed_error(exc))
@@ -812,25 +803,6 @@ async def _read_event_series_window(
     return {to_utc(bucket): float(count) for bucket, count in rows}
 
 
-class _PreloadedDataSourceSession:
-    """Answers the one ``Session.get`` ``_collect_distinct_user_series`` makes.
-
-    That collector takes a sync ``Session`` only to load the scan's data source.
-    The request path has an async session and must not run a warehouse driver on
-    the event loop, so the source is loaded (and project-fenced) up front and
-    handed over through this stand-in; the collector itself runs unchanged in a
-    worker thread.
-    """
-
-    def __init__(self, data_source: DataSource) -> None:
-        self._data_source = data_source
-
-    def get(self, model: type[object], ident: object) -> object | None:
-        if model is DataSource and ident == self._data_source.id:
-            return self._data_source
-        return None
-
-
 def _run_distinct_user_series(
     data_source: DataSource,
     *,
@@ -839,10 +811,8 @@ def _run_distinct_user_series(
     time_from: datetime,
     time_to: datetime,
 ) -> dict[datetime, float]:
-    from tripl.worker.tasks.metrics.metric_collect import _collect_distinct_user_series
-
-    return _collect_distinct_user_series(
-        cast("Session", _PreloadedDataSourceSession(data_source)),
+    return collect_distinct_user_series(
+        data_source,
         scan_config=scan_config,
         user_id_column=user_id_column,
         time_from=time_from,
@@ -863,9 +833,6 @@ async def _preview_event_composition_series(
     which is the collector's own query over the same bounded window.
     """
     from tripl.services.metric_definition_service import _verify_composition_refs
-    from tripl.worker.analyzers.metric_composition import evaluate_composition
-    from tripl.worker.tasks._errors import ScanError
-    from tripl.worker.tasks.metrics.metric_collect import DEFAULT_USER_ID_COLUMN
 
     # The save path's own 422 for an event or event type outside the project:
     # without it a preview would read another project's counts by id.
@@ -939,7 +906,7 @@ async def _preview_event_composition_series(
             time_from=min(numerator),
             time_to=max(numerator) + delta,
         )
-    except ScanError as exc:
+    except CollectionError as exc:
         return _error_response(_trimmed_error(exc))
     except Exception as exc:  # warehouse failures are user-facing
         logger.exception("Distinct-user preview failed for scan config %s", scan_config.id)
@@ -986,24 +953,10 @@ async def get_saved_fact_metric_sql(
     point, exactly as the batch does (``effective_manual_window``) — then invokes
     the exact adapter SQL builders used by collection, down to the row LIMIT.
     """
-    from tripl.core.adapters.multi_aggregate_sql import (
-        compile_time_bucketed_multi_aggregate_sql,
-    )
     from tripl.services.metric_definition_service import (
         _fact_collection_group,
         effective_manual_window,
         get_metric_definition,
-    )
-    from tripl.worker.tasks._errors import ScanError
-    from tripl.worker.tasks.metrics._fact_conditions import (
-        _operand_from_config,
-        _resolve_batch_operand,
-    )
-    from tripl.worker.tasks.metrics.generation import _iter_window_chunks
-    from tripl.worker.tasks.metrics.metric_collect import (
-        _batch_chunk_interval_code,
-        _SpecRegistry,
-        metric_query_fetch_limit,
     )
 
     metric = await get_metric_definition(session, slug, metric_id)
@@ -1030,7 +983,7 @@ async def get_saved_fact_metric_sql(
     saved_fact_tables: dict[uuid.UUID, FactTable] = {}
     for interval_code, raw_definitions in by_interval.items():
         definitions = sorted(raw_definitions, key=lambda definition: str(definition.id))
-        registries: dict[uuid.UUID, _SpecRegistry] = {}
+        registries: dict[uuid.UUID, SpecRegistry] = {}
         fact_tables: dict[uuid.UUID, FactTable] = {}
         data_sources: dict[uuid.UUID, DataSource] = {}
         metric_ids_by_fact: dict[uuid.UUID, set[uuid.UUID]] = {}
@@ -1073,7 +1026,7 @@ async def get_saved_fact_metric_sql(
 
             try:
                 for raw in raw_operands:
-                    operand = _operand_from_config(raw)
+                    operand = operand_from_config(raw)
                     # Metrics land in one batch precisely BECAUSE they share fact
                     # tables, so the same table is reached once per metric here. Cache
                     # it like the data sources and column types below do
@@ -1083,7 +1036,7 @@ async def get_saved_fact_metric_sql(
                     if fact_table is None:
                         # Deliberately NOT ``get_fact_table``: that raises
                         # ``HTTPException(404, "Fact table not found")``, which is
-                        # neither ``ScanError`` nor ``ValueError`` and so walks
+                        # neither ``CollectionError`` nor ``ValueError`` and so walks
                         # straight past the handler below. The client asked about a
                         # metric that exists; a bare 404 on the whole request says
                         # the metric is missing, which is a different and wrong
@@ -1117,13 +1070,13 @@ async def get_saved_fact_metric_sql(
                         column_types = _saved_fact_column_types(fact_table, data_source)
                         saved_column_types[fact_table.id] = column_types
                     allowed_columns = set(column_types)
-                    measure, filter_sql = _resolve_batch_operand(
+                    measure, filter_sql = resolve_batch_operand(
                         operand,
                         fact_table=fact_table,
                         allowed_columns=allowed_columns,
                         dialect=dialect_for_db_type(data_source.db_type),
                     )
-                    registry = registries.setdefault(fact_table.id, _SpecRegistry())
+                    registry = registries.setdefault(fact_table.id, SpecRegistry())
                     registry.register(
                         aggregation=operand.aggregation,
                         measure=measure,
@@ -1131,7 +1084,7 @@ async def get_saved_fact_metric_sql(
                     )
                     fact_tables[fact_table.id] = fact_table
                     metric_ids_by_fact.setdefault(fact_table.id, set()).add(definition.id)
-            except (ScanError, ValueError) as exc:
+            except (CollectionError, ValueError) as exc:
                 raise HTTPException(
                     status_code=422,
                     detail=f"Metric {definition.name!r} in the collection batch: {exc}",
@@ -1147,11 +1100,11 @@ async def get_saved_fact_metric_sql(
         time_from, time_to = await effective_manual_window(
             session, definitions=definitions, interval_code=interval_code
         )
-        chunks = _iter_window_chunks(
+        chunks = iter_window_chunks(
             time_from,
             time_to,
             interval_delta=get_interval(interval_code).delta,
-            chunk_interval_code=_batch_chunk_interval_code(definitions),
+            chunk_interval_code=batch_chunk_interval_code(definitions),
         )
         for chunk_from, chunk_to in chunks:
             for fact_table_id, registry in registries.items():
@@ -1179,7 +1132,7 @@ async def get_saved_fact_metric_sql(
                         column_types=column_types,
                         # The collector's fetch limit, not the ceiling: every
                         # collection call site asks for one probe row above
-                        # METRIC_QUERY_ROW_LIMIT so ``_reject_truncated_rows`` can
+                        # METRIC_QUERY_ROW_LIMIT so ``reject_truncated_rows`` can
                         # tell a full window from a cut-short one. Passing the bare
                         # ceiling here disclosed ``LIMIT 100000`` for a statement
                         # that runs ``LIMIT 100001`` — a one-character difference,

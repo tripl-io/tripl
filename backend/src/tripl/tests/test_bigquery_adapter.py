@@ -47,10 +47,9 @@ from tripl.core.adapters.bigquery import (
     BigQueryAdapter,
 )
 from tripl.core.adapters.errors import WarehouseCapabilityError
+from tripl.core.adapters.settings import MAX_SCHEMA_DATASETS, BigQuerySettings
 from tripl.models.domain_enums import MetricAggregation
 from tripl.schemas.data_source import (
-    MAX_SCHEMA_DATASETS,
-    BigQuerySettings,
     ConnectionSettingsError,
     parse_connection_settings,
 )

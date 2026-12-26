@@ -29,6 +29,11 @@ from tripl.core.analyzers._event_generator_merge import apply_event_group_rules,
 from tripl.core.analyzers.cardinality import BreakdownAnalysis, CardinalityResult
 from tripl.core.analyzers.event_plan import plan_events
 from tripl.core.analyzers.name_rules import compile_rule
+from tripl.core.analyzers.version_activation import (
+    compile_prerelease_pattern,
+    is_prerelease_version,
+    released_versions,
+)
 from tripl.core.plan_validation import (
     PlanEvent,
     PlanEventType,
@@ -44,11 +49,6 @@ from tripl.core.property_schema import PropertySchemaError, validate_property_sc
 from tripl.schemas.field_definition import FieldDefinitionCreate, FieldDefinitionUpdate
 from tripl.schemas.scan_config import EventGroupCondition, validate_prerelease_pattern
 from tripl.services.search_service import _name_format_regex, _parse_event_name
-from tripl.services.version_activation import (
-    compile_prerelease_pattern,
-    is_prerelease_version,
-    released_versions,
-)
 from tripl.tests._memory_rows import RowsAdapter
 
 #: Exponential under backtracking: every split of the run of ``a`` into ``a``
@@ -503,7 +503,7 @@ def test_released_versions_gives_a_slow_prerelease_pattern_up_once(
     # Distinct stalling versions: each would cost the whole match timeout.
     versions = [f"{STALLING_VALUE}{i}" for i in range(100)]
 
-    with caplog.at_level(logging.WARNING, logger="tripl.services.version_activation"):
+    with caplog.at_level(logging.WARNING, logger="tripl.core.analyzers.version_activation"):
         released, elapsed = _timed(lambda: released_versions(versions, prerelease_pattern=pattern))
 
     assert elapsed < BOUND_SECONDS

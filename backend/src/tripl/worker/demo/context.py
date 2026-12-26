@@ -1,4 +1,4 @@
-"""The demo recipe's version and seed, and the context its builders share.
+"""The demo recipe's seed and the context its builders share.
 
 ``DemoContext`` carries the identity (``project_id``/``branch_id``/``slug``),
 the clock (``now``), the determinism ``seed`` and the stable semantic references
@@ -12,15 +12,6 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 
-# Bumped to "5": the demo reads a real warehouse. The plan comes from the shared
-# roster (157 events instead of 18) and every observation from tripl's scan and
-# metrics replay, so a recipe-4 demo is a different product: it gets the Reset
-# banner. This string is also what ``search_embeddings._parse_fixture`` matches
-# the precomputed vector bundle against, so the bundle must be regenerated for
-# the same recipe (``scripts/generate_demo_search_embeddings.py``); until it
-# is, demos fall back to lexical search.
-DEMO_RECIPE_VERSION = "5"
-
 # Default scenario seed: the few authored timestamps (the "created" stagger)
 # derive from it. The warehouse does not: it runs on the global clock.
 DEMO_SEED = 20240711
@@ -30,9 +21,9 @@ DEMO_SEED = 20240711
 class DemoContext:
     """Mutable seeding context shared across builders and pipeline steps.
 
-    Identity + clock + seed are set up front by ``demo_service``. The ``*_ids``
-    maps are populated by earlier builders and consumed by later ones, keyed by
-    *stable semantic labels* (never random uuids).
+    Identity + clock + seed are set up front by ``worker.demo.provision``. The
+    ``*_ids`` maps are populated by earlier builders and consumed by later ones,
+    keyed by *stable semantic labels* (never random uuids).
     """
 
     project_id: uuid.UUID

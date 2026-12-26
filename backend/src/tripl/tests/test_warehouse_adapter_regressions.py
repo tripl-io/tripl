@@ -52,16 +52,16 @@ from tripl.core.adapters.snowflake import SnowflakeAdapter
 from tripl.core.adapters.snowflake_sql import Params as SnowflakeParams
 from tripl.core.adapters.trino import TrinoAdapter
 from tripl.core.bucketing import stored_bucket
+from tripl.core.metrics.fact_conditions import (
+    FactCondition,
+    FactOperand,
+    resolve_batch_operand,
+    resolve_fact_operand_query,
+)
 from tripl.models.domain_enums import MetricAggregation as MA
 from tripl.models.fact_table import FactTable
 from tripl.tests._memory_rows import RowsAdapter
 from tripl.worker.tasks.metrics import schema_drift as metrics_schema_drift
-from tripl.worker.tasks.metrics._fact_conditions import (
-    _FactCondition,
-    _FactOperand,
-    _resolve_batch_operand,
-    _resolve_fact_operand_query,
-)
 
 ANCHOR = datetime(2026, 6, 1, tzinfo=UTC)
 _REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -94,15 +94,15 @@ def _fact_table(sql: str) -> FactTable:
     )
 
 
-def _completed_operand(fact_table: FactTable) -> _FactOperand:
-    return _FactOperand(
+def _completed_operand(fact_table: FactTable) -> FactOperand:
+    return FactOperand(
         fact_table_id=fact_table.id,
         aggregation=MA.sum,
         measure_column="amount",
         distinct_column=None,
         row_filters=(),
         filter_sql=None,
-        conditions=(_FactCondition(column="status", operator="eq", value="completed"),),
+        conditions=(FactCondition(column="status", operator="eq", value="completed"),),
     )
 
 
@@ -150,8 +150,8 @@ def test_preview_path_keeps_the_fact_tables_own_where() -> None:
     """The wrapped fact SQL's inner ``WHERE`` is applied, so both paths agree."""
     fact_table = _fact_table(f"{_ORDERS_SQL} WHERE currency = 'USD'")
     operand = _completed_operand(fact_table)
-    preview_query = _resolve_fact_operand_query(fact_table, operand, dialect=_DIALECT)
-    _measure, batched_filter = _resolve_batch_operand(
+    preview_query = resolve_fact_operand_query(fact_table, operand, dialect=_DIALECT)
+    _measure, batched_filter = resolve_batch_operand(
         operand, fact_table=fact_table, allowed_columns={"amount", "status"}, dialect=_DIALECT
     )
     assert preview_query.startswith("SELECT * FROM (")
