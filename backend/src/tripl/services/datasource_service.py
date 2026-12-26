@@ -599,13 +599,6 @@ async def _refresh_main_search_indexes(session: AsyncSession, project_ids: list[
     cascade away with it can belong to several projects at once. No slug is passed
     because the data-source routes are workspace-level and carry none; the
     reindexer resolves it from the project id.
-
-    Unlike ``_alerting_destinations._reindex_main_branch``, this import is NOT
-    deferred: the cycle that helper documents (``search_service`` ->
-    ``project_service`` -> ``alerting_service``)
-    never reaches this module — nothing in ``search_service``'s import graph
-    imports ``datasource_service`` — so this can import at the top like
-    ``scan_service`` does.
     """
     for project_id in project_ids:
         try:

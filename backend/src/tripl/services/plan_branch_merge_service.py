@@ -896,8 +896,7 @@ async def merge_branch(
     # Refresh main's search index right away — the merge just rewrote main's
     # entities, and the next worker-side refresh (post-scan) or CRUD edit may be
     # far off. Best-effort: the merge is committed, so a search-index failure
-    # must never fail the merge response. Lazy import mirrors the ticket task
-    # above (avoids service-module import cycles).
+    # must never fail the merge response.
     #
     # In a session of its own. On the request's session a failed flush left it
     # waiting for a rollback (a failed statement leaves Postgres in an aborted

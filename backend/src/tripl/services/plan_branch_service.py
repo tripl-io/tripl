@@ -1,4 +1,4 @@
-"""Plan branch lifecycle: main-branch resolution, branch CRUD, deep-copy.
+"""Plan branch lifecycle: branch CRUD, deep-copy.
 
 A project's tracking plan lives on its single ``kind="main"`` PlanBranch. Creating
 a working branch deep-copies every design-time entity from main into the new branch

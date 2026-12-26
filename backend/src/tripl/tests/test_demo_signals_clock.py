@@ -81,7 +81,7 @@ async def test_a_demo_shows_an_open_signal_across_hour_and_day_boundaries(
     assert incident.end - incident.start == timedelta(hours=2)
 
     _Now.instant = BUILT_AT
-    # The build imports these lazily: load them first, so they are pinned too.
+    # The pin reaches loaded modules only: load what the build runs first.
     import tripl.core.adapters.demo_memory
     import tripl.worker.tasks.lifecycle
     import tripl.worker.tasks.metrics.tasks

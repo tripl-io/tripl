@@ -436,7 +436,7 @@ async def resolve(
                     budget=budget,
                 )
             )
-        else:  # pragma: no cover - every DocLinkKind is handled above or in docs_links
+        else:  # pragma: no cover - every DocLinkKind is handled above or by _resolve_plan
             raise ValueError(f"Unknown link kind {kind}")
     return out
 
