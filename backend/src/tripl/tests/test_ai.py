@@ -17,7 +17,7 @@ from tripl.tests._tenancy import use_public_demo
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.services import llm_service
-from tripl.services.app_settings_service import env_ai_config
+from tripl.services._app_settings_ai import env_ai_config
 from tripl.services.ai_service import _parse_describe_response, _strip_markdown_fences
 from tripl.tests._render_requests import render_request
 from tripl.services.alerting_rendering import ItemFacts

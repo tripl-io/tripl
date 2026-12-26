@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from tripl.alerting_validation import validate_email_address, validate_sender_address
 from tripl.outbound import smtp
-from tripl.services.app_settings_service import EmailConfig
+from tripl.outbound.smtp import EmailConfig
 
 TEST_SUBJECT = "tripl SMTP test"
 TEST_BODY = (

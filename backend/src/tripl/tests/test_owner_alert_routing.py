@@ -34,6 +34,7 @@ from tripl.models.audit_log import AuditLog
 from tripl.models.project import Project
 from tripl.models.project_member import ProjectMember
 from tripl.models.user import User
+from tripl.outbound.smtp import EmailConfig
 from tripl.services import alert_owner_routing, app_settings_service
 from tripl.tests._alert_owners import (
     BUCKET,
@@ -582,9 +583,7 @@ async def test_manual_notify_without_smtp_records_skipped(
 
     asked: list[uuid.UUID | None] = []
 
-    async def no_smtp(
-        _session: object, *, org_id: uuid.UUID | None
-    ) -> app_settings_service.EmailConfig:
+    async def no_smtp(_session: object, *, org_id: uuid.UUID | None) -> EmailConfig:
         asked.append(org_id)
         return _email_config(host="")
 

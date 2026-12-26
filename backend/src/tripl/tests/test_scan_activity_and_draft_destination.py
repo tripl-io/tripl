@@ -1,7 +1,6 @@
 """Seam follow-ups after the design and UX review.
 
-The draft destination test reached through ``alerting_service``, a
-catalog run's warehouse rows counted as warehouse rows in the 24h scan
+A catalog run's warehouse rows counted as warehouse rows in the 24h scan
 activity, and the demo's shadow candidate carrying samples.
 """
 
@@ -14,17 +13,8 @@ import pytest
 from httpx import AsyncClient
 
 from tripl.models.scan_job import ScanJob
-from tripl.services import _alerting_test_send, alerting_service
 from tripl.tests._signal_projects import _project_with_scan
 from tripl.tests.conftest import TestSessionLocal
-
-
-def test_alerting_service_reexports_the_draft_test_send() -> None:
-    assert (
-        alerting_service.send_draft_destination_test
-        is _alerting_test_send.send_draft_destination_test
-    )
-    assert "send_draft_destination_test" in alerting_service.__all__
 
 
 @pytest.mark.asyncio

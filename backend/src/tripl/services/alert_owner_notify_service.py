@@ -49,6 +49,7 @@ from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.models.user import User
+from tripl.outbound.smtp import EmailConfig
 from tripl.schemas.alert_owner import NotifyOwnersResponse
 from tripl.schemas.event_metric import SignalTriageScope
 from tripl.services import alert_owner_routing, app_settings_service
@@ -183,7 +184,7 @@ async def _send_all(
         now=now,
     )
     skip_reason: str | None = None
-    email_config: app_settings_service.EmailConfig | None = None
+    email_config: EmailConfig | None = None
     from_address = ""
     if project.is_demo:
         skip_reason = alert_owner_routing.DEMO_PROJECT_SKIPPED

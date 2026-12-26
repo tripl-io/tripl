@@ -27,7 +27,7 @@ from tripl.services import (
     llm_service,
     org_settings_service,
 )
-from tripl.services.app_settings_service import AiConfig
+from tripl.services._app_settings_ai import AiConfig
 
 ORG_AI_URL = "https://llm.acme.example.com/v1"
 ORG_EMBED_URL = "https://embed.acme.example.com/v1"

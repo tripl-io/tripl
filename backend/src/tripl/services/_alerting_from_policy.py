@@ -18,7 +18,7 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl import tenancy
-from tripl.services import app_settings_service
+from tripl.services import _app_settings_email, app_settings_service
 
 FROM_NEEDS_OWN_RELAY = (
     "A custom From address is used only when this organization sends through its "
@@ -35,6 +35,6 @@ async def assert_from_override_allowed(
         return
     if org_id is not None:
         resolved = await app_settings_service.resolve_for_org(session, org_id)
-        if resolved.org_scope is not None and app_settings_service.relay_is_scope_owned(resolved):
+        if resolved.org_scope is not None and _app_settings_email.relay_is_scope_owned(resolved):
             return
     raise HTTPException(status_code=422, detail=FROM_NEEDS_OWN_RELAY)

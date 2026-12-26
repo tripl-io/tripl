@@ -57,6 +57,7 @@ from tripl.models.user_notification_prefs import (
     EmailMode,
     UserNotificationPrefs,
 )
+from tripl.outbound.smtp import EmailConfig
 from tripl.services import alert_owner_routing, app_settings_service
 from tripl.services.active_org_scope import project_in_active_org
 from tripl.services.project_access import project_member_clause
@@ -158,9 +159,9 @@ class _OrgSenders:
 
     def __init__(self, session: Session) -> None:
         self._session = session
-        self._by_org: dict[uuid.UUID, tuple[app_settings_service.EmailConfig, str] | None] = {}
+        self._by_org: dict[uuid.UUID, tuple[EmailConfig, str] | None] = {}
 
-    def for_org(self, org_id: uuid.UUID) -> tuple[app_settings_service.EmailConfig, str] | None:
+    def for_org(self, org_id: uuid.UUID) -> tuple[EmailConfig, str] | None:
         if org_id not in self._by_org:
             email_config = app_settings_service.get_email_config_sync(self._session, org_id=org_id)
             try:

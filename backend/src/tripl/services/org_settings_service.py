@@ -55,7 +55,14 @@ from tripl.core.google_service_account import (
 from tripl.jobs.catalog import REINDEX_ORG_SEARCH_DOCUMENTS
 from tripl.jobs.queue import enqueue_now
 from tripl.models.organization import Organization
-from tripl.services import app_settings_service, embedding_service, org_storage_csp
+from tripl.services import (
+    _app_settings_ai,
+    _app_settings_core,
+    _app_settings_sources,
+    app_settings_service,
+    embedding_service,
+    org_storage_csp,
+)
 from tripl.services._app_settings_fields import (
     AI_CHAT_FIELDS,
     EMAIL_FIELDS,
@@ -64,6 +71,7 @@ from tripl.services._app_settings_fields import (
     STORAGE_ORG_FIELDS,
     section_payload,
 )
+from tripl.services._app_settings_sources import ResolvedSettings
 from tripl.services._org_settings_merge import (
     CEILING_FIELDS,
     CREDENTIAL_GROUPS,
@@ -72,7 +80,6 @@ from tripl.services._org_settings_merge import (
     STORAGE_GROUP,
     split_list,
 )
-from tripl.services.app_settings_service import ResolvedSettings
 from tripl.services.photo_storage_service import policy_for_org
 
 logger = logging.getLogger(__name__)
@@ -203,17 +210,17 @@ class OrgSettingsView:
 
 
 async def _view(session: AsyncSession, org_id: uuid.UUID) -> OrgSettingsView:
-    operator_overrides = await app_settings_service.get_service_overrides(session)
-    scope = app_settings_service.settings_scope_for(org_id)
-    operator = app_settings_service.resolve_settings(operator_overrides, None)
+    operator_overrides = await _app_settings_core.get_service_overrides(session)
+    scope = _app_settings_core.settings_scope_for(org_id)
+    operator = _app_settings_sources.resolve_settings(operator_overrides, None)
     if scope is None:
         return OrgSettingsView(resolved=operator, inherited=operator, operator=operator)
-    org_overrides = await app_settings_service.get_org_overrides(session, scope)
+    org_overrides = await _app_settings_core.get_org_overrides(session, scope)
     return OrgSettingsView(
-        resolved=app_settings_service.resolve_settings(
+        resolved=_app_settings_sources.resolve_settings(
             operator_overrides, org_overrides, org_scope=scope
         ),
-        inherited=app_settings_service.resolve_settings(operator_overrides, {}, org_scope=scope),
+        inherited=_app_settings_sources.resolve_settings(operator_overrides, {}, org_scope=scope),
         operator=operator,
     )
 
@@ -394,15 +401,15 @@ async def _check_storage(
     own — never the server's credentials — or, self-hosted only, the local
     backend. A save that leaves the group inherited is not checked here.
     """
-    prospective = app_settings_service.apply_org_override_changes(
-        await app_settings_service.get_org_overrides(session, scope), changes
+    prospective = _app_settings_core.apply_org_override_changes(
+        await _app_settings_core.get_org_overrides(session, scope), changes
     )
     if not any(field in prospective for field in STORAGE_GROUP):
         return
     if changes.get("gcs_photo_credentials_json"):
         _check_service_account(str(changes["gcs_photo_credentials_json"]))
-    resolved = app_settings_service.resolve_settings(
-        await app_settings_service.get_service_overrides(session), prospective, org_scope=scope
+    resolved = _app_settings_sources.resolve_settings(
+        await _app_settings_core.get_service_overrides(session), prospective, org_scope=scope
     )
     values = resolved.values
     backend = str(values["photo_storage_backend"]).lower().strip()
@@ -437,13 +444,13 @@ async def validate_org_changes(
     operator's own team (and it is the operator scope, never checked here); any
     other organization is a tenant as on a hosted instance.
     """
-    operator = app_settings_service.resolve_settings(
-        await app_settings_service.get_service_overrides(session), None
+    operator = _app_settings_sources.resolve_settings(
+        await _app_settings_core.get_service_overrides(session), None
     )
     # Refuses a stored secret moving to a new origin, before anything is written
     # or any endpoint is called.
-    app_settings_service.apply_org_override_changes(
-        await app_settings_service.get_org_overrides(session, scope), changes
+    _app_settings_core.apply_org_override_changes(
+        await _app_settings_core.get_org_overrides(session, scope), changes
     )
     _check_ceilings(changes, operator)
     _check_allowed_mime(changes, operator)
@@ -472,13 +479,13 @@ async def _check_embedding_dimensions(
     config that can embed at all — a supported provider and a key — or its
     whole corpus would go ``pending`` and be chased on every tick for nothing.
     """
-    prospective = app_settings_service.apply_org_override_changes(
-        await app_settings_service.get_org_overrides(session, scope), changes
+    prospective = _app_settings_core.apply_org_override_changes(
+        await _app_settings_core.get_org_overrides(session, scope), changes
     )
-    resolved = app_settings_service.resolve_settings(
-        await app_settings_service.get_service_overrides(session), prospective, org_scope=scope
+    resolved = _app_settings_sources.resolve_settings(
+        await _app_settings_core.get_service_overrides(session), prospective, org_scope=scope
     )
-    config = app_settings_service.ai_config_for(resolved)
+    config = _app_settings_ai.ai_config_for(resolved)
     if not config.search_embeddings_enabled:
         return
     if not any(field in prospective for field in EMBEDDING_GROUP):
@@ -551,7 +558,7 @@ async def write_org_changes(
             status_code=422,
             detail="Not an organization setting: " + ", ".join(unknown),
         )
-    scope = app_settings_service.settings_scope_for(org_id)
+    scope = _app_settings_core.settings_scope_for(org_id)
     before = await embedding_identity(session, org_id) if touches_embeddings(changes) else None
     if scope is None:
         if "search_embedding_base_url" in changes:

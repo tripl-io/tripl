@@ -45,7 +45,7 @@ from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.project import Project
 from tripl.models.signal_triage import SignalTriage
 from tripl.schemas.alerting import AlertInboxGroupResponse
-from tripl.services import alerting_service, anomaly_attribution_service, signal_triage_service
+from tripl.services import _alerting_deliveries, anomaly_attribution_service, signal_triage_service
 from tripl.services._signal_verdict_read import VERDICT_ACTIONS, resolve_verdict
 from tripl.services.mentions import excerpt
 from tripl.services.project_links import project_org_slugs, qualify_project_path
@@ -614,7 +614,7 @@ async def _similar_drafts(
                 session, [project_id], min_bucket=min(key[3] for key in keys)
             )
         ).get(project_id) or TriageIndex()
-        refs = await alerting_service.incident_refs_for_signals(session, project_id, keys)
+        refs = await _alerting_deliveries.incident_refs_for_signals(session, project_id, keys)
         fallback_href = _scope_href(slug, scope)
         for key in keys:
             ref = refs.get(key)
@@ -686,7 +686,7 @@ async def gather_incident_facts(
     404s (from ``get_alert_inbox_group``) when the group has no items in the
     project.
     """
-    group = await alerting_service.get_alert_inbox_group(session, slug, correlation_group_id)
+    group = await _alerting_deliveries.get_alert_inbox_group(session, slug, correlation_group_id)
     project = await resolve_project(session, slug)
     scopes, first_bucket = await _load_scopes(session, project.id, correlation_group_id)
     first_bucket = first_bucket or to_utc(group.latest_bucket)

@@ -53,7 +53,7 @@ from tripl.schemas.event_metric import (
     SignalTriageScope,
     SignalTriageState,
 )
-from tripl.services import alerting_service
+from tripl.services import _alerting_deliveries
 from tripl.services._signal_verdict_read import (
     VerdictRecord,
     has_verdict,
@@ -245,7 +245,7 @@ async def apply_triage(
     signals: list[MetricSignalResponse],
     *,
     drop_hidden: bool,
-    refs: Mapping[SignalKey, alerting_service.SignalIncidentRef] | None = None,
+    refs: Mapping[SignalKey, _alerting_deliveries.SignalIncidentRef] | None = None,
 ) -> list[MetricSignalResponse]:
     """Copies of ``signals`` carrying their triage state, verdict and incident.
 
@@ -269,7 +269,7 @@ async def apply_triage(
         project_id
     ) or TriageIndex()
     if refs is None:
-        refs = await alerting_service.incident_refs_for_signals(
+        refs = await _alerting_deliveries.incident_refs_for_signals(
             session,
             project_id,
             (
@@ -333,7 +333,7 @@ async def uncounted_signal_keys(
         if not keys:
             continue
         index = indexes.get(project_id) or TriageIndex()
-        refs = await alerting_service.incident_refs_for_signals(session, project_id, keys)
+        refs = await _alerting_deliveries.incident_refs_for_signals(session, project_id, keys)
         left_out: set[SignalKey] = set()
         for key in keys:
             ref = refs.get(key)
@@ -398,7 +398,7 @@ async def resolve_target(
 
 async def resolve_signal(
     session: AsyncSession, slug: str, scope: SignalTriageScope
-) -> tuple[TriageTarget, alerting_service.SignalIncidentRef | None]:
+) -> tuple[TriageTarget, _alerting_deliveries.SignalIncidentRef | None]:
     """The signal ``scope`` names (404 if none) and the incident it was routed into."""
     project = await resolve_project(session, slug)
     scope_type = str(scope.scope_type)
@@ -427,7 +427,7 @@ async def resolve_signal(
         raise HTTPException(404, "Signal not found")
 
     key = signal_key(scope.scan_config_id, scope_type, scope.scope_ref, scope.bucket)
-    refs = await alerting_service.incident_refs_for_signals(session, project.id, [key])
+    refs = await _alerting_deliveries.incident_refs_for_signals(session, project.id, [key])
     target = TriageTarget(
         project=project,
         project_id=project.id,

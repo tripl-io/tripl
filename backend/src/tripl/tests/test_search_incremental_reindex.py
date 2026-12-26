@@ -23,8 +23,8 @@ from sqlalchemy import select, update
 from tripl.config import settings
 from tripl.models.search_document import SearchDocument
 from tripl.services import search_service
+from tripl.services._app_settings_ai import env_ai_config
 from tripl.services._search_documents import DOCUMENT_BUILDER_VERSION
-from tripl.services.app_settings_service import env_ai_config
 from tripl.services.embedding_service import embedding_provenance
 from tripl.tests._search_seed import _create_event_type, _create_fact_metric, _create_fact_table
 from tripl.tests.conftest import TestSessionLocal

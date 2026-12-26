@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
+from tripl.core.intervals import INTERVALS
+
 # Default freshness window for an open signal. Projects can override it via
 # ProjectAnomalySettings.recent_signal_window_hours, which reaches this module as
 # the ``recent_window`` argument below; callers that pass nothing keep this value.
@@ -30,15 +32,10 @@ RECENT_SIGNAL_WINDOW = timedelta(hours=24)
 # re-introduced copy fails loudly.
 LATEST_SCAN_STALE_INTERVALS = 3
 
-# ScanInterval enum string (e.g. "1d") -> wall-clock duration. Keyed by string so
-# this module stays a pure leaf (no model/enum import); callers pass config.interval.
-_SCAN_INTERVAL_DELTAS: dict[str, timedelta] = {
-    "15m": timedelta(minutes=15),
-    "1h": timedelta(hours=1),
-    "6h": timedelta(hours=6),
-    "1d": timedelta(days=1),
-    "1w": timedelta(weeks=1),
-}
+# ScanInterval enum string (e.g. "1d") -> wall-clock duration. Built from
+# core.intervals so this module carries no second interval table; callers pass
+# config.interval.
+_SCAN_INTERVAL_DELTAS: dict[str, timedelta] = {code: spec.delta for code, spec in INTERVALS.items()}
 
 
 def _utc_bucket(bucket: datetime) -> datetime:

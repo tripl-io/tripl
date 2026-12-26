@@ -30,9 +30,9 @@ from tripl.main import app
 from tripl.models.audit_log import AuditLog
 from tripl.models.organization import DEFAULT_ORG_ID
 from tripl.models.password_reset_token import PasswordResetToken
+from tripl.outbound.smtp import EmailConfig
 from tripl.services import account_mail, invitation_email
 from tripl.services._email_test_send import TEST_SUBJECT, send_test_email
-from tripl.services.app_settings_service import EmailConfig
 from tripl.tests.conftest import TestSessionLocal
 
 API = "/api/v1"

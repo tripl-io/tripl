@@ -42,6 +42,7 @@ from tripl.schemas.search import (
     SearchVariantGroup,
 )
 from tripl.services import app_settings_service, docs_access
+from tripl.services._app_settings_ai import AiConfig
 from tripl.services._search_document_base import BuiltDocument
 from tripl.services._search_documents import DOCUMENT_BUILDER_VERSION
 from tripl.services._search_documents import (
@@ -71,7 +72,6 @@ from tripl.services._search_query import (
 from tripl.services._search_query import (
     token_boundary_regex as _token_boundary_regex,
 )
-from tripl.services.app_settings_service import AiConfig
 from tripl.services.demo.search_embeddings import (
     apply_demo_embedding_fixture,
     load_demo_embedding_fixture,

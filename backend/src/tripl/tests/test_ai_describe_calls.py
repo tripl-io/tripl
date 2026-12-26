@@ -17,7 +17,7 @@ from tripl.models.event import Event
 from tripl.models.event_type import EventType
 from tripl.models.organization import DEFAULT_ORG_ID
 from tripl.services import ai_service, app_settings_service, llm_service
-from tripl.services.app_settings_service import AiConfig, env_ai_config
+from tripl.services._app_settings_ai import AiConfig, env_ai_config
 from tripl.tests.conftest import TestSessionLocal
 
 _SUGGEST: dict[str, tuple[Callable[..., object], type]] = {

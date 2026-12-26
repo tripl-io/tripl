@@ -12,9 +12,10 @@ import asyncio
 import logging
 from urllib.parse import urlparse
 
+from tripl.outbound.smtp import EmailConfig
 from tripl.schemas.app_settings import SettingsTestResponse
 from tripl.services import _email_test_send, llm_service
-from tripl.services.app_settings_service import AiConfig, EmailConfig
+from tripl.services._app_settings_ai import AiConfig
 
 logger = logging.getLogger(__name__)
 

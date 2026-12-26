@@ -19,7 +19,14 @@ from dataclasses import dataclass
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.outbound import smtp
-from tripl.services import app_settings_service, auth_service, email_verification_service
+from tripl.outbound.smtp import EmailConfig
+from tripl.services import (
+    _app_settings_core,
+    _app_settings_email,
+    _app_settings_runtime,
+    auth_service,
+    email_verification_service,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -28,13 +35,13 @@ logger = logging.getLogger(__name__)
 class OperatorMail:
     """The operator's relay, and the public URL the links in its mail point at."""
 
-    config: app_settings_service.EmailConfig
+    config: EmailConfig
     app_base_url: str
 
     @property
     def can_send(self) -> bool:
         """Whether a message would actually leave: see ``email_can_send``."""
-        return app_settings_service.email_can_send(self.config)
+        return _app_settings_email.email_can_send(self.config)
 
     def link(self, path: str) -> str:
         """``path`` (it starts with ``/``) on the app's public URL.
@@ -47,15 +54,15 @@ class OperatorMail:
 
 async def operator_mail(session: AsyncSession) -> OperatorMail:
     """The operator's relay and ``app_base_url``, from one read of the operator settings."""
-    overrides = await app_settings_service.get_service_overrides(session)
+    overrides = await _app_settings_core.get_service_overrides(session)
     return OperatorMail(
-        config=app_settings_service.build_email_config(overrides),
-        app_base_url=app_settings_service.build_runtime_config(overrides).app_base_url,
+        config=_app_settings_email.build_email_config(overrides),
+        app_base_url=_app_settings_runtime.build_runtime_config(overrides).app_base_url,
     )
 
 
 def send(
-    email_config: app_settings_service.EmailConfig,
+    email_config: EmailConfig,
     *,
     recipient: str,
     subject: str,
@@ -87,9 +94,7 @@ def password_reset_link(mail: OperatorMail, raw_token: str) -> str:
     return mail.link(auth_service.password_reset_path(raw_token))
 
 
-def send_password_reset(
-    *, recipient: str, reset_link: str, email_config: app_settings_service.EmailConfig
-) -> None:
+def send_password_reset(*, recipient: str, reset_link: str, email_config: EmailConfig) -> None:
     """The password reset mail. Nothing tells the requester whether it went out."""
     send(
         email_config,
@@ -107,9 +112,7 @@ def send_password_reset(
     )
 
 
-def send_verification(
-    *, recipient: str, verify_link: str, email_config: app_settings_service.EmailConfig
-) -> None:
+def send_verification(*, recipient: str, verify_link: str, email_config: EmailConfig) -> None:
     """The email verification mail. The account can ask for a new link
     (``POST /auth/verify-email/request``)."""
     send(

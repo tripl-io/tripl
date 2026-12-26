@@ -46,8 +46,8 @@ from tripl.models.event_type_owner import EventTypeOwner
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.user import User
 from tripl.outbound import smtp
+from tripl.outbound.smtp import EmailConfig
 from tripl.schemas.alert_owner import AlertOwnerNotificationResponse, AlertOwnerRef
-from tripl.services import app_settings_service
 from tripl.services.project_access import project_member_clause
 
 # Scopes that are about the whole project or a scan, never about something a
@@ -264,7 +264,7 @@ class OwnerEmailUnavailable(ValueError):
     """Owner email cannot be sent on this instance; the rows are ``skipped``."""
 
 
-def owner_email_sender(email_config: app_settings_service.EmailConfig) -> str:
+def owner_email_sender(email_config: EmailConfig) -> str:
     """The From: address owner emails go out under, or raise ``OwnerEmailUnavailable``.
 
     The instance's Default From, validated the way the email destinations
@@ -281,7 +281,7 @@ def owner_email_sender(email_config: app_settings_service.EmailConfig) -> str:
 
 
 def send_owner_email(
-    email_config: app_settings_service.EmailConfig,
+    email_config: EmailConfig,
     *,
     from_address: str,
     recipient: str,

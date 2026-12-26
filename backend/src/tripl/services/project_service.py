@@ -40,7 +40,7 @@ from tripl.schemas.project import (
     reject_reserved_slug,
 )
 from tripl.services import (
-    alerting_service,
+    _alerting_deliveries,
     demo_status,
     plan_branch_lookup,
     project_anomaly_settings_service,
@@ -289,7 +289,7 @@ async def _populate_open_incident_counts(
     if not summaries:
         return
 
-    counts = await alerting_service.count_open_incidents(session, list(summaries))
+    counts = await _alerting_deliveries.count_open_incidents(session, list(summaries))
     for project_id, count in counts.items():
         summaries[project_id].open_incident_count = count
 

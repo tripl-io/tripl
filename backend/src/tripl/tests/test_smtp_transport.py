@@ -31,8 +31,8 @@ from tripl.config import (
 )
 from tripl.models.organization import DEFAULT_ORG_ID
 from tripl.outbound import smtp
+from tripl.outbound.smtp import EmailConfig
 from tripl.schemas.app_settings import SmtpSecurity
-from tripl.services.app_settings_service import EmailConfig
 
 
 def _fake_smtplib() -> tuple[Any, list[str]]:

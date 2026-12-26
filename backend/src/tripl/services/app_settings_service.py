@@ -22,14 +22,11 @@ organization's fail CLOSED (AI and mail off; row limits re-raise) — env holds
 the operator's keys, not the organization's (critique #19). Every degradation is
 counted in ``tripl_settings_read_failures_total``.
 
-Layout: this module is the public facade. The field catalogue, the stored
-overrides, each section's config builder, the resolution and the public payload
-live in private ``_app_settings_*`` siblings. A name is re-exported here (every
-``X as X`` below is deliberate) only when this module uses it or a caller
-reaches it through this module; anything else is imported from its sibling.
-The accessors that read a scope, and every caller of a function tests patch on
-this module, stay here, so a ``monkeypatch.setattr(app_settings_service, ...)``
-still reaches them.
+Layout: this module holds the async and sync scope accessors, startup override
+application and override writes. The field catalogue, stored overrides, section
+config builders, resolution and public payload live in the ``_app_settings_*``
+siblings (and ``EmailConfig`` / ``email_sender_for`` in ``outbound.smtp``), and
+callers import those names directly from the module that defines them.
 """
 
 from __future__ import annotations
@@ -51,53 +48,46 @@ from tripl.jobs import db as jobs_db
 from tripl.models.app_setting import AI_SETTINGS_KEY, SERVICE_SETTINGS_KEY, AppSetting
 from tripl.models.project import Project
 from tripl.observability.metrics import settings_read_failures_total
-from tripl.outbound.smtp import EmailConfig as EmailConfig
-from tripl.outbound.smtp import email_sender_for as email_sender_for
-from tripl.services._app_settings_ai import AI_CONFIG_FIELDS as AI_CONFIG_FIELDS
-from tripl.services._app_settings_ai import AiConfig as AiConfig
-from tripl.services._app_settings_ai import ai_config_for as ai_config_for
-from tripl.services._app_settings_ai import disabled_ai_config as disabled_ai_config
-from tripl.services._app_settings_ai import env_ai_config as env_ai_config
-from tripl.services._app_settings_core import _ENV_BEFORE_STARTUP_APPLY as _ENV_BEFORE_STARTUP_APPLY
-from tripl.services._app_settings_core import _operator_setting as _operator_setting
-from tripl.services._app_settings_core import _org_setting as _org_setting
-from tripl.services._app_settings_core import (
-    _reject_startup_breaking_overrides as _reject_startup_breaking_overrides,
+from tripl.outbound.smtp import EmailConfig
+from tripl.services._app_settings_ai import (
+    AI_CONFIG_FIELDS,
+    AiConfig,
+    ai_config_for,
+    disabled_ai_config,
+    env_ai_config,
 )
 from tripl.services._app_settings_core import (
-    apply_org_override_changes as apply_org_override_changes,
+    _ENV_BEFORE_STARTUP_APPLY,
+    _operator_setting,
+    _org_setting,
+    _reject_startup_breaking_overrides,
+    apply_org_override_changes,
+    build_service_values,
+    get_org_overrides,
+    get_org_overrides_sync,
+    get_service_overrides,
+    get_service_overrides_sync,
+    require_operator_secrets_for_new_origins,
+    settings_scope_for,
 )
-from tripl.services._app_settings_core import build_service_values as build_service_values
-from tripl.services._app_settings_core import get_org_overrides as get_org_overrides
-from tripl.services._app_settings_core import get_org_overrides_sync as get_org_overrides_sync
-from tripl.services._app_settings_core import get_service_overrides as get_service_overrides
-from tripl.services._app_settings_core import (
-    get_service_overrides_sync as get_service_overrides_sync,
+from tripl.services._app_settings_email import (
+    _email_config_of,
+    disabled_email_config,
+    email_config_for,
+    env_email_config,
 )
-from tripl.services._app_settings_core import (
-    require_operator_secrets_for_new_origins as require_operator_secrets_for_new_origins,
+from tripl.services._app_settings_fields import (
+    EDITABLE_FIELDS,
+    SECRET_FIELDS,
+    STARTUP_APPLIED_FIELDS,
 )
-from tripl.services._app_settings_core import settings_scope_for as settings_scope_for
-from tripl.services._app_settings_email import _email_config_of as _email_config_of
-from tripl.services._app_settings_email import build_email_config as build_email_config
-from tripl.services._app_settings_email import disabled_email_config as disabled_email_config
-from tripl.services._app_settings_email import email_can_send as email_can_send
-from tripl.services._app_settings_email import email_config_for as email_config_for
-from tripl.services._app_settings_email import env_email_config as env_email_config
-from tripl.services._app_settings_email import relay_is_scope_owned as relay_is_scope_owned
-from tripl.services._app_settings_fields import EDITABLE_FIELDS as EDITABLE_FIELDS
-from tripl.services._app_settings_fields import PROMPT_DEFAULTS as PROMPT_DEFAULTS
-from tripl.services._app_settings_fields import SECRET_FIELDS as SECRET_FIELDS
-from tripl.services._app_settings_fields import STARTUP_APPLIED_FIELDS as STARTUP_APPLIED_FIELDS
-from tripl.services._app_settings_payload import (
-    service_settings_payload as service_settings_payload,
+from tripl.services._app_settings_payload import service_settings_payload
+from tripl.services._app_settings_runtime import (
+    RuntimeConfig,
+    _runtime_config_from,
+    env_runtime_config,
 )
-from tripl.services._app_settings_runtime import RuntimeConfig as RuntimeConfig
-from tripl.services._app_settings_runtime import _runtime_config_from as _runtime_config_from
-from tripl.services._app_settings_runtime import build_runtime_config as build_runtime_config
-from tripl.services._app_settings_runtime import env_runtime_config as env_runtime_config
-from tripl.services._app_settings_sources import ResolvedSettings as ResolvedSettings
-from tripl.services._app_settings_sources import resolve_settings as resolve_settings
+from tripl.services._app_settings_sources import ResolvedSettings, resolve_settings
 
 logger = logging.getLogger(__name__)
 

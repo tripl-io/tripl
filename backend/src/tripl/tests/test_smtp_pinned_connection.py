@@ -24,9 +24,10 @@ import pytest
 from tripl.config import SMTP_SECURITY_IMPLICIT_TLS, SMTP_SECURITY_STARTTLS
 from tripl.core import safe_http
 from tripl.outbound import safe_smtp, smtp
-from tripl.outbound.smtp import SMTP_TIMEOUT_SECONDS
+from tripl.outbound.smtp import SMTP_TIMEOUT_SECONDS, EmailConfig
 from tripl.services import _email_test_send, _settings_probe
-from tripl.services.app_settings_service import EmailConfig, email_config_for, resolve_settings
+from tripl.services._app_settings_email import email_config_for
+from tripl.services._app_settings_sources import resolve_settings
 from tripl.tests._tenancy import use_multi_tenant
 
 VETTED = "93.184.216.34"

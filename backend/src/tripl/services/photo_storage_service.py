@@ -36,6 +36,7 @@ from tripl import crypto
 from tripl.config import settings
 from tripl.models.photo_storage_config import PhotoStorageConfig
 from tripl.services import app_settings_service
+from tripl.services._app_settings_sources import ResolvedSettings
 from tripl.services._org_settings_merge import STORAGE_GROUP, narrow_list, split_list
 from tripl.storage import (
     PhotoStorage,
@@ -88,16 +89,14 @@ def operator_policy() -> PhotoPolicy:
     )
 
 
-def owns_storage(resolved: app_settings_service.ResolvedSettings) -> bool:
+def owns_storage(resolved: ResolvedSettings) -> bool:
     """Whether the resolution's storage group is the organization's own."""
     return resolved.org_scope is not None and any(
         resolved.sources.get(field) == "org" for field in STORAGE_GROUP
     )
 
 
-def policy_for(
-    resolved: app_settings_service.ResolvedSettings, org_id: uuid.UUID | None
-) -> PhotoPolicy:
+def policy_for(resolved: ResolvedSettings, org_id: uuid.UUID | None) -> PhotoPolicy:
     """The policy of a resolution; ``org_id`` names the key prefix owner.
 
     ``org_id`` is the project's organization even when its settings scope is

@@ -56,7 +56,7 @@ from tripl.services import (
     org_storage_csp,
     photo_storage_service,
 )
-from tripl.services.app_settings_service import resolve_settings
+from tripl.services._app_settings_sources import resolve_settings
 from tripl.storage import photo_storage
 from tripl.storage.photo_storage import (
     MissingStorageCredentials,

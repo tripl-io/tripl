@@ -26,7 +26,7 @@ from tripl.models.chart_annotation import ChartAnnotation
 from tripl.models.domain_enums import SignalTriageAction
 from tripl.models.signal_triage import SignalTriage
 from tripl.models.user import User
-from tripl.services import alerting_service, signal_triage_service
+from tripl.services import _alerting_deliveries, signal_triage_service
 from tripl.services.metrics_insights_service import get_active_signals
 from tripl.tests._members import persisted_member_user
 from tripl.tests._signal_triage import _BUCKET, _project_id, _seed
@@ -35,8 +35,8 @@ from tripl.tests.conftest import TestSessionLocal
 pytestmark = pytest.mark.asyncio
 
 
-def _open_incident() -> alerting_service.SignalIncidentRef:
-    return alerting_service.SignalIncidentRef(correlation_group_id=uuid.uuid4(), status="open")
+def _open_incident() -> _alerting_deliveries.SignalIncidentRef:
+    return _alerting_deliveries.SignalIncidentRef(correlation_group_id=uuid.uuid4(), status="open")
 
 
 async def _badge(client: AsyncClient, slug: str) -> int:
@@ -114,7 +114,7 @@ async def test_signal_routed_to_an_incident_is_refused(
         # An open incident: it carries no verdict (F01), so the signal stays counted.
         return {key: _open_incident() for key in keys}
 
-    monkeypatch.setattr(alerting_service, "incident_refs_for_signals", _routed)
+    monkeypatch.setattr(_alerting_deliveries, "incident_refs_for_signals", _routed)
     for action, extra in (("acknowledge", {}), ("mute", {"duration": "24h"})):
         resp = await client.post(f"{seeded.base}/{action}", json=seeded.event_type_scope(**extra))
         assert resp.status_code == 409, resp.text
@@ -301,7 +301,7 @@ async def test_verdict_on_a_signal_later_routed_stays_counted(
         # An open incident: it carries no verdict (F01), so the signal stays counted.
         return {key: _open_incident() for key in keys}
 
-    monkeypatch.setattr(alerting_service, "incident_refs_for_signals", _routed)
+    monkeypatch.setattr(_alerting_deliveries, "incident_refs_for_signals", _routed)
     from tripl import cache
 
     await cache.delete_prefix(cache.prefix_projects())

@@ -42,6 +42,7 @@ from tripl.models.alert_destination import AlertDestination, AlertDestinationTyp
 from tripl.models.event import Event, EventStatus
 from tripl.models.plan_branch import BranchKind, BranchStatus, PlanBranch
 from tripl.models.project import Project
+from tripl.outbound.smtp import EmailConfig
 from tripl.services import app_settings_service
 from tripl.tests._catalog_seed import add_event_type
 from tripl.tests._sqlite import add_parents_first
@@ -64,14 +65,14 @@ _SLACK_WEBHOOK = "https://hooks.slack.com/services/T00000000/B00000000/abcdefghi
 NOW = datetime.now(UTC)
 
 
-def _email_config() -> app_settings_service.EmailConfig:
+def _email_config() -> EmailConfig:
     """An instance whose SMTP settings are configured and beside the point.
 
     Every destination below carries its own ``email_from_address``, so the
     global Default From never has to be resolved here — which From: address the
     send path accepts is test_alert_send_path.py's question, not this file's.
     """
-    return app_settings_service.EmailConfig(
+    return EmailConfig(
         smtp_host="relay.example.com",
         smtp_port=587,
         smtp_username="",

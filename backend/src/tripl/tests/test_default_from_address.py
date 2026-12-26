@@ -25,9 +25,9 @@ from __future__ import annotations
 
 import pytest
 
+from tripl.outbound.smtp import EmailConfig
 from tripl.schemas.app_settings import EmailSettingsUpdate
 from tripl.services._email_test_send import send_test_email
-from tripl.services.app_settings_service import EmailConfig
 
 
 def _email_config(from_address: str) -> EmailConfig:

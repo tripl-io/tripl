@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 
 from tripl.config import settings
 from tripl.core import safe_http
-from tripl.services.app_settings_service import AiConfig
+from tripl.services._app_settings_ai import AiConfig
 
 logger = logging.getLogger(__name__)
 

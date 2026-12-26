@@ -1,7 +1,7 @@
 """Runtime section of the runtime settings: public URL and row-limit defaults.
 
-Private half of :mod:`tripl.services.app_settings_service`, which re-exports
-every name here; import from the facade.
+Sibling of :mod:`tripl.services.app_settings_service`; callers import these
+names directly from here.
 """
 
 from __future__ import annotations

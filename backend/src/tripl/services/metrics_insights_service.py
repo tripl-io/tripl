@@ -53,7 +53,7 @@ from tripl.schemas.event_metric import (
     TopMoverItem,
 )
 from tripl.services import (
-    alerting_service,
+    _alerting_deliveries,
     anomaly_attribution_service,
     signal_triage_service,
 )
@@ -489,7 +489,7 @@ async def _with_live_state(
     """
     if not signals:
         return signals
-    refs = await alerting_service.incident_refs_for_signals(
+    refs = await _alerting_deliveries.incident_refs_for_signals(
         session,
         project_id,
         (
@@ -520,7 +520,7 @@ async def _with_live_state(
 
 def _with_incident_refs(
     signals: list[MetricSignalResponse],
-    refs: Mapping[SignalKey, alerting_service.SignalIncidentRef],
+    refs: Mapping[SignalKey, _alerting_deliveries.SignalIncidentRef],
 ) -> list[MetricSignalResponse]:
     """Copies of ``signals`` naming the inbox incident each was routed into.
 

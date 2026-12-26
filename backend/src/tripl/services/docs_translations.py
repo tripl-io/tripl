@@ -52,12 +52,12 @@ from tripl.schemas.docs import (
 )
 from tripl.services import _docs_store as store
 from tripl.services import app_settings_service, audit_service, llm_service, project_lookup
+from tripl.services._app_settings_ai import AiConfig
 from tripl.services._docs_translation_rows import (
     STALE_PENDING_ERROR,
     apply_text,
     effective_status,
 )
-from tripl.services.app_settings_service import AiConfig
 from tripl.services.docs_access import (
     DocCaller,
     require_doc_writer,

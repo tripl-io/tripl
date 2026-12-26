@@ -11,7 +11,7 @@ per-bucket action, and a signal carries at most one of them.
   suppress later buckets.
 * ``false_positive`` makes detection stricter on the signal's scope through the
   same ratchet an incident marked false positive uses
-  (``alerting_service.tune_false_positive_scopes``).
+  (``_alerting_deliveries.tune_false_positive_scopes``).
 * ``tracking_bug`` / ``real_issue`` record the call and change nothing else.
 
 When the signal was routed to an incident, the incident is the source of truth:
@@ -57,7 +57,7 @@ from tripl.schemas.event_metric import (
     SignalVerdictResponse,
 )
 from tripl.schemas.metric_series import MetricSeriesPoint, MetricSeriesResponse
-from tripl.services import alerting_service, signal_triage_service
+from tripl.services import _alerting_deliveries, signal_triage_service
 from tripl.services._signal_verdict_read import (
     INCIDENT_STATUS_VERDICT,
     VERDICT_ACTIONS,
@@ -246,7 +246,7 @@ async def set_verdict(
 
     if ref is not None:
         if incident_moves:
-            await alerting_service.apply_signal_verdict_to_incident(
+            await _alerting_deliveries.apply_signal_verdict_to_incident(
                 session,
                 project_id=target.project_id,
                 correlation_group_id=ref.correlation_group_id,
@@ -255,7 +255,7 @@ async def set_verdict(
                 user_id=user_id,
             )
         elif note is not None and note != ref.note:
-            await alerting_service.apply_signal_verdict_to_incident(
+            await _alerting_deliveries.apply_signal_verdict_to_incident(
                 session,
                 project_id=target.project_id,
                 correlation_group_id=ref.correlation_group_id,
@@ -270,11 +270,11 @@ async def set_verdict(
         names = await resolve_scope_names(
             session, target.project_id, [scope], project_total_label=PROJECT_TOTAL_NAME
         )
-        await alerting_service.tune_false_positive_scopes(
+        await _alerting_deliveries.tune_false_positive_scopes(
             session,
             project_id=target.project_id,
             scopes=[
-                alerting_service.FalsePositiveScope(
+                _alerting_deliveries.FalsePositiveScope(
                     scan_config_id=target.scan_config_id,
                     scope_type=target.scope_type,
                     scope_ref=target.scope_ref,
@@ -403,7 +403,7 @@ async def clear_verdict(
     signal_triage_service._validate_scope_shape(scope, scan_config_id)
     key = signal_triage_service.signal_key(scan_config_id, scope, scope_ref, bucket)
     rows = await _verdict_rows(session, project_id, key)
-    refs = await alerting_service.incident_refs_for_signals(session, project_id, [key])
+    refs = await _alerting_deliveries.incident_refs_for_signals(session, project_id, [key])
     ref = refs.get(key)
     reopen = ref is not None and ref.status in INCIDENT_STATUS_VERDICT
     if not rows and not reopen:
@@ -423,7 +423,7 @@ async def clear_verdict(
     row_id = rows[0].id if rows else None
     await delete_verdict_rows(session, project_id, rows)
     if reopen and ref is not None:
-        await alerting_service.apply_signal_verdict_to_incident(
+        await _alerting_deliveries.apply_signal_verdict_to_incident(
             session,
             project_id=project_id,
             correlation_group_id=ref.correlation_group_id,
@@ -475,7 +475,7 @@ async def _verdicts_for_scope(
             session, [project_id], min_bucket=min(key[3] for key in keys)
         )
     ).get(project_id) or TriageIndex()
-    refs = await alerting_service.incident_refs_for_signals(session, project_id, keys)
+    refs = await _alerting_deliveries.incident_refs_for_signals(session, project_id, keys)
     if not index.verdicts and not refs:
         return {}
     names = await load_user_names(
@@ -569,7 +569,7 @@ async def verdict_state(
     index = (
         await signal_triage_service.load_triage_indexes(session, [project_id], min_bucket=key[3])
     ).get(project_id) or TriageIndex()
-    refs = await alerting_service.incident_refs_for_signals(session, project_id, [key])
+    refs = await _alerting_deliveries.incident_refs_for_signals(session, project_id, [key])
     ref = refs.get(key)
     record = index.verdicts.get(key)
     names = await load_user_names(

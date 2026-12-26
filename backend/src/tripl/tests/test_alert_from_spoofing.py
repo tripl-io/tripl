@@ -33,9 +33,10 @@ from tripl.models.project import Project
 from tripl.outbound import safe_smtp
 from tripl.outbound import smtp as smtp_transport
 from tripl.outbound.plain import ChannelTarget
-from tripl.services import _alerting_test_send, app_settings_service
+from tripl.outbound.smtp import email_sender_for
+from tripl.services import _alerting_test_send, _app_settings_email, app_settings_service
 from tripl.services._alerting_from_policy import assert_from_override_allowed
-from tripl.services.app_settings_service import email_sender_for, resolve_settings
+from tripl.services._app_settings_sources import resolve_settings
 from tripl.tests._tenancy import use_multi_tenant
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks import alerts as alerts_task
@@ -80,14 +81,14 @@ def _own_relay() -> dict[str, Any]:
 
 
 def test_operator_view_allows_the_override() -> None:
-    config = app_settings_service.email_config_for(resolve_settings(_operator(), None))
+    config = _app_settings_email.email_config_for(resolve_settings(_operator(), None))
     assert config.from_override_allowed is True
     assert email_sender_for(SPOOFED, config) == SPOOFED
 
 
 def test_an_inherited_operator_relay_ignores_the_override(hosted: None) -> None:
     resolved = resolve_settings(_operator(), {}, org_scope=INHERITING_ORG)
-    config = app_settings_service.email_config_for(resolved)
+    config = _app_settings_email.email_config_for(resolved)
     assert config.smtp_host == "operator-relay.example.com"
     assert config.from_override_allowed is False
     assert email_sender_for(SPOOFED, config) == OPERATOR_SENDER
@@ -95,7 +96,7 @@ def test_an_inherited_operator_relay_ignores_the_override(hosted: None) -> None:
 
 def test_an_own_relay_honours_the_override(hosted: None) -> None:
     resolved = resolve_settings(_operator(), _own_relay(), org_scope=OWN_RELAY_ORG)
-    config = app_settings_service.email_config_for(resolved)
+    config = _app_settings_email.email_config_for(resolved)
     assert config.smtp_host == "acme-relay.example.com"
     assert config.from_override_allowed is True
     assert email_sender_for("Acme <x@acme-own.example.com>", config) == (
@@ -104,13 +105,13 @@ def test_an_own_relay_honours_the_override(hosted: None) -> None:
 
 
 def test_no_override_uses_the_configured_sender() -> None:
-    config = app_settings_service.email_config_for(resolve_settings(_operator(), None))
+    config = _app_settings_email.email_config_for(resolve_settings(_operator(), None))
     assert email_sender_for(None, config) == OPERATOR_SENDER
     assert email_sender_for("", config) == OPERATOR_SENDER
 
 
 def test_the_disabled_config_never_allows_an_override() -> None:
-    assert app_settings_service.disabled_email_config().from_override_allowed is False
+    assert _app_settings_email.disabled_email_config().from_override_allowed is False
 
 
 @pytest.mark.parametrize(
@@ -124,8 +125,8 @@ def test_the_operators_own_host_is_not_an_own_relay(hosted: None, claimed_host: 
         org_scope=OWN_RELAY_ORG,
     )
     assert "smtp_host" in resolved.guarded_hosts
-    assert app_settings_service.relay_is_scope_owned(resolved) is False
-    config = app_settings_service._email_config_of(resolved)
+    assert _app_settings_email.relay_is_scope_owned(resolved) is False
+    config = _app_settings_email._email_config_of(resolved)
     assert config.from_override_allowed is False
     assert email_sender_for(SPOOFED, config) == OWN_SENDER
 
@@ -133,7 +134,7 @@ def test_the_operators_own_host_is_not_an_own_relay(hosted: None, claimed_host: 
 def test_a_different_host_is_still_an_own_relay(hosted: None) -> None:
     resolved = resolve_settings(_operator(), _own_relay(), org_scope=OWN_RELAY_ORG)
     assert resolved.operator_smtp_host == "operator-relay.example.com"
-    assert app_settings_service.relay_is_scope_owned(resolved) is True
+    assert _app_settings_email.relay_is_scope_owned(resolved) is True
 
 
 # ── delivery, digest and test send (sync, real resolution) ──────────────────

@@ -1,7 +1,7 @@
 """Email section of the runtime settings: the SMTP relay config and its guards.
 
-Private half of :mod:`tripl.services.app_settings_service`, which re-exports
-every name here; import from the facade.
+Sibling of :mod:`tripl.services.app_settings_service`; callers import these
+names directly from here.
 """
 
 from __future__ import annotations

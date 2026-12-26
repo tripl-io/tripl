@@ -55,6 +55,7 @@ from tripl.models.alert_owner_notification import (
 from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
+from tripl.outbound.smtp import EmailConfig
 from tripl.services import alert_owner_routing, app_settings_service
 from tripl.services.alerting_rendering import build_items_text, resolve_bucket_intervals
 from tripl.worker.registry import worker_task
@@ -300,7 +301,7 @@ def _notify_owners(session: Session, delivery_id: uuid.UUID) -> dict[str, object
     existing = _existing_rows(session, delivery_id)
 
     skip_reason: str | None = None
-    email_config: app_settings_service.EmailConfig | None = None
+    email_config: EmailConfig | None = None
     from_address = ""
     if project.is_demo:
         skip_reason = alert_owner_routing.DEMO_PROJECT_SKIPPED

@@ -25,7 +25,7 @@ from tripl.models.audit_log import AuditLog
 from tripl.models.chart_annotation import ChartAnnotation
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.user import User
-from tripl.services import _alerting_deliveries, alerting_service
+from tripl.services import _alerting_deliveries
 from tripl.tests._members import PASSWORD_HASH_PLACEHOLDER, persisted_member_user
 from tripl.tests._signal_verdicts import (
     _BUCKET,
@@ -138,14 +138,14 @@ async def test_false_positive_tunes_the_scope_through_the_shared_helper(
 ) -> None:
     seeded = await _seed(client, "verdict-fp")
     calls: list[list[Any]] = []
-    real = alerting_service.tune_false_positive_scopes
+    real = _alerting_deliveries.tune_false_positive_scopes
 
     async def _spy(session: Any, *, project_id: uuid.UUID, scopes: Any) -> int:
         scopes = list(scopes)
         calls.append(scopes)
         return await real(session, project_id=project_id, scopes=scopes)
 
-    monkeypatch.setattr(alerting_service, "tune_false_positive_scopes", _spy)
+    monkeypatch.setattr(_alerting_deliveries, "tune_false_positive_scopes", _spy)
 
     resp = await client.post(seeded.verdict_url, json=seeded.event_scope(verdict="false_positive"))
     assert resp.status_code == 200, resp.text

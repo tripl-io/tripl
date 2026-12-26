@@ -15,7 +15,6 @@ release, never as "caused by" it.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 
 from fastapi import HTTPException
@@ -24,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.alerting_property_drift import active_property_drift_filters
 from tripl.core.drift_activity import active_drift_clauses, retention_cutoff
+from tripl.core.id_chunks import chunked
 from tripl.models.check_run import CheckRun, CheckRunCall
 from tripl.models.event import Event
 from tripl.models.event_metric_breakdown import EventMetricBreakdown
@@ -74,11 +74,6 @@ _VERDICT_RANK: dict[str, int] = {
     "unknown": 5,
 }
 _STATUS_RANK: dict[str, int] = {"live": 0, "rolling_out": 1, "prerelease": 2, "not_seen": 3}
-
-
-def _chunks[T](items: Sequence[T], size: int = _CHUNK) -> Iterable[Sequence[T]]:
-    for start in range(0, len(items), size):
-        yield items[start : start + size]
 
 
 async def _load_scans(session: AsyncSession, project_id: uuid.UUID) -> list[ScanView]:
@@ -180,7 +175,7 @@ async def list_releases(session: AsyncSession, project_id: uuid.UUID) -> Release
 
 async def _load_events(session: AsyncSession, ids: list[uuid.UUID]) -> dict[uuid.UUID, Event]:
     found: dict[uuid.UUID, Event] = {}
-    for chunk in _chunks(ids):
+    for chunk in chunked(ids, _CHUNK):
         for event in (await session.scalars(select(Event).where(Event.id.in_(chunk)))).all():
             found[event.id] = event
     return found
@@ -216,7 +211,7 @@ async def _event_counts(
     """Stored count per event and version string for one scan (every bucket summed)."""
     out: dict[uuid.UUID, dict[str, float]] = {}
     column = scan.config.app_version_column
-    for chunk in _chunks(event_ids):
+    for chunk in chunked(event_ids, _CHUNK):
         rows = await session.execute(
             select(
                 EventMetricBreakdown.event_id,
@@ -254,7 +249,7 @@ async def _contract_signals(
     now = datetime.now(UTC)
     cutoff = retention_cutoff(now)
     ids = list(events)
-    for chunk in _chunks(ids):
+    for chunk in chunked(ids, _CHUNK):
         for drift in (
             await session.scalars(
                 select(PropertyDrift)
@@ -297,7 +292,7 @@ async def _contract_signals(
     events_by_type: dict[uuid.UUID, list[uuid.UUID]] = {}
     for event in events.values():
         events_by_type.setdefault(event.event_type_id, []).append(event.id)
-    for chunk in _chunks(type_ids):
+    for chunk in chunked(type_ids, _CHUNK):
         for schema_drift in (
             await session.scalars(
                 select(SchemaDrift).where(
@@ -318,7 +313,7 @@ async def _contract_signals(
                         detected_at=schema_drift.detected_at,
                     )
                 )
-    for chunk in _chunks(ids):
+    for chunk in chunked(ids, _CHUNK):
         for call in (
             await session.scalars(
                 select(CheckRunCall)
@@ -357,7 +352,7 @@ async def _code_locations(
 ) -> dict[uuid.UUID, list[CodeLocation]]:
     """Up to ``_IN_CODE_MAX`` call sites per event in the current check runs."""
     out: dict[uuid.UUID, list[CodeLocation]] = {}
-    for chunk in _chunks(event_ids):
+    for chunk in chunked(event_ids, _CHUNK):
         calls = await session.scalars(
             select(CheckRunCall)
             .join(CheckRun, CheckRun.id == CheckRunCall.run_id)

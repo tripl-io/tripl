@@ -31,6 +31,7 @@ from tripl.schemas.app_settings import (
     TelemetryStatusResponse,
 )
 from tripl.services import (
+    _app_settings_payload,
     _settings_probe,
     app_settings_service,
     org_settings_service,
@@ -65,7 +66,7 @@ async def patch_platform_settings(
         organization_id=None,
     )
     return ServiceSettingsResponse.model_validate(
-        await app_settings_service.service_settings_payload(session, overrides)
+        await _app_settings_payload.service_settings_payload(session, overrides)
     )
 
 

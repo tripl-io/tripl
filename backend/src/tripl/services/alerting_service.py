@@ -1,12 +1,4 @@
-"""Alerting service — public API.
-
-Implementation is split across private sibling modules:
-
-* ``_alerting_destinations``  — destinations/rules CRUD, secrets, filters
-* ``_alerting_deliveries``    — deliveries listing, inbox, correlation states
-* ``_alerting_monitors``      — monitors rollup, rule mute state
-* ``_alerting_test_send``     — manual "does this channel work?" probe
-"""
+"""Alert rule simulation — replay a rule over past anomalies without sending."""
 
 from __future__ import annotations
 
@@ -36,55 +28,7 @@ from tripl.schemas.alerting import (
     AlertRuleUpdate,
     SimulatedRuleFiring,
 )
-from tripl.services._alerting_deliveries import (
-    INBOX_LOOKBACK_DAYS,
-    INBOX_MAX_SOURCE_ITEMS,
-    FalsePositiveScope,
-    InboxFilters,
-    SignalIncidentRef,
-    apply_alert_inbox_action,
-    apply_alert_inbox_bulk_action,
-    apply_signal_verdict_to_incident,
-    count_open_incidents,
-    dedupe_correlation_group_ids,
-    delivery_to_response,
-    get_alert_inbox_group,
-    get_delivery,
-    incident_refs_for_signals,
-    list_alert_inbox,
-    list_deliveries,
-    retry_delivery,
-    tune_false_positive_scopes,
-)
-from tripl.services._alerting_destinations import (
-    clear_rule_states,
-    create_destination,
-    create_rule,
-    delete_destination,
-    delete_rule,
-    destination_to_response,
-    draft_rule,
-    get_destination_response,
-    get_rule,
-    list_destinations,
-    rule_to_response,
-    update_destination,
-    update_rule,
-    validate_filters,
-)
-from tripl.services._alerting_destinations import (
-    get_destination_response as get_destination,
-)
-from tripl.services._alerting_monitors import (
-    get_monitor,
-    get_monitors_summary,
-    mute_monitor,
-    unmute_monitor,
-)
-from tripl.services._alerting_test_send import (
-    send_destination_test,
-    send_draft_destination_test,
-)
+from tripl.services._alerting_destinations import draft_rule, get_rule
 from tripl.services.alerting.candidates import (
     ReplayRows,
     build_alert_scope_names,
@@ -104,51 +48,6 @@ from tripl.services.project_lookup import resolve_project as _get_project
 # population-wide calibration; repeat the check as more rules are deployed.
 SIMULATE_NOISY_THRESHOLD = 50
 SIMULATE_MAX_DAYS = 90
-
-# Re-export everything the API router accesses via ``alerting_service.<name>``
-__all__ = [
-    "INBOX_LOOKBACK_DAYS",
-    "INBOX_MAX_SOURCE_ITEMS",
-    "SIMULATE_MAX_DAYS",
-    "SIMULATE_NOISY_THRESHOLD",
-    "FalsePositiveScope",
-    "SignalIncidentRef",
-    "apply_alert_inbox_action",
-    "apply_alert_inbox_bulk_action",
-    "apply_signal_verdict_to_incident",
-    "count_open_incidents",
-    "clear_rule_states",
-    "create_destination",
-    "create_rule",
-    "dedupe_correlation_group_ids",
-    "incident_refs_for_signals",
-    "tune_false_positive_scopes",
-    "delete_destination",
-    "delete_rule",
-    "delivery_to_response",
-    "destination_to_response",
-    "get_alert_inbox_group",
-    "get_delivery",
-    "get_destination",
-    "get_destination_response",
-    "get_monitor",
-    "get_monitors_summary",
-    "get_rule",
-    "InboxFilters",
-    "list_alert_inbox",
-    "list_deliveries",
-    "list_destinations",
-    "mute_monitor",
-    "retry_delivery",
-    "rule_to_response",
-    "send_destination_test",
-    "send_draft_destination_test",
-    "simulate_rule",
-    "unmute_monitor",
-    "update_destination",
-    "update_rule",
-    "validate_filters",
-]
 
 
 def _clears_sigma(anomaly: AlertMatchCandidate, sigma_threshold: float) -> bool:

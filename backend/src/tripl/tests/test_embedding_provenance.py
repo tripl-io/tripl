@@ -6,7 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from tripl.config import Settings, settings
-from tripl.services.app_settings_service import env_ai_config
+from tripl.services._app_settings_ai import env_ai_config
 from tripl.services.embedding_service import embedding_provenance, sanitize_embedding
 
 

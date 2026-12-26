@@ -131,9 +131,9 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob
 from tripl.services import app_settings_service
 from tripl.services._alerting_deliveries import _INBOX_GROUP_SELECT
+from tripl.services._app_settings_runtime import RuntimeConfig
 from tripl.services.alerting.candidates import build_alert_scope_names
 from tripl.services.alerting_rendering import SCOPE_SCHEMA_DRIFT
-from tripl.services.app_settings_service import RuntimeConfig
 from tripl.tests._catalog_seed import add_event
 from tripl.tests._queued_jobs import take_worker_queued
 from tripl.tests._sqlite import add_parents_first

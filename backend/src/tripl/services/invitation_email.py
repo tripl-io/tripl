@@ -18,7 +18,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.models.organization import Organization
-from tripl.services import account_mail, app_settings_service, invitation_service
+from tripl.outbound.smtp import EmailConfig
+from tripl.services import account_mail, invitation_service
 from tripl.services.first_contact import WHAT_TRIPL_IS
 
 # What tripl is, for someone who did not choose it: the invitation is often the
@@ -55,7 +56,7 @@ class InvitationMail:
     recipient: str
     organization_name: str
     link: str
-    email_config: app_settings_service.EmailConfig
+    email_config: EmailConfig
     # ``None`` when the inviter cannot be named; the text then says "You were invited".
     inviter_name: str | None = None
     # The organization role granted. An admin or an owner is invited to run

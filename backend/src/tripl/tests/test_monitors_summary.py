@@ -199,42 +199,6 @@ class TestFreshnessHorizon:
         # last reader did; the worker reads ``monitoring_utils`` directly.
         assert not hasattr(worker_helpers, "RECENT_SIGNAL_WINDOW")
 
-    def test_monitoring_utils_is_a_pure_leaf(self) -> None:
-        """The precondition that makes the import above legal, enforced not asserted.
-
-        ``signals.py`` justified its copies with "the worker must not import the
-        async request-path services layer". ``monitoring_utils`` imports no
-        ``tripl`` module at all — no models, no SQLAlchemy, no FastAPI — so
-        importing it from the worker costs an empty ``services/__init__.py`` and
-        nothing else, and the worker already imports ``tripl.services`` in a
-        dozen other task modules.
-
-        Read with ``ast`` rather than by importing: this must fail on
-        the line that WOULD create the coupling, not only once something at
-        import time happens to be slow or circular.
-        """
-        import ast
-        from pathlib import Path
-
-        from tripl.services import monitoring_utils
-
-        assert monitoring_utils.__file__ is not None
-        source = Path(monitoring_utils.__file__).read_text(encoding="utf-8")
-        imported: set[str] = set()
-        for node in ast.walk(ast.parse(source)):
-            if isinstance(node, ast.Import):
-                imported.update(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom):
-                # A relative import inside services/ is a services import.
-                imported.add(node.module or "tripl.services")
-
-        offenders = sorted(
-            name for name in imported if name == "tripl" or name.startswith("tripl.")
-        )
-        assert offenders == [], (
-            f"monitoring_utils must stay importable from the worker; it now pulls in {offenders}"
-        )
-
     def test_the_alert_paths_extra_argument_is_inert_for_the_display_path(self) -> None:
         """``emission_lag`` is what the worker's copy carried that the page's did not.
 

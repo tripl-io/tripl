@@ -14,6 +14,7 @@ from tripl.models.alert_destination import AlertDestination, AlertDestinationTyp
 from tripl.models.project import Project
 from tripl.outbound import http
 from tripl.outbound.plain import ChannelTarget, PlainMessage, send_plain_message
+from tripl.outbound.smtp import EmailConfig
 from tripl.services import app_settings_service
 from tripl.services.active_org_scope import project_in_active_org
 from tripl.services.alerting.guards import (
@@ -41,7 +42,7 @@ def _send_digest_to_destination(
     destination: AlertDestination,
     message: str,
     project: Project,
-    email_config: app_settings_service.EmailConfig,
+    email_config: EmailConfig,
     subject_title: str,
 ) -> None:
     """Send one digest message, refusing a demo project and a disabled destination first.
@@ -108,9 +109,9 @@ class _OrgEmailConfigs:
 
     def __init__(self, session: Session) -> None:
         self._session = session
-        self._by_org: dict[uuid.UUID, app_settings_service.EmailConfig] = {}
+        self._by_org: dict[uuid.UUID, EmailConfig] = {}
 
-    def for_project(self, project: Project) -> app_settings_service.EmailConfig:
+    def for_project(self, project: Project) -> EmailConfig:
         org_id = project.organization_id
         if org_id not in self._by_org:
             self._by_org[org_id] = app_settings_service.get_email_config_sync(

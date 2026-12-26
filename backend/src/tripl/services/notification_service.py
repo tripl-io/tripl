@@ -58,7 +58,7 @@ from tripl.schemas.notification import (
     NotificationPrefsUpdate,
     NotificationResponse,
 )
-from tripl.services import app_settings_service
+from tripl.services import _app_settings_email, app_settings_service
 from tripl.services._alerting_cursors import (
     decode_notification_cursor,
     encode_notification_cursor,
@@ -365,7 +365,7 @@ async def _email_available(session: AsyncSession, user: User) -> bool:
         )
     ).all()
     for org_id in org_ids:
-        if app_settings_service.email_can_send(
+        if _app_settings_email.email_can_send(
             await app_settings_service.get_email_config(session, org_id=org_id)
         ):
             return True

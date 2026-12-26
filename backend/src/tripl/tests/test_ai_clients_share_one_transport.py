@@ -17,7 +17,7 @@ import pytest
 
 from tripl.config import settings
 from tripl.services import embedding_service, llm_service
-from tripl.services.app_settings_service import AiConfig, env_ai_config
+from tripl.services._app_settings_ai import AiConfig, env_ai_config
 
 
 @dataclass

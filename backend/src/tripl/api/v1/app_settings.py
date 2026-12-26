@@ -10,7 +10,7 @@ from tripl.api.deps import (
 )
 from tripl.schemas.app_settings import AiPromptDefaultsResponse, RowLimitDefaultsResponse
 from tripl.schemas.event_photo import PhotoLimitsResponse
-from tripl.services import app_settings_service, photo_storage_service
+from tripl.services import _app_settings_fields, app_settings_service, photo_storage_service
 
 # Three reads the web app needs outside the settings pages. ``/settings`` binds no
 # organization; the two limits resolve one (``deps.legacy_settings_org_id``): the
@@ -62,4 +62,4 @@ async def get_row_limit_defaults(
 @router.get("/ai/defaults", response_model=AiPromptDefaultsResponse)
 async def get_ai_prompt_defaults(_current_user: SettingsAdminUserDep) -> AiPromptDefaultsResponse:
     """The built-in AI system prompts, for each prompt's "Restore default"."""
-    return AiPromptDefaultsResponse(**app_settings_service.PROMPT_DEFAULTS)
+    return AiPromptDefaultsResponse(**_app_settings_fields.PROMPT_DEFAULTS)

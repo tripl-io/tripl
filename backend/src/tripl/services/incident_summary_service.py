@@ -39,13 +39,13 @@ from tripl.schemas.incident_summary import (
     IncidentSummarySentence,
 )
 from tripl.services import app_settings_service, llm_service
+from tripl.services._app_settings_ai import AiConfig
 from tripl.services._incident_summary_output import (
     MAX_SENTENCES,
     RESPONSE_FORMAT,
     ValidatedSummary,
     parse_summary,
 )
-from tripl.services.app_settings_service import AiConfig
 from tripl.services.incident_summary_facts import (
     IncidentFacts,
     SummaryFact,

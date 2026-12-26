@@ -21,6 +21,7 @@ from tripl.models.variable import Variable
 from tripl.models.variable_value import VariableValue
 from tripl.schemas.search import SearchResult
 from tripl.services import _search_query, app_settings_service, search_service
+from tripl.services._app_settings_ai import AiConfig, env_ai_config
 from tripl.services._search_documents import build_documents
 from tripl.services._search_query import (
     _FULL_CONFIDENCE_SCORE,
@@ -33,7 +34,6 @@ from tripl.services._search_query import (
     _SQLITE_TITLE_PREFIX,
     identifier_form,
 )
-from tripl.services.app_settings_service import AiConfig, env_ai_config
 from tripl.services.search_service import (
     CANDIDATE_WINDOW,
     _finalize_results,

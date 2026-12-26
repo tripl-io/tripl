@@ -48,6 +48,7 @@ from tripl.outbound.pagerduty import (
     recorded_keys,
     send_pagerduty_event,
 )
+from tripl.outbound.smtp import EmailConfig, email_sender_for
 from tripl.outbound.teams import build_teams_card_message, send_teams_message
 from tripl.services import app_settings_service
 from tripl.services.active_org_scope import project_in_active_org
@@ -316,7 +317,7 @@ def _resolve_slack_webhook(destination: AlertDestination) -> str:
 def _resolve_email_context(
     session: Session,
     destination: AlertDestination,
-) -> tuple[app_settings_service.EmailConfig, list[str], str]:
+) -> tuple[EmailConfig, list[str], str]:
     """SMTP config, recipients and From: for one email destination, or raise.
 
     The relay is the destination's project's ORGANIZATION's (F20 PR9).
@@ -338,9 +339,7 @@ def _resolve_email_context(
     recipients = smtp.parse_email_recipients(recipients_csv)
     # The override only on the organization's own relay (critique #16): through
     # the operator's relay the organization's mail goes out under its sender.
-    from_address = app_settings_service.email_sender_for(
-        destination.email_from_address, email_config
-    )
+    from_address = email_sender_for(destination.email_from_address, email_config)
     if not from_address:
         raise ValueError("Email destination has no From: address and SMTP_FROM_ADDRESS is unset.")
     try:

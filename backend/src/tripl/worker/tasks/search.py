@@ -19,13 +19,13 @@ from tripl.jobs.db import _get_sync_session
 from tripl.models.project import Project
 from tripl.models.search_document import SearchDocument
 from tripl.services import app_settings_service
+from tripl.services._app_settings_ai import AiConfig
 from tripl.services._search_document_base import (
     EMBED_TEXT_MAX_CHARS,
     embed_text_for,
 )
 from tripl.services._search_documents import DOCUMENT_BUILDER_VERSION
 from tripl.services.active_org_scope import project_in_active_org
-from tripl.services.app_settings_service import AiConfig
 from tripl.services.embedding_service import can_embed, embed_texts, embedding_provenance
 from tripl.services.search_service import sanitize_embedding
 from tripl.worker.exceptions import RetryTask
