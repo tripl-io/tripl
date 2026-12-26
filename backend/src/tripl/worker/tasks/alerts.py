@@ -63,6 +63,7 @@ from tripl.services.alerting.guards import (
 from tripl.services.alerting.send_queue import MAX_DISPATCH_ATTEMPTS, STRANDED_DELIVERY_MINUTES
 from tripl.worker.exceptions import RetryTask
 from tripl.worker.registry import worker_task
+from tripl.worker.tasks import alert_owner_notify
 from tripl.worker.tasks._errors import is_transient_send_error
 from tripl.worker.tasks.alerts_digest import (
     check_deprecated_sunset_events,
@@ -508,10 +509,7 @@ def _enqueue_owner_followup(session: Session, delivery: AlertDelivery) -> None:
         project = session.get(Project, delivery.project_id)
         if project is not None and project.is_demo:
             return
-        # Deferred: alert_owner_notify imports this package's message helpers.
-        from tripl.worker.tasks.alert_owner_notify import enqueue_owner_notifications
-
-        enqueue_owner_notifications(str(delivery.id))
+        alert_owner_notify.enqueue_owner_notifications(str(delivery.id))
     except Exception:  # the delivery is sent; the follow-up is best effort
         logger.exception("Could not queue the owner follow-up for delivery %s", delivery.id)
 

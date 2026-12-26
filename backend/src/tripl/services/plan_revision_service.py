@@ -46,6 +46,7 @@ from tripl.schemas.plan_revision import (
 )
 from tripl.services._origin_pairing import pair_rows, snapshot_id, snapshot_ref
 from tripl.services._plan_diff_housekeeping import note_references
+from tripl.services.plan_branch_lookup import _begin_consistent_read
 from tripl.services.plan_changelog import build_changelog, render_markdown
 from tripl.services.plan_entity_columns import DIFF_KEYS, serialize
 from tripl.services.project_lookup import resolve_project
@@ -1432,9 +1433,6 @@ async def create_revision(
     *,
     user_id: uuid.UUID | None = None,
 ) -> PlanRevisionDetail:
-    # plan_branch_service imports this module.
-    from tripl.services.plan_branch_service import _begin_consistent_read
-
     project = await resolve_project(session, slug)
     # The request's transaction has already read at READ COMMITTED, so the
     # snapshot needs a session of its own. The commit hands the connection back

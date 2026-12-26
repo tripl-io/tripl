@@ -88,11 +88,8 @@ from tripl.services._dependency_model import (
     parse_entity_ref,
     possible_counts_by_kind,
 )
-from tripl.services.plan_branch_service import (
-    diff_branch,
-    ensure_main_branch_id,
-    resolve_branch_id,
-)
+from tripl.services.plan_branch_lookup import ensure_main_branch_id, resolve_branch_id
+from tripl.services.plan_branch_service import diff_branch
 from tripl.services.project_links import project_org_slugs
 from tripl.services.project_lookup import resolve_project_id
 

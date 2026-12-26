@@ -44,12 +44,12 @@ from tripl.services._plan_branch_three_way import plan_three_way
 from tripl.services._plan_branch_three_way_apply import apply_ops
 from tripl.services._plan_branch_three_way_model import PRESENCE_FIELD, ThreeWay
 from tripl.services.plan_branch_conflicts import is_behind, load_current_choices
-from tripl.services.plan_branch_service import (
+from tripl.services.plan_branch_lookup import (
     _CONSISTENT_READ_ISOLATION,
-    _DIFF_COUNTED_STATUSES,
     _begin_consistent_read,
     ensure_main_branch_id,
 )
+from tripl.services.plan_branch_service import _DIFF_COUNTED_STATUSES
 from tripl.services.plan_revision_service import plan_snapshot_hash
 
 # Why a branch is checked as it stands rather than merged with main.

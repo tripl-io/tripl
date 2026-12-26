@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from fastapi import HTTPException, status
 from sqlalchemy import Delete, delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
 
 from tripl import tenancy
 from tripl.auth_utils import (
@@ -37,6 +37,8 @@ from tripl.schemas.auth import (
     RegisterRequest,
 )
 from tripl.services import app_settings_service, email_verification_service
+from tripl.services._password_reset_vouch import still_vouched_for
+from tripl.services.session_lookup import get_session_by_token
 from tripl.services.step_in_expiry import close_expired_step_ins
 
 # Password-reset link lifetime. Short on purpose: a reset link is a bearer
@@ -443,32 +445,6 @@ async def authenticate_user(session: AsyncSession, data: LoginRequest) -> tuple[
     return user, session_token
 
 
-async def get_session_by_token(session: AsyncSession, session_token: str) -> UserSession | None:
-    """The live session ``session_token`` names, with its user; ``None`` when unknown or expired.
-
-    The auth dependency reads ``auth_method`` / ``sso_organization_id`` off it
-    for an organization's "SSO required" (F20).
-    """
-    statement = (
-        select(UserSession)
-        .options(selectinload(UserSession.user))
-        .where(UserSession.session_token_hash == hash_session_token(session_token))
-    )
-    db_session = await session.scalar(statement)
-    if db_session is None:
-        return None
-
-    if (
-        db_session.expires_at <= datetime.now(UTC)
-        or db_session.credential_epoch != db_session.user.credential_epoch
-    ):
-        await session.delete(db_session)
-        await session.commit()
-        return None
-
-    return db_session
-
-
 async def credential_still_live(
     session_factory: async_sessionmaker[AsyncSession],
     *,
@@ -692,20 +668,17 @@ async def confirm_password_reset(session: AsyncSession, raw_token: str, new_pass
             detail=_PASSWORD_RESET_INVALID_MESSAGE,
         )
 
-    if row.issued_by_id is not None:
+    if row.issued_by_id is not None and not await still_vouched_for(
+        session, issued_by_id=row.issued_by_id, user_id=user.id
+    ):
         # A link handed over by an owner or admin was vouched for when minted;
         # their say over the account can have ended since (removed, demoted,
         # the account promoted or in an organization they don't manage), so
-        # vouch again. Imported here: ``password_reset_links`` imports this module.
-        from tripl.services import password_reset_links
-
-        if not await password_reset_links.still_vouched_for(
-            session, issued_by_id=row.issued_by_id, user_id=user.id
-        ):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=_PASSWORD_RESET_INVALID_MESSAGE,
-            )
+        # vouch again.
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=_PASSWORD_RESET_INVALID_MESSAGE,
+        )
 
     # Locked before the re-read: two redemptions of one link cannot both pass it.
     await session.execute(select(User.id).where(User.id == user.id).with_for_update())

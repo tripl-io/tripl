@@ -48,7 +48,7 @@ from tripl.models.event import Event
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.organization import Organization
 from tripl.models.project import Project
-from tripl.services import demo_status, plan_branch_service
+from tripl.services import demo_status, plan_branch_lookup
 from tripl.worker.demo import pipeline
 from tripl.worker.demo.context import DemoContext
 
@@ -267,7 +267,7 @@ async def _fill_context(session: AsyncSession, project: Project) -> DemoContext 
     config_id = await demo_status.demo_scan_config_id(session, project.id)
     if config_id is None or project.demo_seeded_at is None:
         return None
-    branch_id = await plan_branch_service.ensure_main_branch_id(session, project.id)
+    branch_id = await plan_branch_lookup.ensure_main_branch_id(session, project.id)
     ctx = DemoContext(
         project_id=project.id,
         branch_id=branch_id,

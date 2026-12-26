@@ -32,7 +32,7 @@ from tripl.jobs.db import _get_sync_session
 from tripl.models.alert_delivery import AlertDeliveryStatus
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.organization import Organization
-from tripl.models.plan_change_delivery import PlanChangeDelivery
+from tripl.models.plan_change_delivery import CLAIM_LEASE_MINUTES, PlanChangeDelivery
 from tripl.models.project import Project
 from tripl.outbound import channels, http
 from tripl.schemas.plan_revision import PlanChangelogItem
@@ -49,8 +49,6 @@ logger = logging.getLogger(__name__)
 
 #: Sends tried before a transient error is given up on.
 MAX_ATTEMPTS = 3
-#: The lease on a claimed row, as long as an alert delivery's.
-CLAIM_LEASE_MINUTES = 15
 #: Most Markdown characters a webhook body carries.
 WEBHOOK_MARKDOWN_MAX_CHARS = 100_000
 

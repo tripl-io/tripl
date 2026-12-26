@@ -21,6 +21,10 @@ from psycopg import sql
 
 from tripl.config import settings
 from tripl.core.demo_warehouse import connection, rows, schema
+from tripl.core.demo_warehouse.provision import (
+    READER_ROLE_SETTINGS,
+    reader_reachable_session_functions,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -165,11 +169,6 @@ def _missing_reader_limits(conn: psycopg.Connection[tuple[object, ...]]) -> tupl
     reader is the operator's to configure); the revoked functions and views
     always, since ``migrate`` takes those in the demo database either way.
     """
-    from tripl.core.demo_warehouse.provision import (
-        READER_ROLE_SETTINGS,
-        reader_reachable_session_functions,
-    )
-
     reader = connection.reader_role()
     missing: tuple[str, ...] = ()
     if connection.reader_is_managed():

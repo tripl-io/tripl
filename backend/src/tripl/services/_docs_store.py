@@ -36,7 +36,7 @@ from tripl.schemas.docs import (
     DocLinkResolution,
     DocSummary,
 )
-from tripl.services import docs_links
+from tripl.services import _docs_link_targets, docs_links
 from tripl.services.docs_access import DOC_NOT_FOUND, DocAccess, DocPermission, scope_filter
 from tripl.services.docs_frontmatter import DocContentError, ParsedDoc, parse_frontmatter
 from tripl.services.docs_paths import (
@@ -285,7 +285,7 @@ async def file_response(
             if key not in seen:
                 seen.add(key)
                 refs.append(docs_links.LinkRef(link.kind, link.target, link.qualifier))
-        links = await docs_links.resolve_links(session, project, refs, user_id=viewer_id)
+        links = await _docs_link_targets.resolve_links(session, project, refs, user_id=viewer_id)
         # "Linked from": the notes linking here by id, as this reader may see them.
         linked_from = await docs_links.backlinks(
             session, project, "doc", str(doc.id), user_id=viewer_id

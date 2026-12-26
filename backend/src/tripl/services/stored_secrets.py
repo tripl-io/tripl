@@ -26,6 +26,7 @@ from cryptography.fernet import InvalidToken
 from sqlalchemy import Column, Table, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tripl import extensions
 from tripl.core.adapters.settings import SSLKEY_STORAGE_KEY
 from tripl.models import Base
 from tripl.models.app_setting import AI_SETTINGS_KEY, SERVICE_SETTINGS_KEY, TRACKER_DEFAULTS_KEY
@@ -120,10 +121,8 @@ CORE_SLOTS: tuple[SecretSlot, ...] = (
 
 def stored_secret_slots() -> tuple[SecretSlot, ...]:
     """Community's slots, then every installed extension's."""
-    from tripl.extensions import extensions
-
     slots: list[SecretSlot] = list(CORE_SLOTS)
-    for extension in extensions():
+    for extension in extensions.extensions():
         slots.extend(extension.stored_secret_slots())
     names = [slot.name for slot in slots]
     duplicated = sorted({name for name in names if names.count(name) > 1})

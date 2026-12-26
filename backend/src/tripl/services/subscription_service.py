@@ -5,11 +5,6 @@ auto-subscribe lands or rolls back with the comment / event / branch that
 caused it. Each has a sync core (``*_sync``) for worker tasks and an async
 wrapper running the same core through ``AsyncSession.run_sync``, so the API and
 the workers cannot drift.
-
-This module imports models and ``project_lookup`` only at module level: every
-service that auto-subscribes imports it, and ``_branch_counterparts`` (which
-imports ``plan_branch_service``) is pulled in lazily where an event id has to
-be canonicalised.
 """
 
 from __future__ import annotations
@@ -31,6 +26,7 @@ from tripl.models.metric_definition import MetricDefinition
 from tripl.models.plan_branch import PlanBranch
 from tripl.models.subscription import Subscription, SubscriptionEntityType, SubscriptionReason
 from tripl.schemas.notification import SubscriptionState
+from tripl.services._branch_counterparts import main_counterparts
 from tripl.services.project_lookup import resolve_project_id
 
 EntityRef = tuple[str, uuid.UUID]
@@ -320,8 +316,6 @@ async def canonical_event_id(
     ``event_comment_service.event_thread`` anchors new threads on, so watching
     an event and commenting on it agree whichever branch the page was on.
     """
-    from tripl.services._branch_counterparts import main_counterparts
-
     twins = await main_counterparts(session, project_id=project_id, events=[event])
     return twins.get(event.id, event).id
 

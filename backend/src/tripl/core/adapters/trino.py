@@ -3,10 +3,12 @@ from __future__ import annotations
 import math
 from typing import Any, override
 
+from tripl.core.adapters import trino_sql
 from tripl.core.adapters.base import ColumnInfo
 from tripl.core.adapters.dialect_sql_adapter import ValueBinder
 from tripl.core.adapters.errors import WarehouseCapabilityError
 from tripl.core.adapters.trino_expr import TrinoExpressions
+from tripl.core.adapters.trino_net import PinnedSession
 from tripl.core.adapters.trino_sql import quote_ident, quote_literal
 
 #: Trino's error name for a query that ran past ``query_max_run_time``.
@@ -114,10 +116,7 @@ class TrinoAdapter(TrinoExpressions):
     ) -> Any:
         from trino.auth import BasicAuthentication
 
-        from tripl.core.adapters.trino_net import PinnedSession
-        from tripl.core.adapters.trino_sql import import_trino
-
-        dbapi = import_trino()
+        dbapi = trino_sql.import_trino()
         timeout = self._timeout_seconds
         session_properties: dict[str, str] = {}
         if timeout is not None:

@@ -22,7 +22,7 @@ class PasswordResetToken(UUIDMixin, TimestampMixin, Base):
     ``issued_by_id`` is the owner or admin who handed the link over from the
     Members page, NULL for an emailed link or a ``tripl-admin`` one. The
     confirm vouches for the account again on their word
-    (``password_reset_links.still_vouched_for``), so a link does not outlive
+    (``_password_reset_vouch.still_vouched_for``), so a link does not outlive
     its minter's say over the account.
     """
 

@@ -15,7 +15,7 @@ from tripl.schemas.meta_field import (
     MetaFieldUpdate,
     MetaFieldUsageResponse,
 )
-from tripl.services.plan_branch_service import resolve_branch_id
+from tripl.services.plan_branch_lookup import resolve_branch_id
 from tripl.services.project_lookup import resolve_project_id
 from tripl.services.search_service import reindex_project_branch
 

@@ -30,10 +30,11 @@ from tripl.schemas.plan_branch import (
 )
 from tripl.services._plan_branch_landing import merged_status, plan_merge
 from tripl.services._plan_branch_three_way_apply import apply_ops
-from tripl.services._plan_branch_three_way_model import Slot, conflict_name
-from tripl.services.plan_branch_conflicts import (
+from tripl.services._plan_branch_three_way_model import (
+    Slot,
     _decided_keys,
     comparable_field,
+    conflict_name,
     conflicting_fields,
 )
 from tripl.services.plan_entity_columns import CONFLICT_KEYS

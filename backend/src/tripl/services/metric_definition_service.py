@@ -45,6 +45,7 @@ from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_definition import COLLECTION_STATUS_RUNNING, MetricDefinition
 from tripl.models.metric_value import MetricValue
 from tripl.models.metric_value_breakdown import MetricValueBreakdown
+from tripl.models.project import Project
 from tripl.schemas.event_metric import MetricSignalResponse
 from tripl.schemas.metric_definition import (
     EventCompositionMetricCreate,
@@ -1788,8 +1789,6 @@ async def trigger_metric_collection(
         definition.last_collection_status = COLLECTION_STATUS_RUNNING
         definition.last_collection_error = None
     await session.commit()
-
-    from tripl.models.project import Project
 
     org_id = await session.scalar(
         select(Project.organization_id).where(Project.id == collection_group[0].project_id)

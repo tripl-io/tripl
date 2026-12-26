@@ -32,7 +32,7 @@ from tripl.schemas.project import DemoCancelResponse, ProjectResponse
 from tripl.services import (
     audit_service,
     invitation_service,
-    plan_branch_service,
+    plan_branch_lookup,
     project_lookup,
     project_member_service,
     project_service,
@@ -201,7 +201,7 @@ async def create_demo_project(
     session.add(project)
     await session.flush()
     project_id = project.id
-    await plan_branch_service.ensure_main_branch_id(session, project_id)
+    await plan_branch_lookup.ensure_main_branch_id(session, project_id)
     # The creator is the demo's one member (a non-member cannot see a project),
     # so they can poll the shell, cancel it, and see a failure marker.
     if created_by is not None:
@@ -515,7 +515,7 @@ async def reset_demo_project(
         replacement = await _purge_and_recreate(
             session, project, new_id=replacement_id, created_by=creator
         )
-        await plan_branch_service.ensure_main_branch_id(session, replacement_id)
+        await plan_branch_lookup.ensure_main_branch_id(session, replacement_id)
         if creator is not None:
             await project_member_service.grant_membership(
                 session, project_id=replacement_id, user_id=creator, added_by_user_id=creator

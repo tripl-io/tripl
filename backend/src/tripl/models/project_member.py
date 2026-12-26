@@ -9,6 +9,8 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 from tripl.models.base import Base, TimestampMixin, UUIDMixin
 from tripl.models.domain_enums import ProjectMemberRole
 from tripl.models.enum_types import db_enum
+from tripl.models.organization import OrganizationMember
+from tripl.models.project import Project
 
 
 class ProjectMember(UUIDMixin, TimestampMixin, Base):
@@ -57,9 +59,6 @@ def _drop_rows_left_from_an_earlier_membership(
     Before the flush, so only rows already in the database go: a row staged
     beside the membership (an acceptance granting a project) is not yet there.
     """
-    from tripl.models.organization import OrganizationMember
-    from tripl.models.project import Project
-
     for member in session.new:
         if not isinstance(member, OrganizationMember):
             continue

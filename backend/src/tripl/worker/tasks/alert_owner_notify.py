@@ -58,6 +58,7 @@ from tripl.models.scan_config import ScanConfig
 from tripl.services import alert_owner_routing, app_settings_service
 from tripl.services.alerting_rendering import build_items_text, resolve_bucket_intervals
 from tripl.worker.registry import worker_task
+from tripl.worker.tasks.alerts_messages import load_item_facts
 
 logger = logging.getLogger(__name__)
 
@@ -123,8 +124,6 @@ def _items_text(
     The lines carry their bucket time, and the email has no window line to say
     which zone that is in, so it says so above them.
     """
-    from tripl.worker.tasks.alerts_messages import load_item_facts
-
     text = build_items_text(
         items,
         message_format=ALERT_MESSAGE_FORMAT_PLAIN,

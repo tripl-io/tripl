@@ -25,6 +25,7 @@ from tripl.alerting_matching import (
 from tripl.core.bucketing import to_utc
 from tripl.metric_monitoring import monitored_metric_criteria
 from tripl.models.metric_anomaly import MetricAnomaly
+from tripl.models.metric_definition import MetricDefinition
 from tripl.models.project_anomaly_settings import (
     DEFAULT_SIGMA_THRESHOLD,
     ProjectAnomalySettings,
@@ -211,8 +212,6 @@ async def simulate_rule(
 
     from fastapi import HTTPException
     from sqlalchemy import select
-
-    from tripl.models.metric_definition import MetricDefinition
 
     if days <= 0 or days > SIMULATE_MAX_DAYS:
         raise HTTPException(

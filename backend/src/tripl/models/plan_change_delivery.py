@@ -10,6 +10,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 from tripl.models.alert_delivery import AlertDeliveryStatus
 from tripl.models.base import Base, TimestampMixin, UUIDMixin
 
+#: The lease on a claimed row, as long as an alert delivery's.
+CLAIM_LEASE_MINUTES = 15
+
 
 class PlanChangeDelivery(UUIDMixin, TimestampMixin, Base):
     """One plan change feed message for one destination and one merge revision.

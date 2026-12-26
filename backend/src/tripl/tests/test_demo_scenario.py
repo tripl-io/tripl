@@ -26,7 +26,7 @@ from tripl.models.event_type import EventType
 from tripl.models.event_type_owner import EventTypeOwner
 from tripl.models.event_type_relation import EventTypeRelation
 from tripl.models.project import Project
-from tripl.services import plan_branch_service
+from tripl.services import plan_branch_lookup
 from tripl.services.demo_status import DEMO_RECIPE_VERSION
 from tripl.tests._demo_plan import seed_demo_content
 from tripl.tests.conftest import TestSessionLocal
@@ -169,7 +169,7 @@ async def _provision_shell(session: AsyncSession, slug: str) -> tuple[uuid.UUID,
     )
     session.add(project)
     await session.flush()
-    branch_id = await plan_branch_service.ensure_main_branch_id(session, project.id)
+    branch_id = await plan_branch_lookup.ensure_main_branch_id(session, project.id)
     await session.commit()
     return project.id, branch_id
 
@@ -190,7 +190,7 @@ async def _seed_fixture(session: AsyncSession, slug: str, *, seed: int) -> uuid.
 
 async def _plan_shape(session: AsyncSession, project_id: uuid.UUID) -> list[tuple]:
     """The main plan without project-local ids: names, statuses, first-seen stamps."""
-    main = await plan_branch_service.ensure_main_branch_id(session, project_id)
+    main = await plan_branch_lookup.ensure_main_branch_id(session, project_id)
     rows = (
         await session.execute(
             select(Event.name, Event.status, Event.created_at, Event.description).where(

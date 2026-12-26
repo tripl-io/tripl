@@ -1,8 +1,10 @@
-"""Resolving the docs catalog links beyond the plan (F24 part 2, GH #308).
+"""Resolving the docs catalog links (F24 part 2, GH #308).
 
-``docs_links`` parses every ``[[kind:target]]`` and resolves event, event type
-and field; this module resolves the rest, one query per kind:
+``docs_links`` parses every ``[[kind:target]]``; this module resolves them, one
+query per kind:
 
+* plan entities (``PLAN_KINDS``): ``event``, ``event-type`` and ``field`` against
+  the project's main plan;
 * by NAME, with up to three relink suggestions when the name is gone:
   ``variable`` (on the main plan), ``metric``, ``branch``, ``scan`` (project)
   and ``data-source`` (the sources the project may use,
@@ -35,6 +37,9 @@ from tripl.models.alert_destination import AlertDestination
 from tripl.models.alert_rule import AlertRule
 from tripl.models.data_source import DataSource
 from tripl.models.doc_file import DocFile
+from tripl.models.event import Event
+from tripl.models.event_type import EventType
+from tripl.models.field_definition import FieldDefinition
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.organization import OrganizationMember
 from tripl.models.plan_branch import PlanBranch
@@ -56,7 +61,11 @@ from tripl.services.docs_links import (
     status_of,
 )
 from tripl.services.docs_paths import DocPathError, normalize_doc_path, path_key
-from tripl.services.project_links import project_url
+from tripl.services.plan_branch_lookup import resolve_branch_id
+from tripl.services.project_links import project_org_slugs, project_url
+
+#: Plan kinds resolved by :func:`_resolve_plan`; the rest by :func:`resolve`.
+PLAN_KINDS: frozenset[str] = frozenset({"event", "event_type", "field"})
 
 
 @dataclass(frozen=True)
@@ -467,3 +476,197 @@ async def normalize_doc_links(
     for start, end, text in reversed(replacements):
         body = body[:start] + text + body[end:]
     return prefix + body
+
+
+async def resolve_links(
+    session: AsyncSession,
+    project: Project,
+    refs: Sequence[LinkRef],
+    *,
+    user_id: uuid.UUID | None = None,
+) -> list[DocLinkResolution]:
+    """Resolve each ref for the reader ``user_id``, in input order.
+
+    Event, event type and field against the project's main plan, and every other
+    kind through :func:`resolve`. A note link resolves only for a reader who may
+    see the note; ``None`` (no reader) sees ``level`` notes only. One query per
+    kind, whatever the number of refs. Relink suggestions go to the first
+    ``MAX_SUGGESTED_REFS`` broken links only (in input order), so a note full of
+    broken links costs a bounded amount per read.
+    """
+    if not refs:
+        return []
+
+    branch_id = await resolve_branch_id(session, project.id, None)
+    # Built per read, never stored: the organization goes straight into the link.
+    org_slug = (await project_org_slugs(session, [project.id])).get(project.id, "")
+    unique = list(dict.fromkeys(refs))
+    budget = SuggestionBudget()
+    resolved: dict[LinkRef, DocLinkResolution] = {}
+    plan_refs = [ref for ref in unique if ref.kind in PLAN_KINDS]
+    if plan_refs:
+        resolved.update(
+            await _resolve_plan(session, project, plan_refs, branch_id, org_slug, budget)
+        )
+    other_refs = [ref for ref in unique if ref.kind not in PLAN_KINDS]
+    if other_refs:
+        resolved.update(
+            await resolve(
+                session,
+                project,
+                other_refs,
+                branch_id=branch_id,
+                org_slug=org_slug,
+                user_id=user_id,
+                budget=budget,
+            )
+        )
+    return [resolved[ref] for ref in refs]
+
+
+async def _resolve_plan(
+    session: AsyncSession,
+    project: Project,
+    refs: Sequence[LinkRef],
+    branch_id: uuid.UUID,
+    org_slug: str,
+    budget: SuggestionBudget,
+) -> dict[LinkRef, DocLinkResolution]:
+    slug = project.slug
+    event_names = {ref.target for ref in refs if ref.kind == "event"}
+    events: dict[str, list[uuid.UUID]] = {}
+    if event_names:
+        rows = await session.execute(
+            select(Event.id, Event.name)
+            .where(
+                Event.project_id == project.id,
+                Event.branch_id == branch_id,
+                Event.name.in_(event_names),
+            )
+            .order_by(Event.name, Event.id)
+        )
+        for event_id, name in rows:
+            events.setdefault(name, []).append(event_id)
+
+    type_names = {ref.target for ref in refs if ref.kind == "event_type"} | {
+        ref.qualifier for ref in refs if ref.kind == "field" and ref.qualifier
+    }
+    types: dict[str, tuple[uuid.UUID, str]] = {}
+    if type_names:
+        type_rows = await session.execute(
+            select(EventType.id, EventType.name, EventType.display_name).where(
+                EventType.project_id == project.id,
+                EventType.branch_id == branch_id,
+                EventType.name.in_(type_names),
+            )
+        )
+        types = {name: (type_id, display) for type_id, name, display in type_rows}
+
+    field_names = {ref.target for ref in refs if ref.kind == "field"}
+    fields: dict[str, list[tuple[uuid.UUID, uuid.UUID, str]]] = {}
+    if field_names:
+        field_rows = await session.execute(
+            select(
+                FieldDefinition.id,
+                FieldDefinition.event_type_id,
+                FieldDefinition.name,
+                EventType.name,
+            )
+            .join(EventType, EventType.id == FieldDefinition.event_type_id)
+            .where(
+                EventType.project_id == project.id,
+                EventType.branch_id == branch_id,
+                FieldDefinition.name.in_(field_names),
+            )
+            .order_by(EventType.name, FieldDefinition.name)
+        )
+        for field_id, type_id, field_name, type_name in field_rows:
+            fields.setdefault(field_name, []).append((field_id, type_id, type_name))
+
+    pools = _PlanNamePools(session, project.id, branch_id)
+    out: dict[LinkRef, DocLinkResolution] = {}
+    for ref in refs:
+        entity_id: uuid.UUID | None = None
+        route: str | None = None
+        label: str | None = None
+        detail: str | None = None
+        if ref.kind == "event":
+            matches = events.get(ref.target, [])
+            candidates = len(matches)
+            if matches:
+                entity_id = matches[0]
+                route = project_url(org_slug, slug, f"/monitoring/event/{entity_id}")
+                label = ref.target
+        elif ref.kind == "event_type":
+            found = types.get(ref.target)
+            candidates = 1 if found else 0
+            if found:
+                entity_id, label = found[0], found[1] or ref.target
+                route = project_url(org_slug, slug, f"/events/{ref.target}")
+        else:
+            field_matches = [
+                match
+                for match in fields.get(ref.target, [])
+                if ref.qualifier is None or match[2] == ref.qualifier
+            ]
+            candidates = len(field_matches)
+            if field_matches:
+                entity_id = field_matches[0][0]
+                route = project_url(org_slug, slug, f"/event-types/{field_matches[0][1]}")
+                label, detail = ref.target, field_matches[0][2]
+        status = status_of(candidates)
+        suggestions: list[str] = []
+        if status == "broken" and budget.take():
+            suggestions = (await pools.names(ref, types)).closest(ref.target)
+        out[ref] = DocLinkResolution(
+            kind=ref.kind,
+            target=ref.target,
+            qualifier=ref.qualifier,
+            raw=raw_link(ref.kind, ref.target, ref.qualifier),
+            status=status,
+            route_path=route,
+            entity_id=entity_id,
+            candidates=candidates,
+            label=label,
+            detail=detail,
+            reason="not_found" if status == "broken" else None,
+            suggestions=suggestions,
+        )
+    return out
+
+
+class _PlanNamePools:
+    """The current names a broken plan link may be relinked to, loaded and indexed once per kind."""
+
+    def __init__(self, session: AsyncSession, project_id: uuid.UUID, branch_id: uuid.UUID) -> None:
+        self._session = session
+        self._project_id = project_id
+        self._branch_id = branch_id
+        self._cache: dict[tuple[str, uuid.UUID | None], NamePool] = {}
+
+    async def names(self, ref: LinkRef, types: dict[str, tuple[uuid.UUID, str]]) -> NamePool:
+        type_id = (
+            types[ref.qualifier][0] if ref.kind == "field" and ref.qualifier in types else None
+        )
+        key = (ref.kind, type_id)
+        if key not in self._cache:
+            self._cache[key] = NamePool(await self._load(ref.kind, type_id))
+        return self._cache[key]
+
+    async def _load(self, kind: str, type_id: uuid.UUID | None) -> list[str]:
+        on_main = (EventType.project_id == self._project_id, EventType.branch_id == self._branch_id)
+        if kind == "event":
+            stmt = select(Event.name).where(
+                Event.project_id == self._project_id, Event.branch_id == self._branch_id
+            )
+        elif kind == "event_type":
+            stmt = select(EventType.name).where(*on_main)
+        elif type_id is not None:
+            stmt = select(FieldDefinition.name).where(FieldDefinition.event_type_id == type_id)
+        else:
+            stmt = (
+                select(FieldDefinition.name)
+                .join(EventType, EventType.id == FieldDefinition.event_type_id)
+                .where(*on_main)
+            )
+        return list((await self._session.scalars(stmt.distinct().limit(MAX_POOL))).all())

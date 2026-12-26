@@ -57,6 +57,7 @@ from tripl.services.alerting.guards import (
     assert_rule_still_active,
 )
 from tripl.worker.registry import worker_task
+from tripl.worker.tasks import alerts, alerts_messages
 
 logger = logging.getLogger(__name__)
 
@@ -84,24 +85,6 @@ def _join_sections(texts: list[str], footer: str) -> str:
 @worker_task(SEND_ALERT_DIGEST, bind=True)
 def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object]:  # noqa: C901, PLR0915
     """Send one message per (destination, message format) for a flushed digest."""
-    from tripl.worker.tasks.alerts import (
-        _claim_delivery,
-        _enqueue_owner_followup,
-        _finish_failed,
-        _finish_sent,
-        _release_if_held,
-        _report_finished,
-        _resolve_email_context,
-        _resolve_slack_webhook,
-        _retry_later,
-    )
-    from tripl.worker.tasks.alerts_messages import (
-        _build_ai_explanation,
-        _build_email_subject,
-        _render_delivery_message,
-        build_render_request,
-    )
-
     session = _get_sync_session()
     sent_count = 0
     failed_count = 0
@@ -130,7 +113,7 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
         # before queueing it. Idempotent — the follow-up claims per owner.
         for delivery in deliveries:
             if delivery.status == AlertDeliveryStatus.sent.value:
-                _enqueue_owner_followup(session, delivery)
+                alerts._enqueue_owner_followup(session, delivery)
         if not pending:
             return {"status": "already_sent", "messages": 0, "sent": 0, "failed": 0, "skipped": 0}
 
@@ -139,7 +122,9 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
         # rather than failing the batch, since that worker owns its outcome. So
         # is one already recorded as `failed`, which the claim refuses too.
         now = datetime.now(UTC)
-        claimed = [delivery for delivery in pending if _claim_delivery(session, delivery, now=now)]
+        claimed = [
+            delivery for delivery in pending if alerts._claim_delivery(session, delivery, now=now)
+        ]
         skipped_count = len(pending) - len(claimed)
         if not claimed:
             return {
@@ -149,7 +134,9 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
                 "failed": 0,
                 "skipped": skipped_count,
             }
-        claimed = [delivery for delivery in claimed if not _release_if_held(session, delivery)]
+        claimed = [
+            delivery for delivery in claimed if not alerts._release_if_held(session, delivery)
+        ]
         if not claimed:
             return {
                 "status": "held",
@@ -194,7 +181,7 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
                 assert_destination_enabled(destination)
                 assert_rule_active(rule)
 
-                request = build_render_request(
+                request = alerts_messages.build_render_request(
                     session,
                     delivery,
                     destination=destination,
@@ -204,9 +191,9 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
                 )
                 ai_explanation: str | None = None
                 if rule.ai_explanation_enabled and not (project is not None and project.is_demo):
-                    ai_explanation = _build_ai_explanation(request, session=session)
+                    ai_explanation = alerts_messages._build_ai_explanation(request, session=session)
                 message_format = request.message_format
-                text = _render_delivery_message(
+                text = alerts_messages._render_delivery_message(
                     request, message_format, ai_explanation=ai_explanation
                 )
 
@@ -263,14 +250,14 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
                     assert_rule_still_active(rule)
                     assert_retry_still_wanted(delivery)
                 except ValueError as exc:
-                    _finish_failed(delivery, exc)
+                    alerts._finish_failed(delivery, exc)
                     inactive.append(delivery)
                     failed_count += 1
                 else:
                     active_members.append((delivery, text))
             session.commit()
             for delivery in inactive:
-                _report_finished(session, delivery)
+                alerts._report_finished(session, delivery)
             if not active_members:
                 continue
             members = active_members
@@ -295,12 +282,12 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
                 assert_destination_still_enabled(destination)
                 if destination.type == AlertDestinationType.slack:
                     channels.send_slack_message(
-                        _resolve_slack_webhook(destination),
+                        alerts._resolve_slack_webhook(destination),
                         body,
                         message_format=message_format,
                     )
                 elif destination.type == AlertDestinationType.email:
-                    email_config, recipients, from_address = _resolve_email_context(
+                    email_config, recipients, from_address = alerts._resolve_email_context(
                         session, destination
                     )
                     first_rule = session.get(AlertRule, members[0][0].rule_id)
@@ -315,7 +302,7 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
                         relay=email_config,
                         from_address=from_address,
                         recipients=recipients,
-                        subject=_build_email_subject(
+                        subject=alerts_messages._build_email_subject(
                             template=destination.email_subject_template,
                             rule=first_rule,  # type: ignore[arg-type]
                             project=session.get(Project, members[0][0].project_id),
@@ -343,14 +330,14 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
                     fresh = session.get(AlertDelivery, delivery.id)
                     if fresh is None:
                         continue
-                    if _finish_failed(fresh, exc):
+                    if alerts._finish_failed(fresh, exc):
                         waiting.append((fresh.dispatch_attempts, exc))
                         continue
                     failed.append(fresh)
                     failed_count += 1
                 session.commit()
                 for delivery in failed:
-                    _report_finished(session, delivery)
+                    alerts._report_finished(session, delivery)
                 continue
 
             # One transaction for the whole group. Committing member-by-member
@@ -359,18 +346,18 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
             # send those rules a second time.
             sent_at = datetime.now(UTC)
             for delivery, _text in members:
-                _finish_sent(session, delivery, now=sent_at)
+                alerts._finish_sent(session, delivery, now=sent_at)
                 sent_count += 1
             session.commit()
             messages += 1
             for delivery, _text in members:
-                _report_finished(session, delivery)
+                alerts._report_finished(session, delivery)
             # Owner routing (F07, #260): each sent member whose rule notifies
             # owners gets its own follow-up with that member's items — one owner
             # email per rule delivery, not one per digest message — after the
             # commit, and never able to fail the digest (the helper swallows).
             for delivery, _text in members:
-                _enqueue_owner_followup(session, delivery)
+                alerts._enqueue_owner_followup(session, delivery)
 
         # Drained only now, after every successful group has committed, so a
         # rollback here cannot touch a delivery that was actually sent.
@@ -379,17 +366,17 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
             fresh = session.get(AlertDelivery, failed_delivery.id)
             if fresh is None:
                 continue
-            retrying = _finish_failed(fresh, failure)
+            retrying = alerts._finish_failed(fresh, failure)
             session.commit()
             if retrying:
                 waiting.append((fresh.dispatch_attempts, failure))
                 continue
-            _report_finished(session, fresh)
+            alerts._report_finished(session, fresh)
             failed_count += 1
 
         if waiting:
             attempts, error = min(waiting, key=lambda member: member[0])
-            raise _retry_later(attempts, error) from error
+            raise alerts._retry_later(attempts, error) from error
         return {
             "status": "sent",
             "messages": messages,

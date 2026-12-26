@@ -20,6 +20,7 @@ from tripl.services._plan_branch_three_way_model import (
     PRESENT,
     Slot,
     _canonical,
+    _flatten_fields,
     _value,
     conflict_label,
     conflict_name,
@@ -27,7 +28,7 @@ from tripl.services._plan_branch_three_way_model import (
     entity_key,
     fields_of,
 )
-from tripl.services.plan_branch_conflicts import _flatten_fields
+from tripl.services._plan_branch_update_checks import ambiguous_main_changes
 
 # --- slotting ---------------------------------------------------------------
 
@@ -140,9 +141,6 @@ def build_slots(
             slot_of[id(olds[-1])].branch = news[-1]
             olds = olds[:-1]
         unknown.update(id(item) for item in olds)
-
-    # Local import: the checks module reads this one.
-    from tripl.services._plan_branch_update_checks import ambiguous_main_changes
 
     ambiguous_main_changes(entity_type, branch_side.ambiguous, slot_of, main_added, blockers)
 

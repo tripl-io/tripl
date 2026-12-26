@@ -39,7 +39,7 @@ from tripl.schemas.reconciliation import (
     ShadowEventListResponse,
 )
 from tripl.services import event_service
-from tripl.services.plan_branch_service import resolve_branch_id
+from tripl.services.plan_branch_lookup import resolve_branch_id
 from tripl.services.project_lookup import resolve_project_id
 from tripl.services.shadow_identity import held_by_catalog_event, scan_identity_column
 

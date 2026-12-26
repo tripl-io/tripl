@@ -39,7 +39,8 @@ from tripl.models.organization import (
     default_organization_values,
 )
 from tripl.models.plan_branch import PlanBranch
-from tripl.services._search_documents import build_documents, embed_text_for
+from tripl.services._search_document_base import embed_text_for
+from tripl.services._search_documents import build_documents
 from tripl.services.app_settings_service import env_ai_config
 from tripl.services.demo.search_embeddings import (
     DEFAULT_FIXTURE_PATH,

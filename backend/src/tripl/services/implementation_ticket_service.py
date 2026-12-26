@@ -22,7 +22,7 @@ from tripl.services.org_tracker_defaults_service import (
     resolve_jira_config,
     resolve_linear_config,
 )
-from tripl.services.plan_branch_service import resolve_branch_id
+from tripl.services.plan_branch_lookup import resolve_branch_id
 from tripl.services.project_lookup import resolve_project_id
 
 logger = logging.getLogger(__name__)
@@ -43,7 +43,7 @@ async def list_branch_tickets(
     mapping was persisted but unreachable, so a user who merged a branch had no
     way back to the Jira issue it opened.
 
-    Scoping goes through :func:`plan_branch_service.resolve_branch_id` rather
+    Scoping goes through :func:`plan_branch_lookup.resolve_branch_id` rather
     than a local ``branch.project_id == project_id`` check: it REUSES an
     existing ownership check instead of adding another one.
 

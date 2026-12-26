@@ -83,8 +83,8 @@ from tripl.schemas.plan_validation import (
     PlanValidationResponse,
     PlanValidationSummary,
 )
+from tripl.services.plan_branch_lookup import resolve_branch_id
 from tripl.services.plan_branch_merged_plan_service import MergedPlan, merged_plan
-from tripl.services.plan_branch_service import resolve_branch_id
 from tripl.services.plan_entity_columns import serialize
 from tripl.services.plan_revision_service import (
     load_revision,
