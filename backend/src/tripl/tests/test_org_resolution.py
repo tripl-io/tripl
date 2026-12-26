@@ -27,7 +27,7 @@ from tripl.models.organization import (
 )
 from tripl.models.project import Project
 from tripl.models.user import User
-from tripl.services.org_resolution import (
+from tripl.services.orgs.org_resolution import (
     ORG_NOT_FOUND,
     ORG_REQUIRED,
     resolve_request_org,

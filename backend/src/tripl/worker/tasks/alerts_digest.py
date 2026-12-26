@@ -15,12 +15,12 @@ from tripl.models.project import Project
 from tripl.outbound import http
 from tripl.outbound.plain import ChannelTarget, PlainMessage, send_plain_message
 from tripl.outbound.smtp import EmailConfig
-from tripl.services import app_settings_service
-from tripl.services.active_org_scope import project_in_active_org
 from tripl.services.alerting.guards import (
     assert_destination_still_enabled,
     assert_egress_allowed,
 )
+from tripl.services.orgs.active_org_scope import project_in_active_org
+from tripl.services.settings import app_settings_service
 from tripl.worker.registry import worker_task
 from tripl.worker.tasks.alerts_messages import (
     _build_plan_digest_message,
@@ -59,7 +59,7 @@ def _send_digest_to_destination(
     docstring no longer claims every dispatch path funnels through a send task,
     and names these two instead. The one other
     destination send that bypasses the send tasks is the **Test** button
-    (``services/_alerting_test_send.send_destination_test``), and it stays
+    (``services/alerting_test_send.send_destination_test``), and it stays
     outside this guard on purpose: it answers a question ABOUT a destination
     rather than delivering an alert, so it refuses a demo with an ``ok=False``
     explanation the operator can read instead of raising.

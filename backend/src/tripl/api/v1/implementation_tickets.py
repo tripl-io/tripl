@@ -4,7 +4,7 @@ from fastapi import APIRouter
 
 from tripl.api.deps import BranchIdDep, SessionDep
 from tripl.schemas.implementation_ticket import ImplementationTicketResponse
-from tripl.services import implementation_ticket_service
+from tripl.services.plan import implementation_ticket_service
 
 router = APIRouter(
     prefix="/projects/{slug}/branches/{branch_id}/implementation-tickets",

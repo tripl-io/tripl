@@ -77,7 +77,7 @@ from tripl.models.schema_drift import SchemaDrift
 from tripl.models.variable import Variable
 from tripl.models.variable_value_drift import VariableValueDrift
 from tripl.schemas.alerting import SimulatedRuleFiring
-from tripl.services.alerting_rendering import build_items_text, render_firing_item
+from tripl.services.alerting.alerting_rendering import build_items_text, render_firing_item
 from tripl.tests.conftest import TestSessionLocal
 
 _EVENT_NAME = "checkout:completed"

@@ -47,7 +47,7 @@ class DBType(enum.StrEnum):
 
 
 #: The demo-only types: never created by a user, and never
-#: converted to or from another type (services/datasource_service.py).
+#: converted to or from another type (services/scans/datasource_service.py).
 DEMO_DB_TYPES: frozenset[DBType] = frozenset({DBType.synthetic, DBType.demo})
 
 

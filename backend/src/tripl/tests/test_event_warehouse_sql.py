@@ -19,7 +19,10 @@ from tripl.models.event_field_value import EventFieldValue
 from tripl.models.event_type import EventType
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.scan_config import ScanConfig
-from tripl.services.event_warehouse_sql_service import NO_SCAN_REASON, build_event_warehouse_sql
+from tripl.services.events.event_warehouse_sql_service import (
+    NO_SCAN_REASON,
+    build_event_warehouse_sql,
+)
 from tripl.tests.conftest import TestSessionLocal
 
 NOW = datetime(2026, 10, 15, 12, 30, 45, tzinfo=UTC)

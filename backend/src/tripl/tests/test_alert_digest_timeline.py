@@ -45,8 +45,8 @@ from tripl.models.alert_destination import AlertDestination, AlertDestinationTyp
 from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
 from tripl.schemas.alerting import SimulatedRuleFiring
-from tripl.services import alerting_rendering as ar
-from tripl.services.alerting_rendering import render_firing_item
+from tripl.services.alerting import alerting_rendering as ar
+from tripl.services.alerting.alerting_rendering import render_firing_item
 from tripl.tests._alert_messages import _assert_strict_markdownv2
 from tripl.tests._render_requests import render_request
 from tripl.worker.tasks import alerts_messages as am
@@ -584,8 +584,8 @@ def _capture_prompt(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
         captured["user_prompt"] = user_prompt
         return "explained"
 
-    monkeypatch.setattr("tripl.services.llm_service.is_enabled", lambda *_a, **_k: True)
-    monkeypatch.setattr("tripl.services.llm_service.complete", fake_complete)
+    monkeypatch.setattr("tripl.services.ai.llm_service.is_enabled", lambda *_a, **_k: True)
+    monkeypatch.setattr("tripl.services.ai.llm_service.complete", fake_complete)
     return captured
 
 

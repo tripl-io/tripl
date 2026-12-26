@@ -35,7 +35,7 @@ from tripl.middleware.rate_limit import (
     sso_rate_limiter,
     status_rate_limiter,
 )
-from tripl.services import auth_service
+from tripl.services.accounts import auth_service
 
 STATUS = "/api/v1/auth/status"
 

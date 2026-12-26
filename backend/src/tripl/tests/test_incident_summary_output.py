@@ -5,14 +5,14 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from tripl.services._incident_summary_output import (
+from tripl.services.signals.incident_summary_facts import SummaryFact
+from tripl.services.signals.incident_summary_output import (
     MAX_SENTENCE_CHARS,
     MAX_SENTENCES,
     RESPONSE_FORMAT,
     UNKNOWN_CAUSE_TEXT,
     parse_summary,
 )
-from tripl.services.incident_summary_facts import SummaryFact
 
 FACTS = (
     SummaryFact(1, "incident", "A drop on Landing Viewed.", "/p/demo-shop/alerting?incident=x"),

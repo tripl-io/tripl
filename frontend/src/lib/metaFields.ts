@@ -24,7 +24,7 @@ const ABSOLUTE_URL = /^https?:\/\//i
 /**
  * The fixed text a template puts around `${value}`, or null when it has no
  * placeholder — same split as the backend's `strip_link_template`
- * (`services/event_service.py`), on the FIRST placeholder.
+ * (`services/events/event_service.py`), on the FIRST placeholder.
  */
 function templateAround(template: string): { prefix: string; suffix: string } | null {
   const at = template.indexOf(META_FIELD_LINK_PLACEHOLDER)

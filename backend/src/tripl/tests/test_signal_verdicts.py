@@ -25,7 +25,7 @@ from tripl.models.audit_log import AuditLog
 from tripl.models.chart_annotation import ChartAnnotation
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.user import User
-from tripl.services import _alerting_deliveries
+from tripl.services.alerting import alerting_deliveries
 from tripl.tests._members import PASSWORD_HASH_PLACEHOLDER, persisted_member_user
 from tripl.tests._signal_verdicts import (
     _BUCKET,
@@ -138,14 +138,14 @@ async def test_false_positive_tunes_the_scope_through_the_shared_helper(
 ) -> None:
     seeded = await _seed(client, "verdict-fp")
     calls: list[list[Any]] = []
-    real = _alerting_deliveries.tune_false_positive_scopes
+    real = alerting_deliveries.tune_false_positive_scopes
 
     async def _spy(session: Any, *, project_id: uuid.UUID, scopes: Any) -> int:
         scopes = list(scopes)
         calls.append(scopes)
         return await real(session, project_id=project_id, scopes=scopes)
 
-    monkeypatch.setattr(_alerting_deliveries, "tune_false_positive_scopes", _spy)
+    monkeypatch.setattr(alerting_deliveries, "tune_false_positive_scopes", _spy)
 
     resp = await client.post(seeded.verdict_url, json=seeded.event_scope(verdict="false_positive"))
     assert resp.status_code == 200, resp.text
@@ -196,14 +196,14 @@ async def test_verdict_on_a_routed_signal_writes_through_to_the_incident(
     # false_positive -> incident false_positive, tuned through the incident path,
     # which feeds the same shared helper.
     calls: list[Any] = []
-    real = _alerting_deliveries.tune_false_positive_scopes
+    real = alerting_deliveries.tune_false_positive_scopes
 
     async def _spy(session: Any, *, project_id: uuid.UUID, scopes: Any) -> int:
         scopes = list(scopes)
         calls.append(scopes)
         return await real(session, project_id=project_id, scopes=scopes)
 
-    monkeypatch.setattr(_alerting_deliveries, "tune_false_positive_scopes", _spy)
+    monkeypatch.setattr(alerting_deliveries, "tune_false_positive_scopes", _spy)
     resp = await client.post(seeded.verdict_url, json=seeded.total_scope(verdict="false_positive"))
     assert resp.status_code == 200, resp.text
     assert await _incident_status(group_id) == "false_positive"

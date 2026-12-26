@@ -18,7 +18,7 @@ from tripl.models.event_metric import EventMetric
 from tripl.models.event_metric_breakdown import EventMetricBreakdown
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_job import ScanJob, ScanJobStatus
-from tripl.services.source_freshness import DEFAULT_SETTLING
+from tripl.services.scans.source_freshness import DEFAULT_SETTLING
 from tripl.tests._fake_warehouse import FakeWarehouse
 from tripl.tests._metrics_world import _create_scan_config
 from tripl.tests._metrics_world import source_never_late as source_never_late
@@ -924,7 +924,7 @@ def test_collect_metrics_rolls_back_metric_delete_when_job_fails(
 def test_worker_lease_renewal_interval_is_below_lease_duration() -> None:
     """The supervisor renews running leases before they expire, so long replays
     never hit a broker consumer timeout or duplicate takeover while healthy."""
-    from tripl.services._app_settings_payload import _LIVE_WORKER_WINDOW
+    from tripl.services.settings.app_settings_payload import _LIVE_WORKER_WINDOW
     from tripl.worker.supervisor import SupervisorConfig
 
     config = SupervisorConfig()

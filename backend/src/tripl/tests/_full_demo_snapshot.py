@@ -31,7 +31,7 @@ from tripl.config import settings
 from tripl.database import get_session
 from tripl.main import app
 from tripl.models import Base
-from tripl.services import demo_status
+from tripl.services.demo import demo_status
 from tripl.tests._sqlite import enable_sqlite_foreign_keys
 from tripl.worker.demo import pipeline as demo_pipeline
 

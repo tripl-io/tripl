@@ -29,7 +29,8 @@ from tripl.models.organization import Organization, OrganizationMember
 from tripl.models.project import Project
 from tripl.models.project_member import ProjectMember
 from tripl.models.user import User
-from tripl.services import notification_service, project_access
+from tripl.services.notifications import notification_service
+from tripl.services.projects import project_access
 from tripl.tests._members import add_member_by_slug
 from tripl.tests._org_roles import _create_project, _project_id, _set_org_role, _user
 from tripl.tests._people import People

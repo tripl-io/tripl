@@ -22,8 +22,9 @@ from tripl.schemas.reconciliation import (
     ShadowEventListResponse,
 )
 from tripl.schemas.text_filters import FreeTextFilter
-from tripl.services import audit_service, reconciliation_service
-from tripl.services.reconciliation_service import (
+from tripl.services.audit import audit_service
+from tripl.services.events import reconciliation_service
+from tripl.services.events.reconciliation_service import (
     DeadEventArchiveRequest,
     DeadEventArchiveResponse,
     ShadowEventAcceptResult,

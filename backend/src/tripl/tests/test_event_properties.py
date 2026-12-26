@@ -11,7 +11,7 @@ from httpx import AsyncClient
 
 from tripl.models.variable import Variable
 from tripl.models.variable_value_drift import VariableValueDrift
-from tripl.services.plan_revision_service import with_snapshot_defaults
+from tripl.services.plan.plan_revision_service import with_snapshot_defaults
 from tripl.tests._event_seed import EVENT, _seed
 from tripl.tests.conftest import TestSessionLocal
 

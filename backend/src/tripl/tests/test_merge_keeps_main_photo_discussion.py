@@ -15,9 +15,9 @@ from tripl.models.event import Event
 from tripl.models.event_photo import EventPhoto
 from tripl.models.event_photo_comment import EventPhotoComment
 from tripl.models.event_type import EventType
-from tripl.services._plan_branch_merge_photos import with_discussion_of
-from tripl.services._plan_branch_three_way_model import PRESENCE_FIELD
-from tripl.services._plan_branch_three_way_slots import build_slots
+from tripl.services.plan.plan_branch_merge_photos import with_discussion_of
+from tripl.services.plan.plan_branch_three_way_model import PRESENCE_FIELD
+from tripl.services.plan.plan_branch_three_way_slots import build_slots
 from tripl.tests._branch_conflicts import _sides
 from tripl.tests._branch_update import EVENT, _edit, _ids, _one, _seed, _url
 from tripl.tests.conftest import TestSessionLocal

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from tripl.services import migration_status_service
+from tripl.services.settings import migration_status_service
 from tripl.tests.conftest import TestSessionLocal
 
 

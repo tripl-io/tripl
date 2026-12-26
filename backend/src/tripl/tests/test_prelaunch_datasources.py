@@ -31,8 +31,8 @@ from tripl.schemas.data_source import (
     infer_connection_settings,
     parse_connection_settings,
 )
-from tripl.services import datasource_service
-from tripl.services.warehouse_failure import probe_failure_kind, statement_failure_kind
+from tripl.services.scans import datasource_service
+from tripl.services.scans.warehouse_failure import probe_failure_kind, statement_failure_kind
 from tripl.tests.conftest import TestSessionLocal
 
 _DATA_SOURCES = "/api/v1/data-sources"

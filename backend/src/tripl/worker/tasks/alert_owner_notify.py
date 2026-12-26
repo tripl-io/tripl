@@ -56,8 +56,9 @@ from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.outbound.smtp import EmailConfig
-from tripl.services import alert_owner_routing, app_settings_service
-from tripl.services.alerting_rendering import build_items_text, resolve_bucket_intervals
+from tripl.services.alerting import alert_owner_routing
+from tripl.services.alerting.alerting_rendering import build_items_text, resolve_bucket_intervals
+from tripl.services.settings import app_settings_service
 from tripl.worker.registry import worker_task
 from tripl.worker.tasks.alerts_messages import load_item_facts
 

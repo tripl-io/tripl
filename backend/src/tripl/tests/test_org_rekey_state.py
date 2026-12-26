@@ -44,7 +44,7 @@ from tripl.models.organization import (
     OrganizationMember,
 )
 from tripl.models.user import User
-from tripl.services import datasource_service
+from tripl.services.scans import datasource_service
 from tripl.tests._project_ids import project_id_by_slug
 from tripl.tests.conftest import TestSessionLocal
 

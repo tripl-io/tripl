@@ -29,11 +29,11 @@ Both default to an empty string, and in a non-debug deploy an empty value (or, f
 `backend/src/tripl/crypto.py` centralizes a Fernet-based `encrypt_value` / `decrypt_value` pair. Every service that persists a third-party credential runs the value through it before writing the column:
 
 - **Warehouse/data-source passwords** — `datasource_service.py` stores `password_encrypted`; the value is decrypted when the connection is used.
-- **Alert-destination secrets** — `_alerting_destinations.py` encrypts the secret on write; the alert worker decrypts it at send time.
+- **Alert-destination secrets** — `alerting_destinations.py` encrypts the secret on write; the alert worker decrypts it at send time.
 - **Instance-settings secrets** — `app_settings_service.py` encrypts the fields `ai_api_key`, `search_embedding_api_key`, and `smtp_password` when they are set through the admin settings UI.
 - **Single sign-on** — an organization's OpenID Connect client secret (`org_sso_configs.client_secret_encrypted`) and each sign-in attempt's PKCE code verifier are encrypted with the operator key. SAML 2.0 has no secret: the IdP certificates it stores are public.
 
-`backend/src/tripl/services/stored_secrets.py` lists every stored secret (each `*_encrypted` column and each secret key inside a JSON settings document); a test fails when a new one appears without being listed there. The Enterprise edition can keep them all under a key in your own key management service instead, and re-encrypt them with a command: see [Key management](../enterprise/kms.md).
+`backend/src/tripl/services/settings/stored_secrets.py` lists every stored secret (each `*_encrypted` column and each secret key inside a JSON settings document); a test fails when a new one appears without being listed there. The Enterprise edition can keep them all under a key in your own key management service instead, and re-encrypt them with a command: see [Key management](../enterprise/kms.md).
 
 Behavior of the Fernet layer:
 
@@ -389,7 +389,7 @@ Passwords are hashed with **scrypt** (`backend/src/tripl/auth_utils.py`): `N=2^1
 
 ### Self-service password reset
 
-Two endpoints back the "Forgot your password?" flow (`backend/src/tripl/api/v1/auth.py`, `services/auth_service.py`):
+Two endpoints back the "Forgot your password?" flow (`backend/src/tripl/api/v1/auth.py`, `services/accounts/auth_service.py`):
 
 - `POST /api/v1/auth/password-reset/request` `{ email }` — **always** returns `200` with the same neutral message whether or not the address is registered, so it cannot be used to enumerate accounts. A token is minted and emailed **only** when the instance can actually send — `SMTP_HOST` *and* `SMTP_FROM_ADDRESS` both set — *and* an account matches; otherwise nothing is stored or sent. Both, because account mail goes out under the relay's own sender: a host alone would mint a token for a message that cannot be sent while still promising a link. The response also carries an instance-wide `email_configured` flag (identical for every caller) so the UI can say how to get a link without email — this reveals nothing about any specific account.
 - `POST /api/v1/auth/password-reset/confirm` `{ token, new_password }` — redeems the token and sets the new password. `new_password` must satisfy the **same policy as registration** (enforced at the schema boundary; `≥ 12` chars with a digit and a symbol). Invalid, expired, and already-used tokens are all rejected with an identical `400` so a rejected token never reveals which case it hit.
@@ -407,8 +407,8 @@ An instance that cannot send email still needs a way back into an account.
 Two routes mint the emailed reset's own token (keyed hash stored, one hour,
 single use, replacing any earlier link of the account) and mail nothing; the
 link is redeemed by the ordinary `POST /api/v1/auth/password-reset/confirm`
-above. The rules live in `services/password_reset_links.py` and
-`services/_password_reset_vouch.py` (who may vouch for an account, checked again
+above. The rules live in `services/accounts/password_reset_links.py` and
+`services/accounts/password_reset_vouch.py` (who may vouch for an account, checked again
 when the link is redeemed).
 
 - `POST /api/v1/orgs/{org}/members/{user_id}/password-reset-link`, for an owner
@@ -496,7 +496,7 @@ there is no row-level security in PostgreSQL. What holds the boundary:
   both have a project `web` and a source `warehouse`; each is reached only
   through its own organization.
 - **Every lookup is fenced to the request's organization.** A slug resolves only
-  in the organization the request acts in (`services/project_lookup.py`; a
+  in the organization the request acts in (`services/projects/project_lookup.py`; a
   guard test fails the build on any other `Project.slug` comparison). Another
   organization's project, data source, audit entry or invitation answers `404`,
   as an unknown one does.
@@ -543,7 +543,7 @@ dependencies compose the checks below:
 ### Organization roles, project access
 
 What a user can reach inside the organization is decided per project
-(`project_members`, checked in `services/project_access.py`):
+(`project_members`, checked in `services/projects/project_access.py`):
 
 | Who | Sees the project | Edits its plan | Manages its members, renames / resets it |
 |---|---|---|---|

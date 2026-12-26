@@ -64,7 +64,7 @@ from tripl.schemas.data_source import (
     ConnectionSettingsError,
     parse_connection_settings,
 )
-from tripl.services.fact_table_introspection_service import bucket_warehouse_type
+from tripl.services.metrics.fact_table_introspection_service import bucket_warehouse_type
 from tripl.tests._databricks_fake import _TYPES, FakeConnection, make_adapter
 
 _FROM = datetime(2026, 4, 1, tzinfo=UTC)

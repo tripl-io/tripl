@@ -143,7 +143,7 @@ async def test_the_flaky_sink_fails_once_inside_an_incident_and_its_retry_lists_
         assert failed_signals & sent_signals, (failed_signals, sent_signals)
         claimed = failed.matched_count
 
-        # Exactly what ``_alerting_deliveries.retry_delivery`` does to the row
+        # Exactly what ``alerting_deliveries.retry_delivery`` does to the row
         # before handing it to the worker: pending, no stale error, and a clean
         # attempt budget for the reaper. Done here rather than through the
         # service so the async and sync halves never hold the file at once.

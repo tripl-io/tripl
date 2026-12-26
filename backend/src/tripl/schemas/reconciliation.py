@@ -23,7 +23,7 @@ class ShadowEventCandidateResponse(BaseModel):
     accepted_event_id: uuid.UUID | None
     # Accepted with nobody pressing Accept: the collector found an event on the
     # main plan already holding this identity and linked the two
-    # (``services.shadow_identity``). False for every other status.
+    # (``services.events.shadow_identity``). False for every other status.
     auto_resolved: bool = False
     # Up to five column -> value dicts from the rows the latest collection saw
     # for this identity, so a reviewer sees what the event looks like before

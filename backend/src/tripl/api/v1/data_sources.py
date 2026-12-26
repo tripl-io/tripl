@@ -22,12 +22,9 @@ from tripl.schemas.data_source import (
     DataSourceUpdate,
 )
 from tripl.schemas.data_source_schema import DataSourceSchemaResponse
-from tripl.services import (
-    datasource_schema_service,
-    datasource_service,
-    project_access,
-)
-from tripl.services.project_access import member_project_ids
+from tripl.services.projects import project_access
+from tripl.services.projects.project_access import member_project_ids
+from tripl.services.scans import datasource_schema_service, datasource_service
 
 router = APIRouter(
     prefix="/data-sources",
@@ -101,7 +98,7 @@ def _visible_to(ds: DataSourceResponse, is_admin: bool) -> DataSourceResponse:
     """``ds`` unredacted for an org owner/admin of the bound organization, else redacted.
 
     ``is_admin`` is computed once per request
-    (:func:`tripl.services.project_access.is_org_admin`).
+    (:func:`tripl.services.projects.project_access.is_org_admin`).
     """
     if is_admin:
         return ds

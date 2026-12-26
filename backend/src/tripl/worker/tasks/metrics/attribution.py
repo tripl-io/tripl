@@ -68,7 +68,7 @@ from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_anomaly_attribution import MetricAnomalyAttribution
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
-from tripl.services.anomaly_attribution_service import has_breakdown_columns
+from tripl.services.signals.anomaly_attribution_service import has_breakdown_columns
 from tripl.worker.tasks.metrics.release_annotations import (
     RELEASE_ANNOTATION_LOOKBACK,
     load_version_series,

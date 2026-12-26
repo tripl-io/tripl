@@ -27,7 +27,7 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob
 from tripl.models.user import User
 from tripl.schemas.metric_definition import MetricDefinitionConfigUpdate
-from tripl.services.metric_definition_service import _definition_values_changed
+from tripl.services.metrics.metric_definition_service import _definition_values_changed
 from tripl.tests._members import add_member_by_slug, persisted_member_user
 from tripl.tests.conftest import TestSessionLocal
 
@@ -768,7 +768,7 @@ def _recorded_actions() -> tuple[set[str], set[str]]:
 
 
 async def test_audit_actions_route_serves_every_recorded_action(client: AsyncClient) -> None:
-    from tripl.services import audit_actions
+    from tripl.services.audit import audit_actions
 
     await client.post("/api/v1/projects", json={"name": "Actions", "slug": "actions"})
     resp = await client.get("/api/v1/projects/actions/audit/actions")

@@ -77,8 +77,8 @@ from tripl.models.metric_value import MetricValue
 from tripl.models.project import Project
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
-from tripl.services._alerting_deliveries import _build_inbox_group_response
-from tripl.services.alerting_rendering import digest_groups, digest_headline
+from tripl.services.alerting.alerting_deliveries import _build_inbox_group_response
+from tripl.services.alerting.alerting_rendering import digest_groups, digest_headline
 from tripl.tests._sqlite import add_parents_first
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks.metrics import detect as metrics_detect
@@ -1149,8 +1149,8 @@ def test_inbox_group_still_reports_no_worst_move_without_a_baseline() -> None:
 _BASELINE_MODULES = (
     "tripl.alert_templates",
     "tripl.schemas.alerting",
-    "tripl.services._alerting_deliveries",
-    "tripl.services.alerting_rendering",
+    "tripl.services.alerting.alerting_deliveries",
+    "tripl.services.alerting.alerting_rendering",
     "tripl.worker.demo.builders.alerts",
     "tripl.worker.tasks.alerts_messages",
     "tripl.worker.tasks.metrics.alert_payload",

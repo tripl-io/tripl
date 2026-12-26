@@ -41,7 +41,7 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.models.scan_preview_job import ScanPreviewJob
 from tripl.observability.metrics import scan_runs_total
-from tripl.services import app_settings_service
+from tripl.services.settings import app_settings_service
 from tripl.worker.db import _build_adapter
 from tripl.worker.registry import worker_task
 from tripl.worker.search_reindex import reindex_main_branch_from_worker

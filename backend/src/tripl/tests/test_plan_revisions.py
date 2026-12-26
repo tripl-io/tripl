@@ -3,7 +3,7 @@ from typing import Any
 import pytest
 from httpx import AsyncClient
 
-from tripl.services.plan_revision_service import (
+from tripl.services.plan.plan_revision_service import (
     _public_snapshot_payload,
     compute_plan_diff_entries,
 )

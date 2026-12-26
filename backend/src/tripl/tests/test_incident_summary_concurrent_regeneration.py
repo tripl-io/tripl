@@ -12,7 +12,8 @@ from sqlalchemy import select
 
 from tripl.models.incident_summary import IncidentSummary
 from tripl.schemas.incident_summary import IncidentSummaryResponse
-from tripl.services import incident_summary_service, llm_service
+from tripl.services.ai import llm_service
+from tripl.services.signals import incident_summary_service
 from tripl.tests._incident_summary_seed import (
     BUCKET,
     GOOD_REPLY,

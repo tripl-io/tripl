@@ -26,7 +26,7 @@ from tripl.models.plan_branch import PlanBranch
 from tripl.models.plan_revision import PlanRevision
 from tripl.models.project import Project
 from tripl.schemas.plan_branch import PlanBranchCreate
-from tripl.services import plan_branch_service
+from tripl.services.plan import plan_branch_service
 from tripl.tests._plan_branches import _approve_and_merge, _create_branch, _seed_plan, _transition
 from tripl.tests.conftest import TestSessionLocal, engine
 
@@ -167,7 +167,7 @@ def test_branch_creation_reads_main_under_repeatable_read_on_postgres() -> None:
     snapshot throughout. SQLite must stay unmapped, because SQLAlchemy has no
     REPEATABLE READ for it.
     """
-    from tripl.services import plan_branch_lookup
+    from tripl.services.plan import plan_branch_lookup
 
     levels = getattr(plan_branch_lookup, "_CONSISTENT_READ_ISOLATION", {})
     assert levels.get("postgresql") == "REPEATABLE READ"
@@ -191,7 +191,7 @@ async def test_create_branch_takes_base_and_copy_in_one_consistent_read_transact
     """
     slug = "branch-consistent-read"
     await _seed_plan(client, slug)
-    from tripl.services import plan_branch_lookup
+    from tripl.services.plan import plan_branch_lookup
 
     monkeypatch.setattr(
         plan_branch_lookup,

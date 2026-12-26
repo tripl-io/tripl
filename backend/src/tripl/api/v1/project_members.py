@@ -25,8 +25,8 @@ from tripl.schemas.project_member import (
     ProjectMemberResponse,
     ProjectMemberUpdate,
 )
-from tripl.services import project_member_service
-from tripl.services.project_lookup import resolve_project
+from tripl.services.projects import project_member_service
+from tripl.services.projects.project_lookup import resolve_project
 
 router = APIRouter(prefix="/projects/{slug}/members", tags=["project-members"])
 

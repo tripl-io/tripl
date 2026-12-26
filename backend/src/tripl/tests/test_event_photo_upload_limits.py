@@ -29,14 +29,11 @@ from tripl.middleware.rate_limit import TokenBucketLimiter
 from tripl.models.event import Event
 from tripl.models.event_photo import EventPhoto
 from tripl.models.organization import DEFAULT_ORG_ID, Organization
-from tripl.services import (
-    _app_settings_core,
-    app_settings_service,
-    event_photo_service,
-    org_settings_service,
-)
-from tripl.services._app_settings_sources import resolve_settings
-from tripl.services.photo_storage_service import operator_policy
+from tripl.services.events import event_photo_service
+from tripl.services.orgs import org_settings_service
+from tripl.services.orgs.photo_storage_service import operator_policy
+from tripl.services.settings import app_settings_core, app_settings_service
+from tripl.services.settings.app_settings_sources import resolve_settings
 from tripl.storage.photo_storage import reset_photo_storage
 from tripl.tests._event_seed import _setup_event
 from tripl.tests.conftest import TestSessionLocal
@@ -386,7 +383,7 @@ def test_a_stored_unsafe_type_does_not_drop_the_other_startup_overrides(
     try:
         applied = app_settings_service.apply_startup_service_overrides(session=object())  # type: ignore[arg-type]
     finally:
-        _app_settings_core._ENV_BEFORE_STARTUP_APPLY.clear()
+        app_settings_core._ENV_BEFORE_STARTUP_APPLY.clear()
 
     assert set(applied) == applied_fields
     assert settings.hsts_enabled is True

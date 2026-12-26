@@ -327,7 +327,7 @@ def validate_sender_address(value: str) -> str:
     way in (schemas/app_settings.py), ``alerts._resolve_email_context`` for the
     immediate alert and the combined digest,
     ``outbound.plain.send_plain_message`` for the weekly plan digest
-    and the sunset alert and a destination's Test, and ``_email_test_send``. Password-reset mail
+    and the sunset alert and a destination's Test, and ``email_test_send``. Password-reset mail
     (``api/v1/auth.py``) reaches the same end state by a shorter road: it
     validates nothing and passes the configured string through.
 

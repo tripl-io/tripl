@@ -1,7 +1,7 @@
 """Purge an organization marked ``deleting`` (F20 PR6, critique #26).
 
 ``DELETE /api/v1/orgs/{org}`` marks the row and queues this task; the work is
-:func:`tripl.services.org_deletion_service.purge_organization`, run through
+:func:`tripl.services.orgs.org_deletion_service.purge_organization`, run through
 ``run_in_worker_session`` like the other tasks that reuse async
 services. Idempotent: a re-delivered or retried message finds the row gone (or
 half-purged) and finishes the job. :func:`requeue_stranded_org_deletions` is the
@@ -15,7 +15,7 @@ import uuid
 from typing import Any
 
 from tripl.jobs.catalog import PURGE_ORGANIZATION, REQUEUE_STRANDED_ORG_DELETIONS
-from tripl.services import org_deletion_service
+from tripl.services.orgs import org_deletion_service
 from tripl.worker.db import run_in_worker_session
 from tripl.worker.registry import worker_task
 

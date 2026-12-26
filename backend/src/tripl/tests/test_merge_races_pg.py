@@ -1,6 +1,6 @@
 """Merge-time races.
 
-One mechanism closes all three (``services/_plan_branch_locks.py``): a plan
+One mechanism closes all three (``services/plan/plan_branch_locks.py``): a plan
 write holds its branch's ``plan_branches`` row ``FOR SHARE`` in its own
 transaction, and a merge holds the merged branch's row ``FOR UPDATE`` and
 main's ``FOR NO KEY UPDATE`` from before it reads either plan to its commit.
@@ -41,7 +41,8 @@ from tripl.models.plan_branch import BranchKind, PlanBranch
 from tripl.models.user import User
 from tripl.models.variable import Variable
 from tripl.models.variable_value import VariableValue
-from tripl.services import _plan_branch_locks, event_comment_service, plan_branch_merge_service
+from tripl.services.events import event_comment_service
+from tripl.services.plan import plan_branch_locks, plan_branch_merge_service
 from tripl.tests._branch_events import _ask, _branch_track_id, _create_event
 from tripl.tests._pg_app import _PgApp
 from tripl.tests._pg_app import pg_app as pg_app
@@ -184,7 +185,7 @@ async def test_a_comment_holds_its_events_working_branch_before_reading_the_thre
     assert held.calls[1][1] == {"working_only": True}
     async with TestSessionLocal() as session:
         assert (
-            await _plan_branch_locks.hold_branch_for_plan_write(
+            await plan_branch_locks.hold_branch_for_plan_write(
                 session, await _main_branch_id(), working_only=True
             )
             is None
@@ -234,11 +235,11 @@ async def test_the_helpers_lock_nothing_on_sqlite() -> None:
     event.listen(engine.sync_engine, "before_cursor_execute", record)
     try:
         async with TestSessionLocal() as session:
-            await _plan_branch_locks.hold_branch_for_plan_write(session, uuid.uuid4())
+            await plan_branch_locks.hold_branch_for_plan_write(session, uuid.uuid4())
             assert len(statements) == 1
-            await _plan_branch_locks.hold_main_plan_for_write(session, uuid.uuid4())
-            await _plan_branch_locks.lock_main_plan_for_merge(session, uuid.uuid4())
-            await _plan_branch_locks.lock_variables_for_merge(
+            await plan_branch_locks.hold_main_plan_for_write(session, uuid.uuid4())
+            await plan_branch_locks.lock_main_plan_for_merge(session, uuid.uuid4())
+            await plan_branch_locks.lock_variables_for_merge(
                 session, [uuid.uuid4()], moves_keys=True
             )
     finally:
@@ -274,15 +275,15 @@ async def test_the_helpers_emit_the_lock_modes_the_design_depends_on() -> None:
     """
     fake = _PostgresShapedSession()
     session = cast(AsyncSession, fake)
-    await _plan_branch_locks.hold_branch_for_plan_write(session, uuid.uuid4())
-    await _plan_branch_locks.hold_main_plan_for_write(session, uuid.uuid4())
-    await _plan_branch_locks.lock_main_plan_for_merge(session, uuid.uuid4())
+    await plan_branch_locks.hold_branch_for_plan_write(session, uuid.uuid4())
+    await plan_branch_locks.hold_main_plan_for_write(session, uuid.uuid4())
+    await plan_branch_locks.lock_main_plan_for_merge(session, uuid.uuid4())
     ids = [uuid.uuid4(), uuid.uuid4()]
-    await _plan_branch_locks.lock_variables_for_merge(session, ids, moves_keys=False)
-    await _plan_branch_locks.lock_variables_for_merge(session, ids, moves_keys=True)
-    await _plan_branch_locks.lock_variables_for_merge(session, [], moves_keys=True)
+    await plan_branch_locks.lock_variables_for_merge(session, ids, moves_keys=False)
+    await plan_branch_locks.lock_variables_for_merge(session, ids, moves_keys=True)
+    await plan_branch_locks.lock_variables_for_merge(session, [], moves_keys=True)
     with pytest.raises(HTTPException):  # the fake finds no row
-        await _plan_branch_locks.lock_branch_for_update(session, uuid.uuid4(), uuid.uuid4())
+        await plan_branch_locks.lock_branch_for_update(session, uuid.uuid4(), uuid.uuid4())
     rendered = [str(s.compile(dialect=postgresql.dialect())) for s in fake.statements]
     assert rendered[0].rstrip().endswith("FOR SHARE")
     assert rendered[1].rstrip().endswith("FOR SHARE OF plan_branches")

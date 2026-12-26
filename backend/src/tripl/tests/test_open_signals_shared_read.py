@@ -11,8 +11,8 @@ from httpx import AsyncClient
 from tripl.core.id_chunks import IN_CHUNK_SIZE
 from tripl.models.event_metric import EventMetric
 from tripl.models.metric_anomaly import MetricAnomaly
-from tripl.services import signal_triage_service, signal_verdict_service
-from tripl.services.metrics_insights_service import get_active_signals
+from tripl.services.metrics.metrics_insights_service import get_active_signals
+from tripl.services.signals import signal_triage_service, signal_verdict_service
 from tripl.tests._signal_projects import _project_with_scan
 from tripl.tests._sql_capture import captured_sql
 from tripl.tests.conftest import TestSessionLocal

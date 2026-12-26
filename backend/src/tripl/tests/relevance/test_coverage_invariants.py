@@ -5,7 +5,7 @@ WHY THIS FILE EXISTS, AND WHY IT IS THE PRIMARY GUARD FOR THE COVERAGE TERM
 ``COVERAGE_BONUS`` pays a document for satisfying ``d.text_vector @@ q.tsq``, and
 that is only a COVERAGE signal because of a fact about the shipped tsquery:
 ``websearch_to_tsquery`` ANDs the terms WITHIN each leg, so
-``_search_query.TEXT_QUERY_EXPRESSION`` is ``(a1 & b1) | (a2 & b2)`` and ``@@``
+``search_query.TEXT_QUERY_EXPRESSION`` is ``(a1 & b1) | (a2 & b2)`` and ``@@``
 means "this document answered EVERY term", not "this document answered one of
 them". If that ever became a disjunction, the bonus would silently turn into a
 flat payment to every document that matched anything — the ranking would still
@@ -52,8 +52,8 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tripl.services._search_query import TEXT_QUERY_EXPRESSION
-from tripl.services.search_service import TEXT_VECTOR_EXPRESSION
+from tripl.services.search.search_query import TEXT_QUERY_EXPRESSION
+from tripl.services.search.search_service import TEXT_VECTOR_EXPRESSION
 
 #: One document holding exactly the given text, matched against the given query,
 #: using the SHIPPED expressions on both sides.

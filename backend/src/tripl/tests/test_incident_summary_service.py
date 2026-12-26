@@ -18,8 +18,8 @@ from sqlalchemy import select
 from tripl.models.incident_summary import IncidentSummary
 from tripl.models.project import Project
 from tripl.schemas.incident_summary import IncidentSummaryResponse
-from tripl.services import incident_summary_service
-from tripl.services._incident_summary_output import RESPONSE_FORMAT, UNKNOWN_CAUSE_TEXT
+from tripl.services.signals import incident_summary_service
+from tripl.services.signals.incident_summary_output import RESPONSE_FORMAT, UNKNOWN_CAUSE_TEXT
 from tripl.tests._incident_summary_seed import (
     BUCKET,
     GOOD_REPLY,

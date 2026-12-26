@@ -1,6 +1,6 @@
 """Everything that pointed at an event, once the event is deleted outright.
 
-``services._event_reference_cleanup`` is the delete-path twin of the group-merge
+``services.events.event_reference_cleanup`` is the delete-path twin of the group-merge
 re-pointer. ``test_event_reference_policy`` already pins the pure decisions; this
 file pins the EXECUTION — that the decision actually lands in the database, on
 all three doors an event can leave by (single delete, bulk delete, event-type

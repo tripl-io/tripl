@@ -5,16 +5,10 @@ import inspect
 import pytest
 from fastapi import HTTPException
 
-from tripl.services import (
-    fact_table_introspection_service,
-    invitation_service,
-    org_deletion_service,
-    org_group_service,
-    org_service,
-    password_reset_links,
-    user_service,
-)
+from tripl.services.accounts import invitation_service, password_reset_links, user_service
 from tripl.services.domain_errors import DomainError
+from tripl.services.metrics import fact_table_introspection_service
+from tripl.services.orgs import org_deletion_service, org_group_service, org_service
 
 _LOOKUPS = {
     org_group_service.GroupNotFoundError,

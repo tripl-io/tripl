@@ -35,7 +35,8 @@ from tripl.models.project import Project
 from tripl.models.project_member import ProjectMember
 from tripl.models.user import User
 from tripl.outbound.smtp import EmailConfig
-from tripl.services import alert_owner_routing, app_settings_service
+from tripl.services.alerting import alert_owner_routing
+from tripl.services.settings import app_settings_service
 from tripl.tests._alert_owners import (
     BUCKET,
     Harness,

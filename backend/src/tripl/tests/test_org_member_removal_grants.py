@@ -21,7 +21,7 @@ from tripl.models.plan_branch_reviewer import PlanBranchReviewer
 from tripl.models.project import Project
 from tripl.models.project_member import ProjectMember
 from tripl.models.user import User
-from tripl.services import org_service
+from tripl.services.orgs import org_service
 from tripl.tests.conftest import TestSessionLocal, engine
 
 GRANT_MODELS = (ProjectMember, EventTypeOwner, PlanBranchReviewer)

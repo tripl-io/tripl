@@ -29,8 +29,9 @@ from tripl.models.metric_definition import MetricDefinition
 from tripl.models.scan_job import ScanJob
 from tripl.models.variable import Variable
 from tripl.models.variable_value import VariableValue
-from tripl.services import ai_defaults, datasource_service
-from tripl.services._alerting_test_send import classify_test_send_error
+from tripl.services.ai import ai_defaults
+from tripl.services.alerting.alerting_test_send import classify_test_send_error
+from tripl.services.scans import datasource_service
 from tripl.tests._alert_world import _inbox_item, _seed_inbox_delivery, _seed_inbox_fixture
 from tripl.tests._reset_projects import _IN_PERIOD, _RESET_BEFORE, _anomaly, _setup_reset_project
 from tripl.tests._signal_projects import _project_with_scan

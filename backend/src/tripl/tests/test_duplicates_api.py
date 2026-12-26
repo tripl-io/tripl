@@ -24,7 +24,7 @@ from tripl.models.plan_branch import BranchKind, PlanBranch
 from tripl.models.project import Project
 from tripl.schemas.duplicates import DuplicateCandidateIn
 from tripl.schemas.scan_config import ScanDryRunNameWarning
-from tripl.services import duplicate_service
+from tripl.services.events import duplicate_service
 from tripl.tests._members import add_member_by_slug
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.utils import name_warnings

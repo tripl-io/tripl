@@ -44,16 +44,13 @@ from tripl.models.organization import DEFAULT_ORG_ID, Organization
 from tripl.models.plan_branch import PlanBranch
 from tripl.models.project import Project
 from tripl.models.search_document import SearchDocument
-from tripl.services import (
-    _app_settings_core,
-    app_settings_service,
-    embedding_service,
-    org_settings_service,
-)
-from tripl.services._app_settings_ai import ai_config_for
-from tripl.services._app_settings_sources import resolve_settings
-from tripl.services._search_documents import DOCUMENT_BUILDER_VERSION
-from tripl.services.embedding_service import embedding_provenance
+from tripl.services.orgs import org_settings_service
+from tripl.services.search import embedding_service
+from tripl.services.search.embedding_service import embedding_provenance
+from tripl.services.search.search_documents import DOCUMENT_BUILDER_VERSION
+from tripl.services.settings import app_settings_core, app_settings_service
+from tripl.services.settings.app_settings_ai import ai_config_for
+from tripl.services.settings.app_settings_sources import resolve_settings
 from tripl.tests._org_settings import _move_to_org, _new_client, _register
 from tripl.tests._tenancy import use_multi_tenant
 from tripl.tests.conftest import TestSessionLocal
@@ -400,7 +397,7 @@ async def test_a_model_of_the_wrong_width_is_refused_at_save(
     assert resp.status_code == 422, resp.text
     assert "768" in resp.json()["detail"]
     async with TestSessionLocal() as session:
-        stored = await _app_settings_core.get_org_overrides(session, ORG_A_ID)
+        stored = await app_settings_core.get_org_overrides(session, ORG_A_ID)
     assert "search_embedding_model" not in stored
     assert reindexed == []
 
@@ -446,7 +443,7 @@ async def test_a_blank_embedding_base_url_clears_the_field(
     )
     assert resp.status_code == 200, resp.text
     async with TestSessionLocal() as session:
-        stored = await _app_settings_core.get_org_overrides(session, ORG_A_ID)
+        stored = await app_settings_core.get_org_overrides(session, ORG_A_ID)
         config = await app_settings_service.get_embedding_config(session, org_id=ORG_A_ID)
     assert "search_embedding_base_url" not in stored
     # Still the organization's group (its model and key), on the provider default.
@@ -464,7 +461,7 @@ async def test_a_blank_embedding_base_url_clears_the_field(
     assert bravo.status_code == 200, bravo.text
     assert bravo.json()["sources"]["search.search_embedding_model"] == "override"
     async with TestSessionLocal() as session:
-        assert await _app_settings_core.get_org_overrides(session, ORG_B_ID) == {}
+        assert await app_settings_core.get_org_overrides(session, ORG_B_ID) == {}
 
 
 @pytest.mark.asyncio
@@ -494,7 +491,7 @@ async def test_switching_on_with_an_inherited_keyless_config_is_refused(
     assert probe[1] == []
     assert reindexed == []
     async with TestSessionLocal() as session:
-        stored = await _app_settings_core.get_org_overrides(session, ORG_A_ID)
+        stored = await app_settings_core.get_org_overrides(session, ORG_A_ID)
     assert "search_embeddings_enabled" not in stored
 
 

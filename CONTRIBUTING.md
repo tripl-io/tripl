@@ -264,7 +264,7 @@ tests and only one of them reads the field.
 Do not weaken an assertion to make a case pass.
 
 **Which guarantees are PostgreSQL-only.** The rest of the backend suite runs on
-in-memory SQLite against `_search_query.fallback_score`, a tier ladder with no
+in-memory SQLite against `search_query.fallback_score`, a tier ladder with no
 `ts_rank_cd`, no trigram similarity and **no stemmer**. So the SQLite suite does
 **not** cover ranking: everything the stemming fix covered (stemming, and the 3.25 boost
 tier that depends on it — the `purchases` / `уловы` / `spots` / `экран спота`
@@ -543,7 +543,7 @@ When adding an HTTP feature:
 
 1. Add a **thin** router in `api/v1/<area>.py` — parse/validate, call a service,
    return a schema. No business rules here.
-2. Put business logic in `services/<area>_service.py`.
+2. Put business logic in the domain's package, `services/<domain>/<area>_service.py`.
 3. Add SQLAlchemy models in `models/` and Pydantic request/response models in
    `schemas/`. Update both together when a payload changes, and regenerate the
    frontend types (`make sync-types`) so `frontend/src/types` stays in sync.

@@ -6,7 +6,7 @@ from tripl.api.audit import AuditDep
 from tripl.api.deps import BranchIdDep, EditorUserDep, SessionDep
 from tripl.models.event_type_relation import EventTypeRelation
 from tripl.schemas.relation import RelationCreate, RelationResponse, RelationUpdate
-from tripl.services import relation_service
+from tripl.services.events import relation_service
 
 router = APIRouter(prefix="/projects/{slug}/relations", tags=["relations"])
 

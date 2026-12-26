@@ -23,7 +23,7 @@ from tripl.core.demo_warehouse.schema import EVENTS_SCAN_SQL, SUGGESTED_JSON_VAL
 from tripl.models.data_source import DataSource, DBType
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
-from tripl.services.project_service import demo_data_source_name
+from tripl.services.projects.project_service import demo_data_source_name
 from tripl.worker.demo.context import DemoContext
 
 SCAN_CONFIG_NAME = "Demo scan"

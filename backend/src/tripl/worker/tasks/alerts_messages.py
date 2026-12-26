@@ -82,23 +82,24 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.schema_drift import SchemaDrift
 from tripl.models.user import User
 from tripl.outbound.smtp import single_line
-from tripl.services import app_settings_service, llm_service
-from tripl.services.alert_owner_routing import (
+from tripl.services.ai import llm_service
+from tripl.services.alerting.alert_owner_routing import (
     display_name,
     owned_scope_of,
     resolve_owners_sync,
 )
-from tripl.services.alerting.candidates import build_alert_scope_names, load_metric_units
-from tripl.services.alerting_rendering import (
+from tripl.services.alerting.alerting_rendering import (
     ItemFacts,
     build_items_text,
     digest_headline,
     drift_facts,
     resolve_bucket_intervals,
 )
-from tripl.services.attribution_text import attribution_line_for_scope
-from tripl.services.project_access import project_member_clause
-from tripl.services.project_links import project_org_slugs_sync, project_url
+from tripl.services.alerting.attribution_text import attribution_line_for_scope
+from tripl.services.alerting.candidates import build_alert_scope_names, load_metric_units
+from tripl.services.projects.project_access import project_member_clause
+from tripl.services.projects.project_links import project_org_slugs_sync, project_url
+from tripl.services.settings import app_settings_service
 from tripl.worker.tasks.alerts_ai_grounding import grounding_lines, history_clause
 from tripl.worker.tasks.alerts_health_digest import _health_digest_lines
 

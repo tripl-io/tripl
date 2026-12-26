@@ -11,8 +11,8 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tripl.services.plan_branch_revert_service import write_snapshot_fields
-from tripl.services.plan_entity_columns import COLUMNS, DIFF_KEYS, Column, serialize
+from tripl.services.plan.plan_branch_revert_service import write_snapshot_fields
+from tripl.services.plan.plan_entity_columns import COLUMNS, DIFF_KEYS, Column, serialize
 
 _NO_SESSION = cast(AsyncSession, None)
 

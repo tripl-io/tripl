@@ -43,7 +43,7 @@ from tripl.models.alert_rule import AlertRule
 from tripl.models.alert_rule_state import AlertRuleState
 from tripl.models.domain_enums import AlertDriftType
 from tripl.models.scan_config import ScanConfig
-from tripl.services.alerting_rendering import build_item_template_context
+from tripl.services.alerting.alerting_rendering import build_item_template_context
 from tripl.tests._freshness_scans import _SCAN_NAME, _now, _seed
 from tripl.tests._queued_jobs import take_worker_queued
 from tripl.worker.tasks import alerts as alerts_task

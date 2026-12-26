@@ -13,8 +13,8 @@ from sqlalchemy import delete, select
 from tripl.models.api_key import ApiKey
 from tripl.models.organization import OrganizationMember
 from tripl.models.user import User
-from tripl.services import api_key_service
-from tripl.services.api_key_service import API_KEY_TOUCH_INTERVAL_SECONDS, _hash_token
+from tripl.services.accounts import api_key_service
+from tripl.services.accounts.api_key_service import API_KEY_TOUCH_INTERVAL_SECONDS, _hash_token
 from tripl.tests._members import add_member_by_slug
 from tripl.tests.conftest import TestSessionLocal
 

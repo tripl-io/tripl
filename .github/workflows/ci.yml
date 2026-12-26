@@ -544,7 +544,7 @@ jobs:
         run: docker logs trino 2>&1 | tail -100 || true
 
   # The search ranking had NO executable coverage at all. The backend suite runs on
-  # in-memory SQLite, and search keeps a Python fallback (`_search_query.sqlite_search`)
+  # in-memory SQLite, and search keeps a Python fallback (`search_query.sqlite_search`)
   # for exactly that reason — so `postgres_lexical_search`'s ts_rank_cd/trigram/boost
   # arithmetic, `merge_results`, and the `tripl_search` text-search configuration were
   # executed by nothing, and any weight in them could be changed without a single test

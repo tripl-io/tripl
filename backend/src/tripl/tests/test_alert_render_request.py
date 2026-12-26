@@ -26,7 +26,7 @@ from tripl.models.alert_destination import AlertDestination
 from tripl.models.alert_rule import AlertRule
 from tripl.models.domain_enums import MetricScopeType
 from tripl.models.scan_config import ScanConfig
-from tripl.services.alerting_rendering import ItemFacts, drift_facts
+from tripl.services.alerting.alerting_rendering import ItemFacts, drift_facts
 from tripl.tests._render_requests import render_request
 from tripl.worker.tasks import alerts_messages as am
 
@@ -80,7 +80,7 @@ def prompts(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         captured.append(user_prompt)
         return "explained"
 
-    monkeypatch.setattr("tripl.services.llm_service.complete", fake_complete)
+    monkeypatch.setattr("tripl.services.ai.llm_service.complete", fake_complete)
     return captured
 
 

@@ -13,7 +13,7 @@ from starlette.types import Receive, Scope, Send
 
 from tripl.config import settings
 from tripl.middleware.security_headers import SecurityHeadersMiddleware
-from tripl.services import app_settings_service
+from tripl.services.settings import app_settings_service
 
 
 def _app(extra_headers: list[tuple[bytes, bytes]] | None = None) -> SecurityHeadersMiddleware:

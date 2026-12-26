@@ -357,7 +357,7 @@ async def test_load_governing_scan_configs_drops_a_blank_name_format(
     guard suite green. Here it is observable: the blank config is loaded by the
     SQL (``IS NOT NULL`` passes) and dropped only by the Python filter.
     """
-    from tripl.services.scan_config_lookup import load_governing_scan_configs
+    from tripl.services.scans.scan_config_lookup import load_governing_scan_configs
 
     project_id, event_type_id = await _project_and_event_type(client)
     await _seed(

@@ -28,13 +28,13 @@ from tripl.models.alert_rule import AlertRule
 from tripl.models.data_source import DataSource
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
-from tripl.services import (
-    _alerting_deliveries,
-    _alerting_destinations,
-    _alerting_monitors,
+from tripl.services.alerting import (
+    alerting_deliveries,
+    alerting_destinations,
+    alerting_monitors,
     alerting_service,
 )
-from tripl.services.demo_service import create_demo_project
+from tripl.services.demo.demo_service import create_demo_project
 from tripl.tests._queued_jobs import api_queued
 from tripl.tests._sqlite import add_parents_first
 from tripl.tests.conftest import TestSessionLocal
@@ -254,7 +254,7 @@ async def test_demo_sink_seeded_scenario_is_local_and_no_network(monkeypatch) ->
         slug = project.slug
 
         # --- destinations: the local sinks are present and badged local ---
-        destinations = await _alerting_destinations.list_destinations(session, slug)
+        destinations = await alerting_destinations.list_destinations(session, slug)
         demo_sinks = {d.name: d for d in destinations if d.type == AlertDestinationType.demo_sink}
         assert set(demo_sinks) == {DEMO_SINK_NAME, FLAKY_SINK_NAME}
         for sink in demo_sinks.values():
@@ -274,27 +274,27 @@ async def test_demo_sink_seeded_scenario_is_local_and_no_network(monkeypatch) ->
         firing_rule = next(r for r in rules if r.name == FIRING_RULE_NAME)
 
         # --- monitors: shows both a firing and a healthy example ---
-        summary = await _alerting_monitors.get_monitors_summary(session, slug)
+        summary = await alerting_monitors.get_monitors_summary(session, slug)
         assert summary.firing_count >= 1
         assert summary.healthy_count >= 1
 
         # --- delivery history + detail: filed by the replay, local, itemised ---
-        deliveries = await _alerting_deliveries.list_deliveries(session, slug)
+        deliveries = await alerting_deliveries.list_deliveries(session, slug)
         assert deliveries.total >= 1
         assert all(d.channel == AlertDestinationType.demo_sink for d in deliveries.items)
         assert all(d.is_local and d.is_simulated for d in deliveries.items)
         local_delivery = next(d for d in deliveries.items if d.rule_id == firing_rule.id)
-        detail = await _alerting_deliveries.get_delivery(session, slug, local_delivery.id)
+        detail = await alerting_deliveries.get_delivery(session, slug, local_delivery.id)
         assert detail.items, "delivery detail should carry its items"
         assert len(detail.items) == detail.matched_count
 
         # --- inbox: explorable, its cards agree with their delivery lists ---
-        inbox = await _alerting_deliveries.list_alert_inbox(session, slug)
+        inbox = await alerting_deliveries.list_alert_inbox(session, slug)
         assert inbox.total >= 1
         incident = next(
             group for group in inbox.items if any(ref.id == firing_rule.id for ref in group.rules)
         )
-        in_incident = await _alerting_deliveries.list_deliveries(
+        in_incident = await alerting_deliveries.list_deliveries(
             session, slug, correlation_group_id=incident.correlation_group_id
         )
         assert incident.delivery_count == in_incident.total >= 1
@@ -322,7 +322,7 @@ async def test_demo_sink_seeded_scenario_is_local_and_no_network(monkeypatch) ->
         failed.error_message = "simulated prior failure"
         await session.commit()
 
-        retried = await _alerting_deliveries.retry_delivery(session, slug, local_delivery.id)
+        retried = await alerting_deliveries.retry_delivery(session, slug, local_delivery.id)
         # retry_delivery itself performs no network: it resets the row and hands
         # the delivery to the worker (whose local no-network body is
         # proven by the sync test above).
@@ -481,7 +481,7 @@ async def test_demo_rule_cannot_arm_the_ai_explanation(client) -> None:
     async with TestSessionLocal() as session:
         demo = await create_demo_project(session)
         slug = demo.slug
-        destinations = await _alerting_destinations.list_destinations(session, slug)
+        destinations = await alerting_destinations.list_destinations(session, slug)
 
     sink = next(d for d in destinations if d.type == AlertDestinationType.demo_sink)
     rule = sink.rules[0]

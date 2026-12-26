@@ -21,7 +21,7 @@ from tripl.api.v1.auth import _set_session_cookie
 from tripl.config import settings
 from tripl.middleware.rate_limit import allow, sso_rate_limiter
 from tripl.schemas.text_filters import FreeTextFilter
-from tripl.services import instance_login
+from tripl.services.accounts import instance_login
 from tripl.services.oidc.flow import ERR_RATE_LIMITED, SignInFlowError
 
 

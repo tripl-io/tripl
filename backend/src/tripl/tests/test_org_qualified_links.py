@@ -3,7 +3,7 @@
 Since F20 PR5 a project slug is unique only inside its organization, so a
 ``/p/{slug}/...`` link opens whichever project of that slug the READER's
 organization holds. Links are ``/o/{org}/p/{slug}/...`` now, built by
-``services.project_links``; stored text that feeds a hash stays org-less and is
+``services.projects.project_links``; stored text that feeds a hash stays org-less and is
 completed on read (critique #21).
 """
 
@@ -29,16 +29,17 @@ from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.models.search_document import SearchDocument
 from tripl.schemas.activity import ActivityItemResponse
-from tripl.services import activity_service, event_photo_service
-from tripl.services._dependency_model import url_for
-from tripl.services.alerting_rendering import render_firings_message
-from tripl.services.incident_summary_service import _stored_fact
-from tripl.services.project_links import (
+from tripl.services.alerting.alerting_rendering import render_firings_message
+from tripl.services.audit import activity_service
+from tripl.services.events import event_photo_service
+from tripl.services.plan.dependency_model import url_for
+from tripl.services.projects.project_links import (
     legacy_project_path,
     project_link,
     project_url,
     qualify_project_path,
 )
+from tripl.services.signals.incident_summary_service import _stored_fact
 from tripl.tests._members import add_org_member
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks.alerts_messages import (

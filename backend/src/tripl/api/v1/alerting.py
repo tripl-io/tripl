@@ -35,13 +35,13 @@ from tripl.schemas.alerting import (
 )
 from tripl.schemas.pagination import Offset
 from tripl.schemas.text_filters import FreeTextFilter
-from tripl.services import (
-    _alerting_deliveries,
-    _alerting_destinations,
-    _alerting_monitors,
-    _alerting_test_send,
+from tripl.services.alerting import (
     alert_owner_notify_service,
+    alerting_deliveries,
+    alerting_destinations,
+    alerting_monitors,
     alerting_service,
+    alerting_test_send,
 )
 
 router = APIRouter(prefix="/projects/{slug}", tags=["alerting"])
@@ -49,12 +49,12 @@ router = APIRouter(prefix="/projects/{slug}", tags=["alerting"])
 
 @router.get("/alert-destinations", response_model=list[AlertDestinationResponse])
 async def list_alert_destinations(session: SessionDep, slug: str) -> list[AlertDestinationResponse]:
-    return await _alerting_destinations.list_destinations(session, slug)
+    return await alerting_destinations.list_destinations(session, slug)
 
 
 @router.get("/monitors-summary", response_model=MonitorsSummaryResponse)
 async def get_monitors_summary(session: SessionDep, slug: str) -> MonitorsSummaryResponse:
-    return await _alerting_monitors.get_monitors_summary(session, slug)
+    return await alerting_monitors.get_monitors_summary(session, slug)
 
 
 @router.post("/alert-destinations", response_model=AlertDestinationResponse, status_code=201)
@@ -65,7 +65,7 @@ async def create_alert_destination(
     _current_user: EditorUserDep,
     audit: AuditDep,
 ) -> AlertDestinationResponse:
-    dest = await _alerting_destinations.create_destination(session, slug, data)
+    dest = await alerting_destinations.create_destination(session, slug, data)
     await audit("alert_destination.create", dest, payload=data)
     return dest
 
@@ -74,7 +74,7 @@ async def create_alert_destination(
 async def get_alert_destination(
     session: SessionDep, slug: str, destination_id: uuid.UUID
 ) -> AlertDestinationResponse:
-    return await _alerting_destinations.get_destination_response(session, slug, destination_id)
+    return await alerting_destinations.get_destination_response(session, slug, destination_id)
 
 
 @router.patch("/alert-destinations/{destination_id}", response_model=AlertDestinationResponse)
@@ -86,7 +86,7 @@ async def update_alert_destination(
     _current_user: EditorUserDep,
     audit: AuditDep,
 ) -> AlertDestinationResponse:
-    dest = await _alerting_destinations.update_destination(session, slug, destination_id, data)
+    dest = await alerting_destinations.update_destination(session, slug, destination_id, data)
     await audit("alert_destination.update", dest, payload=data.model_dump(exclude_unset=True))
     return dest
 
@@ -104,7 +104,7 @@ async def delete_alert_destination(
     # ``get_destination_response`` — the four delete-impact aggregates of
     # ``load_destination_health`` — to read one string off a row that is about to
     # be deleted.
-    name = await _alerting_destinations.delete_destination(session, slug, destination_id)
+    name = await alerting_destinations.delete_destination(session, slug, destination_id)
     await audit("alert_destination.delete", target_id=destination_id, target_name=name)
 
 
@@ -127,7 +127,7 @@ async def test_alert_destination_draft(
     always 200 with ``ok``/``error`` — and the same audit action, so "who
     pressed Test" has one place to look whichever button it was.
     """
-    outcome = await _alerting_test_send.send_draft_destination_test(session, slug, data)
+    outcome = await alerting_test_send.send_draft_destination_test(session, slug, data)
     result = outcome.response
     await audit(
         "alert_destination.test",
@@ -162,7 +162,7 @@ async def test_alert_destination(
     ``AlertDestinationTestResponse``).
 
     Recorded in the audit log rather than as an AlertDelivery, so the Delivery
-    log keeps meaning "an alert fired"; see ``services/_alerting_test_send``.
+    log keeps meaning "an alert fired"; see ``services/alerting_test_send``.
     """
     # The name comes back with the result, read off the load the send already
     # did and taken BEFORE the network call — so the audit entry still names the
@@ -170,7 +170,7 @@ async def test_alert_destination(
     # used to be fetched by a second call to ``get_destination``, which is
     # ``get_destination_response``: four delete-impact aggregates and a second
     # load of the same row, in front of a request that blocks for up to 10s.
-    outcome = await _alerting_test_send.send_destination_test(session, slug, destination_id)
+    outcome = await alerting_test_send.send_destination_test(session, slug, destination_id)
     result = outcome.response
     await audit(
         "alert_destination.test",
@@ -194,7 +194,7 @@ async def create_alert_rule(
     _current_user: EditorUserDep,
     audit: AuditDep,
 ) -> AlertRuleResponse:
-    rule = await _alerting_destinations.create_rule(session, slug, destination_id, data)
+    rule = await alerting_destinations.create_rule(session, slug, destination_id, data)
     await audit("alert_rule.create", rule, payload=data)
     return rule
 
@@ -212,7 +212,7 @@ async def update_alert_rule(
     _current_user: EditorUserDep,
     audit: AuditDep,
 ) -> AlertRuleResponse:
-    rule = await _alerting_destinations.update_rule(session, slug, destination_id, rule_id, data)
+    rule = await alerting_destinations.update_rule(session, slug, destination_id, rule_id, data)
     await audit("alert_rule.update", rule, payload=data.model_dump(exclude_unset=True))
     return rule
 
@@ -234,7 +234,7 @@ async def delete_alert_rule(
     # same foreign destination fell through to the service's "Alert destination
     # not found". Two 404s that, read together, answered "does this rule exist?"
     # for a project the caller cannot see.
-    name = await _alerting_destinations.delete_rule(session, slug, destination_id, rule_id)
+    name = await alerting_destinations.delete_rule(session, slug, destination_id, rule_id)
     await audit("alert_rule.delete", target_id=rule_id, target_name=name)
 
 
@@ -324,7 +324,7 @@ async def list_alert_deliveries(
             status_code=422,
             detail="correlation_group_id and ungrouped are mutually exclusive",
         )
-    return await _alerting_deliveries.list_deliveries(
+    return await alerting_deliveries.list_deliveries(
         session,
         slug,
         status=status,
@@ -346,7 +346,7 @@ async def list_alert_deliveries(
 async def get_alert_delivery(
     session: SessionDep, slug: str, delivery_id: uuid.UUID
 ) -> AlertDeliveryDetailResponse:
-    return await _alerting_deliveries.get_delivery(session, slug, delivery_id)
+    return await alerting_deliveries.get_delivery(session, slug, delivery_id)
 
 
 @router.post(
@@ -360,14 +360,14 @@ async def retry_alert_delivery(
     _current_user: EditorUserDep,
     audit: AuditDep,
 ) -> AlertDeliveryDetailResponse:
-    delivery = await _alerting_deliveries.retry_delivery(session, slug, delivery_id)
+    delivery = await alerting_deliveries.retry_delivery(session, slug, delivery_id)
     await audit("alert_delivery.retry", target_id=delivery.id, target_name=delivery.rule_name)
     return delivery
 
 
 @router.get("/monitors/{rule_id}", response_model=MonitorDetailResponse)
 async def get_monitor(session: SessionDep, slug: str, rule_id: uuid.UUID) -> MonitorDetailResponse:
-    return await _alerting_monitors.get_monitor(session, slug, rule_id)
+    return await alerting_monitors.get_monitor(session, slug, rule_id)
 
 
 @router.post("/monitors/{rule_id}/mute", response_model=MonitorDetailResponse)
@@ -379,7 +379,7 @@ async def mute_monitor(
     _current_user: EditorUserDep,
     audit: AuditDep,
 ) -> MonitorDetailResponse:
-    monitor = await _alerting_monitors.mute_monitor(session, slug, rule_id, data.muted_until)
+    monitor = await alerting_monitors.mute_monitor(session, slug, rule_id, data.muted_until)
     await audit(
         "alert_rule.mute",
         target_id=monitor.rule_id,
@@ -397,7 +397,7 @@ async def unmute_monitor(
     _current_user: EditorUserDep,
     audit: AuditDep,
 ) -> MonitorDetailResponse:
-    monitor = await _alerting_monitors.unmute_monitor(session, slug, rule_id)
+    monitor = await alerting_monitors.unmute_monitor(session, slug, rule_id)
     await audit("alert_rule.unmute", target_id=monitor.rule_id, target_name=monitor.rule_name)
     return monitor
 
@@ -440,11 +440,11 @@ async def list_alert_inbox(
     cursor: Annotated[str | None, Query(max_length=512)] = None,
 ) -> AlertInboxListResponse:
     _reject_cursor_with_offset(cursor, offset)
-    return await _alerting_deliveries.list_alert_inbox(
+    return await alerting_deliveries.list_alert_inbox(
         session,
         slug,
         status=status,
-        filters=_alerting_deliveries.InboxFilters(
+        filters=alerting_deliveries.InboxFilters(
             last_fired_from=last_fired_from,
             last_fired_to=last_fired_to,
             scope_type=scope_type,
@@ -518,7 +518,7 @@ async def apply_alert_inbox_bulk_action(
     validates every id before mutating anything and commits once, so this either
     applies to the whole selection or to none of it.
     """
-    result = await _alerting_deliveries.apply_alert_inbox_bulk_action(
+    result = await alerting_deliveries.apply_alert_inbox_bulk_action(
         session,
         slug,
         data,
@@ -536,7 +536,7 @@ async def apply_alert_inbox_bulk_action(
     # (up to 200) ids in all 200 rows, and ``target_id`` already names the one
     # incident this row is about. ``batch_size`` keeps the "how big was that
     # click" question answerable from any single row.
-    acted_group_ids = _alerting_deliveries.dedupe_correlation_group_ids(data.correlation_group_ids)
+    acted_group_ids = alerting_deliveries.dedupe_correlation_group_ids(data.correlation_group_ids)
     action_payload = data.model_dump(exclude={"correlation_group_ids"})
     # Matched by id, not by position: ``groups`` can be shorter than the batch.
     rebuilt_groups = {group.correlation_group_id: group for group in result.groups}
@@ -574,7 +574,7 @@ async def get_alert_inbox_group(
     them late; before this route the link landed on a page of 20 unrelated
     incidents with no explanation.
     """
-    return await _alerting_deliveries.get_alert_inbox_group(session, slug, correlation_group_id)
+    return await alerting_deliveries.get_alert_inbox_group(session, slug, correlation_group_id)
 
 
 @router.post("/alert-inbox/{correlation_group_id}/actions", response_model=AlertInboxActionResponse)
@@ -586,7 +586,7 @@ async def apply_alert_inbox_action(
     current_user: EditorUserDep,
     audit: AuditDep,
 ) -> AlertInboxActionResponse:
-    result = await _alerting_deliveries.apply_alert_inbox_action(
+    result = await alerting_deliveries.apply_alert_inbox_action(
         session,
         slug,
         correlation_group_id,

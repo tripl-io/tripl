@@ -29,6 +29,7 @@ from tripl.models.schema_drift import SchemaDrift
 from tripl.models.variable import Variable
 from tripl.models.variable_value_drift import VariableValueDrift
 from tripl.schemas.alerting import SimulatedRuleFiring
+from tripl.services.alerting.alerting_rendering import build_items_text, render_firing_item
 from tripl.services.alerting.candidates import (
     CandidateRows,
     ReplayRows,
@@ -41,7 +42,6 @@ from tripl.services.alerting.candidates import (
     load_schema_drift_candidates,
     load_variable_value_drift_candidates,
 )
-from tripl.services.alerting_rendering import build_items_text, render_firing_item
 from tripl.tests._import_graph import read_imports
 from tripl.worker.tasks.metrics.signals import live_candidate_rows
 

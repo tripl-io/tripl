@@ -4,7 +4,7 @@ Every surface that classifies a ``metric``-scope signal has to measure it
 against the metric's OWN grid: the freshness horizon is
 ``max(recent_window, 3 x interval)``, so a daily metric judged against a bare
 24h window closes on the day it fires (see
-``services.monitoring_utils._freshness_horizon``).
+``services.signals.monitoring_utils._freshness_horizon``).
 
 Where that grid is recorded depends on the kind:
 

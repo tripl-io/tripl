@@ -11,7 +11,7 @@ from tripl.schemas.meta_field import (
     MetaFieldUpdate,
     MetaFieldUsageResponse,
 )
-from tripl.services import meta_field_service
+from tripl.services.events import meta_field_service
 
 router = APIRouter(prefix="/projects/{slug}/meta-fields", tags=["meta-fields"])
 

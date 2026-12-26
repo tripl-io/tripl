@@ -2,7 +2,7 @@
 
 Covers the backend core seams:
 
-* the pure helper ``services.source_freshness`` (status table, thresholds);
+* the pure helper ``services.scans.source_freshness`` (status table, thresholds);
 * the metrics worker recording ``last_event_at`` / ``last_collection_at``
   (a replay only moves the watermark when it reaches past it);
 * the detector HOLDING new drop-direction volume anomalies while a source is
@@ -41,8 +41,8 @@ from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.project import Project
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
-from tripl.services.demo_service import create_demo_project
-from tripl.services.source_freshness import (
+from tripl.services.demo.demo_service import create_demo_project
+from tripl.services.scans.source_freshness import (
     DEFAULT_SETTLING,
     advance_last_event_at,
     compute_freshness,

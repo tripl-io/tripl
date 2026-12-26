@@ -352,7 +352,9 @@ class TestPreview:
     ):
         # The introspection service is a sibling slice; skip cleanly until it
         # lands, then run with a monkeypatched, warehouse-free stand-in.
-        introspection_mod = pytest.importorskip("tripl.services.fact_table_introspection_service")
+        introspection_mod = pytest.importorskip(
+            "tripl.services.metrics.fact_table_introspection_service"
+        )
 
         canned = SimpleNamespace(
             columns=[
@@ -406,7 +408,9 @@ class TestPreview:
         test above asserts ``body["columns"]`` by exact equality and is about the
         happy-path mapping.
         """
-        introspection_mod = pytest.importorskip("tripl.services.fact_table_introspection_service")
+        introspection_mod = pytest.importorskip(
+            "tripl.services.metrics.fact_table_introspection_service"
+        )
 
         # 6 + 9*40 + 1 = 367 characters, and a real shape: a wide ClickHouse enum is
         # how this arrives in practice.

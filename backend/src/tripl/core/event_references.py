@@ -3,7 +3,7 @@
 Two paths remove an event and they want opposite things. A group-rule MERGE has
 a survivor, so a reference is re-pointed
 (``core.analyzers._event_generator_merge_refs``). A DELETE has none, so the
-reference is dropped (``services._event_reference_cleanup``). This module holds
+reference is dropped (``services.events.event_reference_cleanup``). This module holds
 the parts that are the same either way, so the two executors cannot drift into
 two policies.
 

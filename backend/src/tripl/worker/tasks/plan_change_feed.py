@@ -36,10 +36,10 @@ from tripl.models.plan_change_delivery import CLAIM_LEASE_MINUTES, PlanChangeDel
 from tripl.models.project import Project
 from tripl.outbound import channels, http
 from tripl.schemas.plan_revision import PlanChangelogItem
-from tripl.services import app_settings_service
 from tripl.services.alerting.guards import SendRefusedError, assert_egress_allowed
-from tripl.services.plan_changelog import render_markdown, render_slack
-from tripl.services.project_links import project_url
+from tripl.services.plan.plan_changelog import render_markdown, render_slack
+from tripl.services.projects.project_links import project_url
+from tripl.services.settings import app_settings_service
 from tripl.worker.exceptions import DeferTask, RetryTask
 from tripl.worker.registry import worker_task
 from tripl.worker.tasks._errors import is_transient_send_error

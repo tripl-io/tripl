@@ -11,7 +11,7 @@ import logging
 
 from tripl.jobs.catalog import SYNC_HOLIDAY_CALENDARS
 from tripl.jobs.db import _get_sync_session
-from tripl.services.holiday_calendar import projects_with_a_calendar, sync_project_holidays
+from tripl.services.signals.holiday_calendar import projects_with_a_calendar, sync_project_holidays
 from tripl.worker.registry import worker_task
 
 logger = logging.getLogger(__name__)

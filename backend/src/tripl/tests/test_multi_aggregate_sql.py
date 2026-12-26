@@ -9,7 +9,7 @@ from tripl.core.adapters.multi_aggregate_sql import compile_time_bucketed_multi_
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import MetricAggregation
 from tripl.models.fact_table import FactTable
-from tripl.services import metric_preview_service
+from tripl.services.metrics import metric_preview_service
 
 
 @pytest.mark.parametrize(

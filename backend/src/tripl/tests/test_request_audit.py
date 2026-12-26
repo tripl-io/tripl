@@ -12,7 +12,7 @@ from httpx import AsyncClient
 from pydantic import BaseModel
 
 from tripl.api.audit import Audit
-from tripl.services import audit_service
+from tripl.services.audit import audit_service
 
 _ROUTERS = Path(__file__).resolve().parents[1] / "api" / "v1"
 

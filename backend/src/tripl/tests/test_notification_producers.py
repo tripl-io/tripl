@@ -44,7 +44,7 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.signal_triage import SignalTriage
 from tripl.models.subscription import Subscription
 from tripl.models.user import User
-from tripl.services import subscription_service
+from tripl.services.notifications import subscription_service
 from tripl.tests._event_comments import _create_on_branch, _event_id
 from tripl.tests._members import add_member_by_slug
 from tripl.tests._plan_branches import _approve_and_merge, _create_branch, _seed_plan

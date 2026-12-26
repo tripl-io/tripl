@@ -33,8 +33,9 @@ from tripl.models.organization import Organization, OrganizationMember
 from tripl.models.project import Project
 from tripl.models.project_member import ProjectMember
 from tripl.models.subscription import Subscription
-from tripl.services import invitation_service, project_access
-from tripl.services.first_contact import WHAT_TRIPL_IS
+from tripl.services.accounts import invitation_service
+from tripl.services.accounts.first_contact import WHAT_TRIPL_IS
+from tripl.services.projects import project_access
 from tripl.tests._tenancy import use_multi_org
 from tripl.tests.conftest import TestSessionLocal
 

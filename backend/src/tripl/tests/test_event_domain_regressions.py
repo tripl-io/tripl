@@ -67,7 +67,7 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.shadow_event_candidate import SHADOW_STATUS_NEW, ShadowEventCandidate
 from tripl.models.variable import Variable
 from tripl.models.variable_value import VariableValue
-from tripl.services import event_service
+from tripl.services.events import event_service
 from tripl.tests.conftest import TestSessionLocal, engine
 
 # A moment nothing in this file runs at, so "stamped long ago" can never be
@@ -1021,7 +1021,7 @@ async def test_patching_metric_breakdown_columns_to_null_clears_them_instead_of_
     by SQLite too, so the autoflush inside ``_reindex_branch_documents`` raises
     IntegrityError, the save rolls back and the request answers 500 — the
     ``== 200`` assertion fails. Not the TypeError the finding was filed for: the
-    same change gave ``_search_documents._event_document`` its ``or []``, so the
+    same change gave ``search_documents._event_document`` its ``or []``, so the
     join no longer blows up and the column refuses the value one layer down.
     """
     slug = "b7a-breakdown-null"

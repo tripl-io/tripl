@@ -471,7 +471,7 @@ def test_nested_flapping_unions_changes_and_schema(sync_session: Session, catalo
     import asyncio
 
     from tripl.models.property_drift import PropertyDrift
-    from tripl.services.property_drift_service import _accept
+    from tripl.services.events.property_drift_service import _accept
     from tripl.worker.tasks.metrics.catalog_sync import _branch_variables, _detect_type_drifts
 
     project, _, _ = catalog

@@ -13,9 +13,9 @@ carries from the one place that decides it to every place that needs it.
 
 * The one binder is the auth dependency (:func:`tripl.api.deps.get_current_user`
   and ``_resolve_api_key_user``), which resolves the organization through
-  :func:`tripl.services.org_resolution.resolve_request_org` BEFORE anything
+  :func:`tripl.services.orgs.org_resolution.resolve_request_org` BEFORE anything
   resolves a slug — the project-bound key fence included (critique #2).
-* The readers are :mod:`tripl.services.project_lookup` (``resolve_project``,
+* The readers are :mod:`tripl.services.projects.project_lookup` (``resolve_project``,
   ``resolve_project_id``, ``project_slug_clause``) and whatever later needs the
   organization id itself.
 
@@ -51,7 +51,7 @@ name it in ``target_id`` instead, and routes that deliberately omit
 (``POST /properties/drifts/{id}/action``, whose write lands on main whatever the
 request is scoped to). ``?branch=`` is already resolved in exactly one
 place (:func:`tripl.api.deps.get_branch_id_override`), so it is bound there and
-read in exactly one place (:func:`tripl.services.audit_service.record`). Those
+read in exactly one place (:func:`tripl.services.audit.audit_service.record`). Those
 two are the only binder and the only reader; each names the other in a comment.
 """
 
@@ -70,7 +70,7 @@ class OrgRef:
 
     ``step_in_user_id`` is set when the caller acts in it through a platform
     admin's read-only step-in (F20 PR14) rather than a membership: that user's
-    id. ``services.project_access`` reads it (:func:`stepped_in`) to answer
+    id. ``services.projects.project_access`` reads it (:func:`stepped_in`) to answer
     organization role ``member`` and project role ``viewer``; ``api.deps``
     refuses every write under it.
     """

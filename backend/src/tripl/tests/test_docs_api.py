@@ -9,9 +9,9 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy.exc import IntegrityError
 
 from tripl.main import app
-from tripl.services import _docs_store as docs_store
-from tripl.services.docs_access import ORG_NOTES_ADMIN_REQUIRED
-from tripl.services.docs_paths import MAX_FILE_BYTES
+from tripl.services.docs import docs_store
+from tripl.services.docs.docs_access import ORG_NOTES_ADMIN_REQUIRED
+from tripl.services.docs.docs_paths import MAX_FILE_BYTES
 from tripl.tests._docs_helpers import create_project, get_doc, put_doc, register
 from tripl.tests._members import add_member_by_slug
 

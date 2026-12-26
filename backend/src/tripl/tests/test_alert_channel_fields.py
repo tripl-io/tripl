@@ -23,7 +23,7 @@ from tripl.schemas.alerting import (
     AlertRuleResponse,
     MonitorDetailResponse,
 )
-from tripl.services._alerting_test_send import _build_draft_target
+from tripl.services.alerting.alerting_test_send import _build_draft_target
 from tripl.tests.conftest import TestSessionLocal
 
 # A legal value for every field, already in the form the row stores.

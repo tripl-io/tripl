@@ -19,8 +19,8 @@ import pytest
 from tripl.config import settings
 from tripl.jobs.db import set_worker_session_factory
 from tripl.models.search_document import SearchDocument
-from tripl.services import embedding_service
-from tripl.services._app_settings_ai import env_ai_config
+from tripl.services.search import embedding_service
+from tripl.services.settings.app_settings_ai import env_ai_config
 from tripl.worker.exceptions import RetryTask as Retry
 from tripl.worker.tasks import search as search_tasks
 

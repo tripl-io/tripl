@@ -1,0 +1,386 @@
+"""Organization management: create, rename, members, ownership (F20 PR6, GH #273).
+
+The HTTP layer is ``api/v1/orgs.py``; this module holds the rules and raises
+named errors (``domain_errors.DomainError`` where a route answers with one):
+
+* :class:`~tripl.services.orgs.org_resolution.OrgNotFoundError` — no such ``active``
+  organization, or the caller cannot see it (not a member, or an API key of
+  another organization). One error for all of them, so the answer is no oracle
+  for which slugs exist.
+* :class:`~tripl.services.orgs.org_resolution.OrgSuspendedError` — a member (or a
+  key) of a ``suspended`` organization (F20 PR14); raised only after the
+  membership check, so a stranger still gets
+  :class:`~tripl.services.orgs.org_resolution.OrgNotFoundError`.
+* :class:`OrgSlugTakenError` — create with a slug another organization holds.
+* :class:`user_service.LastOwnerError` / :class:`user_service.OwnerManagementError`
+  — the owner-set invariants, shared with ``PATCH /users/{id}``.
+
+Deleting an organization lives in :mod:`tripl.services.orgs.org_deletion_service`.
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
+from typing import cast
+
+from sqlalchemy import delete, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from tripl import extensions
+from tripl.models.api_key import ApiKey
+from tripl.models.domain_enums import OrganizationRole, OrganizationStatus, ProjectMemberRole
+from tripl.models.organization import DEFAULT_ORG_ID, Organization, OrganizationMember
+from tripl.models.platform_step_in import PlatformStepIn
+from tripl.models.project import Project
+from tripl.models.project_member import ProjectMember
+from tripl.models.user import User
+from tripl.schemas.organization import OrgResponse
+from tripl.services.accounts import auth_service, invitation_service, user_service
+from tripl.services.docs import docs_folders
+from tripl.services.domain_errors import DomainError
+from tripl.services.orgs import org_group_service
+from tripl.services.orgs.org_resolution import (
+    ORG_IS_VISIBLE,
+    ManagedOrg,
+    org_role,
+)
+from tripl.services.orgs.step_in_expiry import close_expired_step_ins
+from tripl.services.projects import project_member_service
+
+
+class OrgSlugTakenError(DomainError):
+    """Another organization already holds the slug."""
+
+    status_code = 409
+
+    def __init__(self, slug: str) -> None:
+        super().__init__(f"An organization with slug '{slug}' already exists")
+
+
+class SelfTransferError(DomainError):
+    """An owner tried to transfer the organization to themselves."""
+
+    status_code = 400
+    detail = "You already own this organization; pick another member"
+
+
+@dataclass(frozen=True)
+class RemovedMember:
+    """What :func:`remove_member` took away with the membership."""
+
+    user: User
+    old_role: str
+    project_memberships: int
+    api_keys: int
+    invitations: int
+    group_memberships: int
+    #: What the installed extensions cleaned up, by name (``extensions.on_member_removed``).
+    extension_counts: dict[str, int] = field(default_factory=dict)
+
+
+def org_response(org: ManagedOrg) -> OrgResponse:
+    return OrgResponse(
+        id=org.id,
+        slug=org.slug,
+        name=org.name,
+        role=org.role,
+        status=OrganizationStatus(org.status),
+        is_default=org.id == DEFAULT_ORG_ID,
+        default_project_role=ProjectMemberRole(org.default_project_role),
+        created_at=org.created_at,
+        step_in=org.step_in,
+    )
+
+
+async def list_my_orgs(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    *,
+    only_org_id: uuid.UUID | None = None,
+    include_step_ins: bool = False,
+) -> list[OrgResponse]:
+    """Every organization ``user_id`` belongs to, by name, suspended ones included.
+
+    A ``suspended`` organization is listed with its status, so the UI can say
+    why it is closed; a ``deleting`` one is gone. ``only_org_id`` narrows it to
+    one: an API key belongs to one organization and must not list the others
+    its user happens to be in. ``include_step_ins`` (a platform admin's
+    browser session) adds the organizations they have a live step-in to and
+    no membership of, flagged ``step_in`` with role ``member``.
+    """
+    query = (
+        select(Organization, OrganizationMember.role)
+        .join(OrganizationMember, OrganizationMember.organization_id == Organization.id)
+        .where(OrganizationMember.user_id == user_id, ORG_IS_VISIBLE)
+        .order_by(Organization.name, Organization.slug)
+    )
+    if only_org_id is not None:
+        query = query.where(Organization.id == only_org_id)
+    rows = (await session.execute(query)).all()
+    managed = [ManagedOrg.of(org, role) for org, role in rows]
+    if include_step_ins and only_org_id is None:
+        admin = await session.get(User, user_id)
+        if admin is not None:
+            await close_expired_step_ins(session, admin)
+        member_of = {org.id for org in managed}
+        stepped = (
+            await session.scalars(
+                select(Organization)
+                .join(PlatformStepIn, PlatformStepIn.organization_id == Organization.id)
+                .where(
+                    PlatformStepIn.user_id == user_id,
+                    PlatformStepIn.ended_at.is_(None),
+                    PlatformStepIn.expires_at > datetime.now(UTC),
+                    ORG_IS_VISIBLE,
+                )
+                .distinct()
+            )
+        ).all()
+        managed.extend(
+            ManagedOrg.of(org, OrganizationRole.member, step_in=True)
+            for org in stepped
+            if org.id not in member_of
+        )
+        managed.sort(key=lambda org: (org.name, org.slug))
+    return [org_response(org) for org in managed]
+
+
+async def create_org(session: AsyncSession, *, creator: User, slug: str, name: str) -> ManagedOrg:
+    """Create an organization with ``creator`` as its first owner. Does NOT commit.
+
+    The caller commits once, after its audit row, so the organization, the
+    membership and the record land together.
+    """
+    taken: uuid.UUID | None = await session.scalar(
+        select(Organization.id).where(Organization.slug == slug)
+    )
+    if taken is not None:
+        raise OrgSlugTakenError(slug)
+    org = Organization(slug=slug, name=name, status=OrganizationStatus.active.value)
+    session.add(org)
+    await session.flush()
+    auth_service.add_organization_membership(
+        session, creator, organization_id=org.id, org_role=OrganizationRole.owner
+    )
+    await session.flush()
+    await session.refresh(org)
+    return ManagedOrg.of(org, OrganizationRole.owner)
+
+
+async def update_org(
+    session: AsyncSession,
+    org: ManagedOrg,
+    *,
+    name: str | None = None,
+    default_project_role: ProjectMemberRole | None = None,
+) -> ManagedOrg:
+    """Change the display name and/or the default project role. No commit.
+
+    ``None`` leaves a field as it is. The slug never changes (owner decision 6).
+    A new default applies at once to every member without a row in a project:
+    their next request resolves it (``services.projects.project_access``).
+    """
+    values: dict[str, str] = {}
+    if name is not None:
+        values["name"] = name
+    if default_project_role is not None:
+        values["default_project_role"] = default_project_role.value
+    if values:
+        await session.execute(
+            update(Organization).where(Organization.id == org.id).values(**values)
+        )
+        await session.flush()
+    return replace(
+        org,
+        name=values.get("name", org.name),
+        default_project_role=values.get("default_project_role", org.default_project_role),
+    )
+
+
+async def remove_member(
+    session: AsyncSession,
+    org_id: uuid.UUID,
+    user_id: uuid.UUID,
+    *,
+    actor_id: uuid.UUID,
+) -> RemovedMember:
+    """Take ``user_id`` out of the organization, and everything that came with it.
+
+    Deletes the membership, the user's ``project_members`` rows in every project
+    of the organization (with the event-type ownerships and reviewer seats those
+    carried), revokes every live API key of theirs bound to the organization
+    (critique #28), forgets their single sign-on identities there (and blocks an
+    SSO sign-in from re-adding them), and deletes the organization's unused
+    invitations they sent or that are addressed to them: a link minted before the removal would
+    otherwise let them back in, at the role they had. They leave every group of
+    the organization too. Their account and their other organizations are
+    untouched.
+
+    The actor's role is re-read under the owner-set lock (see
+    :func:`user_service.update_org_role`). Raises :class:`user_service.MemberNotFoundError`,
+    :class:`user_service.OwnerManagementError` (the actor is no longer an owner
+    or admin, or is an admin removing an owner) and
+    :class:`user_service.LastOwnerError`. Does NOT commit.
+    """
+    await auth_service.acquire_owner_set_xact_lock(session, org_id)
+    actor_role = await org_role(session, org_id, actor_id)
+    if actor_role not in (OrganizationRole.owner.value, OrganizationRole.admin.value):
+        raise user_service.OwnerManagementError
+    return await _remove_member_locked(session, org_id, user_id, actor_role=actor_role)
+
+
+async def deprovision_member(
+    session: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID
+) -> RemovedMember:
+    """:func:`remove_member` for the organization's SCIM provisioning, which has no actor.
+
+    The same removal, everything that came with the membership included; the
+    only rule it keeps is the owner-set one: the last owner cannot be
+    deprovisioned (:class:`user_service.LastOwnerError`). Does NOT commit.
+    """
+    await auth_service.acquire_owner_set_xact_lock(session, org_id)
+    return await _remove_member_locked(session, org_id, user_id, actor_role=None)
+
+
+async def _remove_member_locked(
+    session: AsyncSession,
+    org_id: uuid.UUID,
+    user_id: uuid.UUID,
+    *,
+    actor_role: str | None,
+) -> RemovedMember:
+    """The removal itself, under the owner-set lock. ``actor_role`` None: SCIM, no actor."""
+    row = (
+        await session.execute(
+            select(OrganizationMember, User)
+            .join(User, User.id == OrganizationMember.user_id)
+            .where(
+                OrganizationMember.organization_id == org_id,
+                OrganizationMember.user_id == user_id,
+            )
+        )
+    ).first()
+    if row is None:
+        raise user_service.MemberNotFoundError
+    membership, target = cast(tuple[OrganizationMember, User], tuple(row))
+    old_role = str(membership.role)
+    owner = OrganizationRole.owner.value
+    if old_role == owner:
+        if actor_role is not None and actor_role != owner:
+            raise user_service.OwnerManagementError
+        if not await _has_another_owner(session, org_id, user_id):
+            raise user_service.LastOwnerError
+
+    project_ids = select(Project.id).where(Project.organization_id == org_id)
+    removed = await session.execute(
+        delete(ProjectMember)
+        .where(ProjectMember.user_id == user_id, ProjectMember.project_id.in_(project_ids))
+        .execution_options(synchronize_session=False)
+    )
+    await project_member_service.drop_project_grants(session, project_ids, user_id)
+
+    revoked = await _revoke_org_keys(session, org_id, user_id)
+    invitations = await invitation_service.drop_pending_invitations(
+        session, org_id, invited_by_user_id=user_id, email=target.email
+    )
+    groups = await org_group_service.drop_user_from_org_groups(session, org_id, user_id)
+    # Notes and folders shared with them there (F24): unreachable once they
+    # leave, and not waiting for them to come back.
+    await docs_folders.drop_user_shares_in_org(session, org_id, user_id)
+    # Identity-provider links, provisioning state and the user's provisioning
+    # credentials are the extensions' (SSO and SCIM, F20).
+    extension_counts = await extensions.on_member_removed(
+        session, org_id, user_id, by_admin=actor_role is not None
+    )
+    await session.delete(membership)
+    await session.flush()
+    return RemovedMember(
+        user=target,
+        old_role=old_role,
+        project_memberships=int(getattr(removed, "rowcount", 0) or 0),
+        api_keys=revoked,
+        invitations=invitations,
+        group_memberships=groups,
+        extension_counts=extension_counts,
+    )
+
+
+async def transfer_ownership(
+    session: AsyncSession, org_id: uuid.UUID, *, actor_id: uuid.UUID, target_id: uuid.UUID
+) -> tuple[User, str]:
+    """Make ``target_id`` an owner and step the acting owner down to admin. No commit.
+
+    The route admits owners only, and the actor's role is checked again here
+    under the owner-set lock: an owner demoted by another owner after the gate
+    ran must not hand ownership out. The actor's pending invitations at the
+    ``owner`` role are dropped with the step-down. Returns the new owner and
+    their old role. Raises :class:`SelfTransferError`,
+    :class:`user_service.MemberNotFoundError` and :class:`user_service.OwnerManagementError`.
+    """
+    if actor_id == target_id:
+        raise SelfTransferError
+    await auth_service.acquire_owner_set_xact_lock(session, org_id)
+    actor_membership: OrganizationMember | None = await session.scalar(
+        select(OrganizationMember).where(
+            OrganizationMember.organization_id == org_id,
+            OrganizationMember.user_id == actor_id,
+        )
+    )
+    if actor_membership is None or actor_membership.role != OrganizationRole.owner.value:
+        raise user_service.OwnerManagementError
+    target_row = (
+        await session.execute(
+            select(OrganizationMember, User)
+            .join(User, User.id == OrganizationMember.user_id)
+            .where(
+                OrganizationMember.organization_id == org_id,
+                OrganizationMember.user_id == target_id,
+            )
+        )
+    ).first()
+    if target_row is None:
+        raise user_service.MemberNotFoundError
+    target_membership, target = cast(tuple[OrganizationMember, User], tuple(target_row))
+    old_role = str(target_membership.role)
+    target_membership.role = OrganizationRole.owner.value
+    actor_membership.role = OrganizationRole.admin.value
+    await invitation_service.drop_pending_invitations(
+        session, org_id, invited_by_user_id=actor_id, above_role=OrganizationRole.admin
+    )
+    # The step-down ends the actor's ownership, and with it any owner-only
+    # credentials an extension issued them (SCIM tokens).
+    await extensions.on_owner_demoted(session, org_id, actor_id)
+    await session.flush()
+    return target, old_role
+
+
+async def _has_another_owner(session: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID) -> bool:
+    other: uuid.UUID | None = await session.scalar(
+        select(OrganizationMember.id).where(
+            OrganizationMember.organization_id == org_id,
+            OrganizationMember.role == OrganizationRole.owner.value,
+            OrganizationMember.user_id != user_id,
+        )
+    )
+    return other is not None
+
+
+async def _revoke_org_keys(session: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID) -> int:
+    """Revoke ``user_id``'s live keys bound to ``org_id``; returns how many."""
+    keys = list(
+        (
+            await session.scalars(
+                select(ApiKey).where(
+                    ApiKey.organization_id == org_id,
+                    ApiKey.user_id == user_id,
+                    ApiKey.revoked_at.is_(None),
+                )
+            )
+        ).all()
+    )
+    now = datetime.now(UTC)
+    for key in keys:
+        key.revoked_at = now
+    return len(keys)

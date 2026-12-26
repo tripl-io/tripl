@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tripl.services import search_service
+from tripl.services.search import search_service
 
 
 async def test_reindex_locks_branch_before_building_documents(

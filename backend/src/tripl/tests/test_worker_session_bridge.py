@@ -9,10 +9,8 @@ from typing import Any
 import pytest
 from sqlalchemy.pool import NullPool
 
-from tripl.services import (
-    org_deletion_service,
-    telemetry_service,
-)
+from tripl.services.orgs import org_deletion_service
+from tripl.services.settings import telemetry_service
 from tripl.worker import db as worker_db
 from tripl.worker.demo import history as demo_history
 from tripl.worker.demo import provision as demo_provision_runner

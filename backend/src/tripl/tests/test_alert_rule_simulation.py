@@ -64,7 +64,7 @@ def test_simulator_renders_same_percent_values_as_worker() -> None:
     numbers for the same percent metric."""
     from tripl.alert_templates import get_default_items_template, render_alert_template
     from tripl.schemas.alerting import SimulatedRuleFiring
-    from tripl.services.alerting_rendering import (
+    from tripl.services.alerting.alerting_rendering import (
         ItemFacts,
         build_item_template_context,
         render_firing_item,

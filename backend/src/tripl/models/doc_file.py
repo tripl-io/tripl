@@ -24,7 +24,7 @@ organization groups in :class:`~tripl.models.doc_share.DocShare`) or
 takes the setting of the nearest folder that has one
 (:class:`~tripl.models.doc_share.DocFolderSetting`), and ``visibility`` is kept
 at ``level``. The effective rule is computed in ONE place,
-``services.docs_access``.
+``services.docs.docs_access``.
 """
 
 from __future__ import annotations

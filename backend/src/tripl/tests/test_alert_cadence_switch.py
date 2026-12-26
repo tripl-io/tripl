@@ -15,7 +15,7 @@ in place, and TWO independent things then shipped it:
 
 Both fire off the same rows, so an operator who asked for immediate alerts got
 every held scope twice. The fix puts the handoff where the transition happens —
-``_alerting_destinations.update_destination`` SPLITS the buffer in the same
+``alerting_destinations.update_destination`` SPLITS the buffer in the same
 transaction that clears the column — and the split is on the one column
 dispatch's re-send gate actually reads:
 
@@ -70,7 +70,7 @@ from tripl.models.alert_pending_item import AlertPendingItem
 from tripl.models.alert_rule import AlertRule
 from tripl.models.alert_rule_state import AlertRuleState
 from tripl.schemas.alerting import AlertDestinationResponse, AlertDestinationUpdate
-from tripl.services._alerting_destinations import update_destination
+from tripl.services.alerting.alerting_destinations import update_destination
 from tripl.tests._alert_cadence import _BUCKET, _DAILY, _collect, _fire_anomaly, _seed
 from tripl.tests._queued_jobs import take_worker_queued
 from tripl.tests._sqlite import enable_sqlite_foreign_keys
@@ -244,7 +244,7 @@ async def test_clearing_the_cadence_keeps_an_incident_whose_scope_a_digest_stamp
     argument rather than asserting it.
 
     Revert the ``~already_notified`` predicate on the DELETE in
-    ``_alerting_destinations.update_destination`` — discard the whole buffer
+    ``alerting_destinations.update_destination`` — discard the whole buffer
     again, as the "still NULL" premise said was safe — and this goes red three
     times: ``held_count``, the surviving row, and the drain arm's delivery.
     """

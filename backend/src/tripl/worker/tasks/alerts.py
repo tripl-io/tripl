@@ -50,8 +50,6 @@ from tripl.outbound.pagerduty import (
 )
 from tripl.outbound.smtp import EmailConfig, email_sender_for
 from tripl.outbound.teams import build_teams_card_message, send_teams_message
-from tripl.services import app_settings_service
-from tripl.services.active_org_scope import project_in_active_org
 from tripl.services.alerting.guards import (
     SendRefusedError,
     assert_destination_enabled,
@@ -62,6 +60,8 @@ from tripl.services.alerting.guards import (
     assert_rule_still_active,
 )
 from tripl.services.alerting.send_queue import MAX_DISPATCH_ATTEMPTS, STRANDED_DELIVERY_MINUTES
+from tripl.services.orgs.active_org_scope import project_in_active_org
+from tripl.services.settings import app_settings_service
 from tripl.worker.exceptions import RetryTask
 from tripl.worker.registry import worker_task
 from tripl.worker.tasks import alert_owner_notify
@@ -411,7 +411,7 @@ def _stamp_rule_state(session: Session, delivery: AlertDelivery) -> None:
         # MultipleResultsFound — inside the ``try`` whose message is ALREADY in
         # front of the reader, and whose handler rolls the ``sent`` status back
         # and records ``failed`` instead. Retry in the Inbox re-dispatches a
-        # failed row (``_alerting_deliveries.retry_delivery``), and the Slack,
+        # failed row (``alerting_deliveries.retry_delivery``), and the Slack,
         # webhook and email paths keep no delivered-marker to skip on the way
         # Telegram and the ticket channels do: the alert would ship twice
         # because a bookkeeping write raised after the send.

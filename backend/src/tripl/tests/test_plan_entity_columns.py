@@ -17,7 +17,7 @@ from tripl.models.event_type_relation import EventTypeRelation
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.meta_field_definition import MetaFieldDefinition
 from tripl.models.variable import Variable
-from tripl.services.plan_entity_columns import (
+from tripl.services.plan.plan_entity_columns import (
     COLUMNS,
     PLAN_ENTITY_FIELDS,
     Column,

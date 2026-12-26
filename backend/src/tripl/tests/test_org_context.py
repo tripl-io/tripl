@@ -22,7 +22,7 @@ from tripl.context import (
     require_org_id,
 )
 from tripl.models.organization import DEFAULT_ORG_ID, DEFAULT_ORG_SLUG, Organization
-from tripl.services.project_lookup import (
+from tripl.services.projects.project_lookup import (
     project_slug_clause,
     resolve_project,
     resolve_project_id,

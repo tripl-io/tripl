@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import pytest
 
-from tripl.services.docs_fences import blank_fences, fence_spans
-from tripl.services.docs_frontmatter import parse_frontmatter
-from tripl.services.docs_links import extract_links
-from tripl.services.docs_translate_text import protect, restore
+from tripl.services.docs.docs_fences import blank_fences, fence_spans
+from tripl.services.docs.docs_frontmatter import parse_frontmatter
+from tripl.services.docs.docs_links import extract_links
+from tripl.services.docs.docs_translate_text import protect, restore
 
 _INSIDE = "# Not the title\n[[event:inside]]"
 

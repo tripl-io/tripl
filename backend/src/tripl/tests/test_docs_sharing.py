@@ -13,7 +13,7 @@ from sqlalchemy import select
 from tripl.main import app
 from tripl.models.doc_share import DocShare
 from tripl.models.organization import DEFAULT_ORG_ID
-from tripl.services import org_service
+from tripl.services.orgs import org_service
 from tripl.tests._docs_sharing_helpers import (
     BASE,
     Crew,

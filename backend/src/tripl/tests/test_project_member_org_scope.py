@@ -26,7 +26,7 @@ from tripl.models.organization import Organization, OrganizationMember
 from tripl.models.project import Project
 from tripl.models.project_member import ProjectMember
 from tripl.models.user import User
-from tripl.services import project_access, project_member_service
+from tripl.services.projects import project_access, project_member_service
 from tripl.tests.conftest import TestSessionLocal
 
 

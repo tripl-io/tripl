@@ -35,17 +35,17 @@ from tripl.models.audit_log import AuditLog
 from tripl.models.organization import DEFAULT_ORG_ID, Organization
 from tripl.models.project import Project
 from tripl.models.user import User
-from tripl.services import (
-    _app_settings_ai,
-    _app_settings_core,
-    _app_settings_email,
+from tripl.services.accounts import invitation_email
+from tripl.services.ai import llm_service
+from tripl.services.settings import (
+    app_settings_ai,
+    app_settings_core,
+    app_settings_email,
     app_settings_service,
-    invitation_email,
-    llm_service,
 )
-from tripl.services._app_settings_core import settings_scope_for
-from tripl.services._app_settings_fields import ORG_FIELDS
-from tripl.services._app_settings_sources import resolve_settings
+from tripl.services.settings.app_settings_core import settings_scope_for
+from tripl.services.settings.app_settings_fields import ORG_FIELDS
+from tripl.services.settings.app_settings_sources import resolve_settings
 from tripl.tests._members import add_org_member
 from tripl.tests._org_settings import _move_to_org, _new_client, _register
 from tripl.tests._tenancy import use_multi_tenant
@@ -141,8 +141,8 @@ def test_fallback_none_disables_ai_and_smtp_but_keeps_scalars(
     assert resolved.values["smtp_password"] == ""
     assert resolved.sources["ai_api_key"] == "disabled"
     assert resolved.sources["smtp_host"] == "disabled"
-    assert llm_service.is_enabled(_app_settings_ai.ai_config_for(resolved)) is False
-    assert not _app_settings_email.email_can_send(_app_settings_email.email_config_for(resolved))
+    assert llm_service.is_enabled(app_settings_ai.ai_config_for(resolved)) is False
+    assert not app_settings_email.email_can_send(app_settings_email.email_config_for(resolved))
     # Non-secret scalars still fall back.
     assert resolved.values["scan_row_limit_default"] == 10_000
     assert resolved.values["ai_timeout_seconds"] == 20
@@ -160,7 +160,7 @@ def test_fallback_none_still_runs_an_org_with_its_own_values(
         "ai_model": "m",
     }
     resolved = resolve_settings(_operator(), org, org_scope=ORG_A_ID)
-    config = _app_settings_ai.ai_config_for(resolved)
+    config = app_settings_ai.ai_config_for(resolved)
     assert config.ai_api_key == "sk-org"
     assert llm_service.is_enabled(config) is True
 
@@ -244,7 +244,7 @@ def test_llm_service_refuses_a_private_org_host_at_use_time(
         "ai_api_key": _enc("sk-org"),
         "ai_model": "m",
     }
-    config = _app_settings_ai.ai_config_for(resolve_settings(_operator(), org, org_scope=ORG_A_ID))
+    config = app_settings_ai.ai_config_for(resolve_settings(_operator(), org, org_scope=ORG_A_ID))
     assert config.host_guard is True
     posted: list[str] = []
     monkeypatch.setattr(
@@ -258,7 +258,7 @@ def test_llm_service_refuses_a_private_org_host_at_use_time(
 
 def test_self_hosted_operator_hosts_may_be_private(monkeypatch: pytest.MonkeyPatch) -> None:
     operator = {**_operator(), "ai_base_url": "http://localhost:11434/v1"}
-    config = _app_settings_ai.ai_config_for(resolve_settings(operator, None))
+    config = app_settings_ai.ai_config_for(resolve_settings(operator, None))
     assert config.host_guard is False
     monkeypatch.setattr(
         llm_service,
@@ -277,7 +277,7 @@ def test_a_private_org_smtp_host_is_dropped_at_use_time(
         {"smtp_host": "10.0.0.5", "smtp_from_address": "a@example.com"},
         org_scope=ORG_A_ID,
     )
-    assert _app_settings_email.email_config_for(resolved).smtp_host == ""
+    assert app_settings_email.email_config_for(resolved).smtp_host == ""
 
 
 # ── sync getters: fail closed, the project's organization ───────────────────
@@ -520,7 +520,7 @@ async def test_org_settings_refuse_private_hosts_when_hosted(hosted: Hosted) -> 
         resp = await hosted.a_admin.patch(f"{API}/orgs/alpha/settings", json=payload)
         assert resp.status_code == 422, (payload, resp.text)
     async with TestSessionLocal() as session:
-        assert await _app_settings_core.get_org_overrides(session, ORG_A_ID) == {}
+        assert await app_settings_core.get_org_overrides(session, ORG_A_ID) == {}
 
 
 @pytest.mark.asyncio
@@ -614,7 +614,7 @@ async def test_org_free_limits_answer_for_the_callers_own_org(hosted: Hosted) ->
     )
     assert saved.status_code == 200, saved.text
     async with TestSessionLocal() as session:
-        operator = await _app_settings_core.get_service_overrides(session)
+        operator = await app_settings_core.get_service_overrides(session)
     assert operator["scan_row_limit_default"] == 10_000
     for reader, limit in ((hosted.a_member, 321), (hosted.b_owner, 10_000)):
         read = await reader.get(f"{API}/settings/row-limits")
@@ -676,7 +676,7 @@ async def test_self_hosted_default_org_settings_write_the_operator_scope(
     assert resp.status_code == 200, resp.text
     assert resp.json()["scope"] == "operator"
     async with TestSessionLocal() as session:
-        operator = await _app_settings_core.get_service_overrides(session)
+        operator = await app_settings_core.get_service_overrides(session)
         assert operator["smtp_host"] == "team-relay.example.com"
         assert (
             await session.scalar(select(AppSetting).where(AppSetting.organization_id.is_not(None)))
@@ -726,8 +726,8 @@ def test_a_self_hosted_non_default_org_host_is_guarded() -> None:
         {"ai_base_url": "http://10.0.0.5/v1", "ai_api_key": _enc("k"), "smtp_host": "127.0.0.1"},
         org_scope=ORG_A_ID,
     )
-    assert _app_settings_ai.ai_config_for(resolved).host_guard is True
-    assert _app_settings_email.email_config_for(resolved).smtp_host == ""
+    assert app_settings_ai.ai_config_for(resolved).host_guard is True
+    assert app_settings_email.email_config_for(resolved).smtp_host == ""
 
 
 @pytest.mark.asyncio
@@ -745,7 +745,7 @@ async def test_self_hosted_other_org_refuses_private_hosts_on_save(client: Async
         resp = await client.patch(f"{API}/orgs/alpha/settings", json=payload)
         assert resp.status_code == 422, (payload, resp.text)
     async with TestSessionLocal() as session:
-        assert await _app_settings_core.get_org_overrides(session, ORG_A_ID) == {}
+        assert await app_settings_core.get_org_overrides(session, ORG_A_ID) == {}
 
 
 def test_ai_completions_never_follow_a_redirect() -> None:
@@ -789,7 +789,7 @@ def test_ai_completions_never_follow_a_redirect() -> None:
         # The operator's config (no use-time host check) so the first hop is
         # allowed; the redirect refusal applies to every AI completion.
         operator = {**_operator(), "ai_base_url": f"http://127.0.0.1:{port}/v1"}
-        config = _app_settings_ai.ai_config_for(resolve_settings(operator, None))
+        config = app_settings_ai.ai_config_for(resolve_settings(operator, None))
         assert llm_service.complete("s", "u", config=config) is None
     finally:
         server.shutdown()
@@ -849,7 +849,7 @@ async def test_ask_plan_sends_the_bound_organizations_key(
     from types import SimpleNamespace
 
     from tripl.context import OrgRef, bound_org
-    from tripl.services import ai_service
+    from tripl.services.ai import ai_service
 
     async with TestSessionLocal() as session:
         session.add(Organization(id=ORG_A_ID, slug="alpha", name="Alpha"))
@@ -955,7 +955,7 @@ _SECRET_PAIRS = [
 
 async def _alpha_stored() -> dict[str, Any]:
     async with TestSessionLocal() as session:
-        return await _app_settings_core.get_org_overrides(session, ORG_A_ID)
+        return await app_settings_core.get_org_overrides(session, ORG_A_ID)
 
 
 @pytest.mark.parametrize(
@@ -1020,8 +1020,8 @@ async def test_an_org_host_never_receives_an_inherited_secret(
     assert resp.status_code == 200, resp.text
     async with TestSessionLocal() as session:
         resolved = resolve_settings(
-            await _app_settings_core.get_service_overrides(session),
-            await _app_settings_core.get_org_overrides(session, ORG_A_ID),
+            await app_settings_core.get_service_overrides(session),
+            await app_settings_core.get_org_overrides(session, ORG_A_ID),
             org_scope=ORG_A_ID,
         )
     assert resolved.values[host_field] == moved
@@ -1055,5 +1055,5 @@ async def test_a_save_refuses_the_move_before_writing_anything(hosted: Hosted) -
     )
     assert refused.status_code == 422, refused.text
     async with TestSessionLocal() as session:
-        stored = await _app_settings_core.get_org_overrides(session, ORG_B_ID)
+        stored = await app_settings_core.get_org_overrides(session, ORG_B_ID)
     assert stored["smtp_host"] == "bravo-relay.example.com"

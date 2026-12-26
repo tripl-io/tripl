@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from tripl.api.deps import CurrentUserDep, SessionDep
 from tripl.models.audit_log import AuditLog
 from tripl.models.project import Project
-from tripl.services import audit_service
+from tripl.services.audit import audit_service
 
 
 class Named(Protocol):
@@ -50,7 +50,7 @@ class Audit:
         ),
         commit: bool = True,
     ) -> AuditLog:
-        """:func:`tripl.services.audit_service.record`, with the request filled in.
+        """:func:`tripl.services.audit.audit_service.record`, with the request filled in.
 
         ``target`` gives the id and the name; pass them one by one when the row
         no longer exists or carries its label elsewhere. ``target_type`` is the

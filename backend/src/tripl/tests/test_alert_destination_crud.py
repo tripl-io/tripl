@@ -679,8 +679,11 @@ async def test_destination_card_reads_every_mute_against_the_clock_it_was_given(
     """``destination_to_response`` used to read ``datetime.now`` itself, so the
     list built one clock PER DESTINATION while its comment promised one for the
     whole response."""
-    from tripl.services._alerting_destinations import destination_to_response, get_destination
-    from tripl.services._alerting_health import DestinationHealth
+    from tripl.services.alerting.alerting_destinations import (
+        destination_to_response,
+        get_destination,
+    )
+    from tripl.services.alerting.alerting_health import DestinationHealth
 
     project_resp = await client.post(
         "/api/v1/projects",

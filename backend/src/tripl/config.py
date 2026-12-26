@@ -81,7 +81,7 @@ REGISTRATION_MODES = (REGISTRATION_OPEN, REGISTRATION_DISABLED)
 
 # Organizations (F20). All three are ENV-ONLY operator settings — never editable
 # through app_settings. The migration reads all three; request handling reads
-# DEPLOYMENT_MODE too (services/org_resolution.py): a request whose URL names
+# DEPLOYMENT_MODE too (services/orgs/org_resolution.py): a request whose URL names
 # no organization acts in the default organization when self-hosted, and in the
 # user's only organization when hosted (400 "Organization required" when the
 # user has none or several).
@@ -224,7 +224,7 @@ class Settings(BaseSettings):
     # roster (names and emails) and create projects of its own. It sees no
     # existing project until someone adds it, or until an owner raises the
     # organization's ``default_project_role`` (``none`` by default) to viewer
-    # or editor (services/project_access.py). A data
+    # or editor (services/projects/project_access.py). A data
     # source's connection details (host, port, username) stay with
     # organization owners and admins; the password is never returned to
     # anybody. Hosted, each sign-up gets an organization of its own instead.
@@ -451,7 +451,7 @@ class Settings(BaseSettings):
     oidc_button_label: str = "Sign in with OpenID Connect"
     oidc_allowed_domains: Annotated[list[str], NoDecode] = Field(default_factory=list)
     oidc_auto_create_users: bool = True
-    # Anonymous usage telemetry (services/telemetry_service.py): one small JSON
+    # Anonymous usage telemetry (services/settings/telemetry_service.py): one small JSON
     # ping a day — instance id, version, edition, warehouse engines, bucketed
     # counts — and never names, emails, hosts, queries or data.
     # website/docs/run/telemetry.md lists every field. Unset means the

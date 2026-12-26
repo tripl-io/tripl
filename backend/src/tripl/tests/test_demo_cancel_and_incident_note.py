@@ -13,7 +13,7 @@ from tripl.models.alert_correlation_state import AlertCorrelationState
 from tripl.models.audit_log import AuditLog
 from tripl.models.domain_enums import ProjectGenerationStatus
 from tripl.models.project import Project
-from tripl.services import demo_service
+from tripl.services.demo import demo_service
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.demo import pipeline
 from tripl.worker.demo import provision as demo_provision

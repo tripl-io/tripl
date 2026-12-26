@@ -26,8 +26,8 @@ from tripl.models.duplicate_dismissal import DuplicateDismissal
 from tripl.models.project import Project
 from tripl.models.subscription import Subscription, SubscriptionEntityType, SubscriptionReason
 from tripl.models.user import User
-from tripl.services import _docs_store as docs_store
-from tripl.services.docs_frontmatter import parse_frontmatter
+from tripl.services.docs import docs_store
+from tripl.services.docs.docs_frontmatter import parse_frontmatter
 from tripl.worker.demo.constants import REVENUE_METRIC_NAME
 from tripl.worker.demo.context import DemoContext
 

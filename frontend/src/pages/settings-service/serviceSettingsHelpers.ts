@@ -479,7 +479,7 @@ export function resetPayload(section: SectionKey): ServiceSettingsUpdate {
 
 /**
  * When a saved override starts being obeyed, per section. Mirrors
- * STARTUP_APPLIED_FIELDS in backend/src/tripl/services/app_settings_service.py:
+ * STARTUP_APPLIED_FIELDS in backend/src/tripl/services/settings/app_settings_service.py:
  * runtime/email/ai are read through build_*_config at request/task time, while
  * security/storage/observability are read once at startup — with
  * registration_mode the one security field applied live. The UI used to promise

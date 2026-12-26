@@ -50,13 +50,13 @@ from tripl.models.organization import DEFAULT_ORG_ID, Organization, Organization
 from tripl.models.photo_storage_config import PhotoStorageConfig
 from tripl.models.project import Project
 from tripl.models.user import User
-from tripl.services import (
+from tripl.services.orgs import (
     org_deletion_service,
     org_settings_service,
     org_storage_csp,
     photo_storage_service,
 )
-from tripl.services._app_settings_sources import resolve_settings
+from tripl.services.settings.app_settings_sources import resolve_settings
 from tripl.storage import photo_storage
 from tripl.storage.photo_storage import (
     MissingStorageCredentials,

@@ -102,7 +102,7 @@ _COPY_BODIES = frozenset(
 
 # ``to_utc`` itself, and the copy in a module that may import nothing from
 # ``tripl`` (``test_monitors_summary.test_monitoring_utils_is_a_pure_leaf``).
-_ALLOWED = {"core/bucketing.py::to_utc", "services/monitoring_utils.py::_utc_bucket"}
+_ALLOWED = {"core/bucketing.py::to_utc", "services/signals/monitoring_utils.py::_utc_bucket"}
 
 
 def test_no_module_keeps_its_own_utc_normalizer() -> None:

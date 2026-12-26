@@ -30,7 +30,7 @@ from tripl.models import domain_enums
 from tripl.models.base import Base
 from tripl.models.invitation import Invitation
 from tripl.models.user import User
-from tripl.services import project_access
+from tripl.services.projects import project_access
 
 # ``from_attributes`` schemas with a ``role`` field, and the ORM attribute each
 # one really reads. Anything validated from a ``User`` must not be here.

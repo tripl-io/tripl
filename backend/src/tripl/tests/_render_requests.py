@@ -9,7 +9,7 @@ from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_destination import AlertDestination
 from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
-from tripl.services.alerting_rendering import ItemFacts
+from tripl.services.alerting.alerting_rendering import ItemFacts
 from tripl.worker.tasks.alerts_messages import RenderRequest
 
 

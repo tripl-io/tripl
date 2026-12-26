@@ -23,14 +23,11 @@ from tripl.models.domain_enums import DemoHistoryStatus, ProjectGenerationStatus
 from tripl.models.organization import Organization
 from tripl.models.project import Project
 from tripl.models.user import User
-from tripl.services import (
-    audit_service,
-    demo_service,
-    demo_status,
-    invitation_service,
-    plan_branch_lookup,
-    project_service,
-)
+from tripl.services.accounts import invitation_service
+from tripl.services.audit import audit_service
+from tripl.services.demo import demo_service, demo_status
+from tripl.services.plan import plan_branch_lookup
+from tripl.services.projects import project_service
 from tripl.worker.demo import history, pipeline
 from tripl.worker.demo.context import DEMO_SEED, DemoContext
 from tripl.worker.demo.scenario import finish_authored_content, seed_authored_plan
@@ -325,7 +322,7 @@ async def _replace_with_failed_shell(
     The stages commit as they go, so a failure cannot simply roll back. The
     replacement keeps the shell's id, slug, name and creator (with their
     membership, so they can still read the failure) and nothing else; the
-    sweep reclaims it after :data:`tripl.services.demo_service.FAILED_SHELL_RETENTION_DAYS`.
+    sweep reclaims it after :data:`tripl.services.demo.demo_service.FAILED_SHELL_RETENTION_DAYS`.
     """
     await _replace_shell(session, project_id, ProjectGenerationStatus.failed, error)
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from tripl.jobs.catalog import SEND_TELEMETRY
-from tripl.services import telemetry_service
+from tripl.services.settings import telemetry_service
 from tripl.worker.db import run_in_worker_session
 from tripl.worker.registry import worker_task
 

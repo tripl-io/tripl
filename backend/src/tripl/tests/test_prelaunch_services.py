@@ -1,6 +1,6 @@
 """Shared service helpers the pre-launch clean-up folded copies into.
 
-* ``_project_settings_rows.get_or_create_project_row``: the one get-or-create of
+* ``project_settings_rows.get_or_create_project_row``: the one get-or-create of
   the per-project settings tables, race fallback included, and the anomaly
   settings read that no longer writes a row.
 * ``search_service.reindex_main_branch``: the one "refresh main after a write to
@@ -17,9 +17,9 @@ from httpx import AsyncClient
 from sqlalchemy import func, select
 
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
-from tripl.services import search_service
-from tripl.services._project_settings_rows import get_or_create_project_row
-from tripl.services.plan_branch_lookup import resolve_branch_id
+from tripl.services.plan.plan_branch_lookup import resolve_branch_id
+from tripl.services.projects.project_settings_rows import get_or_create_project_row
+from tripl.services.search import search_service
 from tripl.tests._anomaly_settings import drop_anomaly_settings
 from tripl.tests.conftest import TestSessionLocal
 

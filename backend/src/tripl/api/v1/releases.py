@@ -6,8 +6,8 @@ from fastapi import APIRouter, Query
 from tripl.api.deps import SessionDep
 from tripl.schemas.release import ReleaseList, ReleaseScorecardResponse, ScorecardFormat
 from tripl.schemas.text_filters import FreeTextFilter
-from tripl.services import release_scorecard_service
-from tripl.services.project_lookup import resolve_project_id
+from tripl.services.metrics import release_scorecard_service
+from tripl.services.projects.project_lookup import resolve_project_id
 
 # Read-only: any project member may read. The target version is written on the
 # branch (``PUT /branches/{id}/target-version``), not here.

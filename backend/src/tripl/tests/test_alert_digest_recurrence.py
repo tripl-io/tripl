@@ -46,7 +46,7 @@ from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.project import Project
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
-from tripl.services import alerting_rendering as ar
+from tripl.services.alerting import alerting_rendering as ar
 from tripl.tests._catalog_seed import add_event
 from tripl.tests._render_requests import render_request
 from tripl.tests._sqlite import add_parents_first
@@ -379,8 +379,8 @@ def _capture_prompt(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
         captured["user_prompt"] = user_prompt
         return "explained"
 
-    monkeypatch.setattr("tripl.services.llm_service.is_enabled", lambda *_a, **_k: True)
-    monkeypatch.setattr("tripl.services.llm_service.complete", fake_complete)
+    monkeypatch.setattr("tripl.services.ai.llm_service.is_enabled", lambda *_a, **_k: True)
+    monkeypatch.setattr("tripl.services.ai.llm_service.complete", fake_complete)
     return captured
 
 

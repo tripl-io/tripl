@@ -40,12 +40,10 @@ from tripl.schemas.event_metric import (
     TopMoverItem,
 )
 from tripl.schemas.text_filters import FreeTextFilter
-from tripl.services import (
-    _alerting_deliveries,
-    alert_owner_notify_service,
+from tripl.services.alerting import alert_owner_notify_service, alerting_deliveries
+from tripl.services.metrics import metrics_insights_service, metrics_service
+from tripl.services.signals import (
     anomaly_attribution_service,
-    metrics_insights_service,
-    metrics_service,
     signal_triage_service,
     signal_verdict_report_service,
     signal_verdict_service,
@@ -441,9 +439,7 @@ async def _record_incident_move(
     the ``signal.*`` row the caller filed before it.
     """
     try:
-        group = await _alerting_deliveries.get_alert_inbox_group(
-            session, slug, correlation_group_id
-        )
+        group = await alerting_deliveries.get_alert_inbox_group(session, slug, correlation_group_id)
     except HTTPException:
         # The incident's deliveries are gone; name it by id, as the inbox does.
         group = None

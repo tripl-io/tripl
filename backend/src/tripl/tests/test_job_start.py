@@ -25,7 +25,8 @@ from tripl.schemas.scan_config import (
     ScanDryRunRequest,
     ScanMetricsReplayRequest,
 )
-from tripl.services import anomaly_settings_dry_run_service, scan_service
+from tripl.services.scans import scan_service
+from tripl.services.signals import anomaly_settings_dry_run_service
 from tripl.tests._anomaly_dry_run_api_support import make_project
 from tripl.tests.conftest import TestSessionLocal
 

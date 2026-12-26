@@ -15,7 +15,7 @@ from tripl.models.metric_definition import MetricDefinition
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.schemas.alerting import SimulatedRuleFiring
-from tripl.services.alerting_rendering import render_firing_item
+from tripl.services.alerting.alerting_rendering import render_firing_item
 
 _MDV2_RESERVED = set("_*[]()~`>#+-=|{}.!\\")
 

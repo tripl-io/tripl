@@ -8,7 +8,7 @@
  * hear that there is nothing to set up.
  *
  * The same words appear in the invitation email (backend
- * `services/invitation_email.py`, kept equal by `test_first_contact_mirror`),
+ * `services/accounts/invitation_email.py`, kept equal by `test_first_contact_mirror`),
  * on the invite page, in the paste-ready invite text, in the README and in
  * the docs (`use/start-here.md`, `use/you-were-added.md`). Change them together.
  *

@@ -32,7 +32,7 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.variable import VARIABLE_NAME_MAX_LENGTH, Variable
 from tripl.models.variable_value import VariableValue
 from tripl.schemas.variable import VariableUpdate
-from tripl.services.scan_config_lookup import configs_naming_column
+from tripl.services.scans.scan_config_lookup import configs_naming_column
 from tripl.tests._alert_world import _seed_telegram_length_case
 from tripl.tests._catalog_seed import add_event, add_event_type
 from tripl.worker.utils.reserved_columns import reserved_catalog_columns

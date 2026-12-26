@@ -26,8 +26,8 @@ from tripl.models.variable import Variable
 from tripl.models.variable_value import VariableValue
 from tripl.schemas.data_source import DataSourceUpdate
 from tripl.schemas.metric_definition import SqlConfig
-from tripl.services import datasource_service
-from tripl.services._plan_branch_renames import pair_renames
+from tripl.services.plan.plan_branch_renames import pair_renames
+from tripl.services.scans import datasource_service
 from tripl.tests._plan_branches import (
     _approve_and_merge,
     _attach_variable_values,

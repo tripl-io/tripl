@@ -7,7 +7,7 @@ in the default one below. Since PR5 there is no ORM or server default on those
 ``tripl.context``) and a write that forgets fails on NOT NULL instead
 of landing in the default organization. Since PR4 ``organization_members.role``
 is the source of truth for every organization-level permission
-(``services.project_access``, ``api.deps``); the instance-wide ``users.role``
+(``services.projects.project_access``, ``api.deps``); the instance-wide ``users.role``
 is gone.
 
 """
@@ -99,7 +99,7 @@ class Organization(UUIDMixin, TimestampMixin, Base):
     # The project role an organization member gets on a project they hold no
     # ``project_members`` row in (F20): ``none`` (the project is a 404 for them),
     # ``viewer`` or ``editor``; never ``owner``. Resolved in
-    # ``services.project_access``; an explicit row, ``none`` included, wins.
+    # ``services.projects.project_access``; an explicit row, ``none`` included, wins.
     default_project_role: Mapped[str] = mapped_column(
         db_enum(ProjectMemberRole, "project_member_role"),
         default=ProjectMemberRole.none.value,

@@ -13,7 +13,7 @@ from sqlalchemy import update
 from tripl.models.event import Event
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.variable import Variable
-from tripl.services._docs_link_similar import (
+from tripl.services.docs.docs_link_similar import (
     MAX_SUGGESTED_REFS,
     NamePool,
     SuggestionBudget,
@@ -21,7 +21,7 @@ from tripl.services._docs_link_similar import (
     levenshtein,
     similarity,
 )
-from tripl.services.docs_links import (
+from tripl.services.docs.docs_links import (
     extract_links,
     parse_ref,
     raw_link,

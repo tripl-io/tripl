@@ -17,7 +17,7 @@ from tripl.core.bucketing import to_utc
 from tripl.models.event_metric import EventMetric
 from tripl.models.scan_config import ScanConfig
 from tripl.schemas.scan_config import SourceFreshness
-from tripl.services.source_freshness import (
+from tripl.services.scans.source_freshness import (
     advance_last_event_at,
     compute_freshness,
     load_settling_delay,

@@ -30,7 +30,7 @@ from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.project import Project
 from tripl.models.schema_drift import SchemaDrift
 from tripl.models.signal_triage import SignalTriage
-from tripl.services import demo_status
+from tripl.services.demo import demo_status
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.demo import history as demo_history
 from tripl.worker.demo import pipeline

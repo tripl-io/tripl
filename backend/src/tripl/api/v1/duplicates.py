@@ -23,9 +23,9 @@ from tripl.schemas.duplicates import (
     DuplicateDismissRequest,
     DuplicateDismissResponse,
 )
-from tripl.services import duplicate_service
-from tripl.services.plan_branch_lookup import resolve_branch_id
-from tripl.services.project_lookup import resolve_project_id
+from tripl.services.events import duplicate_service
+from tripl.services.plan.plan_branch_lookup import resolve_branch_id
+from tripl.services.projects.project_lookup import resolve_project_id
 
 # Mounted BEFORE the events router: ``/events/duplicate-check`` must not be
 # read as ``/events/{event_id}``.

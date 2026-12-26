@@ -25,7 +25,7 @@ from tripl.alert_timeline import item_covers_bucket
 from tripl.core.bucketing import to_utc
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
-from tripl.services import incident_summary_facts
+from tripl.services.signals import incident_summary_facts
 from tripl.tests._signal_verdicts import (
     _BUCKET,
     _badge,

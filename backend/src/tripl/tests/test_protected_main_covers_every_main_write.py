@@ -24,7 +24,7 @@ from tripl.models.plan_branch import BranchKind, PlanBranch
 from tripl.models.property_drift import PropertyDrift
 from tripl.models.schema_drift import SchemaDrift
 from tripl.models.variable_value_drift import VariableValueDrift
-from tripl.services.plan_revision_service import build_plan_snapshot, plan_snapshot_hash
+from tripl.services.plan.plan_revision_service import build_plan_snapshot, plan_snapshot_hash
 from tripl.storage.photo_storage import reset_photo_storage
 from tripl.tests._project_ids import project_id_by_slug
 from tripl.tests.conftest import TestSessionLocal

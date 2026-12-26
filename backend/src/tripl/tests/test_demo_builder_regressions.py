@@ -36,7 +36,7 @@ from tripl.models.event_metric import EventMetric
 from tripl.models.plan_branch import BranchKind, PlanBranch
 from tripl.models.project import Project
 from tripl.schemas.alerting import SimulatedRuleFiring
-from tripl.services import demo_service
+from tripl.services.demo import demo_service
 from tripl.tests._demo_hour_counts import hour_counts
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.demo import provision as demo_provision

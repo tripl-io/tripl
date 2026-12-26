@@ -20,10 +20,9 @@ from tripl.models.search_document import SearchDocument
 from tripl.models.variable import Variable
 from tripl.models.variable_value import VariableValue
 from tripl.schemas.search import SearchResult
-from tripl.services import _search_query, app_settings_service, search_service
-from tripl.services._app_settings_ai import AiConfig, env_ai_config
-from tripl.services._search_documents import build_documents
-from tripl.services._search_query import (
+from tripl.services.search import search_query, search_service
+from tripl.services.search.search_documents import build_documents
+from tripl.services.search.search_query import (
     _FULL_CONFIDENCE_SCORE,
     _PARTIAL_CONFIDENCE_CEILING,
     _SEMANTIC_SCORE_WEIGHT,
@@ -34,7 +33,7 @@ from tripl.services._search_query import (
     _SQLITE_TITLE_PREFIX,
     identifier_form,
 )
-from tripl.services.search_service import (
+from tripl.services.search.search_service import (
     CANDIDATE_WINDOW,
     _finalize_results,
     _sanitize_query,
@@ -42,6 +41,8 @@ from tripl.services.search_service import (
     fallback_score,
     merge_results,
 )
+from tripl.services.settings import app_settings_service
+from tripl.services.settings.app_settings_ai import AiConfig, env_ai_config
 from tripl.tests._queued_jobs import api_queued
 from tripl.tests._search_seed import _create_event_type, _create_fact_metric, _create_fact_table
 from tripl.tests.conftest import TestSessionLocal
@@ -273,13 +274,13 @@ async def test_the_query_embedding_is_fetched_while_the_lexical_leg_runs(
     async def fake_ai_config(_session: object, **_kwargs: object) -> AiConfig:
         return enabled
 
-    monkeypatch.setattr(_search_query, "postgres_lexical_search", fake_lexical)
-    monkeypatch.setattr(_search_query, "postgres_semantic_search", fake_semantic)
-    monkeypatch.setattr(_search_query, "embed_query", fake_embed)
+    monkeypatch.setattr(search_query, "postgres_lexical_search", fake_lexical)
+    monkeypatch.setattr(search_query, "postgres_semantic_search", fake_semantic)
+    monkeypatch.setattr(search_query, "embed_query", fake_embed)
     monkeypatch.setattr(app_settings_service, "get_search_embedding_config", fake_ai_config)
 
     async with TestSessionLocal() as session:
-        _, semantic_used = await _search_query.postgres_search(
+        _, semantic_used = await search_query.postgres_search(
             session,
             project_id=uuid.uuid4(),
             branch_id=uuid.uuid4(),
@@ -497,13 +498,13 @@ async def test_the_envelope_and_the_row_may_disagree_about_the_semantic_leg(
     async def fake_ai_config(_session: object, **_kwargs: object) -> AiConfig:
         return enabled
 
-    monkeypatch.setattr(_search_query, "postgres_lexical_search", fake_lexical)
-    monkeypatch.setattr(_search_query, "postgres_semantic_search", fake_semantic)
-    monkeypatch.setattr(_search_query, "embed_query", fake_embed)
+    monkeypatch.setattr(search_query, "postgres_lexical_search", fake_lexical)
+    monkeypatch.setattr(search_query, "postgres_semantic_search", fake_semantic)
+    monkeypatch.setattr(search_query, "embed_query", fake_embed)
     monkeypatch.setattr(app_settings_service, "get_search_embedding_config", fake_ai_config)
 
     async with TestSessionLocal() as session:
-        merged, semantic_used = await _search_query.postgres_search(
+        merged, semantic_used = await search_query.postgres_search(
             session,
             project_id=uuid.uuid4(),
             branch_id=uuid.uuid4(),
@@ -947,7 +948,7 @@ async def test_event_keywords_carry_only_curated_text_while_body_keeps_the_harve
 
     WHAT THIS PINS AND WHY IT IS ASSERTED ON THE DOCUMENT, NOT ON A RANKING
     -----------------------------------------------------------------------
-    Two tiers of ``_search_query``'s boost ladder read ``d.keywords`` — the 3.5
+    Two tiers of ``search_query``'s boost ladder read ``d.keywords`` — the 3.5
     literal keyword-token tier and the 3.25 stemmed-identity tier — and the
     second one's docstring states the premise the first one also depends on. For
     EVENT documents the premise was false: ``_event_document`` joined
@@ -1812,13 +1813,13 @@ async def test_semantic_false_never_reaches_the_embedding_provider(
     async def fake_ai_config(_session: object, **_kwargs: object) -> AiConfig:
         return enabled
 
-    monkeypatch.setattr(_search_query, "postgres_lexical_search", fake_lexical)
-    monkeypatch.setattr(_search_query, "postgres_semantic_search", fake_semantic)
-    monkeypatch.setattr(_search_query, "embed_query", fake_embed)
+    monkeypatch.setattr(search_query, "postgres_lexical_search", fake_lexical)
+    monkeypatch.setattr(search_query, "postgres_semantic_search", fake_semantic)
+    monkeypatch.setattr(search_query, "embed_query", fake_embed)
     monkeypatch.setattr(app_settings_service, "get_search_embedding_config", fake_ai_config)
 
     async with TestSessionLocal() as session:
-        _, semantic_used = await _search_query.postgres_search(
+        _, semantic_used = await search_query.postgres_search(
             session,
             project_id=uuid.uuid4(),
             branch_id=uuid.uuid4(),

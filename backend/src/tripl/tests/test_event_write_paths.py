@@ -10,7 +10,7 @@ from httpx import AsyncClient
 from sqlalchemy import event as sa_event
 
 from tripl import cache
-from tripl.services import search_service
+from tripl.services.search import search_service
 from tripl.tests._event_seed import _seed_scan_name_rule
 from tripl.tests.conftest import engine
 

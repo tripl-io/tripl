@@ -17,7 +17,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.config import settings
-from tripl.services import demo_status
+from tripl.services.demo import demo_status
 from tripl.worker.demo import pipeline
 from tripl.worker.demo.context import DemoContext
 from tripl.worker.tasks.metrics import demo_window

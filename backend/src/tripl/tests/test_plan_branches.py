@@ -30,12 +30,12 @@ from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
 from tripl.models.variable_value import VariableValue
 from tripl.schemas.plan_branch import PlanBranchCreate
-from tripl.services._plan_branch_renames import (
+from tripl.services.plan.plan_branch_renames import (
     pair_renames,
     snapshot_rename_pairs,
 )
-from tripl.services._plan_branch_update_apply import _RENAME_STAGING_PREFIX
-from tripl.services.plan_revision_service import (
+from tripl.services.plan.plan_branch_update_apply import _RENAME_STAGING_PREFIX
+from tripl.services.plan.plan_revision_service import (
     build_plan_snapshot,
     plan_snapshot_hash,
 )
@@ -723,7 +723,7 @@ async def test_merge_lock_rereads_status_instead_of_trusting_the_identity_map(
     from sqlalchemy import update
 
     from tripl.models.plan_branch import BranchStatus, PlanBranch
-    from tripl.services._plan_branch_locks import lock_branch_for_update
+    from tripl.services.plan.plan_branch_locks import lock_branch_for_update
     from tripl.tests.conftest import TestSessionLocal
 
     await _seed_plan(client, "merge-stale")

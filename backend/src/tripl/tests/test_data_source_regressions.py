@@ -7,7 +7,7 @@ from httpx import AsyncClient
 from sqlalchemy import inspect
 
 from tripl.models.data_source import DataSource
-from tripl.services import datasource_service
+from tripl.services.scans import datasource_service
 
 
 async def _create_source(client: AsyncClient, name: str) -> str:

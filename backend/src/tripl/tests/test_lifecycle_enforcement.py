@@ -2,7 +2,7 @@
 
 Covers the backend data side:
 
-* the pure window arithmetic (``services.lifecycle_rules``) — a daily bucket
+* the pure window arithmetic (``services.events.lifecycle_rules``) — a daily bucket
   that started before the 24h window still counts, traffic before the sunset
   does not, the 7-day average prorates a bucket straddling the window's start,
   and the migration ratio is ``new / old``;
@@ -47,7 +47,7 @@ from tripl.models.lifecycle_finding import LifecycleFinding, LifecycleFindingKin
 from tripl.models.plan_branch import BranchKind, BranchStatus, PlanBranch
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
-from tripl.services.lifecycle_rules import (
+from tripl.services.events.lifecycle_rules import (
     ADOPTION_WINDOW,
     SUNSET_VOLUME_WINDOW,
     adoption_ratio,

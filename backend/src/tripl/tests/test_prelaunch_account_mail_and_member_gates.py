@@ -3,7 +3,7 @@ one browser-session refusal.
 
 * Password reset, verification and invitation mail, and the SMTP test send, all
   go out through ``outbound.smtp.send`` from the operator relay's
-  own sender (``services/account_mail.py``).
+  own sender (``services/accounts/account_mail.py``).
 * ``PATCH /users/{id}`` and ``PATCH /orgs/{org}/members/{id}`` are one change:
   the same errors and the one audit action ``org.member_role_update``.
 * ``deps.require_browser_session`` is the one "an API key may not do this"
@@ -31,8 +31,8 @@ from tripl.models.audit_log import AuditLog
 from tripl.models.organization import DEFAULT_ORG_ID
 from tripl.models.password_reset_token import PasswordResetToken
 from tripl.outbound.smtp import EmailConfig
-from tripl.services import account_mail, invitation_email
-from tripl.services._email_test_send import TEST_SUBJECT, send_test_email
+from tripl.services.accounts import account_mail, invitation_email
+from tripl.services.settings.email_test_send import TEST_SUBJECT, send_test_email
 from tripl.tests.conftest import TestSessionLocal
 
 API = "/api/v1"
@@ -111,7 +111,7 @@ def test_account_mail_logs_a_relay_failure_and_the_smtp_test_reports_it(
 
     monkeypatch.setattr("tripl.outbound.smtp.send", refuse)
 
-    with caplog.at_level(logging.ERROR, logger="tripl.services.account_mail"):
+    with caplog.at_level(logging.ERROR, logger="tripl.services.accounts.account_mail"):
         # Best-effort: the request that queued it has already answered.
         account_mail.send_password_reset(
             recipient="a@example.com", reset_link="https://x", email_config=RELAY

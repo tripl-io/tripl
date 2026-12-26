@@ -25,7 +25,7 @@ from tripl.main import app
 from tripl.models.audit_log import AuditLog
 from tripl.models.invitation import Invitation
 from tripl.models.organization import Organization, OrganizationMember
-from tripl.services import invitation_email
+from tripl.services.accounts import invitation_email
 from tripl.tests._tenancy import use_multi_org
 from tripl.tests.conftest import TestSessionLocal
 

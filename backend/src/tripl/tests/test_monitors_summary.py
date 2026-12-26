@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 from httpx import AsyncClient
 
-from tripl.services.monitoring_utils import (
+from tripl.services.signals.monitoring_utils import (
     RECENT_SIGNAL_WINDOW,
     classify_signal_state,
     recent_signal_window_from_hours,
@@ -180,7 +180,7 @@ class TestFreshnessHorizon:
         written. Identity is the property that cannot be re-broken by copying:
         re-introducing a local definition fails here immediately.
         """
-        from tripl.services import monitoring_utils
+        from tripl.services.signals import monitoring_utils
         from tripl.worker.tasks.metrics import _helpers as worker_helpers
         from tripl.worker.tasks.metrics import signals as worker_signals
 

@@ -85,7 +85,7 @@ def _seed_telegram_length_case(
 def _retry_from_inbox(sync_session_factory, delivery_id: str) -> None:
     """What ``retry_delivery`` does to the row before re-enqueueing the task.
 
-    Kept in the same shape as ``services/_alerting_deliveries.retry_delivery``
+    Kept in the same shape as ``services/alerting_deliveries.retry_delivery``
     (failed -> pending, error and sent_at cleared, attempt budget reset) so the
     resume below is exercised through the state the Inbox button really leaves.
     """

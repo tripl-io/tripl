@@ -9,7 +9,7 @@ first week with tripl would:
   values and variable contexts, and finds the open value drift the warehouse
   carries;
 * **history** — a real metrics replay (``tasks.metrics.execute_collect_metrics``)
-  over the last :data:`tripl.services.demo_status.FIRST_BUILD_HISTORY` in
+  over the last :data:`tripl.services.demo.demo_status.FIRST_BUILD_HISTORY` in
   one-day chunks, so the demo opens in seconds rather than minutes. One job ends
   just after the newest incident's first complete hour; that job alone also runs
   detection, attribution and dispatch, once, over what the build holds
@@ -31,7 +31,7 @@ first week with tripl would:
 Each stage commits as the worker does. :mod:`tripl.worker.demo.provision` owns
 the stages, the cancel checks between them and the cleanup on failure.
 
-The rest of the history (back to :func:`tripl.services.demo_status.history_days`)
+The rest of the history (back to :func:`tripl.services.demo.demo_status.history_days`)
 is filled once the demo is open, by a task of its own (:func:`fill_history`):
 one-day replay jobs that only store, newest first — a visitor looks at the last
 days first, so the history grows back from the first build a day at a time —
@@ -83,10 +83,10 @@ from tripl.models.metric_value import MetricValue
 from tripl.models.planned_event import PlannedEvent
 from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.models.signal_triage import SignalTriage
-from tripl.services import demo_status
 from tripl.services.alerting.send_queue import queue_delivery_async
-from tripl.services.planned_event_service import retag_planned_anomalies
-from tripl.services.search_service import reindex_project_branch
+from tripl.services.demo import demo_status
+from tripl.services.search.search_service import reindex_project_branch
+from tripl.services.signals.planned_event_service import retag_planned_anomalies
 from tripl.worker.demo.constants import REVENUE_METRIC_NAME
 from tripl.worker.demo.context import DemoContext
 from tripl.worker.tasks import lifecycle as lifecycle_tasks
@@ -259,7 +259,7 @@ def scoring_window(now: datetime, start: datetime | None = None) -> tuple[dateti
     only before the hour-of-week baseline has three weeks of sends to expect it
     from, that is in the history's first 21 days, and the planned-window
     suggestion needs three verdicts: every send of those 21 days (exactly three,
-    :func:`tripl.services.demo_status.history_start`), the first one included.
+    :func:`tripl.services.demo.demo_status.history_start`), the first one included.
     """
     end = now.replace(minute=0, second=0, microsecond=0)
     split = _alert_split(end)
@@ -310,7 +310,7 @@ async def run_history_stage(
 ) -> None:
     """Collect the first build's history; collect the alert deliveries it files.
 
-    The last :data:`tripl.services.demo_status.FIRST_BUILD_HISTORY` only
+    The last :data:`tripl.services.demo.demo_status.FIRST_BUILD_HISTORY` only
     (:func:`fill_history` replays the rest once the demo is open, and then runs
     the live window this leaves out when there is a rest to fill; of that window
     this runs only the field-contract check). Every job stores its window, and
@@ -420,7 +420,7 @@ def _collector_paused() -> Iterator[None]:
 def fill_windows(now: datetime) -> list[tuple[datetime, datetime]]:
     """The history the first build left out, in :data:`FILL_JOB_SPAN` jobs, oldest first.
 
-    Cut BACKWARDS from :func:`tripl.services.demo_status.first_build_start`:
+    Cut BACKWARDS from :func:`tripl.services.demo.demo_status.first_build_start`:
     :func:`fill_history` runs the windows newest first, so each one is a whole
     day ending where the newer history begins, and the short remainder — the
     history starts at midnight, the first build at the build hour — is the

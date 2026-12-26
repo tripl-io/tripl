@@ -17,7 +17,7 @@ from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.metric_value import MetricValue
 from tripl.models.scan_config import ScanConfig
-from tripl.services.metrics_insights_service import get_active_signals
+from tripl.services.metrics.metrics_insights_service import get_active_signals
 from tripl.tests.conftest import TestSessionLocal
 
 # Recent, hour-aligned bucket so classify_signal_state keeps each scope's latest

@@ -10,7 +10,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy import event
 
-from tripl.services import _alerting_deliveries
+from tripl.services.alerting import alerting_deliveries
 from tripl.tests._alert_world import _inbox_item, _seed_inbox_delivery, _seed_inbox_fixture
 from tripl.tests.conftest import engine
 
@@ -94,7 +94,7 @@ async def test_aged_incidents_are_read_in_one_query_with_a_budget_each(
 ) -> None:
     ages = [tuple(AGED + timedelta(hours=group * 10 + n) for n in range(3)) for group in range(4)]
     group_ids = await _project_with_incidents(client, "card-aged", ages)
-    monkeypatch.setattr(_alerting_deliveries, "INBOX_MAX_SOURCE_ITEMS", 2)
+    monkeypatch.setattr(alerting_deliveries, "INBOX_MAX_SOURCE_ITEMS", 2)
 
     card_reads: list[str] = []
 
@@ -120,18 +120,18 @@ async def test_only_the_single_card_is_missing_as_a_404(
     """The delivery rows can be deleted between the commit and the rebuild."""
     slug = "card-gone"
     group_ids = await _project_with_incidents(client, slug, [(RECENT,), (RECENT,)])
-    load = _alerting_deliveries._load_inbox_source_rows
+    load = alerting_deliveries._load_inbox_source_rows
 
     async def without_first(*args: Any, **kwargs: Any) -> Any:
         source = await load(*args, **kwargs)
         rows = [row for row in source.rows if row[0].correlation_group_id != group_ids[0]]
-        return _alerting_deliveries.InboxSourceRows(rows=rows, truncated_at=None)
+        return alerting_deliveries.InboxSourceRows(rows=rows, truncated_at=None)
 
     async def nothing(*_args: Any, **_kwargs: Any) -> dict[uuid.UUID, Any]:
         return {}
 
-    monkeypatch.setattr(_alerting_deliveries, "_load_inbox_source_rows", without_first)
-    monkeypatch.setattr(_alerting_deliveries, "_load_unwindowed_group_rows", nothing)
+    monkeypatch.setattr(alerting_deliveries, "_load_inbox_source_rows", without_first)
+    monkeypatch.setattr(alerting_deliveries, "_load_unwindowed_group_rows", nothing)
 
     resp = await client.post(
         f"/api/v1/projects/{slug}/alert-inbox/{group_ids[0]}/actions",

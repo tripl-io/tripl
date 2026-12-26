@@ -12,8 +12,8 @@ from tripl.models.data_source import DataSource
 from tripl.models.event import Event, EventStatus
 from tripl.models.scan_config import ScanConfig
 from tripl.models.shadow_event_candidate import SHADOW_STATUS_NEW, ShadowEventCandidate
-from tripl.services.reconciliation_service import _identity_holder, _not_an_archived_identity
-from tripl.services.shadow_identity import held_by_catalog_event
+from tripl.services.events.reconciliation_service import _identity_holder, _not_an_archived_identity
+from tripl.services.events.shadow_identity import held_by_catalog_event
 from tripl.tests._event_seed import _seed_scan_name_rule
 from tripl.tests.conftest import TestSessionLocal
 

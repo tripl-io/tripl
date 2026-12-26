@@ -36,7 +36,7 @@ from tripl.models.metric_baseline import MetricBaseline
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
 from tripl.schemas.event_metric import EventMetricPoint
-from tripl.services.metrics_service import _build_metric_points
+from tripl.services.metrics.metrics_service import _build_metric_points
 from tripl.tests._anomaly_settings import set_anomaly_settings
 from tripl.tests._baseline_series import (
     _HISTORY,

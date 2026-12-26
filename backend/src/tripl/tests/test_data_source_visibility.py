@@ -16,7 +16,7 @@ from tripl.api.v1 import data_sources as data_sources_router
 from tripl.extensions import Extension, override_extensions
 from tripl.main import app
 from tripl.schemas.data_source_schema import DataSourceSchemaResponse
-from tripl.services import project_permissions
+from tripl.services.projects import project_permissions
 from tripl.tests._members import add_member_by_slug
 
 PASSWORD = "Password123!"

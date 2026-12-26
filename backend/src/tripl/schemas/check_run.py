@@ -5,7 +5,7 @@ repository and the directory checked in it, the commit and ref, the pipeline,
 and every call with its verdict. The newest run on the repository's default
 branch keeps its calls, per repository and check directory (until a newer
 default-branch run of the same two replaces them); any other run is kept as a
-summary only. See :mod:`tripl.services.check_run_service`.
+summary only. See :mod:`tripl.services.plan.check_run_service`.
 """
 
 from __future__ import annotations

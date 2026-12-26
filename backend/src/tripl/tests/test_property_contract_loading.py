@@ -11,7 +11,7 @@ from tripl.models.event_type import EventType
 from tripl.models.project import Project
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
-from tripl.services.event_health_service import _property_contract_expectations
+from tripl.services.events.event_health_service import _property_contract_expectations
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks.metrics.property_contracts import property_contract_expectations_for
 

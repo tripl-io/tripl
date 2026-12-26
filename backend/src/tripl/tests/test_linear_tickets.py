@@ -34,7 +34,7 @@ from tripl.models.plan_branch import PlanBranch
 from tripl.models.project import Project
 from tripl.models.project_tracker_config import ProjectTrackerConfig
 from tripl.outbound import trackers
-from tripl.services import implementation_ticket_service
+from tripl.services.plan import implementation_ticket_service
 from tripl.tests._members import add_member_by_slug
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks import implementation_tickets as impl_tasks

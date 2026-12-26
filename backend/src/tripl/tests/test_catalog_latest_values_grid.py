@@ -18,8 +18,8 @@ from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.metric_value import MetricValue
 from tripl.models.scan_config import ScanConfig
-from tripl.services import metric_definition_service, metric_series_service
-from tripl.services._open_signals import latest_metric_anomalies
+from tripl.services.metrics import metric_definition_service, metric_series_service
+from tripl.services.signals.open_signals import latest_metric_anomalies
 from tripl.tests.conftest import TestSessionLocal
 
 _SLUG = "grid-latest"

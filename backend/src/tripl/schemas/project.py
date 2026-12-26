@@ -260,7 +260,7 @@ class ProjectSummary(BaseModel):
     # Open property drifts (F23, #306): new properties, missing required ones
     # and type changes nobody has triaged. Kept apart from
     # ``monitoring_signal_count``, which must equal the Anomalies page; both
-    # this and the health score read ``_open_signals.open_property_drift_counts``.
+    # this and the health score read ``open_signals.open_property_drift_counts``.
     open_property_drift_count: int = 0
     firing_monitor_count: int = 0
     # Incidents in the Alerting Inbox whose effective status is `open`. The
@@ -336,7 +336,7 @@ class ProjectResponse(BaseModel):
     # never stored in the shared project-list cache.
     can_mutate: bool = False
     # THIS caller's role in the project: ``owner`` for an owner or admin of its
-    # organization, else the membership role (``services.project_access``).
+    # organization, else the membership role (``services.projects.project_access``).
     # Per request like ``can_mutate`` — never stored in the shared project-list
     # cache, and defaulted so an entry cached by an older schema still validates.
     my_role: Literal["owner", "editor", "viewer"] = "viewer"

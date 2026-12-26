@@ -235,7 +235,7 @@ async def test_a_public_demo_stores_no_uploaded_image_but_takes_a_figma_link(
 async def test_attachments_per_event_and_comments_per_photo_are_capped(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from tripl.services import event_photo_service
+    from tripl.services.events import event_photo_service
 
     monkeypatch.setattr(event_photo_service, "MAX_ATTACHMENTS_PER_EVENT", 2)
     monkeypatch.setattr(event_photo_service, "MAX_COMMENTS_PER_PHOTO", 2)

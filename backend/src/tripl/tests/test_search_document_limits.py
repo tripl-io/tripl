@@ -3,7 +3,7 @@
 import uuid
 
 from tripl.models.search_document import SearchDocument
-from tripl.services._search_document_base import BuiltDocument
+from tripl.services.search.search_document_base import BuiltDocument
 
 
 def test_built_document_caps_title_and_subtitle_to_storage_width() -> None:

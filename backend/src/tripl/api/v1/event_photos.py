@@ -17,7 +17,7 @@ from tripl.schemas.event_photo import (
     EventPhotoReorder,
     EventPhotoResponse,
 )
-from tripl.services import event_photo_service
+from tripl.services.events import event_photo_service
 
 router = APIRouter(
     prefix="/projects/{slug}/events/{event_id}/photos",

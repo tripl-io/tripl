@@ -31,7 +31,7 @@ from tripl.models.field_definition import FieldDefinition
 from tripl.models.plan_branch import PlanBranch
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
-from tripl.services import plan_branch_transfer_service
+from tripl.services.plan import plan_branch_transfer_service
 from tripl.tests._branch_transfer import _add_event, _add_field, _branch, _ref, _rows, _transfer
 from tripl.tests._branch_update import (
     EVENT,

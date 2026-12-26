@@ -26,8 +26,8 @@ from tripl.models.project_member import ProjectMember
 from tripl.models.user import User
 from tripl.models.user_notification_prefs import UserNotificationPrefs
 from tripl.outbound.smtp import EmailConfig
-from tripl.services import app_settings_service
-from tripl.services._app_settings_runtime import RuntimeConfig
+from tripl.services.settings import app_settings_service
+from tripl.services.settings.app_settings_runtime import RuntimeConfig
 from tripl.worker.tasks import notification_email
 
 BASE_URL = "https://tripl.example.com"

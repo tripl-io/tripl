@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from httpx import AsyncClient
 
-from tripl.services._alerting_deliveries import INBOX_SCOPE_NAME_LIMIT
+from tripl.services.alerting.alerting_deliveries import INBOX_SCOPE_NAME_LIMIT
 from tripl.tests._alert_world import _inbox_item, _seed_inbox_delivery, _seed_inbox_fixture
 
 

@@ -84,8 +84,8 @@ from tripl.schemas.scan_config import (
     ScanConfigUpdate,
 )
 from tripl.schemas.variable import _VARIABLE_NOT_NULL_UPDATE_FIELDS, VariableUpdate
-from tripl.services import event_service
-from tripl.services.project_service import demo_data_source_name
+from tripl.services.events import event_service
+from tripl.services.projects.project_service import demo_data_source_name
 from tripl.tests._audit_feed import org_audit
 from tripl.tests._project_ids import project_id_by_slug
 from tripl.tests.conftest import TestSessionLocal
@@ -154,7 +154,7 @@ async def test_replacing_an_events_tags_reaches_the_index_in_the_same_save(
     client: AsyncClient,
 ) -> None:
     """Reverting ``.execution_options(populate_existing=True)`` on the ``Event``
-    query in ``_search_documents.build_documents`` reddens this.
+    query in ``search_documents.build_documents`` reddens this.
 
     Without it the rebuild reads ``event.tags`` out of the identity map, which
     still holds the row the PATCH deleted — so the index keeps a ``#alpha``
@@ -195,7 +195,7 @@ async def test_creating_and_deleting_a_field_reaches_the_index_in_the_same_write
     client: AsyncClient,
 ) -> None:
     """Reverting ``.execution_options(populate_existing=True)`` on the
-    ``EventType`` query in ``_search_documents.build_documents`` reddens this,
+    ``EventType`` query in ``search_documents.build_documents`` reddens this,
     in BOTH directions.
 
     ``field_service`` loads the event type — which selectin-loads

@@ -8,9 +8,9 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from tripl.alerting_validation import validate_sender_address
 from tripl.config import validate_csp, validate_http_token
-from tripl.services._app_settings_fields import SettingSource
+from tripl.services.settings.app_settings_fields import SettingSource
 
-# SettingSource (defined in services._app_settings_fields, a pure-constants
+# SettingSource (defined in services.settings.app_settings_fields, a pure-constants
 # module): "default" means the value equals the built-in default — either
 # nothing was delivered for it, or what was delivered matches it; the two are
 # indistinguishable from here. "override" is always the OPERATOR's override;
@@ -179,7 +179,7 @@ class EmailSettingsUpdate(BaseModel):
         # ``not``/``or``: ``alerts._resolve_email_context`` resolves
         # ``destination.email_from_address or email_config.smtp_from_address``
         # and names the unset setting only when that is falsy,
-        # ``_email_test_send.send_test_email`` refuses on ``not
+        # ``email_test_send.send_test_email`` refuses on ``not
         # smtp_from_address`` with the sentence about dropped reset mail, and
         # ``api/v1/auth.py`` computes ``email_configured`` — the flag deciding
         # whether a reset token is minted at all — the same way. A stored "   "

@@ -34,7 +34,7 @@ from tripl.models.project_member import ProjectMember
 from tripl.models.scan_config import ScanConfig
 from tripl.models.user import User
 from tripl.outbound.smtp import EmailConfig
-from tripl.services import app_settings_service
+from tripl.services.settings import app_settings_service
 from tripl.tests._alert_digests import slack_post
 from tripl.tests._members import persisted_member_user
 from tripl.tests.conftest import TestSessionLocal

@@ -11,7 +11,7 @@ from tripl.schemas.event_photo import (
     EventPhotoCommentCreate,
     EventPhotoCommentResponse,
 )
-from tripl.services import event_comment_service
+from tripl.services.events import event_comment_service
 
 # A sibling of the photo threads under the same event prefix, not a nested
 # resource of one: this discussion is about the event, and having to attach a

@@ -8,7 +8,7 @@ from tripl.config import REGISTRATION_DISABLED, REGISTRATION_OPEN, settings
 from tripl.models.organization import DEFAULT_ORG_ID
 from tripl.models.password_reset_token import PasswordResetToken
 from tripl.models.user import User
-from tripl.services import auth_service
+from tripl.services.accounts import auth_service
 from tripl.tests.conftest import TestSessionLocal
 
 RESET_REQUEST_URL = "/api/v1/auth/password-reset/request"

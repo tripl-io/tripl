@@ -63,7 +63,7 @@ from tripl.models.metric_breakdown_anomaly import MetricBreakdownAnomaly
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.metric_value import MetricValue
 from tripl.models.scan_config import ScanConfig
-from tripl.services import metrics_service
+from tripl.services.metrics import metrics_service
 from tripl.tests._event_metrics import (
     _seed_event_metrics_at,
     _seed_platform_scan,

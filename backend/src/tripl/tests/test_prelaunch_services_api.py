@@ -42,19 +42,16 @@ from tripl.schemas.scan_config import (
     ScanConfigUpdate,
     ScanDryRunRequest,
 )
-from tripl.services import (
-    metric_series_service,
-    metrics_service,
-    plan_revision_service,
-    schema_drift_service,
-)
-from tripl.services._alerting_cursors import (
+from tripl.services.alerting.alerting_cursors import (
     decode_notification_cursor,
     encode_delivery_cursor,
     encode_inbox_cursor,
     encode_notification_cursor,
 )
-from tripl.services.project_lookup import PROJECT_NOT_FOUND
+from tripl.services.events import schema_drift_service
+from tripl.services.metrics import metric_series_service, metrics_service
+from tripl.services.plan import plan_revision_service
+from tripl.services.projects.project_lookup import PROJECT_NOT_FOUND
 from tripl.tests.conftest import TestSessionLocal
 
 

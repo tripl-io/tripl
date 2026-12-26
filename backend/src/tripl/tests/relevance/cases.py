@@ -70,7 +70,7 @@ The mechanism has now been exercised end to end, exactly once.
 ``russian-phrase-finds-the-event-it-describes`` carried an ``xfail_ordering`` for
 a fault the four fixes did not address, filed rather than tuned
 away — and the commit that added ``COVERAGE_BONUS`` to
-``_search_query.postgres_lexical_search`` DELETED that marker. That deletion is
+``search_query.postgres_lexical_search`` DELETED that marker. That deletion is
 the proof for that issue, in the workflow this field exists for: the marker was
 ``strict=True``, so the fix could not have landed with a stale marker left behind
 either. NO case carries ``xfail_ordering`` today; the field stays for the next
@@ -116,7 +116,7 @@ table:
   ``rank / (rank + 1)`` only bends outliers and this corpus had none —
   ``repetition-outlier-does-not-outrank-the-screen-it-names`` is the case built
   to close that gap. The keywords half is pinned by ``purchase-plural``:
-  restoring ``include_values=True`` in ``_search_documents._variable_document``
+  restoring ``include_values=True`` in ``search_documents._variable_document``
   fails THAT case, and nothing measured says it fails these two.
 * **Spaced queries** (``token_boundary_regex`` refused every query with a space, and
   the surviving tiers compared a spaced query against an underscored title) —
@@ -149,7 +149,7 @@ table:
   the one fault on this list that no production query reported and that this
   harness found on its own, by ranking ``q='экран спота'`` and reading the
   numbers: ``Экран`` 1.0000, ``screen_spot`` 0.8294. ``COVERAGE_BONUS`` in
-  ``_search_query`` pays a flat 1.0 to any document that satisfies the whole
+  ``search_query`` pays a flat 1.0 to any document that satisfies the whole
   tsquery, which the AND-semantics of ``websearch_to_tsquery`` make the same
   thing as "answered every term". ``russian-phrase-finds-the-event-it-describes``
   is the case, its ``xfail_ordering`` is what the fix deleted, and the mechanism
@@ -182,7 +182,7 @@ from dataclasses import dataclass
 
 # Document titles, which is what a search result carries. Events are titled by
 # name, variables by ``${name}``, fields and event types by display name — see
-# ``services/_search_documents``.
+# ``services/search_documents``.
 EVENT_SPOT = "spot"
 EVENT_SCREEN_SPOT = "screen_spot"
 EVENT_SCREEN_HOME = "screen_home"
@@ -326,7 +326,7 @@ CASES: tuple[RelevanceCase, ...] = (
         # THE MUTATION THIS CASE EXISTS TO FAIL, NAMED EXACTLY
         # Reverting `ts_rank_cd(d.text_vector, q.tsq, 32)` to
         # `ts_rank_cd(d.text_vector, q.tsq)` in
-        # `services/_search_query.postgres_lexical_search` must turn this case red.
+        # `services/search_query.postgres_lexical_search` must turn this case red.
         # Nothing else in the table can do that: measured on this corpus, deleting
         # the flag left all fourteen other outcomes byte-identical, because flag 32
         # is `rank / (rank + 1)` and therefore only bends OUTLIERS — an ordinary
@@ -477,7 +477,7 @@ CASES: tuple[RelevanceCase, ...] = (
         # It said the 3.25 stemmed tier "is what puts the event back on top". On
         # the ladder it did not. `${property.screen_name}` is bound to the
         # `view_id` field of `app_open`, `screen_home` and `screen_settings`, and
-        # `_search_documents._event_document` joined a bound variable's harvested
+        # `search_documents._event_document` joined a bound variable's harvested
         # values into an EVENT's keywords as well as its body — so those three
         # unrelated pageview events spelled `purchases` in their KEYWORDS and
         # took the 3.5 literal keyword-token tier, a quarter of a point ABOVE the

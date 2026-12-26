@@ -110,7 +110,7 @@ from tripl.models.metric_value import MetricValue
 from tripl.models.metric_value_breakdown import MetricValueBreakdown
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
-from tripl.services.data_source_scope import data_source_out_of_project_scope
+from tripl.services.scans.data_source_scope import data_source_out_of_project_scope
 from tripl.worker.exceptions import SoftTimeLimitExceeded
 from tripl.worker.registry import worker_task
 from tripl.worker.tasks._errors import user_facing_error

@@ -1,6 +1,6 @@
 """Plan export (GH #262, F09): the pure shaping, then ``GET /plan/export``.
 
-The first half runs ``services.plan_export_service`` builders on plain data:
+The first half runs ``services.plan.plan_export_service`` builders on plain data:
 typed literals, variable enums with per-event overrides, templated values as
 anchored patterns and as expanded value lists, contracts next to plan values,
 archived events left out and deprecated ones flagged. The second half drives
@@ -43,7 +43,7 @@ from tripl.models.event_type import EventType
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.plan_branch import BranchKind, PlanBranch
 from tripl.models.project import Project
-from tripl.services.plan_export_service import (
+from tripl.services.plan.plan_export_service import (
     JSON_SCHEMA_DIALECT,
     ExportPlan,
     VariableInfo,

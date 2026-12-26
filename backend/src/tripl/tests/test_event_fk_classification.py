@@ -25,7 +25,7 @@ from pathlib import Path
 
 import tripl.models  # noqa: F401  (imports every model so Base.metadata is complete)
 from tripl.models.base import Base
-from tripl.services._event_reference_cleanup import DELETE_PATH_COLUMNS
+from tripl.services.events.event_reference_cleanup import DELETE_PATH_COLUMNS
 
 EVENT_PRIMARY_KEY = "events.id"
 
@@ -52,7 +52,7 @@ MIGRATED: dict[tuple[str, str], str] = {
         "being merged into it, so 'send this instead' has no referent left. "
         "DELETE: the FK is ondelete SET NULL and that is the entire policy — a deleted "
         "successor means there is no successor to name, so the pointer clears itself. Nothing "
-        "is added to _event_reference_cleanup, because a second mechanism for one rule is how "
+        "is added to event_reference_cleanup, because a second mechanism for one rule is how "
         "the two drift apart."
     ),
     ("event_photo_comments", "event_id"): (
@@ -184,7 +184,7 @@ DELIBERATELY_CASCADES: dict[tuple[str, str], str] = {
         "survivor', and something else has to do the removing on every path. MERGE: "
         "_delete_event_anomalies deletes BOTH events' rows on purpose (merging the series "
         "invalidates the target's baseline too) and detect.py rescores on the next "
-        "collect_metrics. DELETE: _event_reference_cleanup deletes them, by event_id AND by "
+        "collect_metrics. DELETE: event_reference_cleanup deletes them, by event_id AND by "
         "scope_ref. Until it did, a deleted event left its anomalies behind with a NULL event_id, "
         "and NULL reads as 'allow' at both gates — signals.py keeps a row whose joined event is "
         "NULL, and filter_matches_anomaly returns True for a NULL actual — so the orphans passed "
@@ -194,12 +194,12 @@ DELIBERATELY_CASCADES: dict[tuple[str, str], str] = {
     ("metric_breakdown_anomalies", "event_id"): (
         "Same as metric_anomalies.event_id in every respect, breakdown variant: the FK is SET "
         "NULL, not CASCADE. MERGE: _delete_event_anomalies removes both events' rows. DELETE: "
-        "_event_reference_cleanup removes them by event_id AND scope_ref. Rescored by detect.py."
+        "event_reference_cleanup removes them by event_id AND scope_ref. Rescored by detect.py."
     ),
     ("release_regressions", "event_id"): (
         "MERGE: wiped and recomputed in full per scan_config on every collect_metrics "
         "(worker/tasks/metrics/regression.py), and event_id is re-derived from the event_metrics "
-        "rows the merge already re-pointed. DELETE: _event_reference_cleanup deletes them by both "
+        "rows the merge already re-pointed. DELETE: event_reference_cleanup deletes them by both "
         "keys, because the recompute only LOOKS like a fix. The FK is SET NULL, so until the next "
         "collection an orphan sits there with scope_type='event' and a live scope_ref, signals "
         "lifts it into a drift candidate, and drift candidates match on a bare "
@@ -243,20 +243,20 @@ DELIBERATELY_CASCADES: dict[tuple[str, str], str] = {
 NON_FK_EVENT_REFERENCES: dict[tuple[str, str], str] = {
     ("metric_anomalies", "scope_ref"): (
         "str(event.id) when scope_type == 'event'. MERGE: _delete_event_anomalies deletes by "
-        "scope_ref as well as by event_id, for both events. DELETE: _event_reference_cleanup does "
+        "scope_ref as well as by event_id, for both events. DELETE: event_reference_cleanup does "
         "the same two-key delete. Two keys because there is no FK on scope_ref, which is also why "
         "changing the event_id FK to CASCADE would not have been a fix — it could only ever reach "
         "half the rows."
     ),
     ("metric_breakdown_anomalies", "scope_ref"): (
         "Same as metric_anomalies.scope_ref, breakdown variant. MERGE: _delete_event_anomalies. "
-        "DELETE: _event_reference_cleanup. Two-key delete on both paths."
+        "DELETE: event_reference_cleanup. Two-key delete on both paths."
     ),
     ("metric_baselines", "scope_ref"): (
         "str(event.id) when scope_type == 'event'; the table has no event_id column, so this is "
         "its only key. MERGE: _delete_event_anomalies deletes the rows for both events — the "
         "bands describe pre-merge series and the next metrics run rescores. DELETE: "
-        "_event_reference_cleanup deletes them; nothing else would, so an orphan band would be "
+        "event_reference_cleanup deletes them; nothing else would, so an orphan band would be "
         "kept forever for a series that no longer exists."
     ),
     ("alert_delivery_items", "scope_ref"): (
@@ -279,7 +279,7 @@ NON_FK_EVENT_REFERENCES: dict[tuple[str, str], str] = {
         "scope stops producing candidates and _prepare_alert_deliveries closes every active state "
         "it did not match. What guarantees the scope goes quiet differs by path, and both have to "
         "be named or this argument is only half checked: _delete_event_anomalies on the MERGE, "
-        "_event_reference_cleanup's two-key delete on the DELETE. Re-pointing would be the actual "
+        "event_reference_cleanup's two-key delete on the DELETE. Re-pointing would be the actual "
         "regression — it hands the target the source's last_notified_at and suppresses the group's "
         "first genuine alert."
     ),
@@ -289,21 +289,21 @@ NON_FK_EVENT_REFERENCES: dict[tuple[str, str], str] = {
         "(NULL matched to NULL, so both uq_anomaly_scope_override_scope and the partial "
         "uq_anomaly_scope_override_metric_scope index hold) with max sigma, max min_expected_count "
         "and summed false_positive_count — the ratchet only ever tightens, so max is 'never undo "
-        "a click'. DELETE: _event_reference_cleanup removes the row. There is no survivor to "
+        "a click'. DELETE: event_reference_cleanup removes the row. There is no survivor to "
         "tighten, the model says deleting the row IS the undo, and leaving it would strand a "
         "threshold in Detection settings naming an event nobody can open."
     ),
     ("release_regressions", "scope_ref"): (
         "str(event.id) beside the real event_id FK. MERGE: not rewritten, and harmless there — "
         "the whole table is wiped and recomputed per scan_config on every collect_metrics. "
-        "DELETE: _event_reference_cleanup removes the row, because between the delete and that "
+        "DELETE: event_reference_cleanup removes the row, because between the delete and that "
         "recompute the orphan alerts past every event filter (see the event_id entry)."
     ),
     ("chart_annotations", "scope_ref"): (
         "str(event.id) when scope_type == 'event', no event_id column. MERGE: "
         "_move_chart_annotations re-points event-scoped rows only. The label and description are "
         "left exactly as written — the annotation's TEXT is history, its scope_ref is only where "
-        "the marker gets drawn. DELETE: _event_reference_cleanup removes the row; with no event "
+        "the marker gets drawn. DELETE: event_reference_cleanup removes the row; with no event "
         "there is no chart to draw it on and the reader can never select it again. Promoting it "
         "to a project-wide marker was rejected — that would paint a deleted event's annotation "
         "onto every chart in the project."
@@ -312,7 +312,7 @@ NON_FK_EVENT_REFERENCES: dict[tuple[str, str], str] = {
         "JSON list of event uuid STRINGS the ticket covers, read back to flip events to "
         "'implemented' when the ticket closes. MERGE: _move_implementation_ticket_event_ids "
         "rewrites the list whole (no MutableList is mapped anywhere in this repo, so an in-place "
-        "edit is silently discarded) and de-duplicates. DELETE: _event_reference_cleanup drops "
+        "edit is silently discarded) and de-duplicates. DELETE: event_reference_cleanup drops "
         "the id. Inert either way on the delete path — both steps of the ticket sync already skip "
         "ids that resolve to nothing — but dropped so the two paths state one rule rather than "
         "one rule and an exception. OPEN tickets only on both: a closed one records what shipped."
@@ -382,7 +382,7 @@ NON_FK_EVENT_REFERENCES: dict[tuple[str, str], str] = {
         "Signal acknowledge / mute / expected state, keyed on str(event.id) when "
         "scope_type == 'event', with no event_id column. NEITHER carried NOR deleted on MERGE or "
         "DELETE: a triage row only matters while a signal matches it, and both paths delete that "
-        "event's anomalies (_delete_event_anomalies, _event_reference_cleanup), so no signal can "
+        "event's anomalies (_delete_event_anomalies, event_reference_cleanup), so no signal can "
         "match the orphan again. Not carried for the same reason as alert_rule_states.scope_ref: "
         "the survivor's baseline was just wiped, and inheriting a mute would hide its first "
         "genuine signal."
@@ -412,7 +412,7 @@ _UNCLASSIFIED_HINT = (
     "they want opposite things: a merge has a survivor to re-point at, a delete has none.\n"
     "The buckets above classify the MERGE; say what the DELETE does too.\n"
     "See core/analyzers/_event_generator_merge_refs.py (merge, sync) and\n"
-    "services/_event_reference_cleanup.py (delete, async)."
+    "services/events/event_reference_cleanup.py (delete, async)."
 )
 
 
@@ -558,7 +558,7 @@ def test_the_delete_path_policy_is_pinned_against_the_executor() -> None:
             )
 
     assert not problems, (
-        "services/_event_reference_cleanup.py and this ledger disagree:\n"
+        "services/events/event_reference_cleanup.py and this ledger disagree:\n"
         + "\n".join(f"  - {problem}" for problem in problems)
     )
 
@@ -575,13 +575,15 @@ def test_the_delete_path_policy_is_pinned_against_the_executor() -> None:
 # rows the branch deleted on purpose, alone or with their event type, and revert
 # and delete_branch remove branch-local rows outright.
 DELETE_PATH_CALLERS: dict[str, str] = {
-    "services/event_service.py": "delete_event, bulk_delete_events",
-    "services/event_type_service.py": "delete_event_type — its events go by DB cascade, unseen",
-    "services/plan_branch_revert_service.py": (
+    "services/events/event_service.py": "delete_event, bulk_delete_events",
+    "services/events/event_type_service.py": (
+        "delete_event_type — its events go by DB cascade, unseen"
+    ),
+    "services/plan/plan_branch_revert_service.py": (
         "delete_branch_entities — for the revert of an addition, and for every event or "
         "event type a merge deletes from main or an update or transfer from a branch"
     ),
-    "services/plan_branch_service.py": "delete_branch — every event on the branch, by cascade",
+    "services/plan/plan_branch_service.py": "delete_branch — every event on the branch, by cascade",
 }
 
 
@@ -597,7 +599,7 @@ def test_every_caller_of_the_delete_path_is_pinned_here() -> None:
     found: set[str] = set()
     for path in backend_src.rglob("*.py"):
         relative = path.relative_to(backend_src).as_posix()
-        if relative.startswith("tripl/tests/") or relative.endswith("_event_reference_cleanup.py"):
+        if relative.startswith("tripl/tests/") or relative.endswith("event_reference_cleanup.py"):
             continue
         if "drop_dangling_event_references(" in path.read_text(encoding="utf-8"):
             found.add(relative.removeprefix("tripl/"))

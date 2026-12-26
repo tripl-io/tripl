@@ -14,8 +14,8 @@ from tripl.models.metric_definition import MetricDefinition
 from tripl.models.scan_config import ScanConfig
 from tripl.models.user import User
 from tripl.schemas.event_metric import SignalTriageScope
-from tripl.services.alert_owner_notify_service import notify_signal_owners
-from tripl.services.annotation_scope_names import PROJECT_TOTAL_NAME, resolve_scope_names
+from tripl.services.alerting.alert_owner_notify_service import notify_signal_owners
+from tripl.services.signals.annotation_scope_names import PROJECT_TOTAL_NAME, resolve_scope_names
 from tripl.tests.conftest import TestSessionLocal
 
 

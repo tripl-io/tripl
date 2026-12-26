@@ -9,7 +9,10 @@ from httpx import AsyncClient
 from sqlalchemy import String, select
 
 from tripl.models.anomaly_scope_override import AnomalyScopeOverride
-from tripl.services._alerting_deliveries import FalsePositiveScope, tune_false_positive_scopes
+from tripl.services.alerting.alerting_deliveries import (
+    FalsePositiveScope,
+    tune_false_positive_scopes,
+)
 from tripl.tests._docs_helpers import create_project
 from tripl.tests.conftest import TestSessionLocal
 

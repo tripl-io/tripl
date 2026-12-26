@@ -11,7 +11,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from tripl.services.docs_paths import (
+from tripl.services.docs.docs_paths import (
     MAX_BUNDLE_FILES,
     MAX_FILE_BYTES,
     DocScope,

@@ -870,7 +870,7 @@ def test_accepting_a_mixed_sample_writes_a_type_that_fits_or_is_refused(
 ) -> None:
     from fastapi import HTTPException
 
-    from tripl.services.property_drift_service import _retype_target
+    from tripl.services.events.property_drift_service import _retype_target
 
     _object_property(seats)
     [finding] = type_findings([seats], {}, mixed_objects={"payload.seats": others})
@@ -884,7 +884,7 @@ def test_accepting_a_mixed_sample_writes_a_type_that_fits_or_is_refused(
 
 
 def test_a_later_array_only_scan_keeps_the_mixed_sample(seats: Variable) -> None:
-    from tripl.services.property_drift_service import _retype_target
+    from tripl.services.events.property_drift_service import _retype_target
 
     _object_property(seats)
     array = ("json", {"type": "array"})

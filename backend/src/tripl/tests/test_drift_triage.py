@@ -17,12 +17,12 @@ from tripl.schemas.drift_action import DriftActionRequest
 from tripl.schemas.property_drift import PropertyDriftActionRequest
 from tripl.schemas.schema_drift import SchemaDriftActionRequest
 from tripl.schemas.variable_value_drift import VariableValueDriftActionRequest
-from tripl.services import (
+from tripl.services.events import (
     property_drift_service,
     schema_drift_service,
     variable_value_drift_service,
 )
-from tripl.services._drift_triage import apply_triage
+from tripl.services.events.drift_triage import apply_triage
 from tripl.tests._value_drift import _seed
 from tripl.tests.conftest import TestSessionLocal
 

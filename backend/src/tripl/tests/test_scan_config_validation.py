@@ -8,7 +8,7 @@ from tripl.core.analyzers.version_activation import compile_prerelease_pattern
 from tripl.models.event_type import EventType
 from tripl.models.plan_branch import PlanBranch
 from tripl.models.scan_job import ScanJob, ScanJobStatus
-from tripl.services import scan_service
+from tripl.services.scans import scan_service
 from tripl.tests.conftest import TestSessionLocal
 
 

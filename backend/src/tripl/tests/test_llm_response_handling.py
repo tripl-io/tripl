@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tripl.services import ai_service, llm_service
+from tripl.services.ai import ai_service, llm_service
 
 
 @pytest.mark.parametrize("failure", [OSError("broken read"), http.client.IncompleteRead(b"part")])

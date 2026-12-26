@@ -14,11 +14,12 @@ from tripl.schemas.app_settings import (
     ServiceSettingsResponse,
     ServiceSettingsUpdate,
 )
-from tripl.services import _app_settings_payload, org_settings_service
-from tripl.services._app_settings_ai import AI_CONFIG_FIELDS, build_ai_config
-from tripl.services._app_settings_core import _ENV_BEFORE_STARTUP_APPLY, env_service_values
-from tripl.services._app_settings_email import build_email_config
-from tripl.services._app_settings_fields import (
+from tripl.services.orgs import org_settings_service
+from tripl.services.settings import app_settings_payload
+from tripl.services.settings.app_settings_ai import AI_CONFIG_FIELDS, build_ai_config
+from tripl.services.settings.app_settings_core import _ENV_BEFORE_STARTUP_APPLY, env_service_values
+from tripl.services.settings.app_settings_email import build_email_config
+from tripl.services.settings.app_settings_fields import (
     EDITABLE_FIELDS,
     EMAIL_FIELDS,
     FIELD_SECTIONS,
@@ -28,9 +29,9 @@ from tripl.services._app_settings_fields import (
     RUNTIME_FIELDS,
     SECRET_FIELDS,
 )
-from tripl.services._app_settings_runtime import build_runtime_config
-from tripl.services._app_settings_sources import resolve_settings
-from tripl.services.migration_status_service import UNKNOWN
+from tripl.services.settings.app_settings_runtime import build_runtime_config
+from tripl.services.settings.app_settings_sources import resolve_settings
+from tripl.services.settings.migration_status_service import UNKNOWN
 
 _CONFIGURED_NAMES = {
     "ai_api_key": "ai_api_key_configured",
@@ -53,7 +54,7 @@ def _own_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _public(values: dict[str, Any]) -> dict[str, Any]:
     resolved = replace(resolve_settings({}, None), values=values)
-    return _app_settings_payload.public_service_settings(resolved, UNKNOWN)
+    return app_settings_payload.public_service_settings(resolved, UNKNOWN)
 
 
 def test_every_reported_field_has_its_env_value() -> None:
@@ -92,7 +93,7 @@ def test_a_field_added_to_an_operator_section_is_in_the_payload(
         sources={**resolved.sources, "probe": "env"},
     )
 
-    payload = _app_settings_payload.public_service_settings(resolved, UNKNOWN)
+    payload = app_settings_payload.public_service_settings(resolved, UNKNOWN)
 
     assert payload[section]["probe"] == 7
     assert payload["sources"][f"{section}.probe"] == "env"

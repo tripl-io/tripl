@@ -5,7 +5,7 @@ from fastapi import APIRouter
 from tripl.api.audit import AuditDep
 from tripl.api.deps import EditorUserDep, SessionDep
 from tripl.schemas.event_type_owner import EventTypeOwnerCreate, EventTypeOwnerResponse
-from tripl.services import event_type_owner_service
+from tripl.services.events import event_type_owner_service
 
 router = APIRouter(
     prefix="/projects/{slug}/event-types/{event_type_id}/owners",

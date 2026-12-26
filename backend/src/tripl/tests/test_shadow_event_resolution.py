@@ -26,7 +26,7 @@ from tripl.models.shadow_event_candidate import (
     SHADOW_STATUS_NEW,
     ShadowEventCandidate,
 )
-from tripl.services.reconciliation_service import _resolve_candidate
+from tripl.services.events.reconciliation_service import _resolve_candidate
 from tripl.tests.conftest import TestSessionLocal
 
 NOW = datetime(2026, 10, 16, 9, 0, tzinfo=UTC)

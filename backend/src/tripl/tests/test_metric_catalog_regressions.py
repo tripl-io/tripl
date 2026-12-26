@@ -74,8 +74,9 @@ from tripl.models.metric_definition import (
 from tripl.models.metric_value import MetricValue
 from tripl.models.metric_value_breakdown import MetricValueBreakdown
 from tripl.models.scan_config import ScanConfig
-from tripl.services import data_source_scope, metric_definition_service
-from tripl.services.data_source_scope import DATA_SOURCE_NOT_AVAILABLE
+from tripl.services.metrics import metric_definition_service
+from tripl.services.scans import data_source_scope
+from tripl.services.scans.data_source_scope import DATA_SOURCE_NOT_AVAILABLE
 from tripl.tests.conftest import TestSessionLocal
 
 

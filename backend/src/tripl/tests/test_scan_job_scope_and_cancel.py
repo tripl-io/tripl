@@ -52,7 +52,7 @@ from tripl.models.project import Project
 from tripl.models.release_regression import ReleaseComparability, ReleaseRegression
 from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob, ScanJobStatus
-from tripl.services import scan_service
+from tripl.services.scans import scan_service
 from tripl.worker.tasks import scan as scan_tasks
 from tripl.worker.tasks._errors import user_facing_error
 from tripl.worker.tasks.metrics.regression import _recalculate_release_regressions

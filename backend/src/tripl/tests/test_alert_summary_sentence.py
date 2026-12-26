@@ -43,8 +43,8 @@ from tripl.models.project import Project
 from tripl.models.project_member import ProjectMember
 from tripl.models.scan_config import ScanConfig
 from tripl.models.user import User
-from tripl.services.alert_owner_routing import OwnerContact
-from tripl.services.alerting_rendering import build_items_text
+from tripl.services.alerting.alert_owner_routing import OwnerContact
+from tripl.services.alerting.alerting_rendering import build_items_text
 from tripl.tests._alert_messages import _assert_strict_markdownv2
 from tripl.worker.tasks import alerts_messages as am
 

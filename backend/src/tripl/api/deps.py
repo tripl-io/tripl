@@ -25,26 +25,22 @@ from tripl.models.domain_enums import ApiKeyScope, OrganizationRole
 from tripl.models.plan_branch import BranchKind, BranchStatus, PlanBranch
 from tripl.models.project import Project
 from tripl.models.user import User
-from tripl.services import (
-    api_key_service,
-    email_verification_service,
-    main_plan_policy,
-    org_resolution,
-    project_access,
-    project_permissions,
-)
-from tripl.services._plan_branch_locks import (
+from tripl.services.accounts import api_key_service, email_verification_service
+from tripl.services.accounts.session_lookup import get_session_by_token
+from tripl.services.orgs import org_resolution
+from tripl.services.orgs.org_resolution import ORG_NOT_FOUND, resolve_request_org, suspended_error
+from tripl.services.plan import main_plan_policy
+from tripl.services.plan.plan_branch_locks import (
     hold_branch_for_plan_write,
     hold_main_plan_for_write,
     locks_rows,
 )
-from tripl.services.org_resolution import ORG_NOT_FOUND, resolve_request_org, suspended_error
-from tripl.services.project_lookup import (
+from tripl.services.projects import project_access, project_permissions
+from tripl.services.projects.project_lookup import (
     PROJECT_NOT_FOUND,
     project_slug_clause,
     resolve_project_id,
 )
-from tripl.services.session_lookup import get_session_by_token
 
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 
@@ -439,7 +435,7 @@ async def require_project_membership(
     ``protected_dependencies``, so it runs on every authenticated route before
     the route's own dependencies and handler. On a route whose path carries a
     ``slug`` it resolves the caller's project role
-    (:func:`tripl.services.project_access.require_project_access`): a
+    (:func:`tripl.services.projects.project_access.require_project_access`): a
     non-member gets the same "Project not found" an unknown slug gets, and a
     member's role is stashed on ``request.state.project_role`` for the write
     gate. Routes without a ``slug`` pass untouched; the lists and feeds filter
@@ -490,7 +486,7 @@ async def require_project_mutation_access(
     Every route whose path carries a project ``slug`` has to answer "may they
     edit *this* project", otherwise a member of one project could rewrite the
     tracking plan of every project. The answer is the caller's
-    project role (:mod:`tripl.services.project_access`): an owner or admin of
+    project role (:mod:`tripl.services.projects.project_access`): an owner or admin of
     the project's organization, or a member whose membership role is
     ``editor``. A viewer member gets 403; a non-member never gets this far, the
     membership gate has already answered 404.
@@ -549,7 +545,7 @@ def can_mutate_project(
     The non-raising form of the same checks, reused rather than restated, so
     ``ProjectResponse.can_mutate`` cannot drift from the gate it predicts: a
     ``read``-scope API key and a caller whose project role
-    (:class:`~tripl.services.project_access.ProjectMutationScope`) is not an
+    (:class:`~tripl.services.projects.project_access.ProjectMutationScope`) is not an
     editing one are both ``False``. The project-bound key fence
     (``_enforce_project_scope``) is not repeated: a key that fails it never
     reaches a project's response at all. ``user`` is kept for the call sites;
@@ -1214,7 +1210,7 @@ async def get_branch_id_override(
         # the lock lasts until the write commits: a merge of this branch that is
         # in flight is waited for, and its ``merged`` is what the refusal below
         # reads; a merge that starts later waits for this write before it
-        # snapshots the branch. ``_plan_branch_locks`` holds
+        # snapshots the branch. ``plan_branch_locks`` holds
         # the deadlock audit.
         locked = await hold_branch_for_plan_write(session, plan_branch.id)
         if locked is None:

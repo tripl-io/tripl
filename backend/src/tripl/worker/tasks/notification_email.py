@@ -58,9 +58,10 @@ from tripl.models.user_notification_prefs import (
     UserNotificationPrefs,
 )
 from tripl.outbound.smtp import EmailConfig
-from tripl.services import alert_owner_routing, app_settings_service
-from tripl.services.active_org_scope import project_in_active_org
-from tripl.services.project_access import project_member_clause
+from tripl.services.alerting import alert_owner_routing
+from tripl.services.orgs.active_org_scope import project_in_active_org
+from tripl.services.projects.project_access import project_member_clause
+from tripl.services.settings import app_settings_service
 from tripl.worker.registry import worker_task
 
 logger = logging.getLogger(__name__)

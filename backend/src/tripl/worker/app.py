@@ -43,7 +43,7 @@ from tripl.jobs.catalog import (
 from tripl.jobs.schedules import CronSchedule, ScheduleEntry
 from tripl.logging_config import configure_logging
 from tripl.observability.tracing import setup_worker_tracing
-from tripl.services.app_settings_service import apply_startup_service_overrides
+from tripl.services.settings.app_settings_service import apply_startup_service_overrides
 from tripl.worker.registry import TASKS, TaskHandle
 
 logger = logging.getLogger(__name__)

@@ -12,7 +12,7 @@ from tripl.schemas.field_definition import (
     FieldDefinitionUpdate,
     FieldReorder,
 )
-from tripl.services import field_service
+from tripl.services.events import field_service
 
 router = APIRouter(prefix="/projects/{slug}/event-types/{event_type_id}/fields", tags=["fields"])
 _editor_required = [Depends(get_editor_user)]

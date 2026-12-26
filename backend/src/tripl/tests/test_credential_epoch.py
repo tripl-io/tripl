@@ -21,7 +21,7 @@ from tripl.main import app
 from tripl.models.api_key import ApiKey
 from tripl.models.user import User
 from tripl.models.user_session import UserSession
-from tripl.services import api_key_service, auth_service
+from tripl.services.accounts import api_key_service, auth_service
 from tripl.services.oidc.accounts import reclaim
 from tripl.tests.conftest import TestSessionLocal
 

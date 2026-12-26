@@ -148,7 +148,7 @@ export function RuleRow({
 
               The MIRROR IMAGE of the incident card's muted line in
               AlertingInbox.tsx: an INCIDENT has three mute states, an ALERT RULE
-              two, because `is_rule_muted()` (backend `_alerting_monitors.py`)
+              two, because `is_rule_muted()` (backend `alerting_monitors.py`)
               returns FALSE the moment `muted_until` is NULL. So `muted &&
               !muted_until` cannot occur here; the second condition is type
               narrowing, not a second case. Do not add a "muted, no end" branch —

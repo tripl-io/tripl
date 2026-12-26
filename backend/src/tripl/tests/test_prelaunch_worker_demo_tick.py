@@ -30,7 +30,7 @@ from tripl.models.plan_branch import BranchKind, PlanBranch
 from tripl.models.plan_branch_comment import PlanBranchComment
 from tripl.models.plan_revision import PlanRevision
 from tripl.models.project import Project
-from tripl.services import demo_status
+from tripl.services.demo import demo_status
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks import demo_runtime
 from tripl.worker.tasks.alert_flush import _ALERT_FLUSH_ADVISORY_LOCK_KEY

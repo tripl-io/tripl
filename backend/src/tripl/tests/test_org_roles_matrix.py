@@ -30,7 +30,8 @@ from tripl.models.organization import (
     Organization,
 )
 from tripl.models.user import User
-from tripl.services import project_access, user_service
+from tripl.services.accounts import user_service
+from tripl.services.projects import project_access
 from tripl.tests._members import add_member_by_slug
 from tripl.tests._org_roles import _create_project, _leave_org, _project_id, _set_org_role, _user
 from tripl.tests._people import People
@@ -357,7 +358,7 @@ async def test_only_an_owner_manages_owners(people: People) -> None:
 
 @pytest.mark.asyncio
 async def test_owner_set_lock_keys_differ_per_org() -> None:
-    from tripl.services import auth_service
+    from tripl.services.accounts import auth_service
 
     assert auth_service.owner_set_lock_key(DEFAULT_ORG_ID) == auth_service.owner_set_lock_key(
         DEFAULT_ORG_ID

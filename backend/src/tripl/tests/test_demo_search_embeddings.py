@@ -31,10 +31,8 @@ from tripl.core.demo_warehouse import calendar, rows
 from tripl.models.plan_branch import PlanBranch
 from tripl.models.search_document import SearchDocument
 from tripl.schemas.search import SearchResult
-from tripl.services._app_settings_ai import AiConfig, env_ai_config
-from tripl.services._search_document_base import EMBED_TEXT_MAX_CHARS, embed_text_for
-from tripl.services._search_documents import build_documents
 from tripl.services.demo import search_embeddings
+from tripl.services.demo.demo_status import DEMO_RECIPE_VERSION
 from tripl.services.demo.search_embeddings import (
     apply_demo_embedding_fixture,
     demo_query_embedding,
@@ -42,11 +40,13 @@ from tripl.services.demo.search_embeddings import (
     load_demo_embedding_fixture,
     normalize_demo_query,
 )
-from tripl.services.demo_status import DEMO_RECIPE_VERSION
-from tripl.services.search_service import (
+from tripl.services.search.search_document_base import EMBED_TEXT_MAX_CHARS, embed_text_for
+from tripl.services.search.search_documents import build_documents
+from tripl.services.search.search_service import (
     _apply_demo_search_embeddings,
     _embedding_state_reusable,
 )
+from tripl.services.settings.app_settings_ai import AiConfig, env_ai_config
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks import search as search_tasks
 
@@ -403,7 +403,7 @@ async def test_postgres_search_demo_fallback_uses_canned_query_vector(
     fixture_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _write_synthetic_fixture(fixture_path, query_items={"purchase funnel": [0.25] * _DIMS})
-    from tripl.services import _search_query
+    from tripl.services.search import search_query
 
     semantic_calls: list[list[float]] = []
 
@@ -416,12 +416,12 @@ async def test_postgres_search_demo_fallback_uses_canned_query_vector(
         semantic_calls.append(embedding)
         return []
 
-    monkeypatch.setattr(_search_query, "postgres_lexical_search", fake_lexical)
-    monkeypatch.setattr(_search_query, "postgres_semantic_search", fake_semantic)
+    monkeypatch.setattr(search_query, "postgres_lexical_search", fake_lexical)
+    monkeypatch.setattr(search_query, "postgres_semantic_search", fake_semantic)
 
     async def run(query: str, *, project_is_demo: bool) -> bool:
         async with TestSessionLocal() as session:
-            _, semantic_used = await _search_query.postgres_search(
+            _, semantic_used = await search_query.postgres_search(
                 session,
                 project_id=uuid.uuid4(),
                 branch_id=uuid.uuid4(),
@@ -467,7 +467,8 @@ async def test_postgres_search_serves_lexical_results_when_the_embed_leg_raises(
     request unwound. Both halves are asserted: the response, and that the
     stranded leg is awaited rather than abandoned.
     """
-    from tripl.services import _search_query, app_settings_service
+    from tripl.services.search import search_query
+    from tripl.services.settings import app_settings_service
 
     hit = SearchResult(
         id=uuid.uuid4(),
@@ -504,13 +505,13 @@ async def test_postgres_search_serves_lexical_results_when_the_embed_leg_raises(
     async def fake_ai_config(session: AsyncSession, **_kwargs: object) -> AiConfig:
         return enabled
 
-    monkeypatch.setattr(_search_query, "postgres_lexical_search", fake_lexical)
-    monkeypatch.setattr(_search_query, "postgres_semantic_search", fake_semantic)
-    monkeypatch.setattr(_search_query, "embed_query", failing_embed)
+    monkeypatch.setattr(search_query, "postgres_lexical_search", fake_lexical)
+    monkeypatch.setattr(search_query, "postgres_semantic_search", fake_semantic)
+    monkeypatch.setattr(search_query, "embed_query", failing_embed)
     monkeypatch.setattr(app_settings_service, "get_search_embedding_config", fake_ai_config)
 
     async with TestSessionLocal() as session:
-        results, semantic_used = await _search_query.postgres_search(
+        results, semantic_used = await search_query.postgres_search(
             session,
             project_id=uuid.uuid4(),
             branch_id=uuid.uuid4(),
@@ -759,7 +760,7 @@ async def test_shipped_fixture_covers_current_demo_documents(property_type_chang
     gate had become arithmetic, not a test.
 
     So the embed-text half is asserted where it is still exactly true: on TAG
-    documents. ``_search_documents._tag_document`` is built from the tag name,
+    documents. ``search_documents._tag_document`` is built from the tag name,
     the event name, the event description and the event-type display name, and
     is the one builder the spaced-alias fix deliberately did NOT touch (appending a spaced
     alias to a tag's keywords would have deleted the 4.0 "keywords ARE the
@@ -809,7 +810,7 @@ async def test_shipped_fixture_covers_current_demo_documents(property_type_chang
         f"scripts/generate_demo_search_embeddings.py): {sorted(missing_queries)}"
     )
 
-    from tripl.services import demo_service
+    from tripl.services.demo import demo_service
 
     async with TestSessionLocal() as session:
         project = await demo_service.create_demo_project(session, slug="demo-fixture-check")

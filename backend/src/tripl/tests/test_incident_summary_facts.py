@@ -11,8 +11,8 @@ from fastapi import HTTPException
 from httpx import AsyncClient
 
 from tripl.models.alert_correlation_state import AlertCorrelationState
-from tripl.services import incident_summary_facts as facts_module
-from tripl.services.incident_summary_facts import (
+from tripl.services.signals import incident_summary_facts as facts_module
+from tripl.services.signals.incident_summary_facts import (
     REDACTED,
     SummaryFact,
     column_is_sensitive,
@@ -21,7 +21,7 @@ from tripl.services.incident_summary_facts import (
     number_facts,
     redact_attribution_payload,
 )
-from tripl.services.incident_summary_service import build_user_prompt
+from tripl.services.signals.incident_summary_service import build_user_prompt
 from tripl.tests._incident_summary_seed import (
     BUCKET,
     SAMPLE_VALUE,

@@ -9,8 +9,8 @@ from tripl.core.metrics.fact_conditions import resolve_condition_fragment
 from tripl.models.fact_table import FactTable
 from tripl.schemas.fact_table import FactTableRowFilter, FactTableUpdate
 from tripl.schemas.metric_definition import FactCondition, FactMetricDefinition, FactOperand
-from tripl.services.metric_definition_service import _validate_fact_condition_type
-from tripl.services.metric_preview_service import (
+from tripl.services.metrics.metric_definition_service import _validate_fact_condition_type
+from tripl.services.metrics.metric_preview_service import (
     MAX_GENERATED_SQL_CHARS,
     MAX_GENERATED_SQL_QUERIES,
     MAX_SAVED_FACT_FILTERS,

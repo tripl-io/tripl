@@ -12,7 +12,7 @@ from fastapi import APIRouter
 from tripl.api.audit import AuditDep
 from tripl.api.deps import BranchIdDep, EditorUserDep, SessionDep
 from tripl.schemas.plan_import import PlanCsvImportRequest, PlanCsvPreview
-from tripl.services import plan_import_service
+from tripl.services.plan import plan_import_service
 
 router = APIRouter(prefix="/projects/{slug}/plan/import-csv", tags=["plan-import"])
 

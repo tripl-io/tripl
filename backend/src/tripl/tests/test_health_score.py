@@ -8,8 +8,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from tripl.services import health_weights as hw
-from tripl.services.health_score import EventHealthFacts, grade_for, score_event
+from tripl.services.events import health_weights as hw
+from tripl.services.events.health_score import EventHealthFacts, grade_for, score_event
 
 _NOW = datetime(2026, 9, 27, 12, 0, tzinfo=UTC)
 

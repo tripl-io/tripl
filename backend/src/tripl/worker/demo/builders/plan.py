@@ -30,7 +30,7 @@ from tripl.models.event_type_owner import EventTypeOwner
 from tripl.models.event_type_relation import EventTypeRelation
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.meta_field_definition import MetaFieldDefinition
-from tripl.services.demo_status import history_start
+from tripl.services.demo.demo_status import history_start
 from tripl.worker.demo import noise
 from tripl.worker.demo.context import DemoContext
 

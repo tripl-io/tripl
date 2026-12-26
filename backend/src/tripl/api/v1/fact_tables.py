@@ -17,8 +17,8 @@ from tripl.schemas.fact_table import (
 )
 from tripl.schemas.pagination import Offset
 from tripl.schemas.text_filters import FreeTextFilter
-from tripl.services import fact_table_introspection_service, fact_table_service
-from tripl.services.project_lookup import resolve_project_id
+from tripl.services.metrics import fact_table_introspection_service, fact_table_service
+from tripl.services.projects.project_lookup import resolve_project_id
 
 router = APIRouter(prefix="/projects/{slug}/fact-tables", tags=["fact-tables"])
 

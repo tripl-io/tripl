@@ -2,12 +2,12 @@
 
 import pytest
 
-from tripl.services.docs_frontmatter import (
+from tripl.services.docs.docs_frontmatter import (
     DocContentError,
     parse_frontmatter,
     split_frontmatter,
 )
-from tripl.services.docs_paths import MAX_TAGS
+from tripl.services.docs.docs_paths import MAX_TAGS
 
 
 def test_recognised_keys_become_columns_and_the_rest_is_kept() -> None:

@@ -1,8 +1,8 @@
 """Event health score payloads (F15, #268).
 
 Mirrored by ``frontend/src/types/health.ts``. Every response answers about the
-MAIN plan's non-archived events; see ``services/health_score.py`` for how a
-score is built and ``services/health_weights.py`` for the fixed weights.
+MAIN plan's non-archived events; see ``services/events/health_score.py`` for how a
+score is built and ``services/events/health_weights.py`` for the fixed weights.
 """
 
 import uuid
@@ -10,7 +10,7 @@ from datetime import date, datetime
 
 from pydantic import BaseModel, Field
 
-from tripl.services.health_weights import HealthComponentKey, HealthGrade
+from tripl.services.events.health_weights import HealthComponentKey, HealthGrade
 
 
 class HealthComponent(BaseModel):

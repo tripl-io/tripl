@@ -12,7 +12,7 @@ from tripl.models.audit_log import AuditLog
 from tripl.models.data_source import DataSource
 from tripl.models.scan_config import ScanConfig
 from tripl.models.shadow_event_candidate import SHADOW_STATUS_NEW, ShadowEventCandidate
-from tripl.services import audit_service
+from tripl.services.audit import audit_service
 from tripl.tests._audit_feed import org_audit
 from tripl.tests._members import add_member_by_slug
 from tripl.tests.conftest import TestSessionLocal

@@ -58,7 +58,7 @@ class TenancyPolicy:
 
     async def orgless_org(self, session: AsyncSession, user: User) -> OrgRef:
         """The organization a request acts in when its URL names none."""
-        from tripl.services import org_resolution
+        from tripl.services.orgs import org_resolution
 
         return await org_resolution.default_org_for(session, user)
 

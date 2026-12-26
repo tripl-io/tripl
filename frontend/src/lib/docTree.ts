@@ -9,7 +9,7 @@ import { currentOrgSlug, projectPath } from '@/lib/activeOrg'
  * runs through it — so the tree is derived here from the list the API returns.
  */
 
-/** Mirrors `services/docs_paths.py`: shown before the server says so. */
+/** Mirrors `services/docs/docs_paths.py`: shown before the server says so. */
 export const DOC_PATH_MAX_CHARS = 512
 export const DOC_PATH_MAX_SEGMENTS = 10
 const SEGMENT_RE = /^[A-Za-z0-9][A-Za-z0-9 ._()+-]{0,127}$/

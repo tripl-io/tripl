@@ -48,7 +48,7 @@ from tripl.core.plan_validation import (
 from tripl.core.property_schema import PropertySchemaError, validate_property_schema
 from tripl.schemas.field_definition import FieldDefinitionCreate, FieldDefinitionUpdate
 from tripl.schemas.scan_config import EventGroupCondition, validate_prerelease_pattern
-from tripl.services.search_service import _name_format_regex, _parse_event_name
+from tripl.services.search.search_service import _name_format_regex, _parse_event_name
 from tripl.tests._memory_rows import RowsAdapter
 
 #: Exponential under backtracking: every split of the run of ``a`` into ``a``

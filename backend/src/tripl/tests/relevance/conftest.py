@@ -3,7 +3,7 @@
 WHY A SECOND DATABASE AT ALL
 ----------------------------
 The backend suite runs on in-memory SQLite (``tests/conftest.py``), and search
-carries a Python fallback (``_search_query.sqlite_search``) for exactly that
+carries a Python fallback (``search_query.sqlite_search``) for exactly that
 reason. So the production ranking SQL — ``ts_rank_cd``, the trigram tiers, the
 ``tripl_search`` text-search configuration, ``merge_results`` — has never once
 been executed by a test, and every weight in it is unfalsifiable. Nothing short
@@ -55,8 +55,8 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.pool import NullPool
 
 import tripl
-from tripl.services import app_settings_service
-from tripl.services.search_service import reindex_project_branch
+from tripl.services.search.search_service import reindex_project_branch
+from tripl.services.settings import app_settings_service
 from tripl.tests.relevance.corpus import Corpus, seed_corpus
 
 # Connection settings. The defaults match the CI service container. The database

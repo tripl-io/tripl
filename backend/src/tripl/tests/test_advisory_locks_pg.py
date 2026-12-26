@@ -37,7 +37,9 @@ from tripl.models.project import Project
 from tripl.models.project_member import ProjectMember
 from tripl.models.user import User
 from tripl.schemas.auth import RegisterRequest
-from tripl.services import auth_service, metric_definition_service, project_member_service
+from tripl.services.accounts import auth_service
+from tripl.services.metrics import metric_definition_service
+from tripl.services.projects import project_member_service
 from tripl.tests._pg_app import _SEARCH_CONFIGURATIONS
 from tripl.tests._pg_url import _engine_or_skip, asyncpg_url
 

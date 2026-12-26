@@ -37,8 +37,8 @@ from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.metric_value import MetricValue
 from tripl.schemas.event_metric import MetricSignalResponse
-from tripl.services.metrics_insights_service import get_active_signals
-from tripl.services.signal_magnitude import (
+from tripl.services.metrics.metrics_insights_service import get_active_signals
+from tripl.services.signals.signal_magnitude import (
     MAX_RELATIVE_EFFECT,
     SIGNIFICANT_MIN_REL_EFFECT,
     is_significant_signal,

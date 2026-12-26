@@ -68,7 +68,7 @@ export function DocImportExportDialog({
   const [error, setError] = useState<string | null>(null)
   const invalidate = useInvalidateDocs(slug)
   // Organization notes are imported (merge or mirror) by organization owners
-  // and admins only, the server's rule in services/docs_access.py.
+  // and admins only, the server's rule in services/docs/docs_access.py.
   const orgBlocked = scope === 'organization' && !isOrgAdmin
 
   const reset = () => {

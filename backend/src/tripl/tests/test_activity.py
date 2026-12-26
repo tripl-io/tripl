@@ -11,7 +11,7 @@ from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.plan_branch import BranchKind, PlanBranch
 from tripl.models.project import Project
 from tripl.models.scan_job import ScanJob
-from tripl.services.activity_service import _scan_job_detail
+from tripl.services.audit.activity_service import _scan_job_detail
 from tripl.tests.conftest import TestSessionLocal
 
 
@@ -762,7 +762,7 @@ class TestScanJobDetail:
 
 
 def test_event_copy_returns_the_action_for_each_status():
-    from tripl.services.activity_service import _event_copy
+    from tripl.services.audit.activity_service import _event_copy
 
     created = datetime(2026, 4, 18, 10, tzinfo=UTC)
     later = datetime(2026, 4, 18, 11, tzinfo=UTC)

@@ -1,7 +1,7 @@
 """The three-way overlap check across every entity type.
 
 Pure: payloads are hand-built snapshots, so each rule of
-``_plan_branch_three_way`` is pinned without a database. The endpoint side is
+``plan_branch_three_way`` is pinned without a database. The endpoint side is
 covered in ``test_plan_branch_update_from_main.py``.
 """
 
@@ -14,9 +14,9 @@ import pytest
 from pydantic import ValidationError
 
 from tripl.schemas.plan_branch import ResolutionCreate
-from tripl.services._plan_branch_three_way import plan_three_way
-from tripl.services._plan_branch_three_way_model import PRESENCE_FIELD
-from tripl.services.plan_branch_conflicts import detect_field_conflicts, merge_refusals
+from tripl.services.plan.plan_branch_conflicts import detect_field_conflicts, merge_refusals
+from tripl.services.plan.plan_branch_three_way import plan_three_way
+from tripl.services.plan.plan_branch_three_way_model import PRESENCE_FIELD
 from tripl.tests._branch_conflicts import _event, _field, _sides
 
 
@@ -457,7 +457,7 @@ def test_a_long_event_name_stays_within_the_resolution_column() -> None:
 
 
 def test_retoken_values_rewrites_in_one_pass_so_a_swap_does_not_fuse() -> None:
-    from tripl.services._plan_branch_three_way import retoken_values
+    from tripl.services.plan.plan_branch_three_way import retoken_values
 
     values = [
         {"field_name": "a", "value": "${x}-${y}-${z}"},

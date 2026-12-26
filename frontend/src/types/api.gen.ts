@@ -1467,7 +1467,7 @@ export interface paths {
          *     ``AlertDestinationTestResponse``).
          *
          *     Recorded in the audit log rather than as an AlertDelivery, so the Delivery
-         *     log keeps meaning "an alert fired"; see ``services/_alerting_test_send``.
+         *     log keeps meaning "an alert fired"; see ``services/alerting_test_send``.
          */
         post: operations["test_alert_destination_api_v1_projects__slug__alert_destinations__destination_id__test_post"];
         delete?: never;
@@ -6869,7 +6869,7 @@ export interface components {
          *     client to re-list the whole inbox to redraw N rows it had just changed, and
          *     would throw away ``overrides_written``, which that sibling documents as
          *     nullable and ALWAYS SENT. ``DeadEventArchiveResponse``
-         *     (services/reconciliation_service.py) is the standing precedent in this repo
+         *     (services/events/reconciliation_service.py) is the standing precedent in this repo
          *     for a bulk route answering with a body instead of 204.
          */
         AlertInboxBulkActionResponse: {
@@ -15264,14 +15264,14 @@ export interface components {
          *
          *     ``deleting`` is set the moment an owner asks to delete the organization; a
          *     worker job then purges it. From that moment every read of it answers 404
-         *     (``services.org_resolution``), so nothing new lands in an organization that
+         *     (``services.orgs.org_resolution``), so nothing new lands in an organization that
          *     is on its way out.
          *
          *     ``suspended`` is set by a platform admin from the platform console (F20
          *     PR14). The organization stays listed for its members, with its status, but
          *     every org-scoped request of theirs answers 403 "This organization is
          *     suspended", and the scheduled worker jobs skip its projects
-         *     (``services.active_org_scope``). Unsuspending restores it untouched.
+         *     (``services.orgs.active_org_scope``). Unsuspending restores it untouched.
          * @enum {string}
          */
         OrganizationStatus: "active" | "deleting" | "suspended";
@@ -16584,7 +16584,7 @@ export interface components {
          *     There is no per-project ``owner``: an owner or admin of the project's
          *     organization (:class:`OrganizationRole`) sees and manages every project of
          *     that organization without a membership row, as project role ``owner``. For
-         *     everyone else the row is authoritative (``services.project_access``), and
+         *     everyone else the row is authoritative (``services.projects.project_access``), and
          *     a member without a row gets the organization's ``default_project_role``.
          *
          *     ``none`` is "no access": as a row it opts one organization member out of

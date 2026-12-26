@@ -4,7 +4,7 @@ The pieces collect_metrics consults to decide which anomaly rows are still
 visible (i.e. show up as monitoring signals on the UI) live here.
 
 The classification RULE itself does not. It lives in
-``tripl.services.monitoring_utils`` and is imported, because the same rule has to
+``tripl.services.signals.monitoring_utils`` and is imported, because the same rule has to
 answer for the Anomalies page and for alert dispatch, and while it was two
 hand-maintained copies it drifted twice inside one PR — one fix widened
 only the display copy's freshness horizon, another only its recent branch
@@ -58,13 +58,7 @@ from tripl.models.project import Project
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
 from tripl.services.alerting.candidates import LiveRows
-from tripl.services.monitoring_utils import (
-    RECENT_SIGNAL_WINDOW,
-    classify_signal_state,
-    recent_signal_window_from_hours,
-    scan_interval_to_timedelta,
-)
-from tripl.services.source_freshness import (
+from tripl.services.scans.source_freshness import (
     HOLDING_STATUSES,
     STATUS_LATE,
     STATUS_OVERDUE,
@@ -74,6 +68,12 @@ from tripl.services.source_freshness import (
     late_threshold,
     load_settling_delay,
     overdue_threshold,
+)
+from tripl.services.signals.monitoring_utils import (
+    RECENT_SIGNAL_WINDOW,
+    classify_signal_state,
+    recent_signal_window_from_hours,
+    scan_interval_to_timedelta,
 )
 
 
@@ -321,7 +321,7 @@ def _get_visible_signal_scope_keys(
     interval, recent_window = _scan_config_freshness_inputs(session, scan_config_id)
     # No emission lag here on purpose: this is the DISPLAY set, it keeps either
     # state, and the API renders the same signals through
-    # ``services.monitoring_utils.classify_signal_state``, which has no notion of
+    # ``services.signals.monitoring_utils.classify_signal_state``, which has no notion of
     # the allowance. Feeding one side a settled head would only move signals
     # between "latest_scan" and "recent" and split the two counts apart.
     return {
@@ -600,7 +600,7 @@ def _get_source_freshness_candidates(
 ) -> dict[tuple[str, str], DriftAlertCandidate]:
     """One ``source_freshness`` candidate when this scan config is late or overdue.
 
-    Freshness is computed, never stored (``services.source_freshness``), so this
+    Freshness is computed, never stored (``services.scans.source_freshness``), so this
     reads the scan's ``last_event_at`` / ``last_collection_at`` and asks the one
     pure helper for the verdict. At most ONE candidate per scan config, keyed
     ``(source_freshness, <config id>)``: that is what makes one delay produce
@@ -630,7 +630,7 @@ def _get_source_freshness_candidates(
 
     No in-UI replay twin: freshness has no history to replay (nothing records
     what the lag WAS at a past instant), so ``simulate_rule`` never sees this
-    scope. See ``services.alerting_service.simulate_rule``.
+    scope. See ``services.alerting.alerting_service.simulate_rule``.
     """
     reference = to_utc(now) if now is not None else datetime.now(UTC)
     settling = load_settling_delay(session, config.project_id)

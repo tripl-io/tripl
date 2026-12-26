@@ -19,7 +19,7 @@ from sqlalchemy import update as sql_update
 from tripl.models.event import Event
 from tripl.models.event_field_value import EventFieldValue
 from tripl.models.event_meta_value import EventMetaValue
-from tripl.services.plan_revision_service import (
+from tripl.services.plan.plan_revision_service import (
     PLAN_SNAPSHOT_VERSION,
     compute_plan_diff_entries,
     with_snapshot_defaults,

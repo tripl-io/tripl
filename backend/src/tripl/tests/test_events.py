@@ -1468,7 +1468,7 @@ async def test_create_event_is_atomic_with_reindex(client: AsyncClient, monkeypa
     write and the index rebuild share a single transaction."""
     et_id, field_id, _ = await _setup_events(client, "ev-atomic")
 
-    from tripl.services import search_service
+    from tripl.services.search import search_service
 
     async def _boom(*_args: object, **_kwargs: object) -> None:
         raise RuntimeError("reindex failed")
@@ -1928,7 +1928,7 @@ def _land_a_competitor_before_the_insert(
     committed there, which is what a competing request's commit looks like from
     this request's point of view. Returns a dict the competitor's id lands in.
     """
-    from tripl.services import event_service
+    from tripl.services.events import event_service
 
     original = event_service._get_next_event_order
     landed: dict[str, uuid.UUID] = {}
@@ -2079,7 +2079,7 @@ async def test_create_event_does_not_dress_an_unrelated_constraint_as_an_identit
     The INSERT is refused by something other than the identity key; the identity
     is probed again, nobody holds it, and the error leaves as it came.
     """
-    from tripl.services import event_service
+    from tripl.services.events import event_service
 
     slug = "ev-identity-unrelated-constraint"
     et_id, action_id = await _setup_ruled_event_type(client, slug)

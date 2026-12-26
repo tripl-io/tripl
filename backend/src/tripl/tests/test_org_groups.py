@@ -23,7 +23,7 @@ from sqlalchemy import delete, func, select
 
 from tripl.models.audit_log import AuditLog
 from tripl.models.organization_group import OrganizationGroup, OrganizationGroupMember
-from tripl.services import org_deletion_service, org_group_service
+from tripl.services.orgs import org_deletion_service, org_group_service
 from tripl.tests._members import add_org_member
 from tripl.tests._people import People
 from tripl.tests._platform_world import API, new_client

@@ -25,7 +25,8 @@ from tripl.models.project import Project
 from tripl.models.project_member import ProjectMember
 from tripl.models.subscription import Subscription
 from tripl.models.user import User
-from tripl.services import branch_review_queue, notification_service
+from tripl.services.notifications import notification_service
+from tripl.services.plan import branch_review_queue
 from tripl.worker.app import load_worker_registry
 from tripl.worker.tasks import notification_producers
 

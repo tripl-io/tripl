@@ -15,8 +15,8 @@ from fastapi import APIRouter, HTTPException, Query
 from tripl.api.deps import BranchIdDep, SessionDep
 from tripl.schemas.dependency import DependenciesResponse, ImpactRequest, ImpactResponse
 from tripl.schemas.text_filters import FreeTextFilter
-from tripl.services import dependency_service
-from tripl.services.project_lookup import resolve_project_id
+from tripl.services.plan import dependency_service
+from tripl.services.projects.project_lookup import resolve_project_id
 
 router = APIRouter(prefix="/projects/{slug}", tags=["dependencies"])
 

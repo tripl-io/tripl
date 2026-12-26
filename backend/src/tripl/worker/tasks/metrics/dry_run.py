@@ -55,10 +55,10 @@ from tripl.models.metric_definition import MetricDefinition
 from tripl.models.planned_event import PlannedEvent
 from tripl.models.scan_config import ScanConfig
 from tripl.models.signal_triage import SignalTriage
-from tripl.services import signal_triage_service
-from tripl.services._signal_verdict_read import VERDICT_ACTIONS
-from tripl.services.planned_event_service import planned_event_for
-from tripl.services.source_freshness import load_settling_delay
+from tripl.services.scans.source_freshness import load_settling_delay
+from tripl.services.signals import signal_triage_service
+from tripl.services.signals.planned_event_service import planned_event_for
+from tripl.services.signals.signal_verdict_read import VERDICT_ACTIONS
 from tripl.worker.exceptions import SoftTimeLimitExceeded
 from tripl.worker.registry import worker_task
 from tripl.worker.tasks._errors import user_facing_error

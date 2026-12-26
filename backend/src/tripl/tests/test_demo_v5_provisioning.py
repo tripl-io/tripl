@@ -62,8 +62,8 @@ from tripl.models.scan_job import ScanJob
 from tripl.models.schema_drift import SchemaDrift
 from tripl.models.signal_triage import SignalTriage
 from tripl.models.variable_value_drift import VariableValueDrift
-from tripl.services import demo_service, demo_status
-from tripl.services.demo_status import DEMO_RECIPE_VERSION
+from tripl.services.demo import demo_service, demo_status
+from tripl.services.demo.demo_status import DEMO_RECIPE_VERSION
 from tripl.tests._full_demo_snapshot import (
     FullDemoEnv,
     ensure_full_demo_snapshot,

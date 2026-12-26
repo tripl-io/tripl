@@ -358,7 +358,7 @@ async def test_accept_answers_a_lost_identity_race_with_the_create_409(
     next-order lookup inside ``create_event``) and committed there, which is
     what another request's commit looks like from this one's point of view.
     """
-    from tripl.services import event_service
+    from tripl.services.events import event_service
 
     et_id, _ = await _setup_project(client, "rec-race")
     project_id = await _project_id("rec-race")

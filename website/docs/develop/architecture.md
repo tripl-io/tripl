@@ -64,7 +64,17 @@ Locally, all of the above (except the warehouses) run under Docker Compose:
 - **SQLAlchemy** (async) over **PostgreSQL**, migrations via **Alembic**.
 - **Pydantic v2** schemas as the request/response contract.
 - Routers live under `src/tripl/api/v1` and stay thin; business rules live in
-  `src/tripl/services`.
+  `src/tripl/services`, one package per domain:
+  - `plan`: branches, merges, diffs, import and export, dependencies.
+  - `events`: events, types, fields, properties, relations, health, duplicates.
+  - `scans`: data sources, scan configurations and runs, source freshness.
+  - `metrics`: event metrics, catalog metrics, fact tables, release scorecards.
+  - `signals`: anomaly signals, verdicts, planned events, incident summaries.
+  - `alerting`: destinations, rules, deliveries, inbox, message rendering.
+  - `docs`, `search`, `ai`, `notifications`, `audit`, `demo`: what their names say.
+  - `projects`, `orgs`, `accounts`: access and membership at each level; sign-in,
+    API keys and invitations are in `accounts`, the OpenID Connect flow in `oidc`.
+  - `settings`: operator and organization settings, stored secrets, telemetry.
 - Shared compute that both the request path and the worker need — warehouse
   **adapters** (including per-warehouse connection settings in
   `core/adapters/settings.py`), **analyzers** (anomaly/drift/scan/release logic),
@@ -119,7 +129,7 @@ Locally, all of the above (except the warehouses) run under Docker Compose:
 - **RBAC** in two layers plus an operator flag. The organization role
   (`organization_members.role`: owner / admin / member) and the project role
   (`project_members.role`: editor / viewer) decide everything inside an
-  organization; `services/project_access.py` turns them into one project role
+  organization; `services/projects/project_access.py` turns them into one project role
   (org owner or admin of the project's own organization = `owner` in every
   project of it; a member = their row; no row = `404`). `users.is_platform_admin`
   grants the operator settings and nothing else. There is no instance-wide role
@@ -208,7 +218,7 @@ Locally, all of the above (except the warehouses) run under Docker Compose:
 - **Property drift** — compares each event's property list with what a
   scan saw (new property, missing required property, per-property type
   change). Its open rows are counted by one implementation
-  (`services/_open_signals.py`) for the project summary and the health score,
+  (`services/signals/open_signals.py`) for the project summary and the health score,
   and become `property_drift` alert candidates through one mapping
   (`alerting_property_drift.py`) shared by dispatch and the replay.
 - **Distribution drift** — uses **PSI** (Population Stability Index) over event
@@ -680,7 +690,7 @@ or create a normal anomaly delivery.
    hash; edits make older approvals stale.
 2. Merge policy and event-type owner gates are checked before the three-way
    merge applies changes to `main`. `MAIN_WINS_FIELDS`
-   (`_plan_branch_three_way_model.py`, today only catalog `order`) are never a
+   (`plan_branch_three_way_model.py`, today only catalog `order`) are never a
    conflict: where both sides changed one, main's value stands. The three-way
    plan behind the merge's gate, the conflicts list and "Update from main"
    (`_Planner._evaluate`) and the merge's own
@@ -705,8 +715,8 @@ or create a normal anomaly delivery.
    `plan_merge` then finds only the chosen changes; `merged_plan` predicts the result,
    and `test_merge_applies_stored_choices` compares the two for every entity
    type and kind of overlap. `conflicting_fields` names which keys
-   of a row clash and `require_complete_base` (`_plan_branch_sides.py`) the
-   merge's refusal of an old base. `_plan_merge_preview.py` is a pure projection
+   of a row clash and `require_complete_base` (`plan_branch_sides.py`) the
+   merge's refusal of an old base. `plan_merge_preview.py` is a pure projection
    of one event: it plays the merge's own ops (`plan_merge`) onto `main`'s
    snapshot with `apply_ops`, the function `merged_plan` uses for the update,
    and adds what a reader needs beside the result: the conflicting keys, what
@@ -714,19 +724,19 @@ or create a normal anomaly delivery.
    merges a previewed branch and compares `main` with the preview.
    A merge and "Update from main" write through one applier. Each is a list of
    `Op`s over the same row pairing (`build_slots`): `plan_three_way` plans the
-   update, `plan_merge` (`_plan_branch_landing.py`) the merge, which lands only
-   what the branch changed. `apply_update_plan` (`_plan_branch_update_apply.py`)
+   update, `plan_merge` (`plan_branch_landing.py`) the merge, which lands only
+   what the branch changed. `apply_update_plan` (`plan_branch_update_apply.py`)
    plays the list in the order that keeps names and scan identities free.
-   `_MergeApplier` (`_plan_branch_merge_apply.py`) overrides what a write onto
+   `_MergeApplier` (`plan_branch_merge_apply.py`) overrides what a write onto
    `main` does differently: photos and their comments merge three ways
-   (`_plan_branch_merge_photos.py`), `main`'s rows get no origin id, and the
+   (`plan_branch_merge_photos.py`), `main`'s rows get no origin id, and the
    blobs of deleted photos are collected for release after the commit.
    `refuse_merge` refuses before the merge's own writes to `main`; a clash only
    the database sees is a `409` that rolls everything back. `_apply_merge`
    (`plan_branch_merge_service.py`) reads `main` again before it plans, because
    scans do not wait for the merge's lock. Before that it locks the variables it
    will write, in the order a scan writes them: variables, then events
-   (`_plan_branch_locks.py`). The event discussions and their
+   (`plan_branch_locks.py`). The event discussions and their
    watchers are not plan content and are handed over by the service itself
    (`_hand_over_event_discussions`). `test_branch_merge_rules` states the rules as
    cases: the edits of both sides, and every change the merge then makes to `main`.
@@ -753,7 +763,7 @@ or create a normal anomaly delivery.
 another, built from two writers that already exist:
 
 - The target side is "Update from main"'s writer: `apply_update_plan` takes an
-  optional `applier`, and `_TransferApplier` (`_plan_branch_transfer_apply.py`)
+  optional `applier`, and `_TransferApplier` (`plan_branch_transfer_apply.py`)
   feeds it the SOURCE's snapshot items. The default writer resolves successors,
   overrides and value contexts through main's rows by the items' ids;
   `_TransferApplier.branch_events_for` maps source row ids instead (the row it
@@ -764,7 +774,7 @@ another, built from two writers that already exist:
 - The source side of a move is the revert (`apply_revert_entry`), row by row,
   children before parents; a moved rename is undone through the revert's rename
   arm, then the row's other edits through one more diff.
-- What to write is planned on snapshots first (`_plan_branch_transfer_deps.py`,
+- What to write is planned on snapshots first (`plan_branch_transfer_deps.py`,
   pure): the closure of what the selection needs (and, on a move, what the
   source would lose), each row as an `Op`, a skip, or a refusal checked against
   the source's base snapshot. The two branches must have been cut from the same
@@ -775,7 +785,7 @@ another, built from two writers that already exist:
   id order (`hold_branches_for_transfer`): the first plan write holding two
   branch rows, serialised against any other transfer touching either branch so
   two in opposite directions cannot deadlock on each other's entity rows (the
-  DEADLOCK AUDIT in `_plan_branch_locks.py`). A dry run makes the same writes
+  DEADLOCK AUDIT in `plan_branch_locks.py`). A dry run makes the same writes
   and rolls back; against a branch not yet created it cuts a throwaway branch
   from main inside the transaction.
 

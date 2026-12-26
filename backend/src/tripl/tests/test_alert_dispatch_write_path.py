@@ -129,11 +129,11 @@ from tripl.models.event_type import EventType
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob
-from tripl.services import app_settings_service
-from tripl.services._alerting_deliveries import _INBOX_GROUP_SELECT
-from tripl.services._app_settings_runtime import RuntimeConfig
+from tripl.services.alerting.alerting_deliveries import _INBOX_GROUP_SELECT
+from tripl.services.alerting.alerting_rendering import SCOPE_SCHEMA_DRIFT
 from tripl.services.alerting.candidates import build_alert_scope_names
-from tripl.services.alerting_rendering import SCOPE_SCHEMA_DRIFT
+from tripl.services.settings import app_settings_service
+from tripl.services.settings.app_settings_runtime import RuntimeConfig
 from tripl.tests._catalog_seed import add_event
 from tripl.tests._queued_jobs import take_worker_queued
 from tripl.tests._sqlite import add_parents_first
@@ -511,7 +511,7 @@ def _long_name_candidates(
 def test_the_three_scope_name_columns_still_share_one_width() -> None:
     """One constant, three tables — and one call site that depends on the tie.
 
-    ``_alerting_deliveries._record_false_positive_ratchet`` copies
+    ``alerting_deliveries._record_false_positive_ratchet`` copies
     ``AlertDeliveryItem.scope_name`` straight into
     ``AnomalyScopeOverride.scope_name`` with no trim of its own, and that is
     safe only while the two columns are the same width. Narrowing either one
@@ -880,7 +880,7 @@ def test_a_delivery_carrying_one_item_still_gets_a_handle_the_inbox_can_see(
     The row is re-selected through the inbox's own predicate rather than
     checked for non-NULL in Python, because that predicate is what made a
     missing handle mean "unacknowledgeable" instead of merely "unlabelled":
-    ``_alerting_deliveries._INBOX_GROUP_SELECT`` filters ``is_not(None)``, and
+    ``alerting_deliveries._INBOX_GROUP_SELECT`` filters ``is_not(None)``, and
     an item it cannot see can never be acknowledged, muted or resolved.
     """
     monkeypatch.setattr(app_settings_service, "get_runtime_config_sync", _ConfigReads())

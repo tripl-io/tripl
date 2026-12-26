@@ -9,7 +9,7 @@ from sqlalchemy import event, select
 from sqlalchemy.orm import ORMExecuteState, Session
 
 from tripl.models.alert_destination import AlertDestination
-from tripl.services._alerting_health import load_destination_health
+from tripl.services.alerting.alerting_health import load_destination_health
 from tripl.tests._signal_verdicts import _route_total_to_incident, _seed
 from tripl.tests.conftest import TestSessionLocal
 

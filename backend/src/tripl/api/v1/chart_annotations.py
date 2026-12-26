@@ -13,8 +13,8 @@ from tripl.api.deps import EditorUserDep, SessionDep
 from tripl.models.domain_enums import ChartAnnotationScopeType
 from tripl.schemas.chart_annotation import ChartAnnotationCreate, ChartAnnotationResponse
 from tripl.schemas.text_filters import FreeTextFilter
-from tripl.services import chart_annotation_service
-from tripl.services.annotation_scope_names import resolve_scope_names
+from tripl.services.signals import chart_annotation_service
+from tripl.services.signals.annotation_scope_names import resolve_scope_names
 
 router = APIRouter(
     prefix="/projects/{slug}/annotations",

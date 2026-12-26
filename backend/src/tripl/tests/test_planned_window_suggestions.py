@@ -14,7 +14,7 @@ from sqlalchemy import select
 
 from tripl.models.project import Project
 from tripl.models.signal_triage import SignalTriage
-from tripl.services.planned_window_suggestions import (
+from tripl.services.signals.planned_window_suggestions import (
     NEXT_WINDOWS,
     _next_occurrences,
     suggest_recurring_windows,

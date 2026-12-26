@@ -29,7 +29,7 @@ catalog has no Health column and no **Least healthy first** sort, and
 ## Components and weights
 
 The weights are fixed. In v1 they are **not** configurable per project: they
-live in one module (`backend/src/tripl/services/health_weights.py`) as named
+live in one module (`backend/src/tripl/services/events/health_weights.py`) as named
 constants, and this table matches it.
 
 | Component | Weight | Value (0 to 1) |

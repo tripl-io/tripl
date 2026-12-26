@@ -16,7 +16,7 @@ from sqlalchemy import func, select
 
 from tripl.config import REGISTRATION_DISABLED, settings
 from tripl.models.user import User
-from tripl.services import instance_login
+from tripl.services.accounts import instance_login
 from tripl.services.oidc import idp_http
 from tripl.services.oidc.id_tokens import IdTokenClaims
 from tripl.tests._tenancy import use_public_demo

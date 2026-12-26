@@ -11,7 +11,7 @@ from httpx import ASGITransport, AsyncClient
 
 from tripl.main import app
 from tripl.schemas.plan_revision import PlanDiffEntry, PlanFieldChange, PlanValueChange
-from tripl.services.plan_changelog import (
+from tripl.services.plan.plan_changelog import (
     SLACK_MAX_CHARS,
     build_changelog,
     escape_markdown,

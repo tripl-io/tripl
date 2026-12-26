@@ -22,7 +22,7 @@ from tripl.api.v1 import events_stream
 from tripl.models.api_key import ApiKey
 from tripl.models.user import User
 from tripl.models.user_session import UserSession
-from tripl.services import auth_service
+from tripl.services.accounts import auth_service
 from tripl.tests.conftest import TestSessionLocal
 
 SLUG = "sse-creds"

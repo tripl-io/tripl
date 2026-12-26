@@ -3,12 +3,12 @@
 import pytest
 from httpx import AsyncClient
 
-from tripl.services.docs_links import (
+from tripl.services.docs.docs_links import (
     extract_links,
     parse_ref,
     rewrite_links_as_text,
 )
-from tripl.services.docs_paths import MAX_LINKS_PER_FILE
+from tripl.services.docs.docs_paths import MAX_LINKS_PER_FILE
 from tripl.tests._docs_helpers import create_project, put_doc, seed_plan
 
 

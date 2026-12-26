@@ -37,7 +37,7 @@ from tripl.schemas.field_definition import (
     FieldDefinitionUpdate,
     FieldReorder,
 )
-from tripl.services import field_service
+from tripl.services.events import field_service
 from tripl.tests._branch_session import _signed_in_as
 from tripl.tests._plan_branches import _approve_and_merge, _create_branch, _transition
 from tripl.tests._project_ids import project_id_by_slug

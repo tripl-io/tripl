@@ -3,9 +3,9 @@
 WHY THIS EXISTS
 ---------------
 The backend suite runs on in-memory SQLite (``tests/conftest.py``), and search
-keeps a hand-written Python fallback (``_search_query.sqlite_search``) for
+keeps a hand-written Python fallback (``search_query.sqlite_search``) for
 exactly that reason. The consequence is that the PRODUCTION ranking SQL —
-``postgres_lexical_search`` (``services/_search_query.py``), the semantic leg,
+``postgres_lexical_search`` (``services/search/search_query.py``), the semantic leg,
 and ``merge_results`` — has never been executed by a test. Every weight in that
 SQL is therefore unfalsifiable: you can change ``lexical_score * 4.0`` to
 anything at all and the suite stays green. This corpus is the input half of the
@@ -20,7 +20,7 @@ It is a deliberate miniature of three ranking faults measured on production
   1526 auto-detected "variables" that are really harvested field values. A
   variable document used to repeat the variable name, the bound event names and
   every observed value in BOTH ``body`` and ``keywords``
-  (``_search_documents._variable_document``), and ``ts_rank_cd`` was called with
+  (``search_documents._variable_document``), and ``ts_rank_cd`` was called with
   no normalization flag and weighted x4, so raw term frequency scaled without
   bound. Both halves have since been fixed — harvested values are body text
   only, and the rank is normalized with flag 32 — and the two cases below that
@@ -89,7 +89,7 @@ The ``pageviews`` field definitions are named ``view_id`` / ``card_id`` rather
 than ``screen`` / ``spot_id``. This was originally forced: field names are copied
 into the event-type document (``_event_type_document`` folds ``field_text`` into
 ``body``), and any event-type document that matched the query multiplied EVERY
-event of that type by up to 1.75 (``_search_query._apply_event_type_boost``), so
+event of that type by up to 1.75 (``search_query._apply_event_type_boost``), so
 naming a field after a query term turned that case into a test of the type boost
 instead of a test of the lexical ranking. That boost has since been deleted and the trap no longer
 exists. The names are kept anyway, because every recorded score in this corpus was
@@ -120,7 +120,7 @@ from tripl.models.field_definition import FieldDefinition
 from tripl.models.project import Project
 from tripl.models.variable import Variable, VariableType
 from tripl.models.variable_value import VariableValue, VariableValueKind
-from tripl.services.plan_branch_lookup import ensure_main_branch_id
+from tripl.services.plan.plan_branch_lookup import ensure_main_branch_id
 
 #: Distinctive enough that it cannot collide with a project a developer actually
 #: has, in the (unsupported) event someone points the harness at a real database.
@@ -251,7 +251,7 @@ EVENTS: tuple[SeedEvent, ...] = (
     #
     # WHAT THIS SEED USED TO BE, AND WHY IT WAS A LIE
     # It carried the bare nominative "улов" twice in the description and once
-    # more as the `catch_kind` VALUE, which `_search_documents._event_document`
+    # more as the `catch_kind` VALUE, which `search_documents._event_document`
     # folded into both `body` (via safe_values) and `keywords`. Since then
     # a field value reaches `keywords` only when `EventFieldValue.is_authored` is
     # set, and `seed_corpus` below leaves it at the model default False — so on
@@ -393,7 +393,7 @@ _SCREEN_NAMES: tuple[str, ...] = ("purchases", "уловы", "spots", "экра�
 #: `экра` against 414 holding the lemma `экран`. A document in that class is the
 #: MAJORITY shape, and it is what killed the query-side-only repair.
 #:
-#: WHY THIS DOCUMENT IS CLEAN, CHECKED AGAINST `_search_documents`
+#: WHY THIS DOCUMENT IS CLEAN, CHECKED AGAINST `search_documents`
 #: `_variable_document` builds body from the variable name, its source name, its
 #: description and `_variable_context_text`, and keywords from the same minus the
 #: harvested VALUES. So the only Cyrillic that can reach this
@@ -462,7 +462,7 @@ _SESSION_KEYS: tuple[str, ...] = ("asdkjhasd7f2", "k18sjdhq", "a91mzz01")
 #: variables, one document repeating the query token roughly 180 times, which
 #: drove its raw `ts_rank_cd` to ~18 and its lexical leg (`* 4.0`) to ~68 — an
 #: order of magnitude past the entire boost ladder — against a correct answer at
-#: 4.55 (see `_search_query.postgres_lexical_search`). So the count here is that
+#: 4.55 (see `search_query.postgres_lexical_search`). So the count here is that
 #: count: 6 sections x 15 card ids = 90 values, bound to 2 contexts = 180
 #: occurrences of the `screen`+`settings` cover in one body. Measured on the real
 #: `tripl_search` configuration, both halves of the arithmetic hold:
@@ -585,7 +585,7 @@ VARIABLES: tuple[SeedVariable, ...] = (
     # THE BINDINGS ARE WHAT KEEP THE BLAST RADIUS AT ZERO — DO NOT "TIDY" THEM
     # Both contexts bind to `card_id` on events that declare no card_id value of
     # their own: EVENTS gives `app_open` and `screen_home` a `view_id` value and
-    # nothing else. That is deliberate. `_search_documents._event_document` folds a
+    # nothing else. That is deliberate. `search_documents._event_document` folds a
     # variable's harvested values into an event's body, but it iterates the
     # event's own `field_values` and only picks up contexts for fields the event
     # actually has a recorded value for — so with these bindings the 180

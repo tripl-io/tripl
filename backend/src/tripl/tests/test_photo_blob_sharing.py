@@ -35,7 +35,7 @@ from tripl.config import Settings, settings
 from tripl.main import app
 from tripl.models.event import Event
 from tripl.models.event_photo import EventPhoto
-from tripl.services import event_photo_service
+from tripl.services.events import event_photo_service
 from tripl.storage import photo_storage
 from tripl.storage.photo_storage import GCSPhotoStorage, reset_photo_storage
 from tripl.tests._members import add_member_by_slug

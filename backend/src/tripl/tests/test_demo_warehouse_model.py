@@ -44,7 +44,7 @@ from tripl.core.analyzers.release_regression import (
 from tripl.core.demo_warehouse import calendar, roster, rows, schema, traffic
 from tripl.models.data_source import DEMO_DB_TYPES, DBType
 from tripl.schemas.data_source import CONNECTION_SETTINGS_MODELS
-from tripl.services import demo_status
+from tripl.services.demo import demo_status
 from tripl.tests._demo_hour_counts import hour_counts
 from tripl.worker.demo import noise, pipeline
 

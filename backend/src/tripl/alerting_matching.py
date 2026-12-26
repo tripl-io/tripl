@@ -14,7 +14,7 @@ there is one destination class it gets wrong, because dispatch switches the
 cooldown off for a destination carrying a ``delivery_schedule_cron`` (its
 cadence is its rate limiter) and nothing in this module is handed a destination
 to notice. The argument lives on ``simulate_rule_firings`` and on
-``services.alerting_service.simulate_rule``, where the gate is actually applied,
+``services.alerting.alerting_service.simulate_rule``, where the gate is actually applied,
 so there is one copy of it to keep true rather than three.
 
 These functions never touch the session and never mutate state.

@@ -4,8 +4,8 @@ A support tool with guard rails (owner decision): read-only, a mandatory
 reason, a time limit, and an audit trail in the TARGET organization. While a
 row is live — ``ended_at`` is NULL and ``expires_at`` is in the future — the
 admin acts in that organization as a ``member`` whose project role is
-``viewer`` on every project (``services.org_resolution`` binds it,
-``services.project_access`` reads it), and every write of theirs there is
+``viewer`` on every project (``services.orgs.org_resolution`` binds it,
+``services.projects.project_access`` reads it), and every write of theirs there is
 refused (``api.deps``). A browser session only: an API key never steps in.
 
 Rows are kept after they end or expire, as the record of who looked and why;

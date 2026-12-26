@@ -20,7 +20,7 @@ describes`` was xfailed for a scoring gap while the fault four
 earlier fixes were aimed at is precisely ``screen_spot`` not being RETRIEVED —
 so the harness was carrying a ranking marker that would have hidden the
 regression it exists to catch. That marker is gone: the coverage-term change shipped
-``_search_query.COVERAGE_BONUS`` and the case passes on its own, which is what
+``search_query.COVERAGE_BONUS`` and the case passes on its own, which is what
 :func:`test_the_coverage_term_is_what_wins_the_russian_phrase_case` below exists
 to keep honest. The split outlives it — no case carries ``xfail_ordering``
 today, and the next one that does will be excused for its ORDER only.
@@ -56,8 +56,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.models.search_document import SearchDocument
 from tripl.schemas.search import SearchResult
-from tripl.services import search_service
-from tripl.services._search_query import COVERAGE_BONUS, _is_postgres
+from tripl.services.search import search_service
+from tripl.services.search.search_query import COVERAGE_BONUS, _is_postgres
 from tripl.tests.relevance.cases import (
     CASES,
     EVENT_SCREEN_SPOT,
@@ -171,7 +171,7 @@ async def test_the_coverage_term_is_what_wins_the_russian_phrase_case(
     THE MUTATION THAT MUST KILL THIS, WHICH IS NOT THE ONE THAT KILLS THE CASE
     -------------------------------------------------------------------------
     Join ``event.description`` into the keywords in
-    ``_search_documents._event_document`` and ``screen_spot`` earns the 3.25
+    ``search_documents._event_document`` and ``screen_spot`` earns the 3.25
     stemmed tier on its own. The CASE would then be green with the coverage term
     deleted — the base ranking would win it — and this assertion is what notices:
     the margin blows past ``COVERAGE_BONUS``. Deleting ``+ coverage_score``

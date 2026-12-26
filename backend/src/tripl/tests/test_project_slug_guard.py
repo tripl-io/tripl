@@ -1,4 +1,4 @@
-"""No code outside ``services/project_lookup.py`` filters projects by slug (F20 PR2).
+"""No code outside ``services/projects/project_lookup.py`` filters projects by slug (F20 PR2).
 
 A slug names a project only inside an organization, so a bare ``Project.slug ==``
 lookup silently reaches across organizations once slugs stop being globally
@@ -26,7 +26,7 @@ ALLOWLIST: dict[str, int | None] = {
     # The one resolver, and project_slug_taken: create's and rename's
     # slug-availability check, per organization like uq_projects_organization_slug
     # (F20 PR5). project_service.py no longer compares a slug itself.
-    "services/project_lookup.py": None,
+    "services/projects/project_lookup.py": None,
 }
 
 _MATCHER_METHODS = frozenset(
@@ -193,7 +193,7 @@ def test_no_bare_project_slug_lookups_outside_project_lookup() -> None:
             continue
         offenders.append(f"{rel}: lines {lines}")
     assert not offenders, (
-        "Resolve projects through tripl.services.project_lookup (resolve_project, "
+        "Resolve projects through tripl.services.projects.project_lookup (resolve_project, "
         "resolve_project_id, or project_slug_clause in a join), not a bare "
         "Project.slug comparison:\n" + "\n".join(offenders)
     )
@@ -234,6 +234,6 @@ ok3 = text("SELECT id FROM users WHERE slug = :s")
 
 def test_the_scan_sees_the_package() -> None:
     # Guard against the scan silently matching nothing (a wrong package root).
-    assert (PACKAGE_ROOT / "services" / "project_lookup.py").is_file()
+    assert (PACKAGE_ROOT / "services" / "projects" / "project_lookup.py").is_file()
     assert sum(1 for _ in PACKAGE_ROOT.rglob("*.py")) > 100
     assert SCRIPTS_ROOT.is_dir()

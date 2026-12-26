@@ -16,7 +16,7 @@ from tripl.models.organization import DEFAULT_ORG_ID, Organization, Organization
 from tripl.models.project import Project
 from tripl.models.project_member import ProjectMember
 from tripl.models.user import User
-from tripl.services import auth_service, invitation_email, invitation_service
+from tripl.services.accounts import auth_service, invitation_email, invitation_service
 from tripl.tests._tenancy import use_public_demo
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.demo import provision as demo_provision

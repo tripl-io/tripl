@@ -43,7 +43,7 @@ from tripl.models.event import Event, EventStatus
 from tripl.models.plan_branch import BranchKind, BranchStatus, PlanBranch
 from tripl.models.project import Project
 from tripl.outbound.smtp import EmailConfig
-from tripl.services import app_settings_service
+from tripl.services.settings import app_settings_service
 from tripl.tests._catalog_seed import add_event_type
 from tripl.tests._sqlite import add_parents_first
 from tripl.tests._sunset_findings import open_sunset_finding

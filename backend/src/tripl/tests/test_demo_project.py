@@ -42,14 +42,10 @@ from tripl.models.project import Project
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
 from tripl.models.variable import Variable
-from tripl.services import (
-    demo_service,
-    demo_status,
-    duplicate_service,
-    plan_branch_lookup,
-    plan_branch_service,
-)
-from tripl.services.project_service import demo_data_source_name
+from tripl.services.demo import demo_service, demo_status
+from tripl.services.events import duplicate_service
+from tripl.services.plan import plan_branch_lookup, plan_branch_service
+from tripl.services.projects.project_service import demo_data_source_name
 from tripl.tests._audit_feed import org_audit
 from tripl.tests._demo_plan import seed_demo_content
 from tripl.tests.conftest import TestSessionLocal

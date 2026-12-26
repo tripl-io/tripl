@@ -19,8 +19,8 @@ events, and ``cases.purchase-plural`` stayed green because the trigram leg
 covered the 0.25 the ladder had given away.
 
 This module therefore reads the ``boost`` column and nothing else. It imports
-:data:`~tripl.services._search_query.BOOST_LADDER_EXPRESSION` and
-:data:`~tripl.services._search_query.TEXT_QUERY_EXPRESSION` rather than copying
+:data:`~tripl.services.search.search_query.BOOST_LADDER_EXPRESSION` and
+:data:`~tripl.services.search.search_query.TEXT_QUERY_EXPRESSION` rather than copying
 the SQL, for the same reason ``test_stemming_invariants`` imports its two
 expressions: a copied literal keeps passing after the shipped one is edited,
 which is precisely how this harness has certified a wrong repair before.
@@ -40,7 +40,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.models.search_document import SearchDocument
-from tripl.services._search_query import (
+from tripl.services.search.search_query import (
     BOOST_LADDER_EXPRESSION,
     TEXT_QUERY_EXPRESSION,
     token_boundary_regex,
@@ -111,7 +111,7 @@ async def test_a_harvested_value_does_not_buy_an_event_the_keyword_tier(
 
     THE MUTATION THIS EXISTS TO FAIL, NAMED EXACTLY
     Restoring ``" ".join(variable_context_text)`` (values included) to
-    ``_search_documents._event_document``'s ``keywords`` join makes
+    ``search_documents._event_document``'s ``keywords`` join makes
     ``d.keywords ~* '\\mpurchases\\M'`` fire for all three carriers, their boost
     becomes 3.5, and every equality below breaks at once. Restoring
     ``" ".join(safe_values)`` in place of ``authored_values`` does not move THIS

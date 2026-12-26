@@ -13,7 +13,7 @@ from tripl.schemas.plan_revision import (
     PlanRevisionDetail,
     PlanRevisionList,
 )
-from tripl.services import plan_revision_service
+from tripl.services.plan import plan_revision_service
 
 router = APIRouter(prefix="/projects/{slug}/revisions", tags=["plan-revisions"])
 

@@ -21,8 +21,8 @@ from tripl.schemas.plan_export import (
     PlanExportFormat,
     PlanExportJsonSchemaBundle,
 )
-from tripl.services import plan_export_service
-from tripl.services.project_lookup import resolve_project_id
+from tripl.services.plan import plan_export_service
+from tripl.services.projects.project_lookup import resolve_project_id
 
 router = APIRouter(prefix="/projects/{slug}", tags=["plan-export"])
 

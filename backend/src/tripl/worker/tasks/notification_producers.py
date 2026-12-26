@@ -64,8 +64,9 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.signal_triage import SignalTriage
 from tripl.models.subscription import SubscriptionEntityType
 from tripl.models.variable import Variable
-from tripl.services import branch_review_queue, notification_service, subscription_service
-from tripl.services.project_links import project_link_slugs_sync, project_url
+from tripl.services.notifications import notification_service, subscription_service
+from tripl.services.plan import branch_review_queue
+from tripl.services.projects.project_links import project_link_slugs_sync, project_url
 
 logger = logging.getLogger(__name__)
 

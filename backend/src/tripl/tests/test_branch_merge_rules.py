@@ -17,7 +17,7 @@ from sqlalchemy import select
 
 from tripl.models.event_type import EventType
 from tripl.models.user import User
-from tripl.services.plan_entity_columns import COLUMNS
+from tripl.services.plan.plan_entity_columns import COLUMNS
 from tripl.tests._merge_world import (
     Side,
     Step,

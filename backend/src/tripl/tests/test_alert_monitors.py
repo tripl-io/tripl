@@ -298,7 +298,7 @@ async def test_rule_and_monitor_report_one_delivery_total_under_one_name(
     """A monitor IS an alert rule, so its all-time delivery count must not have
     two names — and ``delivery_count`` was already taken by the inbox group,
     where it means the deliveries of ONE incident."""
-    from tripl.services._alerting_health import load_destination_health
+    from tripl.services.alerting.alerting_health import load_destination_health
 
     project_resp = await client.post(
         "/api/v1/projects",

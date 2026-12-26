@@ -7,7 +7,8 @@ from itertools import product
 import pytest
 
 from tripl.models.domain_enums import OrganizationRole
-from tripl.services import invitation_project, project_access
+from tripl.services.accounts import invitation_project
+from tripl.services.projects import project_access
 
 
 def test_organization_roles_rank_member_admin_owner() -> None:

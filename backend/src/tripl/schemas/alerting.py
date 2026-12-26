@@ -255,7 +255,7 @@ class AlertRuleResponse(BaseModel):
     # monitors screen render the same object and used to disagree about whether
     # it was muted, because this response carried no mute state at all and the
     # card therefore could neither show nor set one. A lapsed
-    # ``muted_until`` is NOT muted; see ``_alerting_monitors.is_rule_muted``,
+    # ``muted_until`` is NOT muted; see ``alerting_monitors.is_rule_muted``,
     # which both paths call.
     muted: bool
     muted_until: datetime | None
@@ -678,7 +678,7 @@ class AlertDestinationTestResponse(BaseModel):
     # Both nullable but ALWAYS SENT — FastAPI serializes every declared field, so
     # a default here only ever told the generated client the key may be absent
     # while the server never omits it. Same contract rule as ``event_id`` on the
-    # inbox group: the four construction sites in ``_alerting_test_send`` name
+    # inbox group: the four construction sites in ``alerting_test_send`` name
     # both values explicitly, including the ``None`` half of each pair.
     error: str | None
     sent_at: datetime | None
@@ -764,7 +764,7 @@ class AlertDeliveryItemResponse(BaseModel):
         """Enforce the encoding here rather than at the call site.
 
         The one construction site reads ORM rows straight through
-        (``_alerting_deliveries.get_delivery``), so a rule applied there would be
+        (``alerting_deliveries.get_delivery``), so a rule applied there would be
         one edit away from being lost. Applying it on the model means any future
         caller gets it too, and the invariant this response advertises —
         ``percent_delta`` is null exactly when ``expected_count`` is 0 — cannot
@@ -1025,7 +1025,7 @@ class AlertInboxActionRequest(BaseModel):
         ``muted_until``. ``reopen`` is the only exit, which is the point.
 
         This is TRUE OF THE INBOX ONLY. On an ``AlertRule`` a null
-        ``muted_until`` means NOT MUTED — ``_alerting_monitors.is_rule_muted``
+        ``muted_until`` means NOT MUTED — ``alerting_monitors.is_rule_muted``
         returns False for it — because the rule carries no status column to tell
         "never muted" from "muted forever", and NULL is what every rule ever
         created already has. Relaxing ``MonitorMuteRequest.muted_until`` to match
@@ -1177,7 +1177,7 @@ class AlertInboxBulkActionResponse(BaseModel):
     client to re-list the whole inbox to redraw N rows it had just changed, and
     would throw away ``overrides_written``, which that sibling documents as
     nullable and ALWAYS SENT. ``DeadEventArchiveResponse``
-    (services/reconciliation_service.py) is the standing precedent in this repo
+    (services/events/reconciliation_service.py) is the standing precedent in this repo
     for a bulk route answering with a body instead of 204.
     """
 
@@ -1431,7 +1431,7 @@ class MonitorSummaryItem(BaseModel):
     active_scope_count: int
     firing_scope_count: int
     # Nullable but ALWAYS SENT, so no defaults anywhere on this model — the two
-    # builders in ``_alerting_monitors`` name every field. A default here is not
+    # builders in ``alerting_monitors`` name every field. A default here is not
     # a server behaviour, it is a claim to the generated client that the key can
     # be missing, and it made the SAME AlertRule carry two TypeScript shapes:
     # ``muted``/``muted_until``/``last_delivery_at``/``last_delivery_status``

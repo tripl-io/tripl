@@ -16,10 +16,10 @@ from tripl.models.event_tag import EventTag
 from tripl.models.event_type import EventType
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.meta_field_definition import MetaFieldDefinition
-from tripl.services._plan_branch_transfer_deps import (
+from tripl.services.plan.plan_branch_transfer_deps import (
     Unit,
 )
-from tripl.services.plan_revision_service import with_snapshot_defaults
+from tripl.services.plan.plan_revision_service import with_snapshot_defaults
 from tripl.tests._branch_update import (
     _url,
 )

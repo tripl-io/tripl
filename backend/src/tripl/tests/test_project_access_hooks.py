@@ -31,7 +31,7 @@ from tripl.api import deps
 from tripl.extensions import Extension, override_extensions
 from tripl.models.organization import DEFAULT_ORG_ID
 from tripl.models.user import User
-from tripl.services import project_access, project_permissions
+from tripl.services.projects import project_access, project_permissions
 from tripl.tests._members import add_member_by_slug
 from tripl.tests._org_roles import _create_project, _leave_org, _project_id, _set_org_role, _user
 from tripl.tests._people import People

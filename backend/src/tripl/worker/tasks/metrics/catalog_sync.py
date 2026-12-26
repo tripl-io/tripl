@@ -303,7 +303,7 @@ def _unfilled_json_path_candidates(
     "Holds no observation" is tested on ``observed_count``, an Integer column, and
     deliberately NOT on ``values``: that column is ``sa.JSON`` and not JSONB, so
     on PostgreSQL ``json = json`` has no operator and a ``!= '[]'`` comparison
-    fails outright — the trap ``services._alerting_scope_readiness`` documents at
+    fails outright — the trap ``services.alerting.alerting_scope_readiness`` documents at
     length. The two questions have the same answer anyway, because every writer
     of a context sets the count to at least ``len(values)``.
 

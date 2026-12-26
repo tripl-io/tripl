@@ -18,16 +18,16 @@ from tripl.jobs.catalog import (
 from tripl.jobs.db import _get_sync_session
 from tripl.models.project import Project
 from tripl.models.search_document import SearchDocument
-from tripl.services import app_settings_service
-from tripl.services._app_settings_ai import AiConfig
-from tripl.services._search_document_base import (
+from tripl.services.orgs.active_org_scope import project_in_active_org
+from tripl.services.search.embedding_service import can_embed, embed_texts, embedding_provenance
+from tripl.services.search.search_document_base import (
     EMBED_TEXT_MAX_CHARS,
     embed_text_for,
 )
-from tripl.services._search_documents import DOCUMENT_BUILDER_VERSION
-from tripl.services.active_org_scope import project_in_active_org
-from tripl.services.embedding_service import can_embed, embed_texts, embedding_provenance
-from tripl.services.search_service import sanitize_embedding
+from tripl.services.search.search_documents import DOCUMENT_BUILDER_VERSION
+from tripl.services.search.search_service import sanitize_embedding
+from tripl.services.settings import app_settings_service
+from tripl.services.settings.app_settings_ai import AiConfig
 from tripl.worker.exceptions import RetryTask
 from tripl.worker.registry import TaskContext, worker_task
 from tripl.worker.search_reindex import reindex_branch_from_worker
@@ -35,7 +35,7 @@ from tripl.worker.search_reindex import reindex_branch_from_worker
 logger = logging.getLogger(__name__)
 
 # Backwards-compatible alias; the recipe (and its rationale) lives in
-# ``_search_document_base`` so the demo fixture pipeline embeds byte-identical
+# ``search_document_base`` so the demo fixture pipeline embeds byte-identical
 # text.
 _EMBED_TEXT_MAX_CHARS = EMBED_TEXT_MAX_CHARS
 

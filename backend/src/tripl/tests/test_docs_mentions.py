@@ -4,7 +4,7 @@ from typing import Any
 
 from httpx import AsyncClient
 
-from tripl.services.docs_mentions import mentioned_user_ids, new_mentions
+from tripl.services.docs.docs_mentions import mentioned_user_ids, new_mentions
 from tripl.tests._docs_sharing_helpers import (
     BASE,
     Crew,

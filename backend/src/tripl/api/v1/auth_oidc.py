@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from tripl.api.v1._instance_login_routes import build_router
-from tripl.services import instance_login
+from tripl.services.accounts import instance_login
 
 STATE_COOKIE = "tripl_oidc_state"
 
