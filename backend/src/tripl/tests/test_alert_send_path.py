@@ -54,6 +54,7 @@ from tripl.worker.tasks.alerts_digest import (
     DIGEST_SUBJECT_TITLE,
     _send_digest_to_destination,
 )
+from tripl.worker.tasks.alerts_messages import RenderRequest
 from tripl.worker.tasks.maintenance import STRANDED_DELIVERY_MINUTES
 
 # Telegram's over-4096 rejection in the exact shape ``http.post_json`` raises it,
@@ -672,16 +673,12 @@ def test_a_resumed_telegram_digest_still_summarises_the_whole_digest(
     still one digest. Every part repeats the same summary and the same window —
     they describe the digest, not the part." A resume is the one caller that
     renders a SUBSET of a delivery, and it used to pass that subset as the only
-    items the renderer could see, so ``_build_template_context`` fell back to
-    ``summarised_items = rendered_items`` and the header re-derived itself over
+    items the renderer could see, so the header derived itself over
     the leftovers: "4 alerts" arriving under two earlier messages that said
     "12", a window opening hours after theirs, and a worst mover that is merely
     the worst of what was left.
 
-    The line under test is the ``summary_items=_digest_summary_items(...)``
-    argument on the ``_render_delivery_message`` call in
-    ``send_alert_delivery``. Delete it and the three header assertions fail
-    together. The body assertions hold either way and are here on purpose: a
+    The body assertions hold either way and are here on purpose: a
     "fix" that summarised the whole digest by re-sending the whole digest would
     be no fix, and this is where that would show.
     """
@@ -789,8 +786,8 @@ def test_a_resumed_telegram_digest_does_not_regenerate_its_ai_note(
             raise ValueError(_TOO_LONG_ERROR)
         posts.append(text)
 
-    def build_ai_explanation(delivery: AlertDelivery, **kwargs: object) -> str:
-        asked.append(str(delivery.id))
+    def build_ai_explanation(request: RenderRequest, **kwargs: object) -> str:
+        asked.append(str(request.delivery.id))
         return _AI_NOTE
 
     monkeypatch.setattr("tripl.outbound.http.post_json", telegram_post_json)

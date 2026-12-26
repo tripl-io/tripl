@@ -18,12 +18,12 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.adapters.base import ColumnInfo
 from tripl.core.adapters.registry import set_adapter_factory
+from tripl.jobs.db import set_worker_session_factory
 from tripl.models.data_source import DataSource
 from tripl.models.event import Event
 from tripl.models.event_metric import EventMetric
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
-from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks.metrics import tasks as metrics
 from tripl.worker.tasks.metrics.shared_breakdown import (
     PrefetchedBreakdownAdapter,

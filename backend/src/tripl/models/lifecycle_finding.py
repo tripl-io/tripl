@@ -7,7 +7,7 @@ from datetime import datetime
 from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, Index, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
-from tripl.models.base import Base, UtcDateTime, UUIDMixin
+from tripl.models.base import Base, UUIDMixin
 
 
 class LifecycleFindingKind(enum.StrEnum):
@@ -55,9 +55,9 @@ class LifecycleFinding(UUIDMixin, Base):
     related_event_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("events.id", ondelete="SET NULL"), nullable=True
     )
-    first_seen_at: Mapped[datetime] = mapped_column(UtcDateTime())
-    last_seen_at: Mapped[datetime] = mapped_column(UtcDateTime())
-    resolved_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    first_seen_at: Mapped[datetime]
+    last_seen_at: Mapped[datetime]
+    resolved_at: Mapped[datetime | None] = mapped_column(nullable=True)
     #: ``sunset_overdue``: the deprecated event's volume over the last 24 hours.
     volume_24h: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     #: ``successor_silent``: the successor's volume over the last 7 days (0 while

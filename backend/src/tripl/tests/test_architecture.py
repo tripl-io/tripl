@@ -24,6 +24,7 @@ LAYER_UNITS = {
     "base": "__init__ alerting_validation config db_config json_paths semver",
     "models": "models",
     "core": "core",
+    "jobs": "jobs",
     "infra": (
         "api_docs auth_utils cache crypto database extensions logging_config "
         "middleware observability realtime storage tenancy"
@@ -41,12 +42,13 @@ LAYER_UNITS = {
     "entrypoint": "admin_cli main migrate",
 }
 
-_SHARED = "base models core infra domain schemas outbound"
+_SHARED = "base models core infra jobs domain schemas outbound"
 ALLOWED = {
     "base": "base",
     "models": "base models",
     "core": "base models core",
     "infra": "base models core infra",
+    "jobs": "base models core infra jobs",
     "domain": "base models core domain",
     "schemas": "base models core domain schemas",
     "outbound": "base models core infra domain outbound",

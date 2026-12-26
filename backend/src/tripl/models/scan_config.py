@@ -17,7 +17,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from tripl.models.base import Base, TimestampMixin, UtcDateTime, UUIDMixin
+from tripl.models.base import Base, TimestampMixin, UUIDMixin
 from tripl.models.domain_enums import ScanInterval
 from tripl.models.enum_types import db_enum
 from tripl.models.project_anomaly_settings import (
@@ -92,7 +92,7 @@ class ScanConfig(UUIDMixin, TimestampMixin, Base):
     # stay in the table; the anomaly detector starts its history at this instant
     # (floored to the new grid) so it never builds a baseline from the old
     # grid's counts. NULL means "never changed": every stored row is on the grid.
-    interval_changed_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    interval_changed_at: Mapped[datetime | None] = mapped_column(nullable=True)
     # Splits the metrics collection window into interval-aligned chunks so a long
     # replay runs several bounded warehouse queries instead of one that times out.
     # Must be >= ``interval``; NULL means "scan the whole window in one query".
@@ -151,8 +151,8 @@ class ScanConfig(UUIDMixin, TimestampMixin, Base):
     # resolution — and never moves backwards. ``last_collection_at`` is when
     # that collection finished reading the warehouse. Freshness itself is
     # computed from these two (``services.source_freshness``), never stored.
-    last_event_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
-    last_collection_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    last_event_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    last_collection_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
     data_source: Mapped[DataSource] = relationship(back_populates="scan_configs")
     event_type: Mapped[EventType | None] = relationship()
@@ -167,8 +167,8 @@ class ScanConfig(UUIDMixin, TimestampMixin, Base):
     # so EVERY ScanConfig ENTITY load hydrated that config's entire scan
     # history — JSON ``result_summary`` and ``error_message`` included — for
     # callers that only wanted ``name`` or ``interval``: the alert inbox's
-    # ``_alerting_deliveries._INBOX_GROUP_SELECT`` (four call sites, once per
-    # request), ``alert_flush``, the metrics scheduler's tick over every
+    # ``_alerting_deliveries._INBOX_GROUP_SELECT`` (every inbox
+    # read), ``alert_flush``, the metrics scheduler's tick over every
     # scheduled config, the Scans tab, the metrics/insights services and the
     # search indexer.
     #

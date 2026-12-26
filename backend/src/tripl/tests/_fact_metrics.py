@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.adapters.base import AggregateSpec, ColumnInfo
 from tripl.core.adapters.registry import set_adapter_factory
+from tripl.jobs.db import set_worker_session_factory
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import (
     MetricAggregation,
@@ -23,7 +24,6 @@ from tripl.models.fact_table import FactTable
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.metric_value import MetricValue
 from tripl.models.project import Project
-from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks.metrics import metric_collect
 
 # Naive bucket constants match what the fake adapter "returns" from the warehouse.

@@ -38,6 +38,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from tripl.alerting_validation import validate_pagerduty_routing_key
+from tripl.jobs.catalog import RESOLVE_PAGERDUTY_INCIDENTS
+from tripl.jobs.queue import enqueue_in_tx, enqueue_in_tx_sync
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
@@ -61,10 +63,6 @@ logger = logging.getLogger(__name__)
 # (``_alerting_deliveries._apply_inbox_action_to_state``). Neither may be held
 # up by PagerDuty, and neither should page anyone's phone about a decision that
 # then rolled back — so both only insert the task row into their own transaction.
-
-# Registered in ``worker.tasks.alerts`` (which the worker app loads); named here
-# so the API side can publish it without importing the worker task graph.
-RESOLVE_TASK_NAME = "tripl.worker.tasks.alerts.resolve_pagerduty_incidents"
 
 
 def _triggered_here(project_id: uuid.UUID, group_ids: Iterable[uuid.UUID]) -> Any:
@@ -96,13 +94,11 @@ def queue_pagerduty_resolves(
     ids = sorted(set(group_ids), key=str)
     if not ids or not session.execute(_triggered_here(project_id, ids)).scalar():
         return
-    from tripl.worker.queue import enqueue_in_tx_sync
-
     org_id = session.scalar(select(Project.organization_id).where(Project.id == project_id))
     with session.begin_nested():
         enqueue_in_tx_sync(
             session,
-            RESOLVE_TASK_NAME,
+            RESOLVE_PAGERDUTY_INCIDENTS,
             str(project_id),
             [str(group_id) for group_id in ids],
             organization_id=org_id,
@@ -116,13 +112,11 @@ async def queue_pagerduty_resolves_async(
     ids = sorted(set(group_ids), key=str)
     if not ids or not await session.scalar(_triggered_here(project_id, ids)):
         return
-    from tripl.worker.queue import enqueue_in_tx
-
     org_id = await session.scalar(select(Project.organization_id).where(Project.id == project_id))
     async with session.begin_nested():
         await enqueue_in_tx(
             session,
-            RESOLVE_TASK_NAME,
+            RESOLVE_PAGERDUTY_INCIDENTS,
             str(project_id),
             [str(group_id) for group_id in ids],
             organization_id=org_id,

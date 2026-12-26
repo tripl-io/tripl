@@ -40,6 +40,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from tripl.alert_templates import render_footer_line
+from tripl.jobs.catalog import SEND_ALERT_DIGEST
+from tripl.jobs.db import _get_sync_session
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.alert_rule import AlertRule
@@ -50,20 +52,13 @@ from tripl.services.alerting.guards import (
     assert_destination_enabled,
     assert_destination_still_enabled,
     assert_egress_allowed,
+    assert_retry_still_wanted,
     assert_rule_active,
     assert_rule_still_active,
 )
-from tripl.worker.db import _get_sync_session
 from tripl.worker.registry import worker_task
 
 logger = logging.getLogger(__name__)
-
-# The channels whose whole delivery is one outbound call today, and which can
-# therefore be concatenated without inventing a partial-failure story. See the
-# module docstring for why every other channel is excluded.
-COMBINABLE_CHANNELS = frozenset(
-    {AlertDestinationType.slack.value, AlertDestinationType.email.value}
-)
 
 # Sections are joined by a blank line. No digest-level envelope is added: every
 # default message template already opens with its own "[tripl] N alerts" banner
@@ -86,11 +81,7 @@ def _join_sections(texts: list[str], footer: str) -> str:
     return _SECTION_SEPARATOR.join(texts)
 
 
-@worker_task(
-    name="tripl.worker.tasks.alert_digest_send.send_alert_digest",
-    bind=True,
-    lane="fast",
-)
+@worker_task(SEND_ALERT_DIGEST, bind=True)
 def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object]:  # noqa: C901, PLR0915
     """Send one message per (destination, message format) for a flushed digest."""
     from tripl.worker.tasks.alerts import (
@@ -98,24 +89,25 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
         _enqueue_owner_followup,
         _finish_failed,
         _finish_sent,
+        _release_if_held,
         _report_finished,
         _resolve_email_context,
         _resolve_slack_webhook,
+        _retry_later,
     )
     from tripl.worker.tasks.alerts_messages import (
-        _AI_EXPLANATION_MAX_ITEMS,
-        DIGEST_AI_EXPLANATION_MAX_ITEMS,
-        _append_ai_explanation,
         _build_ai_explanation,
         _build_email_subject,
         _render_delivery_message,
-        resolve_bucket_intervals,
+        build_render_request,
     )
 
     session = _get_sync_session()
     sent_count = 0
     failed_count = 0
     messages = 0
+    # The members this attempt left waiting; one job retry covers them all.
+    waiting: list[tuple[int, Exception]] = []
     try:
         deliveries = list(
             session.execute(
@@ -142,21 +134,10 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
         if not pending:
             return {"status": "already_sent", "messages": 0, "sent": 0, "failed": 0, "skipped": 0}
 
-        # Single flight, per member, for the same reason the per-delivery task
-        # claims — and here it is not optional, because these
-        # are ordinary `pending` AlertDelivery rows: the stranded-delivery
-        # reaper re-enqueues any of them through ``send_alert_delivery`` on age
-        # alone, which would put one rule's section in the channel twice, once
-        # inside this digest and once on its own. A member some other worker is
-        # already sending is DROPPED from the batch rather than failing it:
-        # that worker owns the member's outcome, and what is left is still
-        # exactly one message per (destination, format).
-        #
-        # The same compare-and-set is also what keeps a member ALREADY RECORDED
-        # AS FAILED out of the message: `pending` above only filters out `sent`,
-        # while the claim requires `pending`, so a row the reaper's failed arm
-        # has written a cause onto is dropped here rather than re-sent and
-        # stamped `sent` over the failure the Inbox is showing for it.
+        # Single flight, per member: two jobs can carry one member (see
+        # ``_claim_delivery``). A member another worker is sending is DROPPED
+        # rather than failing the batch, since that worker owns its outcome. So
+        # is one already recorded as `failed`, which the claim refuses too.
         now = datetime.now(UTC)
         claimed = [delivery for delivery in pending if _claim_delivery(session, delivery, now=now)]
         skipped_count = len(pending) - len(claimed)
@@ -168,13 +149,15 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
                 "failed": 0,
                 "skipped": skipped_count,
             }
-
-        # Rendering is shared across the whole batch: both caches key on item id
-        # / metric ref rather than on a delivery, so the warehouse and DB reads
-        # behind sparklines and units happen once for the digest instead of once
-        # per rule.
-        item_context_cache: dict[uuid.UUID, tuple[str, ...]] = {}
-        metric_units_cache: dict[str, str | None] = {}
+        claimed = [delivery for delivery in claimed if not _release_if_held(session, delivery)]
+        if not claimed:
+            return {
+                "status": "held",
+                "messages": 0,
+                "sent": 0,
+                "failed": 0,
+                "skipped": skipped_count,
+            }
 
         # (destination_id, message_format) — NOT destination alone. The format
         # comes from the RULE, so two rules on one Slack destination can disagree
@@ -211,52 +194,21 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
                 assert_destination_enabled(destination)
                 assert_rule_active(rule)
 
-                # Every delivery this task is handed came out of the flush, so
-                # it is a digest by construction — but the flag is still read
-                # from the snapshot the dispatcher stamped rather than assumed,
-                # because that snapshot is the one record of digest-ness the
-                # Inbox, Retry and the single-delivery path all agree on, and a
-                # second source of truth here is how the two layouts drift.
-                is_digest = bool(
-                    isinstance(delivery.payload_snapshot, dict)
-                    and delivery.payload_snapshot.get("digest")
-                )
-                # Computed BEFORE the render, over every item: a digest carries
-                # its note inside the layout, above the list, and it summarises
-                # the whole window rather than the immediate path's first ten.
-                ai_explanation: str | None = None
-                if rule.ai_explanation_enabled and not (project is not None and project.is_demo):
-                    ai_explanation = _build_ai_explanation(
-                        delivery,
-                        scan_name=scan_config.name,
-                        project_name=project.name if project else "",
-                        item_context_cache=item_context_cache,
-                        session=session,
-                        max_items=(
-                            DIGEST_AI_EXPLANATION_MAX_ITEMS
-                            if is_digest
-                            else _AI_EXPLANATION_MAX_ITEMS
-                        ),
-                        project_timezone=project.timezone if project else None,
-                    )
-                text, message_format = _render_delivery_message(
+                request = build_render_request(
+                    session,
                     delivery,
                     destination=destination,
                     rule=rule,
-                    scan_name=scan_config.name,
+                    scan_config=scan_config,
                     project=project,
-                    session=session,
-                    item_context_cache=item_context_cache,
-                    metric_units_cache=metric_units_cache,
-                    digest=is_digest,
-                    ai_explanation=ai_explanation if is_digest else None,
-                    project_timezone=project.timezone if project else None,
-                    bucket_intervals=resolve_bucket_intervals(
-                        session, list(delivery.items), scan_config.interval
-                    ),
                 )
-                if ai_explanation and not is_digest:
-                    text = _append_ai_explanation(text, ai_explanation, message_format)
+                ai_explanation: str | None = None
+                if rule.ai_explanation_enabled and not (project is not None and project.is_demo):
+                    ai_explanation = _build_ai_explanation(request, session=session)
+                message_format = request.message_format
+                text = _render_delivery_message(
+                    request, message_format, ai_explanation=ai_explanation
+                )
 
                 snapshot = (
                     dict(delivery.payload_snapshot)
@@ -309,6 +261,7 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
                     if rule is None:
                         raise ValueError(f"Alert rule {delivery.rule_id} no longer exists")
                     assert_rule_still_active(rule)
+                    assert_retry_still_wanted(delivery)
                 except ValueError as exc:
                     _finish_failed(delivery, exc)
                     inactive.append(delivery)
@@ -332,7 +285,7 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
                 # and the whole lot committed at the line above. A re-READ,
                 # because ``session.get`` hands back the very instance the
                 # prepare loop already checked — worker sessions are
-                # ``expire_on_commit=False`` (worker/db.py), so not even that
+                # ``expire_on_commit=False`` (jobs/db.py), so not even that
                 # commit expires it.
                 #
                 # Inside the try, so a destination switched off mid-flush fails
@@ -390,7 +343,9 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
                     fresh = session.get(AlertDelivery, delivery.id)
                     if fresh is None:
                         continue
-                    _finish_failed(fresh, exc)
+                    if _finish_failed(fresh, exc):
+                        waiting.append((fresh.dispatch_attempts, exc))
+                        continue
                     failed.append(fresh)
                     failed_count += 1
                 session.commit()
@@ -400,8 +355,8 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
 
             # One transaction for the whole group. Committing member-by-member
             # would let a crash mid-loop leave the rest `pending` after the
-            # message had already gone out — and the stranded-delivery reaper
-            # would then send those rules a second time.
+            # message had already gone out — and the next attempt would then
+            # send those rules a second time.
             sent_at = datetime.now(UTC)
             for delivery, _text in members:
                 _finish_sent(session, delivery, now=sent_at)
@@ -424,11 +379,17 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
             fresh = session.get(AlertDelivery, failed_delivery.id)
             if fresh is None:
                 continue
-            _finish_failed(fresh, failure)
+            retrying = _finish_failed(fresh, failure)
             session.commit()
+            if retrying:
+                waiting.append((fresh.dispatch_attempts, failure))
+                continue
             _report_finished(session, fresh)
             failed_count += 1
 
+        if waiting:
+            attempts, error = min(waiting, key=lambda member: member[0])
+            raise _retry_later(attempts, error) from error
         return {
             "status": "sent",
             "messages": messages,

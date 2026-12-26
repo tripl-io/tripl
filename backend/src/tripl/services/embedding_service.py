@@ -1,18 +1,15 @@
 from __future__ import annotations
 
 import hashlib
-import http.client
 import json
 import logging
 import math
-import urllib.request
 from typing import Any, cast
 from urllib.parse import urlparse
 
 from tripl.config import settings
 from tripl.outbound import safe_http
 from tripl.services.app_settings_service import AiConfig
-from tripl.services.llm_service import NO_REDIRECT_OPENER
 
 logger = logging.getLogger(__name__)
 
@@ -23,9 +20,9 @@ OPENAI_EMBEDDINGS_BASE_URL = "https://api.openai.com/v1"
 #: What the save-time probe embeds (F20 PR10). Any short text would do.
 _PROBE_TEXT = "tripl embedding dimension check"
 
-#: How much of an organization's endpoint's answer is read: room for a large
-#: batch of 1536-dimension vectors written out as JSON text.
-_MAX_PINNED_RESPONSE_BYTES = 64 * 1024 * 1024
+#: How much of the endpoint's answer is read: room for a large batch of
+#: 1536-dimension vectors written out as JSON text.
+_MAX_RESPONSE_BYTES = 64 * 1024 * 1024
 
 
 def embedding_provenance(config: AiConfig) -> str:
@@ -94,7 +91,7 @@ def _host_allowed(cfg: AiConfig) -> bool:
 
     Only for a config that says so (``embedding_host_guard``: the endpoint came
     from an organization). Such an endpoint must be https: its request goes
-    through :func:`_post_pinned`, which resolves the name right before the
+    through ``safe_http.send_pinned``, which resolves the name right before the
     request, refuses a private address and connects to the vetted one, and only
     speaks TLS.
     """
@@ -105,41 +102,6 @@ def _host_allowed(cfg: AiConfig) -> bool:
         logger.warning("Embedding request refused: the organization's endpoint is not an https URL")
         return False
     return True
-
-
-def _post_pinned(url: str, data: bytes, headers: dict[str, str], timeout: float) -> bytes:
-    """POST to an organization's endpoint through ``safe_http.send_pinned``.
-
-    The name is resolved once, every address vetted, and the connection made to
-    the vetted one; a redirect is not followed. A non-2xx answer or one larger
-    than :data:`_MAX_PINNED_RESPONSE_BYTES` raises ``OSError``, like urllib's
-    ``HTTPError`` on the other path.
-    """
-    answer = safe_http.send_pinned(
-        "POST",
-        url,
-        headers,
-        data,
-        field="Search embedding base URL",
-        timeout=timeout,
-        max_response_bytes=_MAX_PINNED_RESPONSE_BYTES,
-    )
-    if not 200 <= answer.status < 300:
-        raise OSError(f"the embedding endpoint answered HTTP {answer.status}")
-    if len(answer.body) > _MAX_PINNED_RESPONSE_BYTES:
-        raise OSError(f"the embedding response is larger than {_MAX_PINNED_RESPONSE_BYTES} bytes")
-    return answer.body
-
-
-def _refuses_redirects(cfg: AiConfig) -> bool:
-    """An organization's endpoint, or any endpoint where outbound requests must
-    reach public hosts only (``Settings.public_hosts_only``).
-
-    A 3xx from a public endpoint would otherwise carry the ``Authorization``
-    header to wherever it points, past :func:`_host_allowed` (the same reasoning
-    as ``safe_http.RefuseRedirects``).
-    """
-    return cfg.embedding_host_guard or settings.public_hosts_only
 
 
 def can_embed(config: AiConfig) -> bool:
@@ -223,33 +185,34 @@ def embed_texts(texts: list[str], *, config: AiConfig, timeout: float = 30) -> l
         # would raise ValueError out of ``Request``; no caller expects that.
         logger.warning("Search embedding endpoint is not an http(s) URL")
         return []
-    # ``OSError`` is the transport family in one name: ``URLError``, its
-    # ``HTTPError`` subclass, and ``TimeoutError`` all derive from it.
-    # ``http.client.HTTPException`` is the other half — a connection dropped
-    # mid-body raises ``IncompleteRead`` out of ``read()``, after the 200 has
-    # already been accepted, so nothing downstream would catch it. ``ValueError``
-    # is what ``Request`` raises for a URL it cannot use.
     request_body = json.dumps(payload).encode("utf-8")
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
     try:
-        if cfg.embedding_host_guard:
-            body = _post_pinned(url, request_body, headers, timeout)
-        else:
-            request = urllib.request.Request(url, data=request_body, headers=headers, method="POST")
-            if _refuses_redirects(cfg):
-                with NO_REDIRECT_OPENER.open(request, timeout=timeout) as response:
-                    body = response.read()
-            else:
-                with urllib.request.urlopen(request, timeout=timeout) as response:
-                    body = response.read()
+        answer = safe_http.send(
+            "POST",
+            url,
+            headers,
+            request_body,
+            field="Search embedding base URL",
+            timeout=timeout,
+            max_response_bytes=_MAX_RESPONSE_BYTES,
+            # The operator's own endpoint may be private, on a hosted instance too.
+            pinned=cfg.embedding_host_guard,
+        )
     except safe_http.PrivateHostError:
         logger.warning("Embedding request refused: the organization's host is not public")
         return []
-    except OSError, http.client.HTTPException, ValueError:
+    except OSError, ValueError:
         logger.exception("Search embedding request failed")
+        return []
+    if not 200 <= answer.status < 300:
+        logger.error("Search embedding request failed with HTTP %s", answer.status)
+        return []
+    if len(answer.body) > _MAX_RESPONSE_BYTES:
+        logger.error("Search embedding response is larger than %s bytes", _MAX_RESPONSE_BYTES)
         return []
 
     # A 200 is not a promise of a parseable body. The endpoint is
@@ -269,7 +232,7 @@ def embed_texts(texts: list[str], *, config: AiConfig, timeout: float = 30) -> l
     # while appending to a list attributed every later vector to the wrong text —
     # document N's embedding written onto document N-1, silently.
     try:
-        parsed = cast(dict[str, Any], json.loads(body))
+        parsed = cast(dict[str, Any], json.loads(answer.body))
         data = parsed.get("data")
         if not isinstance(data, list):
             return []

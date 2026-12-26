@@ -25,12 +25,10 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.adapters.base import ColumnInfo
 from tripl.core.adapters.registry import set_adapter_factory
+from tripl.core.analyzers._event_generator_merge import merge_existing_events_for_group_rules
 from tripl.core.analyzers.cardinality import BreakdownAnalysis, CardinalityResult
-from tripl.core.analyzers.event_generator import (
-    GenerationResult,
-    generate_events,
-    merge_existing_events_for_group_rules,
-)
+from tripl.core.analyzers.event_generator import GenerationResult, generate_events
+from tripl.jobs.db import set_worker_session_factory
 from tripl.models.coverage_metric import CoverageMetric
 from tripl.models.event import Event, EventStatus
 from tripl.models.event_field_value import EventFieldValue
@@ -39,7 +37,6 @@ from tripl.models.field_definition import FieldDefinition
 from tripl.models.project import Project
 from tripl.models.shadow_event_candidate import SHADOW_STATUS_NEW, ShadowEventCandidate
 from tripl.tests.conftest import TestSessionLocal
-from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks.metrics import catalog_sync as metrics_catalog_sync
 
 NOW = datetime(2026, 6, 10, 12, 0, tzinfo=UTC)

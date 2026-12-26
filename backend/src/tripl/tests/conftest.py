@@ -14,7 +14,7 @@ from typing import Any
 import httpx
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import Connection, Engine, Row, create_engine, event
+from sqlalchemy import Connection, Engine, Row, create_engine, event, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -78,17 +78,18 @@ from tripl.middleware.request_id import bound_request_id  # noqa: E402
 from tripl.models import Base  # noqa: E402
 from tripl.models.data_source import TestStatus  # noqa: E402
 from tripl.models.organization import DEFAULT_ORG_ID, DEFAULT_ORG_SLUG  # noqa: E402
+from tripl.models.worker_queue import WorkerJob  # noqa: E402
 
 # A model enum whose name starts with "Test"; test modules that import it made
 # pytest try to collect it and warn once per worker.
 TestStatus.__test__ = False  # type: ignore[attr-defined]
+from tripl.jobs.db import set_worker_session_factory  # noqa: E402
 from tripl.tests._default_org import (  # noqa: E402
     install_default_organization_seeding,
     install_test_row_default_org,
     seed_default_organization,
 )
 from tripl.tests._sqlite import enable_sqlite_foreign_keys  # noqa: E402
-from tripl.worker.db import set_worker_session_factory  # noqa: E402
 
 # Every schema built from the models — this one and each module's own engine —
 # starts with the default organization every project belongs to (F20 PR1), and a
@@ -118,6 +119,16 @@ _shared_db_used = False
 def _mark_shared_db_used(*_args: object) -> None:
     global _shared_db_used
     _shared_db_used = True
+
+
+#: Whether a job was written to ``engine`` since the last reset.
+_jobs_written = False
+
+
+@event.listens_for(engine.sync_engine, "before_cursor_execute")
+def _mark_jobs_written(_conn: object, _cursor: object, statement: str, *_args: object) -> None:
+    global _jobs_written
+    _jobs_written = _jobs_written or statement.startswith("INSERT INTO worker_jobs")
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -178,7 +189,8 @@ async def setup_db() -> AsyncGenerator[None]:
     full ``drop_all`` + ``create_all``. Sync tests use the separate database of
     ``sync_session_factory``.
     """
-    global _pristine_schema, _shared_db_used
+    global _jobs_written, _pristine_schema, _shared_db_used
+    _jobs_written = False
     if _pristine_schema is None:
         async with engine.begin() as conn:
             _pristine_schema = await conn.run_sync(_build_schema)
@@ -325,11 +337,28 @@ def _reset_rate_limiters() -> None:
     reset_status_cache()
 
 
+async def _worker_jobs(session: AsyncSession) -> dict[uuid.UUID, str]:
+    """``{id: task name}`` of every queued row the session's transaction sees."""
+    # On the connection, so that reading does not flush the caller's pending rows.
+    connection = await session.connection()
+    rows = await connection.execute(select(WorkerJob.id, WorkerJob.task_name))
+    return {row.id: row.task_name for row in rows}
+
+
 async def override_get_session() -> AsyncGenerator[AsyncSession]:
+    """The request's session, on the test database.
+
+    A job a handler enqueued in its transaction and never committed is lost
+    without an error, so the rows it left behind are compared after the close.
+    """
     async with TestSessionLocal() as session:
         yield session
-        leaked = session.info.get("_uncommitted_worker_jobs")
-        assert not leaked, f"Session closed with uncommitted worker_jobs: {leaked}"
+        written = await _worker_jobs(session) if _jobs_written and session.in_transaction() else {}
+    if written:
+        async with TestSessionLocal() as session:
+            kept = await _worker_jobs(session)
+        lost = sorted(written[job_id] for job_id in written.keys() - kept.keys())
+        assert not lost, f"Session closed with uncommitted worker_jobs: {lost}"
 
 
 app.dependency_overrides[get_session] = override_get_session
@@ -343,8 +372,7 @@ def _wire_worker_queue_sessions() -> Iterator[None]:
     from sqlalchemy.orm import sessionmaker as _sync_sessionmaker
     from sqlalchemy.pool import StaticPool as _StaticPool
 
-    from tripl.models.worker_queue import WorkerJob
-    from tripl.worker.queue import (
+    from tripl.jobs.queue import (
         set_async_enqueue_session_factory,
         set_sync_enqueue_session_factory,
     )
@@ -431,7 +459,7 @@ def _seed_demos_inline(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def demo_enqueued_deliveries() -> list[str]:
-    """The alert delivery ids demo seeds handed to the broker in this test.
+    """The alert delivery ids demo seeds queued in this test.
 
     Filled by :func:`_hold_demo_alert_deliveries`; a test that wants the
     deliveries actually sent runs ``send_alert_delivery`` on them itself.
@@ -443,17 +471,13 @@ def demo_enqueued_deliveries() -> list[str]:
 def _hold_demo_alert_deliveries(
     monkeypatch: pytest.MonkeyPatch, demo_enqueued_deliveries: list[str]
 ) -> None:
-    """Record, instead of publish, the deliveries a demo seed queues.
+    """Record the deliveries a demo seed queues, so that a test can inspect them.
 
-    A seed's replay files alert deliveries and queues them on Celery once the
-    demo is visible (``demo_service.enqueue_alert_deliveries``). The suite has
-    no broker, and a publish to an unreachable RabbitMQ blocks on kombu's
-    connection retries, so the seam keeps the ids for the test to inspect. The
-    delivery rows themselves are written exactly as in production, ``pending``.
+    The delivery rows themselves are written exactly as in production, ``pending``.
     """
     from tripl.services import demo_service
 
-    async def _record(delivery_ids: list[str]) -> None:
+    async def _record(_session: AsyncSession, delivery_ids: list[str]) -> None:
         demo_enqueued_deliveries.extend(delivery_ids)
 
     monkeypatch.setattr(demo_service, "enqueue_alert_deliveries", _record)

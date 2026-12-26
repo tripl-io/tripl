@@ -63,17 +63,12 @@ from tripl.schemas.metric_series import (
     MetricVersionSeries,
     MetricVersionSeriesResponse,
 )
-from tripl.semver import (
-    APP_VERSION_OTHER_LABEL,
-    order_versions,
-)
 from tripl.services import anomaly_attribution_service, signal_verdict_service
 from tripl.services.metrics_service import (
     _apply_scope_sigma_override,
     _get_project_recent_signal_window,
     _get_project_sigma_threshold,
     _latest_unplanned,
-    _retained_versions,
     _served_stddev,
     _signal_from_anomaly,
 )
@@ -81,11 +76,10 @@ from tripl.services.monitoring_utils import classify_signal_state, scan_interval
 from tripl.services.project_lookup import resolve_project
 from tripl.services.version_activation import (
     DEFAULT_ACTIVE_SHARE_MIN,
-    active_release_versions,
     compile_prerelease_pattern,
-    released_versions,
     resolve_share_min,
 )
+from tripl.services.version_rollup import rollup_versions
 from tripl.worker.analyzers.metric_value_kind import is_count_shaped
 
 
@@ -657,42 +651,6 @@ async def get_metric_breakdowns(
     )
 
 
-def _order_version_keys(
-    keys: set[tuple[str, bool]], released: set[str] | None = None
-) -> tuple[list[tuple[str, bool]], str | None]:
-    explicit = {version for version, is_other in keys if not is_other}
-    ordered_versions = order_versions(explicit, reverse=True)
-    ordered = [(version, False) for version in ordered_versions]
-    other = sorted((version, is_other) for version, is_other in keys if is_other)
-    # The SemVer-max fallback for "latest" must skip prerelease/dev builds; when
-    # ``released`` is omitted every version is eligible (prior behavior).
-    latest_candidates = (
-        ordered_versions if released is None else [v for v in ordered_versions if v in released]
-    )
-    latest = latest_candidates[0] if latest_candidates else None
-    return ordered + other, latest
-
-
-def _version_bucket_totals(
-    value_rows_by_series: dict[tuple[str, bool], list[tuple[datetime, float]]],
-) -> tuple[dict[str, dict[datetime, float]], dict[datetime, float]]:
-    """Per-version and total per-bucket VALUE totals from the raw (pre-fold) rows.
-
-    Only explicit (non-``is_other``) versions get a per-version series, but every
-    row — including stored "Other" rows — feeds the traffic denominator so the
-    activation shares are not inflated.
-    """
-    per_version: dict[str, dict[datetime, float]] = {}
-    all_by_bucket: dict[datetime, float] = {}
-    for (version, is_other), rows in value_rows_by_series.items():
-        for bucket, value in rows:
-            all_by_bucket[bucket] = all_by_bucket.get(bucket, 0.0) + value
-            if not is_other:
-                by_bucket = per_version.setdefault(version, {})
-                by_bucket[bucket] = by_bucket.get(bucket, 0.0) + value
-    return per_version, all_by_bucket
-
-
 def _build_metric_version_series(
     *,
     interval: str | None,
@@ -710,111 +668,33 @@ def _build_metric_version_series(
     across counts, ratios, and every event view. If project totals are not yet
     available, the metric's own rows remain a backwards-compatible fallback.
     """
-    explicit = {version for version, is_other in value_rows_by_series if not is_other}
-    maturity_rows = maturity_rows_by_series or value_rows_by_series
-    per_version_totals, all_by_bucket = _version_bucket_totals(maturity_rows)
-
-    # Prerelease/dev builds are ineligible to be latest/active and are subordinate
-    # to released versions for retention. Maturity is computed only over released
-    # project-total rows, so a prerelease is never marked active.
-    released = released_versions(explicit, prerelease_pattern=prerelease_pattern)
-    maturity_released = released_versions(
-        {version for version, is_other in maturity_rows if not is_other},
-        prerelease_pattern=prerelease_pattern,
+    rollup = rollup_versions(
+        value_rows_by_series,
+        maturity_rows_by_series,
+        keep=keep_releases,
+        pattern=prerelease_pattern,
+        share_min=share_min,
+        count_shaped=count_shaped,
     )
-    released_totals = {
-        version: by_bucket
-        for version, by_bucket in per_version_totals.items()
-        if version in maturity_released
-    }
-    # ``is_active`` for a FRACTIONAL metric is NOT "always False" — a share gate
-    # on a ratio is meaningless, so the rule is:
-    #   * project-total maturity rows available -> gate on PROJECT traffic share,
-    #     which is a count and so is meaningful for every metric shape;
-    #   * none available -> every released version counts as active, because the
-    #     metric's own ratio rows cannot answer "does this release carry real
-    #     traffic" and refusing to answer would retire every version at once.
-    # Count-shaped metrics always take the share gate: their own rows are a
-    # volume and can stand in for the project total.
-    active_versions = (
-        released
-        if not maturity_rows_by_series and not count_shaped
-        else active_release_versions(released_totals, all_by_bucket, share_min=share_min) & explicit
-    )
-    kept = _retained_versions(explicit, active_versions, keep_releases, released=released)
-
-    def _display_key(version: str, is_other: bool) -> tuple[str, bool]:
-        if not is_other and version in kept:
-            return (version, False)
-        return (APP_VERSION_OTHER_LABEL, True)
-
-    def _fold_bucket(values: list[float]) -> float:
-        """Combine the versions folded into one display line for one bucket.
-
-        Folding is a SUM only for count-shaped metrics. A ratio / average / sql
-        metric stores a LEVEL per version and levels do not add: three versions
-        sitting near 0.30, plus the warehouse's own stored "Other" tail row,
-        used to plot "Other" at 0.85 on a metric that cannot exceed 1.0. The
-        per-version numerator and denominator are not stored, so the pooled
-        level cannot be recomputed here; the MEAN is used instead. It always
-        lands inside ``[min, max]`` of the folded levels — and so does the true
-        pooled level — which keeps "Other" on the same scale as the lines it
-        summarises. A kept version is alone under its own display key, so this
-        is the identity for every non-folded series either way.
-        """
-        if count_shaped:
-            return sum(values)
-        return sum(values) / len(values)
-
-    folded: dict[tuple[str, bool], dict[datetime, list[float]]] = {}
-    for (version, is_other), rows in value_rows_by_series.items():
-        bucket_values = folded.setdefault(_display_key(version, is_other), {})
-        for bucket, value in rows:
-            bucket_values.setdefault(bucket, []).append(value)
-    rows_by_display = {
-        key: sorted((bucket, _fold_bucket(values)) for bucket, values in buckets.items())
-        for key, buckets in folded.items()
-    }
-
-    ordered_keys, semver_latest = _order_version_keys(set(rows_by_display), released=released)
-    # Prefer the SemVer-max mature release from the shared project total; fall
-    # back to the visible SemVer-max released version before any total is mature.
-    # Prereleases are excluded from both, so never latest.
-    latest_version = (
-        order_versions(active_versions, reverse=True)[0] if active_versions else semver_latest
-    )
-
-    def _is_active(version: str, is_other: bool) -> bool:
-        return not is_other and version in active_versions
-
-    versions = [
-        AppVersionInfo(
-            version=version,
-            is_other=is_other,
-            is_latest=not is_other and version == latest_version,
-            is_active=_is_active(version, is_other),
-        )
-        for version, is_other in ordered_keys
-    ]
     series: list[MetricVersionSeries] = []
-    for version, is_other in ordered_keys:
+    for info in rollup.versions:
         points = _build_metric_series_points(
             interval=interval,
-            value_rows=rows_by_display.get((version, is_other), []),
+            value_rows=rollup.rows[info.version, info.is_other],
             anomalies=[],
             count_shaped=count_shaped,
         )
         series.append(
             MetricVersionSeries(
-                version=version,
-                is_other=is_other,
-                is_latest=not is_other and version == latest_version,
-                is_active=_is_active(version, is_other),
+                version=info.version,
+                is_other=info.is_other,
+                is_latest=info.is_latest,
+                is_active=info.is_active,
                 total_value=sum(point.value for point in points),
                 data=points,
             )
         )
-    return latest_version, versions, series
+    return rollup.latest_version, rollup.versions, series
 
 
 async def _resolve_version_gate(

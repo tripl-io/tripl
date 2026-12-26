@@ -9,6 +9,7 @@ import tripl.core.adapters.registry as adapter_registry
 import tripl.worker.tasks.metrics.metric_collect as mc
 from tripl.api.deps import get_current_user
 from tripl.core.adapters.measure_validator import SqlDialect
+from tripl.jobs.catalog import COLLECT_FACT_METRICS_BATCH, COLLECT_METRIC_DEFINITIONS
 from tripl.main import app
 from tripl.models.domain_enums import AnomalyDirection, MetricScopeType
 from tripl.models.fact_table import FactTable
@@ -18,8 +19,10 @@ from tripl.models.metric_value import MetricValue
 from tripl.models.metric_value_breakdown import MetricValueBreakdown
 from tripl.models.scan_config import ScanConfig
 from tripl.models.user import User
+from tripl.models.worker_queue import WorkerJob
 from tripl.services import metric_definition_service
 from tripl.tests._members import persisted_member_user
+from tripl.tests._queued_jobs import api_queued
 from tripl.tests._rejections import rejection
 from tripl.tests.conftest import TestSessionLocal
 
@@ -1087,39 +1090,10 @@ class TestCrossProjectIsolation:
         assert resp.status_code == 404, resp.text
 
 
-class _FakeAsyncResult:
-    """Stand-in for a Celery AsyncResult so the endpoint can read ``.id``."""
-
-    def __init__(self, task_id: str) -> None:
-        self.id = task_id
-
-
-class _DispatchRecorder:
-    """Records the positional args of a patched task ``.delay`` call."""
-
-    def __init__(self, task_id: str) -> None:
-        self.task_id = task_id
-        self.calls: list[tuple] = []
-
-    def __call__(self, *args: object) -> _FakeAsyncResult:
-        self.calls.append(args)
-        return _FakeAsyncResult(self.task_id)
-
-
-@pytest.fixture
-def dispatch_recorder(
-    monkeypatch: pytest.MonkeyPatch,
-) -> dict[str, _DispatchRecorder]:
-    """Patch both collection tasks' ``.delay`` so no broker is needed in tests.
-
-    Returns the recorders so a test can assert which task was dispatched and with
-    which metric id / window.
-    """
-    sql_rec = _DispatchRecorder("task-sql")
-    fact_rec = _DispatchRecorder("task-fact")
-    monkeypatch.setattr(mc.collect_metric_definitions, "delay", sql_rec)
-    monkeypatch.setattr(mc.collect_fact_metrics_batch, "delay", fact_rec)
-    return {"sql": sql_rec, "fact": fact_rec}
+async def _queued_task_name(job_id: str) -> str:
+    async with TestSessionLocal() as session:
+        job = await session.get_one(WorkerJob, uuid.UUID(job_id))
+        return job.task_name
 
 
 class TestCollectNow:
@@ -1127,7 +1101,6 @@ class TestCollectNow:
         self,
         client: AsyncClient,
         project: dict,
-        dispatch_recorder: dict[str, _DispatchRecorder],
         monkeypatch: pytest.MonkeyPatch,
     ):
         async def lock_busy(_session: object) -> bool:
@@ -1145,15 +1118,14 @@ class TestCollectNow:
         # scheduler tick can never make this API request hang behind its lock.
         assert response.status_code == 409, response.text
         assert response.json()["detail"] == "Metric collection dispatcher is busy"
-        assert dispatch_recorder["sql"].calls == []
-        assert dispatch_recorder["fact"].calls == []
+        assert await api_queued(COLLECT_METRIC_DEFINITIONS) == []
+        assert await api_queued(COLLECT_FACT_METRICS_BATCH) == []
 
     async def test_sql_metric_dispatches_with_backfill_window(
         self,
         client: AsyncClient,
         project: dict,
         data_source: dict,
-        dispatch_recorder: dict[str, _DispatchRecorder],
     ):
         metric = await _create_sql_metric(client, project["slug"], data_source["id"], "cn_sql")
         # A freshly-created metric is draft; collect-now must still dispatch
@@ -1164,7 +1136,7 @@ class TestCollectNow:
         body = resp.json()
         assert body["metric_id"] == metric["id"]
         assert body["status"] == "queued"
-        assert body["task_id"] == "task-sql"
+        assert await _queued_task_name(body["task_id"]) == COLLECT_METRIC_DEFINITIONS.name
         assert body["window_from"] is not None
         assert body["window_to"] is not None
 
@@ -1186,7 +1158,7 @@ class TestCollectNow:
         # They are not equal in general: a 1w metric reports 210 days and
         # dispatches 28, pinned in test_fact_table_authoring as
         # test_collect_now_reports_the_widened_window_but_dispatches_the_bounded_one.
-        sql_calls = dispatch_recorder["sql"].calls
+        sql_calls = await api_queued(COLLECT_METRIC_DEFINITIONS)
         assert len(sql_calls) == 1
         assert sql_calls[0][0] == metric["id"]
         assert datetime.fromisoformat(sql_calls[0][1]) == window_from
@@ -1197,14 +1169,13 @@ class TestCollectNow:
         # manual_backfill=True: the worker widens its resume window to reach this
         # one rather than replacing it, so a lagging metric keeps its backlog.
         assert sql_calls[0][4] is True
-        assert dispatch_recorder["fact"].calls == []
+        assert await api_queued(COLLECT_FACT_METRICS_BATCH) == []
 
     async def test_fact_metric_dispatches_batch_with_window(
         self,
         client: AsyncClient,
         project: dict,
         fact_table: dict,
-        dispatch_recorder: dict[str, _DispatchRecorder],
     ):
         created = await client.post(
             _metrics_url(project["slug"]),
@@ -1226,7 +1197,7 @@ class TestCollectNow:
         resp = await client.post(f"{_metrics_url(project['slug'])}/{metric['id']}/collect")
         assert resp.status_code == 202, resp.text
         body = resp.json()
-        assert body["task_id"] == "task-fact"
+        assert await _queued_task_name(body["task_id"]) == COLLECT_FACT_METRICS_BATCH.name
 
         # 1h interval -> 48 buckets = 48h (well under the 30-day cap).
         window_from = datetime.fromisoformat(body["window_from"])
@@ -1236,21 +1207,20 @@ class TestCollectNow:
         # Fact metrics reuse the shared-scan batch task with a one-element list.
         # Same caveat as the sql case above: the dispatched and reported windows
         # coincide because this is a fresh 1h metric, not because they must.
-        fact_calls = dispatch_recorder["fact"].calls
+        fact_calls = await api_queued(COLLECT_FACT_METRICS_BATCH)
         assert len(fact_calls) == 1
         assert fact_calls[0][0] == [metric["id"]]
         assert datetime.fromisoformat(fact_calls[0][1]) == window_from
         assert datetime.fromisoformat(fact_calls[0][2]) == window_to
         # force=True is always passed so a draft fact metric stays in the batch.
         assert fact_calls[0][3] is True
-        assert dispatch_recorder["sql"].calls == []
+        assert await api_queued(COLLECT_METRIC_DEFINITIONS) == []
 
     async def test_fact_metric_collect_dispatches_all_active_dependents(
         self,
         client: AsyncClient,
         project: dict,
         fact_table: dict,
-        dispatch_recorder: dict[str, _DispatchRecorder],
     ):
         other_resp = await client.post(
             f"/api/v1/projects/{project['slug']}/fact-tables",
@@ -1343,7 +1313,7 @@ class TestCollectNow:
 
         response = await client.post(f"{_metrics_url(project['slug'])}/{clicked['id']}/collect")
         assert response.status_code == 202, response.text
-        fact_calls = dispatch_recorder["fact"].calls
+        fact_calls = await api_queued(COLLECT_FACT_METRICS_BATCH)
         assert len(fact_calls) == 1
         dispatched_ids = set(fact_calls[0][0])
         assert dispatched_ids == {
@@ -1368,7 +1338,6 @@ class TestCollectNow:
         client: AsyncClient,
         project: dict,
         fact_table: dict,
-        dispatch_recorder: dict[str, _DispatchRecorder],
         monkeypatch: pytest.MonkeyPatch,
     ):
         """One click must not hand a whole project to a single Celery task.
@@ -1403,7 +1372,7 @@ class TestCollectNow:
         response = await client.post(f"{_metrics_url(project['slug'])}/{clicked['id']}/collect")
 
         assert response.status_code == 202, response.text
-        dispatched_ids = dispatch_recorder["fact"].calls[0][0]
+        dispatched_ids = (await api_queued(COLLECT_FACT_METRICS_BATCH))[0][0]
         assert len(dispatched_ids) == 2
         assert clicked["id"] in dispatched_ids
         # ... and the click reports what it actually set in motion.
@@ -1414,7 +1383,6 @@ class TestCollectNow:
         client: AsyncClient,
         project: dict,
         data_source: dict,
-        dispatch_recorder: dict[str, _DispatchRecorder],
     ):
         metric = await _create_sql_metric(client, project["slug"], data_source["id"], "cn_run")
         resp = await client.post(f"{_metrics_url(project['slug'])}/{metric['id']}/collect")
@@ -1429,7 +1397,6 @@ class TestCollectNow:
         client: AsyncClient,
         project: dict,
         fact_table: dict,
-        dispatch_recorder: dict[str, _DispatchRecorder],
     ):
         async def create_metric(name: str, *, status: str = "draft") -> dict:
             response = await client.post(
@@ -1460,7 +1427,7 @@ class TestCollectNow:
 
         assert response.status_code == 409, response.text
         assert response.json()["detail"] == "Metric collection is already running"
-        assert dispatch_recorder["fact"].calls == []
+        assert await api_queued(COLLECT_FACT_METRICS_BATCH) == []
         async with TestSessionLocal() as session:
             untouched = await session.get(MetricDefinition, uuid.UUID(clicked["id"]))
             assert untouched is not None
@@ -1475,10 +1442,10 @@ class TestCollectNow:
     ):
         metric = await _create_sql_metric(client, project["slug"], data_source["id"], "cn_fail")
 
-        def _broker_down(*args: object) -> None:
-            raise RuntimeError("broker unavailable")
+        async def _queue_down(*args: object, **kwargs: object) -> None:
+            raise RuntimeError("queue unavailable")
 
-        monkeypatch.setattr(mc.collect_metric_definitions, "delay", _broker_down)
+        monkeypatch.setattr(metric_definition_service, "enqueue_now", _queue_down)
         resp = await client.post(f"{_metrics_url(project['slug'])}/{metric['id']}/collect")
         assert resp.status_code == 503, resp.text
 
@@ -1494,18 +1461,16 @@ class TestCollectNow:
         self,
         client: AsyncClient,
         project: dict,
-        dispatch_recorder: dict[str, _DispatchRecorder],
     ):
         resp = await client.post(f"{_metrics_url(project['slug'])}/{uuid.uuid4()}/collect")
         assert resp.status_code == 404, resp.text
-        assert dispatch_recorder["sql"].calls == []
-        assert dispatch_recorder["fact"].calls == []
+        assert await api_queued(COLLECT_METRIC_DEFINITIONS) == []
+        assert await api_queued(COLLECT_FACT_METRICS_BATCH) == []
 
     async def test_requires_editor_role(
         self,
         client: AsyncClient,
         project: dict,
-        dispatch_recorder: dict[str, _DispatchRecorder],
     ):
         # A persisted viewer MEMBER: a non-member would get 404, not 403.
         viewer = await persisted_member_user(uuid.UUID(project["id"]), role="viewer")
@@ -1520,8 +1485,8 @@ class TestCollectNow:
             app.dependency_overrides.pop(get_current_user, None)
 
         assert resp.status_code == 403, resp.text
-        assert dispatch_recorder["sql"].calls == []
-        assert dispatch_recorder["fact"].calls == []
+        assert await api_queued(COLLECT_METRIC_DEFINITIONS) == []
+        assert await api_queued(COLLECT_FACT_METRICS_BATCH) == []
 
 
 class TestMetricCollectionSchedule:

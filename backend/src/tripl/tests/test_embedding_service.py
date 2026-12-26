@@ -41,40 +41,48 @@ def _serve(monkeypatch: pytest.MonkeyPatch, body: bytes) -> None:
     self-hosted endpoint does when the endpoint behind it is down."""
 
     class _Response:
+        status = 200
+
         def __enter__(self) -> _Response:
             return self
 
         def __exit__(self, *args: object) -> bool:
             return False
 
-        def read(self) -> bytes:
+        def read(self, _limit: int = -1) -> bytes:
             return body
 
-    def _fake_urlopen(request: urllib.request.Request, timeout: float | None = None) -> _Response:
+    def _fake_open(
+        _self: object, request: urllib.request.Request, timeout: float | None = None
+    ) -> _Response:
         return _Response()
 
-    monkeypatch.setattr(embedding_service.urllib.request, "urlopen", _fake_urlopen)
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", _fake_open)
 
 
 def _serve_read_failure(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
     """Answer with a 200 whose BODY then fails to arrive, as a connection dropped
-    after the status line does. ``urlopen`` has already returned by then, so the
+    after the status line does. The opener has already returned by then, so the
     failure comes out of ``read()`` and not out of the call that opened it."""
 
     class _Response:
+        status = 200
+
         def __enter__(self) -> _Response:
             return self
 
         def __exit__(self, *args: object) -> bool:
             return False
 
-        def read(self) -> bytes:
+        def read(self, _limit: int = -1) -> bytes:
             raise error
 
-    def _fake_urlopen(request: urllib.request.Request, timeout: float | None = None) -> _Response:
+    def _fake_open(
+        _self: object, request: urllib.request.Request, timeout: float | None = None
+    ) -> _Response:
         return _Response()
 
-    monkeypatch.setattr(embedding_service.urllib.request, "urlopen", _fake_urlopen)
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", _fake_open)
 
 
 def test_a_200_with_a_non_json_body_returns_no_embeddings(

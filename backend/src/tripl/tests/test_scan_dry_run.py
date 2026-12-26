@@ -12,11 +12,13 @@ import pytest
 from httpx import AsyncClient, Response
 from sqlalchemy import select
 
+from tripl.jobs.catalog import DRY_RUN_SCAN_CONFIG_ASYNC
 from tripl.models import DataSource, Project, ScanConfig
 from tripl.models.event import Event
 from tripl.models.event_type import EventType
 from tripl.models.scan_dry_run_job import ScanDryRunJob
 from tripl.schemas.scan_config import ScanDryRunResponse
+from tripl.tests._queued_jobs import api_queued
 from tripl.tests._scan_dry_runs import _FakeAdapter, _run, _seed
 from tripl.worker import app as worker_app_module
 from tripl.worker.tasks import scan_dry_run as dry_run_tasks
@@ -389,14 +391,7 @@ class TestDryRunAPI:
         client: AsyncClient,
         project: dict,
         data_source: dict,
-        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        dispatched: list[str] = []
-        monkeypatch.setattr(
-            dry_run_tasks.dry_run_scan_config_async,
-            "delay",
-            lambda job_id: dispatched.append(job_id),
-        )
 
         resp = await client.post(
             f"/api/v1/projects/{project['slug']}/scans/dry-run",
@@ -411,6 +406,7 @@ class TestDryRunAPI:
         body = resp.json()
         assert body["status"] == "pending"
         assert body["result_summary"] is None
+        dispatched = [args[0] for args in await api_queued(DRY_RUN_SCAN_CONFIG_ASYNC)]
         assert dispatched == [body["id"]]
 
         poll = await client.get(
@@ -431,7 +427,6 @@ class TestDryRunAPI:
         client: AsyncClient,
         project: dict,
         data_source: dict,
-        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """The defect this guard closes: the scan form fired a dry-run on every
         new scan's first "Load preview" with neither field set, the job was
@@ -439,7 +434,6 @@ class TestDryRunAPI:
         which reached the user as ``Scan failed: Either event_type_id or
         event_type_column must be specified``. Unanswerable is a 422 before any
         warehouse query, not a failed job."""
-        monkeypatch.setattr(dry_run_tasks.dry_run_scan_config_async, "delay", lambda job_id: None)
 
         resp = await client.post(
             f"/api/v1/projects/{project['slug']}/scans/dry-run",

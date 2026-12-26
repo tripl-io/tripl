@@ -18,9 +18,8 @@ detector's current state, not its history.
 
 from __future__ import annotations
 
-import uuid
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import and_, func, or_, select
@@ -28,10 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.core.bucketing import to_utc
 from tripl.models.domain_enums import MetricScopeType, SignalVerdict
-from tripl.models.event import Event
-from tripl.models.event_type import EventType
 from tripl.models.metric_anomaly import MetricAnomaly
-from tripl.models.metric_definition import MetricDefinition
 from tripl.models.signal_triage import SignalTriage
 from tripl.schemas.event_metric import (
     LabelledSignalListResponse,
@@ -43,11 +39,8 @@ from tripl.schemas.event_metric import (
 from tripl.services import signal_triage_service
 from tripl.services._alerting_cursors import decode_verdict_cursor, encode_verdict_cursor
 from tripl.services._signal_verdict_read import VERDICT_ACTIONS
+from tripl.services.annotation_scope_names import PROJECT_TOTAL_NAME, resolve_scope_names
 from tripl.services.project_lookup import resolve_project
-
-ScopeId = tuple[str, str]
-
-_PROJECT_TOTAL_NAME = "Project total"
 
 
 def precision(real_issue: int, false_positive: int) -> float | None:
@@ -63,58 +56,6 @@ def _tally(counts: dict[str, int]) -> SignalVerdictTally:
         false_positive=counts.get(SignalVerdict.false_positive.value, 0),
         real_issue=counts.get(SignalVerdict.real_issue.value, 0),
     )
-
-
-def _uuid_or_none(value: str) -> uuid.UUID | None:
-    try:
-        return uuid.UUID(value)
-    except ValueError:
-        return None
-
-
-async def scope_names(
-    session: AsyncSession, project_id: uuid.UUID, scopes: Iterable[ScopeId]
-) -> dict[ScopeId, str | None]:
-    """A display name per ``(scope_type, scope_ref)``; ``None`` when it has none.
-
-    One query per scope type. Refs are parsed to UUIDs in Python rather than
-    joined in SQL: ``scope_ref`` is text and the ids are native UUIDs, and a
-    cast behaves differently on PostgreSQL and SQLite. A ref that does not
-    parse, or an object that was deleted, gives ``None``.
-    """
-    wanted = set(scopes)
-    names: dict[ScopeId, str | None] = {scope: None for scope in wanted}
-    sources = {
-        MetricScopeType.event.value: (Event.id, Event.name, Event.project_id),
-        MetricScopeType.event_type.value: (
-            EventType.id,
-            EventType.display_name,
-            EventType.project_id,
-        ),
-        MetricScopeType.metric.value: (
-            MetricDefinition.id,
-            MetricDefinition.display_name,
-            MetricDefinition.project_id,
-        ),
-    }
-    for scope_type, (id_col, name_col, project_col) in sources.items():
-        by_id: dict[uuid.UUID, list[str]] = defaultdict(list)
-        for kind, ref in wanted:
-            parsed = _uuid_or_none(ref) if kind == scope_type else None
-            if parsed is not None:
-                by_id[parsed].append(ref)
-        if not by_id:
-            continue
-        rows = await session.execute(
-            select(id_col, name_col).where(project_col == project_id, id_col.in_(list(by_id)))
-        )
-        for object_id, name in rows.all():
-            for ref in by_id[object_id]:
-                names[(scope_type, ref)] = name
-    for kind, ref in wanted:
-        if kind == MetricScopeType.project_total.value:
-            names[(kind, ref)] = _PROJECT_TOTAL_NAME
-    return names
 
 
 async def verdict_summary(
@@ -161,7 +102,12 @@ async def verdict_summary(
         per_scope[key][str(action)] += count
         overall[str(action)] += count
 
-    names = await scope_names(session, project.id, {(key[1], key[2]) for key in per_scope})
+    names = await resolve_scope_names(
+        session,
+        project.id,
+        {(key[1], key[2]) for key in per_scope},
+        project_total_label=PROJECT_TOTAL_NAME,
+    )
     scopes = [
         SignalVerdictScopeSummary(
             scan_config_id=key[0],
@@ -279,7 +225,12 @@ async def list_labelled_signals(
     has_more = len(fetched) > limit
     page = fetched[:limit]
 
-    names = await scope_names(session, project.id, {(r.scope_type, r.scope_ref) for r in page})
+    names = await resolve_scope_names(
+        session,
+        project.id,
+        {(r.scope_type, r.scope_ref) for r in page},
+        project_total_label=PROJECT_TOTAL_NAME,
+    )
     anomalies = await _anomalies_for(session, page)
     items: list[LabelledSignalRow] = []
     for row in page:

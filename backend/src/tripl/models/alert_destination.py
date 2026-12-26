@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import Boolean, ForeignKey, Index, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from tripl.models.base import Base, TimestampMixin, UtcDateTime, UUIDMixin
+from tripl.models.base import Base, TimestampMixin, UUIDMixin
 from tripl.models.enum_types import db_enum
 
 if TYPE_CHECKING:
@@ -96,11 +96,7 @@ class AlertDestination(UUIDMixin, TimestampMixin, Base):
     # The claim is per INSTANT, not per wall-clock time. The autumn fold's two
     # 02:30s are two instants an hour apart, so both are claimed — two windows
     # that day, each carrying only what was buffered since the previous one.
-    #
-    # UtcDateTime rather than DateTime(timezone=True): SQLite hands tz-aware
-    # columns back naive, and every read of this value is compared against an
-    # aware `datetime.now(UTC)` (see models/base.py:11-18).
-    last_flushed_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    last_flushed_at: Mapped[datetime | None] = mapped_column(nullable=True)
     webhook_url_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
     bot_token_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
     chat_id: Mapped[str | None] = mapped_column(String(255), nullable=True)

@@ -1722,35 +1722,37 @@ Each match creates a **delivery** that moves through `pending → sent` or
 (created issue ids and delivered parts are recorded mid-flight, so a re-run
 does not repeat them); a plain message channel can, in the rare case where the
 receiver accepted a send whose response then timed out, deliver twice — the
-trade the pipeline prefers over a silently lost alert. A background reaper
-requeues deliveries that get stuck (roughly every 5 minutes, up to a few
-attempts); a delivery has to have sat unsent for fifteen minutes before it
-qualifies, which is exactly how long a send keeps its hold on the row — so the
-requeued attempt takes the delivery over rather than running beside one that is
-still going. The
-same reaper also retries a delivery that **failed on a transient network
-error** — destination unreachable, connection refused, a timeout — a few
-times, minutes apart, within that same attempt budget (only failures from the
-last six hours are picked up, so a stale backlog is not resurrected after
-downtime or a deploy). While an attempt is queued the row shows **pending**
-but keeps its last error; a failed attempt returns it to **failed** with the
-fresh error, and a success flips it to **sent**. Ticket destinations (Jira,
-Linear) and destinations you have disabled are never retried automatically —
-creating a ticket twice cannot be undone by a retry, and a disabled toggle
-means silence. Nor is a failed delivery whose every incident you have since
-acknowledged, resolved, marked false positive or muted in the Inbox, or whose
-incidents a later collection already re-sent to the same destination — the
-alert reaches the channel once, through the newest copy. Every other failure — bad credentials, a rejected payload — is
-never retried automatically either: fix the cause and press **Retry** in the
-UI, which also resets the attempt budget, so a delivery you retry by hand
-starts with a fresh set of attempts.
+trade the pipeline prefers over a silently lost alert.
+
+A delivery that hits a **transient network error** — destination unreachable,
+connection refused, a timeout — is retried on its own up to five times, one
+minute later at first and at most ten minutes apart. Between attempts the row
+shows **pending** and keeps its last error; the last attempt leaves it **failed**,
+and a success flips it to **sent**. An automatic retry is dropped, and the row
+marked **failed** with the reason, when every incident in it has since been
+acknowledged, resolved, marked false positive or muted in the Inbox, or when a
+later collection already sent the same incidents to that destination: the alert
+reaches the channel once, through the newest copy.
+
+Ticket destinations (Jira, Linear) are never retried automatically, because
+creating a ticket twice cannot be undone. Neither is any other failure — bad
+credentials, a rejected payload: fix the cause and press **Retry** in the UI,
+which also resets the attempt budget, so a delivery you retry by hand starts
+with a fresh set of attempts.
+
+A background reaper covers the case where the worker itself died: every five
+minutes it requeues a delivery that has sat **pending** for fifteen minutes with
+no send job behind it, within the same attempt budget. The deliveries of a
+suspended organization wait, spending no attempts, until it is active again.
 
 **Retry** on a Jira or Linear delivery asks for confirmation first, because the
 new attempt opens a new issue. A retry that was accepted says so ("Retry
 queued"); the delivery then goes back to **pending** until the worker sends it.
 The page keeps an eye on it for about two minutes and reports the outcome:
 "Delivered — … accepted the retried alert.", or "Still failing: …" with the
-destination's error.
+destination's error. After a transient network error it says "Still failing: …
+Retrying automatically.": the row stays **pending** with that error on it while
+the automatic retries above run.
 
 If a digest worker is interrupted, the reaper requeues stranded Slack and email
 members through the digest sender, grouped by their original flush. Other

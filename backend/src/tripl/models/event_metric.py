@@ -3,10 +3,10 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, UniqueConstraint, func
+from sqlalchemy import BigInteger, ForeignKey, Index, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
-from tripl.models.base import Base, UtcDateTime, UUIDMixin
+from tripl.models.base import Base, UUIDMixin
 
 
 class EventMetric(UUIDMixin, Base):
@@ -43,9 +43,6 @@ class EventMetric(UUIDMixin, Base):
         ForeignKey("event_types.id", ondelete="SET NULL"),
         nullable=True,
     )
-    bucket: Mapped[datetime] = mapped_column(UtcDateTime())
+    bucket: Mapped[datetime]
     count: Mapped[int] = mapped_column(BigInteger)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        server_default=func.now(),
-    )
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())

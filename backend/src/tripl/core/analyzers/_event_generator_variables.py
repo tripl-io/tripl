@@ -15,7 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from tripl.core.name_template import VARIABLE_TOKEN_PATTERN
-from tripl.models.domain_enums import FieldDefinitionType, Sensitivity
+from tripl.models.domain_enums import Sensitivity
 from tripl.models.event import Event
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.variable import Variable
@@ -37,14 +37,87 @@ SCAN_PROVENANCE_DESCRIPTION = "Auto-detected variable from data source scan"
 # one it is deliberately NOT (``core.name_template``).
 _TOKEN_PATTERN = VARIABLE_TOKEN_PATTERN
 
-# The in-memory context map a generation run fills before any ``VariableValue``
-# row exists: ``(variable_id, event_id, field_definition_id)`` -> the payload
-# ``insert_variable_contexts`` will write. Named here, beside the four functions
-# that read and write it, because the merge pass now has to reconcile it too
-# (``_reconcile_pending_variable_contexts``) and three modules
-# spelling the raw tuple out by hand is how a key order drifts apart.
+# ``(variable_id, event_id, field_definition_id)``: the identity of one context.
 VariableContextKey = tuple[uuid.UUID, uuid.UUID, uuid.UUID]
-PendingVariableContexts = dict[VariableContextKey, dict[str, Any]]
+
+
+@dataclass
+class ContextFacts:
+    """What was observed for one variable in one event field.
+
+    The same shape whether it is a stored ``VariableValue`` row or an
+    observation of the current run.
+    """
+
+    source_column: str
+    value_kind: str
+    observed_count: int
+    values: list[str]
+    presence_rate: float | None = None
+    # Set by ``authored_token_observations``: the kind both sides of a
+    # value-drift comparison are canonicalized to.
+    canonical_kind: str | None = None
+
+    @classmethod
+    def of_row(cls, row: VariableValue) -> ContextFacts:
+        return cls(
+            source_column=row.source_column,
+            value_kind=row.value_kind,
+            observed_count=row.observed_count,
+            values=list(row.values or []),
+            presence_rate=row.presence_rate,
+        )
+
+    def write_to(self, row: VariableValue) -> None:
+        row.source_column = self.source_column
+        row.value_kind = self.value_kind
+        row.observed_count = self.observed_count
+        row.values = list(self.values)
+        row.presence_rate = self.presence_rate
+
+    def fold(
+        self, other: ContextFacts, *, cardinality_threshold: int, rescan: bool = False
+    ) -> ContextFacts:
+        """This context with ``other``'s observations added.
+
+        The union is counted before it is trimmed: ``values`` is what can be
+        shown, ``observed_count`` how many distinct values were seen. A ``low``
+        context promises the reader every value, so it is demoted past the
+        cardinality threshold, never at the sample cap.
+
+        ``rescan``: ``other`` is one run's window onto this stored context, not
+        a second context. A sampled JSON path always reads ``high``, so its kind
+        does not demote a stored enumeration; a window that saw no value changes
+        neither the list nor the kind; and a rate it measured replaces the old.
+        """
+        merged = sample_variable_values(
+            [*self.values, *other.values],
+            # ``low`` means "no cap" here.
+            VariableValueKind.low.value,
+        )
+        high = VariableValueKind.high.value
+        if rescan and self.values and not other.values:
+            is_high = self.value_kind == high
+        else:
+            is_high = (
+                len(merged) > cardinality_threshold
+                or self.value_kind == high
+                or (other.value_kind == high and not (rescan and self.values))
+            )
+        value_kind = high if is_high else VariableValueKind.low.value
+        rates = [rate for rate in (self.presence_rate, other.presence_rate) if rate is not None]
+        return ContextFacts(
+            source_column=self.source_column,
+            value_kind=value_kind,
+            observed_count=max(self.observed_count, other.observed_count, len(merged)),
+            values=sample_variable_values(merged, value_kind),
+            # The row counts behind two rates are gone, so two contexts keep the
+            # higher one: the path was carried at least that often.
+            presence_rate=(rates[-1] if rescan else max(rates)) if rates else None,
+        )
+
+
+PendingVariableContexts = dict[VariableContextKey, ContextFacts]
 
 
 class VariableIndex:
@@ -127,7 +200,7 @@ class VariableIndex:
         Every scan-side WRITER already skips these one at a time — creation,
         normalization, context recording — so the set is what a scan-side
         DELETER needs: no run can re-record a row it takes from an excluded
-        variable. Read by ``delete_variable_contexts_for_event_type``, which
+        variable. Read by ``sync_variable_contexts``, which
         decides per row rather than per token and so cannot ask ``resolve``.
 
         EVERY excluded variable the index was built from, not the excluded
@@ -214,251 +287,93 @@ def variable_observations(col_meta: dict[str, dict[str, Any]]) -> list[VariableO
     return observations
 
 
-def delete_variable_contexts_for_event_type(
+def sync_variable_contexts(
     session: Session,
     *,
     project_id: uuid.UUID,
     branch_id: uuid.UUID | None,
-    event_type_id: uuid.UUID,
-    contexts: dict[tuple[uuid.UUID, uuid.UUID, uuid.UUID], dict[str, Any]],
-    rewritten_fields: set[tuple[uuid.UUID, uuid.UUID]],
+    contexts: PendingVariableContexts,
+    rewritten_fields: Collection[tuple[uuid.UUID, uuid.UUID]],
     excluded_variable_ids: Collection[uuid.UUID],
-) -> None:
-    """Drop the contexts this run replaces or invalidated — never one it cannot restate.
+    cardinality_threshold: int,
+) -> int:
+    """Bring the stored contexts in line with what this run observed.
 
-    Two disjoint reasons to delete a row:
+    A stored row the run observed again is folded with the observation and
+    updated in place; ``contexts`` then holds the folded facts, which the drift
+    detectors read. A row the run did not restate is deleted only when its
+    ``(event, field)`` value was rewritten: the value may no longer name the
+    variable. Any other row is left alone.
 
-    * its ``(variable, event, field)`` key is in ``contexts``, so
-      ``insert_variable_contexts`` is about to re-add it and the old row has to
-      go first (``uq_variable_value_context``);
-    * this run REWROTE the field value the row describes AND the row's variable
-      is one this run is allowed to observe. A context means "this event field's
-      value references ``${variable}``", so it stops being true exactly when
-      ``_upsert_field_values`` changes (or newly writes) that ``(event, field)``
-      value — which is what ``rewritten_fields`` carries.
+    A row of an excluded variable outlives a rewrite. The run may not observe
+    that variable, so it could never write the row back, and excluding one is
+    itself what rewrites the field (its token stops being normalized).
 
-    Everything else is left alone. This used to delete every context for the
-    event type unconditionally, which also wiped rows the run had no opinion
-    about: values enriched by an earlier replay, and — the case that surfaced it
-    — a demo's seeded observed values hanging off authored field values the scan
-    is not allowed to touch, so the demo's very first scan emptied its own
-    "Variables & value drift" story. The scheduled metrics
-    path already merges into existing rows rather than replacing them
-    (``_merge_replay_variable_samples``); this brings the scan path in line.
+    A first observation is not held back from the drift detector: a variable
+    with a documented list reports the whole backlog as novel, which is what
+    documenting a list asks for.
 
-    ``excluded_variable_ids`` is the second arm's limit, and it is what makes the
-    two arms one rule: INVALIDATE only what you could state afresh. That held
-    implicitly while every row on a rewritten field was re-recorded by the same
-    run, so the second arm never needed to name the variable. It stopped holding
-    when excluding a variable became a tombstone instead of a purge:
-    ``record_variable_contexts`` skips an excluded variable, so its
-    rows reach ``insert_variable_contexts`` by no route at all, and a rewrite
-    here destroyed observations permanently — silently, inside the scan, which is
-    the deletion that change was supposed to have removed.
-
-    Excluding is also what CAUSES the rewrite, which is why no guard upstream
-    fixes this. ``normalize_variable_tokens`` stops resolving an excluded
-    variable's token, so the stored value reverts from the display name a
-    previous scan wrote (``${locale}``) to the raw path the planner emits
-    (``${payload.locale}``). Suppressing that rewrite would still not be enough:
-    this arm keys on ``(event, field)`` and never on the variable, so any other
-    reason the field's value changes — a new JSON path appearing beside the old
-    one — takes the excluded row with it just the same.
+    Returns how many rows were left holding a non-empty values list that is new
+    or changed; the scan publishes the sum as ``variable_values_written``.
     """
-    # Nothing was re-recorded and nothing was rewritten -> no row can be stale.
-    if not contexts and not rewritten_fields:
-        return
-
-    excluded = frozenset(excluded_variable_ids)
-
-    # A row can only be stale if BOTH its event and its field appear in one of
-    # the two key sets, so pre-filter on those in SQL. Both are necessary (not
-    # sufficient) conditions, which is why the exact tuple match still runs in
-    # Python below. Deliberately two single-column INs rather than one composite
-    # ``tuple_(...).in_(...)``: a composite IN would send 2-3 bind params per key
-    # and a large scan can carry tens of thousands of keys, which runs into
-    # PostgreSQL's 65535-parameter ceiling — these two stay one param per
-    # distinct id and prune the scan just as effectively.
-    candidate_events = {event_id for _, event_id, _ in contexts}
-    candidate_fields = {field_id for _, _, field_id in contexts}
-    candidate_events.update(event_id for event_id, _ in rewritten_fields)
-    candidate_fields.update(field_id for _, field_id in rewritten_fields)
-
-    event_ids = select(Event.id).where(
-        Event.project_id == project_id,
-        Event.event_type_id == event_type_id,
-        Event.id.in_(candidate_events),
-    )
-    if branch_id is not None:
-        event_ids = event_ids.where(Event.branch_id == branch_id)
-    # Only the four columns the staleness test reads — the previous version
-    # hydrated whole ``VariableValue`` entities just to look at their keys.
-    query = select(
-        VariableValue.id,
-        VariableValue.variable_id,
-        VariableValue.event_id,
-        VariableValue.field_definition_id,
-    ).where(
-        VariableValue.project_id == project_id,
-        VariableValue.event_id.in_(event_ids),
-        VariableValue.field_definition_id.in_(candidate_fields),
-    )
-    if branch_id is not None:
-        query = query.where(VariableValue.branch_id == branch_id)
-
-    stale_ids = [
-        row_id
-        for row_id, variable_id, event_id, field_definition_id in session.execute(query)
-        if (variable_id, event_id, field_definition_id) in contexts
-        or ((event_id, field_definition_id) in rewritten_fields and variable_id not in excluded)
-    ]
-    if not stale_ids:
-        return
-    session.execute(delete(VariableValue).where(VariableValue.id.in_(stale_ids)))
-
-
-def preserve_existing_variable_context_values(
-    session: Session,
-    *,
-    project_id: uuid.UUID,
-    branch_id: uuid.UUID | None,
-    contexts: dict[tuple[uuid.UUID, uuid.UUID, uuid.UUID], dict[str, Any]],
-    cardinality_threshold: int = 100,
-) -> dict[tuple[uuid.UUID, uuid.UUID, uuid.UUID], list[str]]:
-    """Fold every stored row into the planned context about to replace it.
-
-    Returns the stored ``values`` per context key, snapshotted before any
-    merging, so ``insert_variable_contexts`` can tell a rewrite that changed a
-    row from one that restored it byte-for-byte.
-    """
-    if not contexts:
-        return {}
-
-    variable_ids = {variable_id for variable_id, _, _ in contexts}
-    event_ids = {event_id for _, event_id, _ in contexts}
-    field_definition_ids = {field_id for _, _, field_id in contexts}
+    # Two single-column INs, not one composite: a composite sends a bind
+    # parameter per key part, and a large scan's keys would pass PostgreSQL's
+    # 65535-parameter limit. The exact match runs below.
+    event_ids = {key[1] for key in contexts} | {event_id for event_id, _ in rewritten_fields}
+    field_ids = {key[2] for key in contexts} | {field_id for _, field_id in rewritten_fields}
+    if not event_ids:
+        return 0
     query = select(VariableValue).where(
         VariableValue.project_id == project_id,
-        VariableValue.variable_id.in_(variable_ids),
         VariableValue.event_id.in_(event_ids),
-        VariableValue.field_definition_id.in_(field_definition_ids),
+        VariableValue.field_definition_id.in_(field_ids),
     )
     if branch_id is not None:
         query = query.where(VariableValue.branch_id == branch_id)
 
-    existing_contexts = session.execute(query).scalars().all()
-    prior_values: dict[tuple[uuid.UUID, uuid.UUID, uuid.UUID], list[str]] = {}
-    for existing in existing_contexts:
-        key = (existing.variable_id, existing.event_id, existing.field_definition_id)
-        context = contexts.get(key)
-        if context is None:
+    written = 0
+    stored_keys: set[VariableContextKey] = set()
+    stale_ids: list[uuid.UUID] = []
+    for row in session.execute(query).scalars():
+        key = (row.variable_id, row.event_id, row.field_definition_id)
+        observed = contexts.get(key)
+        if observed is None:
+            if key[1:] in rewritten_fields and row.variable_id not in excluded_variable_ids:
+                stale_ids.append(row.id)
             continue
+        stored_keys.add(key)
+        stored = ContextFacts.of_row(row)
+        folded = stored.fold(observed, cardinality_threshold=cardinality_threshold, rescan=True)
+        folded.source_column = observed.source_column
+        contexts[key] = folded
+        folded.write_to(row)
+        if folded.values and folded.values != stored.values:
+            written += 1
+    if stale_ids:
+        session.execute(delete(VariableValue).where(VariableValue.id.in_(stale_ids)))
 
-        if context.get("presence_rate") is None:
-            # A run that could not measure presence (a replay, rows without
-            # counts) keeps the last measurement rather than erasing it.
-            context["presence_rate"] = existing.presence_rate
-        context_values = list(context.get("values") or [])
-        existing_values = list(existing.values or [])
-        prior_values[key] = existing_values
-        if not context_values and existing_values:
-            context["values"] = sample_variable_values(existing_values, existing.value_kind)
-            # The KIND is restored with the values: a planned JSON-path
-            # observation is always ``high``, and letting it stand over a
-            # restored low enumeration would flip the row to high with its
-            # full list — after which the next merge trims it to the sample
-            # cap. Restoring both keeps the row exactly what it was.
-            context["value_kind"] = existing.value_kind
-
-        # A first observation IS reported as drift. That is the settled decision,
-        # not an omission. A stored ``observed_count`` of 0 means the values
-        # arriving now are the backlog — every value the path has ever carried
-        # surfacing at once because something finally sampled it — and a variable
-        # with a documented list reports the lot as novel. No guard here can tell
-        # that from a change: marking the context only defers the report by a tick
-        # (the row is then filled, so the sampler skips it, the observation
-        # arrives empty, and the restore above hands the detector exactly those
-        # values on the next run), and suppressing RESTORED values instead would
-        # silence replay-enriched ones, which reach the detector by no other
-        # route.
-        #
-        # No durable column rescues it either. ``first_observed_at`` decides
-        # nothing alone — "was the list documented before we looked" has to be
-        # compared against when ``allowed_values`` was written, and ``Variable``
-        # carries no timestamps at all (``VariableValue`` and the event overrides
-        # do); adding them would still not answer it, because a row timestamp
-        # moves when a description is edited and the question is about one
-        # column. A baseline BOOLEAN is the in-memory marker made durable:
-        # cleared on the second observation it defers by that same tick, and
-        # never cleared it silences genuinely new values arriving later on this
-        # row — strictly worse than reporting the backlog. Only a stored copy of
-        # the values present at the first observation could exempt a backlog and
-        # still report a later arrival, and it silences the case that must not be
-        # silenced: documenting a list on day 30 is exactly a request to hear
-        # about everything already observed outside it, which a baseline written
-        # on day 1 buries. Only the detector knows whether a contract existed when
-        # the values were seen, and it reads these rows without ever writing them.
-        #
-        # So the backlog surfaces, and the variables guide tells operators to
-        # expect a batch the first time they document a list.
-
-        if context_values and existing_values:
-            # A non-empty payload is a WINDOW, not a census: the rotating
-            # sampler reads 1-3h of traffic, so a stored value absent from the
-            # window is still real. Replacing the list with the window dropped
-            # one historical value per context per scheduled cycle on
-            # production (2026-08-31); union instead, existing values first so
-            # the stored order — and the chips rendered from it — stays
-            # stable. Same order as ``_extend_unique_values`` on the metrics
-            # sink, this write path's sibling.
-            merged = sample_variable_values(
-                # ``low`` means "no cap" here: the union has to be measured
-                # before any trimming, like ``distinct_seen`` on the sink.
-                [*existing_values, *context_values],
-                VariableValueKind.low.value,
-            )
-            distinct_seen = len(merged)
-            # The demotion bound is the cardinality THRESHOLD, not the sample
-            # cap: a low row is an exact enumeration and legitimately holds up
-            # to the threshold's worth of values untrimmed — the replay sink
-            # (generation.py's low branch) spells out why trimming it to the
-            # sample cap makes the "All values" badge lie. Demoting at the cap
-            # here rewrote every 21..100-value enumeration as a 20-value
-            # sample on its first rescan. Decided BEFORE any trim, because
-            # ``sample_variable_values`` trims only high rows.
-            if (
-                distinct_seen > cardinality_threshold
-                or existing.value_kind == VariableValueKind.high.value
-            ):
-                context["value_kind"] = VariableValueKind.high.value
-            else:
-                # The union of two observed-value sets below the threshold is
-                # still an exact enumeration, whatever the incoming side
-                # claimed: a sampled JSON-path observation always arrives
-                # ``high`` (event_plan plans it that way), and inheriting that
-                # kind here would trim a stored low enumeration to the sample
-                # cap — the destruction this arm exists to remove, back
-                # through the side door. The replay sink keeps low the same
-                # way.
-                context["value_kind"] = VariableValueKind.low.value
-            context["values"] = sample_variable_values(merged, context["value_kind"])
-            context["observed_count"] = max(
-                int(context.get("observed_count") or 0),
-                distinct_seen,
-            )
-
-        context["observed_count"] = max(
-            int(context.get("observed_count") or 0),
-            existing.observed_count,
-            len(context.get("values") or []),
+    for key, facts in contexts.items():
+        if key in stored_keys:
+            continue
+        variable_id, event_id, field_definition_id = key
+        row = VariableValue(
+            id=uuid.uuid4(),
+            project_id=project_id,
+            variable_id=variable_id,
+            event_id=event_id,
+            field_definition_id=field_definition_id,
         )
-        if existing.value_kind == VariableValueKind.high.value:
-            context["value_kind"] = VariableValueKind.high.value
-    return prior_values
+        if branch_id is not None:
+            row.branch_id = branch_id
+        facts.write_to(row)
+        session.add(row)
+        if facts.values:
+            written += 1
+    return written
 
 
 def record_variable_contexts(
-    contexts: dict[tuple[uuid.UUID, uuid.UUID, uuid.UUID], dict[str, Any]],
+    contexts: PendingVariableContexts,
     *,
     event: Event,
     field_values: Sequence[tuple[uuid.UUID, str, str]],
@@ -492,27 +407,20 @@ def record_variable_contexts(
             key = (variable.id, event.id, field_definition_id)
             existing = contexts.get(key)
             if existing is None:
-                contexts[key] = {
-                    "variable_id": variable.id,
-                    "event_id": event.id,
-                    "field_definition_id": field_definition_id,
-                    "source_column": observation.source_column,
-                    "value_kind": observation.value_kind,
-                    "observed_count": observation.observed_count,
-                    "values": list(observation.values),
-                    "presence_rate": presence.get(observation.name),
-                }
+                contexts[key] = ContextFacts(
+                    source_column=observation.source_column,
+                    value_kind=observation.value_kind,
+                    observed_count=observation.observed_count,
+                    values=list(observation.values),
+                    presence_rate=presence.get(observation.name),
+                )
                 continue
 
-            existing["observed_count"] = max(
-                int(existing["observed_count"]),
-                observation.observed_count,
-            )
+            existing.observed_count = max(existing.observed_count, observation.observed_count)
             if observation.value_kind == VariableValueKind.high.value:
-                existing["value_kind"] = VariableValueKind.high.value
-            existing["values"] = sample_variable_values(
-                [*existing["values"], *observation.values],
-                existing["value_kind"],
+                existing.value_kind = VariableValueKind.high.value
+            existing.values = sample_variable_values(
+                [*existing.values, *observation.values], existing.value_kind
             )
 
 
@@ -539,7 +447,7 @@ def authored_token_observations(
     The result feeds value-drift detection ONLY. It is not written as
     ``VariableValue`` contexts: those are the variable detector's record, and a
     curated context hanging off an authored value must keep exactly the values
-    it was given (``delete_variable_contexts_for_event_type``). The run's field
+    it was given. The run's field
     observations already carry the per-field distribution.
 
     Only a value that is EXACTLY one token counts — ``promo_${product_id}``
@@ -552,7 +460,7 @@ def authored_token_observations(
     stores the novel values themselves and an alert quotes them, and a field
     someone flagged as PII or a secret must not have its raw values copied out
     to either. Each context carries ``canonical_kind`` — the field's type when
-    it is ``number`` or ``boolean`` — because the scan formats a warehouse
+    it is ``number`` or ``boolean``, else the variable's — because the scan formats a warehouse
     value as Python prints it (``True``, ``10.00``) while an author documents
     ``true`` or ``10``; the drift detector compares both sides in that kind's
     canonical spelling (``canonical_value``).
@@ -591,27 +499,19 @@ def authored_token_observations(
                 if len(observed) <= cardinality_threshold
                 else VariableValueKind.high.value
             )
-            observations[(variable.id, event.id, field_value.field_definition_id)] = {
-                "variable_id": variable.id,
-                "event_id": event.id,
-                "field_definition_id": field_value.field_definition_id,
-                "source_column": seen_key[1],
-                "value_kind": value_kind,
-                "observed_count": len(observed),
-                "values": sample_variable_values(observed, value_kind),
-                "presence_rate": None,
-                "canonical_kind": (
-                    field_definition.field_type
-                    if field_definition.field_type in _CANONICAL_FIELD_KINDS
-                    else None
-                ),
-            }
+            kinds = (field_definition.field_type, variable.variable_type)
+            observations[(variable.id, event.id, field_value.field_definition_id)] = ContextFacts(
+                source_column=seen_key[1],
+                value_kind=value_kind,
+                observed_count=len(observed),
+                values=sample_variable_values(observed, value_kind),
+                canonical_kind=next((kind for kind in kinds if kind in _CANONICAL_KINDS), None),
+            )
     return observations
 
 
-#: The field types whose observed values ``authored_token_observations`` marks
-#: for canonical comparison.
-_CANONICAL_FIELD_KINDS = frozenset({FieldDefinitionType.number, FieldDefinitionType.boolean})
+#: The field and variable types whose values are compared in canonical spelling.
+_CANONICAL_KINDS = frozenset({"number", "boolean"})
 
 
 def without_sensitive_fields(
@@ -631,48 +531,6 @@ def without_sensitive_fields(
         if (definition := field_definitions.get(key[2])) is None
         or definition.sensitivity == Sensitivity.none
     }
-
-
-def insert_variable_contexts(
-    session: Session,
-    *,
-    project_id: uuid.UUID,
-    branch_id: uuid.UUID | None,
-    contexts: dict[tuple[uuid.UUID, uuid.UUID, uuid.UUID], dict[str, Any]],
-    prior_values: Mapping[tuple[uuid.UUID, uuid.UUID, uuid.UUID], list[str]] | None = None,
-) -> int:
-    """Write one row per planned context; count the writes a reader can see.
-
-    The return value is the number of rows this call left holding a NON-EMPTY
-    values list that is new or changed — a row restored to exactly its stored
-    values does not count, and neither does one created empty. ``prior_values``
-    is the pre-merge snapshot ``preserve_existing_variable_context_values``
-    took of the rows this run deletes and re-inserts; without it every insert
-    looks new. The semantics are a pinned contract: the scan task publishes
-    the sum in ``result_summary`` under ``variable_values_written``.
-    """
-    prior = prior_values or {}
-    variable_values_written = 0
-    for key, context in contexts.items():
-        payload = {
-            "id": uuid.uuid4(),
-            "project_id": project_id,
-            "variable_id": context["variable_id"],
-            "event_id": context["event_id"],
-            "field_definition_id": context["field_definition_id"],
-            "source_column": context["source_column"],
-            "value_kind": context["value_kind"],
-            "observed_count": context["observed_count"],
-            "values": context["values"],
-            "presence_rate": context.get("presence_rate"),
-        }
-        if branch_id is not None:
-            payload["branch_id"] = branch_id
-        session.add(VariableValue(**payload))
-        values = list(context["values"] or [])
-        if values and values != prior.get(key):
-            variable_values_written += 1
-    return variable_values_written
 
 
 _NAME_CLEAN_PATTERN = re.compile(r"[^a-z0-9_]+")

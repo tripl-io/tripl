@@ -25,6 +25,7 @@ from tripl.config import settings
 from tripl.core.bucketing import floor_to_bucket, to_utc
 from tripl.core.collection_progress import collection_progress_to
 from tripl.core.intervals import get_interval
+from tripl.jobs.catalog import CHECK_METRIC_DEFINITIONS_DUE, CHECK_METRICS_DUE
 from tripl.models.data_source import DataSource, DBType
 from tripl.models.domain_enums import (
     DemoHistoryStatus,
@@ -332,7 +333,7 @@ _DISPATCH_ADVISORY_LOCK_KEY = 4_021_968_017
 _METRIC_DEFINITION_DISPATCH_ADVISORY_LOCK_KEY = 4_021_968_018
 
 
-@worker_task(name="tripl.worker.tasks.metrics.check_metrics_due", lane="fast")
+@worker_task(CHECK_METRICS_DUE)
 def check_metrics_due() -> dict[str, int]:
     """Check which scan configs are due for metrics collection and dispatch tasks."""
     session = _get_sync_session()
@@ -583,7 +584,7 @@ def _sweep_stalled_history_fills(session: Session, *, now: datetime) -> None:
         except Exception:
             # The next tick, one stall period on, tries again.
             logger.warning(
-                "demo.history_fill.requeue_failed project_id=%s error=broker_unavailable",
+                "demo.history_fill.requeue_failed project_id=%s error=enqueue_failed",
                 project_id,
                 exc_info=True,
             )
@@ -804,7 +805,7 @@ def _demo_projects_held(
     }
 
 
-@worker_task(name="tripl.worker.tasks.metrics.check_metric_definitions_due", lane="fast")
+@worker_task(CHECK_METRIC_DEFINITIONS_DUE)
 def check_metric_definitions_due() -> dict[str, int]:
     """Dispatch ``collect_metric_definitions`` for every active metric that is due.
 

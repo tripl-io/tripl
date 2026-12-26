@@ -16,7 +16,7 @@ from sqlalchemy import func, select
 
 from tripl.config import REGISTRATION_DISABLED, settings
 from tripl.models.user import User
-from tripl.services import google_login_service
+from tripl.services import instance_login
 from tripl.services.oidc import idp_http
 from tripl.services.oidc.id_tokens import IdTokenClaims
 from tripl.tests._tenancy import use_public_demo
@@ -25,7 +25,7 @@ from tripl.tests.conftest import TestSessionLocal
 START = "/api/v1/auth/google/start"
 CALLBACK = "/api/v1/auth/google/callback"
 DISCOVERY = idp_http.Discovery(
-    issuer=google_login_service.GOOGLE_ISSUER,
+    issuer=instance_login.GOOGLE_ISSUER,
     authorization_endpoint="https://accounts.google.com/o/oauth2/v2/auth",
     token_endpoint="https://oauth2.googleapis.com/token",
     jwks_uri="https://www.googleapis.com/oauth2/v3/certs",
@@ -33,7 +33,7 @@ DISCOVERY = idp_http.Discovery(
     id_token_signing_algs=("RS256",),
 )
 VISITOR = IdTokenClaims(
-    issuer=google_login_service.GOOGLE_ISSUER,
+    issuer=instance_login.GOOGLE_ISSUER,
     subject="g-1",
     email="visitor@gmail.com",
     email_verified=True,
@@ -47,7 +47,7 @@ class Google:
     def __init__(self) -> None:
         self.claims = VISITOR
 
-    def authenticate(self, **_kwargs: object) -> IdTokenClaims:
+    def authenticate(self, _provider: object, **_kwargs: object) -> IdTokenClaims:
         return self.claims
 
 
@@ -57,7 +57,7 @@ def google(monkeypatch: pytest.MonkeyPatch) -> Google:
     monkeypatch.setattr(settings, "google_client_secret", "secret-1")
     monkeypatch.setattr(idp_http, "fetch_discovery", lambda _issuer: DISCOVERY)
     fake = Google()
-    monkeypatch.setattr(google_login_service, "_authenticate", fake.authenticate)
+    monkeypatch.setattr(instance_login, "authenticate", fake.authenticate)
     return fake
 
 

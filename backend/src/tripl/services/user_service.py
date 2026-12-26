@@ -30,6 +30,7 @@ from tripl.models.user import User
 from tripl.schemas.auth import UserListItem
 from tripl.services import auth_service, invitation_service
 from tripl.services.domain_errors import DomainError
+from tripl.services.project_access import ORG_ROLE_RANK
 
 # The roster routes (``GET /users`` and ``GET /orgs/{org}/members``) answer a
 # bare array, one page of ``limit`` rows at a time, with no total. A client that
@@ -161,7 +162,7 @@ async def update_org_role(
 
     membership.role = new_role
     dropped = 0
-    if _outranks(old_role, new_role):
+    if ORG_ROLE_RANK[old_role] > ORG_ROLE_RANK[new_role]:
         dropped = await invitation_service.drop_pending_invitations(
             session, org_id, invited_by_user_id=user_id, above_role=OrganizationRole(new_role)
         )
@@ -170,17 +171,6 @@ async def update_org_role(
         await extensions.on_owner_demoted(session, org_id, user_id)
     await session.flush()
     return _item(target, new_role), old_role, dropped
-
-
-_RANK = {
-    OrganizationRole.member.value: 0,
-    OrganizationRole.admin.value: 1,
-    OrganizationRole.owner.value: 2,
-}
-
-
-def _outranks(role: str, other: str) -> bool:
-    return _RANK[role] > _RANK[other]
 
 
 async def org_role(session: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID) -> str | None:

@@ -28,7 +28,7 @@ from tripl.models.subscription import Subscription, SubscriptionEntityType, Subs
 from tripl.models.user import User
 from tripl.services import _docs_store as docs_store
 from tripl.services.demo.builders.catalog import REVENUE_METRIC_NAME
-from tripl.services.demo.scenario import DemoContext
+from tripl.services.demo.context import DemoContext
 from tripl.services.docs_frontmatter import parse_frontmatter
 
 #: Two events whose names differ by one word and mean opposite things.

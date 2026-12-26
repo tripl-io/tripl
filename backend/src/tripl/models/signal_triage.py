@@ -6,7 +6,7 @@ from datetime import datetime
 from sqlalchemy import CheckConstraint, ForeignKey, Index, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from tripl.models.base import Base, TimestampMixin, UtcDateTime, UUIDMixin
+from tripl.models.base import Base, TimestampMixin, UUIDMixin
 from tripl.models.domain_enums import MetricScopeType, SignalExpectedReason, SignalTriageAction
 from tripl.models.enum_types import db_enum
 
@@ -93,9 +93,9 @@ class SignalTriage(UUIDMixin, TimestampMixin, Base):
     scope_ref: Mapped[str] = mapped_column(String(64))
     action: Mapped[str] = mapped_column(db_enum(SignalTriageAction, "signal_triage_action"))
     # The signal's bucket for ``acknowledged`` / ``expected``; NULL for ``muted``.
-    bucket: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    bucket: Mapped[datetime | None] = mapped_column(nullable=True)
     # ``muted`` only: when the mute lapses. NULL means until unmuted.
-    muted_until: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    muted_until: Mapped[datetime | None] = mapped_column(nullable=True)
     # Verdict rows only: the optional free-text note. On ``expected`` it is also
     # written to the chart annotation.
     note: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 import tripl.worker.app  # noqa: F401  (import-order side effect, see test_property_drift_alerts)
+from tripl.core.analyzers._event_generator_variables import ContextFacts
 from tripl.core.property_drift import (
     TYPE_CHANGE_CLEAR_GRACE,
     detect_event_property_drifts,
@@ -35,6 +36,12 @@ from tripl.worker.tasks.notification_producers import _property_drift_drafts
 
 T0 = datetime(2026, 12, 1, tzinfo=UTC)
 KINDS = ["missing_required", "new_property", "type_change"]
+
+
+def _presence(rate: float) -> ContextFacts:
+    return ContextFacts(
+        source_column="", value_kind="high", observed_count=0, values=[], presence_rate=rate
+    )
 
 
 @dataclass
@@ -62,12 +69,10 @@ class _World:
         else:
             missing = found and kind == "missing_required"
             contexts = {
-                (self.listed.id, self.event.id, uuid.uuid4()): {
-                    "presence_rate": 0.5 if missing else 1.0
-                }
+                (self.listed.id, self.event.id, uuid.uuid4()): _presence(0.5 if missing else 1.0)
             }
             if found and kind == "new_property":
-                contexts[(self.unlisted.id, self.event.id, uuid.uuid4())] = {"presence_rate": 0.4}
+                contexts[(self.unlisted.id, self.event.id, uuid.uuid4())] = _presence(0.4)
             detect_event_property_drifts(
                 self.session,
                 project_id=scan.project_id,

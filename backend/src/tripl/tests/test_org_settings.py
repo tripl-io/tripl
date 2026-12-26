@@ -242,7 +242,9 @@ def test_llm_service_refuses_a_private_org_host_at_use_time(
     assert config.host_guard is True
     posted: list[str] = []
     monkeypatch.setattr(
-        llm_service, "_post_chat_completions", lambda url, *_a: (posted.append(url), None)[1]
+        llm_service,
+        "_post_chat_completions",
+        lambda url, *_a, **_kw: (posted.append(url), None)[1],
     )
     assert llm_service.complete("s", "u", config=config) is None
     assert posted == []
@@ -255,7 +257,7 @@ def test_self_hosted_operator_hosts_may_be_private(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(
         llm_service,
         "_post_chat_completions",
-        lambda *_a: ('{"choices": [{"message": {"content": "ok"}}]}', None),
+        lambda *_a, **_kw: ('{"choices": [{"message": {"content": "ok"}}]}', None),
     )
     assert llm_service.complete("s", "u", config=config) == "ok"
 

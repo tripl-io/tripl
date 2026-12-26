@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.models.doc_file import DocFile, DocLink
 from tripl.models.project import Project
 from tripl.services._search_documents import BuiltDocument, _join, _spaced_identifiers
+from tripl.services.docs_access import any_scope_filter
 from tripl.services.docs_frontmatter import split_frontmatter
 from tripl.services.docs_links import ID_KINDS, rewrite_links_as_text
 from tripl.services.project_links import legacy_project_path
@@ -22,8 +23,6 @@ from tripl.services.project_links import legacy_project_path
 #: How much of a note's body is indexed. The embed text is capped separately
 #: (``EMBED_TEXT_MAX_CHARS``); this keeps the stored tsvector bounded too.
 DOC_BODY_MAX_CHARS = 20_000
-
-_SCOPE_LABEL = {"project": "Project notes", "organization": "Organization notes"}
 
 
 def _body(content: str) -> str:
@@ -34,18 +33,13 @@ def _body(content: str) -> str:
 async def build_doc_documents(
     session: AsyncSession, project_id: uuid.UUID, slug: str
 ) -> list[BuiltDocument]:
-    organization_id = await session.scalar(
-        select(Project.organization_id).where(Project.id == project_id)
-    )
-    scope_clause = (
-        or_(DocFile.project_id == project_id, DocFile.organization_id == organization_id)
-        if organization_id is not None
-        else DocFile.project_id == project_id
-    )
+    project = await session.get(Project, project_id)
+    if project is None:
+        return []
     docs = list(
         await session.scalars(
             select(DocFile)
-            .where(scope_clause)
+            .where(any_scope_filter(project))
             .order_by(DocFile.organization_id.is_not(None), DocFile.path_key)
         )
     )
@@ -67,7 +61,6 @@ async def build_doc_documents(
 
     documents: list[BuiltDocument] = []
     for doc in docs:
-        scope = "project" if doc.project_id is not None else "organization"
         segments = [
             segment[:-3] if segment.lower().endswith(".md") else segment
             for segment in doc.path.split("/")
@@ -78,7 +71,7 @@ async def build_doc_documents(
                 entity_id=doc.id,
                 parent_event_id=None,
                 title=doc.title,
-                subtitle=f"{_SCOPE_LABEL[scope]} · {doc.path}",
+                subtitle=doc.location,
                 description=doc.description,
                 body=_body(doc.content),
                 keywords=_join(
@@ -90,7 +83,7 @@ async def build_doc_documents(
                         doc.audience,
                     ]
                 ),
-                route_path=legacy_project_path(slug, f"/docs/{scope}/{doc.path}"),
+                route_path=legacy_project_path(slug, f"/docs/{doc.scope}/{doc.path}"),
             )
         )
     return documents

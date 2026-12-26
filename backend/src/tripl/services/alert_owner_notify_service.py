@@ -45,17 +45,14 @@ from tripl.models.alert_owner_notification import (
     AlertOwnerNotificationSource,
     AlertOwnerNotificationStatus,
 )
-from tripl.models.domain_enums import MetricScopeType
-from tripl.models.event import Event
-from tripl.models.event_type import EventType
 from tripl.models.metric_anomaly import MetricAnomaly
-from tripl.models.metric_definition import MetricDefinition
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.models.user import User
 from tripl.schemas.alert_owner import NotifyOwnersResponse
 from tripl.schemas.event_metric import SignalTriageScope
 from tripl.services import alert_owner_routing, app_settings_service
+from tripl.services.annotation_scope_names import PROJECT_TOTAL_NAME, resolve_scope_names
 from tripl.services.anomaly_attribution_service import _anomaly_in_project
 from tripl.services.project_lookup import resolve_project
 
@@ -87,7 +84,11 @@ def _items_text(
     ``scan_config_ids`` is each item's scan, in step with ``items``: it says how
     long the item's bucket is.
     """
-    from tripl.worker.tasks.alerts_messages import _build_items_text, resolve_bucket_intervals
+    from tripl.worker.tasks.alerts_messages import (
+        ItemFacts,
+        _build_items_text,
+        resolve_bucket_intervals,
+    )
 
     by_scan: dict[uuid.UUID | None, list[AlertDeliveryItem]] = {}
     for item, scan_config_id in zip(items, scan_config_ids, strict=True):
@@ -102,9 +103,10 @@ def _items_text(
         message_format=ALERT_MESSAGE_FORMAT_PLAIN,
         # The defaults, picked per item: a drift has its own.
         items_template=None,
-        session=None,
+        facts={
+            item_id: ItemFacts(bucket_interval=interval) for item_id, interval in intervals.items()
+        },
         clock=clock,
-        bucket_intervals=intervals,
     )
     return f"Times are in {clock.zone.key}.\n{text}"
 
@@ -313,27 +315,6 @@ async def notify_incident_owners(
     return ManualNotifyResult(project=project, response=response, target_name=latest.scope_name)
 
 
-async def _scope_name(session: AsyncSession, anomaly: MetricAnomaly) -> str:
-    scope_type = str(anomaly.scope_type)
-    name: str | None = None
-    if scope_type == MetricScopeType.event.value and anomaly.event_id is not None:
-        name = await session.scalar(select(Event.name).where(Event.id == anomaly.event_id))
-    elif scope_type == MetricScopeType.event_type.value and anomaly.event_type_id is not None:
-        name = await session.scalar(
-            select(EventType.display_name).where(EventType.id == anomaly.event_type_id)
-        )
-    elif scope_type == MetricScopeType.metric.value:
-        try:
-            metric_id = uuid.UUID(anomaly.scope_ref)
-        except ValueError:
-            metric_id = None
-        if metric_id is not None:
-            name = await session.scalar(
-                select(MetricDefinition.display_name).where(MetricDefinition.id == metric_id)
-            )
-    return trim_scope_name(name or f"{scope_type} {anomaly.scope_ref}")
-
-
 async def notify_signal_owners(
     session: AsyncSession,
     slug: str,
@@ -361,7 +342,11 @@ async def notify_signal_owners(
     if anomaly is None:
         raise HTTPException(status_code=404, detail="Signal not found")
 
-    scope_name = await _scope_name(session, anomaly)
+    scope = (str(anomaly.scope_type), anomaly.scope_ref)
+    names = await resolve_scope_names(
+        session, project.id, [scope], project_total_label=PROJECT_TOTAL_NAME
+    )
+    scope_name = trim_scope_name(names.get(scope) or " ".join(scope))
     # A transient item, never added to the session: it exists only so the
     # email lists the signal in the same line format a delivery's items use.
     line_item = AlertDeliveryItem(

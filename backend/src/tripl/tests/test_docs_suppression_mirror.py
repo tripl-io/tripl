@@ -1,6 +1,6 @@
 """Guard the troubleshooting docs against drifting from the suppression rule.
 
-``_SUPPRESSING_INBOX_STATUSES`` decides which inbox decisions stop a delivery,
+``SILENCING_INBOX_STATUSES`` decides which inbox decisions stop a delivery,
 and two troubleshooting checklists MIRROR it in prose: the "Alerts never fire"
 item in ``website/docs/use/troubleshooting.md`` and the "My alert never fired"
 note in ``website/docs/use/user-guide.md``. Both exist to answer "the rule is on,
@@ -33,7 +33,7 @@ from pathlib import Path
 
 import pytest
 
-from tripl.worker.tasks.metrics.dispatch import _SUPPRESSING_INBOX_STATUSES
+from tripl.services.alerting.guards import SILENCING_INBOX_STATUSES
 
 # tests -> tripl -> src -> backend -> repository root.
 _REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -80,12 +80,12 @@ def test_the_silence_checklist_names_every_suppressing_status(path: Path, anchor
     # enum.
     missing = [
         status
-        for status in _SUPPRESSING_INBOX_STATUSES
+        for status in SILENCING_INBOX_STATUSES
         if status not in section and status.replace("_", " ") not in section
     ]
     assert not missing, (
         f"{path.relative_to(_REPO_ROOT)} section {anchor!r} does not mention "
-        f"{missing} — every status in _SUPPRESSING_INBOX_STATUSES stops deliveries, "
+        f"{missing} — every status in SILENCING_INBOX_STATUSES stops deliveries, "
         "so a reader whose alerts are silenced by one cannot diagnose it here "
         ". Add it, or explain why it belongs somewhere else."
     )
@@ -104,7 +104,7 @@ def test_the_canonical_explanation_covers_the_same_statuses() -> None:
     ).lower()
     missing = [
         status
-        for status in _SUPPRESSING_INBOX_STATUSES
+        for status in SILENCING_INBOX_STATUSES
         if status not in section and status.replace("_", " ") not in section
     ]
     assert not missing, (

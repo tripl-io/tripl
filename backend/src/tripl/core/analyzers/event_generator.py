@@ -10,13 +10,14 @@ Implementation is split across five sibling modules:
   would produce, and under which names. Shared verbatim with the dry-run so a
   preview cannot drift from what a real run does
 * ``_event_identity``             — one event per scan identity: the load
-  order, the adoption rule and the race-safe insert, shared with the merge pass
+  order, the adoption rule and the race-safe insert, shared with Apply groups
 * ``_event_generator_lock``       — the per-project lock every catalog writer takes
 * ``_event_generator_variables``  — variable detection, creation, context ops
-* ``_event_generator_merge``      — grouping rules, merge/consolidation logic
+* ``_event_generator_merge``      — grouping rules, and the Apply groups merge
+  of events the catalog already holds, which a scan never runs
 
 What is left here is exactly the part that needs a ``Session``: turning the plan
-into rows, ensuring variables exist, recording variable contexts, and merging.
+into rows, ensuring variables exist and recording variable contexts.
 """
 
 from __future__ import annotations
@@ -37,42 +38,15 @@ from tripl.core.analyzers._event_field_observations import (
     tally_value,
 )
 from tripl.core.analyzers._event_generator_lock import lock_project_catalog
-from tripl.core.analyzers._event_generator_merge import (
-    EventGroupMatch,
-    _merge_existing_grouped_events,
-    apply_event_group_rules,
-    merge_existing_events_for_group_rules,
-)
 from tripl.core.analyzers._event_generator_variables import (
     PendingVariableContexts,
-    VariableObservation,
-)
-from tripl.core.analyzers._event_generator_variables import (
-    authored_token_observations as _authored_token_observations,
-)
-from tripl.core.analyzers._event_generator_variables import (
-    build_variable_index as _build_variable_index,
-)
-from tripl.core.analyzers._event_generator_variables import (
-    delete_variable_contexts_for_event_type as _delete_variable_contexts_for_event_type,
-)
-from tripl.core.analyzers._event_generator_variables import (
-    ensure_variable as _ensure_variable,
-)
-from tripl.core.analyzers._event_generator_variables import (
-    insert_variable_contexts as _insert_variable_contexts,
-)
-from tripl.core.analyzers._event_generator_variables import (
-    normalize_variable_tokens as _normalize_variable_tokens,
-)
-from tripl.core.analyzers._event_generator_variables import (
-    preserve_existing_variable_context_values as _preserve_existing_variable_context_values,
-)
-from tripl.core.analyzers._event_generator_variables import (
-    record_variable_contexts as _record_variable_contexts,
-)
-from tripl.core.analyzers._event_generator_variables import (
-    without_sensitive_fields as _without_sensitive_fields,
+    authored_token_observations,
+    build_variable_index,
+    ensure_variable,
+    normalize_variable_tokens,
+    record_variable_contexts,
+    sync_variable_contexts,
+    without_sensitive_fields,
 )
 from tripl.core.analyzers._event_identity import (
     index_events_by_identity,
@@ -81,27 +55,9 @@ from tripl.core.analyzers._event_identity import (
 )
 from tripl.core.analyzers._json_object_properties import documented_json_paths
 from tripl.core.analyzers._json_property_union import fold_json_properties
-from tripl.core.analyzers._variable_value_drift import (
-    detect_variable_value_drifts as _detect_variable_value_drifts,
-)
+from tripl.core.analyzers._variable_value_drift import detect_variable_value_drifts
 from tripl.core.analyzers.cardinality import BreakdownAnalysis
-from tripl.core.analyzers.event_plan import (
-    _NAME_FORMAT_ERROR_BUDGET,
-    DEFAULT_MAX_EVENTS,
-    EventPlan,
-    PlannedEvent,
-    VariableNeed,
-    _apply_name_format,
-    _format_value,
-    event_name_format_columns,
-    json_name_format_keys,
-    name_format_base_columns,
-    plan_column_meta,
-    plan_events,
-    raw_values_from_row,
-    render_default_event_name,
-    truncate_event_name,
-)
+from tripl.core.analyzers.event_plan import DEFAULT_MAX_EVENTS, PlannedEvent, plan_events
 from tripl.core.name_template import variable_tokens
 from tripl.core.property_drift import detect_event_property_drifts
 from tripl.models.event import Event, EventStatus
@@ -110,41 +66,6 @@ from tripl.models.field_definition import FieldDefinition
 
 logger = logging.getLogger(__name__)
 
-VARIABLE_VALUE_SAMPLE_LIMIT = 20
-
-# Re-export public names that callers import directly from this module.
-#
-# ``_apply_name_format`` / ``_format_value`` / ``_NAME_FORMAT_ERROR_BUDGET`` now
-# live in ``event_plan`` (they are pure and the planner needs them), but
-# ``worker.tasks.metrics.metric_rows`` and ``test_name_format_errors`` import
-# them from here. Re-binding keeps those imports working and keeps ONE
-# definition, which is the whole point of the split.
-__all__ = [
-    "DEFAULT_MAX_EVENTS",
-    "EventGroupMatch",
-    "EventPlan",
-    "GenerationResult",
-    "PlannedEvent",
-    "VariableNeed",
-    "VariableObservation",
-    "_NAME_FORMAT_ERROR_BUDGET",
-    "_apply_name_format",
-    "_ensure_variable",
-    "_format_value",
-    "apply_event_group_rules",
-    "event_name_format_columns",
-    "generate_events",
-    "json_name_format_keys",
-    "lock_project_catalog",
-    "merge_existing_events_for_group_rules",
-    "name_format_base_columns",
-    "plan_column_meta",
-    "plan_events",
-    "raw_values_from_row",
-    "render_default_event_name",
-    "truncate_event_name",
-]
-
 
 @dataclass
 class GenerationResult:
@@ -152,7 +73,6 @@ class GenerationResult:
     events_created: int = 0
     events_skipped: int = 0
     events_grouped: int = 0
-    events_merged: int = 0
     # Identities the warehouse sent that no catalog event answers to, left out
     # of the catalog because the scan config sends unplanned events to the
     # reconciliation inbox instead (``ScanConfig.auto_create_events`` off). The
@@ -229,14 +149,14 @@ def generate_events(
     lock_project_catalog(session, project_id)
     # The scan writes to the project's main branch (Variable inserts default
     # ``branch_id`` to it); resolve it once so variable existence checks are
-    # scoped to the same branch (see ``_ensure_variable``). Variable uniqueness
+    # scoped to the same branch (see ``ensure_variable``). Variable uniqueness
     # is per branch, so a working branch may hold a same-named row; an unscoped
     # lookup would find both and raise ``MultipleResultsFound``.
     main_branch_id = plan_scope.main_branch_id(session, project_id)
     # One token→variable index for the whole run: scan adoption (by name,
     # source_name or user-editable binding), context attribution and token
     # normalization all resolve through it.
-    variable_index = _build_variable_index(session, project_id=project_id, branch_id=main_branch_id)
+    variable_index = build_variable_index(session, project_id=project_id, branch_id=main_branch_id)
 
     plan = plan_events(
         analysis,
@@ -279,8 +199,7 @@ def generate_events(
     # moved the frozen twin of each to an identity no scan derives. What the
     # order still decides is which of several rows with NO identity and one
     # shared name gets to adopt it. The order and the adoption rule live in
-    # ``_event_identity``, shared with the group-rule pass, which used to adopt
-    # every NULL row and could write the very collision the constraint forbids.
+    # ``_event_identity``, shared with Apply groups.
     existing_events_list = (
         session.execute(existing_events_query.order_by(*scan_identity_winner_order()))
         .scalars()
@@ -308,10 +227,10 @@ def generate_events(
         variables_needed = [need for need in variables_needed if need.name in kept_tokens]
 
     # Hoisted out of the column loop by the plan/persist split, in first-seen
-    # order — ``_ensure_variable`` creates a variable with the FIRST type it is
+    # order — ``ensure_variable`` creates a variable with the FIRST type it is
     # asked for and registers it on the index, so the order is behaviour.
     for need in variables_needed:
-        result.variables_created += _ensure_variable(
+        result.variables_created += ensure_variable(
             session,
             project_id,
             need.name,
@@ -329,11 +248,6 @@ def generate_events(
     ).scalar_one()
     next_event_order = 0 if next_event_order is None else int(next_event_order) + 1
     logger.info(f"Loaded {len(existing_by_identity)} existing events for dedup")
-    # Keyed on ``event.id``, but nothing is written until the insert far below —
-    # so a context recorded here has no row for ``_move_variable_contexts`` to
-    # re-point if the merge pass deletes the event, which is why that pass has to
-    # be handed the map. The event rows themselves ARE flushed by
-    # then; it is the contexts that are not.
     variable_contexts: PendingVariableContexts = {}
     # ``(event_id, field_definition_id)`` pairs whose stored value this run
     # actually rewrote. Only those can invalidate an existing variable context.
@@ -385,7 +299,7 @@ def generate_events(
         # This is also why it is not in ``plan_events`` — it needs the session's
         # variable index, and nothing about the name depends on it.
         field_values = [
-            (fd_id, col_name, _normalize_variable_tokens(value, variable_index))
+            (fd_id, col_name, normalize_variable_tokens(value, variable_index))
             for fd_id, col_name, value in planned.field_values
         ]
         for _, col_name, value in field_values:
@@ -417,7 +331,7 @@ def generate_events(
                 next_event_order += 1
                 rewritten_fields |= _upsert_field_values(event, field_values)
                 observed_fields.setdefault(event.id, {}).update(field_keys)
-                _record_variable_contexts(
+                record_variable_contexts(
                     variable_contexts,
                     event=event,
                     field_values=field_values,
@@ -449,7 +363,7 @@ def generate_events(
         # Update field values on existing event
         rewritten_fields |= _upsert_field_values(existing, field_values)
         observed_fields.setdefault(existing.id, {}).update(field_keys)
-        _record_variable_contexts(
+        record_variable_contexts(
             variable_contexts,
             event=existing,
             field_values=field_values,
@@ -483,29 +397,7 @@ def generate_events(
             f"the busiest row won: {sample}{more}"
         )
 
-    result.events_merged += _merge_existing_grouped_events(
-        session,
-        project_id=project_id,
-        event_type_id=event_type_id,
-        existing_by_identity=existing_by_identity,
-        event_group_rules=event_group_rules,
-        field_definitions=field_definitions,
-        next_event_order=next_event_order,
-        cardinality_threshold=cardinality_threshold,
-        # Off, the pass creates no group event: a rule naming an event the plan
-        # does not have leaves its sources where they are.
-        create_events=create_events,
-        # The merge pass can DELETE an event whose contexts the loop above has
-        # already recorded: a rule that missed the raw warehouse value can match
-        # the stored template or authored value. Handing the map over lets the pass
-        # carry those entries onto the surviving event; without it they were
-        # inserted below against a deleted id and the flush killed the job on
-        # ``variable_values_event_id_fkey``.
-        pending_variable_contexts=variable_contexts,
-    )
     if record_observations:
-        # After the merge pass: it may delete events observed above, and the
-        # helper skips those instead of writing against a missing parent.
         record_field_observations(
             session,
             project_id=project_id,
@@ -513,55 +405,27 @@ def generate_events(
             observed_fields=observed_fields,
             values_seen=values_seen,
         )
-    prior_context_values = _preserve_existing_variable_context_values(
+    result.variable_values_written = sync_variable_contexts(
         session,
         project_id=project_id,
         branch_id=main_branch_id,
-        contexts=variable_contexts,
-        cardinality_threshold=cardinality_threshold,
-    )
-    _delete_variable_contexts_for_event_type(
-        session,
-        project_id=project_id,
-        branch_id=main_branch_id,
-        event_type_id=event_type_id,
         contexts=variable_contexts,
         rewritten_fields=rewritten_fields,
         # Read off the same index the run adopted and normalized through, so
-        # "excluded" means one thing for the whole run. A rewrite must not
-        # invalidate a row ``_record_variable_contexts`` refused to re-record.
+        # "excluded" means one thing for the whole run.
         excluded_variable_ids=variable_index.excluded_ids(),
-    )
-    result.variable_values_written = _insert_variable_contexts(
-        session,
-        project_id=project_id,
-        branch_id=main_branch_id,
-        contexts=variable_contexts,
-        # The pre-merge snapshot: without it a steady-state cycle that merely
-        # restores every row would report each one as written.
-        prior_values=prior_context_values,
-    )
-    # After the merge pass, which may have deleted events observed above: a
-    # drift row against a deleted event would fail its foreign key.
-    surviving_ids = (
-        set(
-            session.execute(select(Event.id).where(Event.id.in_(list(observed_fields))))
-            .scalars()
-            .all()
-        )
-        if observed_fields
-        else set()
+        cardinality_threshold=cardinality_threshold,
     )
     definitions_by_id = {fd.id: fd for fd in field_definitions.values()}
-    authored_observations = _authored_token_observations(
-        events=[event for event in existing_by_identity.values() if event.id in surviving_ids],
+    authored_observations = authored_token_observations(
+        events=existing_by_identity.values(),
         observed_fields=observed_fields,
         values_seen=values_seen,
         index=variable_index,
         cardinality_threshold=cardinality_threshold,
         field_definitions=definitions_by_id,
     )
-    _detect_variable_value_drifts(
+    detect_variable_value_drifts(
         session,
         project_id=project_id,
         branch_id=main_branch_id,
@@ -569,7 +433,7 @@ def generate_events(
         # The planner's contexts win a shared key: their evidence is the variable
         # detector's, which covers the high-cardinality case properly. Neither
         # side's sensitive fields reach a drift row.
-        contexts=_without_sensitive_fields(
+        contexts=without_sensitive_fields(
             {**authored_observations, **variable_contexts}, definitions_by_id
         ),
     )
@@ -650,7 +514,7 @@ def _upsert_field_values(
     same, is NOT reported. Callers use that to scope what the run invalidated,
     which is a NECESSARY condition there and not a sufficient one: a rewrite
     cannot invalidate the context of a variable the run is barred from observing.
-    See ``delete_variable_contexts_for_event_type``.
+    See ``sync_variable_contexts``.
     """
     rewritten: set[tuple[uuid.UUID, uuid.UUID]] = set()
     fv_by_fd = {fv.field_definition_id: fv for fv in event.field_values}

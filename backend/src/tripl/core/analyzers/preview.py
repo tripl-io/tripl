@@ -13,8 +13,8 @@ from datetime import datetime
 from math import inf
 
 from tripl.core.adapters.base import BaseAdapter, ColumnInfo
+from tripl.core.analyzers._event_generator_merge import format_value
 from tripl.core.analyzers.cardinality import _is_json_type
-from tripl.core.analyzers.event_plan import _format_value
 from tripl.core.property_schema import infer_property_type
 from tripl.core.warehouse_types import is_string_type
 from tripl.json_paths import (
@@ -245,7 +245,7 @@ def summarize_event_properties(
     named_rows: list[tuple[str, object]] = []
     leaf_paths: set[str] = set()
     for row in rows:
-        name = _format_value(row.get(event_name_column))
+        name = format_value(row.get(event_name_column))
         if not name:
             continue
         properties = decode_json_path_value(row.get(properties_column))
@@ -341,7 +341,7 @@ def build_preview_payload(
     raw_rows = _select_diverse_preview_rows(columns, sampled_rows, limit=limit)
     # ``json_safe`` is not decoration: this payload is assigned to
     # ``ScanPreviewJob.result_summary``, an ``sa.JSON`` column, and the sync
-    # worker engine registers no ``json_serializer`` (worker/db.py), so plain
+    # worker engine registers no ``json_serializer`` (jobs/db.py), so plain
     # ``json.dumps`` encodes it at commit. One ``datetime`` left inside an array
     # or a map fails that commit and the job is reported as an internal error.
     preview_rows = [

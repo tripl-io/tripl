@@ -21,6 +21,8 @@ from sqlalchemy import ColumnElement, and_, delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl import cache, extensions
+from tripl.jobs.catalog import FILL_DEMO_HISTORY, SEED_DEMO_PROJECT
+from tripl.jobs.queue import enqueue_now
 from tripl.middleware.org_context import OrgRef, bound_org, require_org_id
 from tripl.middleware.request_id import current_request_id
 from tripl.models.audit_log import AuditLog
@@ -39,15 +41,10 @@ from tripl.services import (
     project_member_service,
     project_service,
 )
-from tripl.services.demo import (
-    DEMO_RECIPE_VERSION,
-    DEMO_SEED,
-    DemoContext,
-    finish_authored_content,
-    pipeline,
-    seed_authored_plan,
-)
-from tripl.worker.queue import enqueue_now
+from tripl.services.alerting.send_queue import queue_delivery_async
+from tripl.services.demo import pipeline
+from tripl.services.demo.context import DEMO_RECIPE_VERSION, DEMO_SEED, DemoContext
+from tripl.services.demo.scenario import finish_authored_content, seed_authored_plan
 
 __all__ = [
     "DEMO_RECIPE_VERSION",
@@ -228,23 +225,7 @@ async def create_demo_project(
     await session.commit()
     await cache.delete_prefix(cache.prefix_projects())
 
-    try:
-        await enqueue_demo_seed(session, project_id, current_request_id())
-    except Exception as exc:
-        # No queued job, no seed: say so on the shell rather than leaving it seeding
-        # forever. Phase 2 never ran, so there is nothing to roll back.
-        logger.warning(
-            "%s slug=%s request_id=%s error=broker_unavailable",
-            DEMO_PROVISION_FAILED_EVENT,
-            slug,
-            current_request_id() or "-",
-            exc_info=exc,
-        )
-        await _mark_failed(session, project_id, "The worker could not be reached.")
-        raise HTTPException(status_code=503, detail="Demo provisioning is unavailable") from exc
-    # The seed may already have moved the shell on (an eager worker): read its
-    # columns fresh rather than from this session's identity map.
-    session.expire(project)
+    await _enqueue_seed_or_503(session, project, DEMO_PROVISION_FAILED_EVENT)
     try:
         return await project_service.get_project(session, slug)
     except HTTPException as exc:
@@ -275,6 +256,29 @@ async def _record_claim(session: AsyncSession, project: Project, user_id: uuid.U
     await session.commit()
 
 
+async def _enqueue_seed_or_503(session: AsyncSession, shell: Project, event: str) -> None:
+    """Queue a committed shell's seed; with no worker to reach, fail the shell and answer 503.
+
+    ``event`` names the failure in the log. On return the shell is expired: an
+    eager worker may already have moved it on, so the caller reads it fresh.
+    """
+    try:
+        await enqueue_demo_seed(session, shell.id, current_request_id())
+    except Exception as exc:
+        # No queued job, no seed: say so on the shell rather than leaving it seeding
+        # forever. Phase 2 never ran, so there is nothing to roll back.
+        logger.warning(
+            "%s slug=%s request_id=%s error=enqueue_failed",
+            event,
+            shell.slug,
+            current_request_id() or "-",
+            exc_info=exc,
+        )
+        await _mark_failed(session, shell.id, "The worker could not be reached.")
+        raise HTTPException(status_code=503, detail="Demo provisioning is unavailable") from exc
+    session.expire(shell)
+
+
 async def enqueue_demo_seed(
     session: AsyncSession, project_id: uuid.UUID, request_id: str | None
 ) -> None:
@@ -285,9 +289,7 @@ async def enqueue_demo_seed(
     still correlates with the request that started it.
     """
     del session
-    from tripl.worker.tasks.demo_provision import seed_demo_project
-
-    await enqueue_now(seed_demo_project, str(project_id), request_id)
+    await enqueue_now(SEED_DEMO_PROJECT, str(project_id), request_id)
 
 
 async def _mark_failed(session: AsyncSession, project_id: uuid.UUID, error: str) -> None:
@@ -426,7 +428,7 @@ async def _seed_and_promote(
             await _enter_stage(session, project_id, pipeline.STAGE_SIGNALS)
             await pipeline.run_signals_stage(session, ctx)
             # Branches and the audit trail see main as the pipeline left it
-            # (``DemoScenario.finishing``): a branch snapshotted before the scan
+            # (``finish_authored_content``): a branch snapshotted before the scan
             # would open behind main.
             await finish_authored_content(session, ctx)
             await session.commit()
@@ -512,10 +514,10 @@ async def _seed_and_promote(
             payload={"slug": slug, "name": name, "is_demo": True},
             commit=False,
         )
+    await enqueue_alert_deliveries(session, deliveries)
     await session.commit()
     await cache.delete_prefix(cache.prefix_projects())
     await cache.delete_prefix(cache.prefix_data_sources())
-    await enqueue_alert_deliveries(deliveries)
     if fill:
         await _start_history_fill(session, project_id)
     return "ready"
@@ -527,7 +529,7 @@ async def _start_history_fill(session: AsyncSession, project_id: uuid.UUID) -> N
         await enqueue_demo_history_fill(session, project_id, current_request_id())
     except Exception:
         logger.warning(
-            "%s project_id=%s error=broker_unavailable",
+            "%s project_id=%s error=enqueue_failed",
             demo_history_service.DEMO_HISTORY_FILL_FAILED_EVENT,
             project_id,
             exc_info=True,
@@ -543,9 +545,7 @@ async def enqueue_demo_history_fill(
     ``session`` is unused here, as in :func:`enqueue_demo_seed`.
     """
     del session
-    from tripl.worker.tasks.demo_provision import fill_demo_history
-
-    await enqueue_now(fill_demo_history, str(project_id), request_id)
+    await enqueue_now(FILL_DEMO_HISTORY, str(project_id), request_id)
 
 
 async def _was_reset(session: AsyncSession, project_id: uuid.UUID) -> bool:
@@ -557,31 +557,13 @@ async def _was_reset(session: AsyncSession, project_id: uuid.UUID) -> bool:
     return found is not None
 
 
-async def enqueue_alert_deliveries(delivery_ids: list[str]) -> None:
-    """Send the deliveries the replay filed, now that the demo is visible.
+async def enqueue_alert_deliveries(session: AsyncSession, delivery_ids: list[str]) -> None:
+    """Queue the deliveries the replay filed, with the commit that opens the demo.
 
-    Best effort, like any enqueue after a commit: a delivery that cannot be
-    queued stays ``pending`` and the maintenance reaper re-dispatches it. The
-    first failure stops the loop, since the queue is then unreachable for the rest.
-
-    The seed's one enqueue besides :func:`enqueue_demo_seed`, and
-    the seam a test suite without one replaces (looked up on this module at
-    call time): with neither stubbed, a seed still completes and only logs
-    the deliveries it could not queue.
+    The seam a test suite replaces (looked up on this module at call time).
     """
-    if not delivery_ids:
-        return
-    from tripl.worker.tasks.alerts import send_alert_delivery
-
     for delivery_id in delivery_ids:
-        try:
-            await enqueue_now(send_alert_delivery, delivery_id)
-        except Exception:  # noqa: BLE001
-            logger.warning(
-                "demo.provision.deliveries_not_queued count=%d (the reaper re-dispatches them)",
-                len(delivery_ids),
-            )
-            return
+        await queue_delivery_async(session, delivery_id)
 
 
 async def _discard_seed(session: AsyncSession, project_id: uuid.UUID) -> None:
@@ -609,6 +591,33 @@ async def _replace_with_failed_shell(
     await _replace_shell(session, project_id, ProjectGenerationStatus.failed, error)
 
 
+async def _purge_and_recreate(
+    session: AsyncSession,
+    old: Project,
+    *,
+    new_id: uuid.UUID,
+    created_by: uuid.UUID | None,
+    keep: Collection[str] = (),
+) -> Project:
+    """Swap a demo for an empty ``seeding`` shell, WITHOUT committing.
+
+    The slug, the name, the organization and the memberships carry over; the
+    content goes, and so does the audit trail except the actions in ``keep``.
+    """
+    # Read before the purge, which deletes the row and cascades its memberships.
+    replacement = _new_demo_project(
+        slug=old.slug, created_by=created_by, organization_id=old.organization_id, name=old.name
+    )
+    replacement.id = new_id
+    grants = await project_member_service.snapshot_grants(session, old.id)
+    await _purge_audit_trail(session, old, keep=keep)
+    await project_service.purge_project_rows(session, old)
+    session.add(replacement)
+    await session.flush()
+    await project_member_service.restore_grants(session, new_id, grants)
+    return replacement
+
+
 async def _replace_shell(
     session: AsyncSession,
     project_id: uuid.UUID,
@@ -624,9 +633,6 @@ async def _replace_shell(
     shell = await session.get(Project, project_id)
     if shell is None:
         return
-    slug, name = shell.slug, shell.name
-    created_by, organization_id = shell.created_by_user_id, shell.organization_id
-    grants = await project_member_service.snapshot_grants(session, project_id)
     keep = ("project.reset",) if status is ProjectGenerationStatus.seeding else ()
     kept = list(
         (
@@ -637,21 +643,13 @@ async def _replace_shell(
             )
         ).scalars()
     )
-    await _purge_audit_trail(session, shell, keep=keep)
-    await project_service.purge_project_rows(session, shell)
-    await session.flush()
-    replacement = _new_demo_project(
-        slug=slug, created_by=created_by, organization_id=organization_id, name=name
+    replacement = await _purge_and_recreate(
+        session, shell, new_id=project_id, created_by=shell.created_by_user_id, keep=keep
     )
-    replacement.id = project_id
-    replacement.generation_status = status.value
-    replacement.generation_stage = (
-        _INIT_STAGE if status is ProjectGenerationStatus.seeding else None
-    )
-    replacement.generation_error = error
-    session.add(replacement)
-    await session.flush()
-    await project_member_service.restore_grants(session, project_id, grants)
+    if status is not ProjectGenerationStatus.seeding:
+        replacement.generation_status = status.value
+        replacement.generation_stage = None
+        replacement.generation_error = error
     if kept:
         await session.execute(
             update(AuditLog)
@@ -865,28 +863,17 @@ async def reset_demo_project(
     if not project.is_demo:
         raise HTTPException(status_code=400, detail="Only demo projects can be reset")
     creator = project.created_by_user_id or created_by
-    # Captured before the purge: a reset refreshes the CONTENT, so the workspace
-    # keeps the name it was listed under (demos are numbered per creator now).
-    name = project.name
-    # The purge cascades the memberships away with the old row; whoever could see
-    # the demo before a reset can see it after.
-    grants = await project_member_service.snapshot_grants(session, project.id)
     # The purged row's id keys its cache entries (F20 PR3).
     old_project_id = project.id
-    # The replacement stays in the organization the demo lived in.
-    organization_id = project.organization_id
+    # A new id, unlike a rebuilt shell's: it is how the history fill of the demo
+    # being replaced finds out that it was reset.
+    replacement_id = uuid.uuid4()
 
     try:
-        await _purge_audit_trail(session, project)
-        await project_service.purge_project_rows(session, project)
-        replacement = _new_demo_project(
-            slug=slug, created_by=creator, organization_id=organization_id, name=name
+        replacement = await _purge_and_recreate(
+            session, project, new_id=replacement_id, created_by=creator
         )
-        session.add(replacement)
-        await session.flush()
-        replacement_id = replacement.id
         await plan_branch_service.ensure_main_branch_id(session, replacement_id)
-        await project_member_service.restore_grants(session, replacement_id, grants)
         if creator is not None:
             await project_member_service.grant_membership(
                 session, project_id=replacement_id, user_id=creator, added_by_user_id=creator
@@ -898,9 +885,9 @@ async def reset_demo_project(
                 action="project.reset",
                 target_type="project",
                 target_id=replacement_id,
-                target_name=name,
+                target_name=replacement.name,
                 project=replacement,
-                payload={"slug": slug, "name": name, "is_demo": True},
+                payload={"slug": slug, "name": replacement.name, "is_demo": True},
                 commit=False,
             )
         await session.commit()
@@ -924,25 +911,7 @@ async def reset_demo_project(
     await cache.delete_prefix(cache.prefix_data_sources())
     await project_service._invalidate_project_caches(old_project_id)
     await project_service._forget_purged_project(old_project_id)
-    try:
-        await enqueue_demo_seed(session, replacement_id, current_request_id())
-    except Exception as exc:
-        logger.warning(
-            "%s slug=%s request_id=%s error=broker_unavailable",
-            DEMO_RESET_FAILED_EVENT,
-            slug,
-            current_request_id() or "-",
-            exc_info=exc,
-        )
-        await _mark_failed(session, replacement_id, "The worker could not be reached.")
-        raise HTTPException(status_code=503, detail="Demo provisioning is unavailable") from exc
-    # The seed may already have moved the shell on (an eager worker): read the
-    # project fresh. Only the projects — ``expire_all`` would expire the
-    # caller's own User too, whose next attribute read (the route's
-    # ``_for_caller``) then lazy-loads outside the greenlet: MissingGreenlet.
-    for instance in list(session.identity_map.values()):
-        if isinstance(instance, Project):
-            session.expire(instance)
+    await _enqueue_seed_or_503(session, replacement, DEMO_RESET_FAILED_EVENT)
     return await project_service.get_project(session, slug)
 
 
@@ -1031,10 +1000,10 @@ async def _seed_demo_content(
 ) -> DemoContext:
     """Build the scenario context and author the plan the scan will read.
 
-    Everything but the recipe's ``finishing`` builders (branches, audit), which
-    :func:`_seed_and_promote` runs once the observed stages wrote to main. Kept
-    as a module-level attribute (not inlined) so provisioning tests can
-    monkeypatch it. Does not commit; returns the context the pipeline stages
+    Everything but the branches and the audit trail (``finish_authored_content``),
+    which :func:`_seed_and_promote` authors once the observed stages wrote to
+    main. Kept as a module-level attribute (not inlined) so provisioning tests
+    can monkeypatch it. Does not commit; returns the context the pipeline stages
     continue from.
     """
     ctx = DemoContext(

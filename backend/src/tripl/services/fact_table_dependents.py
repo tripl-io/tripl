@@ -53,7 +53,9 @@ from tripl.models.metric_definition import MetricDefinition
 
 __all__ = [
     "fact_table_conflict_detail",
+    "metric_fact_table_ids",
     "metric_named_filters",
+    "metric_operands",
     "metric_used_columns",
     "metrics_depending_on",
     "metrics_needing_column",
@@ -73,6 +75,39 @@ __all__ = [
 _MAX_NAMED_METRICS = 10
 
 
+def metric_operands(
+    metric: MetricDefinition,
+) -> list[tuple[str | None, uuid.UUID | None, Mapping[str, object]]]:
+    """``(role, fact table id, config)`` of everything a stored fact metric reads.
+
+    The metric's own scope comes first, with no role: the single operand, or a
+    ratio's numerator repeated as a column. The ratio operands stored in
+    ``config`` follow. An id that is missing or does not parse is ``None``
+    rather than an error: the worker reports a corrupt row, and one must not turn
+    an edit or a collection of something else into a 500.
+    """
+    config = metric.config if isinstance(metric.config, Mapping) else {}
+    operands: list[tuple[str | None, uuid.UUID | None, Mapping[str, object]]] = [
+        (None, metric.fact_table_id, config)
+    ]
+    for role in ("numerator", "denominator"):
+        operand = config.get(role)
+        if isinstance(operand, Mapping):
+            try:
+                table_id = uuid.UUID(str(operand.get("fact_table_id")))
+            except ValueError:
+                table_id = None
+            operands.append((role, table_id, operand))
+    return operands
+
+
+def metric_fact_table_ids(metric: MetricDefinition) -> set[uuid.UUID]:
+    """Every fact table read by one fact metric, including both ratio operands."""
+    if MetricKind(metric.kind) is not MetricKind.fact:
+        return set()
+    return {table_id for _role, table_id, _scope in metric_operands(metric) if table_id is not None}
+
+
 async def metrics_depending_on(
     session: AsyncSession,
     *,
@@ -85,19 +120,7 @@ async def metrics_depending_on(
     a ratio metric's operand ids live in the ``config`` JSON, which is not
     indexable, so there is no narrower SQL predicate to push down. Bounded by the
     project's metric count, and this runs only on the mutating paths.
-
-    The membership rule itself is ``metric_definition_service._metric_fact_table_ids``
-    — imported rather than re-derived, because it already handles the
-    ``fact_table_id`` column, both ratio operand ids, and the corrupt-UUID skip,
-    and a second copy that disagreed would guard the wrong set of metrics.
     """
-    # Function-local so a fact-table mutation never puts the metrics service in
-    # its module-level import graph: the reach already exists in the other
-    # direction (``metric_preview_service`` pulls ``_fact_collection_group`` out
-    # of ``metric_definition_service`` inside the function body for the same
-    # reason), and a module-level import here would close that loop.
-    from tripl.services.metric_definition_service import _metric_fact_table_ids
-
     candidates = (
         (
             await session.execute(
@@ -110,26 +133,7 @@ async def metrics_depending_on(
         .scalars()
         .all()
     )
-    return [metric for metric in candidates if fact_table_id in _metric_fact_table_ids(metric)]
-
-
-def _operand_fact_table_id(scope: Mapping[str, object]) -> uuid.UUID | None:
-    """Which fact table ONE ratio operand reads, or ``None`` when it does not say.
-
-    ``metric_definition_service._metric_fact_table_ids`` parses the same key, but
-    it answers a different question — the SET of tables a metric touches — and
-    collapses exactly the per-operand attribution needed here to decide which
-    side of a ratio a filter or column name belongs to, so it cannot be reused.
-    A corrupt id is swallowed rather than raised for the reason given there:
-    dependency discovery must not turn an unrelated edit into a 500.
-    """
-    raw = scope.get("fact_table_id")
-    if raw is None:
-        return None
-    try:
-        return uuid.UUID(str(raw))
-    except ValueError:
-        return None
+    return [metric for metric in candidates if fact_table_id in metric_fact_table_ids(metric)]
 
 
 def _scopes_reading(
@@ -149,18 +153,11 @@ def _scopes_reading(
     table (see ``models/metric_definition``: "the single operand, or the ratio
     numerator").
     """
-    config = metric.config if isinstance(metric.config, Mapping) else {}
-    scopes: list[Mapping[str, object]] = []
-    if fact_table_id is None or metric.fact_table_id in (None, fact_table_id):
-        scopes.append(config)
-    for role in ("numerator", "denominator"):
-        scope = config.get(role)
-        if not isinstance(scope, Mapping):
-            continue
-        operand_id = _operand_fact_table_id(scope)
-        if fact_table_id is None or operand_id is None or operand_id == fact_table_id:
-            scopes.append(scope)
-    return scopes
+    return [
+        scope
+        for _role, table_id, scope in metric_operands(metric)
+        if fact_table_id is None or table_id in (None, fact_table_id)
+    ]
 
 
 def metric_named_filters(

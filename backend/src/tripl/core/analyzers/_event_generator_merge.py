@@ -15,9 +15,8 @@ from tripl.core import safe_regex
 from tripl.core.analyzers._event_generator_lock import lock_project_catalog
 from tripl.core.analyzers._event_generator_merge_refs import move_dangling_event_references
 from tripl.core.analyzers._event_generator_variables import (
-    PendingVariableContexts,
+    ContextFacts,
     VariableIndex,
-    sample_variable_values,
 )
 from tripl.core.analyzers._event_identity import (
     index_events_by_identity,
@@ -41,7 +40,7 @@ from tripl.models.metric_breakdown_anomaly import MetricBreakdownAnomaly
 from tripl.models.property_drift import PropertyDrift
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
-from tripl.models.variable_value import VariableValue, VariableValueKind
+from tripl.models.variable_value import VariableValue
 from tripl.models.variable_value_drift import VariableValueDrift
 
 # Mirrors ``ScanConfig.cardinality_threshold``'s column default and
@@ -87,21 +86,7 @@ class EventGroupMatch:
     matched_rule_name: str | None = None
 
 
-@dataclass(frozen=True)
-class _ContextFacts:
-    """The three columns a variable-context fold has to decide.
-
-    Store-agnostic on purpose: one side can be a ``VariableValue`` row and the
-    other a dict entry only recorded in memory, and the rule that combines them
-    must not care which is which.
-    """
-
-    value_kind: str
-    observed_count: int
-    values: list[str]
-
-
-def _format_value(raw_val: object) -> str:
+def format_value(raw_val: object) -> str:
     """Format a value for display, showing ints without decimal point."""
     if raw_val is None:
         return ""
@@ -167,7 +152,7 @@ def apply_event_group_rules(
             # it in time does not group the event, rather than holding the scan.
             matched = bool(
                 (guard if guard is not None else group_rule_guard()).search(
-                    compiled, _format_value(values_by_field.get(field_name))
+                    compiled, format_value(values_by_field.get(field_name))
                 )
             )
             condition_results.append((field_name, pattern, matched))
@@ -236,9 +221,9 @@ def merge_existing_events_for_group_rules(
 ) -> int:
     """Apply scan group rules to already-created catalog events.
 
-    No ``pending_variable_contexts``: nothing is generating here, so every
-    context this can touch is already a row. ``cardinality_threshold`` reaches
-    only the fold that combines two of them.
+    The only thing that merges events: a scan names incoming rows by the rules
+    but leaves the rows the catalog already holds alone. ``cardinality_threshold``
+    reaches only the fold that combines two variable contexts.
     """
     if not event_group_rules:
         return 0
@@ -306,27 +291,12 @@ def _merge_existing_grouped_events(
     project_id: uuid.UUID,
     event_type_id: uuid.UUID,
     existing_by_identity: dict[str, Event],
-    event_group_rules: Sequence[Mapping[str, object]] | None,
+    event_group_rules: Sequence[Mapping[str, object]],
     field_definitions: dict[str, FieldDefinition],
     next_event_order: int,
-    cardinality_threshold: int = DEFAULT_CARDINALITY_THRESHOLD,
-    pending_variable_contexts: PendingVariableContexts | None = None,
-    create_events: bool = True,
+    cardinality_threshold: int,
 ) -> int:
-    """Merge every event a group rule claims into the event that rule names.
-
-    A caller that has already recorded variable contexts against events this pass
-    can DELETE must hand its ``pending_variable_contexts`` map over, or those
-    entries are written out against a row that no longer exists — see
-    ``_reconcile_pending_variable_contexts``.
-
-    ``create_events=False`` (the scan config's ``auto_create_events`` off) merges
-    only into a group event the catalog already holds: a rule naming one it does
-    not leaves its sources where they are rather than minting the group event.
-    """
-    if not event_group_rules:
-        return 0
-
+    """Merge every event a group rule claims into the event that rule names."""
     field_name_by_id = {fd.id: name for name, fd in field_definitions.items()}
     # Same rule as ``plan_events``: an override never lands on a
     # JSON field, whose stored value is the template naming every path variable.
@@ -347,9 +317,8 @@ def _merge_existing_grouped_events(
             continue
         if _is_archived(source):
             # Archiving means "put it away". Grouping an archived row rewrites it
-            # and then DELETES it in ``_merge_event_into_group``, so a scan whose
-            # rules happen to match could destroy plan history the user chose to
-            # retire rather than drop.
+            # and then DELETES it in ``_merge_event_into_group``, destroying plan
+            # history the user chose to retire rather than drop.
             continue
         values = _event_values_for_group_matching(source, field_name_by_id)
         match = apply_event_group_rules(identity, values, event_group_rules, guard=guard)
@@ -357,8 +326,6 @@ def _merge_existing_grouped_events(
             continue
 
         target = existing_by_identity.get(match.event_name)
-        if target is None and not create_events:
-            continue
         if target is None:
             # On a lost race this is the row another writer just minted under
             # the group name: the source is merged into it like any existing
@@ -385,7 +352,7 @@ def _merge_existing_grouped_events(
             # volume could land on one the user has retired.
             #
             # Skipping does NOT leave the source's volume reported under the
-            # source: `_build_event_name_from_row` applies the same group rules
+            # source: ``event_plan.name_row`` applies the same group rules
             # at collection time, so incoming rows carry the GROUP name either
             # way. What skipping buys is that the catalog row survives and the
             # volume is accounted as archived-and-still-arriving
@@ -402,7 +369,6 @@ def _merge_existing_grouped_events(
             source=source,
             target=target,
             cardinality_threshold=cardinality_threshold,
-            pending_variable_contexts=pending_variable_contexts,
         )
         for key, event in list(existing_by_identity.items()):
             if event.id == source.id:
@@ -510,7 +476,6 @@ def _merge_event_into_group(
     source: Event,
     target: Event,
     cardinality_threshold: int,
-    pending_variable_contexts: PendingVariableContexts | None = None,
 ) -> None:
     if source.last_seen_at is not None and (
         target.last_seen_at is None or source.last_seen_at > target.last_seen_at
@@ -550,17 +515,6 @@ def _merge_event_into_group(
     _move_variable_contexts(
         session, source=source, target=target, cardinality_threshold=cardinality_threshold
     )
-    if pending_variable_contexts is not None:
-        # Runs for EVERY merge, including one into a target minted moments ago by
-        # ``_create_group_event_from_source``: that target is in no plan, so the
-        # contexts moved here are the only ones it will ever carry.
-        _reconcile_pending_variable_contexts(
-            session,
-            source=source,
-            target=target,
-            pending=pending_variable_contexts,
-            cardinality_threshold=cardinality_threshold,
-        )
     _move_variable_event_overrides(session, source=source, target=target)
     _move_variable_value_drifts(session, source=source, target=target)
     _move_property_drifts(session, source=source, target=target)
@@ -583,8 +537,7 @@ def _merge_event_into_group(
         )
         # ``scope_name`` is String(255) and ``Event.name`` is String(500), so
         # merging into a long-named survivor used to fail this UPDATE on
-        # Postgres — and it runs inside ``run_scan``, whose handler marks the
-        # whole ScanJob failed.
+        # Postgres.
         .values(
             event_id=target.id,
             scope_ref=str(target.id),
@@ -638,136 +591,6 @@ def _target_value_names_variable(variable: Variable | None, target_value: str | 
     return any(f"${{{token}}}" in target_value for token in VariableIndex.tokens_of(variable))
 
 
-def _fold_context_facts(
-    kept: _ContextFacts,
-    folded: _ContextFacts,
-    *,
-    cardinality_threshold: int,
-) -> _ContextFacts:
-    """Combine two observations of one ``(variable, field)`` pair into one row's worth.
-
-    Neither side is "the incoming one" — these are two records of the same thing
-    about to share a row — so every column is decided from BOTH sides:
-
-    * the union is counted BEFORE trimming, because ``values`` is what we can
-      show and ``observed_count`` is how many distinct values were seen; the
-      count off a trimmed list is the sample size masquerading as a measurement;
-    * the kind demotes on the cardinality THRESHOLD, never on the sample cap. A
-      ``low`` context promises the reader "All values" and legitimately holds up
-      to the threshold's worth of them, so two lows whose union crosses it have
-      stopped being an enumeration. Leaving that fold ``low`` parked an uncapped
-      over-threshold list behind the badge, since only high rows are trimmed;
-    * ``observed_count`` never ends below the values the row holds. A bare
-      ``max`` of the two counts leaves exactly that: two low rows of fifteen
-      values fold to twenty-five values and a count of fifteen.
-
-    The rule ``preserve_existing_variable_context_values`` and
-    ``_merge_replay_variable_samples`` already apply on their own sides; the
-    merge sink was the third and is the one that needed fixing.
-    """
-    merged = sample_variable_values(
-        [*kept.values, *folded.values],
-        # ``low`` means "no cap" here: the union has to be counted before it is
-        # trimmed, exactly as ``distinct_seen`` is on the other two sinks.
-        VariableValueKind.low.value,
-    )
-    distinct_seen = len(merged)
-    is_high = distinct_seen > cardinality_threshold or VariableValueKind.high.value in (
-        kept.value_kind,
-        folded.value_kind,
-    )
-    value_kind = VariableValueKind.high.value if is_high else VariableValueKind.low.value
-    return _ContextFacts(
-        value_kind=value_kind,
-        observed_count=max(kept.observed_count, folded.observed_count, distinct_seen),
-        values=sample_variable_values(merged, value_kind),
-    )
-
-
-def _reconcile_pending_variable_contexts(
-    session: Session,
-    *,
-    source: Event,
-    target: Event,
-    pending: PendingVariableContexts,
-    cardinality_threshold: int,
-) -> None:
-    """Carry contexts this run has only RECORDED, not yet written, onto the target.
-
-    ``generate_events`` records a context into an in-memory map the moment it
-    materialises a planned event, and inserts the whole map long after this pass
-    has run. A context recorded for an event this pass then deletes has no row
-    for ``_move_variable_contexts`` to re-point — it is a dict entry naming an id
-    that no longer exists — and ``insert_variable_contexts`` wrote
-    ``context["event_id"]`` out unconditionally, so the flush violated
-    ``variable_values_event_id_fkey`` and took the whole ``collect_metrics`` /
-    ``run_scan`` job down with an opaque ``IntegrityError``.
-
-    The two passes can disagree about an ungrouped event: the planner matches
-    group rules against RAW warehouse values, this pass matches the SAME rules
-    against the STORED field values, where a high-cardinality column holds its
-    ``${var}`` template and an authored value holds a person's text.
-
-    Dropping the entries would stop the crash and silently lose the run's
-    observations: the surviving event may have been minted by
-    ``_create_group_event_from_source`` inside this very pass, so it appears in
-    no plan, nothing else records a context for it, and a later scan does not
-    bring the values back either. They are reconciled instead, under the three
-    cases ``_move_variable_contexts`` applies to the rows already stored.
-
-    Doing it BEFORE ``preserve_existing_variable_context_values`` is what keeps
-    the two halves consistent: that reads the database after this pass, so a row
-    ``_move_variable_contexts`` just moved onto the target folds into the entry
-    moved here instead of colliding with it on ``uq_variable_value_context``.
-    """
-    moved = [key for key in pending if key[1] == source.id]
-    if not moved:
-        return
-
-    target_values = {fv.field_definition_id: fv.value for fv in target.field_values}
-    variables = {
-        variable.id: variable
-        for variable in session.execute(
-            select(Variable).where(Variable.id.in_({variable_id for variable_id, _, _ in moved}))
-        ).scalars()
-    }
-
-    for key in moved:
-        variable_id, _, field_definition_id = key
-        context = pending.pop(key)
-        if not _target_value_names_variable(
-            variables.get(variable_id), target_values.get(field_definition_id)
-        ):
-            continue
-
-        target_key = (variable_id, target.id, field_definition_id)
-        prior = pending.get(target_key)
-        if prior is None:
-            context["event_id"] = target.id
-            pending[target_key] = context
-            continue
-
-        folded = _fold_context_facts(
-            _ContextFacts(
-                value_kind=str(prior["value_kind"]),
-                observed_count=int(prior["observed_count"]),
-                values=list(prior["values"] or []),
-            ),
-            _ContextFacts(
-                value_kind=str(context["value_kind"]),
-                observed_count=int(context["observed_count"]),
-                values=list(context["values"] or []),
-            ),
-            cardinality_threshold=cardinality_threshold,
-        )
-        prior["value_kind"] = folded.value_kind
-        prior["observed_count"] = folded.observed_count
-        prior["values"] = folded.values
-        prior["presence_rate"] = _fold_presence(
-            prior.get("presence_rate"), context.get("presence_rate")
-        )
-
-
 def _move_variable_contexts(
     session: Session,
     *,
@@ -792,7 +615,7 @@ def _move_variable_contexts(
       see ``_target_value_names_variable`` for why a migrated context can stop
       being true at all;
     * **the target already has a context for that (variable, field)** — fold
-      through ``_fold_context_facts``, then delete the source row.
+      through ``ContextFacts.fold``, then delete the source row.
       ``uq_variable_value_context`` is the bare ``(variable_id, event_id,
       field_definition_id)``, so a blanket ``UPDATE ... SET event_id`` would
       raise on the second row instead;
@@ -800,11 +623,6 @@ def _move_variable_contexts(
 
     Target-wins-then-fold matches ``_move_event_tags`` and
     ``_move_event_meta_values`` directly above.
-
-    This handles only rows that already EXIST. Contexts the current run recorded
-    in memory and has not inserted yet name an event id that is about to
-    disappear and reach no query here at all; those are
-    ``_reconcile_pending_variable_contexts``' job, under the same three cases.
     """
     contexts = list(
         session.execute(select(VariableValue).where(VariableValue.event_id == source.id)).scalars()
@@ -839,39 +657,10 @@ def _move_variable_contexts(
             existing[(context.variable_id, context.field_definition_id)] = context
             continue
 
-        folded = _fold_context_facts(
-            _ContextFacts(
-                value_kind=prior.value_kind,
-                observed_count=prior.observed_count,
-                values=list(prior.values or []),
-            ),
-            _ContextFacts(
-                value_kind=context.value_kind,
-                observed_count=context.observed_count,
-                values=list(context.values or []),
-            ),
-            cardinality_threshold=cardinality_threshold,
-        )
-        prior.value_kind = folded.value_kind
-        prior.observed_count = folded.observed_count
-        prior.values = folded.values
-        prior.presence_rate = _fold_presence(prior.presence_rate, context.presence_rate)
+        ContextFacts.of_row(prior).fold(
+            ContextFacts.of_row(context), cardinality_threshold=cardinality_threshold
+        ).write_to(prior)
         session.delete(context)
-
-
-def _fold_presence(prior: float | None, incoming: float | None) -> float | None:
-    """The presence rate of two contexts folded into one event (F23).
-
-    The row counts behind each rate are gone by now, so the exact weighted
-    share cannot be rebuilt. The higher rate is kept: the merged event carried
-    the path at least that often in the rows that rate was measured over, and
-    a measured rate beats none.
-    """
-    if prior is None:
-        return incoming
-    if incoming is None:
-        return prior
-    return max(prior, incoming)
 
 
 def _move_variable_event_overrides(session: Session, *, source: Event, target: Event) -> None:

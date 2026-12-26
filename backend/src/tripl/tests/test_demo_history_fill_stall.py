@@ -103,26 +103,26 @@ def test_the_stall_policy(stalled: timedelta, attempts: int, action: str) -> Non
 
 
 def test_a_filling_demo_is_not_collected_on_schedule(
-    sync_session_factory: sessionmaker[Session], monkeypatch: MonkeyPatch, requeued: list[str]
+    sync_session_factory: sessionmaker[Session], requeued: list[str]
 ) -> None:
     """The fill runs the demo's live collection itself; a scheduled one would interleave."""
     project_id = _filling_demo(sync_session_factory, last_alive=timedelta(minutes=5))
 
-    result, dispatched = _run_dispatcher(monkeypatch)
+    result, dispatched = _run_dispatcher()
 
     assert (result, dispatched, requeued) == ({"checked": 1, "dispatched": 0}, [], [])
     assert _fill_state(sync_session_factory, project_id) == ("filling", 0)
 
 
 def test_a_stalled_fill_is_requeued_once_per_stall(
-    sync_session_factory: sessionmaker[Session], monkeypatch: MonkeyPatch, requeued: list[str]
+    sync_session_factory: sessionmaker[Session], requeued: list[str]
 ) -> None:
     project_id = _filling_demo(
         sync_session_factory, last_alive=HISTORY_FILL_STALL + timedelta(minutes=5)
     )
 
-    _run_dispatcher(monkeypatch)
-    _run_dispatcher(monkeypatch)
+    _run_dispatcher()
+    _run_dispatcher()
 
     # The second tick finds the attempt made: the queued task may just not
     # have started yet.
@@ -131,7 +131,7 @@ def test_a_stalled_fill_is_requeued_once_per_stall(
 
 
 def test_a_fill_that_keeps_dying_is_failed(
-    sync_session_factory: sessionmaker[Session], monkeypatch: MonkeyPatch, requeued: list[str]
+    sync_session_factory: sessionmaker[Session], requeued: list[str]
 ) -> None:
     project_id = _filling_demo(
         sync_session_factory,
@@ -139,7 +139,7 @@ def test_a_fill_that_keeps_dying_is_failed(
         attempts=HISTORY_FILL_MAX_REQUEUES,
     )
 
-    _run_dispatcher(monkeypatch)
+    _run_dispatcher()
 
     assert requeued == []
     assert _fill_state(sync_session_factory, project_id) == ("failed", HISTORY_FILL_MAX_REQUEUES)

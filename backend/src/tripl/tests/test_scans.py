@@ -10,6 +10,12 @@ from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.analyzers._event_generator_variables import SCAN_PROVENANCE_DESCRIPTION
 from tripl.core.analyzers.event_generator import GenerationResult
 from tripl.core.analyzers.preview import build_json_paths_payload, build_preview_payload
+from tripl.jobs.catalog import (
+    APPLY_EVENT_GROUPS,
+    COLLECT_METRICS,
+    PREVIEW_SCAN_CONFIG_ASYNC,
+    RUN_SCAN,
+)
 from tripl.models import DataSource, Project, ScanConfig, ScanJob, ScanPreviewJob
 from tripl.models.event import Event
 from tripl.models.event_field_value import EventFieldValue
@@ -18,10 +24,10 @@ from tripl.models.field_definition import FieldDefinition
 from tripl.models.scan_job import ScanJobStatus
 from tripl.models.variable import Variable
 from tripl.tests._fake_warehouse import FakeWarehouse
+from tripl.tests._queued_jobs import api_queued
 from tripl.tests._rejections import rejection
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks import _errors as task_errors
-from tripl.worker.tasks import metrics
 from tripl.worker.tasks import scan as scan_tasks
 
 
@@ -236,7 +242,6 @@ class TestScanConfigsCRUD:
         project: dict,
         data_source: dict,
         event_type: dict,
-        monkeypatch: pytest.MonkeyPatch,
     ):
         create_scan_resp = await client.post(
             f"/api/v1/projects/{project['slug']}/scans",
@@ -256,12 +261,6 @@ class TestScanConfigsCRUD:
         )
         assert create_scan_resp.status_code == 201
         scan_id = create_scan_resp.json()["id"]
-        dispatched: list[tuple[str, str]] = []
-
-        def fake_delay(scan_config_id: str, scan_job_id: str) -> None:
-            dispatched.append((scan_config_id, scan_job_id))
-
-        monkeypatch.setattr(scan_tasks.apply_event_groups, "delay", fake_delay)
 
         apply_resp = await client.post(
             f"/api/v1/projects/{project['slug']}/scans/{scan_id}/event-groups/apply"
@@ -270,6 +269,7 @@ class TestScanConfigsCRUD:
         body = apply_resp.json()
         assert body["scan_config_id"] == scan_id
         assert body["status"] == "pending"
+        dispatched = await api_queued(APPLY_EVENT_GROUPS)
         assert dispatched == [(scan_id, body["id"])]
 
     async def test_cancel_scan_job_marks_cancelled_then_rejects_inactive(
@@ -278,7 +278,6 @@ class TestScanConfigsCRUD:
         project: dict,
         data_source: dict,
         event_type: dict,
-        monkeypatch: pytest.MonkeyPatch,
     ):
         create_resp = await client.post(
             f"/api/v1/projects/{project['slug']}/scans",
@@ -293,7 +292,6 @@ class TestScanConfigsCRUD:
         scan_id = create_resp.json()["id"]
 
         # Don't actually run the worker; we only need a pending job to cancel.
-        monkeypatch.setattr(scan_tasks.run_scan, "delay", lambda *a, **k: None)
 
         run_resp = await client.post(f"/api/v1/projects/{project['slug']}/scans/{scan_id}/run")
         assert run_resp.status_code == 201
@@ -438,7 +436,6 @@ class TestScanConfigsCRUD:
         project: dict,
         data_source: dict,
         event_type: dict,
-        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         create_resp = await client.post(
             f"/api/v1/projects/{project['slug']}/scans",
@@ -453,17 +450,6 @@ class TestScanConfigsCRUD:
         )
         assert create_resp.status_code == 201
         scan_id = create_resp.json()["id"]
-        dispatched: list[tuple[str, str, str, str]] = []
-
-        def fake_delay(
-            scan_config_id: str,
-            scan_job_id: str,
-            time_from: str,
-            time_to: str,
-        ) -> None:
-            dispatched.append((scan_config_id, scan_job_id, time_from, time_to))
-
-        monkeypatch.setattr(metrics.collect_metrics, "delay", fake_delay)
 
         resp = await client.post(
             f"/api/v1/projects/{project['slug']}/scans/{scan_id}/metrics/replay",
@@ -477,6 +463,7 @@ class TestScanConfigsCRUD:
         body = resp.json()
         assert body["scan_config_id"] == scan_id
         assert body["status"] == "pending"
+        dispatched = await api_queued(COLLECT_METRICS)
         assert dispatched == [
             (
                 scan_id,
@@ -635,14 +622,7 @@ class TestScanConfigsCRUD:
         client: AsyncClient,
         project: dict,
         data_source: dict,
-        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        dispatched: list[str] = []
-
-        def fake_delay(job_id: str) -> None:
-            dispatched.append(job_id)
-
-        monkeypatch.setattr(scan_tasks.preview_scan_config_async, "delay", fake_delay)
 
         resp = await client.post(
             f"/api/v1/projects/{project['slug']}/scans/preview",
@@ -657,6 +637,7 @@ class TestScanConfigsCRUD:
         body = resp.json()
         assert body["status"] == "pending"
         assert body["result_summary"] is None
+        dispatched = [args[0] for args in await api_queued(PREVIEW_SCAN_CONFIG_ASYNC)]
         assert dispatched == [body["id"]]
 
         poll = await client.get(
@@ -1364,29 +1345,6 @@ class TestFailedScanRuns:
     history to show a failing streak, and "Run again" reuses the manual trigger.
     """
 
-    async def test_run_marks_job_failed_and_exposes_error_when_broker_down(
-        self,
-        client: AsyncClient,
-        project: dict,
-        data_source: dict,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        scan_id = await _create_scan(client, project, data_source, "Broker-down scan")
-
-        # Dispatch raises → trigger_scan flips the job to failed and records a
-        # short, safe reason on the user-facing error_message field.
-        def boom(*_a: object, **_k: object) -> None:
-            raise RuntimeError("celery broker gone")
-
-        monkeypatch.setattr(scan_tasks.run_scan, "delay", boom)
-
-        run_resp = await client.post(f"/api/v1/projects/{project['slug']}/scans/{scan_id}/run")
-        assert run_resp.status_code == 201
-        body = run_resp.json()
-        assert body["status"] == "failed"
-        assert body["error_message"]  # non-null: the reason is surfaced
-        assert "broker" in body["error_message"].lower()
-
     async def test_failed_job_error_message_surfaced_via_jobs_list(
         self,
         client: AsyncClient,
@@ -1482,19 +1440,13 @@ class TestFailedScanRuns:
         client: AsyncClient,
         project: dict,
         data_source: dict,
-        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         scan_id = await _create_scan(client, project, data_source, "Rerun scan")
-        dispatched: list[tuple[str, str]] = []
-
-        def fake_delay(scan_config_id: str, scan_job_id: str) -> None:
-            dispatched.append((scan_config_id, scan_job_id))
-
-        monkeypatch.setattr(scan_tasks.run_scan, "delay", fake_delay)
 
         # "Run again" on the settings page reuses this manual-scan trigger.
         run_resp = await client.post(f"/api/v1/projects/{project['slug']}/scans/{scan_id}/run")
         assert run_resp.status_code == 201
         body = run_resp.json()
         assert body["status"] == "pending"
+        dispatched = await api_queued(RUN_SCAN)
         assert dispatched == [(scan_id, body["id"])]

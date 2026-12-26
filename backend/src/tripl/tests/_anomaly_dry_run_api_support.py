@@ -6,7 +6,6 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
 
@@ -18,7 +17,6 @@ from tripl.models.scan_config import ScanConfig
 from tripl.services.anomaly_settings_dry_run_service import overrides_fingerprint
 from tripl.services.project_anomaly_settings_service import DRY_RUN_KNOBS
 from tripl.tests.conftest import TestSessionLocal
-from tripl.worker.tasks.metrics import dry_run
 
 SETTINGS = {
     "anomaly_detection_enabled": True,
@@ -73,16 +71,6 @@ async def make_project(
             )
             await session.commit()
     return project_id
-
-
-@pytest.fixture
-def delays(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Replace the broker publish: the job ids the API tried to queue."""
-    sent: list[str] = []
-    monkeypatch.setattr(
-        dry_run.run_anomaly_settings_dry_run, "delay", lambda job_id: sent.append(job_id)
-    )
-    return sent
 
 
 async def add_job(

@@ -6,7 +6,6 @@ from datetime import datetime
 from sqlalchemy import (
     BigInteger,
     Boolean,
-    DateTime,
     Float,
     ForeignKey,
     Index,
@@ -74,12 +73,9 @@ class ReleaseRegression(UUIDMixin, Base):
     share_prev: Mapped[float] = mapped_column(Float)
     share_new: Mapped[float] = mapped_column(Float)
     release_share: Mapped[float] = mapped_column(Float)
-    window_from: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    window_to: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        server_default=func.now(),
-    )
+    window_from: Mapped[datetime]
+    window_to: Mapped[datetime]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
 class ReleaseComparability(UUIDMixin, Base):
@@ -133,7 +129,4 @@ class ReleaseComparability(UUIDMixin, Base):
     # from config at render time so the number an operator sees is the one the
     # verdict was actually made with.
     max_emerging_share: Mapped[float] = mapped_column(Float)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        server_default=func.now(),
-    )
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())

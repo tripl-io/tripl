@@ -5,13 +5,14 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from _pytest.monkeypatch import MonkeyPatch
 from sqlalchemy.orm import Session, sessionmaker
 
+from tripl.jobs.catalog import COLLECT_METRIC_DEFINITIONS
 from tripl.models.event_metric import EventMetric
 from tripl.models.scan_config import ScanConfig
 from tripl.tests._metrics_world import _create_scan_config, _current_hour_boundary
 from tripl.tests._metrics_world import source_never_late as source_never_late
+from tripl.tests._queued_jobs import take_worker_queued
 from tripl.worker.tasks._errors import ScanError
 from tripl.worker.tasks.metrics import schedule as metrics_schedule
 
@@ -61,20 +62,14 @@ def _create_active_sql_metric(
     return definition.id
 
 
-def _run_definitions_dispatcher(monkeypatch: MonkeyPatch) -> tuple[dict[str, int], list[str]]:
+def _run_definitions_dispatcher() -> tuple[dict[str, int], list[str]]:
     """Run check_metric_definitions_due against the test DB, capturing dispatches."""
-    dispatched: list[str] = []
-    monkeypatch.setattr(
-        metrics_schedule.collect_metric_definitions,
-        "delay",
-        lambda metric_definition_id: dispatched.append(metric_definition_id),
-    )
-    return metrics_schedule.check_metric_definitions_due.run(), dispatched
+    result = metrics_schedule.check_metric_definitions_due.run()
+    return result, [args[0] for args in take_worker_queued(COLLECT_METRIC_DEFINITIONS)]
 
 
 def test_errored_catalog_metric_is_not_redispatched_on_the_next_tick(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     """A catalog metric that cannot collect waits its own interval, like a config.
 
@@ -93,7 +88,7 @@ def test_errored_catalog_metric_is_not_redispatched_on_the_next_tick(
             updated_ago=timedelta(minutes=10),
         )
 
-    result, dispatched = _run_definitions_dispatcher(monkeypatch)
+    result, dispatched = _run_definitions_dispatcher()
 
     assert result == {"checked": 1, "dispatched": 0}
     assert dispatched == []
@@ -101,7 +96,6 @@ def test_errored_catalog_metric_is_not_redispatched_on_the_next_tick(
 
 def test_errored_catalog_metric_retries_once_its_interval_has_elapsed(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     """The cooldown defers the retry; a fixed metric recovers on its own cadence."""
     with sync_session_factory() as session:
@@ -113,7 +107,7 @@ def test_errored_catalog_metric_retries_once_its_interval_has_elapsed(
             updated_ago=timedelta(minutes=90),
         )
 
-    result, dispatched = _run_definitions_dispatcher(monkeypatch)
+    result, dispatched = _run_definitions_dispatcher()
 
     assert result == {"checked": 1, "dispatched": 1}
     assert dispatched == [str(metric_id)]
@@ -121,7 +115,6 @@ def test_errored_catalog_metric_retries_once_its_interval_has_elapsed(
 
 def test_successful_catalog_metric_dispatches_without_any_cooldown(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     """The cooldown keys on the ERROR marker only — a healthy metric is untouched."""
     from tripl.worker.tasks.metrics.metric_collect import COLLECTION_STATUS_SUCCESS
@@ -135,7 +128,7 @@ def test_successful_catalog_metric_dispatches_without_any_cooldown(
             updated_ago=timedelta(seconds=30),
         )
 
-    result, dispatched = _run_definitions_dispatcher(monkeypatch)
+    result, dispatched = _run_definitions_dispatcher()
 
     assert result == {"checked": 1, "dispatched": 1}
     assert dispatched == [str(metric_id)]
@@ -143,7 +136,6 @@ def test_successful_catalog_metric_dispatches_without_any_cooldown(
 
 def test_errored_event_composition_metric_uses_the_no_interval_floor(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     """A composition metric has no interval of its own, so it falls back to 1h.
 
@@ -186,7 +178,7 @@ def test_errored_event_composition_metric_uses_the_no_interval_floor(
         session.commit()
         metric_id = definition.id
 
-    result, dispatched = _run_definitions_dispatcher(monkeypatch)
+    result, dispatched = _run_definitions_dispatcher()
 
     assert result == {"checked": 1, "dispatched": 0}
     assert dispatched == []
@@ -198,7 +190,7 @@ def test_errored_event_composition_metric_uses_the_no_interval_floor(
         reloaded.updated_at = datetime.now(UTC) - metrics_schedule.NO_INTERVAL_ERROR_BACKOFF
         session.commit()
 
-    result, dispatched = _run_definitions_dispatcher(monkeypatch)
+    result, dispatched = _run_definitions_dispatcher()
 
     assert result == {"checked": 1, "dispatched": 1}
     assert dispatched == [str(metric_id)]

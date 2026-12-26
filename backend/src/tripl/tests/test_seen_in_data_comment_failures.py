@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from tripl.models.implementation_ticket import ImplementationTicket
 from tripl.models.plan_branch import PlanBranch
 from tripl.models.project import Project
-from tripl.worker import queue
+from tripl.worker.tasks.metrics import collect
 from tripl.worker.tasks.metrics.collect import _queue_seen_in_data_comments
 
 
@@ -50,7 +50,7 @@ def test_every_failed_comment_names_its_own_ticket(
     def queue_down(*_args: object, **_kwargs: object) -> None:
         raise ConnectionError("queue unreachable")
 
-    monkeypatch.setattr(queue, "enqueue_in_tx_sync", queue_down)
+    monkeypatch.setattr(collect, "enqueue_in_tx_sync", queue_down)
     seen_at = dict.fromkeys(promoted, datetime(2026, 5, 1, tzinfo=UTC))
     with caplog.at_level(logging.ERROR):
         _queue_seen_in_data_comments(sync_session, promoted, seen_at, seen_at)

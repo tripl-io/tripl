@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from tripl.core.analyzers.event_generator import name_format_base_columns
+from tripl.core.analyzers.event_plan import name_format_base_columns
 from tripl.json_paths import normalize_json_value_paths
 from tripl.models.scan_config import ScanConfig
 

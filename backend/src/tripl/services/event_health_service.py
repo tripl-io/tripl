@@ -32,11 +32,7 @@ from tripl import cache
 from tripl.core.bucketing import to_utc
 from tripl.core.drift_activity import active_drift_clauses, retention_cutoff
 from tripl.core.id_chunks import chunked
-from tripl.core.property_contracts import (
-    ListingRow,
-    property_contract_expectations,
-    typed_properties_by_type,
-)
+from tripl.core.property_contracts import load_typed_properties, property_contract_expectations
 from tripl.event_monitoring import events_are_scored
 from tripl.models.distribution_drift import DistributionDrift
 from tripl.models.domain_enums import DistributionDriftBand, enum_text
@@ -50,8 +46,6 @@ from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.project_health_snapshot import ProjectHealthSnapshot
 from tripl.models.scan_config import ScanConfig
 from tripl.models.schema_drift import SchemaDrift
-from tripl.models.variable import Variable
-from tripl.models.variable_event_value_override import VariableEventValueOverride
 from tripl.models.variable_value_drift import VariableValueDrift
 from tripl.schemas.health import (
     ComponentAverage,
@@ -176,45 +170,10 @@ async def _property_contract_expectations(
 ) -> dict[uuid.UUID, list[tuple[str, str]]]:
     """``(property path, drift_type)`` per event type: the typed properties' contracts.
 
-    Mirrors ``worker.tasks.metrics.property_contracts`` minus its "JSON column
-    read in this run" filter, like ``_contract_expectations`` above.
+    The contracts a scan checks, minus its "JSON column read in this run" filter,
+    like ``_contract_expectations`` above.
     """
-    events: dict[uuid.UUID, tuple[uuid.UUID, float | None]] = {}
-    for chunk in chunked(list(type_ids)):
-        result = await session.execute(
-            select(Event.id, Event.event_type_id, Event.required_presence_threshold).where(
-                Event.event_type_id.in_(list(chunk)),
-                Event.status != EventStatus.archived.value,
-            )
-        )
-        events.update(
-            {event_id: (type_id, threshold) for event_id, type_id, threshold in result.all()}
-        )
-    listing_rows: list[ListingRow] = []
-    for chunk in chunked(list(events)):
-        override_result = await session.execute(
-            select(
-                VariableEventValueOverride.variable_id,
-                VariableEventValueOverride.event_id,
-                VariableEventValueOverride.required,
-                VariableEventValueOverride.values,
-            ).where(VariableEventValueOverride.event_id.in_(list(chunk)))
-        )
-        listing_rows.extend(
-            (variable_id, event_id, bool(required), values)
-            for variable_id, event_id, required, values in override_result.all()
-        )
-    variables: list[Variable] = []
-    for chunk in chunked(list({row[0] for row in listing_rows})):
-        variable_result = await session.execute(
-            select(Variable).where(
-                Variable.id.in_(list(chunk)), Variable.excluded_from_scans.is_(False)
-            )
-        )
-        variables.extend(variable_result.scalars().all())
-    by_type = typed_properties_by_type(
-        events=events, listing_rows=listing_rows, variables=variables
-    )
+    by_type = await session.run_sync(load_typed_properties, event_type_ids=type_ids)
     return {
         type_id: [
             (expectation.field_name, expectation.drift_type)

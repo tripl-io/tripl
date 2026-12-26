@@ -19,11 +19,11 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tripl.core.demo_warehouse import EVENTS_SCAN_SQL, SUGGESTED_JSON_VALUE_PATHS
+from tripl.core.demo_warehouse.schema import EVENTS_SCAN_SQL, SUGGESTED_JSON_VALUE_PATHS
 from tripl.models.data_source import DataSource, DBType
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
-from tripl.services.demo.scenario import DemoContext
+from tripl.services.demo.context import DemoContext
 from tripl.services.project_service import demo_data_source_name
 
 SCAN_CONFIG_NAME = "Demo scan"

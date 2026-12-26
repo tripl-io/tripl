@@ -36,9 +36,9 @@ def _dispatch(session: Session, config: ScanConfig) -> Sent:
 
 
 def _sweep(session: Session, config: ScanConfig) -> Sent:
-    summary, ids = freshness_sweep._sweep_overdue_sources(session)
+    summary = freshness_sweep._sweep_overdue_sources(session)
     assert summary["failed"] == 0
-    return len(ids), summary["alerts_buffered"]
+    return summary["alerts_queued"], summary["alerts_buffered"]
 
 
 PATHS = pytest.mark.parametrize("path", [_dispatch, _sweep], ids=["dispatch", "sweep"])

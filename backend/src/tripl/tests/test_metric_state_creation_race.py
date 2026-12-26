@@ -99,7 +99,7 @@ details are specific to this table and are pinned below:
   ``GREATEST`` IGNORES a NULL argument; SQLite's two-argument ``max()`` RETURNS
   NULL if any argument is NULL. On a row whose ``last_seen_at`` is still NULL —
   which is every row an operator created from the Inbox, see
-  ``_alerting_deliveries._get_or_create_correlation_state`` — the identical SET
+  ``_alerting_deliveries._states_for`` — the identical SET
   clause would set the stamp in production and erase it in this suite.
 
 No network, and the DB is a throwaway sqlite file.
@@ -654,7 +654,7 @@ def test_an_incident_an_operator_opened_gets_its_first_last_seen(
 ) -> None:
     """The NULL a SQL-side maximum would erase instead of set.
 
-    ``_alerting_deliveries._get_or_create_correlation_state`` mints a row from
+    ``_alerting_deliveries._states_for`` mints a row from
     ``project_id``, the handle and ``status`` alone when an operator acts on an
     incident from the Inbox, so ``last_seen_at IS NULL`` on a row a collection
     then touches is an ordinary production state, not a contrivance.

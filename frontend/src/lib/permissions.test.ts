@@ -87,7 +87,7 @@ describe('canManageProject', () => {
     ).toBe(false)
   })
 
-  it("stops a member on someone else's project, as _require_project_manager does", () => {
+  it("stops a member on someone else's project, as require_member_manager does", () => {
     expect(canManageProject({ id: 'u-2', role: 'member' }, project)).toBe(false)
   })
 

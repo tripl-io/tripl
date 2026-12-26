@@ -51,12 +51,11 @@ def _buffer_then_edit(factory: sessionmaker[Session], **edit: object) -> None:
 )
 def test_a_rule_tightened_during_the_hold_window_drops_what_no_longer_matches(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
     edit: dict[str, object],
 ) -> None:
     _buffer_then_edit(sync_session_factory, **edit)
 
-    result, enqueued = _run_flush(monkeypatch, sync_session_factory)
+    result, enqueued = _run_flush(sync_session_factory)
 
     assert result["flushed"] == 0
     assert enqueued == []
@@ -68,11 +67,10 @@ def test_a_rule_tightened_during_the_hold_window_drops_what_no_longer_matches(
 
 def test_an_untouched_rule_still_ships_its_digest(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _buffer_then_edit(sync_session_factory, notify_on_drop=False)
 
-    result, enqueued = _run_flush(monkeypatch, sync_session_factory)
+    result, enqueued = _run_flush(sync_session_factory)
 
     assert result["flushed"] == 1
     assert len(enqueued) == 1
@@ -80,7 +78,6 @@ def test_an_untouched_rule_still_ships_its_digest(
 
 def test_the_threshold_scores_the_latest_reading_not_the_peak(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _buffer_then_edit(sync_session_factory, min_percent_delta=70.0)
     with sync_session_factory() as session:
@@ -94,7 +91,7 @@ def test_the_threshold_scores_the_latest_reading_not_the_peak(
         row.peak_actual_count = 200.0
         session.commit()
 
-    result, enqueued = _run_flush(monkeypatch, sync_session_factory)
+    result, enqueued = _run_flush(sync_session_factory)
 
     assert result["flushed"] == 0
     assert enqueued == []

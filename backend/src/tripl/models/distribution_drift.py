@@ -4,7 +4,6 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
-    DateTime,
     Float,
     ForeignKey,
     Index,
@@ -48,7 +47,7 @@ class DistributionDrift(UUIDMixin, Base):
         nullable=True,
     )
     field_name: Mapped[str] = mapped_column(String(255))
-    bucket: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    bucket: Mapped[datetime]
     psi: Mapped[float] = mapped_column(Float)
     band: Mapped[str] = mapped_column(db_enum(DistributionDriftBand, "distribution_drift_band"))
     baseline_total: Mapped[int] = mapped_column(Integer)
@@ -59,10 +58,7 @@ class DistributionDrift(UUIDMixin, Base):
         JSONB().with_variant(JSON(), "sqlite"),
         default=list,
     )
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        server_default=func.now(),
-    )
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
 def mover_float(value: object) -> float:

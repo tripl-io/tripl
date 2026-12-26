@@ -131,10 +131,8 @@ def test_rescan_that_keeps_the_token_rekeeps_the_variable_link(
 ):
     """A rewrite that still references ``${locale}`` must not orphan ``locale``.
 
-    ``delete_variable_contexts_for_event_type`` drops every context whose
-    ``(event, field)`` this run rewrote, on the theory that the run is about to
-    re-record whatever is still true. That theory only holds while the delete and
-    the re-record see the same token, so this pins the pairing: adding a second
+    ``sync_variable_contexts`` drops every context whose ``(event, field)`` this
+    run rewrote and did not restate, so this pins the pairing: adding a second
     JSON key rewrites the payload value, which invalidates the ``locale`` context,
     and the same run has to put it back because the value still says
     ``${locale}``. Failing this is the shape behind the production rows where a

@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, UniqueConstraint, func
+from sqlalchemy import JSON, Float, ForeignKey, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from tripl.models.base import Base, UUIDMixin
@@ -36,7 +36,4 @@ class MetricAnomalyAttribution(UUIDMixin, Base):
         JSON, nullable=False, default=list, server_default="[]"
     )
     release: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
-    computed_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        server_default=func.now(),
-    )
+    computed_at: Mapped[datetime] = mapped_column(server_default=func.now())

@@ -27,6 +27,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tripl.core import safe_regex
 from tripl.core.id_chunks import chunked
 from tripl.core.name_template import NAME_FORMAT_PATTERN, apply_name_format, format_keys
+from tripl.jobs.catalog import EMBED_SEARCH_DOCUMENTS, REINDEX_SEARCH_BRANCH
+from tripl.jobs.queue import enqueue_in_tx, enqueue_now
 from tripl.models.event import Event
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
@@ -76,7 +78,6 @@ from tripl.services.embedding_service import embedding_provenance, sanitize_embe
 from tripl.services.plan_branch_service import resolve_branch_id
 from tripl.services.project_links import project_org_slugs, qualify_project_path
 from tripl.services.project_lookup import resolve_project_id
-from tripl.worker.queue import enqueue_now
 
 logger = logging.getLogger(__name__)
 
@@ -90,14 +91,12 @@ __all__ = [
     "SearchResponse",
     "SearchResult",
     "_finalize_results",
-    "_queue_branch_reindex",
-    "_queue_embedding_refresh",
-    "_reindex_branch_documents",
     "_sanitize_query",
     "_token_boundary_regex",
     "fallback_score",
     "group_event_variants",
     "merge_results",
+    "refresh_committed_branch",
     "reindex_branch",
     "reindex_project_branch",
     "sanitize_embedding",
@@ -138,14 +137,8 @@ def _doc_to_model(
 class ReindexOutcome:
     """What a reindex DID, which is not the same as what it was configured to do.
 
-    ``embeddings_scheduled`` used to be answered by the caller re-reading the
-    ``search_embeddings_enabled`` flag, so the API reported a refresh as queued
-    whenever the feature was switched on — including when the queue was unreachable and
-    the enqueue had just been swallowed by the ``except`` in
-    :func:`_queue_embedding_refresh`. The operator reading
-    that response is deciding whether to go and look at the queue, so it has to
-    mean "a task was queued for the worker", not "a task would have been if
-    everything worked".
+    The operator reading ``embeddings_scheduled`` is deciding whether to go and
+    look at the queue, so it means "a task was queued for the worker".
     """
 
     documents_indexed: int
@@ -235,7 +228,7 @@ async def _reindex_branch_documents(
     atomic transaction.
 
     Returns the document count and the resolved ``AiConfig`` so the caller can
-    schedule the fire-and-forget embedding refresh *after* its commit succeeds.
+    queue the embedding refresh before its commit, in the same transaction.
     """
     # A transaction lock serializes reindexes of the same branch across API
     # and worker processes. Commit or rollback releases it automatically.
@@ -341,8 +334,8 @@ async def reindex_project_branch(
     ``commit=False`` leaves both writes flushed but uncommitted, for a caller
     that owns the transaction: demo provisioning seeds a whole project in one
     phase-2 transaction and must still be able to roll it back when the user
-    cancels. Such a caller must not also schedule embeddings —
-    the queued worker would read the branch before the rows are committed.
+    cancels. The embedding job is queued in the same transaction as the rows
+    it embeds, so it is dropped with them.
     """
     count, ai_config = await _reindex_branch_documents(
         session,
@@ -350,23 +343,19 @@ async def reindex_project_branch(
         branch_id=branch_id,
         slug=slug,
     )
-    if commit:
-        await session.commit()
-
-    if (
-        await _apply_demo_search_embeddings(
-            session,
-            project_id=project_id,
-            branch_id=branch_id,
-            ai_config=ai_config,
-        )
-        and commit
-    ):
-        await session.commit()
-
+    await _apply_demo_search_embeddings(
+        session,
+        project_id=project_id,
+        branch_id=branch_id,
+        ai_config=ai_config,
+    )
     scheduled = False
     if schedule_embeddings:
-        scheduled = await _queue_embedding_refresh(project_id, branch_id, ai_config=ai_config)
+        scheduled = await _queue_embedding_refresh(
+            session, project_id, branch_id, ai_config=ai_config
+        )
+    if commit:
+        await session.commit()
     return ReindexOutcome(documents_indexed=count, embeddings_scheduled=scheduled)
 
 
@@ -385,6 +374,26 @@ async def reindex_main_branch(
     return await reindex_project_branch(
         session, project_id=project_id, branch_id=main_branch_id, slug=slug
     )
+
+
+async def refresh_committed_branch(
+    session: AsyncSession, *, project_id: uuid.UUID, branch_id: uuid.UUID, slug: str
+) -> None:
+    """Refresh a branch's index after its plan write is committed; never raises.
+
+    The worker rebuilds it, so the caller does not wait. It is rebuilt here, in a
+    session of its own, only where no worker runs (not PostgreSQL) or the enqueue
+    failed, so the branch never stays stale.
+    """
+    try:
+        if _is_postgres(session) and await _queue_branch_reindex(project_id, branch_id):
+            return
+        async with AsyncSession(session.bind, expire_on_commit=False) as reindex_session:
+            await reindex_project_branch(
+                reindex_session, project_id=project_id, branch_id=branch_id, slug=slug
+            )
+    except Exception:
+        logger.exception("Failed to refresh the search index of branch %s", branch_id)
 
 
 async def _demo_fixture_model(
@@ -957,13 +966,12 @@ _CHECKED_BRANCH_INDEXES: set[tuple[uuid.UUID, uuid.UUID]] = set()
 async def _queue_branch_reindex(project_id: uuid.UUID, branch_id: uuid.UUID) -> bool:
     """Hand one branch's rebuild to the worker; ``False`` if the enqueue failed.
 
-    Same shape as :func:`_queue_embedding_refresh`: a search GET must not 500
-    because the enqueue failed, so the failure is logged and reported back, never
-    raised at the caller.
+    A search GET must not 500 because the enqueue failed, so the failure is
+    logged and reported back, never raised at the caller.
     """
     try:
         await enqueue_now(
-            "tripl.worker.tasks.search.reindex_search_branch",
+            REINDEX_SEARCH_BRANCH,
             str(project_id),
             str(branch_id),
         )
@@ -1200,20 +1208,18 @@ async def _refresh_text_vectors(
 
 
 async def _queue_embedding_refresh(
+    session: AsyncSession,
     project_id: uuid.UUID,
     branch_id: uuid.UUID,
     *,
     ai_config: AiConfig,
 ) -> bool:
+    """Queue the embedding of a branch's pending documents; False when it is off.
+
+    Call it before the commit that writes those documents. No dedup key: a batch
+    already running has read its rows and would swallow the ones written now.
+    """
     if not ai_config.search_embeddings_enabled:
         return False
-    try:
-        await enqueue_now(
-            "tripl.worker.tasks.search.embed_search_documents",
-            str(project_id),
-            str(branch_id),
-        )
-    except Exception:
-        logger.exception("Failed to queue search embedding refresh")
-        return False
+    await enqueue_in_tx(session, EMBED_SEARCH_DOCUMENTS, str(project_id), str(branch_id))
     return True

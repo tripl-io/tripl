@@ -114,11 +114,7 @@ def evaluate_freshness(
     settling: timedelta = DEFAULT_SETTLING,
     scheduled: bool = True,
 ) -> SourceFreshness:
-    """Freshness from explicit facts. ``scheduled=False`` forces ``unknown``.
-
-    Every datetime is stamped aware UTC on the way in: SQLite hands back naive
-    values where Postgres hands back aware ones.
-    """
+    """Freshness from explicit facts. ``scheduled=False`` forces ``unknown``."""
     now = to_utc(now)
     event_at = to_utc(last_event_at) if last_event_at is not None else None
     collection_at = to_utc(last_collection_at) if last_collection_at is not None else None

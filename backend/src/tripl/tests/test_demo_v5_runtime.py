@@ -34,6 +34,8 @@ import tripl.worker.app  # noqa: F401
 from tripl.config import settings
 from tripl.core.bucketing import to_utc
 from tripl.core.demo_warehouse import status as warehouse_status_module
+from tripl.jobs.catalog import COLLECT_METRICS
+from tripl.jobs.db import set_worker_session_factory
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
@@ -52,8 +54,8 @@ from tripl.models.shadow_event_candidate import (
     ShadowEventCandidate,
 )
 from tripl.services.shadow_identity import resolve_held_candidates
+from tripl.tests._queued_jobs import take_worker_queued
 from tripl.tests.conftest import TestSessionLocal
-from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks import alerts as alerts_task
 from tripl.worker.tasks import demo_runtime
 from tripl.worker.tasks._errors import ScanError, is_transient_send_error
@@ -162,23 +164,17 @@ def _seed_config(
     return project.id, config.id, event_type.id
 
 
-def _run_dispatcher(factory: sessionmaker[Session], monkeypatch: MonkeyPatch) -> list[str]:
-    dispatched: list[str] = []
+def _run_dispatcher(factory: sessionmaker[Session]) -> list[str]:
     set_worker_session_factory(factory)
-    monkeypatch.setattr(
-        metrics_schedule.collect_metrics,
-        "delay",
-        lambda scan_config_id, scan_job_id: dispatched.append(scan_config_id),
-    )
     metrics_schedule.check_metrics_due.run()
-    return dispatched
+    return [config_id for config_id, _job_id in take_worker_queued(COLLECT_METRICS)]
 
 
 # ── The scheduler ────────────────────────────────────────────────────────────
 
 
 def test_an_active_demo_is_collected_however_far_back_its_progress_sits(
-    sync_session_factory: sessionmaker[Session], monkeypatch: MonkeyPatch
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """No synthetic resume gate: the warehouse holds the gap, so collect it."""
     now = datetime.now(UTC)
@@ -190,11 +186,11 @@ def test_an_active_demo_is_collected_however_far_back_its_progress_sits(
             last_accessed=now - timedelta(minutes=5),
             stale_hours=30,
         )
-    assert _run_dispatcher(sync_session_factory, monkeypatch) == [str(config_id)]
+    assert _run_dispatcher(sync_session_factory) == [str(config_id)]
 
 
 def test_the_cooldown_also_runs_from_the_demo_seeding(
-    sync_session_factory: sessionmaker[Session], monkeypatch: MonkeyPatch
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     """Provisioning replayed up to now: no dispatch straight after it."""
     now = datetime.now(UTC)
@@ -205,11 +201,11 @@ def test_the_cooldown_also_runs_from_the_demo_seeding(
             seeded_at=now - timedelta(minutes=20),
             last_accessed=now - timedelta(minutes=1),
         )
-    assert _run_dispatcher(sync_session_factory, monkeypatch) == []
+    assert _run_dispatcher(sync_session_factory) == []
 
 
 def test_a_legacy_synthetic_demo_is_never_dispatched(
-    sync_session_factory: sessionmaker[Session], monkeypatch: MonkeyPatch
+    sync_session_factory: sessionmaker[Session],
 ) -> None:
     now = datetime.now(UTC)
     with sync_session_factory() as session:
@@ -226,7 +222,7 @@ def test_a_legacy_synthetic_demo_is_never_dispatched(
             seeded_at=now - timedelta(days=3),
             last_accessed=now - timedelta(minutes=5),
         )
-    dispatched = _run_dispatcher(sync_session_factory, monkeypatch)
+    dispatched = _run_dispatcher(sync_session_factory)
     assert str(legacy_id) not in dispatched
     assert dispatched == [str(live_id)]
 
@@ -244,7 +240,7 @@ def test_demo_runtime_disabled_freezes_demos_and_only_demos(
             last_accessed=now - timedelta(minutes=5),
         )
         _, real_id, _ = _seed_config(session, now=now, is_demo=False, db_type="postgres")
-    assert _run_dispatcher(sync_session_factory, monkeypatch) == [str(real_id)]
+    assert _run_dispatcher(sync_session_factory) == [str(real_id)]
 
 
 # ── The window clamp ─────────────────────────────────────────────────────────

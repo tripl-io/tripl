@@ -9,19 +9,11 @@ when the warehouse is not provisioned or ``DEMO_WAREHOUSE_MODE=memory``.
 from __future__ import annotations
 
 from tripl.core.demo_warehouse import writer
+from tripl.jobs.catalog import WRITE_DEMO_WAREHOUSE
 from tripl.worker.registry import worker_task
 
-TASK_NAME = "tripl.worker.tasks.demo_warehouse.write_demo_warehouse"
 
-
-@worker_task(
-    name=TASK_NAME,
-    # A first run backfills the retention window (~28k rows a day, ~850k for the
-    # default 30 days); every later run writes five minutes of rows.
-    soft_time_limit=15 * 60,
-    time_limit=20 * 60,
-    lane="warehouse",
-)
+@worker_task(WRITE_DEMO_WAREHOUSE)
 def write_demo_warehouse() -> dict[str, object]:
     run = writer.write()
     if run is None:

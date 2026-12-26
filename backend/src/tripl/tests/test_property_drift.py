@@ -6,13 +6,14 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from httpx import AsyncClient
 
+from tripl.core.analyzers._event_generator_variables import ContextFacts
 from tripl.core.property_drift import (
     DEFAULT_REQUIRED_PRESENCE,
     _type_change_detail,
     event_findings,
-    type_admits,
     type_findings,
 )
+from tripl.core.property_schema import type_admits
 from tripl.models.property_drift import PropertyDrift, PropertyDriftKind
 from tripl.models.variable import Variable
 from tripl.models.variable_value import VariableValue
@@ -20,6 +21,12 @@ from tripl.tests.conftest import TestSessionLocal
 
 V1, V2, V3 = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
 E1, E2 = uuid.uuid4(), uuid.uuid4()
+
+
+def _presence(rate: float) -> ContextFacts:
+    return ContextFacts(
+        source_column="", value_kind="high", observed_count=0, values=[], presence_rate=rate
+    )
 
 
 def test_a_new_key_is_reported_only_against_a_described_event() -> None:
@@ -733,9 +740,9 @@ def test_event_findings_still_clear_immediately(sync_session, seats: Variable) -
     plan = _plan(sync_session, seats)  # carried by the event, not on its list
 
     def run(rate: float, *, plan_seen: bool) -> None:
-        contexts = {(seats.id, event.id, uuid.uuid4()): {"presence_rate": rate}}
+        contexts = {(seats.id, event.id, uuid.uuid4()): _presence(rate)}
         if plan_seen:
-            contexts[(plan.id, event.id, uuid.uuid4())] = {"presence_rate": 0.4}
+            contexts[(plan.id, event.id, uuid.uuid4())] = _presence(0.4)
         detect_event_property_drifts(
             sync_session,
             project_id=seats.project_id,

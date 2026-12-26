@@ -254,7 +254,7 @@ describe('ProjectAlertingTab — a config write reaches the incident views', () 
 
     // Without the invalidation this stays where it was for a full minute: the
     // incidents the delete destroyed are still on screen, and every button on
-    // them 404s through _get_or_create_correlation_state.
+    // them 404s through _states_for.
     await waitFor(() => expect(inboxRequests().length).toBeGreaterThan(before))
   })
 

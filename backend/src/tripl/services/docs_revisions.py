@@ -33,6 +33,7 @@ from tripl.services import _docs_store as store
 from tripl.services import audit_service
 from tripl.services.docs_access import (
     DocCaller,
+    any_scope_filter,
     require_doc_writer,
     require_editable,
     require_readable,
@@ -40,7 +41,6 @@ from tripl.services.docs_access import (
 from tripl.services.docs_frontmatter import DocContentError, parse_frontmatter
 from tripl.services.docs_paths import DocScope, content_bytes
 from tripl.services.docs_service import (
-    _path,
     _resolve_project,
     _write_response,
 )
@@ -67,7 +67,7 @@ async def list_revisions(
     session: AsyncSession, slug: str, scope: DocScope, path: str, caller: DocCaller
 ) -> DocRevisionListResponse:
     project = await _resolve_project(session, slug)
-    doc = await store.get_doc(session, project, scope, _path(path))
+    doc = await store.get_doc(session, project, scope, store.valid_path(path))
     await require_readable(session, caller, project, doc, what="revisions")
     revisions = list(
         await session.scalars(
@@ -92,7 +92,7 @@ async def _visible_revision(
         await session.execute(
             select(DocRevision, DocFile)
             .join(DocFile, DocFile.id == DocRevision.doc_file_id)
-            .where(DocRevision.id == revision_id, store.any_scope_filter(project))
+            .where(DocRevision.id == revision_id, any_scope_filter(project))
         )
     ).one_or_none()
     if row is None:
@@ -152,7 +152,7 @@ async def restore_revision(
     """
     project = await _resolve_project(session, slug)
     revision, doc = await _visible_revision(session, project, revision_id)
-    scope = store.scope_of(doc)
+    scope = doc.scope
     await require_doc_writer(session, caller, scope, project.organization_id)
     try:
         await require_editable(session, caller, project, doc)

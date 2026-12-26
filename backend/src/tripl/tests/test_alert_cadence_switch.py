@@ -61,6 +61,8 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import Session, sessionmaker
 
+from tripl.jobs.catalog import SEND_ALERT_DELIVERY, SEND_ALERT_DIGEST
+from tripl.jobs.db import set_worker_session_factory
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination
@@ -70,8 +72,8 @@ from tripl.models.alert_rule_state import AlertRuleState
 from tripl.schemas.alerting import AlertDestinationResponse, AlertDestinationUpdate
 from tripl.services._alerting_destinations import update_destination
 from tripl.tests._alert_cadence import _BUCKET, _DAILY, _collect, _fire_anomaly, _seed
+from tripl.tests._queued_jobs import take_worker_queued
 from tripl.tests._sqlite import enable_sqlite_foreign_keys
-from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks import alert_flush
 
 _HOURLY = "0 * * * *"
@@ -107,29 +109,16 @@ async def _patch_cadence(
         await engine.dispose()
 
 
-def _run_flush(
-    monkeypatch: pytest.MonkeyPatch,
-    factory: sessionmaker[Session],
-) -> tuple[dict[str, int], list[str]]:
-    """One flush tick, capturing both dispatch routes."""
-    enqueued: list[str] = []
-    digests: list[str] = []
-    from tripl.worker.tasks import alert_digest_send as digest_module
-    from tripl.worker.tasks import alerts as alerts_module
-
+def _run_flush(factory: sessionmaker[Session]) -> tuple[dict[str, int], list[str]]:
+    """One flush tick, and every delivery it queued, alone or in a digest."""
     set_worker_session_factory(factory)
-    monkeypatch.setattr(
-        alerts_module.send_alert_delivery,
-        "delay",
-        lambda delivery_id: enqueued.append(delivery_id),
-    )
-    monkeypatch.setattr(
-        digest_module.send_alert_digest,
-        "delay",
-        lambda delivery_ids: digests.extend(list(delivery_ids)),
-    )
     result = alert_flush.flush_due_alert_digests.run()
-    return result, enqueued + digests
+    single = [args[0] for args in take_worker_queued(SEND_ALERT_DELIVERY, factory)]
+    return result, single + [
+        delivery_id
+        for args in take_worker_queued(SEND_ALERT_DIGEST, factory)
+        for delivery_id in args[0]
+    ]
 
 
 # ── the transition ────────────────────────────────────────────────────────
@@ -186,7 +175,6 @@ async def test_clearing_the_cadence_discards_a_held_scope_nobody_was_told_about(
 async def test_a_held_scope_is_delivered_exactly_once_after_the_switch(
     sync_db_path: Path,
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The defect itself: both paths used to ship the same scope.
 
@@ -208,7 +196,7 @@ async def test_a_held_scope_is_delivered_exactly_once_after_the_switch(
 
     # (1) The flusher's next tick. It has nothing to drain, because the
     # transition already handed these scopes to the immediate path.
-    result, enqueued = _run_flush(monkeypatch, sync_session_factory)
+    result, enqueued = _run_flush(sync_session_factory)
     assert result["flushed"] == 0
     assert result["deliveries"] == 0
     assert enqueued == []
@@ -238,7 +226,6 @@ async def test_a_held_scope_is_delivered_exactly_once_after_the_switch(
 async def test_clearing_the_cadence_keeps_an_incident_whose_scope_a_digest_stamped(
     sync_db_path: Path,
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The other half of the split — the half "still NULL" got wrong.
 
@@ -274,7 +261,7 @@ async def test_clearing_the_cadence_keeps_an_incident_whose_scope_a_digest_stamp
     # task, so the two lines of its sent block that this test turns on are run
     # here directly — `alert_digest_send` sets `delivery.sent_at` and then calls
     # `_stamp_rule_state(session, delivery)` for every member.
-    result, _enqueued = _run_flush(monkeypatch, sync_session_factory)
+    result, _enqueued = _run_flush(sync_session_factory)
     assert result["flushed"] == 1
     with sync_session_factory() as session:
         from tripl.worker.tasks.alerts import _stamp_rule_state
@@ -326,7 +313,7 @@ async def test_clearing_the_cadence_keeps_an_incident_whose_scope_a_digest_stamp
 
     # (5) The drain arm delivers it, once, with the numbers it was buffered
     # with.
-    result, enqueued = _run_flush(monkeypatch, sync_session_factory)
+    result, enqueued = _run_flush(sync_session_factory)
     assert result["flushed"] == 1
     assert len(enqueued) == 1
     with sync_session_factory() as session:
@@ -397,7 +384,6 @@ async def test_clearing_one_cadence_leaves_another_destination_holding(
 
 def test_the_drain_arm_still_ships_a_buffer_that_outlived_the_switch(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Rows that commit AFTER the transition are still the flusher's to deliver.
 
@@ -426,7 +412,7 @@ def test_the_drain_arm_still_ships_a_buffer_that_outlived_the_switch(
         session.commit()
         assert len(session.execute(select(AlertPendingItem)).scalars().all()) == 1
 
-    result, enqueued = _run_flush(monkeypatch, sync_session_factory)
+    result, enqueued = _run_flush(sync_session_factory)
 
     assert result["flushed"] == 1
     assert len(enqueued) == 1
@@ -440,7 +426,6 @@ def test_the_drain_arm_still_ships_a_buffer_that_outlived_the_switch(
 
 def test_the_drain_arm_does_not_filter_on_the_notification_clock(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The rejected alternative, pinned so it is not adopted later.
 
@@ -470,7 +455,7 @@ def test_the_drain_arm_does_not_filter_on_the_notification_clock(
         switched.delivery_schedule_cron = None
         session.commit()
 
-    result, enqueued = _run_flush(monkeypatch, sync_session_factory)
+    result, enqueued = _run_flush(sync_session_factory)
 
     assert result["flushed"] == 1
     assert len(enqueued) == 1
@@ -480,7 +465,6 @@ def test_the_drain_arm_does_not_filter_on_the_notification_clock(
 
 def test_the_drain_arm_honours_a_rule_mute(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The backstop is a delivery path, so a muted monitor silences it too.
 
@@ -511,7 +495,7 @@ def test_the_drain_arm_honours_a_rule_mute(
         rule.muted_until = datetime.now(UTC) + timedelta(hours=6)
         session.commit()
 
-    result, enqueued = _run_flush(monkeypatch, sync_session_factory)
+    result, enqueued = _run_flush(sync_session_factory)
 
     assert result["flushed"] == 0
     assert result["deliveries"] == 0

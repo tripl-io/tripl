@@ -32,6 +32,7 @@ from typing import Any
 
 import yaml
 
+from tripl.services.docs_fences import blank_fences
 from tripl.services.docs_paths import (
     MAX_DESCRIPTION_CHARS,
     MAX_FRONTMATTER_BYTES,
@@ -224,14 +225,7 @@ def _audience(meta: dict[str, Any]) -> str:
 
 
 def _first_h1(body: str) -> str | None:
-    in_fence = False
-    for line in body.splitlines():
-        stripped = line.strip()
-        if stripped.startswith(("```", "~~~")):
-            in_fence = not in_fence
-            continue
-        if in_fence:
-            continue
+    for line in blank_fences(body).splitlines():
         match = _H1.match(line)
         if match:
             return match.group(1).strip()

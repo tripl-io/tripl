@@ -361,7 +361,7 @@ async def test_a_rule_patch_refuses_to_null_a_column_that_cannot_be_null(
     there. The only handler for an IntegrityError is the catch-all in
     ``main.py``, so the caller got ``Internal server error``.
 
-    Revert ``AlertRuleUpdate.reject_null_for_required_fields`` and this test does
+    Revert ``AlertRuleUpdate._reject_explicit_nulls`` and this test does
     not merely fail an assertion: the PATCH raises IntegrityError out of the
     request, because the shared ``client`` fixture builds its transport with
     ``raise_app_exceptions`` left at the default.
@@ -555,7 +555,7 @@ def test_a_patch_refuses_null_for_every_not_null_column_and_only_for_those() -> 
             try:
                 schema.model_validate({name: None})
             except ValidationError as exc:
-                assert f"Cannot be set to null: {name}." in str(exc)
+                assert f"Field(s) cannot be null: {name}." in str(exc)
                 refused.add(name)
         assert refused == _not_null_columns(model, schema.model_fields) | extra
 
@@ -1034,12 +1034,8 @@ def test_a_silence_that_has_already_ended_is_refused(
 ) -> None:
     """Each of the four guards, one test case each.
 
-    Delete any one of the four ``require_future_instant`` calls — in
-    ``AlertInboxActionRequest.validate_action``,
-    ``AlertInboxBulkActionRequest.validate_action``,
-    ``SchemaDriftActionRequest.validate_action`` or
-    ``VariableValueDriftActionRequest.validate_action`` — and that model's case
-    goes red while the other three stay green.
+    The two inbox bodies share one ``require_future_instant`` call and the drift
+    bodies another; ``MonitorMuteRequest`` keeps its own check in the service.
     """
     lapsed = datetime.now(UTC) - timedelta(hours=1)
     with pytest.raises(ValidationError) as refused:
@@ -1182,7 +1178,7 @@ async def test_the_inbox_refuses_a_past_mute_before_the_route_can_look_the_incid
     """The wire half: the guard is on the model the route actually binds.
 
     Both requests below name a correlation group that does not exist, and
-    ``_get_or_create_correlation_state`` answers 404 for one of those. So the
+    ``_states_for`` answers 404 for one of those. So the
     status code says exactly which layer replied:
 
     * 422 — FastAPI refused the BODY and the handler never ran, which is the fix.

@@ -1,5 +1,6 @@
 import http.client
 import json
+import urllib.request
 from types import SimpleNamespace
 
 import pytest
@@ -10,36 +11,38 @@ from tripl.services import ai_service, llm_service
 @pytest.mark.parametrize("failure", [OSError("broken read"), http.client.IncompleteRead(b"part")])
 def test_post_chat_completions_handles_mid_response_failure(monkeypatch, failure):
     class Response:
+        status = 200
+
         def __enter__(self):
             return self
 
         def __exit__(self, *_args):
             return None
 
-        def read(self):
+        def read(self, _limit=-1):
             raise failure
 
-    monkeypatch.setattr(
-        llm_service._NO_REDIRECT_OPENER, "open", lambda *_args, **_kwargs: Response()
-    )
-    assert llm_service._post_chat_completions("https://example.test", {}, "key", 1) == (None, None)
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", lambda *_args, **_kwargs: Response())
+    answer = llm_service._post_chat_completions("https://example.test", {}, "key", 1, pinned=False)
+    assert answer == (None, None)
 
 
 def test_post_chat_completions_handles_invalid_utf8(monkeypatch):
     class Response:
+        status = 200
+
         def __enter__(self):
             return self
 
         def __exit__(self, *_args):
             return None
 
-        def read(self):
+        def read(self, _limit=-1):
             return b"\xff"
 
-    monkeypatch.setattr(
-        llm_service._NO_REDIRECT_OPENER, "open", lambda *_args, **_kwargs: Response()
-    )
-    assert llm_service._post_chat_completions("https://example.test", {}, "key", 1) == (None, None)
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", lambda *_args, **_kwargs: Response())
+    answer = llm_service._post_chat_completions("https://example.test", {}, "key", 1, pinned=False)
+    assert answer == (None, None)
 
 
 @pytest.mark.parametrize("body", ["[]", "null", '"answer"', '{"choices": [null]}'])
@@ -53,7 +56,7 @@ def test_complete_handles_unexpected_json_shape(monkeypatch, body):
         ai_timeout_seconds=1,
         host_guard=False,
     )
-    monkeypatch.setattr(llm_service, "_post_chat_completions", lambda *_args: (body, None))
+    monkeypatch.setattr(llm_service, "_post_chat_completions", lambda *_args, **_kw: (body, None))
     assert llm_service.complete("system", "user", config=config) is None
 
 

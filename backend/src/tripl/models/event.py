@@ -9,7 +9,6 @@ import sqlalchemy as sa
 from sqlalchemy import (
     JSON,
     Boolean,
-    DateTime,
     ForeignKey,
     Index,
     Integer,
@@ -108,7 +107,7 @@ class Event(UUIDMixin, TimestampMixin, Base):
         server_default=EventStatus.draft.value,
         nullable=False,
     )
-    sunset_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    sunset_at: Mapped[datetime | None] = mapped_column(nullable=True)
     # The event that replaced this one. No matcher reads it, no collector, no
     # coverage counting; retiring an event answers "what should I send
     # instead?". The one reader is the lifecycle watch (#258): the daily
@@ -140,14 +139,14 @@ class Event(UUIDMixin, TimestampMixin, Base):
     # base snapshot still records the id, so a dangling origin keeps pairing the
     # copy with its base row, and the merge sees main's deletion as main's.
     origin_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True, index=True)
-    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(nullable=True)
     # The earliest metric bucket that counted this event (#258). Stamped by the
     # metrics worker (``metrics.collect._bump_event_last_seen``) and only ever
     # moved EARLIER, so a replay of an older window corrects it and a fresh
     # collection never rewrites it. Scans
     # only see main, so a branch copy keeps NULL and reads its main twin's
     # value (``event_service._attach_first_seen``).
-    first_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    first_seen_at: Mapped[datetime | None] = mapped_column(nullable=True)
     metric_breakdown_columns: Mapped[list[str]] = mapped_column(
         JSON,
         default=list,

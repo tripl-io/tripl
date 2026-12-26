@@ -41,12 +41,7 @@ from tripl.core.adapters.base import BaseAdapter, ColumnInfo
 from tripl.core.adapters.errors import WarehouseCapabilityError
 from tripl.core.adapters.measure_validator import validate_select_sql_safety
 from tripl.models.data_source import DataSource
-from tripl.services.data_source_scope import (
-    DATA_SOURCE_NOT_AVAILABLE,
-    data_source_out_of_project_scope,
-    project_organization_id,
-    scanning_project_ids_for,
-)
+from tripl.services.data_source_scope import load_project_data_source
 from tripl.services.domain_errors import DomainError
 
 logger = logging.getLogger(__name__)
@@ -162,19 +157,6 @@ class FactTableIntrospectionError(DomainError, ValueError):
     status_code = 400
 
 
-class DataSourceNotAvailableError(FactTableIntrospectionError):
-    """The project may not use the data source the preview named.
-
-    Split out of the plain introspection error so it answers 404, the
-    same status and the same sentence the three other data-source doors answer
-    with. Previewing an out-of-scope source used to be a 400 while SAVING the
-    same source was a 404, and a user in the fact-table wizard met both for one
-    id in one flow.
-    """
-
-    status_code = 404
-
-
 @dataclass(frozen=True)
 class FactTableColumn:
     name: str
@@ -245,39 +227,6 @@ def bucket_warehouse_type(type_name: str) -> str:
     if token.startswith(_NUMBER_PREFIXES):
         return _NUMBER
     return _STRING
-
-
-async def _load_project_data_source(
-    session: AsyncSession,
-    project_id: uuid.UUID,
-    data_source_id: uuid.UUID | None,
-) -> DataSource:
-    """Load the data source and assert the project is allowed to use it.
-
-    The rule is OWNERSHIP, shared verbatim with the fact-table SAVE door and with
-    the ``sql``-metric save and preview doors — see ``services/data_source_scope``
-    for why ownership and not "bound by a ``ScanConfig``". Raises
-    ``DataSourceNotAvailableError`` (a 404 at the router) when the row is missing
-    or out of scope, and a plain ``FactTableIntrospectionError`` (a 400) when the
-    request named no data source at all, which is a malformed request rather than
-    a scope verdict.
-    """
-    if data_source_id is None:
-        msg = "A data source is required to preview fact-table columns."
-        raise FactTableIntrospectionError(msg)
-    # One message for both "row missing" and "row exists but out of scope" — see
-    # DATA_SOURCE_NOT_AVAILABLE for what that uniformity is and is not worth.
-    data_source = await session.get(DataSource, data_source_id)
-    if data_source is None:
-        raise DataSourceNotAvailableError(DATA_SOURCE_NOT_AVAILABLE)
-    if data_source_out_of_project_scope(
-        data_source,
-        project_id=project_id,
-        project_organization_id=await project_organization_id(session, project_id),
-        scanning_project_ids=await scanning_project_ids_for(session, data_source),
-    ):
-        raise DataSourceNotAvailableError(DATA_SOURCE_NOT_AVAILABLE)
-    return data_source
 
 
 def _close_adapter(adapter: BaseAdapter) -> None:
@@ -351,8 +300,8 @@ async def introspect_fact_table(
     name or UUID-declared type), excluding ``timestamp_column``, in projection
     order.
 
-    Raises ``DataSourceNotAvailableError`` (a 404) when the data source is
-    missing or out of scope, and ``FactTableIntrospectionError`` (a 400) when no
+    Raises a 404 when the data source is missing or out of scope, and
+    ``FactTableIntrospectionError`` (a 400) when no
     data source was named, the SQL is not a safe read-only ``SELECT``, or the
     adapter cannot read the query.
     """
@@ -363,7 +312,10 @@ async def introspect_fact_table(
         sql = validate_select_sql_safety(sql)
     except ValueError as exc:
         raise FactTableIntrospectionError(str(exc)) from exc
-    data_source = await _load_project_data_source(session, project_id, data_source_id)
+    if data_source_id is None:
+        msg = "A data source is required to preview fact-table columns."
+        raise FactTableIntrospectionError(msg)
+    data_source = await load_project_data_source(session, project_id, data_source_id)
     columns = await asyncio.to_thread(_run_introspection, data_source, sql)
 
     bucketed = [

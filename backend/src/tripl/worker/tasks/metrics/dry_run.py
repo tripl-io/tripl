@@ -43,6 +43,8 @@ from tripl.core.analyzers.anomaly_detector import (
 )
 from tripl.core.bucketing import floor_to_bucket, to_utc
 from tripl.core.intervals import get_interval
+from tripl.jobs.catalog import REQUEUE_STRANDED_ANOMALY_DRY_RUNS, RUN_ANOMALY_SETTINGS_DRY_RUN
+from tripl.jobs.db import _get_sync_session
 from tripl.metric_grid import MetricGrid, metric_grid_stmt, metric_grids
 from tripl.metric_monitoring import monitored_metric_criteria
 from tripl.models.anomaly_settings_dry_run_job import AnomalySettingsDryRunJob as Job
@@ -57,7 +59,6 @@ from tripl.services import signal_triage_service
 from tripl.services._signal_verdict_read import VERDICT_ACTIONS
 from tripl.services.planned_event_service import planned_event_for
 from tripl.services.source_freshness import load_settling_delay
-from tripl.worker.db import _get_sync_session
 from tripl.worker.exceptions import SoftTimeLimitExceeded
 from tripl.worker.registry import worker_task
 from tripl.worker.tasks._errors import user_facing_error
@@ -765,16 +766,7 @@ def execute_dry_run(
         return AnomalyDryRunStatus.failed.value
 
 
-@worker_task(
-    name="tripl.worker.tasks.metrics.dry_run.run_anomaly_settings_dry_run",
-    bind=True,
-    max_retries=0,
-    # A little above the 15-minute budget, which is checked between scopes: the
-    # soft limit only catches a scope that hangs.
-    soft_time_limit=17 * 60,
-    time_limit=20 * 60,
-    lane="warehouse",
-)
+@worker_task(RUN_ANOMALY_SETTINGS_DRY_RUN, bind=True)
 def run_anomaly_settings_dry_run(self: object, job_id: str) -> dict[str, object]:
     """Score a detector settings dry run off the request path."""
     job_session = _get_sync_session()
@@ -791,10 +783,7 @@ def run_anomaly_settings_dry_run(self: object, job_id: str) -> dict[str, object]
         job_session.close()
 
 
-@worker_task(
-    name="tripl.worker.tasks.metrics.dry_run.requeue_stranded_anomaly_dry_runs",
-    lane="fast",
-)
+@worker_task(REQUEUE_STRANDED_ANOMALY_DRY_RUNS)
 def requeue_stranded_anomaly_dry_runs() -> dict[str, int]:
     """Fail dry runs whose worker is gone and start the next waiting one.
 

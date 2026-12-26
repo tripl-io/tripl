@@ -199,7 +199,7 @@ async def test_search_rebuild_goes_to_the_worker_unless_the_broker_refuses(
     async def fake_reindex(_session: AsyncSession, *, branch_id: uuid.UUID, **_: Any) -> None:
         inline.append(branch_id)
 
-    monkeypatch.setattr(plan_branch_update_service, "_worker_reindexes", lambda _session: True)
+    monkeypatch.setattr(search_service, "_is_postgres", lambda _session: True)
     monkeypatch.setattr(search_service, "_queue_branch_reindex", fake_queue)
     monkeypatch.setattr(search_service, "reindex_project_branch", fake_reindex)
 

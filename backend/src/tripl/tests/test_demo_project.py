@@ -25,14 +25,14 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.core.adapters.registry import build_adapter
-from tripl.core.demo_warehouse import (
+from tripl.core.demo_warehouse import roster
+from tripl.core.demo_warehouse.roster import (
     DEAD_EVENT,
     DOCUMENTED_PRODUCTS,
     DUPLICATE_PAIRS,
-    SCAN_COLUMNS,
     UNDOCUMENTED_PRODUCT,
-    roster,
 )
+from tripl.core.demo_warehouse.schema import SCAN_COLUMNS
 from tripl.models.data_source import DataSource, TestStatus
 from tripl.models.domain_enums import ProjectGenerationStatus
 from tripl.models.event import Event
@@ -43,12 +43,13 @@ from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
 from tripl.models.variable import Variable
 from tripl.services import demo_service, duplicate_service, plan_branch_service
-from tripl.services.demo import DemoContext, noise, seed_demo_content
+from tripl.services.demo import noise
 from tripl.services.demo.builders import plan
 from tripl.services.demo.builders.branches import CHANGED_EVENT_NAME
-from tripl.services.demo.scenario import DEMO_SEED
+from tripl.services.demo.context import DEMO_SEED, DemoContext
 from tripl.services.project_service import demo_data_source_name
 from tripl.tests._audit_feed import org_audit
+from tripl.tests._demo_plan import seed_demo_content
 from tripl.tests.conftest import TestSessionLocal
 
 _OPEN_BRANCH = "feature/checkout-funnel"

@@ -23,7 +23,7 @@ from __future__ import annotations
 import copy
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 from tripl.core.safe_regex import PatternError, compile_pattern
@@ -314,12 +314,32 @@ def _kind(value: object) -> str:
     return "unknown"
 
 
+# The observed type a variable type admits besides its own: a string may hold
+# dates, a date-time may be sampled as a bare date, and ``json`` is any
+# container. The frontend mirrors this table (``ALSO_ADMITS`` in
+# ``frontend/src/lib/propertyDrift.ts``) to name the type Accept writes: change
+# both together.
+_ALSO_ADMITS: dict[str, frozenset[str]] = {
+    "string": frozenset({"date", "datetime"}),
+    "datetime": frozenset({"date"}),
+    "json": frozenset({"string_array", "number_array"}),
+}
+
+
+def type_admits(expected: str, observed: str) -> bool:
+    return expected == observed or observed in _ALSO_ADMITS.get(expected, frozenset())
+
+
+def _common_kind(kinds: Collection[str]) -> str | None:
+    """The one of ``kinds`` that admits all the others, if there is one."""
+    return next((kind for kind in kinds if all(type_admits(kind, k) for k in kinds)), None)
+
+
 def _array_type(arrays: Sequence[list[Any]]) -> tuple[str, dict[str, Any] | None]:
-    """Called with at least one non-null item, so ``item_kinds`` is not empty."""
-    item_kinds = {_kind(item) for array in arrays for item in array if item is not None}
-    if item_kinds <= {"string", "date", "datetime"}:
+    item_kind = _common_kind({_kind(v) for array in arrays for v in array if v is not None})
+    if item_kind in ("string", "date", "datetime"):
         return "string_array", None
-    if item_kinds == {"number"}:
+    if item_kind == "number":
         return "number_array", None
     return "json", {"type": "array"}
 
@@ -338,26 +358,16 @@ def infer_property_type(values: Sequence[object]) -> tuple[str, dict[str, Any] |
     date-times reads as ``datetime``, and either beside free text as ``string``.
     """
     present = [value for value in values if value is not None]
-    kinds = {_kind(value) for value in present}
-    if not kinds or "unknown" in kinds:
-        return None
-    if kinds == {"number"}:
-        return "number", None
-    if kinds == {"boolean"}:
-        return "boolean", None
-    if kinds == {"date"}:
-        return "date", None
-    if kinds <= {"date", "datetime"}:
-        return "datetime", None
-    if kinds <= {"string", "date", "datetime"}:
-        return "string", None
-    if kinds == {"array"}:
+    kind = _common_kind({_kind(value) for value in present})
+    if kind in _NODE_BY_KIND:
+        return kind, None
+    if kind == "array":
         arrays = [value for value in present if isinstance(value, list)]
         if not any(item is not None for array in arrays for item in array):
             # Only empty arrays: no item type to go on, and the type is set once.
             return None
         return _array_type(arrays)
-    if kinds == {"object"}:
+    if kind == "object":
         schema = _object_node([value for value in present if isinstance(value, dict)], depth=1)
         if len(json.dumps(schema, ensure_ascii=False).encode()) > SCHEMA_MAX_BYTES:
             return "json", {"type": "object"}
@@ -387,20 +397,14 @@ _PROPERTY_NAME_MAX = 200
 def _node_for(values: Sequence[object], depth: int) -> dict[str, Any] | None:
     """The schema node a sample of one key's values supports, or ``None``."""
     present = [value for value in values if value is not None]
-    kinds = {_kind(value) for value in present}
-    if not kinds or "unknown" in kinds:
-        return None
-    if len(kinds) == 1 and next(iter(kinds)) in _NODE_BY_KIND:
-        return dict(_NODE_BY_KIND[next(iter(kinds))])
-    if kinds <= {"date", "datetime"}:
-        return dict(_NODE_BY_KIND["datetime"])
-    if kinds <= {"string", "date", "datetime"}:
-        return dict(_NODE_BY_KIND["string"])
-    if kinds == {"array"}:
+    kind = _common_kind({_kind(value) for value in present})
+    if kind in _NODE_BY_KIND:
+        return dict(_NODE_BY_KIND[kind])
+    if kind == "array":
         items = [item for value in present if isinstance(value, list) for item in value]
         item_node = _node_for(items, depth + 1) if depth < SCHEMA_MAX_DEPTH else None
         return {"type": "array", "items": item_node} if item_node else {"type": "array"}
-    if kinds == {"object"}:
+    if kind == "object":
         return _object_node([value for value in present if isinstance(value, dict)], depth)
     return None
 
@@ -435,15 +439,6 @@ def _node_kind(node: Mapping[str, Any]) -> str:
     if schema_type == "string":
         return {"date": "date", "date-time": "datetime"}.get(str(node.get("format")), "string")
     return "number" if schema_type == "integer" else schema_type
-
-
-def _node_admits(node: Mapping[str, Any], value_kind: str) -> bool:
-    expected = _node_kind(node)
-    if expected == value_kind:
-        return True
-    if expected == "string":
-        return value_kind in ("date", "datetime")
-    return expected == "datetime" and value_kind == "date"
 
 
 # A path inside an object property: key names, ``None`` for "an array's items".
@@ -493,7 +488,7 @@ def object_schema_changes(  # noqa: C901
     def walk(node: Mapping[str, Any], value: object, path: _SchemaPath) -> None:
         if value is None:
             return
-        if not _node_admits(node, _kind(value)):
+        if not type_admits(_node_kind(node), _kind(value)):
             found.setdefault((path, "type_change"), []).append(value)
             expected_at[path] = _node_kind(node)
             return
@@ -575,11 +570,8 @@ def _union_node(stored: Mapping[str, Any], observed: Mapping[str, Any]) -> dict[
     kinds = {_node_kind(stored), _node_kind(observed)}
     if len(kinds) > 1:
         # The widening inference applies to a key sampled as both.
-        if kinds == {"date", "datetime"}:
-            return dict(_NODE_BY_KIND["datetime"])
-        if kinds <= {"string", "date", "datetime"}:
-            return dict(_NODE_BY_KIND["string"])
-        return None
+        wider = _common_kind(kinds)
+        return dict(_NODE_BY_KIND[wider]) if wider is not None else None
     # Any other keyword narrows what the node admits (an enum, a bound, a
     # pattern) or only describes it, so it is kept where both sides agree.
     node: dict[str, Any] = {

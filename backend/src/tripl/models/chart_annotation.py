@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Index, String, Text, text
+from sqlalchemy import ForeignKey, Index, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from tripl.models.base import Base, TimestampMixin, UUIDMixin
@@ -52,7 +52,7 @@ class ChartAnnotation(UUIDMixin, TimestampMixin, Base):
         db_enum(ChartAnnotationScopeType, "chart_annotation_scope_type"), nullable=True
     )
     scope_ref: Mapped[str | None] = mapped_column(String(120), nullable=True)
-    bucket: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    bucket: Mapped[datetime]
     label: Mapped[str] = mapped_column(String(200))
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     color: Mapped[str] = mapped_column(String(20), default="#ef4444", server_default="#ef4444")

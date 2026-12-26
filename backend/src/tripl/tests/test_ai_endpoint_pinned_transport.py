@@ -6,13 +6,15 @@ publicly and be connected to privately. A guarded endpoint (``host_guard`` /
 ``embedding_host_guard``: the URL came from an organization) now goes through
 ``safe_http.send_pinned``, which resolves once, vets every address, connects
 to the vetted one and follows no redirect; such an endpoint must be https. The
-operator's endpoint keeps the no-redirect urllib opener it had.
+operator's endpoint may be private, so it goes through a no-redirect urllib
+opener.
 """
 
 from __future__ import annotations
 
 import json
 import socket
+import urllib.request
 from dataclasses import replace
 from typing import Any
 
@@ -74,9 +76,7 @@ def _refuse(*_args: object, **_kwargs: object) -> Any:
 
 @pytest.fixture
 def no_urllib(monkeypatch: pytest.MonkeyPatch) -> None:
-    # One opener: ``embedding_service.NO_REDIRECT_OPENER`` is this object too.
-    monkeypatch.setattr(llm_service._NO_REDIRECT_OPENER, "open", _refuse)
-    monkeypatch.setattr(embedding_service.urllib.request, "urlopen", _refuse)
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", _refuse)
 
 
 @pytest.fixture
@@ -181,20 +181,22 @@ def test_the_operators_endpoint_keeps_the_urllib_opener(monkeypatch: pytest.Monk
     opened: list[str] = []
 
     class _Response:
+        status = 200
+
         def __enter__(self) -> _Response:
             return self
 
         def __exit__(self, *_args: object) -> bool:
             return False
 
-        def read(self) -> bytes:
+        def read(self, _limit: int = -1) -> bytes:
             return COMPLETION
 
-    def opener(request: Any, timeout: float | None = None) -> _Response:
+    def opener(_self: object, request: Any, timeout: float | None = None) -> _Response:
         opened.append(request.full_url)
         return _Response()
 
-    monkeypatch.setattr(llm_service._NO_REDIRECT_OPENER, "open", opener)
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", opener)
     monkeypatch.setattr(safe_http, "send_pinned", _refuse)
     config = _config(host_guard=False, ai_base_url="http://localhost:11434/v1")
     assert llm_service.complete("s", "u", config=config) == "ok"

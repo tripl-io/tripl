@@ -94,7 +94,7 @@ from tripl.services.demo.builders.alerts import (
     FLAKY_SINK_NAME,
     HEALTHY_RULE_NAME,
 )
-from tripl.services.demo.scenario import DemoContext
+from tripl.services.demo.context import DemoContext
 from tripl.services.project_service import demo_data_source_name
 from tripl.tests._audit_feed import org_audit
 from tripl.tests._project_ids import project_id_by_slug

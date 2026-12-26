@@ -48,6 +48,8 @@ from sqlalchemy.orm import Session
 
 from tripl.config import settings
 from tripl.core.bucketing import to_utc
+from tripl.jobs.catalog import PRUNE_DEMO_HISTORY
+from tripl.jobs.db import _get_sync_session
 from tripl.models.alert_correlation_state import AlertCorrelationState
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
@@ -82,7 +84,6 @@ from tripl.models.scan_job import ScanJob
 from tripl.models.scan_preview_job import ScanPreviewJob
 from tripl.models.schema_drift import SchemaDrift
 from tripl.models.signal_triage import SignalTriage
-from tripl.worker.db import _get_sync_session
 from tripl.worker.registry import worker_task
 from tripl.worker.utils.advisory_lock import release_advisory_lock, try_acquire_advisory_lock
 
@@ -103,7 +104,7 @@ def demo_retention_cutoff(now: datetime) -> datetime:
     return hour - timedelta(days=settings.demo_warehouse_retention_days)
 
 
-@worker_task(name="tripl.worker.tasks.demo_runtime.prune_demo_history", lane="fast")
+@worker_task(PRUNE_DEMO_HISTORY)
 def prune_demo_history(now: datetime | None = None) -> dict[str, object]:
     """Delete every demo project's observed rows older than the retention horizon.
 

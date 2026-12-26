@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.analyzers.event_generator import GenerationResult
+from tripl.jobs.catalog import SEND_ALERT_DELIVERY
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination
@@ -31,7 +32,7 @@ from tripl.tests._metrics_world import (
     _seed_drop_anomaly,
 )
 from tripl.tests._metrics_world import source_never_late as source_never_late
-from tripl.worker.tasks.alerts import send_alert_delivery
+from tripl.tests._queued_jobs import take_worker_queued
 from tripl.worker.tasks.metrics import catalog_sync as metrics_catalog_sync
 from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
 from tripl.worker.tasks.metrics import signals as metrics_signals
@@ -41,11 +42,8 @@ from tripl.worker.tasks.metrics import tasks as metrics
 def _arrange_alerting_collection(
     sync_session_factory: sessionmaker[Session],
     monkeypatch: MonkeyPatch,
-) -> tuple[str, list[str]]:
-    """A config whose next collection finds three anomalies one alert rule matches.
-
-    Answers the config id and the list ``send_alert_delivery.delay`` appends to.
-    """
+) -> str:
+    """The id of a config whose next collection finds three anomalies one alert rule matches."""
     with sync_session_factory() as session:
         config, _event_type, _event = _seed_anomaly_scan_state(session, base=_ANOMALY_BASE)
         destination = AlertDestination(
@@ -75,8 +73,6 @@ def _arrange_alerting_collection(
         session.commit()
         config_id = str(config.id)
 
-    queued_delivery_ids: list[str] = []
-
     adapter = FakeWarehouse(
         columns={"time": "DateTime", "event_name": "String"},
         count_rows=[
@@ -94,11 +90,6 @@ def _arrange_alerting_collection(
     monkeypatch.setattr(
         metrics_catalog_sync, "analyze_cardinality", lambda *args, **kwargs: object()
     )
-    monkeypatch.setattr(
-        send_alert_delivery,
-        "delay",
-        lambda delivery_id: queued_delivery_ids.append(delivery_id),
-    )
 
     def fake_generate_events(*args: object, **kwargs: object) -> GenerationResult:
         with sync_session_factory() as session:
@@ -111,18 +102,35 @@ def _arrange_alerting_collection(
 
     monkeypatch.setattr(metrics_catalog_sync, "generate_events", fake_generate_events)
 
-    return config_id, queued_delivery_ids
+    return config_id
+
+
+def test_a_collection_that_cannot_queue_its_sends_leaves_no_delivery(
+    sync_session_factory: sessionmaker[Session],
+    monkeypatch: MonkeyPatch,
+) -> None:
+    config_id = _arrange_alerting_collection(sync_session_factory, monkeypatch)
+
+    def down(*_args: object) -> None:
+        raise ConnectionError("queue down")
+
+    monkeypatch.setattr(metrics, "queue_delivery", down)
+    with pytest.raises(ConnectionError):
+        metrics.collect_metrics.run(config_id)
+
+    with sync_session_factory() as session:
+        assert session.scalars(select(AlertDelivery)).all() == []
 
 
 def test_collect_metrics_queues_alert_deliveries(
     sync_session_factory: sessionmaker[Session],
     monkeypatch: MonkeyPatch,
 ) -> None:
-    config_id, queued_delivery_ids = _arrange_alerting_collection(sync_session_factory, monkeypatch)
+    config_id = _arrange_alerting_collection(sync_session_factory, monkeypatch)
     result = metrics.collect_metrics.run(config_id)
 
     assert result["alerts_queued"] == 1
-    assert len(queued_delivery_ids) == 1
+    assert len(take_worker_queued(SEND_ALERT_DELIVERY, sync_session_factory)) == 1
 
     with sync_session_factory() as session:
         deliveries = session.execute(select(AlertDelivery)).scalars().all()
@@ -145,7 +153,7 @@ def test_a_failing_notification_producer_never_fails_the_collection(
     """#259: the notification hooks (signals, then property drift) run last and
     best-effort — when they raise, the job still completes and the alert
     deliveries are still queued."""
-    config_id, queued_delivery_ids = _arrange_alerting_collection(sync_session_factory, monkeypatch)
+    config_id = _arrange_alerting_collection(sync_session_factory, monkeypatch)
     with sync_session_factory() as session:
         job = ScanJob(
             id=uuid.uuid4(),
@@ -167,7 +175,7 @@ def test_a_failing_notification_producer_never_fails_the_collection(
 
     assert produced == ["signals", "property_drifts"]
     assert result["alerts_queued"] == 1
-    assert len(queued_delivery_ids) == 1
+    assert len(take_worker_queued(SEND_ALERT_DELIVERY, sync_session_factory)) == 1
     with sync_session_factory() as session:
         reloaded = session.get(ScanJob, uuid.UUID(job_id))
         assert reloaded is not None

@@ -558,21 +558,12 @@ async def _refresh_derived(
 ) -> None:
     for prefix in (cache.prefix_event_types(project_id), cache.prefix_meta_fields(project_id)):
         await cache.delete_prefix(prefix)
-    from tripl.services.plan_branch_update_service import _worker_reindexes
-    from tripl.services.search_service import _queue_branch_reindex, reindex_project_branch
+    from tripl.services.search_service import refresh_committed_branch
 
     for branch_id in branch_ids:
-        try:
-            queued = _worker_reindexes(session) and await _queue_branch_reindex(
-                project_id, branch_id
-            )
-            if not queued:
-                async with AsyncSession(session.bind, expire_on_commit=False) as reindex_session:
-                    await reindex_project_branch(
-                        reindex_session, project_id=project_id, branch_id=branch_id, slug=slug
-                    )
-        except Exception:  # search staleness must never fail a transfer
-            logger.exception("Failed to reindex search after a transfer on branch %s", branch_id)
+        await refresh_committed_branch(
+            session, project_id=project_id, branch_id=branch_id, slug=slug
+        )
 
 
 # --- the call ---------------------------------------------------------------------

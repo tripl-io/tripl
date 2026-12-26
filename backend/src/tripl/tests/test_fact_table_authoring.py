@@ -49,6 +49,7 @@ import tripl.core.adapters.registry as adapter_registry
 # order they all survive. Entering any other way hits a partially initialised
 # module.
 import tripl.worker.app  # noqa: F401
+from tripl.jobs.catalog import COLLECT_FACT_METRICS_BATCH
 from tripl.models.audit_log import AuditLog
 from tripl.models.data_source import DataSource
 from tripl.models.metric_definition import MetricDefinition
@@ -72,6 +73,7 @@ from tripl.tests._fact_table_api import (
     _fact_tables_url,
     _metrics_url,
 )
+from tripl.tests._queued_jobs import api_queued
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks.metrics import metric_collect
 
@@ -107,18 +109,6 @@ async def _create_fact_metric(
     resp = await client.post(_metrics_url(slug), json=payload)
     assert resp.status_code == 201, resp.text
     return resp.json()
-
-
-class _DispatchRecorder:
-    """Stands in for ``task.delay`` and records the positional args it was given."""
-
-    def __init__(self, task_id: str) -> None:
-        self.task_id = task_id
-        self.calls: list[tuple[object, ...]] = []
-
-    def __call__(self, *args: object) -> object:
-        self.calls.append(args)
-        return type("_Result", (), {"id": self.task_id})()
 
 
 class _PreviewStubAdapter:
@@ -507,7 +497,7 @@ async def test_generated_sql_discloses_the_executed_limit_and_window(
 
 
 async def test_collect_now_reports_the_widened_window_but_dispatches_the_bounded_one(
-    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+    client: AsyncClient,
 ) -> None:
     """The report widens; the dispatch does not.
 
@@ -519,9 +509,6 @@ async def test_collect_now_reports_the_widened_window_but_dispatches_the_bounded
     The worker half is pinned by
     ``test_fact_metric_batched_collector.test_manual_batch_keeps_the_backlog_of_a_lagging_swept_in_metric``.
     """
-    recorder = _DispatchRecorder("task-fact")
-    monkeypatch.setattr(metric_collect.collect_fact_metrics_batch, "delay", recorder)
-
     project = await _create_project(client)
     fact_table = await _create_fact_table(client, project["slug"], name="weekly_collect_ft")
     metric = await _create_fact_metric(
@@ -540,9 +527,9 @@ async def test_collect_now_reports_the_widened_window_but_dispatches_the_bounded
     reported_to = datetime.fromisoformat(body["window_to"])
     assert reported_to - reported_from == timedelta(weeks=30)
 
-    assert len(recorder.calls) == 1
-    dispatched_from = datetime.fromisoformat(str(recorder.calls[0][1]))
-    dispatched_to = datetime.fromisoformat(str(recorder.calls[0][2]))
+    [args] = await api_queued(COLLECT_FACT_METRICS_BATCH)
+    dispatched_from = datetime.fromisoformat(str(args[1]))
+    dispatched_to = datetime.fromisoformat(str(args[2]))
     assert dispatched_to == reported_to
     assert dispatched_to - dispatched_from == timedelta(days=28)
 

@@ -14,11 +14,8 @@ import pytest
 from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
-from tripl.core.analyzers._event_generator_merge import (
-    _merge_event_into_group,
-    _reconcile_pending_variable_contexts,
-)
-from tripl.core.analyzers._event_generator_variables import build_variable_index
+from tripl.core.analyzers._event_generator_merge import _merge_event_into_group
+from tripl.core.analyzers._event_generator_variables import ContextFacts, build_variable_index
 from tripl.core.analyzers._variable_value_drift import detect_variable_value_drifts
 from tripl.core.property_drift import detect_event_property_drifts
 from tripl.models.event import Event
@@ -141,11 +138,9 @@ def _value_drift(world: _World) -> None:
         branch_id=None,
         scan_config_id=None,
         contexts={
-            (world.variable_id, world.source_id, world.field_id): {
-                "values": ["xx"],
-                "value_kind": "low",
-                "observed_count": 1,
-            }
+            (world.variable_id, world.source_id, world.field_id): ContextFacts(
+                source_column="payload", value_kind="low", observed_count=1, values=["xx"]
+            )
         },
     )
     assert found == 1
@@ -158,24 +153,18 @@ def _property_drift(world: _World) -> None:
         branch_id=None,
         scan_config_id=None,
         contexts={
-            (world.variable_id, world.source_id, world.field_id): {"presence_rate": 0.1},
+            (world.variable_id, world.source_id, world.field_id): ContextFacts(
+                source_column="payload",
+                value_kind="high",
+                observed_count=0,
+                values=[],
+                presence_rate=0.1,
+            ),
         },
         measured_events={world.source_id},
         json_columns={"payload"},
     )
     assert found == 1
-
-
-def _pending_contexts_of_a_merged_event(world: _World) -> None:
-    pending = {(world.variable_id, world.source_id, world.field_id): {"event_id": world.source_id}}
-    _reconcile_pending_variable_contexts(
-        world.session,
-        pending=pending,
-        source=world.event(world.source_id),
-        target=world.event(world.target_id),
-        cardinality_threshold=100,
-    )
-    assert list(pending) == [(world.variable_id, world.target_id, world.field_id)]
 
 
 @pytest.fixture
@@ -199,7 +188,6 @@ def loaded_for() -> Iterator[list[uuid.UUID]]:
         _variable_index,
         _value_drift,
         _property_drift,
-        _pending_contexts_of_a_merged_event,
     ],
 )
 def test_reading_a_variable_loads_none_of_its_contexts(

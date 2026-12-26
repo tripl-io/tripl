@@ -13,6 +13,7 @@ from tripl.core.adapters.base import ColumnInfo
 from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.analyzers.event_generator import GenerationResult
 from tripl.core.analyzers.event_plan import render_default_event_name
+from tripl.jobs.db import set_worker_session_factory
 from tripl.models.data_source import DataSource
 from tripl.models.event import Event
 from tripl.models.event_field_value import EventFieldValue
@@ -21,7 +22,6 @@ from tripl.models.field_definition import FieldDefinition
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob, ScanJobStatus
-from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks.metrics import tasks as metrics
 from tripl.worker.tasks.scan import _serialize_generation_snapshot
 

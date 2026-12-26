@@ -4,16 +4,17 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from _pytest.monkeypatch import MonkeyPatch
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.intervals import get_interval
+from tripl.jobs.catalog import COLLECT_METRICS
 from tripl.models.event_metric import EventMetric
 from tripl.models.project import Project
 from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.tests._metrics_world import _create_scan_config, _current_hour_boundary
 from tripl.tests._metrics_world import source_never_late as source_never_late
+from tripl.tests._queued_jobs import take_worker_queued
 from tripl.worker.tasks.metrics import schedule as metrics_schedule
 from tripl.worker.tasks.metrics import tasks as metrics
 from tripl.worker.tasks.metrics._helpers import STALE_ACTIVE_SCAN_JOB_TIMEOUT
@@ -21,7 +22,6 @@ from tripl.worker.tasks.metrics._helpers import STALE_ACTIVE_SCAN_JOB_TIMEOUT
 
 def test_check_metrics_due_skips_dispatch_when_active_job_exists(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     with sync_session_factory() as session:
         config = _create_scan_config(session)
@@ -35,18 +35,8 @@ def test_check_metrics_due_skips_dispatch_when_active_job_exists(
         config_id = config.id
         job_id = job.id
 
-    dispatched: list[tuple[str, str]] = []
-
-    def fake_delay(scan_config_id: str, scan_job_id: str) -> None:
-        dispatched.append((scan_config_id, scan_job_id))
-
-    monkeypatch.setattr(
-        metrics_schedule.collect_metrics,
-        "delay",
-        fake_delay,
-    )
-
     result = metrics_schedule.check_metrics_due.run()
+    dispatched = take_worker_queued(COLLECT_METRICS)
 
     assert result == {"checked": 1, "dispatched": 0}
     assert dispatched == []
@@ -109,20 +99,13 @@ def _prepare_demo_dispatch(
 
 def test_demo_collection_is_deferred_by_the_cooldown(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     """A demo that collected an hour ago must not collect again."""
     with sync_session_factory() as session:
         _prepare_demo_dispatch(session, recent_scheduled_job=True, manual_job=False)
 
-    dispatched: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        metrics_schedule.collect_metrics,
-        "delay",
-        lambda scan_config_id, scan_job_id: dispatched.append((scan_config_id, scan_job_id)),
-    )
-
     result = metrics_schedule.check_metrics_due.run()
+    dispatched = take_worker_queued(COLLECT_METRICS)
 
     assert result["dispatched"] == 0
     assert dispatched == []
@@ -130,7 +113,6 @@ def test_demo_collection_is_deferred_by_the_cooldown(
 
 def test_demo_cooldown_ignores_jobs_the_dispatcher_did_not_write(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     """Only a scheduled collection starts the cooldown; a manual scan does not.
 
@@ -141,14 +123,8 @@ def test_demo_cooldown_ignores_jobs_the_dispatcher_did_not_write(
     with sync_session_factory() as session:
         _prepare_demo_dispatch(session, recent_scheduled_job=False, manual_job=True)
 
-    dispatched: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        metrics_schedule.collect_metrics,
-        "delay",
-        lambda scan_config_id, scan_job_id: dispatched.append((scan_config_id, scan_job_id)),
-    )
-
     result = metrics_schedule.check_metrics_due.run()
+    dispatched = take_worker_queued(COLLECT_METRICS)
 
     assert result["dispatched"] == 1
     assert len(dispatched) == 1
@@ -156,7 +132,6 @@ def test_demo_cooldown_ignores_jobs_the_dispatcher_did_not_write(
 
 def test_non_demo_projects_are_not_subject_to_the_cooldown(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     """The cooldown is demo-only — a real project keeps its configured cadence."""
     with sync_session_factory() as session:
@@ -174,38 +149,21 @@ def test_non_demo_projects_are_not_subject_to_the_cooldown(
         )
         session.commit()
 
-    dispatched: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        metrics_schedule.collect_metrics,
-        "delay",
-        lambda scan_config_id, scan_job_id: dispatched.append((scan_config_id, scan_job_id)),
-    )
-
     result = metrics_schedule.check_metrics_due.run()
 
     assert result["dispatched"] == 1
+    assert len(take_worker_queued(COLLECT_METRICS)) == 1
 
 
 def test_check_metrics_due_creates_pending_job_before_dispatch(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     with sync_session_factory() as session:
         config = _create_scan_config(session)
         config_id = config.id
 
-    dispatched: list[tuple[str, str]] = []
-
-    def fake_delay(scan_config_id: str, scan_job_id: str) -> None:
-        dispatched.append((scan_config_id, scan_job_id))
-
-    monkeypatch.setattr(
-        metrics_schedule.collect_metrics,
-        "delay",
-        fake_delay,
-    )
-
     result = metrics_schedule.check_metrics_due.run()
+    dispatched = take_worker_queued(COLLECT_METRICS)
 
     assert result == {"checked": 1, "dispatched": 1}
     assert dispatched[0][0] == str(config_id)
@@ -225,7 +183,6 @@ def test_check_metrics_due_creates_pending_job_before_dispatch(
 
 def test_check_metrics_due_reaps_stale_active_job_and_dispatches_replacement(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     stale_at = datetime.now(UTC) - STALE_ACTIVE_SCAN_JOB_TIMEOUT - timedelta(minutes=5)
     with sync_session_factory() as session:
@@ -243,14 +200,8 @@ def test_check_metrics_due_reaps_stale_active_job_and_dispatches_replacement(
         config_id = config.id
         stale_job_id = stale_job.id
 
-    dispatched: list[tuple[str, str]] = []
-
-    def fake_delay(scan_config_id: str, scan_job_id: str) -> None:
-        dispatched.append((scan_config_id, scan_job_id))
-
-    monkeypatch.setattr(metrics_schedule.collect_metrics, "delay", fake_delay)
-
     result = metrics_schedule.check_metrics_due.run()
+    dispatched = take_worker_queued(COLLECT_METRICS)
 
     assert result == {"checked": 1, "dispatched": 1}
     assert dispatched[0][0] == str(config_id)
@@ -278,7 +229,6 @@ def test_check_metrics_due_reaps_stale_active_job_and_dispatches_replacement(
 
 def test_check_metrics_due_uses_updated_at_as_running_job_activity(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     now = datetime.now(UTC)
     with sync_session_factory() as session:
@@ -295,14 +245,8 @@ def test_check_metrics_due_uses_updated_at_as_running_job_activity(
         session.commit()
         job_id = running_job.id
 
-    dispatched: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        metrics_schedule.collect_metrics,
-        "delay",
-        lambda scan_config_id, scan_job_id: dispatched.append((scan_config_id, scan_job_id)),
-    )
-
     result = metrics_schedule.check_metrics_due.run()
+    dispatched = take_worker_queued(COLLECT_METRICS)
 
     assert result == {"checked": 1, "dispatched": 0}
     assert dispatched == []
@@ -318,7 +262,6 @@ def test_check_metrics_due_uses_updated_at_as_running_job_activity(
 
 def test_check_metrics_due_reaps_shadowed_stale_running_job(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     """A stale RUNNING job is reaped even when a fresher, non-stale PENDING job
     exists for the same config.
@@ -350,14 +293,8 @@ def test_check_metrics_due_reaps_shadowed_stale_running_job(
         stale_id = stale_running.id
         fresh_id = fresh_pending.id
 
-    dispatched: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        metrics_schedule.collect_metrics,
-        "delay",
-        lambda scan_config_id, scan_job_id: dispatched.append((scan_config_id, scan_job_id)),
-    )
-
     result = metrics_schedule.check_metrics_due.run()
+    dispatched = take_worker_queued(COLLECT_METRICS)
 
     # The fresh pending job is still live, so no replacement is dispatched...
     assert result == {"checked": 1, "dispatched": 0}
@@ -408,20 +345,14 @@ def _seed_job_history(
     session.commit()
 
 
-def _run_dispatcher(monkeypatch: MonkeyPatch) -> tuple[dict[str, int], list[tuple[str, str]]]:
+def _run_dispatcher() -> tuple[dict[str, int], list[tuple[str, str]]]:
     """Run check_metrics_due against the test DB, capturing what it dispatched."""
-    dispatched: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        metrics_schedule.collect_metrics,
-        "delay",
-        lambda scan_config_id, scan_job_id: dispatched.append((scan_config_id, scan_job_id)),
-    )
-    return metrics_schedule.check_metrics_due.run(), dispatched
+    result = metrics_schedule.check_metrics_due.run()
+    return result, take_worker_queued(COLLECT_METRICS)
 
 
 def test_check_metrics_due_backs_off_after_consecutive_failures(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     """A config that keeps failing waits instead of retrying on every beat tick.
 
@@ -441,7 +372,7 @@ def test_check_metrics_due_backs_off_after_consecutive_failures(
             newest_age=timedelta(minutes=10),
         )
 
-    result, dispatched = _run_dispatcher(monkeypatch)
+    result, dispatched = _run_dispatcher()
 
     assert result == {"checked": 1, "dispatched": 0}
     assert dispatched == []
@@ -459,7 +390,6 @@ def test_check_metrics_due_backs_off_after_consecutive_failures(
 
 def test_failure_streak_ignores_jobs_this_dispatcher_did_not_create(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     """Manual scans share scan_jobs with collection and must not move the streak.
 
@@ -481,7 +411,7 @@ def test_failure_streak_ignores_jobs_this_dispatcher_did_not_create(
             mode=None,
         )
 
-    result, dispatched = _run_dispatcher(monkeypatch)
+    result, dispatched = _run_dispatcher()
     assert result == {"checked": 1, "dispatched": 1}, "foreign failures must not defer collection"
     assert len(dispatched) == 1
 
@@ -504,14 +434,13 @@ def test_failure_streak_ignores_jobs_this_dispatcher_did_not_create(
             mode=None,
         )
 
-    result, dispatched = _run_dispatcher(monkeypatch)
+    result, dispatched = _run_dispatcher()
     assert result == {"checked": 1, "dispatched": 0}, "a foreign success must not clear the streak"
     assert dispatched == []
 
 
 def test_check_metrics_due_retries_once_the_backoff_window_has_elapsed(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     """Backoff defers the retry; it never abandons the config."""
     with sync_session_factory() as session:
@@ -524,7 +453,7 @@ def test_check_metrics_due_retries_once_the_backoff_window_has_elapsed(
             newest_age=timedelta(minutes=90),
         )
 
-    result, dispatched = _run_dispatcher(monkeypatch)
+    result, dispatched = _run_dispatcher()
 
     assert result == {"checked": 1, "dispatched": 1}
     assert len(dispatched) == 1
@@ -532,7 +461,6 @@ def test_check_metrics_due_retries_once_the_backoff_window_has_elapsed(
 
 def test_check_metrics_due_does_not_back_off_below_the_failure_threshold(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     """A short run of failures still retries immediately.
 
@@ -549,7 +477,7 @@ def test_check_metrics_due_does_not_back_off_below_the_failure_threshold(
             newest_age=timedelta(minutes=1),
         )
 
-    result, dispatched = _run_dispatcher(monkeypatch)
+    result, dispatched = _run_dispatcher()
 
     assert result == {"checked": 1, "dispatched": 1}
     assert len(dispatched) == 1
@@ -557,7 +485,6 @@ def test_check_metrics_due_does_not_back_off_below_the_failure_threshold(
 
 def test_check_metrics_due_dispatches_healthy_config_despite_older_failures(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     """A healthy config keeps its cadence — the streak breaks at the first success.
 
@@ -576,7 +503,7 @@ def test_check_metrics_due_dispatches_healthy_config_despite_older_failures(
             newest_age=timedelta(minutes=1),
         )
 
-    result, dispatched = _run_dispatcher(monkeypatch)
+    result, dispatched = _run_dispatcher()
 
     assert result == {"checked": 1, "dispatched": 1}
     assert len(dispatched) == 1
@@ -659,7 +586,6 @@ def _seed_completed_collection(
 
 def test_completed_collection_that_wrote_no_rows_is_not_redispatched_next_tick(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     """A successful but EMPTY collection still costs an interval of quiet.
 
@@ -673,7 +599,7 @@ def test_completed_collection_that_wrote_no_rows_is_not_redispatched_next_tick(
         config_id = config.id
         _seed_completed_collection(session, config_id, window_to=_current_hour_boundary())
 
-    result, dispatched = _run_dispatcher(monkeypatch)
+    result, dispatched = _run_dispatcher()
 
     assert result == {"checked": 1, "dispatched": 0}
     assert dispatched == []
@@ -695,7 +621,6 @@ def test_completed_collection_that_wrote_no_rows_is_not_redispatched_next_tick(
 
 def test_silent_stream_is_not_recollected_before_its_next_bucket(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     """The same guard for a config that HAS collected and then went quiet.
 
@@ -718,7 +643,7 @@ def test_silent_stream_is_not_recollected_before_its_next_bucket(
         session.commit()
         _seed_completed_collection(session, config.id, window_to=boundary)
 
-    result, dispatched = _run_dispatcher(monkeypatch)
+    result, dispatched = _run_dispatcher()
 
     assert result == {"checked": 1, "dispatched": 0}
     assert dispatched == []
@@ -726,7 +651,6 @@ def test_silent_stream_is_not_recollected_before_its_next_bucket(
 
 def test_empty_collection_is_retried_once_its_own_interval_has_passed(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     """The watermark defers the retry by one interval; it never abandons the config."""
     with sync_session_factory() as session:
@@ -739,7 +663,7 @@ def test_empty_collection_is_retried_once_its_own_interval_has_passed(
             completed_ago=timedelta(minutes=61),
         )
 
-    result, dispatched = _run_dispatcher(monkeypatch)
+    result, dispatched = _run_dispatcher()
 
     assert result == {"checked": 1, "dispatched": 1}
     assert len(dispatched) == 1
@@ -747,7 +671,6 @@ def test_empty_collection_is_retried_once_its_own_interval_has_passed(
 
 def test_replay_window_is_not_read_as_scheduled_collection_progress(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     """Only a metrics_collection job carries the live grid's watermark.
 
@@ -765,7 +688,7 @@ def test_replay_window_is_not_read_as_scheduled_collection_progress(
             session, config.id, window_to=boundary, mode=metrics.METRICS_REPLAY_MODE
         )
 
-    result, dispatched = _run_dispatcher(monkeypatch)
+    result, dispatched = _run_dispatcher()
 
     assert result == {"checked": 1, "dispatched": 1}
     assert len(dispatched) == 1

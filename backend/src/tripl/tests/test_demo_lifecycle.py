@@ -435,10 +435,11 @@ def test_seed_task_binds_the_creating_request_id(monkeypatch: pytest.MonkeyPatch
 
     seen: list[str | None] = []
 
-    async def _fake_run(callback: object) -> None:
+    def _fake_run(fn: object) -> str:
         seen.append(current_request_id())
+        return "ready"
 
-    monkeypatch.setattr(demo_provision, "run_with_async_worker_session", _fake_run)
+    monkeypatch.setattr(demo_provision, "run_in_worker_session", _fake_run)
     demo_provision.seed_demo_project(str(uuid.uuid4()), "req-123")
     demo_provision.seed_demo_project(str(uuid.uuid4()))
     assert seen == ["req-123", None]

@@ -8,6 +8,14 @@ from typing import Any
 from sqlalchemy import ColumnElement, and_, exists, or_, select, text
 from sqlalchemy.orm import Session
 
+from tripl.jobs.catalog import (
+    EMBED_SEARCH_DOCUMENTS,
+    REINDEX_ORG_SEARCH_DOCUMENTS,
+    REINDEX_SEARCH_BRANCH,
+    REINDEX_STALE_SEARCH_DOCUMENTS,
+    REQUEUE_STRANDED_SEARCH_EMBEDDINGS,
+)
+from tripl.jobs.db import _get_sync_session
 from tripl.models.project import Project
 from tripl.models.search_document import SearchDocument
 from tripl.services import app_settings_service
@@ -20,7 +28,6 @@ from tripl.services.active_org_scope import project_in_active_org
 from tripl.services.app_settings_service import AiConfig
 from tripl.services.embedding_service import can_embed, embed_texts, embedding_provenance
 from tripl.services.search_service import sanitize_embedding
-from tripl.worker.db import _get_sync_session
 from tripl.worker.exceptions import RetryTask
 from tripl.worker.registry import TaskContext, worker_task
 from tripl.worker.search_reindex import reindex_branch_from_worker
@@ -106,12 +113,7 @@ def _embed_documents(
     return embedded, failed
 
 
-@worker_task(
-    name="tripl.worker.tasks.search.embed_search_documents",
-    bind=True,
-    max_retries=2,
-    lane="fast",
-)
+@worker_task(EMBED_SEARCH_DOCUMENTS, bind=True)
 def embed_search_documents(
     self: TaskContext,
     project_id: str,
@@ -267,10 +269,7 @@ def _config_of_group(session: Session, org_ids: list[uuid.UUID]) -> AiConfig:
     return app_settings_service.get_embedding_config_sync(session, org_id=org_ids[0])
 
 
-@worker_task(
-    name="tripl.worker.tasks.search.reindex_stale_search_documents",
-    lane="fast",
-)
+@worker_task(REINDEX_STALE_SEARCH_DOCUMENTS)
 def reindex_stale_search_documents() -> dict[str, int]:
     """Rebuild branches with stale builders or embedding provenance.
 
@@ -324,10 +323,7 @@ def reindex_stale_search_documents() -> dict[str, int]:
         session.close()
 
 
-@worker_task(
-    name="tripl.worker.tasks.search.reindex_org_search_documents",
-    lane="fast",
-)
+@worker_task(REINDEX_ORG_SEARCH_DOCUMENTS)
 def reindex_org_search_documents(org_id: str) -> dict[str, int]:
     """Rebuild one organization's stale branches after its embedding settings changed.
 
@@ -361,10 +357,7 @@ def reindex_org_search_documents(org_id: str) -> dict[str, int]:
         session.close()
 
 
-@worker_task(
-    name="tripl.worker.tasks.search.reindex_search_branch",
-    lane="fast",
-)
+@worker_task(REINDEX_SEARCH_BRANCH)
 def reindex_search_branch(project_id: str, branch_id: str) -> dict[str, int]:
     """Rebuild ONE named branch's index, off the request path.
 
@@ -392,10 +385,7 @@ def reindex_search_branch(project_id: str, branch_id: str) -> dict[str, int]:
 STRANDED_EMBEDDING_MINUTES = 15
 
 
-@worker_task(
-    name="tripl.worker.tasks.search.requeue_stranded_search_embeddings",
-    lane="fast",
-)
+@worker_task(REQUEUE_STRANDED_SEARCH_EMBEDDINGS)
 def requeue_stranded_search_embeddings() -> dict[str, int]:
     """Periodic safety net for the event-driven embedding pipeline.
 

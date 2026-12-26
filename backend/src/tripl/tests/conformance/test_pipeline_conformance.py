@@ -67,6 +67,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.adapters.bigquery import BigQueryAdapter
 from tripl.core.adapters.registry import set_adapter_factory
+from tripl.jobs.db import set_worker_session_factory
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import (
     FieldDefinitionType,
@@ -106,7 +107,6 @@ from tripl.tests.conformance.dataset import (
     pipeline_row_counts,
     pipeline_spike_bucket,
 )
-from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks import scan as scan_task
 from tripl.worker.tasks.metrics import detect as metrics_detect
 from tripl.worker.tasks.metrics import metric_collect

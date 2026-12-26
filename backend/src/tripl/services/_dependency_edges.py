@@ -54,7 +54,7 @@ from tripl.services._dependency_locate import (
     locate_metric,
 )
 from tripl.services._dependency_model import Edge, url_for
-from tripl.services.fact_table_dependents import metrics_depending_on
+from tripl.services.fact_table_dependents import metric_fact_table_ids, metrics_depending_on
 
 __all__ = [
     "alert_rule_deps",
@@ -547,10 +547,6 @@ def _present(*ids: uuid.UUID | None) -> list[uuid.UUID]:
 
 
 async def metric_deps(scope: Scope, metric: MetricDefinition) -> Pair:
-    # Function-local for the reason ``fact_table_dependents`` gives: keep the
-    # metrics service out of this module's import graph.
-    from tripl.services.metric_definition_service import _metric_fact_table_ids
-
     upstream: list[Edge] = []
     for event_id in _present(metric.numerator_event_id, metric.denominator_event_id):
         event = await locate_event(scope, event_id)
@@ -560,7 +556,7 @@ async def metric_deps(scope: Scope, metric: MetricDefinition) -> Pair:
         event_type = await locate_event_type(scope, type_id)
         if event_type is not None:
             upstream.append(_type_edge(scope, event_type, METRIC_USES_EVENT_TYPE))
-    for table_id in _metric_fact_table_ids(metric):
+    for table_id in metric_fact_table_ids(metric):
         table = await locate_fact_table(scope, table_id)
         if table is not None:
             upstream.append(_fact_table_edge(scope, table, METRIC_READS_FACT_TABLE))

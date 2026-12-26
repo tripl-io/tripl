@@ -10,9 +10,10 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.notification import Notification
+from tripl.models.worker_queue import WorkerJob
 from tripl.tests._anomaly_dry_run_support import run_new_job, seeded_database
+from tripl.tests._queued_jobs import worker_queue_session
 from tripl.tests._scoring_series import _Fixture
-from tripl.worker.queue import set_enqueue_observer
 from tripl.worker.tasks import alert_owner_notify, alerts
 from tripl.worker.tasks.metrics import dispatch
 
@@ -37,13 +38,12 @@ def test_no_alert_notification_or_task_is_reached(
     monkeypatch.setattr(alert_owner_notify, "enqueue_owner_notifications", refuse)
     monkeypatch.setattr(alerts.send_alert_delivery, "delay", refuse)
     monkeypatch.setattr(alert_owner_notify.notify_owners, "delay", refuse)
-    set_enqueue_observer(refuse)
-    try:
-        job = run_new_job(factory, fixture.config.project_id, draft={"sigma_threshold": 30.0})
-    finally:
-        set_enqueue_observer(None)
+    job = run_new_job(factory, fixture.config.project_id, draft={"sigma_threshold": 30.0})
 
     assert job.status == "completed", job.error_message
     with factory() as session:
         assert session.scalar(select(func.count()).select_from(AlertDelivery)) == 0
         assert session.scalar(select(func.count()).select_from(Notification)) == 0
+        assert session.scalar(select(func.count()).select_from(WorkerJob)) == 0
+    with worker_queue_session() as session:
+        assert session.scalar(select(func.count()).select_from(WorkerJob)) == 0

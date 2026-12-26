@@ -18,7 +18,8 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tripl.core.demo_warehouse import DOCUMENTED_PRODUCTS, roster
+from tripl.core.demo_warehouse import roster
+from tripl.core.demo_warehouse.roster import DOCUMENTED_PRODUCTS
 from tripl.models.domain_enums import ProjectGenerationStatus
 from tripl.models.event import Event
 from tripl.models.event_type import EventType
@@ -26,15 +27,10 @@ from tripl.models.event_type_owner import EventTypeOwner
 from tripl.models.event_type_relation import EventTypeRelation
 from tripl.models.project import Project
 from tripl.services import plan_branch_service
-from tripl.services.demo import (
-    DEMO_RECIPE_VERSION,
-    DEMO_SEED,
-    DemoContext,
-    noise,
-    pipeline,
-    seed_demo_content,
-)
+from tripl.services.demo import noise, pipeline
 from tripl.services.demo.builders import plan as plan_builder
+from tripl.services.demo.context import DEMO_RECIPE_VERSION, DEMO_SEED, DemoContext
+from tripl.tests._demo_plan import seed_demo_content
 from tripl.tests.conftest import TestSessionLocal
 
 # A fixed clock for the deterministic / builder-level tests.

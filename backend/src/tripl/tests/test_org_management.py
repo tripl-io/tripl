@@ -24,6 +24,7 @@ from httpx import AsyncClient
 from sqlalchemy import func, select, update
 
 from tripl.config import settings
+from tripl.jobs.catalog import PURGE_ORGANIZATION
 from tripl.models.api_key import ApiKey
 from tripl.models.app_setting import AppSetting
 from tripl.models.audit_log import AuditLog
@@ -39,6 +40,7 @@ from tripl.services import org_deletion_service, org_service, user_service
 from tripl.tests._members import add_org_member
 from tripl.tests._people import People
 from tripl.tests._platform_world import API, PASSWORD, new_client
+from tripl.tests._queued_jobs import api_queued
 from tripl.tests._tenancy import use_multi_org
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks import org_delete
@@ -393,11 +395,7 @@ async def test_the_default_organization_cannot_be_deleted(people: People) -> Non
     assert (await people["root"].get(f"{API}/orgs/default")).json()["status"] == "active"
 
 
-async def test_delete_needs_an_owner_and_the_typed_slug(
-    people: People, acme: uuid.UUID, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    queued: list[str] = []
-    monkeypatch.setattr(org_delete.purge_organization, "delay", queued.append)
+async def test_delete_needs_an_owner_and_the_typed_slug(people: People, acme: uuid.UUID) -> None:
 
     by_admin = await people["bob"].request("DELETE", ACME_URL, json={"confirm_slug": ACME})
     assert by_admin.status_code == 403, by_admin.text
@@ -405,12 +403,12 @@ async def test_delete_needs_an_owner_and_the_typed_slug(
     assert mistyped.status_code == 400, mistyped.text
     missing = await people["root"].request("DELETE", ACME_URL, json={})
     assert missing.status_code == 422, missing.text
-    assert queued == []
+    assert await api_queued(PURGE_ORGANIZATION) == []
 
     accepted = await people["root"].request("DELETE", ACME_URL, json={"confirm_slug": ACME})
     assert accepted.status_code == 202, accepted.text
     assert accepted.json()["status"] == "deleting"
-    assert queued == [str(acme)]
+    assert await api_queued(PURGE_ORGANIZATION) == [(str(acme),)]
     [entry] = await _audit("org.delete_request")
     assert entry.organization_id == acme
 
@@ -418,18 +416,14 @@ async def test_delete_needs_an_owner_and_the_typed_slug(
 async def test_a_failed_queue_leaves_the_organization_alone(
     people: People, acme: uuid.UUID, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def _broker_down(_org_id: str) -> None:
-        raise ConnectionError("broker down")
+    async def _queue_down(*_args: object, **_kwargs: object) -> None:
+        raise ConnectionError("queue down")
 
-    monkeypatch.setattr(org_delete.purge_organization, "delay", _broker_down)
-    resp = await people["root"].request("DELETE", ACME_URL, json={"confirm_slug": ACME})
-    assert resp.status_code == 503, resp.text
+    monkeypatch.setattr(org_deletion_service, "enqueue_in_tx", _queue_down)
+    with pytest.raises(ConnectionError):
+        await people["root"].request("DELETE", ACME_URL, json={"confirm_slug": ACME})
     assert (await people["root"].get(ACME_URL)).json()["status"] == "active"
-    # The request is on record, and so is its undoing.
-    [requested] = await _audit("org.delete_request")
-    [cancelled] = await _audit("org.delete_cancel")
-    assert requested.organization_id == cancelled.organization_id == acme
-    assert cancelled.created_at >= requested.created_at
+    assert await _audit("org.delete_request") == []
 
 
 class _FakeStorage:
@@ -508,7 +502,6 @@ async def test_deleting_marks_the_organization_gone_and_the_job_purges_it(
     people: People, acme: uuid.UUID, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seeded = await _seed_acme(people, acme)
-    monkeypatch.setattr(org_delete.purge_organization, "delay", lambda _org_id: None)
     deleted: list[str] = []
     monkeypatch.setattr(org_deletion_service, "storage_for", lambda _backend: _FakeStorage(deleted))
 
@@ -712,6 +705,7 @@ async def test_a_stranded_deletion_is_claimed_once_per_grace_period(
 
         later = now + org_deletion_service.STRANDED_DELETION_GRACE
         assert await org_deletion_service.requeue_stranded_deletions(session, now=later) == [acme]
+        assert await api_queued(PURGE_ORGANIZATION) == [(str(acme),)]
         # Claimed: the next pass does not queue it a second time.
         assert await org_deletion_service.requeue_stranded_deletions(session, now=later) == []
         # An active organization is never picked up.
@@ -725,27 +719,8 @@ async def test_a_stranded_deletion_is_claimed_once_per_grace_period(
         assert await org_deletion_service.requeue_stranded_deletions(session, now=far) == []
 
 
-def test_the_chaser_queues_a_purge_for_each_claimed_organization(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    stranded = [uuid.uuid4(), uuid.uuid4()]
-
-    async def _claim(_session: Any) -> list[uuid.UUID]:
-        return stranded
-
-    async def _no_db(run: Any) -> None:
-        await run(None)
-
-    queued: list[str] = []
-    monkeypatch.setattr(org_deletion_service, "requeue_stranded_deletions", _claim)
-    monkeypatch.setattr(org_delete, "run_with_async_worker_session", _no_db)
-    monkeypatch.setattr(org_delete.purge_organization, "delay", queued.append)
-
-    result = org_delete.requeue_stranded_org_deletions.run()
-
-    assert queued == [str(org_id) for org_id in stranded]
-    assert result == {"requeued": queued}
+def test_the_chaser_is_scheduled() -> None:
     from tripl.worker.app import COMMUNITY_SCHEDULES
 
     entry = {e.name: e for e in COMMUNITY_SCHEDULES}["requeue-stranded-org-deletions"]
-    assert entry.task == org_delete.requeue_stranded_org_deletions.name
+    assert entry.task is org_delete.requeue_stranded_org_deletions.spec

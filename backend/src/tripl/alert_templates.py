@@ -104,29 +104,18 @@ FOOTER_DESTINATION_TYPES = frozenset(
 # it stays for the reader who did. Only these immediate defaults carry it; the
 # digest keeps its one-line items, and a template a user saved is never changed.
 DEFAULT_ALERT_ITEMS_TEMPLATES: dict[str, str] = {
-    ALERT_MESSAGE_FORMAT_PLAIN: (
+    **dict.fromkeys(
+        (
+            ALERT_MESSAGE_FORMAT_PLAIN,
+            ALERT_MESSAGE_FORMAT_SLACK_MRKDWN,
+            ALERT_MESSAGE_FORMAT_TELEGRAM_HTML,
+        ),
         "- ${summary_sentence}\n"
         "  ${scope_label} ${scope_name}: ${direction_label}, "
         "actual=${actual_count}, expected=${expected_count}${expected_basis}, "
         "delta=${absolute_delta} (${percent_delta_label})"
         "${drift_line}${details_line}${monitoring_line}${attribution_line}"
-        "${top_movers_line}${sparkline_line}"
-    ),
-    ALERT_MESSAGE_FORMAT_SLACK_MRKDWN: (
-        "- ${summary_sentence}\n"
-        "  ${scope_label} ${scope_name}: ${direction_label}, "
-        "actual=${actual_count}, expected=${expected_count}${expected_basis}, "
-        "delta=${absolute_delta} (${percent_delta_label})"
-        "${drift_line}${details_line}${monitoring_line}${attribution_line}"
-        "${top_movers_line}${sparkline_line}"
-    ),
-    ALERT_MESSAGE_FORMAT_TELEGRAM_HTML: (
-        "- ${summary_sentence}\n"
-        "  ${scope_label} ${scope_name}: ${direction_label}, "
-        "actual=${actual_count}, expected=${expected_count}${expected_basis}, "
-        "delta=${absolute_delta} (${percent_delta_label})"
-        "${drift_line}${details_line}${monitoring_line}${attribution_line}"
-        "${top_movers_line}${sparkline_line}"
+        "${top_movers_line}${sparkline_line}",
     ),
     # ``=`` is reserved in MarkdownV2 like ``-`` and ``(``: one bare one and
     # Telegram refuses the whole message.
@@ -147,17 +136,14 @@ DEFAULT_ALERT_ITEMS_TEMPLATES: dict[str, str] = {
 # direction its row carries only for the rule's Spikes toggle. Used where the
 # rule keeps the default items template; a custom one renders drifts too.
 DEFAULT_DRIFT_ALERT_ITEMS_TEMPLATES: dict[str, str] = {
-    ALERT_MESSAGE_FORMAT_PLAIN: (
+    **dict.fromkeys(
+        (
+            ALERT_MESSAGE_FORMAT_PLAIN,
+            ALERT_MESSAGE_FORMAT_SLACK_MRKDWN,
+            ALERT_MESSAGE_FORMAT_TELEGRAM_HTML,
+        ),
         "- ${summary_sentence}\n"
-        "  ${scope_label} ${scope_name}${drift_line}${details_line}${monitoring_line}"
-    ),
-    ALERT_MESSAGE_FORMAT_SLACK_MRKDWN: (
-        "- ${summary_sentence}\n"
-        "  ${scope_label} ${scope_name}${drift_line}${details_line}${monitoring_line}"
-    ),
-    ALERT_MESSAGE_FORMAT_TELEGRAM_HTML: (
-        "- ${summary_sentence}\n"
-        "  ${scope_label} ${scope_name}${drift_line}${details_line}${monitoring_line}"
+        "  ${scope_label} ${scope_name}${drift_line}${details_line}${monitoring_line}",
     ),
     ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2: (
         "\\- ${summary_sentence}\n"
@@ -343,13 +329,10 @@ DIGEST_ALERT_ITEMS_TEMPLATES: dict[str, str] = {
         "(${percent_delta_label})${peak_label}${episodes_label}${scope_timeline}${recurrence}"
         "${details_line}"
     ),
-    ALERT_MESSAGE_FORMAT_SLACK_MRKDWN: (
+    **dict.fromkeys(
+        (ALERT_MESSAGE_FORMAT_SLACK_MRKDWN, ALERT_MESSAGE_FORMAT_TELEGRAM_HTML),
         "${direction_arrow} ${span_label} ${scope_link} ${actual_count} vs ${expected_count} "
-        "(${percent_delta_label})${peak_label}${episodes_label}${scope_timeline}${recurrence}"
-    ),
-    ALERT_MESSAGE_FORMAT_TELEGRAM_HTML: (
-        "${direction_arrow} ${span_label} ${scope_link} ${actual_count} vs ${expected_count} "
-        "(${percent_delta_label})${peak_label}${episodes_label}${scope_timeline}${recurrence}"
+        "(${percent_delta_label})${peak_label}${episodes_label}${scope_timeline}${recurrence}",
     ),
     ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2: (
         "${direction_arrow} ${span_label} ${scope_link} ${actual_count} vs ${expected_count} "
@@ -367,14 +350,13 @@ DIGEST_DRIFT_ALERT_ITEMS_TEMPLATES: dict[str, str] = {
         "${direction_arrow} ${bucket_label} ${scope_label} ${scope_name}${recurrence}"
         "${details_line}"
     ),
-    ALERT_MESSAGE_FORMAT_SLACK_MRKDWN: (
-        "${direction_arrow} ${bucket_label} ${scope_label} ${scope_link}${recurrence}"
-    ),
-    ALERT_MESSAGE_FORMAT_TELEGRAM_HTML: (
-        "${direction_arrow} ${bucket_label} ${scope_label} ${scope_link}${recurrence}"
-    ),
-    ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2: (
-        "${direction_arrow} ${bucket_label} ${scope_label} ${scope_link}${recurrence}"
+    **dict.fromkeys(
+        (
+            ALERT_MESSAGE_FORMAT_SLACK_MRKDWN,
+            ALERT_MESSAGE_FORMAT_TELEGRAM_HTML,
+            ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2,
+        ),
+        "${direction_arrow} ${bucket_label} ${scope_label} ${scope_link}${recurrence}",
     ),
 }
 
@@ -990,43 +972,55 @@ def property_drift_line(facts: DriftLineFacts) -> str:
     return f"{subject}: {facts.sample_value}" if facts.sample_value else subject
 
 
-def build_drift_line(facts: DriftLineFacts) -> str:
-    """``${drift_line}`` for one item — leading ``"\\n  "`` included, or ``""``.
+def drift_statement(facts: DriftLineFacts) -> str:
+    """What the item's three drift columns say, without a label; ``""`` when nothing.
 
-    Three scopes reuse the same three drift columns to say three different
-    things, so the placeholder is one variable with three wordings:
-
-    * a release regression reads version -> ``drift_field``, kind ->
-      ``drift_type``, previous release -> ``sample_value`` and renders the
-      ``release:`` basis sentence;
-    * a value drift reads variable -> ``drift_field`` and the sampled novel
-      values -> ``sample_value``;
-    * everything that has drift columns at all — schema and distribution drift
-      — space-joins whichever of the three it has.
-
-    Returns the empty string when there is nothing to say, which is the normal
-    case: a count anomaly carries no drift columns, and the default item
-    templates place ``${drift_line}`` so that an empty one leaves no blank line.
-    The caller escapes the result as a whole, once, for its message format.
+    Each scope gives ``drift_type``, ``drift_field`` and ``sample_value`` its own
+    meaning, so each has its own wording; schema and distribution drift join
+    whichever of the three they have. ``${drift_line}`` and the AI prompt both
+    quote this, so a new drift kind is worded here only.
     """
     if facts.scope_type == _SCOPE_RELEASE_REGRESSION:
-        return f"\n  release: {release_regression_basis(facts)}"
+        return release_regression_basis(facts)
     if facts.scope_type == _SCOPE_SOURCE_FRESHNESS:
-        return f"\n  {source_freshness_line(facts)}"
+        return source_freshness_line(facts)
     if facts.scope_type == _SCOPE_LIFECYCLE:
-        return f"\n  {lifecycle_line(facts)}"
+        return lifecycle_line(facts)
     if facts.scope_type == _SCOPE_PROPERTY_DRIFT:
-        return f"\n  {property_drift_line(facts)}"
+        return property_drift_line(facts)
     if facts.scope_type == _SCOPE_VARIABLE_VALUE_DRIFT:
         observed_clause = f" observed {facts.sample_value}" if facts.sample_value else ""
-        return f"\n  value drift: ${{{facts.drift_field}}}{observed_clause}"
+        return f"${{{facts.drift_field}}}{observed_clause}"
     drift_parts = [
         facts.drift_type or "",
         facts.drift_field or "",
         f"sample={facts.sample_value}" if facts.sample_value else "",
     ]
-    drift_text = " ".join(part for part in drift_parts if part)
-    return f"\n  drift: {drift_text}" if drift_text else ""
+    return " ".join(part for part in drift_parts if part)
+
+
+# What ``${drift_line}`` puts before the statement; the scopes whose statement
+# opens with its own headline have none.
+_DRIFT_LINE_PREFIXES = {
+    _SCOPE_RELEASE_REGRESSION: "release: ",
+    _SCOPE_SOURCE_FRESHNESS: "",
+    _SCOPE_LIFECYCLE: "",
+    _SCOPE_PROPERTY_DRIFT: "",
+    _SCOPE_VARIABLE_VALUE_DRIFT: "value drift: ",
+}
+
+
+def build_drift_line(facts: DriftLineFacts) -> str:
+    """``${drift_line}`` for one item — leading ``"\\n  "`` included, or ``""``.
+
+    Empty is the normal case: a count anomaly carries no drift columns, and the
+    default item templates place ``${drift_line}`` so that an empty one leaves no
+    blank line. The caller escapes the result as a whole, once, for its message
+    format.
+    """
+    statement = drift_statement(facts)
+    prefix = _DRIFT_LINE_PREFIXES.get(facts.scope_type, "drift: ")
+    return f"\n  {prefix}{statement}" if statement else ""
 
 
 # ── ${summary_sentence}: the item said once, in plain English ─────────────

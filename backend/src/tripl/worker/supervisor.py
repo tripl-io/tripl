@@ -48,6 +48,10 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.config import settings
 from tripl.db_config import POOL_PRE_PING, POOL_RECYCLE_SECONDS, postgres_connect_args
+from tripl.jobs.catalog import SEND_PLAN_CHANGE_DELIVERY
+from tripl.jobs.db import dispose_engine
+from tripl.jobs.queue import enqueue_in_tx_sync
+from tripl.jobs.schedules import ScheduleEntry
 from tripl.models.plan_change_delivery import PlanChangeDelivery
 from tripl.models.worker_queue import (
     JOB_STATUS_CANCELLED,
@@ -63,11 +67,8 @@ from tripl.models.worker_queue import (
 )
 from tripl.observability.metrics import record_worker_task, worker_lost_leases_total
 from tripl.worker.app import check_secret_cipher, configure_worker_runtime, load_worker_registry
-from tripl.worker.db import dispose_engine
 from tripl.worker.exceptions import DeferTask, RetryTask, SoftTimeLimitExceeded
-from tripl.worker.queue import enqueue_in_tx_sync
 from tripl.worker.registry import TASKS, TaskContext, TaskHandle
-from tripl.worker.schedules import ScheduleEntry
 
 logger = logging.getLogger(__name__)
 
@@ -249,7 +250,7 @@ def _execute_task(message: dict[str, Any]) -> dict[str, Any]:
         }
     except Exception as exc:  # task failure must be recorded, not kill child loop
         duration = time.perf_counter() - started
-        autoretry = handle.spec.autoretry_for
+        autoretry = handle.autoretry_for
         if autoretry and isinstance(exc, autoretry) and retry_count < handle.max_retries:
             delay = _compute_backoff_seconds(handle, retry_count)
             next_run = now + timedelta(seconds=delay)
@@ -348,14 +349,14 @@ def reconcile_schedules(
             session.add(
                 WorkerScheduleRow(
                     name=name,
-                    task_name=entry.task,
+                    task_name=entry.task.name,
                     next_run_at=entry.schedule.next_run_after(now),
                     last_run_at=None,
                     updated_at=now,
                 )
             )
-        elif row.task_name != entry.task:
-            row.task_name = entry.task
+        elif row.task_name != entry.task.name:
+            row.task_name = entry.task.name
             row.updated_at = now
     stale_names = set(existing) - set(schedules)
     if stale_names:
@@ -386,8 +387,7 @@ def fire_due_schedules(
         row.updated_at = now
         # Skip an overdue tick if its expiry window already elapsed.
         if (
-            entry.resolved_catchup() == "skip"
-            and entry.expires_seconds is not None
+            entry.expires_seconds is not None
             and (now - scheduled_for).total_seconds() >= entry.expires_seconds
         ):
             continue
@@ -495,8 +495,12 @@ def prune_finished_jobs(session: Session, *, now: datetime) -> int:
 
 
 def reconcile_plan_change_deliveries(session: Session, *, now: datetime) -> int:
-    """Re-enqueue pending ``PlanChangeDelivery`` rows with no live lease."""
-    from tripl.worker.tasks.plan_change_feed import CLAIM_LEASE_MINUTES, send_plan_change_delivery
+    """Re-enqueue pending ``PlanChangeDelivery`` rows whose job ended without an outcome.
+
+    The dedup key leaves a row alone while its job is queued, running or
+    waiting out a retry.
+    """
+    from tripl.worker.tasks.plan_change_feed import CLAIM_LEASE_MINUTES
 
     age_cutoff = now - PLAN_CHANGE_RECONCILE_AGE
     lease_cutoff = now - timedelta(minutes=CLAIM_LEASE_MINUTES)
@@ -518,7 +522,7 @@ def reconcile_plan_change_deliveries(session: Session, *, now: datetime) -> int:
     for delivery_id in delivery_ids:
         job = enqueue_in_tx_sync(
             session,
-            send_plan_change_delivery,
+            SEND_PLAN_CHANGE_DELIVERY,
             str(delivery_id),
             dedup_key=f"plan_change:{delivery_id}",
         )

@@ -72,17 +72,26 @@ def is_member_manager(project_role: str | None, user: User, project: Project) ->
 
     ``project_role`` is the caller's role in ``project`` as
     :func:`tripl.services.project_access.member_role` answers it (``"owner"``
-    exactly for owners/admins of the project's own organization).
+    exactly for owners/admins of the project's own organization). The same set
+    renames or re-slugs a project and resets or deletes a demo; deleting a real
+    project is the organization's owners and admins only (``OwnerUserDep``). A
+    project with no recorded creator has only its owners and admins.
     """
     return project_role == project_access.OWNER or (
         project.created_by_user_id is not None and project.created_by_user_id == user.id
     )
 
 
-def require_member_manager(project_role: str | None, user: User, project: Project) -> None:
+def require_member_manager(
+    project_role: str | None,
+    user: User,
+    project: Project,
+    *,
+    detail: str = MEMBER_MANAGER_REQUIRED,
+) -> None:
     if is_member_manager(project_role, user, project):
         return
-    raise HTTPException(status_code=403, detail=MEMBER_MANAGER_REQUIRED)
+    raise HTTPException(status_code=403, detail=detail)
 
 
 def _serialize(member: ProjectMember, user: User) -> ProjectMemberResponse:

@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from sqlalchemy import CheckConstraint, ForeignKey, Index, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
-from tripl.models.base import Base, UtcDateTime, UUIDMixin
+from tripl.models.base import Base, UUIDMixin
 
 
 class NotificationKind(enum.StrEnum):
@@ -79,10 +79,10 @@ class Notification(UUIDMixin, Base):
     actor_user_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
-    read_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
-    emailed_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    read_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    emailed_at: Mapped[datetime | None] = mapped_column(nullable=True)
     # Stamped in Python as well: SQLite's CURRENT_TIMESTAMP text would not sort
     # against Python-bound values, and the bell pages by (created_at, id).
     created_at: Mapped[datetime] = mapped_column(
-        UtcDateTime(), default=lambda: datetime.now(UTC), server_default=func.now()
+        default=lambda: datetime.now(UTC), server_default=func.now()
     )

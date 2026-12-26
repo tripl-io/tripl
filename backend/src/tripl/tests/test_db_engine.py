@@ -3,7 +3,7 @@
 The async engine must mirror the worker's sync engine pool tuning
 (``pool_size=5``, ``max_overflow=10``, ``pool_pre_ping=True``,
 ``pool_recycle=1800``) so the API process does not exhaust or stale out
-its connections under load. See ``tripl.worker.db`` for the sync analogue.
+its connections under load. See ``tripl.jobs.db`` for the sync analogue.
 """
 
 from sqlalchemy.ext.asyncio import AsyncEngine

@@ -233,19 +233,15 @@ sends. A break anywhere in that chain produces silence.
    Linear, PagerDuty and Microsoft Teams destinations each re-validate their secret at send time; on failure the delivery is marked
    `failed` with a message like *"Slack destination configuration is invalid.
    Update the webhook URL."* Check the failed delivery's error in the UI/logs.
-8. **The delivery was stranded.** If the worker died between creating the
-   `pending` delivery and dispatching it, or the enqueue failed at dispatch, a
+8. **The delivery is waiting, or was stranded.** A transient network failure —
+   destination unreachable, connection refused, a timeout — is retried up to 5
+   times, at most ten minutes apart; meanwhile the row shows `pending` and its
+   last error, and the last attempt leaves it `failed`. Jira and Linear
+   deliveries are never retried automatically. If the worker died mid-send, a
    maintenance task (`requeue_stranded_alert_deliveries`, every 5 minutes)
-   re-enqueues deliveries still `pending` after 15 minutes, up to 5 attempts,
-   then marks them `failed`. The same task retries a delivery that already
-   `failed` when its stored error is a transient network failure — destination
-   unreachable, connection refused, a timeout — a few times, minutes apart,
-   within the same attempt budget; only failures from the last six hours are
-   picked up. While an attempt is queued the row shows `pending` but keeps its
-   last error; a failed attempt returns it to `failed` with the fresh error,
-   and a success flips it to `sent`. Jira and Linear deliveries and disabled
-   destinations are never auto-retried. A stranded delivery whose destination
-   has since been disabled is re-enqueued once and then marked `failed` with
+   re-enqueues the delivery once it has been `pending` for 15 minutes without a
+   job, within the same 5 attempts, then marks it `failed`. A delivery whose
+   destination has since been disabled is marked `failed` with
    *"Alert destination ... is disabled: alerts are not routed here. Nothing was
    sent."* — it is not delivered. Re-enable the destination and press **Retry**
    if you still want it.
@@ -917,7 +913,7 @@ Walk the delivery chain in [Alerts never fire](#alerts-never-fire): destination
 enabled? rule enabled and matching? cooldown/mute? (email) SMTP set? Then check
 the worker logs for `Failed to send alert delivery` — the failure reason is
 persisted on the delivery. If that reason is a transient network error, the
-maintenance reaper retries the delivery on its own a few times, minutes apart;
+send job retries the delivery on its own up to five times, minutes apart;
 any other failure — and every Jira/Linear delivery — waits for **Retry** in
 the UI.
 
@@ -940,8 +936,8 @@ failed` bullet list in the logs and set each missing secret/origin. See
 No. Scan, metrics, and connection-test tasks use `max_retries=0` — a failure is
 final for that run. Fix the underlying cause (connection, row limit, query) and
 click **Run again**. *Alert deliveries* are the exception: stranded ones are
-re-enqueued automatically by the maintenance reaper, and one that failed on a
-transient network error is retried the same way a few times, minutes apart.
+re-enqueued automatically by the maintenance reaper, and one that hits a
+transient network error is retried up to five times, minutes apart.
 Other delivery failures — and every Jira/Linear delivery — wait for the manual
 **Retry**.
 

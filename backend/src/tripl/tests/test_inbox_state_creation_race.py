@@ -7,7 +7,6 @@ connection between the lookup and the insert.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Awaitable, Callable
 from typing import Any
 
 import pytest
@@ -20,28 +19,10 @@ from tripl.services import _alerting_deliveries as deliveries
 from tripl.tests._signal_verdicts import _route_total_to_incident, _seed
 from tripl.tests.conftest import TestSessionLocal
 
-_Get = Callable[[Any, uuid.UUID, uuid.UUID], Awaitable[AlertCorrelationState]]
-
-
-async def _single(session: Any, project_id: uuid.UUID, group_id: uuid.UUID) -> Any:
-    return await deliveries._get_or_create_correlation_state(
-        session, project_id=project_id, correlation_group_id=group_id
-    )
-
-
-async def _bulk(session: Any, project_id: uuid.UUID, group_id: uuid.UUID) -> Any:
-    states = await deliveries._load_or_create_correlation_states(
-        session, project_id=project_id, correlation_group_ids=[group_id]
-    )
-    return states[group_id]
-
 
 @pytest.mark.parametrize("peer_wins", [False, True])
-@pytest.mark.parametrize("get", [_single, _bulk])
-async def test_the_state_row_is_created_once(
-    client: AsyncClient, get: _Get, peer_wins: bool
-) -> None:
-    seeded = await _seed(client, f"state-race-{get.__name__.strip('_')}-{int(peer_wins)}")
+async def test_the_state_row_is_created_once(client: AsyncClient, peer_wins: bool) -> None:
+    seeded = await _seed(client, f"state-race-{int(peer_wins)}")
     project_id = uuid.UUID(seeded.ids["project_id"])
     group_id = await _route_total_to_incident(client, seeded)
     peer_id = uuid.uuid4()
@@ -71,7 +52,10 @@ async def test_the_state_row_is_created_once(
         event.listen(Session, "do_orm_execute", _peer_writes)
     try:
         async with TestSessionLocal() as session:
-            state = await get(session, project_id, group_id)
+            states = await deliveries._states_for(
+                session, project_id=project_id, correlation_group_ids=[group_id]
+            )
+            state = states[group_id]
             got = (state.id, str(state.status))
             await session.commit()
     finally:

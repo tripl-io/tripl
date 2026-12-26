@@ -15,7 +15,6 @@ from tripl.api.deps import (
     refuse_on_public_demo,
 )
 from tripl.config import settings
-from tripl.models.project import Project
 from tripl.models.user import User
 from tripl.schemas.project import (
     AnomalyResetCounts,
@@ -32,8 +31,8 @@ from tripl.schemas.project import (
 from tripl.services import (
     demo_service,
     detection_reset_service,
-    project_access,
     project_lookup,
+    project_member_service,
     project_service,
     project_template_service,
     variable_retirement_service,
@@ -42,59 +41,8 @@ from tripl.services import (
 router = APIRouter(prefix="/projects", tags=["projects"])
 
 
-def _is_project_manager(
-    project_role: project_access.ProjectRole | None, user: User, project: Project
-) -> bool:
-    """Project role ``owner`` in this project, or the user who created it.
-
-    Project role ``owner`` means an owner or admin of the project's OWN
-    organization (:mod:`tripl.services.project_access`). Narrower than editing
-    the project's contents (an ``editor`` member may do that): renaming and
-    re-slugging a project, resetting or deleting a demo, and managing its
-    members stay with its creator and the organization's owners and admins.
-    Deleting a real (non-demo) project is narrower still: it is org
-    owner/admin only (``OwnerUserDep`` on ``DELETE /projects/{slug}``), so a
-    creator cannot delete one. A non-member never reaches this check; the
-    membership gate has already answered 404.
-    """
-    return project_role == project_access.OWNER or project.created_by_user_id == user.id
-
-
-def _require_demo_manager(
-    project_role: project_access.ProjectRole | None, user: User, project: Project
-) -> None:
-    """Allow a demo's creator (any editor) or an org owner/admin to manage it.
-
-    Resolves the create/delete permission mismatch: editors may create a demo,
-    so a creator may also reset or delete the demo they made, while the
-    organization's owners and admins may manage any demo. Real projects stay
-    org owner/admin-only for deletion.
-    """
-    if _is_project_manager(project_role, user, project):
-        return
-    raise HTTPException(
-        status_code=403,
-        detail="Only the demo creator or an owner can manage this demo",
-    )
-
-
-def _require_project_manager(
-    project_role: project_access.ProjectRole | None, user: User, project: Project
-) -> None:
-    """Guard project-identity edits (name, slug, retention policy).
-
-    Being an ``editor`` member lets a user edit the tracking plan, not the
-    project's identity, so the manager set is: the owners and
-    admins of the project's organization, plus whoever created the project.
-    Projects created before creators were recorded have no creator and are
-    therefore org owner/admin-managed.
-    """
-    if _is_project_manager(project_role, user, project):
-        return
-    raise HTTPException(
-        status_code=403,
-        detail="Only the project creator or an owner can edit this project",
-    )
+_DEMO_MANAGER_REQUIRED = "Only the demo creator or an owner can manage this demo"
+_PROJECT_MANAGER_REQUIRED = "Only the project creator or an owner can edit this project"
 
 
 async def _record_lifecycle(
@@ -194,7 +142,7 @@ async def create_project(
     data: ProjectCreate,
 ) -> ProjectCreateResponse:
     # Record the creator so the editor who made a project keeps control of it
-    # (see _require_project_manager) without needing an owner for every rename.
+    # (``project_member_service.is_member_manager``) without needing an owner for every rename.
     project = await project_service.create_project(session, data, created_by=current_user.id)
     await _record_lifecycle(
         audit,
@@ -273,7 +221,9 @@ async def reset_demo_project(
     project = await project_lookup.resolve_project(session, slug)
     if not project.is_demo:
         raise HTTPException(status_code=404, detail="Demo project not found")
-    _require_demo_manager(project_role, current_user, project)
+    project_member_service.require_member_manager(
+        project_role, current_user, project, detail=_DEMO_MANAGER_REQUIRED
+    )
     # ``actor`` files ``project.reset`` against the REPLACEMENT, in the commit
     # that creates it, so the row survives: the reset drops the old demo's audit
     # rows by its id, and a row filed against the project being destroyed would
@@ -297,7 +247,9 @@ async def delete_demo_project(
     project = await project_lookup.resolve_project(session, slug)
     if not project.is_demo:
         raise HTTPException(status_code=404, detail="Demo project not found")
-    _require_demo_manager(project_role, current_user, project)
+    project_member_service.require_member_manager(
+        project_role, current_user, project, detail=_DEMO_MANAGER_REQUIRED
+    )
     # Captured before the delete: afterwards the row is the only thing that knows
     # what the id pointed at.
     project_id, name = project.id, project.name
@@ -335,7 +287,9 @@ async def update_project(
     data: ProjectUpdate,
 ) -> ProjectResponse:
     project = await project_lookup.resolve_project(session, slug)
-    _require_project_manager(project_role, current_user, project)
+    project_member_service.require_member_manager(
+        project_role, current_user, project, detail=_PROJECT_MANAGER_REQUIRED
+    )
     updated = await project_service.update_project(session, slug, data)
     # Named as it stands AFTER the edit, like every other update row, and filed
     # under the NEW slug — the only slug this project answers to from here on.

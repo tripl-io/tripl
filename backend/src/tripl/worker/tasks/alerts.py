@@ -30,6 +30,8 @@ from tripl.alerting_validation import (
     validate_telegram_chat_id,
     validate_webhook_target_url,
 )
+from tripl.jobs.catalog import RESOLVE_PAGERDUTY_INCIDENTS, SEND_ALERT_DELIVERY
+from tripl.jobs.db import _get_sync_session
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
@@ -48,22 +50,25 @@ from tripl.outbound.pagerduty import (
 )
 from tripl.outbound.teams import build_teams_card_message, send_teams_message
 from tripl.services import app_settings_service
+from tripl.services.active_org_scope import project_in_active_org
 from tripl.services.alerting.guards import (
+    SendRefusedError,
     assert_destination_enabled,
     assert_destination_still_enabled,
     assert_egress_allowed,
+    assert_retry_still_wanted,
     assert_rule_active,
     assert_rule_still_active,
 )
-from tripl.worker.db import _get_sync_session
+from tripl.services.alerting.send_queue import MAX_DISPATCH_ATTEMPTS, STRANDED_DELIVERY_MINUTES
+from tripl.worker.exceptions import RetryTask
 from tripl.worker.registry import worker_task
+from tripl.worker.tasks._errors import is_transient_send_error
 from tripl.worker.tasks.alerts_digest import (
     check_deprecated_sunset_events,
     send_weekly_plan_digest,
 )
 from tripl.worker.tasks.alerts_messages import (
-    DIGEST_AI_EXPLANATION_MAX_ITEMS,
-    _append_ai_explanation,
     _build_ai_explanation,
     _build_email_subject,
     _build_ticket_subject,
@@ -71,12 +76,20 @@ from tripl.worker.tasks.alerts_messages import (
     _is_telegram_markdown_parse_error,
     _is_telegram_message_too_long_error,
     _render_delivery_message,
-    resolve_bucket_intervals,
+    build_render_request,
     split_telegram_messages,
 )
 from tripl.worker.tasks.alerts_pagerduty import resolve_incidents
 
 logger = logging.getLogger(__name__)
+
+_RETRY_BASE_SECONDS = 60.0
+_RETRY_MAX_SECONDS = 600.0
+# Creating a ticket is not idempotent: a timeout after the tracker accepted it
+# leaves no external id, so only a person, who can check the tracker, retries.
+_NEVER_RETRIED_CHANNELS = frozenset(
+    {AlertDestinationType.jira.value, AlertDestinationType.linear.value}
+)
 
 # Re-exported, and load-bearing rather than tidy. Both digest tasks are DEFINED
 # in alerts_digest.py but registered under ``tripl.worker.tasks.alerts.*``
@@ -227,90 +240,20 @@ def _record_delivered_items(
     return updated
 
 
-def _digest_summary_items(
-    delivery: AlertDelivery,
-    items: list[AlertDeliveryItem] | None,
-    *,
-    digest: bool,
-) -> list[AlertDeliveryItem] | None:
-    """What a digest's header must describe when the body lists only part of it.
-
-    ``${matched_count}`` and the list under it describe the MESSAGE in front of
-    the reader; ``${headline}`` and ``${window_label}`` describe the DIGEST,
-    which is one thing however many messages carry it
-    (website/docs/use/alerting.md). ``_build_template_context`` can only keep
-    those apart if the caller says what the whole is — handed nothing, it
-    summarises whatever it was asked to render.
-
-    A Telegram resume renders the UNDELIVERED SUBSET, and that is exactly the
-    caller that used to hand it nothing. The retried part of a 24-item digest
-    therefore announced "9 alerts" over a window that opens hours after the one
-    the two earlier messages named: three disagreeing summaries of one morning,
-    which is the reading the digest layout exists to prevent.
-    The MarkdownV2→plain fallback re-renders a remainder for the same reason
-    and needs the same answer. So does ``split_telegram_messages``, at both
-    call sites: it re-renders every part it packs, and left to itself it
-    re-derives the summary from the part it was handed — undoing this answer
-    again the moment a remainder needs more than one message.
-
-    None means "nothing to correct", and it is not the same as passing every
-    item: a body that already lists the whole delivery keeps ``matched_count``
-    — what dispatch counted — as the headline's total instead of recounting the
-    rows, and a non-digest has no header making a claim about scope at all (a
-    reader looking at message 2 of 2 of a plain alert counts what is in front of
-    them, by design).
-    """
-    if not digest or items is None or len(items) == len(delivery.items):
-        return None
-    return list(delivery.items)
-
-
 def _claim_delivery(session: Session, delivery: AlertDelivery, *, now: datetime) -> bool:
     """Take the single-flight claim on a pending delivery; False means someone else has it.
 
-    Nothing else keeps two workers off one delivery. The send tasks leave the
-    row untouched from the load at the top until the message is already out —
-    on the Slack/webhook paths the first write is ``payload_snapshot`` and the
-    first commit is the ``status=sent`` one — so two tasks carrying the same id
-    both read `pending` and both send. That is not hypothetical:
-    ``requeue_stranded_alert_deliveries`` re-enqueues a row on age alone, and
-    the worker runs several child processes (``worker_concurrency``), so the
-    backlog that makes a row look stranded is exactly the condition under which
-    its first send is still running in another process.
+    One delivery can have two live jobs: the lease reaper re-queues a job whose
+    supervisor lost the database while its child was still posting, and the
+    Inbox Retry queues beside a job that is still closing. The send tasks write
+    nothing to the row until the message is out, so both would read `pending`
+    and both would send.
 
-    The paths that DO commit before ``status=sent`` commit no earlier than
-    their own send call returning, and none of them closes this race: the
-    ticket paths record the external issue id in a ``payload_snapshot`` commit
-    of their own, which stops a sequential RE-RUN from filing a second ticket
-    but not a concurrent worker holding the copy of the row it loaded before
-    that commit landed, Telegram commits once per accepted message
-    (:func:`_record_delivered_items`), and PagerDuty once per accepted event
-    (the dedup keys it has sent, in ``payload_snapshot``).
-
-    So the claim is a compare-and-set in its own committed transaction — the
-    shape ``alert_flush`` claims a digest window with — and the commit is the
-    point: an uncommitted claim is invisible to the other process, which is the
-    whole failure mode. Callers run it BEFORE resolving the destination, so a
-    duplicate dispatch costs one UPDATE instead of an AI round-trip, a set of
-    sparkline queries and a second message.
-
-    It is a LEASE, not a lock: a worker SIGKILLed between the claim and the
-    terminal status write leaves ``claimed_at`` set with no transaction left to
-    roll it back. The lease is deliberately ``STRANDED_DELIVERY_MINUTES``, the
-    reaper's own horizon, so the first redispatch that arm makes is also the
-    first claim that can win — a shorter lease would re-open the race this
-    closes, a longer one would refuse the reaper's redispatch and burn a
-    dispatch attempt on a no-op. The UPDATE also bumps ``updated_at`` through
-    the column's ``onupdate``, which keeps the reaper's pending arm (which
-    requires ``updated_at < cutoff``) off a row whose send is live.
-
-    A row that is not `pending` cannot be claimed. `sent` is already handled by
-    the early return in :func:`send_alert_delivery`; `failed` is not sendable
-    until the reaper's failed arm or the Inbox Retry button flips it back, and
-    both do that in a committed transaction of their own.
+    A compare-and-set in its own committed transaction, because an uncommitted
+    claim is invisible to the other process. It is a LEASE: a worker killed
+    mid-send leaves ``claimed_at`` set, and the row becomes claimable again after
+    ``STRANDED_DELIVERY_MINUTES``.
     """
-    from tripl.worker.tasks.maintenance import STRANDED_DELIVERY_MINUTES
-
     abandoned_before = now - timedelta(minutes=STRANDED_DELIVERY_MINUTES)
     claimed = int(
         getattr(
@@ -348,7 +291,7 @@ def _claim_delivery(session: Session, delivery: AlertDelivery, *, now: datetime)
 #: failure of a flaky demo sink already happened, so the next attempt sends.
 SIMULATED_FAILURE_SNAPSHOT_KEY = "simulated_failure_done"
 #: Deliberately free of the network wording ``is_transient_send_error`` matches,
-#: so the reaper never auto-retries it: the demo's point is the Retry button.
+#: so it is never retried automatically: the demo's point is the Retry button.
 SIMULATED_FAILURE_MESSAGE = (
     "Simulated failure (demo): the first attempt to this sink always fails — press Retry"
 )
@@ -487,17 +430,56 @@ def _finish_sent(session: Session, delivery: AlertDelivery, *, now: datetime) ->
     _stamp_rule_state(session, delivery)
 
 
-def _finish_failed(delivery: AlertDelivery, error: Exception) -> None:
-    """Mark the attempt failed; the caller commits, then ``_report_finished``."""
-    delivery.status = AlertDeliveryStatus.failed.value
-    delivery.error_message = str(error)
-    # The Inbox Retry button re-dispatches this row at once; a lease left
-    # behind would make that send a silent no-op until it expired.
+def _release_if_held(session: Session, delivery: AlertDelivery) -> bool:
+    """Whether a claimed automatic retry goes back to waiting for its organization.
+
+    ``dispatch_attempts`` already counts the attempt that will not run now, so
+    it is given back: the reaper counts it again when it requeues the row once
+    the organization is active.
+    """
+    if (
+        delivery.dispatch_attempts == 0
+        or session.scalar(
+            select(Project.id).where(Project.id == delivery.project_id, project_in_active_org())
+        )
+        is not None
+    ):
+        return False
+    delivery.dispatch_attempts -= 1
     delivery.claimed_at = None
+    session.commit()
+    return True
+
+
+def _finish_failed(delivery: AlertDelivery, error: Exception) -> bool:
+    """End a failed attempt; True means the row waits for a retry the caller must raise.
+
+    The caller commits, then calls ``_report_finished`` for a delivery that is
+    failed for good. A waiting one stays as it was and shows its last error.
+    """
+    delivery.error_message = str(error)
+    # The next attempt must be able to claim the row at once.
+    delivery.claimed_at = None
+    if (
+        delivery.channel not in _NEVER_RETRIED_CHANNELS
+        and delivery.dispatch_attempts < MAX_DISPATCH_ATTEMPTS
+        and not isinstance(error, SendRefusedError)
+        and is_transient_send_error(delivery.error_message)
+    ):
+        delivery.dispatch_attempts += 1
+        return True
+    delivery.status = AlertDeliveryStatus.failed.value
+    return False
+
+
+def _retry_later(attempts: int, error: Exception) -> RetryTask:
+    """Re-queue the send job for automatic attempt number ``attempts``."""
+    countdown = min(_RETRY_BASE_SECONDS * 2 ** (attempts - 1), _RETRY_MAX_SECONDS)
+    return RetryTask(error, countdown=countdown, max_retries=MAX_DISPATCH_ATTEMPTS)
 
 
 def _report_finished(session: Session, delivery: AlertDelivery) -> None:
-    """Count a committed outcome and tell open tabs about it."""
+    """Count a committed final outcome and tell open tabs about it."""
     alert_deliveries_total.labels(status=delivery.status).inc()
     project = session.get(Project, delivery.project_id)
     if project is not None:
@@ -534,11 +516,7 @@ def _enqueue_owner_followup(session: Session, delivery: AlertDelivery) -> None:
         logger.exception("Could not queue the owner follow-up for delivery %s", delivery.id)
 
 
-@worker_task(
-    name="tripl.worker.tasks.alerts.send_alert_delivery",
-    bind=True,
-    lane="fast",
-)
+@worker_task(SEND_ALERT_DELIVERY, bind=True)
 def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  # noqa: C901, PLR0915
     session = _get_sync_session()
     message_format: str | None = None
@@ -562,20 +540,15 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
             _enqueue_owner_followup(session, delivery)
             return {"status": "already_sent", "delivery_id": delivery_id}
 
-        # Single flight. The early return above only catches a
-        # re-run that STARTS after the first one committed; a second worker
-        # that starts while this delivery is still being rendered or posted
-        # reads the same `pending` row and sends a second copy. That is what
-        # the reaper's age-based redispatch produces on a backlogged worker,
-        # and it is the one duplicate this pipeline can actually prevent — the
-        # other one, a send whose response timed out after the receiver
-        # accepted it, is a trade the docs make deliberately.
         if not _claim_delivery(session, delivery, now=datetime.now(UTC)):
             logger.info(
                 "Alert delivery %s is already being sent by another worker; skipping",
                 delivery_id,
             )
             return {"status": "already_claimed", "delivery_id": delivery_id}
+
+        if _release_if_held(session, delivery):
+            return {"status": "held", "delivery_id": delivery_id}
 
         destination = session.get(AlertDestination, delivery.destination_id)
         rule = session.get(AlertRule, delivery.rule_id)
@@ -606,18 +579,15 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
             )
             alert_delivery_missing_items_total.inc()
 
-        # Built once and reused across re-renders (e.g. the MarkdownV2→plain
-        # fallback) so the warehouse/DB queries behind sparkline + top-movers
-        # don't run a second time when something is already failing.
-        item_context_cache: dict[uuid.UUID, tuple[str, ...]] = {}
-        # Same idea for metric units: resolved once (one batched query) and
-        # reused by the session-less fallback render below.
-        metric_units_cache: dict[str, str | None] = {}
-        # Which items have a daily bucket, so their lines show a date and no
-        # time. Resolved here, with the session, for the same reason: every
-        # render below, the session-less fallback included, writes one label.
-        bucket_intervals = resolve_bucket_intervals(
-            session, list(delivery.items), scan_config.interval
+        # Every database read behind the text, once: the renders below, the
+        # MarkdownV2→plain fallback included, only re-format it.
+        request = build_render_request(
+            session,
+            delivery,
+            destination=destination,
+            rule=rule,
+            scan_config=scan_config,
+            project=project,
         )
 
         # Resume point for a Telegram delivery that a previous attempt got
@@ -655,98 +625,26 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
                 # snapshot the Inbox shows describes the whole delivery.
                 telegram_fully_delivered = True
 
-        # A digest is stamped at creation (metrics/dispatch.py) because nothing
-        # at send time can infer it: the cadence column misses the drain arm and
-        # the buffer rows are long gone.
-        is_digest = bool(
-            isinstance(delivery.payload_snapshot, dict) and delivery.payload_snapshot.get("digest")
-        )
-        # For a digest the note is part of the LAYOUT, not a tail — it sits
-        # above the list so the reader meets the summary first — so it has to
-        # exist before the render rather than be appended after it. It is also
-        # computed over EVERY item, which is the whole point of one digest,
-        # so the immediate path's 10-item prompt cap
-        # would silently describe less than half a 24-item morning.
-        #
-        # Off on a resume for the reason the appended note below is off on one:
-        # the note rides on the FIRST message only and that message is already
-        # with the reader, so regenerating it would buy an LLM round-trip and
-        # then print a second copy above the remainder. The earlier attempt's
-        # text stays in ``payload_snapshot['ai_explanation']`` — nothing below
-        # overwrites the key when there is no new note — so the Inbox still
-        # shows what was actually sent.
-        digest_ai: str | None = None
-        if (
-            is_digest
-            and rule.ai_explanation_enabled
-            and not is_demo_project
-            and not is_telegram_resume
-        ):
-            digest_ai = _build_ai_explanation(
-                delivery,
-                scan_name=scan_config.name,
-                project_name=project.name if project else "",
-                item_context_cache=item_context_cache,
-                session=session,
-                max_items=DIGEST_AI_EXPLANATION_MAX_ITEMS,
-                project_timezone=project.timezone if project else None,
-            )
-
-        text, message_format = _render_delivery_message(
-            delivery,
-            destination=destination,
-            rule=rule,
-            scan_name=scan_config.name,
-            project=project,
-            session=session,
-            item_context_cache=item_context_cache,
-            metric_units_cache=metric_units_cache,
-            items=pending_items,
-            # The body is the remainder; the header still describes the whole
-            # digest. None on a first attempt, where they are the same set.
-            summary_items=_digest_summary_items(delivery, pending_items, digest=is_digest),
-            digest=is_digest,
-            ai_explanation=digest_ai,
-            project_timezone=project.timezone if project else None,
-            bucket_intervals=bucket_intervals,
-        )
-        # AI explanation is generated once (LLM round-trip) and appended after
-        # template rendering so custom templates stay untouched; the Telegram
-        # plain-format fallback below re-appends the same cached string.
+        # One LLM round-trip per delivery, reused by every render below. Off for a
+        # demo project, whose deliveries stay local end to end, and on a resume:
+        # the note rides on the first message only and the reader already has
+        # that one. The earlier note stays in ``payload_snapshot``.
         ai_explanation: str | None = None
-        # The AI explanation is an outbound LLM call, so it is off for demo
-        # projects for the same zero-egress reason as the send guard above — a
-        # demo_sink delivery must stay fully local end to end. It is also off on
-        # a resume: the note rides on the first message only and that message is
-        # already with the reader, so regenerating it would cost an LLM
-        # round-trip to produce something nobody would see.
-        if (
-            rule.ai_explanation_enabled
-            and not is_demo_project
-            and not is_telegram_resume
-            and not is_digest
-        ):
-            ai_explanation = _build_ai_explanation(
-                delivery,
-                scan_name=scan_config.name,
-                project_name=project.name if project else "",
-                item_context_cache=item_context_cache,
-                # Lets the explanation build on what this rule already sent for
-                # these scopes rather than restating it.
-                session=session,
-                project_timezone=project.timezone if project else None,
-            )
-        if ai_explanation:
-            text = _append_ai_explanation(text, ai_explanation, message_format)
+        if rule.ai_explanation_enabled and not is_demo_project and not is_telegram_resume:
+            ai_explanation = _build_ai_explanation(request, session=session)
 
+        text = _render_delivery_message(
+            request, request.message_format, items=pending_items, ai_explanation=ai_explanation
+        )
+        message_format = request.message_format
         rendered_message = text
         payload_snapshot = (
             dict(delivery.payload_snapshot) if isinstance(delivery.payload_snapshot, dict) else {}
         )
         payload_snapshot["message_format"] = message_format
         payload_snapshot["rendered_message"] = text
-        if ai_explanation or digest_ai:
-            payload_snapshot["ai_explanation"] = ai_explanation or digest_ai
+        if ai_explanation:
+            payload_snapshot["ai_explanation"] = ai_explanation
         delivery.payload_snapshot = payload_snapshot
 
         # The toggle again, with the render behind us and the next statement
@@ -763,6 +661,7 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
         # Inbox can show the operator exactly what their toggle stopped.
         assert_destination_still_enabled(destination)
         assert_rule_still_active(rule)
+        assert_retry_still_wanted(delivery)
 
         if destination.type == AlertDestinationType.slack:
             channels.send_slack_message(
@@ -789,30 +688,15 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
                 []
                 if telegram_fully_delivered
                 else split_telegram_messages(
-                    delivery,
-                    destination=destination,
-                    rule=rule,
-                    scan_name=scan_config.name,
-                    project=project,
+                    request,
+                    message_format,
                     message=text,
-                    message_format=message_format,
-                    session=session,
-                    item_context_cache=item_context_cache,
-                    metric_units_cache=metric_units_cache,
-                    ai_explanation=ai_explanation or digest_ai,
                     items=pending_items,
-                    # The same correction the unsplit render above makes, and
-                    # it has to be repeated because the split re-renders every
-                    # part: without it a remainder needing two messages
-                    # summarises the remainder in both of them.
-                    summary_items=_digest_summary_items(delivery, pending_items, digest=is_digest),
-                    digest=is_digest,
+                    ai_explanation=ai_explanation,
                     # Zero on a first attempt. On a resume it is what keeps the
                     # marker continuous with the messages already on the
                     # reader's screen.
                     part_offset=already_delivered_parts,
-                    project_timezone=project.timezone if project else None,
-                    bucket_intervals=bucket_intervals,
                 )
             )
             if len(parts) > 1:
@@ -865,69 +749,25 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
                     remaining = [
                         item for item in send_items if item.id not in this_attempt_delivered_ids
                     ]
-                    # Reuse the already-built sparkline/top-movers context and
-                    # skip the session so the fallback only re-formats — no
-                    # second round of warehouse/DB queries.
-                    fallback_text, fallback_format = _render_delivery_message(
-                        delivery,
-                        destination=destination,
-                        rule=rule,
-                        scan_name=scan_config.name,
-                        project=project,
-                        message_format_override=ALERT_MESSAGE_FORMAT_PLAIN,
-                        session=None,
-                        item_context_cache=item_context_cache,
-                        metric_units_cache=metric_units_cache,
-                        items=remaining,
-                        # ``remaining`` is a remainder twice over here — of a
-                        # resume, and of the parts this attempt already landed
-                        # in the format that has just been refused — so the
-                        # header needs the whole digest even on a first attempt.
-                        summary_items=_digest_summary_items(delivery, remaining, digest=is_digest),
-                        # Still a digest. Dropping this reverts the reader to
-                        # the verbose 317-character-per-item layout precisely
-                        # when something has already gone wrong.
-                        digest=is_digest,
-                        ai_explanation=digest_ai if not delivered_items else None,
-                        project_timezone=project.timezone if project else None,
-                        bucket_intervals=bucket_intervals,
-                    )
                     # The note went out with the first message; do not repeat it.
                     fallback_note = None if delivered_items else ai_explanation
-                    if fallback_note:
-                        fallback_text = _append_ai_explanation(
-                            fallback_text,
-                            fallback_note,
-                            fallback_format,
-                        )
+                    fallback_format = ALERT_MESSAGE_FORMAT_PLAIN
+                    fallback_text = _render_delivery_message(
+                        request, fallback_format, items=remaining, ai_explanation=fallback_note
+                    )
                     try:
                         fallback_parts = split_telegram_messages(
-                            delivery,
-                            destination=destination,
-                            rule=rule,
-                            scan_name=scan_config.name,
-                            project=project,
+                            request,
+                            fallback_format,
                             message=fallback_text,
-                            message_format=fallback_format,
                             items=remaining,
-                            summary_items=_digest_summary_items(
-                                delivery, remaining, digest=is_digest
-                            ),
-                            session=None,
-                            item_context_cache=item_context_cache,
-                            metric_units_cache=metric_units_cache,
-                            # A digest renders its note into the parts, so
-                            # the split needs it too.
-                            ai_explanation=None if delivered_items else ai_explanation or digest_ai,
-                            digest=is_digest,
+                            ai_explanation=fallback_note,
                             # Read from the running snapshot, so it includes the
                             # parts THIS attempt landed before the parse error: the
                             # messages that went out in MarkdownV2 are still in the
                             # chat, and the plain-text remainder continues their
                             # numbering instead of opening a second sequence.
                             part_offset=_read_delivered_part_count(payload_snapshot),
-                            project_timezone=project.timezone if project else None,
-                            bucket_intervals=bucket_intervals,
                         )
                         for part_text, part_items in fallback_parts:
                             channels.send_telegram_message(
@@ -1251,6 +1091,8 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
     except Exception as exc:
         if isinstance(exc, SimulatedDemoSinkFailure):
             logger.info("Simulated demo sink failure for delivery %s", delivery_id)
+        elif isinstance(exc, SendRefusedError):
+            logger.info("Alert delivery %s: %s", delivery_id, exc)
         else:
             logger.exception("Failed to send alert delivery %s", delivery_id)
         session.rollback()
@@ -1273,18 +1115,17 @@ def send_alert_delivery(self: object, delivery_id: str) -> dict[str, object]:  #
                 payload_snapshot[SIMULATED_FAILURE_SNAPSHOT_KEY] = True
             if payload_snapshot:
                 delivery.payload_snapshot = payload_snapshot
-            _finish_failed(delivery, exc)
+            retrying = _finish_failed(delivery, exc)
             session.commit()
+            if retrying:
+                raise _retry_later(delivery.dispatch_attempts, exc) from exc
             _report_finished(session, delivery)
         return {"status": "failed", "delivery_id": delivery_id, "error": str(exc)}
     finally:
         session.close()
 
 
-@worker_task(
-    name="tripl.worker.tasks.alerts.resolve_pagerduty_incidents",
-    lane="fast",
-)
+@worker_task(RESOLVE_PAGERDUTY_INCIDENTS)
 def resolve_pagerduty_incidents(
     project_id: str, correlation_group_ids: list[str]
 ) -> dict[str, object]:

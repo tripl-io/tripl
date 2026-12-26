@@ -1,10 +1,7 @@
 from __future__ import annotations
 
-import http.client
 import json
 import logging
-import urllib.error
-import urllib.request
 from typing import Any
 from urllib.parse import urlparse
 
@@ -17,9 +14,9 @@ logger = logging.getLogger(__name__)
 _MAX_USER_PROMPT_CHARS = 24_000
 # One attempt plus one per parameter _adjust_payload_for_error can drop.
 _MAX_PARAM_RETRIES = 4
-# How much of an organization's endpoint's answer is read; a chat completion
-# capped at the configured output tokens is far smaller.
-_MAX_PINNED_RESPONSE_BYTES = 8 * 1024 * 1024
+# How much of the endpoint's answer is read; a chat completion capped at the
+# configured output tokens is far smaller.
+_MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 # How much of an error body is logged and parsed for the provider's error.
 _MAX_ERROR_BODY_CHARS = 2000
 
@@ -39,9 +36,9 @@ def _host_allowed(cfg: AiConfig) -> bool:
 
     Only for a config that says so (``host_guard``: the ``ai_base_url`` came
     from an organization). Such an endpoint must be https: its request goes
-    through :func:`_post_pinned_chat_completions`, which resolves the name right
-    before the request, refuses a private address and connects to the vetted
-    one, and only speaks TLS, which also keeps the key off the wire.
+    through ``safe_http.send_pinned``, which resolves the name right before the
+    request, refuses a private address and connects to the vetted one, and only
+    speaks TLS, which also keeps the key off the wire.
     """
     if not cfg.host_guard:
         return True
@@ -50,12 +47,6 @@ def _host_allowed(cfg: AiConfig) -> bool:
         logger.warning("AI request refused: the organization's AI endpoint is not an https URL")
         return False
     return True
-
-
-# Not installed with install_opener: other urllib callers keep their policy.
-_NO_REDIRECT_OPENER = urllib.request.build_opener(safe_http.RefuseRedirects)
-#: The same opener, for the search-embedding client (F20 PR10).
-NO_REDIRECT_OPENER = _NO_REDIRECT_OPENER
 
 
 _OPENROUTER_HOST = "openrouter.ai"
@@ -106,79 +97,39 @@ def _parsed_provider_error(error_body: str) -> dict[str, Any]:
 
 
 def _post_chat_completions(
-    url: str, payload: dict[str, Any], api_key: str, timeout: float
+    url: str, payload: dict[str, Any], api_key: str, timeout: float, *, pinned: bool
 ) -> tuple[str | None, dict[str, Any] | None]:
     """POST the payload; return (response_body, None) or (None, provider_error).
 
-    provider_error is the parsed ``error`` object from an HTTP 4xx/5xx response
-    (empty dict when the body is missing or not JSON). Network-level failures
-    return (None, None) after logging.
-    """
-    request = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers=_request_headers(url, api_key),
-        method="POST",
-    )
-    try:
-        with _NO_REDIRECT_OPENER.open(request, timeout=timeout) as response:
-            return response.read().decode("utf-8"), None
-    except urllib.error.HTTPError as exc:
-        try:
-            error_body = exc.read().decode("utf-8", errors="replace")[:_MAX_ERROR_BODY_CHARS]
-        except OSError, http.client.HTTPException:
-            error_body = "<unreadable>"
-        logger.warning(
-            "AI completion request failed with HTTP %s: %s; model=%s url=%s body=%s",
-            exc.code,
-            exc.reason,
-            payload.get("model"),
-            url,
-            error_body,
-        )
-        return None, _parsed_provider_error(error_body)
-    except OSError, http.client.HTTPException, UnicodeError, TimeoutError:
-        logger.exception("AI completion request failed")
-        return None, None
-
-
-def _post_pinned_chat_completions(
-    url: str, payload: dict[str, Any], api_key: str, timeout: float
-) -> tuple[str | None, dict[str, Any] | None]:
-    """:func:`_post_chat_completions` for an organization's endpoint (``host_guard``).
-
-    Sent through ``safe_http.send_pinned``: the name is resolved once, every
-    address it gives is vetted, and the connection goes to the vetted one, so a
-    short-TTL name cannot answer publicly for the check and privately for the
-    connection. A redirect is never followed; it comes back as an error status.
+    provider_error is the parsed ``error`` object from a non-2xx answer (empty
+    dict when the body is missing or not JSON). A failure to get an answer
+    returns (None, None) after logging. ``pinned`` is for an organization's
+    endpoint; the operator's may be private.
     """
     try:
-        answer = safe_http.send_pinned(
+        answer = safe_http.send(
             "POST",
             url,
             _request_headers(url, api_key),
             json.dumps(payload).encode("utf-8"),
             field="AI base URL",
             timeout=timeout,
-            max_response_bytes=_MAX_PINNED_RESPONSE_BYTES,
+            max_response_bytes=_MAX_RESPONSE_BYTES,
+            pinned=pinned,
         )
+        if 200 <= answer.status < 300:
+            if len(answer.body) > _MAX_RESPONSE_BYTES:
+                logger.warning(
+                    "AI completion response is larger than %s bytes", _MAX_RESPONSE_BYTES
+                )
+                return None, None
+            return answer.body.decode("utf-8"), None
     except safe_http.PrivateHostError:
         logger.warning("AI request refused: the organization's AI host is not public")
         return None, None
     except OSError, ValueError:
         logger.exception("AI completion request failed")
         return None, None
-    if 200 <= answer.status < 300:
-        if len(answer.body) > _MAX_PINNED_RESPONSE_BYTES:
-            logger.warning(
-                "AI completion response is larger than %s bytes", _MAX_PINNED_RESPONSE_BYTES
-            )
-            return None, None
-        try:
-            return answer.body.decode("utf-8"), None
-        except UnicodeError:
-            logger.exception("AI completion request failed")
-            return None, None
     error_body = answer.body.decode("utf-8", errors="replace")[:_MAX_ERROR_BODY_CHARS]
     logger.warning(
         "AI completion request failed with HTTP %s; model=%s url=%s body=%s",
@@ -279,10 +230,11 @@ def complete(
         payload["response_format"] = response_format
 
     url = cfg.ai_base_url.rstrip("/") + "/chat/completions"
-    post = _post_pinned_chat_completions if cfg.host_guard else _post_chat_completions
     body: str | None = None
     for _ in range(_MAX_PARAM_RETRIES):
-        body, error = post(url, payload, api_key, cfg.ai_timeout_seconds)
+        body, error = _post_chat_completions(
+            url, payload, api_key, cfg.ai_timeout_seconds, pinned=cfg.host_guard
+        )
         if body is not None:
             break
         if error is None or not _adjust_payload_for_error(payload, error):

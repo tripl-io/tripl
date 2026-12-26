@@ -20,6 +20,8 @@ from tripl import cache
 from tripl.alert_templates import has_baseline, percent_delta_or_none
 from tripl.alert_timeline import item_covers_bucket, item_last_bucket
 from tripl.core.bucketing import to_utc
+from tripl.jobs.catalog import SEND_ALERT_DELIVERY
+from tripl.jobs.queue import enqueue_in_tx
 from tripl.models.alert_correlation_state import (
     REOPEN_REASON_MANUAL,
     REOPEN_REASON_MUTE_EXPIRED,
@@ -69,7 +71,6 @@ from tripl.services._alerting_delivered_verdicts import still_flagged_by_item
 from tripl.services._signal_verdict_read import VERDICT_ACTIONS, status_agrees
 from tripl.services._signal_verdict_rows import delete_verdict_rows
 from tripl.services.project_lookup import resolve_project as _get_project
-from tripl.worker.queue import enqueue_in_tx
 from tripl.worker.tasks.alerts_pagerduty import queue_pagerduty_resolves_async
 
 logger = logging.getLogger(__name__)
@@ -108,6 +109,8 @@ INBOX_MAX_SILENCED_RESCUES = 50
 #: ``INBOX_SCOPE_NAME_LIMIT`` in pages/alerting/inboxCardLabels.ts to say "8+".
 INBOX_SCOPE_NAME_LIMIT = 8
 
+_GROUP_NOT_FOUND = "Alert correlation group not found"
+
 #: Sorts a state that was never acted on to the bottom of the rescue ranking.
 _NEVER_ACTED = datetime.min.replace(tzinfo=UTC)
 
@@ -120,9 +123,8 @@ InboxGroupRow = tuple[AlertDeliveryItem, AlertDelivery, AlertDestination, AlertR
 # ``row[2].name``, ``row[3].id``/``.name`` and ``row[4].name`` beside the item's
 # own columns, and nothing in this module dereferences a RELATIONSHIP off any of
 # the five. The select carries no loader options, so a collection one of those
-# models declares ``lazy="selectin"`` joins every execution of it — and there are
-# four (the list's source rows, the silenced-orphan rescue, the single-card
-# rebuild and the per-group unwindowed fallback), each once per request.
+# models declares ``lazy="selectin"`` joins every execution of it — the windowed
+# read and the unwindowed one, each once per request.
 # ``ScanConfig.scan_jobs`` was such a collection, and being unbounded it charged
 # every inbox request the entire scan history of every config on the page
 # (the reasoning now lives on the relationship in
@@ -382,7 +384,7 @@ async def retry_delivery(
 ) -> AlertDeliveryDetailResponse:
     """Re-dispatch a failed alert delivery.
 
-    Resets the row to ``pending`` (clearing the prior error and the reaper's
+    Resets the row to ``pending`` (clearing the prior error and the automatic
     attempt counter) and re-enqueues the existing ``send_alert_delivery`` task —
     the same dispatch path used when the delivery was first created. Only failed
     deliveries can be retried; a still-``pending`` row is already queued (the
@@ -412,38 +414,12 @@ async def retry_delivery(
     delivery.status = AlertDeliveryStatus.pending.value
     delivery.error_message = None
     delivery.sent_at = None
-    # Fresh manual attempt: hand the reaper a clean budget so it backstops this
-    # retry if the enqueue below never reaches a worker.
+    # A fresh budget, and a row the send task can claim at once.
     delivery.dispatch_attempts = 0
-    # The row is going back to a send task, so it has to be CLAIMABLE when it
-    # gets there: ``alerts._claim_delivery`` is a compare-and-set that refuses a
-    # row whose ``claimed_at`` is newer than ``STRANDED_DELIVERY_MINUTES``, and a
-    # live lease left on this row would make the ``.delay()`` below a silent
-    # no-op — the flip to `pending` and the enqueue both visible, the API
-    # answering 200, and nothing going out for fifteen minutes.
-    #
-    # The identical clear on the reaper's failed arm
-    # (``maintenance.requeue_stranded_alert_deliveries``) is the other half of
-    # this: the two are the only failed -> pending flips in the system and they
-    # must leave the row in the same state, or which arm happened to pick a row
-    # up decides whether its next send fires.
-    #
-    # Unreachable today rather than a live bug, and worth stating which: every
-    # send path releases its own lease when the attempt ends (``alerts.py`` on
-    # both the sent and failed branches, ``alert_digest_send.py`` on all three),
-    # and the one write that marks a row `failed` WITHOUT going through a send —
-    # the reaper's exhaustion relabel — can only ever see an already-expired
-    # lease, because ``claimed_at`` is set by the same UPDATE that bumps
-    # ``updated_at`` and that arm selects on ``updated_at < now - 15min``. So
-    # this is defence in depth against a `failed` row that holds a lease for any
-    # reason at all (a worker SIGKILLed between its claim and its terminal
-    # write, a release whose commit raised, a row written before the lease
-    # existed) — not dependent on that release having run, which is exactly the
-    # reason maintenance.py gives for its own copy.
     delivery.claimed_at = None
-    from tripl.worker.tasks.alerts import send_alert_delivery
-
-    await enqueue_in_tx(session, send_alert_delivery, str(delivery_id))
+    # No dedup key: the job that just failed this delivery may still count as
+    # running, and would swallow this one. The claim keeps two jobs from sending.
+    await enqueue_in_tx(session, SEND_ALERT_DELIVERY, str(delivery_id))
     await session.commit()
 
     return await get_delivery(session, slug, delivery_id)
@@ -452,11 +428,7 @@ async def retry_delivery(
 def _effective_inbox_status(state: AlertCorrelationState | None, now: datetime) -> str:
     if state is None:
         return "open"
-    if (
-        state.status == "muted"
-        and state.muted_until is not None
-        and to_utc(state.muted_until) <= now
-    ):
+    if state.status == "muted" and state.muted_until is not None and state.muted_until <= now:
         return "open"
     return state.status
 
@@ -475,8 +447,8 @@ def _silenced_orphan_group_ids(
 
     * Not in ``windowed_group_ids``, because a group the window already covers
       must keep the windowed reading. Rescuing it too would widen every aggregate
-      on a card that is on screen, which is the drift ``_build_one_inbox_group``
-      documents at length.
+      on a card that is on screen, which is the drift ``_build_inbox_groups``
+      documents.
     * ``_effective_inbox_status``, not ``state.status``, because a LAPSED mute is
       open again — and an open incident that stopped delivering is exactly the
       resolved-by-time case the window is FOR. Rescuing those would turn the
@@ -510,7 +482,7 @@ def _silenced_orphan_group_ids(
         # action that deliberately does not stamp it, so a state can carry a
         # status without one — and a comparison against `None` would take the
         # whole list down instead of ranking that row low.
-        acted_at = to_utc(state.acted_at) if state.acted_at is not None else _NEVER_ACTED
+        acted_at = state.acted_at if state.acted_at is not None else _NEVER_ACTED
         return (acted_at, str(state.correlation_group_id))
 
     rescued: list[uuid.UUID] = []
@@ -522,28 +494,18 @@ def _silenced_orphan_group_ids(
     return rescued
 
 
-async def _load_orphan_group_rows(
+async def _load_unwindowed_group_rows(
     session: AsyncSession,
     *,
     project_id: uuid.UUID,
     correlation_group_ids: list[uuid.UUID],
 ) -> dict[uuid.UUID, list[InboxGroupRow]]:
-    """The delivery rows behind rescued groups, read WITHOUT the window.
+    """The delivery rows behind these incidents, read WITHOUT the window.
 
-    One query for the whole set, not one per group. ``_build_one_inbox_group``
-    already knows how to read a single incident unwindowed — that is what the
-    deep link uses — but calling it in a loop is two round trips per orphan, and
-    ``AlertCorrelationState`` is pruned only on demo projects, past the retention
-    horizon (``demo_runtime._prune_retention``), so elsewhere the orphan population only
-    grows. The cost of the rescue has to be bounded by a constant, not by how
-    long the instance has been running.
-
-    Capped PER GROUP with a window function rather than by a plain ``LIMIT``, and
-    for the reason ``count_open_incidents`` partitions by project: a single global
-    limit over the whole id set lets one long-lived incident spend the entire
-    budget and return nothing at all for the others. Every column the subquery is
-    read back by is labelled, because an unlabelled ``row_number()`` has no name
-    to select on.
+    One query for the whole set, capped PER GROUP with a window function rather
+    than by a plain ``LIMIT``: a single limit over the whole id set lets one
+    long-lived incident spend the entire budget and return nothing at all for
+    the others.
     """
     if not correlation_group_ids:
         return {}
@@ -792,6 +754,28 @@ async def _with_owners(
     ]
 
 
+async def _render_inbox_groups(
+    session: AsyncSession,
+    rows_by_group: dict[uuid.UUID, list[InboxGroupRow]],
+    states: dict[uuid.UUID, AlertCorrelationState],
+    now: datetime,
+) -> list[AlertInboxGroupResponse]:
+    """One card per incident, in the order of ``rows_by_group``, owners left out."""
+    names = await _load_acting_user_names(
+        session, _acting_user_ids(states.get(group_id) for group_id in rows_by_group)
+    )
+    return [
+        _build_inbox_group_response(
+            correlation_group_id=group_id,
+            state=states.get(group_id),
+            rows=rows,
+            now=now,
+            acted_by_name=_acted_by_name(states.get(group_id), names),
+        )
+        for group_id, rows in rows_by_group.items()
+    ]
+
+
 def _inbox_sort_key(group: AlertInboxGroupResponse) -> tuple[bool, datetime, str]:
     """Order the inbox: OPEN work first, then by activity, then deterministically.
 
@@ -816,9 +800,9 @@ def _inbox_sort_key(group: AlertInboxGroupResponse) -> tuple[bool, datetime, str
     into both pages or neither. Sorted with ``reverse=True``, hence ``True``
     (open) sorting ahead of ``False``.
     """
-    activity = to_utc(group.latest_delivery_at)
+    activity = group.latest_delivery_at
     if group.acted_at is not None:
-        activity = max(activity, to_utc(group.acted_at))
+        activity = max(activity, group.acted_at)
     return (group.status == AlertInboxStatus.open, activity, str(group.correlation_group_id))
 
 
@@ -884,7 +868,7 @@ async def _load_inbox_source_rows(
     if len(fetched) <= INBOX_MAX_SOURCE_ITEMS:
         return InboxSourceRows(rows=fetched, truncated_at=None)
     rows = fetched[:INBOX_MAX_SOURCE_ITEMS]
-    return InboxSourceRows(rows=rows, truncated_at=to_utc(rows[-1][1].created_at))
+    return InboxSourceRows(rows=rows, truncated_at=rows[-1][1].created_at)
 
 
 def _inbox_cutoff(now: datetime) -> datetime:
@@ -1048,16 +1032,12 @@ class InboxFilters:
         request, including the ones with no search — a set, a sort, a join and a
         casefold over every delivery item, thrown away unread.
         """
-        # Both sides can be naive: a bare ``?from=2026-09-01`` parses to a naive
-        # datetime, and SQLite hands back naive columns where Postgres hands back
-        # aware ones, so an un-normalized comparison raises on one engine only.
-        if self.last_fired_from is not None and to_utc(group.latest_delivery_at) < to_utc(
+        # A bare ``?from=2026-09-01`` parses to a naive datetime.
+        if self.last_fired_from is not None and group.latest_delivery_at < to_utc(
             self.last_fired_from
         ):
             return False
-        if self.last_fired_to is not None and to_utc(group.latest_delivery_at) > to_utc(
-            self.last_fired_to
-        ):
+        if self.last_fired_to is not None and group.latest_delivery_at > to_utc(self.last_fired_to):
             return False
         # `scope_types` is the whole set the incident fired on, unlike
         # `scope_type`, which names only the newest item. An incident holding one
@@ -1120,7 +1100,7 @@ async def list_alert_inbox(
     # `states` is a dict keyed by group id, so the selection helper
     # gets `.values()` — iterating the dict itself hands it UUIDs.
     #
-    # The merge happens here, ahead of `group_states`, so a rescued group goes
+    # The merge happens here, ahead of the render, so a rescued group goes
     # through exactly the same response build, the same sort and the same paging
     # as every other one. Nothing downstream is allowed to know a card came from
     # the rescue; a second code path for them is how the two readings would drift.
@@ -1139,7 +1119,7 @@ async def list_alert_inbox(
         now=now,
     )
     if orphan_ids:
-        rescued = await _load_orphan_group_rows(
+        rescued = await _load_unwindowed_group_rows(
             session, project_id=project.id, correlation_group_ids=orphan_ids
         )
         for group_id in orphan_ids:
@@ -1158,18 +1138,7 @@ async def list_alert_inbox(
                 continue
             groups[group_id] = group_rows
 
-    group_states = {group_id: states.get(group_id) for group_id in groups}
-    acted_by_names = await _load_acting_user_names(session, _acting_user_ids(group_states.values()))
-    responses = [
-        _build_inbox_group_response(
-            correlation_group_id=group_id,
-            state=group_states[group_id],
-            rows=group_rows,
-            now=now,
-            acted_by_name=_acted_by_name(group_states[group_id], acted_by_names),
-        )
-        for group_id, group_rows in groups.items()
-    ]
+    responses = await _render_inbox_groups(session, groups, states, now)
     if filters is not None and filters.is_active:
         responses = [
             group
@@ -1219,8 +1188,6 @@ async def get_alert_inbox_group(
 ) -> AlertInboxGroupResponse:
     """Resolve ONE incident from its WHOLE history, whatever its age.
 
-    Passes ``cutoff=None`` to ``_build_one_inbox_group`` — the parameter that
-    selects the unwindowed reading — and it is the only caller that does.
     Alert messages carry a deep link to the incident they describe, and the
     reader taps it when they get round to it; constraining this to the list's
     ``INBOX_LOOKBACK_DAYS`` window would dead-end exactly the links that most
@@ -1229,141 +1196,100 @@ async def get_alert_inbox_group(
     older than the window is more than the list would show.
     """
     project = await _get_project(session, slug)
-    return await _build_one_inbox_group(
+    groups = await _build_inbox_groups(
         session,
         project_id=project.id,
-        correlation_group_id=correlation_group_id,
+        correlation_group_ids=[correlation_group_id],
         now=datetime.now(UTC),
-        cutoff=None,
+        windowed=False,
+        with_owners=True,
     )
+    if not groups:
+        raise HTTPException(status_code=404, detail=_GROUP_NOT_FOUND)
+    return groups[0]
 
 
-async def _build_one_inbox_group(
-    session: AsyncSession,
-    *,
-    project_id: uuid.UUID,
-    correlation_group_id: uuid.UUID,
-    now: datetime,
-    cutoff: datetime | None,
-) -> AlertInboxGroupResponse:
-    """Build a single group's response, over the rows ``cutoff`` selects.
-
-    ``cutoff`` is the window this reading of the incident is taken over, and it
-    is EXPLICIT because the two callers need different ones:
-
-    * ``apply_alert_inbox_action`` passes the list's own cutoff, so the card the
-      operator is looking at is rebuilt from exactly the rows the list built it
-      from. It used to pass none, and every aggregate — item_count,
-      delivery_count, first_delivery_at, latest_bucket, max_abs_percent_delta,
-      scope_names, rules, scan_names — silently widened the moment the reply
-      landed, so clicking Acknowledge redrew the card with different numbers and
-      no state change that explained them.
-    * ``get_alert_inbox_group`` passes ``None`` for the deep link, on purpose.
-
-    Both readings share ``_build_inbox_group_response`` so one incident cannot be
-    rendered two different ways for any reason other than the window.
-
-    Windowed reads take the LIST's capped row set and keep this group's rows,
-    rather than re-querying the group under the same cap: ``INBOX_MAX_SOURCE_ITEMS``
-    admits the newest N items ACROSS THE PROJECT, so a per-group cap would admit
-    a different set at the boundary and reintroduce the drift.
-
-    A windowed read that finds nothing falls back to the unwindowed one. The
-    group is then outside the list entirely, so there is no card in the list to
-    agree with — the operator reached it through the deep link, and the fallback
-    reproduces what THAT showed them. It also keeps an aged incident actionable:
-    404ing here after the write had already committed reported an error for a
-    change that landed.
-    """
-    rows: list[InboxGroupRow] = []
-    if cutoff is not None:
-        source = await _load_inbox_source_rows(session, project_id=project_id, cutoff=cutoff)
-        rows = [row for row in source.rows if row[0].correlation_group_id == correlation_group_id]
-    if not rows:
-        rows = list(
-            (
-                await session.execute(
-                    _INBOX_GROUP_SELECT.where(
-                        AlertDelivery.project_id == project_id,
-                        AlertDeliveryItem.correlation_group_id == correlation_group_id,
-                    )
-                    # Capped like every other inbox query: this was the only
-                    # unbounded one, and a long-running incident's history has no
-                    # ceiling.
-                    .order_by(*_INBOX_SOURCE_ORDER)
-                    .limit(INBOX_MAX_SOURCE_ITEMS)
-                )
-            )
-            .tuples()
-            .all()
-        )
-    if not rows:
-        raise HTTPException(status_code=404, detail="Alert correlation group not found")
-
-    state = await session.scalar(
-        select(AlertCorrelationState).where(
-            AlertCorrelationState.project_id == project_id,
-            AlertCorrelationState.correlation_group_id == correlation_group_id,
-        )
-    )
-    acted_by_names = await _load_acting_user_names(session, _acting_user_ids([state]))
-    response = _build_inbox_group_response(
-        correlation_group_id=correlation_group_id,
-        state=state,
-        rows=rows,
-        now=now,
-        acted_by_name=_acted_by_name(state, acted_by_names),
-    )
-    (owned,) = await _with_owners(session, project_id, [response], {correlation_group_id: rows})
-    return owned
-
-
-async def _get_or_create_correlation_state(
-    session: AsyncSession,
-    *,
-    project_id: uuid.UUID,
-    correlation_group_id: uuid.UUID,
-) -> AlertCorrelationState:
-    exists = await session.scalar(
-        select(AlertDeliveryItem.id)
-        .join(AlertDelivery, AlertDelivery.id == AlertDeliveryItem.delivery_id)
-        .where(
-            AlertDelivery.project_id == project_id,
-            AlertDeliveryItem.correlation_group_id == correlation_group_id,
-        )
-        .limit(1)
-    )
-    if exists is None:
-        raise HTTPException(status_code=404, detail="Alert correlation group not found")
-
-    states = await _ensure_correlation_states(
-        session, project_id=project_id, correlation_group_ids=[correlation_group_id]
-    )
-    return states[correlation_group_id]
-
-
-async def _ensure_correlation_states(
+async def _build_inbox_groups(
     session: AsyncSession,
     *,
     project_id: uuid.UUID,
     correlation_group_ids: list[uuid.UUID],
-) -> dict[uuid.UUID, AlertCorrelationState]:
-    """The state row of every group, created where there is none.
+    now: datetime,
+    windowed: bool,
+    with_owners: bool,
+) -> list[AlertInboxGroupResponse]:
+    """These incidents' cards, in the caller's order; one without rows is left out.
 
-    The insert skips a row a concurrent request or collection has just written
-    (it waits for that commit on PostgreSQL), and the re-read then returns it.
+    ``windowed`` keeps this group's share of the LIST's capped row set, so the
+    card that replaces the clicked one carries the same aggregates. An incident
+    with nothing there has no card in the list to agree with, and is read whole:
+    an aged incident stays actionable through its deep link.
     """
-
-    async def load() -> dict[uuid.UUID, AlertCorrelationState]:
-        rows = await session.scalars(
-            select(AlertCorrelationState).where(
-                AlertCorrelationState.project_id == project_id,
-                AlertCorrelationState.correlation_group_id.in_(correlation_group_ids),
-            )
+    found: dict[uuid.UUID, list[InboxGroupRow]] = {}
+    if windowed:
+        wanted = set(correlation_group_ids)
+        source = await _load_inbox_source_rows(
+            session, project_id=project_id, cutoff=_inbox_cutoff(now)
         )
-        return {state.correlation_group_id: state for state in rows}
+        for row in source.rows:
+            group_id = row[0].correlation_group_id
+            if group_id in wanted:
+                found.setdefault(group_id, []).append(row)
+    found |= await _load_unwindowed_group_rows(
+        session,
+        project_id=project_id,
+        correlation_group_ids=[gid for gid in correlation_group_ids if gid not in found],
+    )
+    rows_by_group = {gid: found[gid] for gid in correlation_group_ids if gid in found}
+    states = await _load_correlation_states(session, project_id, rows_by_group)
+    groups = await _render_inbox_groups(session, rows_by_group, states, now)
+    if with_owners:
+        return await _with_owners(session, project_id, groups, rows_by_group)
+    return groups
 
-    states = await load()
+
+async def _load_correlation_states(
+    session: AsyncSession, project_id: uuid.UUID, correlation_group_ids: Iterable[uuid.UUID]
+) -> dict[uuid.UUID, AlertCorrelationState]:
+    rows = await session.scalars(
+        select(AlertCorrelationState).where(
+            AlertCorrelationState.project_id == project_id,
+            AlertCorrelationState.correlation_group_id.in_(list(correlation_group_ids)),
+        )
+    )
+    return {state.correlation_group_id: state for state in rows}
+
+
+async def _states_for(
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    correlation_group_ids: list[uuid.UUID],
+    not_found: str = _GROUP_NOT_FOUND,
+) -> dict[uuid.UUID, AlertCorrelationState]:
+    """The state row of every incident, created where there is none.
+
+    An id is valid when some delivery item in this project carries it, at any
+    age: an incident nobody has acted on has no state row yet. One unknown id
+    refuses the whole request before anything is written. The insert skips a row
+    a concurrent request or collection has just written (it waits for that
+    commit on PostgreSQL), and the re-read then returns it.
+    """
+    known = set(
+        await session.scalars(
+            select(AlertDeliveryItem.correlation_group_id)
+            .join(AlertDelivery, AlertDelivery.id == AlertDeliveryItem.delivery_id)
+            .where(
+                AlertDelivery.project_id == project_id,
+                AlertDeliveryItem.correlation_group_id.in_(correlation_group_ids),
+            )
+            .distinct()
+        )
+    )
+    if known != set(correlation_group_ids):
+        raise HTTPException(status_code=404, detail=not_found)
+
+    states = await _load_correlation_states(session, project_id, correlation_group_ids)
     missing = [group_id for group_id in correlation_group_ids if group_id not in states]
     if not missing:
         return states
@@ -1383,7 +1309,7 @@ async def _ensure_correlation_states(
         )
         .on_conflict_do_nothing(index_elements=["project_id", "correlation_group_id"])
     )
-    return await load()
+    return await _load_correlation_states(session, project_id, correlation_group_ids)
 
 
 async def _tune_false_positive_thresholds(
@@ -1556,18 +1482,7 @@ async def _apply_inbox_action_to_state(
 ) -> int | None:
     """Apply ONE triage decision to ONE already-loaded state row. DOES NOT COMMIT.
 
-    Extracted from ``apply_alert_inbox_action`` so the bulk route can reuse it.
-    The commit that used to sit in the middle of that function was
-    the single thing making it undecomposable: a bulk caller needs to mutate N
-    rows and commit ONCE, and a helper that commits per group would hand back
-    partial success on any failure — which nothing in this repo does. The commit
-    now belongs to the caller, and it is the caller's job to make it exactly one.
-
-    Takes the four action fields rather than a request model because the two
-    callers pass two DIFFERENT models — ``AlertInboxActionRequest`` and
-    ``AlertInboxBulkActionRequest`` — whose only common ground is these fields.
-    Typing the parameter as either one would make the other caller build a fake
-    instance of it just to call this.
+    The commit belongs to the caller, which makes exactly one for the whole batch.
 
     ``now`` is passed in rather than read here so that a bulk call stamps every
     incident it touched with the SAME ``acted_at``: the batch was one human
@@ -1685,7 +1600,7 @@ async def prune_disagreeing_signal_verdicts(
         )
     ).all()
     moments = [
-        to_utc(moment)
+        moment
         for _, bucket, span_from, span_to in item_rows
         for moment in (bucket, span_from, span_to)
         if moment is not None
@@ -1711,7 +1626,7 @@ async def prune_disagreeing_signal_verdicts(
             continue
         scope = str(row.scope_type)
         row_scan = None if scope == MetricScopeType.metric.value else row.scan_config_id
-        keyed.append(((row_scan, scope, row.scope_ref, to_utc(row.bucket)), row))
+        keyed.append(((row_scan, scope, row.scope_ref, row.bucket), row))
     if not keyed:
         return 0
     refs = {
@@ -1729,6 +1644,61 @@ async def prune_disagreeing_signal_verdicts(
     return await delete_verdict_rows(session, project_id, stale)
 
 
+async def _act_on_incidents(
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    correlation_group_ids: list[uuid.UUID],
+    data: AlertInboxActionRequest | AlertInboxBulkActionRequest,
+    user_id: uuid.UUID,
+    not_found: str,
+    with_owners: bool,
+) -> tuple[list[AlertInboxGroupResponse], int | None]:
+    """Apply one decision to every incident in ONE commit, then rebuild their cards.
+
+    Returns the cards and the number of scope overrides written, which is
+    ``None`` unless the action was ``false_positive`` (single incident only).
+    """
+    states = await _states_for(
+        session,
+        project_id=project_id,
+        correlation_group_ids=correlation_group_ids,
+        not_found=not_found,
+    )
+    now = datetime.now(UTC)
+    overrides_written: int | None = None
+    for group_id in correlation_group_ids:
+        overrides_written = await _apply_inbox_action_to_state(
+            session,
+            project_id=project_id,
+            state=states[group_id],
+            action=data.action,
+            note=data.note,
+            muted_until=data.muted_until,
+            user_id=user_id,
+            now=now,
+        )
+    # A note moves nothing, so it leaves every signal verdict as it was.
+    if data.action != "note":
+        await prune_disagreeing_signal_verdicts(
+            session, project_id=project_id, correlation_group_ids=correlation_group_ids
+        )
+    await session.commit()
+    # The sidebar badge counts only signals without a verdict, and an incident's
+    # status IS the verdict of the signals routed into it (F01, #254).
+    await cache.delete_prefix(cache.prefix_projects())
+
+    groups = await _build_inbox_groups(
+        session,
+        project_id=project_id,
+        correlation_group_ids=correlation_group_ids,
+        now=now,
+        windowed=True,
+        with_owners=with_owners,
+    )
+    return groups, overrides_written
+
+
 async def apply_alert_inbox_action(
     session: AsyncSession,
     slug: str,
@@ -1737,50 +1707,18 @@ async def apply_alert_inbox_action(
     user_id: uuid.UUID,
 ) -> AlertInboxActionResponse:
     project = await _get_project(session, slug)
-    state = await _get_or_create_correlation_state(
+    groups, overrides_written = await _act_on_incidents(
         session,
         project_id=project.id,
-        correlation_group_id=correlation_group_id,
-    )
-    now = datetime.now(UTC)
-    overrides_written = await _apply_inbox_action_to_state(
-        session,
-        project_id=project.id,
-        state=state,
-        action=data.action,
-        note=data.note,
-        muted_until=data.muted_until,
+        correlation_group_ids=[correlation_group_id],
+        data=data,
         user_id=user_id,
-        now=now,
+        not_found=_GROUP_NOT_FOUND,
+        with_owners=True,
     )
-    # A note moves nothing, so it leaves every signal verdict as it was.
-    if data.action != "note":
-        await prune_disagreeing_signal_verdicts(
-            session, project_id=project.id, correlation_group_ids=[correlation_group_id]
-        )
-    await session.commit()
-    # The sidebar badge counts only signals without a verdict, and an incident's
-    # status IS the verdict of the signals routed into it (F01, #254).
-    await cache.delete_prefix(cache.prefix_projects())
-
-    # Built for THIS group alone, not by re-listing the inbox: rebuilding every
-    # group's response on every click was O(project) and 404'd after a SUCCESSFUL
-    # commit whenever the group had aged past INBOX_LOOKBACK_DAYS.
-    #
-    # ...but over the LIST's window, because this response replaces the card the
-    # operator just clicked. Rebuilt unwindowed, it answered a different question
-    # than the list had asked, and the card redrew with different counts, names
-    # and timestamps for no reason the operator could see. See
-    # ``_build_one_inbox_group`` for the fallback that keeps an aged incident
-    # actionable.
-    group = await _build_one_inbox_group(
-        session,
-        project_id=project.id,
-        correlation_group_id=correlation_group_id,
-        now=now,
-        cutoff=_inbox_cutoff(now),
-    )
-    return AlertInboxActionResponse(group=group, overrides_written=overrides_written)
+    if not groups:
+        raise HTTPException(status_code=404, detail=_GROUP_NOT_FOUND)
+    return AlertInboxActionResponse(group=groups[0], overrides_written=overrides_written)
 
 
 async def apply_signal_verdict_to_incident(
@@ -1800,11 +1738,10 @@ async def apply_signal_verdict_to_incident(
     as a click in the inbox. DOES NOT COMMIT; the caller commits the incident
     change together with the signal's own verdict row.
     """
-    state = await _get_or_create_correlation_state(
-        session,
-        project_id=project_id,
-        correlation_group_id=correlation_group_id,
+    states = await _states_for(
+        session, project_id=project_id, correlation_group_ids=[correlation_group_id]
     )
+    state = states[correlation_group_id]
     await _apply_inbox_action_to_state(
         session,
         project_id=project_id,
@@ -1827,189 +1764,12 @@ def dedupe_correlation_group_ids(correlation_group_ids: list[uuid.UUID]) -> list
     rows claiming two separate decisions on one incident, and a repeated id
     reaching the rebuild would render the same card twice.
 
-    It is also load-bearing for CORRECTNESS, not only for tidiness. MEASURED by
-    neutering this call: ``_load_or_create_correlation_states`` creates a row for
-    every id it did not find, so a duplicate becomes two INSERTs for one
-    ``(project_id, correlation_group_id)`` and the request dies on that unique
-    constraint with a 500. A client that sends one id twice — trivially, a
-    double-submitted selection — must get a 200, not a server error.
-
     Order is PRESERVED rather than going through a ``set`` — which is how
     ``bulk_update_events`` dedupes — because that function only needs membership
     for an ``IN`` clause, while here the order is part of the response contract
     and of the order the audit rows are written in.
     """
     return list(dict.fromkeys(correlation_group_ids))
-
-
-async def _load_or_create_correlation_states(
-    session: AsyncSession,
-    *,
-    project_id: uuid.UUID,
-    correlation_group_ids: list[uuid.UUID],
-) -> dict[uuid.UUID, AlertCorrelationState]:
-    """Validate EVERY id, then get-or-create every state row — all BEFORE any mutation.
-
-    **The validation predicate, and why it is this one.** An id is valid iff the
-    inbox could SHOW it — some ``AlertDeliveryItem`` in this project carries that
-    ``correlation_group_id`` — and NOT iff an ``AlertCorrelationState`` row exists
-    for it. The state row is written LAZILY by three separate writers (this
-    function, ``_get_or_create_correlation_state``, and the suppression path), so
-    an incident nobody has ever acted on has no state row at all. That is the
-    overwhelmingly common member of a bulk selection — untouched incidents are
-    exactly what this feature exists to clear — so validating on the presence of
-    a state row would 404 almost every real batch.
-
-    It is the SAME predicate ``_get_or_create_correlation_state`` uses for the
-    single-incident route, and deliberately so: bulk must not be stricter than
-    clicking the rows one at a time. It is also deliberately UNWINDOWED — no
-    ``INBOX_LOOKBACK_DAYS`` cutoff and no ``INBOX_MAX_SOURCE_ITEMS`` cap.
-    Validating against the LIST's windowed, capped row set instead would mean
-    that an incident reachable through its deep link, or one that slipped past
-    the cap between the page rendering and the operator clicking, would 404 the
-    WHOLE batch. ``_build_inbox_group_batch`` carries the matching fallback that
-    still renders those groups.
-
-    **Why it runs first.** ONE query covers the whole list, and it runs to
-    completion before anything is created or mutated. ``apply_alert_inbox_action``
-    validates INSIDE a call that has already done work, which is harmless when
-    there is one group and is not when there are 200: it would leave a
-    half-applied batch behind a 404. The transaction rule for this
-    route is all-or-nothing — validate everything, mutate everything, commit
-    once — with no partial success and no per-item error array, because nothing
-    in this repo does that.
-
-    The 404 does not name the offending id, matching ``bulk_update_events``'s
-    "One or more events were not found". Naming it would also confirm whether a
-    given correlation group exists in some OTHER project to a caller who cannot
-    read that project.
-    """
-    known = set(
-        (
-            await session.execute(
-                select(AlertDeliveryItem.correlation_group_id)
-                .join(AlertDelivery, AlertDelivery.id == AlertDeliveryItem.delivery_id)
-                .where(
-                    AlertDelivery.project_id == project_id,
-                    AlertDeliveryItem.correlation_group_id.in_(correlation_group_ids),
-                )
-                .distinct()
-            )
-        ).scalars()
-    )
-    if known != set(correlation_group_ids):
-        raise HTTPException(
-            status_code=404, detail="One or more alert correlation groups were not found"
-        )
-
-    return await _ensure_correlation_states(
-        session, project_id=project_id, correlation_group_ids=correlation_group_ids
-    )
-
-
-async def _build_inbox_group_batch(
-    session: AsyncSession,
-    *,
-    project_id: uuid.UUID,
-    correlation_group_ids: list[uuid.UUID],
-    now: datetime,
-) -> list[AlertInboxGroupResponse]:
-    """Rebuild N incident cards from ONE load of the inbox's source rows.
-
-    The reason this exists instead of a loop over ``_build_one_inbox_group``:
-    that function re-runs ``_load_inbox_source_rows`` — the whole project's
-    windowed, capped inbox query — every time it is called with a cutoff. Calling
-    it once per selected group would run that query N times for one click, which
-    at the 200-group cap is 200 full inbox scans. The rows are loaded
-    ONCE here and bucketed by group.
-
-    Every other per-group read is batched the same way: ONE query for all the
-    correlation states, and ONE for the acting users' display names via
-    ``_load_acting_user_names`` — which already exists precisely so a page of
-    cards does not put a SELECT behind each row.
-
-    The window matches ``apply_alert_inbox_action``'s for the same reason it does
-    there: these cards REPLACE the ones the operator just clicked, so they must be
-    built from the rows the list built them from. An aged group with nothing in
-    the window falls back to the unwindowed per-group read, exactly as
-    ``_build_one_inbox_group`` does — one query, but only for the aged minority,
-    and only because the alternative is a card that cannot be drawn at all.
-
-    Cards are returned in the caller's order (see ``dedupe_correlation_group_ids``).
-    A group with no rows under EITHER reading is dropped with a warning rather
-    than raising: validation already proved its items existed, so reaching here
-    means they were deleted concurrently, and 404ing would report an error for a
-    state change that has already committed — a failure already fixed on the single route.
-    """
-    wanted = set(correlation_group_ids)
-    rows_by_group: dict[uuid.UUID, list[InboxGroupRow]] = {}
-    for row in (
-        await _load_inbox_source_rows(session, project_id=project_id, cutoff=_inbox_cutoff(now))
-    ).rows:
-        group_id = row[0].correlation_group_id
-        if group_id in wanted:
-            rows_by_group.setdefault(group_id, []).append(row)
-
-    for group_id in correlation_group_ids:
-        if group_id in rows_by_group:
-            continue
-        # Unwindowed fallback, capped like every other inbox query. Kept PER
-        # GROUP rather than folded into one ``IN`` query because
-        # ``INBOX_MAX_SOURCE_ITEMS`` counts item rows: a single combined query
-        # under one LIMIT would let the first aged group spend the whole budget
-        # and return nothing for the rest.
-        aged = list(
-            (
-                await session.execute(
-                    _INBOX_GROUP_SELECT.where(
-                        AlertDelivery.project_id == project_id,
-                        AlertDeliveryItem.correlation_group_id == group_id,
-                    )
-                    .order_by(*_INBOX_SOURCE_ORDER)
-                    .limit(INBOX_MAX_SOURCE_ITEMS)
-                )
-            )
-            .tuples()
-            .all()
-        )
-        if aged:
-            rows_by_group[group_id] = aged
-
-    states = {
-        state.correlation_group_id: state
-        for state in (
-            await session.execute(
-                select(AlertCorrelationState).where(
-                    AlertCorrelationState.project_id == project_id,
-                    AlertCorrelationState.correlation_group_id.in_(correlation_group_ids),
-                )
-            )
-        ).scalars()
-    }
-    group_states = {group_id: states.get(group_id) for group_id in correlation_group_ids}
-    acted_by_names = await _load_acting_user_names(session, _acting_user_ids(group_states.values()))
-
-    responses: list[AlertInboxGroupResponse] = []
-    for group_id in correlation_group_ids:
-        group_rows = rows_by_group.get(group_id)
-        if not group_rows:
-            logger.warning(
-                "alert inbox bulk action: no delivery rows left to rebuild group %s "
-                "in project %s; the action committed and was audited",
-                group_id,
-                project_id,
-            )
-            continue
-        responses.append(
-            _build_inbox_group_response(
-                correlation_group_id=group_id,
-                state=group_states[group_id],
-                rows=group_rows,
-                now=now,
-                acted_by_name=_acted_by_name(group_states[group_id], acted_by_names),
-            )
-        )
-    return responses
 
 
 async def apply_alert_inbox_bulk_action(
@@ -2026,63 +1786,39 @@ async def apply_alert_inbox_bulk_action(
     indistinguishable from having been clicked individually. See
     ``AlertInboxBulkActionRequest`` for why a persistent supergroup was rejected.
 
-    The shape of the call is fixed by the transaction rule: validate every id in
-    ONE query up front and 404 the whole request if any is unknown, mutate all N,
-    commit ONCE. There is no partial success and no per-item error array. A single
-    ``now`` is taken before the loop so the batch reads as the one decision it
-    was.
+    All or nothing: one unknown id refuses the whole request with a 404, and
+    there is no partial success and no per-item error array.
 
     ``false_positive`` never reaches here — ``AlertInboxBulkActionRequest``
     refuses it at the schema, so the request cannot be constructed — which is why
-    ``overrides_written`` below is unconditionally ``None``.
+    ``overrides_written`` is always ``None`` here.
     """
     project = await _get_project(session, slug)
     group_ids = dedupe_correlation_group_ids(data.correlation_group_ids)
-    # Validation and lazy state creation, both batched, both BEFORE the first
-    # mutation. A 404 raised from here has changed nothing.
-    states = await _load_or_create_correlation_states(
+    groups, overrides_written = await _act_on_incidents(
         session,
         project_id=project.id,
         correlation_group_ids=group_ids,
+        data=data,
+        user_id=user_id,
+        not_found="One or more alert correlation groups were not found",
+        with_owners=False,
     )
-    # ONE timestamp for the whole batch — see ``_apply_inbox_action_to_state``.
-    now = datetime.now(UTC)
-    for group_id in group_ids:
-        await _apply_inbox_action_to_state(
-            session,
-            project_id=project.id,
-            state=states[group_id],
-            action=data.action,
-            note=data.note,
-            muted_until=data.muted_until,
-            user_id=user_id,
-            now=now,
+    # Deleted concurrently: the state change is committed, so this is not a 404.
+    for group_id in set(group_ids) - {group.correlation_group_id for group in groups}:
+        logger.warning(
+            "alert inbox bulk action: no delivery rows left to rebuild group %s "
+            "in project %s; the action committed and was audited",
+            group_id,
+            project.id,
         )
-    # Same transaction: the stale signal verdicts go with the state change.
-    if data.action != "note":
-        await prune_disagreeing_signal_verdicts(
-            session, project_id=project.id, correlation_group_ids=group_ids
-        )
-    # The one and only commit. Every state row above lands together or none does.
-    await session.commit()
-    # See ``apply_alert_inbox_action``: incident status feeds the sidebar badge.
-    await cache.delete_prefix(cache.prefix_projects())
-
-    groups = await _build_inbox_group_batch(
-        session,
-        project_id=project.id,
-        correlation_group_ids=group_ids,
-        now=now,
-    )
     return AlertInboxBulkActionResponse(
         groups=groups,
         # Minted HERE, not in the route, so the id the response advertises and the
         # id stamped into all N audit rows cannot drift apart: the route reads it
         # back off this response rather than generating a second one.
         batch_id=uuid.uuid4(),
-        # Always ``None``; the only action that can ratchet anything is refused
-        # for this route. See ``AlertInboxBulkActionResponse``.
-        overrides_written=None,
+        overrides_written=overrides_written,
     )
 
 
@@ -2120,10 +1856,9 @@ async def incident_refs_for_signals(
     group's status the way the inbox does (``_effective_inbox_status``: a lapsed
     mute is open again). A key with no item is simply absent from the result.
 
-    ``bucket`` is compared in Python after UTC normalisation rather than with an
-    ``IN`` on the column: SQLite hands back naive datetimes, and the SQL bound
-    is a range over the wanted buckets that keeps the scan to recent deliveries
-    (``ix_alert_delivery_project_created``).
+    ``bucket`` is compared in Python rather than with an ``IN`` on the column:
+    the SQL bound is a range over the wanted buckets that keeps the scan to
+    recent deliveries (``ix_alert_delivery_project_created``).
 
     A digest line covers more than its ``bucket``: that is the PEAK of its
     incident, and ``span_from``..``span_to`` the latest run, whose last bucket
@@ -2196,22 +1931,12 @@ async def incident_refs_for_signals(
             # Ascending order: the newest group wins, and the first delivery
             # into that group is when the signal was routed to it.
             if group_by_key.get(key) != group_id:
-                routed_at_by_key[key] = to_utc(delivered_at) if delivered_at is not None else None
+                routed_at_by_key[key] = delivered_at
             group_by_key[key] = group_id
     if not group_by_key:
         return {}
 
-    states = {
-        state.correlation_group_id: state
-        for state in (
-            await session.execute(
-                select(AlertCorrelationState).where(
-                    AlertCorrelationState.project_id == project_id,
-                    AlertCorrelationState.correlation_group_id.in_(set(group_by_key.values())),
-                )
-            )
-        ).scalars()
-    }
+    states = await _load_correlation_states(session, project_id, set(group_by_key.values()))
     now = datetime.now(UTC)
     return {
         key: _incident_ref(group_id, states.get(group_id), now, routed_at_by_key.get(key))
@@ -2230,6 +1955,6 @@ def _incident_ref(
         correlation_group_id=group_id,
         status=_effective_inbox_status(state, now),
         acted_by=state.acted_by if state is not None else None,
-        acted_at=to_utc(state.acted_at) if state is not None and state.acted_at else None,
+        acted_at=state.acted_at if state is not None else None,
         note=state.note if state is not None else None,
     )

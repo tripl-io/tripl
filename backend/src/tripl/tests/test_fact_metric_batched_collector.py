@@ -17,6 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.adapters.registry import set_adapter_factory
+from tripl.jobs.catalog import COLLECT_FACT_METRICS_BATCH, COLLECT_METRIC_DEFINITIONS
 from tripl.models.domain_enums import (
     MetricAggregation,
     MetricComposition,
@@ -40,6 +41,7 @@ from tripl.tests._fact_metrics import (
     _seed_project_and_ds,
     _values_for,
 )
+from tripl.tests._queued_jobs import take_worker_queued
 from tripl.worker.tasks.metrics import metric_collect
 from tripl.worker.tasks.metrics import schedule as metrics_schedule
 
@@ -131,8 +133,7 @@ def test_successful_empty_batch_advances_every_metric_watermark(
             definition = session.get(MetricDefinition, metric_id)
             assert definition is not None
             assert definition.last_collection_status == "success"
-            # SQLite drops timezone information from DateTime round-trips.
-            assert definition.last_collection_window_to == WINDOW_TO.replace(tzinfo=None)
+            assert definition.last_collection_window_to == WINDOW_TO
 
 
 def test_manual_dependency_batch_uses_one_scan_per_compatible_interval_group(
@@ -569,7 +570,6 @@ def test_one_metric_error_isolated(
 
 def test_scheduler_groups_fact_metrics_into_batch(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     with sync_session_factory() as session:
         project, data_source = _seed_project_and_ds(session)
@@ -600,20 +600,9 @@ def test_scheduler_groups_fact_metrics_into_batch(
         session.commit()
         a_id, b_id, sql_id = metric_a.id, metric_b.id, sql_metric.id
 
-    batch_dispatched: list[list[str]] = []
-    single_dispatched: list[str] = []
-    monkeypatch.setattr(
-        metrics_schedule.collect_fact_metrics_batch,
-        "delay",
-        lambda metric_ids: batch_dispatched.append(metric_ids),
-    )
-    monkeypatch.setattr(
-        metrics_schedule.collect_metric_definitions,
-        "delay",
-        lambda metric_definition_id: single_dispatched.append(metric_definition_id),
-    )
-
     result = metrics_schedule.check_metric_definitions_due.run()
+    single_dispatched = [args[0] for args in take_worker_queued(COLLECT_METRIC_DEFINITIONS)]
+    batch_dispatched = [args[0] for args in take_worker_queued(COLLECT_FACT_METRICS_BATCH)]
 
     # Three metrics due; the two fact metrics batch into ONE dispatch, sql is per-metric.
     assert result == {"checked": 3, "dispatched": 3}

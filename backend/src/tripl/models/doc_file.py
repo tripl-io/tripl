@@ -31,12 +31,12 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from sqlalchemy import (
     JSON,
     Boolean,
     CheckConstraint,
-    DateTime,
     ForeignKey,
     Index,
     Integer,
@@ -116,6 +116,16 @@ class DocFile(UUIDMixin, TimestampMixin, Base):
     visibility: Mapped[str] = mapped_column(String(16), default="level", server_default="level")
     visibility_inherited: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
 
+    @property
+    def scope(self) -> Literal["project", "organization"]:
+        return "project" if self.project_id is not None else "organization"
+
+    @property
+    def location(self) -> str:
+        """Whose notes it is in and its path, as search results and link pickers show it."""
+        owner = "Project" if self.scope == "project" else "Organization"
+        return f"{owner} notes · {self.path}"
+
 
 class DocRevision(UUIDMixin, Base):
     """One saved state of a note: the full content at that point, and who wrote it."""
@@ -141,7 +151,7 @@ class DocRevision(UUIDMixin, Base):
     author_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True, default=None
     )
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     restored_from_number: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
 
 

@@ -25,6 +25,7 @@ from typing import Any
 
 import yaml
 
+from tripl.services.docs_fences import fence_spans
 from tripl.services.docs_frontmatter import (
     DocContentError,
     load_frontmatter_mapping,
@@ -42,7 +43,6 @@ MAX_LANG_CHARS = 35
 CHUNK_CHARS = 6000
 CHUNK_MAX_TOKENS = 8000
 _PLACEHOLDER = re.compile(r"⟦T(\d+)⟧")
-_FENCE = re.compile(r"^(?P<indent> {0,3})(?P<fence>`{3,}|~{3,})")
 _PROTECTED = re.compile(
     "|".join(
         (
@@ -109,33 +109,6 @@ def resolve_lang(raw: str, complete: Complete) -> str:
     return tag
 
 
-def _fence_spans(text: str) -> list[tuple[int, int]]:
-    """Character spans of the fenced code blocks, fences included (as ``docs_links`` reads them)."""
-    spans: list[tuple[int, int]] = []
-    offset = 0
-    fence: str | None = None
-    start = 0
-    for line in text.splitlines(keepends=True):
-        bare = line.rstrip("\n")
-        match = _FENCE.match(bare)
-        if fence is None:
-            if match:
-                fence = match.group("fence")
-                start = offset
-        elif (
-            match
-            and match.group("fence")[0] == fence[0]
-            and len(match.group("fence")) >= len(fence)
-            and not bare.strip()[len(match.group("fence")) :].strip()
-        ):
-            spans.append((start, offset + len(bare)))
-            fence = None
-        offset += len(line)
-    if fence is not None:
-        spans.append((start, len(text)))
-    return spans
-
-
 def protect(text: str) -> tuple[str, list[str]]:
     """``text`` with every protected run replaced by ``⟦Tn⟧``, and the runs in order."""
     if "⟦T" in text:
@@ -151,7 +124,7 @@ def protect(text: str) -> tuple[str, list[str]]:
         return _PROTECTED.sub(lambda match: hold(match.group(0)), segment)
 
     cursor = 0
-    for start, end in _fence_spans(text):
+    for start, end in fence_spans(text):
         out.append(prose(text[cursor:start]))
         out.append(hold(text[start:end]))
         cursor = end

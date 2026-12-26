@@ -194,7 +194,7 @@ Community instance.
 
 Besides the hooks and the registry above, the Enterprise package imports
 Community modules directly: models, schemas, services,
-`tripl.middleware.rate_limit`, `tripl.worker.db` and the outbound senders
+`tripl.middleware.rate_limit`, `tripl.jobs`, `tripl.worker.db` and the outbound senders
 in `tripl/outbound`. It pins a Community commit in its
 `COMMUNITY_REF` file, and its nightly CI runs against Community `main`.
 `backend/src/tripl/tests/test_extension_api_surface.py` lists the Community

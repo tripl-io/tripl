@@ -13,7 +13,6 @@ actually inserted are dispatched.
 
 from __future__ import annotations
 
-import logging
 import uuid
 from typing import Any
 
@@ -21,15 +20,14 @@ from sqlalchemy import select
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tripl.jobs.catalog import SEND_PLAN_CHANGE_DELIVERY
+from tripl.jobs.queue import enqueue_in_tx
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.plan_change_delivery import PlanChangeDelivery
 from tripl.models.project import Project
 from tripl.models.user import User
 from tripl.services.plan_changelog import build_changelog
 from tripl.services.plan_revision_service import compute_plan_diff_entries
-from tripl.worker.queue import enqueue_in_tx
-
-logger = logging.getLogger(__name__)
 
 PLAN_CHANGE_TYPES = (AlertDestinationType.slack.value, AlertDestinationType.webhook.value)
 
@@ -110,12 +108,10 @@ async def enqueue_merge_changelog(
         if not new_ids:
             await session.commit()
             return 0
-        from tripl.worker.tasks.plan_change_feed import send_plan_change_delivery
-
         for delivery_id in new_ids:
             await enqueue_in_tx(
                 session,
-                send_plan_change_delivery,
+                SEND_PLAN_CHANGE_DELIVERY,
                 str(delivery_id),
                 dedup_key=f"plan_change:{delivery_id}",
             )

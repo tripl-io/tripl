@@ -30,7 +30,7 @@ failure in the same task.
 rewritten, and the rewrite is where a variable's evidence is lost — not here.**
 The run's catalog pass reads its window, re-plans every event's stored values
 from what that window held, and ``_upsert_field_values`` overwrites any
-non-authored value that differs; ``delete_variable_contexts_for_event_type``
+non-authored value that differs; ``sync_variable_contexts``
 then drops the field's contexts because the field was rewritten. A variable
 whose token was in the old value and is not in the new one is left with no
 stored token and no context — this predicate's fossil — the moment that

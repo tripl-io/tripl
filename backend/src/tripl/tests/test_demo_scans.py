@@ -20,7 +20,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tripl.core.adapters.registry import build_adapter
-from tripl.core.demo_warehouse import EVENTS_SCAN_SQL, roster
+from tripl.core.demo_warehouse import roster
+from tripl.core.demo_warehouse.schema import EVENTS_SCAN_SQL
 from tripl.models.data_source import DataSource, DBType
 from tripl.models.event import Event
 from tripl.models.event_field_value import EventFieldValue

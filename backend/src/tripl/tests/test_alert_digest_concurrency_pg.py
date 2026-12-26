@@ -32,6 +32,8 @@ import pytest
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session, sessionmaker
 
+from tripl.jobs.catalog import SEND_ALERT_DELIVERY
+from tripl.jobs.db import set_worker_session_factory
 from tripl.models import Base
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_destination import AlertDestination
@@ -41,8 +43,8 @@ from tripl.models.data_source import DataSource
 from tripl.models.event_type import EventType
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
+from tripl.models.worker_queue import WorkerJob
 from tripl.tests._pg_url import _engine_or_skip
-from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks import alert_flush
 
 # Module-wide, so the ordinary backend job can drop it with -m and this file
@@ -153,19 +155,16 @@ def _seed(session: Session, *, last_flushed_at: datetime) -> tuple[AlertDestinat
     return destination, item.id
 
 
-def _stub_dispatch(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    sent: list[str] = []
-    from tripl.worker.tasks import alerts as alerts_module
-
-    monkeypatch.setattr(
-        alerts_module.send_alert_delivery, "delay", lambda delivery_id: sent.append(delivery_id)
-    )
-    return sent
+def _queued_sends(factory: sessionmaker[Session]) -> list[str]:
+    with factory() as session:
+        jobs = session.scalars(
+            select(WorkerJob).where(WorkerJob.task_name == SEND_ALERT_DELIVERY.name)
+        )
+        return [str(job.args_json[0]) for job in jobs]
 
 
 def test_a_second_flusher_skips_the_tick_while_the_first_holds_the_advisory_lock(
     pg_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """`try_acquire_advisory_lock` is a real lock here and a no-op on SQLite.
 
@@ -178,7 +177,6 @@ def test_a_second_flusher_skips_the_tick_while_the_first_holds_the_advisory_lock
         _seed(session, last_flushed_at=datetime.now(UTC) - timedelta(hours=2))
 
     set_worker_session_factory(pg_session_factory)
-    sent = _stub_dispatch(monkeypatch)
 
     engine = pg_session_factory.kw["bind"]
     holder = engine.connect().execution_options(isolation_level="AUTOCOMMIT")
@@ -192,7 +190,7 @@ def test_a_second_flusher_skips_the_tick_while_the_first_holds_the_advisory_lock
         result = alert_flush.flush_due_alert_digests.run()
 
         assert result == {"checked": 0, "flushed": 0, "deliveries": 0, "swept": 0}
-        assert sent == []
+        assert _queued_sends(pg_session_factory) == []
     finally:
         holder.execute(
             text("SELECT pg_advisory_unlock(:key)"),
@@ -203,12 +201,11 @@ def test_a_second_flusher_skips_the_tick_while_the_first_holds_the_advisory_lock
     # ...and once the lock is free the same tick delivers normally.
     result = alert_flush.flush_due_alert_digests.run()
     assert result["flushed"] == 1
-    assert len(sent) == 1
+    assert len(_queued_sends(pg_session_factory)) == 1
 
 
 def test_the_flush_waits_for_an_in_flight_collection_instead_of_skipping_its_row(
     pg_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """`_build_digest` takes a plain FOR UPDATE, deliberately NOT SKIP LOCKED.
 
@@ -226,7 +223,6 @@ def test_the_flush_waits_for_an_in_flight_collection_instead_of_skipping_its_row
         _seed(session, last_flushed_at=datetime.now(UTC) - timedelta(hours=2))
 
     set_worker_session_factory(pg_session_factory)
-    sent = _stub_dispatch(monkeypatch)
 
     finished = threading.Event()
     outcome: dict[str, object] = {}
@@ -254,7 +250,9 @@ def test_the_flush_waits_for_an_in_flight_collection_instead_of_skipping_its_row
             "the flush did not block on the held row — SKIP LOCKED would drop this "
             "alert from the digest silently"
         )
-        assert sent == [], "nothing may be dispatched while the row is still being written"
+        assert _queued_sends(pg_session_factory) == [], (
+            "nothing may be dispatched while the row is still being written"
+        )
     finally:
         blocker.rollback()
         blocker.close()
@@ -269,12 +267,11 @@ def test_the_flush_waits_for_an_in_flight_collection_instead_of_skipping_its_row
         assert deliveries[0].matched_count == 1
         # Claimed and delivered exactly once.
         assert session.execute(select(AlertPendingItem)).scalars().all() == []
-    assert len(sent) == 1
+    assert len(_queued_sends(pg_session_factory)) == 1
 
 
 def test_two_flushes_of_one_window_produce_one_digest_against_real_postgres(
     pg_session_factory: sessionmaker[Session],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The compare-and-set is the guard correctness actually rests on.
 
@@ -289,14 +286,13 @@ def test_two_flushes_of_one_window_produce_one_digest_against_real_postgres(
         destination_id = destination.id
 
     set_worker_session_factory(pg_session_factory)
-    sent = _stub_dispatch(monkeypatch)
 
     first = alert_flush.flush_due_alert_digests.run()
     second = alert_flush.flush_due_alert_digests.run()
 
     assert first["flushed"] == 1
     assert second["flushed"] == 0
-    assert len(sent) == 1
+    assert len(_queued_sends(pg_session_factory)) == 1
 
     with pg_session_factory() as session:
         assert len(session.execute(select(AlertDelivery)).scalars().all()) == 1

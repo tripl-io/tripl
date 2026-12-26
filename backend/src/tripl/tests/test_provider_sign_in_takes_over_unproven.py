@@ -30,7 +30,6 @@ from tripl.models.user_session import UserSession
 from tripl.services import (
     auth_service,
     email_verification_service,
-    google_login_service,
     instance_login,
 )
 from tripl.services.oidc import idp_http
@@ -41,7 +40,7 @@ from tripl.tests.conftest import TestSessionLocal
 START = "/api/v1/auth/google/start"
 CALLBACK = "/api/v1/auth/google/callback"
 DISCOVERY = idp_http.Discovery(
-    issuer=google_login_service.GOOGLE_ISSUER,
+    issuer=instance_login.GOOGLE_ISSUER,
     authorization_endpoint="https://accounts.google.com/o/oauth2/v2/auth",
     token_endpoint="https://oauth2.googleapis.com/token",
     jwks_uri="https://www.googleapis.com/oauth2/v3/certs",
@@ -49,7 +48,7 @@ DISCOVERY = idp_http.Discovery(
     id_token_signing_algs=("RS256",),
 )
 OWNER_OF_ADDRESS = IdTokenClaims(
-    issuer=google_login_service.GOOGLE_ISSUER,
+    issuer=instance_login.GOOGLE_ISSUER,
     subject="g-1",
     email="victim@gmail.com",
     email_verified=True,
@@ -65,7 +64,7 @@ class Google:
     def __init__(self) -> None:
         self.claims = OWNER_OF_ADDRESS
 
-    def authenticate(self, **_kwargs: object) -> IdTokenClaims:
+    def authenticate(self, _provider: object, **_kwargs: object) -> IdTokenClaims:
         return self.claims
 
 
@@ -75,7 +74,7 @@ def google(monkeypatch: pytest.MonkeyPatch) -> Google:
     monkeypatch.setattr(settings, "google_client_secret", "secret-1")
     monkeypatch.setattr(idp_http, "fetch_discovery", lambda _issuer: DISCOVERY)
     fake = Google()
-    monkeypatch.setattr(google_login_service, "_authenticate", fake.authenticate)
+    monkeypatch.setattr(instance_login, "authenticate", fake.authenticate)
     return fake
 
 
@@ -331,7 +330,7 @@ async def test_hosted_still_goes_by_verification(
 
     async with TestSessionLocal() as session:
         await instance_login.sign_in_verified(
-            google_login_service.provider(), session, email="victim@gmail.com", name=None
+            instance_login.google_provider(), session, email="victim@gmail.com", name=None
         )
         await session.commit()
 

@@ -248,30 +248,19 @@ async def list_entries(
 ) -> AuditListResponse:
     # Only the bound organization's feed (F20 PR4): an organization admin must
     # not read another organization's payloads (warehouse details, scan SQL).
-    in_org = AuditLog.organization_id == owning_org_id()
-    base = select(AuditLog).where(in_org)
-    count_base = select(func.count()).select_from(AuditLog).where(in_org)
-
+    conditions = [AuditLog.organization_id == owning_org_id()]
     if project_slug:
-        scope = await _project_scope(session, project_slug)
-        base = base.where(scope)
-        count_base = count_base.where(scope)
+        conditions.append(await _project_scope(session, project_slug))
     if action:
-        base = base.where(AuditLog.action == action)
-        count_base = count_base.where(AuditLog.action == action)
+        conditions.append(AuditLog.action == action)
     if user_id:
-        base = base.where(AuditLog.user_id == user_id)
-        count_base = count_base.where(AuditLog.user_id == user_id)
+        conditions.append(AuditLog.user_id == user_id)
     if user_email:
-        needle = f"%{user_email.lower()}%"
-        base = base.where(func.lower(AuditLog.user_email).like(needle))
-        count_base = count_base.where(func.lower(AuditLog.user_email).like(needle))
+        conditions.append(func.lower(AuditLog.user_email).like(f"%{user_email.lower()}%"))
     if since:
-        base = base.where(AuditLog.created_at >= since)
-        count_base = count_base.where(AuditLog.created_at >= since)
+        conditions.append(AuditLog.created_at >= since)
     if until:
-        base = base.where(AuditLog.created_at < until)
-        count_base = count_base.where(AuditLog.created_at < until)
+        conditions.append(AuditLog.created_at < until)
 
     # `created_at` alone is NOT a total order here. It is `server_default=now()`,
     # i.e. Postgres `transaction_timestamp()`, so every row a batch writes shares
@@ -284,7 +273,9 @@ async def list_entries(
     rows = (
         (
             await session.execute(
-                base.order_by(desc(AuditLog.created_at), desc(AuditLog.id))
+                select(AuditLog)
+                .where(*conditions)
+                .order_by(desc(AuditLog.created_at), desc(AuditLog.id))
                 .limit(limit)
                 .offset(offset)
             )
@@ -292,7 +283,9 @@ async def list_entries(
         .scalars()
         .all()
     )
-    total = int(await session.scalar(count_base) or 0)
+    total = int(
+        await session.scalar(select(func.count()).select_from(AuditLog).where(*conditions)) or 0
+    )
     return AuditListResponse(
         items=[AuditEntryResponse.model_validate(r) for r in rows],
         total=total,

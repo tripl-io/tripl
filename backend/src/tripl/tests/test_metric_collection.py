@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from tripl.core.adapters.measure_validator import SqlDialect
 from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.bucketing import floor_to_bucket
+from tripl.jobs.catalog import COLLECT_FACT_METRICS_BATCH, COLLECT_METRIC_DEFINITIONS
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import (
     MetricAggregation,
@@ -34,6 +35,7 @@ from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.tests._catalog_seed import add_event
 from tripl.tests._fake_warehouse import FakeWarehouse
+from tripl.tests._queued_jobs import take_worker_queued
 from tripl.worker.analyzers.metric_composition import evaluate_composition
 from tripl.worker.tasks._errors import ScanError
 from tripl.worker.tasks.metrics import _fact_conditions, metric_collect
@@ -1119,22 +1121,16 @@ def _make_active_fact_metric_for_dispatch(
 
 def test_check_metric_definitions_due_dispatches_and_marks_running(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     with sync_session_factory() as session:
         project, data_source = _seed_project_and_ds(session)
         definition = _make_active_fact_metric_for_dispatch(session, project, data_source)
         def_id = definition.id
 
-    dispatched: list[list[str]] = []
     # Fact metrics route through the batched collector (grouped by interval).
-    monkeypatch.setattr(
-        metrics_schedule.collect_fact_metrics_batch,
-        "delay",
-        lambda metric_ids: dispatched.append(metric_ids),
-    )
 
     result = metrics_schedule.check_metric_definitions_due.run()
+    dispatched = [args[0] for args in take_worker_queued(COLLECT_FACT_METRICS_BATCH)]
 
     assert result == {"checked": 1, "dispatched": 1}
     assert dispatched == [[str(def_id)]]
@@ -1146,7 +1142,6 @@ def test_check_metric_definitions_due_dispatches_and_marks_running(
 
 def test_check_metric_definitions_due_skips_when_running(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     with sync_session_factory() as session:
         project, data_source = _seed_project_and_ds(session)
@@ -1155,14 +1150,8 @@ def test_check_metric_definitions_due_skips_when_running(
         definition.last_collection_status = "running"
         session.commit()
 
-    dispatched: list[str] = []
-    monkeypatch.setattr(
-        metrics_schedule.collect_metric_definitions,
-        "delay",
-        lambda metric_definition_id: dispatched.append(metric_definition_id),
-    )
-
     result = metrics_schedule.check_metric_definitions_due.run()
+    dispatched = [args[0] for args in take_worker_queued(COLLECT_METRIC_DEFINITIONS)]
 
     assert result == {"checked": 1, "dispatched": 0}
     assert dispatched == []
@@ -1170,7 +1159,6 @@ def test_check_metric_definitions_due_skips_when_running(
 
 def test_check_metric_definitions_due_reaps_stale_running(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     from tripl.worker.tasks.metrics._helpers import STALE_ACTIVE_SCAN_JOB_TIMEOUT
 
@@ -1183,14 +1171,8 @@ def test_check_metric_definitions_due_reaps_stale_running(
         session.commit()
         def_id = definition.id
 
-    dispatched: list[list[str]] = []
-    monkeypatch.setattr(
-        metrics_schedule.collect_fact_metrics_batch,
-        "delay",
-        lambda metric_ids: dispatched.append(metric_ids),
-    )
-
     result = metrics_schedule.check_metric_definitions_due.run()
+    dispatched = [args[0] for args in take_worker_queued(COLLECT_FACT_METRICS_BATCH)]
 
     # A stale running marker is reclaimed and the metric is re-dispatched.
     assert result == {"checked": 1, "dispatched": 1}
@@ -1199,7 +1181,6 @@ def test_check_metric_definitions_due_reaps_stale_running(
 
 def test_check_metric_definitions_due_skips_non_active(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     """Scheduled collection stays active-only: a draft metric is never dispatched."""
     with sync_session_factory() as session:
@@ -1221,14 +1202,8 @@ def test_check_metric_definitions_due_skips_non_active(
         session.add(definition)
         session.commit()
 
-    dispatched: list[list[str]] = []
-    monkeypatch.setattr(
-        metrics_schedule.collect_fact_metrics_batch,
-        "delay",
-        lambda metric_ids: dispatched.append(metric_ids),
-    )
-
     result = metrics_schedule.check_metric_definitions_due.run()
+    dispatched = [args[0] for args in take_worker_queued(COLLECT_FACT_METRICS_BATCH)]
 
     # The dispatcher query only loads active metrics, so the draft is invisible.
     assert result == {"checked": 0, "dispatched": 0}

@@ -14,9 +14,11 @@ import pytest
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.adapters import registry
+from tripl.jobs import db
 from tripl.models.data_source import DataSource
 from tripl.tests._fake_warehouse import FakeWarehouse
-from tripl.worker import db, tasks
+from tripl.worker import db as worker_db
+from tripl.worker import tasks
 
 _MODULES = [
     importlib.import_module(info.name)
@@ -24,13 +26,13 @@ _MODULES = [
 ]
 
 
-def _holding(name: str) -> list[ModuleType]:
-    modules = [db, *(module for module in _MODULES if hasattr(module, name))]
+def _holding(name: str, home: ModuleType) -> list[ModuleType]:
+    modules = [home, *(module for module in _MODULES if hasattr(module, name))]
     assert len(modules) > 1
     return modules
 
 
-@pytest.mark.parametrize("module", _holding("_get_sync_session"), ids=lambda m: m.__name__)
+@pytest.mark.parametrize("module", _holding("_get_sync_session", db), ids=lambda m: m.__name__)
 def test_every_task_module_opens_its_sessions_from_the_worker_factory(
     module: ModuleType, sync_session_factory: sessionmaker[Session]
 ) -> None:
@@ -42,7 +44,7 @@ def test_every_task_module_opens_its_sessions_from_the_worker_factory(
     assert module._get_sync_session() is sentinel
 
 
-@pytest.mark.parametrize("module", _holding("_build_adapter"), ids=lambda m: m.__name__)
+@pytest.mark.parametrize("module", _holding("_build_adapter", worker_db), ids=lambda m: m.__name__)
 def test_every_task_module_builds_its_adapters_with_the_adapter_factory(
     module: ModuleType,
 ) -> None:

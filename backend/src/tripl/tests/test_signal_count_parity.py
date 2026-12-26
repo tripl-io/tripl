@@ -37,7 +37,13 @@ from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.metric_value import MetricValue
 from tripl.schemas.event_metric import MetricSignalResponse
-from tripl.services.metrics_insights_service import get_active_signals, is_significant_signal
+from tripl.services.metrics_insights_service import get_active_signals
+from tripl.services.signal_magnitude import (
+    MAX_RELATIVE_EFFECT,
+    SIGNIFICANT_MIN_REL_EFFECT,
+    is_significant_signal,
+    relative_effect,
+)
 from tripl.tests._anomaly_settings import set_anomaly_settings
 from tripl.tests._signal_counts import (
     _BUCKET,
@@ -635,7 +641,7 @@ async def test_a_spike_from_a_zero_baseline_is_still_a_signal(client: AsyncClien
 async def test_daily_catalog_metric_is_open_on_every_surface(client: AsyncClient) -> None:
     """A daily metric's signal must not depend on which surface is asking.
 
-    The badge's batched query (``_active_metric_signals_by_project``) once never
+    The badge's batched query (``open_metric_signals``) once never
     selected ``MetricDefinition.interval`` nor passed it to ``classify_signal_state``,
     so it judged every catalog metric against a bare 24h window while the
     Anomalies page, the metrics list and the drilldown all used the metric's own
@@ -900,12 +906,6 @@ def test_relative_effect_floors_a_count_but_not_a_fractional_series() -> None:
     same floor scored it 0.08, below the 0.5 bar, so it never reached the
     default Anomalies view, the bell or the sidebar badge.
     """
-    from tripl.services.metrics_insights_service import (
-        SIGNIFICANT_MIN_REL_EFFECT,
-        is_significant_signal,
-        relative_effect,
-    )
-
     # Count: floored, and deliberately so.
     assert relative_effect(2.0, 0.5) == pytest.approx(1.5)
     assert relative_effect(150.0, 100.0) == pytest.approx(0.5)
@@ -930,12 +930,6 @@ def test_relative_effect_states_a_zero_baseline_rather_than_dividing_by_it() -> 
     ``inf`` compares fine, so such a signal was counted on the sidebar and hidden
     on every page the badge links to.
     """
-    from tripl.services.metrics_insights_service import (
-        MAX_RELATIVE_EFFECT,
-        SIGNIFICANT_MIN_REL_EFFECT,
-        relative_effect,
-    )
-
     assert relative_effect(0.0, 0.0, count_shaped=False) == 0.0
 
     effect = relative_effect(0.5, 0.0, count_shaped=False)
@@ -956,11 +950,6 @@ def test_a_zero_baseline_signal_reaches_the_client_as_a_number() -> None:
     Python and the filter is applied in the browser, so a value that only
     compares correctly in Python is a parity bug.
     """
-    from tripl.services.metrics_insights_service import (
-        SIGNIFICANT_MIN_REL_EFFECT,
-        relative_effect,
-    )
-
     # Sub-unit actual on purpose: it is the shape where the client's own fallback
     # (|actual - expected| / max(expected, 1) = 0.3) lands below the bar.
     payload = json.loads(

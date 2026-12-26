@@ -32,8 +32,8 @@ from sqlalchemy.orm import Session
 from tripl.core.analyzers._event_generator_merge import (
     _PROGRESSION_STATUSES,
     _RETIRED_STATUSES,
+    merge_existing_events_for_group_rules,
 )
-from tripl.core.analyzers.event_generator import merge_existing_events_for_group_rules
 from tripl.models.event import Event, EventStatus, event_status_rank
 from tripl.models.event_field_value import EventFieldValue
 from tripl.models.event_type import EventType

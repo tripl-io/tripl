@@ -1057,6 +1057,29 @@ describe('AlertDeliveryRow — a retry says what it did', () => {
     )
   })
 
+  it('says a retried send hit a passing error and is being retried', async () => {
+    mockRetryThen([
+      { ...mockDelivery({ status: 'pending', error_message: null }), items: [] },
+      {
+        ...mockDelivery({ status: 'pending', error_message: 'Slack answered 503.' }),
+        items: [],
+      },
+    ])
+    renderRow(
+      mockDelivery({ status: 'failed', destination_name: 'Ops Slack' }),
+      undefined,
+      undefined,
+      'member',
+      { intervalMs: 5, attempts: 5 },
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry delivery' }))
+
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith('Still failing: Slack answered 503. Retrying automatically.'),
+    )
+  })
+
   it('says it was delivered once the retried send goes through', async () => {
     mockRetryThen([{ ...mockDelivery({ status: 'sent', error_message: null }), items: [] }])
     renderRow(

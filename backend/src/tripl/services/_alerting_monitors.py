@@ -49,7 +49,6 @@ def is_rule_muted(rule: AlertRule, now: datetime) -> bool:
     muted_until = rule.muted_until
     if muted_until is None:
         return False
-    # AlertRule.muted_until uses UtcDateTime, which restores UTC on SQLite too.
     return muted_until > now
 
 
@@ -203,7 +202,7 @@ async def _load_firing_scopes(
                 last_notified_at=state.last_notified_at,
             )
         )
-    scopes.sort(key=lambda scope: to_utc(scope.last_anomaly_bucket), reverse=True)
+    scopes.sort(key=lambda scope: scope.last_anomaly_bucket, reverse=True)
     return scopes
 
 
@@ -312,12 +311,7 @@ async def mute_monitor(
     # already normalized, so this guard is for the callers that never see that
     # schema; without it an offset-less instant raises "can't compare
     # offset-naive and offset-aware datetimes" and the catch-all in ``main.py``
-    # turns a mute into a 500. UTC is the only reading this
-    # codebase gives a bare instant: ``is_rule_muted`` above reaches the same
-    # answer from the other side by stripping tzinfo off ``now`` so a
-    # SQLite-naive column compares as UTC wall time. Coercing before the write
-    # also means the row stores the instant the check passed on, without
-    # depending on how the driver resolves a naive value into a ``timestamptz``.
+    # turns a mute into a 500.
     muted_until = to_utc(muted_until)
     if muted_until <= now:
         raise HTTPException(status_code=422, detail="muted_until must be in the future")

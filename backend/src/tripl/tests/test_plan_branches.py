@@ -6,6 +6,7 @@ from pydantic import ValidationError
 from sqlalchemy import event as sa_event
 from sqlalchemy import select
 
+from tripl.jobs.catalog import CREATE_IMPLEMENTATION_TICKET
 from tripl.models.event import Event
 from tripl.models.event_field_value import EventFieldValue
 from tripl.models.event_meta_value import EventMetaValue
@@ -51,8 +52,8 @@ from tripl.tests._plan_branches import (
     _seed_plan,
     _transition,
 )
+from tripl.tests._queued_jobs import api_queued
 from tripl.tests.conftest import TestSessionLocal, engine
-from tripl.worker.tasks import implementation_tickets as impl_tasks
 
 
 @pytest.mark.asyncio
@@ -787,7 +788,7 @@ async def test_merge_no_op_marks_branch_merged_and_writes_revision(
 
 @pytest.mark.asyncio
 async def test_merge_enqueues_implementation_ticket_when_tracker_enabled(
-    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+    client: AsyncClient,
 ) -> None:
     """A merge that touches an event enqueues a ticket task covering the main
     event ids — but only when the project has an enabled tracker config."""
@@ -821,19 +822,11 @@ async def test_merge_enqueues_implementation_ticket_when_tracker_enabled(
         branch_event.description = "implemented via branch"
         await session.commit()
 
-    captured: dict[str, object] = {}
-
-    class _FakeTask:
-        def delay(self, *args: object) -> None:
-            captured["args"] = args
-
-    monkeypatch.setattr(impl_tasks, "create_implementation_ticket", _FakeTask())
-
     resp = await _approve_and_merge(client, "merge-ticket", branch_id)
     assert resp.status_code == 200, resp.text
 
-    assert "args" in captured, "expected the ticket task to be enqueued"
-    project_arg, branch_arg, event_ids_arg, summary_arg = captured["args"]
+    [args] = await api_queued(CREATE_IMPLEMENTATION_TICKET)
+    project_arg, branch_arg, event_ids_arg, summary_arg = args
     assert branch_arg == branch_id
     assert isinstance(event_ids_arg, list) and len(event_ids_arg) == 1
     assert "branch 'feature'" in summary_arg
@@ -860,9 +853,7 @@ async def test_merge_enqueues_implementation_ticket_when_tracker_enabled(
 
 
 @pytest.mark.asyncio
-async def test_merge_skips_ticket_when_tracker_disabled(
-    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_merge_skips_ticket_when_tracker_disabled(client: AsyncClient) -> None:
     """No tracker config → no enqueue, even when the merge touches events."""
     await _seed_plan(client, "merge-noticket")
     branch_id = await _create_branch(client, "merge-noticket")
@@ -875,17 +866,9 @@ async def test_merge_skips_ticket_when_tracker_disabled(
         branch_event.description = "changed"
         await session.commit()
 
-    called = {"delay": False}
-
-    class _FakeTask:
-        def delay(self, *args: object) -> None:
-            called["delay"] = True
-
-    monkeypatch.setattr(impl_tasks, "create_implementation_ticket", _FakeTask())
-
     resp = await _approve_and_merge(client, "merge-noticket", branch_id)
     assert resp.status_code == 200, resp.text
-    assert called["delay"] is False
+    assert await api_queued(CREATE_IMPLEMENTATION_TICKET) == []
 
 
 @pytest.mark.asyncio

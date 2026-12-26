@@ -8,15 +8,16 @@ driven by where they run:
 - **async (API)** — ``tripl.database``: the FastAPI process is a single
   long-lived event loop, so a real pooled ``QueuePool`` (these constants) is
   the right fit.
-- **sync (worker)** — ``tripl.worker.db``: each forked worker child is a
+- **sync (worker)** — ``tripl.jobs.db``: each forked worker child is a
   long-lived process that checks out a session per task, so it also uses a
   real pooled engine with these same constants.
-- **async + NullPool (worker bridge)** — ``tripl.worker.search_reindex``:
-  reached from a worker task via a fresh ``asyncio.run()`` per invocation.
+- **async + NullPool (worker bridge)** — ``tripl.worker.db``:
+  ``run_in_worker_session`` runs async services from a worker task, on a fresh
+  ``asyncio.run()`` loop per invocation.
   asyncpg binds connections to the loop that opened them, so a pooled engine
   would hand a later loop a connection from an already-closed loop. That site
   deliberately uses ``NullPool`` instead of these pool-size constants and
-  disposes the engine before the loop closes; see the comment there.
+  disposes the engine before the loop closes.
 """
 
 from __future__ import annotations

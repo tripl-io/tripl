@@ -4,7 +4,6 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
-    DateTime,
     Float,
     ForeignKey,
     Index,
@@ -15,7 +14,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
-from tripl.models.base import Base, UtcDateTime, UUIDMixin
+from tripl.models.base import Base, UUIDMixin
 from tripl.models.domain_enums import AnomalyDirection, MetricScopeType
 from tripl.models.enum_types import db_enum
 
@@ -81,7 +80,7 @@ class MetricAnomaly(UUIDMixin, Base):
         ForeignKey("event_types.id", ondelete="SET NULL"),
         nullable=True,
     )
-    bucket: Mapped[datetime] = mapped_column(UtcDateTime())
+    bucket: Mapped[datetime]
     # Float: catalog metrics carry fractional actuals (ratios/averages); volume
     # scopes keep storing whole counts in the same column.
     actual_count: Mapped[float] = mapped_column(Float)
@@ -107,7 +106,4 @@ class MetricAnomaly(UUIDMixin, Base):
         nullable=True,
         index=True,
     )
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        server_default=func.now(),
-    )
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())

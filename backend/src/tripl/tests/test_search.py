@@ -13,6 +13,7 @@ from sqlalchemy import insert, select
 from sqlalchemy.dialects.postgresql.asyncpg import PGDialect_asyncpg
 
 from tripl.config import settings
+from tripl.jobs.catalog import REINDEX_SEARCH_BRANCH
 from tripl.models.event import Event
 from tripl.models.event_field_value import EventFieldValue
 from tripl.models.search_document import SearchDocument
@@ -41,6 +42,7 @@ from tripl.services.search_service import (
     fallback_score,
     merge_results,
 )
+from tripl.tests._queued_jobs import api_queued
 from tripl.tests._search_seed import _create_event_type, _create_fact_metric, _create_fact_table
 from tripl.tests.conftest import TestSessionLocal
 
@@ -295,11 +297,9 @@ async def test_reindex_reports_whether_the_refresh_was_really_queued(
 ) -> None:
     """``embeddings_scheduled`` means "handed to the broker".
 
-    It used to be answered by re-reading the ``search_embeddings_enabled`` flag,
-    so the response said a refresh was queued whenever the feature was switched
-    on — including when the enqueue had just raised and been swallowed by the
-    ``except`` in ``_queue_embedding_refresh``. An operator reads this field to
-    decide whether to go and look at the queue.
+    It is what ``_queue_embedding_refresh`` answered, not a re-read of the
+    ``search_embeddings_enabled`` flag: an operator reads this field to decide
+    whether to go and look at the queue.
 
     The two cases below are indistinguishable under the old code: both would
     report the config flag, which is ``False`` in this environment.
@@ -1764,31 +1764,11 @@ async def test_deleting_a_source_clears_the_scan_name_from_its_rules_subtitle(
 
 
 @pytest.mark.asyncio
-async def test_the_read_path_enqueues_the_task_name_the_worker_registers(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """``send_task`` routes by NAME, so a typo there is a silently dead feature.
-
-    Publishing an unregistered name raises nothing: the message is accepted, no
-    worker ever claims it, and the only symptom is a branch that stays unindexed
-    while every log line looks healthy. Asserting against the task's own ``name``
-    ties the two ends of the wire together.
-    """
-    from tripl.worker import queue as queue_module
-    from tripl.worker.tasks import search as search_tasks
-
-    sent: list[tuple[str, tuple[object, ...]]] = []
-
-    async def _enqueue(task: object, *args: object, **_kwargs: object) -> object:
-        sent.append((str(task), args))
-        return None
-
-    monkeypatch.setattr(search_service, "enqueue_now", _enqueue)
+async def test_the_read_path_queues_the_branch_reindex() -> None:
     project_id, branch_id = uuid.uuid4(), uuid.uuid4()
 
     assert await search_service._queue_branch_reindex(project_id, branch_id) is True
-    assert sent == [(search_tasks.reindex_search_branch.name, (str(project_id), str(branch_id)))]
-    assert queue_module is not None
+    assert await api_queued(REINDEX_SEARCH_BRANCH) == [(str(project_id), str(branch_id))]
 
 
 @pytest.mark.asyncio

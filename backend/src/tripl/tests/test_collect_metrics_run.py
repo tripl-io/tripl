@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from tripl.core.adapters.base import ColumnInfo, FieldContractExpectation, FieldContractViolation
 from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.bucketing import to_utc
+from tripl.jobs.db import set_worker_session_factory
 from tripl.models.distribution_drift import DistributionDrift
 from tripl.models.event_field_observation import EventFieldObservation
 from tripl.models.event_metric import EventMetric
@@ -25,7 +26,6 @@ from tripl.models.event_type import EventType
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.scan_config import ScanConfig
 from tripl.tests._metrics_world import _create_scan_config
-from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks.metrics import tasks as metrics
 
 # Midnight, so a warehouse may also hand the bucket back as a plain ``date``.

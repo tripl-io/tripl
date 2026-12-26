@@ -4,15 +4,10 @@
   re-upserts rows that still represent live drift, so anything older than
   ``core.drift_activity.DRIFT_RETENTION_DAYS`` no longer corresponds to anything
   the catalog should surface.
-- re-enqueue AlertDelivery rows stranded in `pending`. Deliveries are
-  committed as pending and dispatched via ``send_alert_delivery.delay()``
-  after the outer commit; if the worker crashes between commit and dispatch,
-  or ``.delay()`` raises, those rows are never sent and never retried. The reaper picks them up.
-- auto-retry AlertDelivery rows that recently `failed` on a transient network
-  error. A send that dies on an egress blip ("[Errno 101] Network is
-  unreachable" while 98 of the previous 100 deliveries sent — caught live
-  2026-08-31) was otherwise lost until a human clicked Retry; the reaper
-  re-enqueues such rows within the same dispatch-attempts budget.
+- redispatch AlertDelivery rows left `pending` with no job to send them. The send
+  job is queued in the transaction that mints the row and retries itself, so
+  only a job that ended without recording an outcome, or a suspended
+  organization's rows, leave one behind.
 - prune scan previews and dry runs (``scan_preview_jobs``,
   ``scan_dry_run_jobs``) after ``SCAN_PREVIEW_RETENTION_DAYS``: each is an
   answer the scan form polls for once, and nothing deleted them before.
@@ -39,13 +34,18 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from tripl.config import settings
-from tripl.core.bucketing import optional_to_utc, to_utc
 from tripl.core.drift_activity import retention_cutoff
-from tripl.core.id_chunks import chunked
-from tripl.models.alert_correlation_state import AlertCorrelationState
+from tripl.jobs.catalog import (
+    CLEANUP_CHECK_RUNS,
+    CLEANUP_DISTRIBUTION_DRIFTS,
+    CLEANUP_SCAN_JOBS,
+    CLEANUP_SCHEMA_DRIFTS,
+    REQUEUE_STRANDED_ALERT_DELIVERIES,
+    SWEEP_ORPHAN_PHOTO_BLOBS,
+)
+from tripl.jobs.db import _get_sync_session
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
-from tripl.models.alert_delivery_item import AlertDeliveryItem
-from tripl.models.alert_destination import AlertDestination, AlertDestinationType
+from tripl.models.alert_destination import AlertDestination
 from tripl.models.anomaly_settings_dry_run_job import AnomalySettingsDryRunJob
 from tripl.models.distribution_drift import DistributionDrift
 from tripl.models.event_photo import EventPhoto
@@ -57,6 +57,14 @@ from tripl.models.scan_preview_job import ScanPreviewJob
 from tripl.models.schema_drift import SchemaDrift
 from tripl.services import check_run_service
 from tripl.services.active_org_scope import in_active_org
+from tripl.services.alerting.send_queue import (
+    COMBINABLE_CHANNELS,
+    MAX_DISPATCH_ATTEMPTS,
+    STRANDED_DELIVERY_MINUTES,
+    queue_delivery,
+    queue_digest,
+    with_live_job,
+)
 from tripl.services.event_photo_service import PHOTO_KEY_PREFIX
 from tripl.services.photo_storage_service import (
     group_org_stores,
@@ -66,36 +74,12 @@ from tripl.services.photo_storage_service import (
     org_key_prefix,
 )
 from tripl.storage import PhotoStorage, storage_for
-from tripl.worker.db import _get_sync_session
 from tripl.worker.registry import worker_task
-from tripl.worker.tasks._errors import is_transient_send_error
 
 logger = logging.getLogger(__name__)
 
-# A delivery still `pending` this long after it was created AND last touched
-# was almost certainly never dispatched (a real send completes in seconds).
-# Comfortably above any normal send latency so we don't race a delivery that's
-# actively in flight — which is why the query below also checks ``updated_at``:
-# a manual Retry or the failed arm's auto-retry flips an OLD row back to
-# pending, and measuring only from creation would let this arm re-enqueue it
-# on the very next tick, racing the send those paths just dispatched.
-STRANDED_DELIVERY_MINUTES = 15
-# Cap re-enqueues so a delivery that keeps failing to dispatch (e.g. a
-# permanently failing enqueue) is eventually marked failed instead
-# of being requeued forever.
-MAX_DISPATCH_ATTEMPTS = 5
-# Auto-retry (the failed arm of the reaper) exists for blips: a delivery that
-# failed on a transient network error moments ago will very likely succeed on
-# the next attempt. Failures older than this belong to the human and the
-# manual Retry button — and the horizon is also what stops the reaper from
-# resurrecting ancient transient failures en masse on deploy.
-AUTO_RETRY_FAILED_HORIZON = timedelta(hours=6)
 
-
-@worker_task(
-    name="tripl.worker.tasks.maintenance.cleanup_schema_drifts",
-    lane="fast",
-)
+@worker_task(CLEANUP_SCHEMA_DRIFTS)
 def cleanup_schema_drifts() -> dict[str, object]:
     cutoff = retention_cutoff()
     session = _get_sync_session()
@@ -109,10 +93,7 @@ def cleanup_schema_drifts() -> dict[str, object]:
         session.close()
 
 
-@worker_task(
-    name="tripl.worker.tasks.maintenance.cleanup_scan_jobs",
-    lane="fast",
-)
+@worker_task(CLEANUP_SCAN_JOBS)
 def cleanup_scan_jobs() -> dict[str, object]:
     """Prune old terminal scan history while preserving every active job.
 
@@ -158,10 +139,7 @@ def cleanup_scan_jobs() -> dict[str, object]:
         session.close()
 
 
-@worker_task(
-    name="tripl.worker.tasks.maintenance.cleanup_check_runs",
-    lane="fast",
-)
+@worker_task(CLEANUP_CHECK_RUNS)
 def cleanup_check_runs() -> dict[str, object]:
     """Delete uploaded check runs past retention; a repository's current run stays."""
     cutoff = datetime.now(UTC) - timedelta(days=settings.check_run_retention_days)
@@ -215,10 +193,7 @@ def _prune_scan_previews(session: Session) -> tuple[int, int]:
     return counts[0], counts[1]
 
 
-@worker_task(
-    name="tripl.worker.tasks.maintenance.cleanup_distribution_drifts",
-    lane="fast",
-)
+@worker_task(CLEANUP_DISTRIBUTION_DRIFTS)
 def cleanup_distribution_drifts() -> dict[str, object]:
     """Keep significant drift longer than stable and minor observations."""
     now = datetime.now(UTC)
@@ -252,312 +227,72 @@ def cleanup_distribution_drifts() -> dict[str, object]:
         session.close()
 
 
-def _incident_groups_by_delivery(
-    session: Session, deliveries: list[AlertDelivery]
-) -> tuple[dict[uuid.UUID, set[uuid.UUID | None]], list[uuid.UUID]]:
-    """Each delivery's incident handles (``None`` for an item without one), and their union."""
-    groups_by_delivery: dict[uuid.UUID, set[uuid.UUID | None]] = {}
-    for chunk in chunked([delivery.id for delivery in deliveries]):
-        for delivery_id, group_id in session.execute(
-            select(AlertDeliveryItem.delivery_id, AlertDeliveryItem.correlation_group_id).where(
-                AlertDeliveryItem.delivery_id.in_(chunk)
-            )
-        ):
-            groups_by_delivery.setdefault(delivery_id, set()).add(group_id)
-    all_groups = sorted(
-        {group for groups in groups_by_delivery.values() for group in groups if group is not None}
-    )
-    return groups_by_delivery, all_groups
-
-
-def _superseded_delivery_ids(session: Session, deliveries: list[AlertDelivery]) -> set[uuid.UUID]:
-    """Failed deliveries whose every incident a NEWER delivery to the same destination carries.
-
-    Dispatch re-sends an incident whose rule state was never stamped as notified
-    (``last_notified_at`` NULL), which is how a failed delivery is recovered on
-    the next collection. Auto-retrying the original as well sent the same alert
-    once per copy when the network came back, so only the newest copy of an
-    incident is retried. A row with an item that has no incident handle is never
-    treated as superseded: nothing can prove it was re-sent.
-    """
-    if not deliveries:
-        return set()
-    groups_by_delivery, all_groups = _incident_groups_by_delivery(session, deliveries)
-    latest: dict[tuple[uuid.UUID, uuid.UUID | None], datetime] = {}
-    for group_chunk in chunked(all_groups):
-        for destination_id, group_id, created_at in session.execute(
-            select(
-                AlertDelivery.destination_id,
-                AlertDeliveryItem.correlation_group_id,
-                func.max(AlertDelivery.created_at),
-            )
-            .join(AlertDelivery, AlertDeliveryItem.delivery_id == AlertDelivery.id)
-            .where(AlertDeliveryItem.correlation_group_id.in_(group_chunk))
-            .group_by(AlertDelivery.destination_id, AlertDeliveryItem.correlation_group_id)
-        ):
-            latest[(destination_id, group_id)] = to_utc(created_at)
-    superseded: set[uuid.UUID] = set()
-    for delivery in deliveries:
-        groups = groups_by_delivery.get(delivery.id)
-        if not groups or None in groups:
-            continue
-        created_at = to_utc(delivery.created_at)
-        if all(
-            (newest := latest.get((delivery.destination_id, group))) is not None
-            and newest > created_at
-            for group in groups
-        ):
-            superseded.add(delivery.id)
-    return superseded
-
-
-# The Inbox statuses that stop delivery — dispatch's
-# ``_SUPPRESSING_INBOX_STATUSES``, spelled out here because the worker's dispatch
-# module is heavy to import from the maintenance task.
-_INBOX_SILENCING_STATUSES = ("acknowledged", "resolved", "false_positive", "muted")
-
-
-def _inbox_silenced_delivery_ids(
-    session: Session, deliveries: list[AlertDelivery]
-) -> set[uuid.UUID]:
-    """Failed deliveries whose every incident the operator has since silenced in the Inbox.
-
-    The Inbox lists an incident whose delivery failed, so an operator can
-    acknowledge, resolve, mark false positive or mute it while that failed row
-    still qualifies for auto-retry — and the retry then sent it anyway, after
-    the operator said stop. Dispatch reads these statuses only when it MINTS a
-    delivery. A row with any item that is not silenced (or carries no incident
-    handle) is still retried: it has something the operator has not seen
-    decided.
-    """
-    if not deliveries:
-        return set()
-    groups_by_delivery, all_groups = _incident_groups_by_delivery(session, deliveries)
-    now = datetime.now(UTC)
-    silenced_groups: set[tuple[uuid.UUID, uuid.UUID]] = set()
-    for group_chunk in chunked(all_groups):
-        for state in session.execute(
-            select(AlertCorrelationState).where(
-                AlertCorrelationState.correlation_group_id.in_(group_chunk),
-                AlertCorrelationState.status.in_(_INBOX_SILENCING_STATUSES),
-            )
-        ).scalars():
-            muted_until = optional_to_utc(state.muted_until)
-            # A lapsed timed mute no longer silences anything (dispatch reopens
-            # it on its next pass); an indefinite one (NULL) still does.
-            if state.status == "muted" and muted_until is not None and muted_until <= now:
-                continue
-            silenced_groups.add((state.project_id, state.correlation_group_id))
-    silenced: set[uuid.UUID] = set()
-    for delivery in deliveries:
-        groups = groups_by_delivery.get(delivery.id)
-        if not groups or None in groups:
-            continue
-        if all((delivery.project_id, group) in silenced_groups for group in groups):
-            silenced.add(delivery.id)
-    return silenced
-
-
-@worker_task(
-    name="tripl.worker.tasks.maintenance.requeue_stranded_alert_deliveries",
-    lane="fast",
-)
+@worker_task(REQUEUE_STRANDED_ALERT_DELIVERIES)
 def requeue_stranded_alert_deliveries() -> dict[str, object]:
-    """Re-enqueue stranded `pending` deliveries and auto-retry transient `failed` ones.
+    """Redispatch `pending` deliveries no job is going to send.
 
-    Pending arm: a delivery that is still pending well after creation was
-    never picked up by ``send_alert_delivery`` (the worker died between the
-    outer commit and dispatch, or ``.delay()`` itself failed).
-    We bump a per-delivery attempt counter and re-enqueue; once
-    attempts are exhausted the delivery is marked failed so it stops cycling.
-
-    Failed arm: a delivery that recently failed on a transient network error
-    (``is_transient_send_error`` over the persisted ``error_message``) is sent
-    back to `pending` — keeping its error text — and re-enqueued within the
-    same attempt budget. Ticket channels (Jira/Linear) and disabled
-    destinations are never auto-retried. Pacing: this task runs on a 5-minute
-    schedule (see ``worker/app.py``), each failure refreshes
-    ``updated_at``, and the pending flip makes every requeue single-flight —
-    a blip is retried up to ``MAX_DISPATCH_ATTEMPTS`` times a few minutes
-    apart, then left failed for the manual Retry button, which resets the
-    budget.
+    A job can end without recording an outcome: its final commit failed, it hit
+    the hard time limit, or the supervisor gave up on its lost leases. Each
+    redispatch spends one of ``MAX_DISPATCH_ATTEMPTS``; a row that has none left
+    is marked failed so it stops cycling. A suspended organization's rows wait,
+    spending nothing, until it is active again.
     """
-    from tripl.worker.tasks.alert_digest_send import COMBINABLE_CHANNELS, send_alert_digest
-    from tripl.worker.tasks.alerts import send_alert_delivery
-
     cutoff = datetime.now(UTC) - timedelta(minutes=STRANDED_DELIVERY_MINUTES)
-    retry_cutoff = datetime.now(UTC) - AUTO_RETRY_FAILED_HORIZON
     session = _get_sync_session()
-    requeued: list[str] = []
-    exhausted: list[str] = []
-    auto_retried: list[str] = []
     try:
-        # No ``AlertDestination.enabled`` join here, deliberately, and the
-        # asymmetry with the failed arm below is load-bearing rather than an
-        # oversight to tidy up. A disabled destination must not be sent to
-        # — but that is enforced in the send task, by
-        # ``guards.assert_destination_enabled``, which turns this redispatch
-        # into a `failed` row naming the toggle: visible in the Inbox, where an
-        # alert that did not go out belongs. Filtering it out HERE instead
-        # would leave such a row selected by nothing at all — never
-        # redispatched, never reaching the exhaustion relabel below — sitting
-        # at `pending` for good. The failed arm can filter precisely because
-        # every row it skips is already in a terminal state the operator sees.
-        stranded = (
-            session.execute(
-                select(AlertDelivery).where(
-                    AlertDelivery.status == AlertDeliveryStatus.pending.value,
-                    AlertDelivery.created_at < cutoff,
-                    AlertDelivery.updated_at < cutoff,
-                    # A suspended organization's deliveries wait, un-exhausted,
-                    # for it to be unsuspended (F20 PR14).
-                    in_active_org(AlertDelivery.project_id),
-                )
+        # Rows of a disabled destination are selected too: the send task refuses
+        # them with a `failed` row that names the toggle, while a filter here
+        # would leave them `pending` for good.
+        pending = session.execute(
+            select(AlertDelivery, AlertDestination.type)
+            .join(AlertDestination, AlertDelivery.destination_id == AlertDestination.id)
+            .where(
+                AlertDelivery.status == AlertDeliveryStatus.pending.value,
+                AlertDelivery.created_at < cutoff,
+                AlertDelivery.updated_at < cutoff,
+                in_active_org(AlertDelivery.project_id),
             )
-            .scalars()
-            .all()
-        )
-
-        to_dispatch: list[str] = []
-        for delivery in stranded:
+        ).all()
+        live = with_live_job(session, [delivery for delivery, _type in pending])
+        requeued = exhausted = 0
+        # One flush's members share a destination and a transaction timestamp;
+        # they go back out as the one message they were minted for.
+        digests: dict[tuple[uuid.UUID, datetime], list[uuid.UUID]] = {}
+        for delivery, destination_type in pending:
+            if delivery.id in live:
+                continue
             if delivery.dispatch_attempts >= MAX_DISPATCH_ATTEMPTS:
                 delivery.status = AlertDeliveryStatus.failed.value
-                # Only when nothing better is known: a row the failed arm
-                # below sent back to pending carries its real send error, and
-                # relabeling it "stranded" would erase the actual cause.
+                # A row that waited out a retry already carries its real cause.
                 if delivery.error_message is None:
                     delivery.error_message = (
                         f"Stranded in pending: exhausted {MAX_DISPATCH_ATTEMPTS} "
                         "redispatch attempts without delivery."
                     )
-                exhausted.append(str(delivery.id))
+                exhausted += 1
                 continue
             delivery.dispatch_attempts += 1
-            to_dispatch.append(str(delivery.id))
-
-        recent_failed = (
-            session.execute(
-                select(AlertDelivery)
-                .join(AlertDestination, AlertDelivery.destination_id == AlertDestination.id)
-                .where(
-                    AlertDelivery.status == AlertDeliveryStatus.failed.value,
-                    AlertDelivery.updated_at >= retry_cutoff,
-                    AlertDelivery.dispatch_attempts < MAX_DISPATCH_ATTEMPTS,
-                    # Ticket channels are excluded: a Jira/Linear create is not
-                    # idempotent, and a timeout AFTER the tracker accepted the
-                    # request leaves no external id in the snapshot, so an
-                    # automatic re-run would mint a duplicate ticket per
-                    # attempt. A human pressing Retry can check the tracker
-                    # first; this arm cannot.
-                    AlertDelivery.channel.notin_(
-                        (
-                            AlertDestinationType.jira.value,
-                            AlertDestinationType.linear.value,
-                        )
-                    ),
-                    # A destination the operator disabled mid-incident stays
-                    # silent: auto-retrying rows they watched fail and then
-                    # switched off would re-send through a toggle that says off.
-                    AlertDestination.enabled.is_(True),
-                    in_active_org(AlertDelivery.project_id),
-                )
-            )
-            .scalars()
-            .all()
-        )
-        to_auto_retry: list[str] = []
-        # ``is_transient_send_error`` matches over the persisted error text in
-        # Python, so this filter cannot live in the WHERE clause above.
-        transient_failed = [
-            delivery
-            for delivery in recent_failed
-            if is_transient_send_error(delivery.error_message)
-        ]
-        superseded = _superseded_delivery_ids(session, transient_failed)
-        silenced = _inbox_silenced_delivery_ids(session, transient_failed)
-        for delivery in transient_failed:
-            if delivery.id in superseded or delivery.id in silenced:
-                continue
-            # Flipped to `pending` so exactly one arm owns the row at a time:
-            # a row this tick enqueued no longer matches this arm's WHERE on
-            # the next tick (single-flight), and the manual Retry endpoint —
-            # which accepts only `failed` rows — 409s while an automatic
-            # attempt is queued, closing the operator-vs-reaper double-send
-            # race. If the enqueue below is lost, the stranded arm above is
-            # the backstop, exactly as it is for a manual retry. The error
-            # text is deliberately KEPT (the manual path clears it): until the
-            # queued attempt resolves, the last failure is still the truest
-            # thing known about this row, and the exhaustion relabel above
-            # now leaves an existing message alone.
-            delivery.status = AlertDeliveryStatus.pending.value
-            delivery.dispatch_attempts += 1
-            # This row is going back to a send task, so it has to be claimable
-            # when it gets there (``alerts._claim_delivery``). Both send tasks
-            # release their own lease when an attempt ends, so a `failed` row
-            # should already carry none; clearing it here makes the hand-off
-            # unconditional rather than dependent on that release having run,
-            # and it is always safe because a live attempt holds its row at
-            # `pending` — never at `failed`.
-            delivery.claimed_at = None
-            to_auto_retry.append(str(delivery.id))
-
-        # Persist both arms' attempt-counter bumps and any failed transitions
-        # before enqueueing, so a crash mid-loop can't re-enqueue without
-        # recording it.
-        session.commit()
-
-        # Rows minted by one digest flush share destination and transaction
-        # timestamp. Keep stranded members together rather than flattening
-        # each one into an immediate alert. A lone surviving member still goes
-        # through the digest sender and retains its digest layout.
-        queued = [*to_dispatch, *to_auto_retry]
-        queued_rows = {str(row.id): row for row in [*stranded, *recent_failed]}
-        digest_groups: dict[tuple[uuid.UUID, datetime], list[str]] = {}
-        combinable_destinations = {
-            destination_id
-            for destination_id, destination_type in session.execute(
-                select(AlertDestination.id, AlertDestination.type).where(
-                    AlertDestination.id.in_({row.destination_id for row in queued_rows.values()})
-                )
-            )
-            if destination_type in COMBINABLE_CHANNELS
-        }
-        for delivery_id in queued:
-            row = queued_rows[delivery_id]
-            snapshot = row.payload_snapshot
-            if (
-                row.destination_id in combinable_destinations
-                and isinstance(snapshot, dict)
-                and snapshot.get("digest")
+            requeued += 1
+            if destination_type in COMBINABLE_CHANNELS and (delivery.payload_snapshot or {}).get(
+                "digest"
             ):
-                digest_groups.setdefault((row.destination_id, row.created_at), []).append(
-                    delivery_id
+                digests.setdefault((delivery.destination_id, delivery.created_at), []).append(
+                    delivery.id
                 )
             else:
-                send_alert_delivery.delay(delivery_id)
-        for delivery_ids in digest_groups.values():
-            send_alert_digest.delay(delivery_ids)
-
-        for delivery_id in to_dispatch:
-            requeued.append(delivery_id)
-
-        for delivery_id in to_auto_retry:
-            auto_retried.append(delivery_id)
-
+                queue_delivery(session, delivery.id)
+        for (destination_id, created_at), delivery_ids in digests.items():
+            queue_digest(
+                session, delivery_ids, destination_id=destination_id, created_at=created_at
+            )
+        session.commit()
         logger.info(
-            "Reaper: re-enqueued %d stranded alert deliveries, marked %d exhausted "
-            "(older than %s), auto-retried %d transient failures",
-            len(requeued),
-            len(exhausted),
+            "Reaper: re-enqueued %d stranded alert deliveries, marked %d exhausted (older than %s)",
+            requeued,
+            exhausted,
             cutoff.isoformat(),
-            len(auto_retried),
         )
-        return {
-            "requeued": len(requeued),
-            "exhausted": len(exhausted),
-            "auto_retried": len(auto_retried),
-            "cutoff": cutoff.isoformat(),
-        }
+        return {"requeued": requeued, "exhausted": exhausted, "cutoff": cutoff.isoformat()}
     finally:
         session.close()
 
@@ -628,10 +363,7 @@ def _store_has_rows(session: Session, store: _SweptStore) -> bool:
     return bool(session.scalar(stmt))
 
 
-@worker_task(
-    name="tripl.worker.tasks.maintenance.sweep_orphan_photo_blobs",
-    lane="fast",
-)
+@worker_task(SWEEP_ORPHAN_PHOTO_BLOBS)
 def sweep_orphan_photo_blobs() -> dict[str, object]:
     """Delete photo blobs no ``event_photos`` row references, once they are old.
 

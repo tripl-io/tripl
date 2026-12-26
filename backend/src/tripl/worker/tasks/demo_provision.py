@@ -20,44 +20,35 @@ queued once the demo is ready, replays the rest
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import logging
 import uuid
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
+from tripl.jobs.catalog import FILL_DEMO_HISTORY, SEED_DEMO_PROJECT
 from tripl.middleware.request_id import bound_request_id
 from tripl.services import demo_history_service, demo_service
-from tripl.worker.db import run_with_async_worker_session
+from tripl.worker.db import run_in_worker_session
 from tripl.worker.registry import worker_task
 
 logger = logging.getLogger(__name__)
 
-TASK_NAME = "tripl.worker.tasks.demo_provision.seed_demo_project"
-FILL_TASK_NAME = "tripl.worker.tasks.demo_provision.fill_demo_history"
 
-
-@worker_task(name=TASK_NAME, lane="warehouse")
+@worker_task(SEED_DEMO_PROJECT)
 def seed_demo_project(project_id: str, request_id: str | None = None) -> str:
     """Seed one demo shell; returns ``ready``, ``failed``, ``cancelled`` or ``skipped``.
 
     ``request_id`` is the id of the request that created the shell, bound here
     so the seed's log lines correlate with it.
     """
-    outcome = "skipped"
-
-    async def _run(session: AsyncSession) -> None:
-        nonlocal outcome
-        outcome = await demo_service.finish_demo_provision(session, uuid.UUID(project_id))
-
     with bound_request_id(request_id) if request_id else contextlib.nullcontext():
-        asyncio.run(run_with_async_worker_session(_run))
+        outcome = run_in_worker_session(
+            lambda session: demo_service.finish_demo_provision(session, uuid.UUID(project_id))
+        )
     logger.info("demo.provision.%s project_id=%s", outcome, project_id)
     return outcome
 
 
-@worker_task(name=FILL_TASK_NAME, lane="warehouse")
+@worker_task(FILL_DEMO_HISTORY)
 def fill_demo_history(project_id: str, request_id: str | None = None) -> str:
     """Fill a ready demo's history.
 
@@ -66,15 +57,11 @@ def fill_demo_history(project_id: str, request_id: str | None = None) -> str:
     whatever waits for the worker (:data:`demo_history_service.FILL_SLICE`).
     ``busy``: another task of the same fill holds its lock and goes on.
     """
-    outcome = "skipped"
-
-    async def _run(session: AsyncSession) -> None:
-        nonlocal outcome
-        outcome = await demo_history_service.finish_demo_history(
-            session, uuid.UUID(project_id), budget=demo_history_service.FILL_SLICE
-        )
-
     with bound_request_id(request_id) if request_id else contextlib.nullcontext():
-        asyncio.run(run_with_async_worker_session(_run))
+        outcome = run_in_worker_session(
+            lambda session: demo_history_service.finish_demo_history(
+                session, uuid.UUID(project_id), budget=demo_history_service.FILL_SLICE
+            )
+        )
     logger.info("demo.history_fill.%s project_id=%s", outcome, project_id)
     return outcome

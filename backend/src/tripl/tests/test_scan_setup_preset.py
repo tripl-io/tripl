@@ -280,9 +280,8 @@ class TestPresetApi:
         assert back.json()["properties_column"] is None
 
     async def test_dry_run_draft_accepts_a_preset_without_an_event_type(
-        self, client: AsyncClient, project: dict, data_source: dict, monkeypatch
+        self, client: AsyncClient, project: dict, data_source: dict
     ) -> None:
-        monkeypatch.setattr(dry_run_tasks.dry_run_scan_config_async, "delay", lambda *a: None)
         resp = await client.post(
             f"/api/v1/projects/{project['slug']}/scans/dry-run",
             json={
@@ -506,7 +505,7 @@ class TestPresetRun:
 
 class TestPresetDryRun:
     def test_draft_without_an_event_type_plans_the_preset_type_and_two_fields(
-        self, sync_session_factory, monkeypatch
+        self, sync_session_factory
     ) -> None:
         project_id = uuid.uuid4()
         data_source_id = uuid.uuid4()

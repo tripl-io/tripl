@@ -31,7 +31,7 @@ from tripl.models.schema_drift import SchemaDrift
 from tripl.models.signal_triage import SignalTriage
 from tripl.services import demo_history_service, demo_service
 from tripl.services.demo import noise, pipeline
-from tripl.services.demo.scenario import DemoContext
+from tripl.services.demo.context import DemoContext
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks.metrics.generation import _iter_window_chunks
 

@@ -9,12 +9,11 @@ from __future__ import annotations
 
 import pytest
 
-from tripl.core.analyzers.event_generator import (
-    _NAME_FORMAT_ERROR_BUDGET,
-    _apply_name_format,
-)
+from tripl.core.analyzers.event_plan import _NAME_FORMAT_ERROR_BUDGET, _apply_name_format
 from tripl.core.name_template import NameFormatError
+from tripl.models.scan_config import ScanConfig
 from tripl.worker.tasks._errors import _MAX_CURATED_LEN, user_facing_error
+from tripl.worker.tasks.metrics.metric_rows import _EventNameMemo
 
 GENERIC = "Scan failed due to an internal error."
 
@@ -68,24 +67,17 @@ def test_available_keys_are_capped_so_the_missing_key_survives_truncation() -> N
 
 
 def test_metric_rows_name_format_failure_raises_the_same_curated_error() -> None:
-    """The SECOND caller of ``_apply_name_format``, reached from chunk processing.
-
-    Option 2 (a curated core exception) is what makes this true without the
-    caller opting in — a try/except wrapper at each call site would have to be
-    remembered here too.
-    """
-    from tripl.worker.tasks.metrics.metric_rows import _build_event_name_from_row
+    """The metric collector derives names too, and wraps nothing around the error."""
+    names = _EventNameMemo(
+        ScanConfig(event_name_format="{action}"),
+        reg_index={"screen_name": 0},
+        json_index={},
+        n_reg=1,
+        json_value_names=[],
+    )
 
     with pytest.raises(NameFormatError) as excinfo:
-        _build_event_name_from_row(
-            ["home"],
-            {"screen_name": {"is_json": False, "is_low": True}},
-            {"screen_name": 0},
-            {},
-            1,
-            [],
-            "{action}",
-        )
+        names(["home", 1], {"screen_name": {"is_json": False, "is_low": True}})
 
     assert "action" in str(excinfo.value)
     assert str(excinfo.value).startswith("Scan failed")

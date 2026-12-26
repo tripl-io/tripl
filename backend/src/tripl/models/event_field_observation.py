@@ -8,7 +8,7 @@ import sqlalchemy as sa
 from sqlalchemy import BigInteger, ForeignKey, Index, Integer, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
-from tripl.models.base import Base, TimestampMixin, UtcDateTime, UUIDMixin
+from tripl.models.base import Base, TimestampMixin, UUIDMixin
 
 
 class EventFieldObservation(UUIDMixin, TimestampMixin, Base):
@@ -59,4 +59,4 @@ class EventFieldObservation(UUIDMixin, TimestampMixin, Base):
     distinct_count: Mapped[int] = mapped_column(Integer)
     #: Sum of every value's count; NULL when any count was unknown.
     total_count: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    observed_at: Mapped[datetime] = mapped_column(UtcDateTime())
+    observed_at: Mapped[datetime]

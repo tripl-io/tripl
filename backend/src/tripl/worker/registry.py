@@ -11,19 +11,11 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Literal, NoReturn, ParamSpec, TypeVar, overload
+from typing import Any, NoReturn, Unpack
 
+from tripl.jobs.queue import EnqueuedJob, EnqueueOptions, enqueue_sync
+from tripl.jobs.spec import LaneName, TaskSpec
 from tripl.worker.exceptions import RetryTask
-
-LaneName = Literal["fast", "warehouse"]
-
-P = ParamSpec("P")
-R = TypeVar("R")
-
-DEFAULT_SOFT_TIME_LIMIT = 55 * 60
-DEFAULT_TIME_LIMIT = 60 * 60
-DEFAULT_RETRY_DELAY = 30
-DEFAULT_MAX_RETRIES = 3
 
 
 @dataclass(frozen=True)
@@ -52,19 +44,6 @@ class TaskContext:
 
 
 @dataclass(frozen=True)
-class EnqueuedJob:
-    """Handle returned when a job is enqueued into ``worker_jobs``."""
-
-    job_id: uuid.UUID
-    deduplicated: bool = False
-    raw_id: str | None = None
-
-    @property
-    def id(self) -> str:
-        return self.raw_id if self.raw_id is not None else str(self.job_id)
-
-
-@dataclass(frozen=True)
 class EagerResult:
     """Minimal result handle returned by ``TaskHandle.apply(...)``."""
 
@@ -72,34 +51,26 @@ class EagerResult:
     result: Any
 
 
-@dataclass(frozen=True)
-class TaskSpec:
-    """Static execution policy attached to a registered task."""
-
-    name: str
-    lane: LaneName = "fast"
-    bind: bool = False
-    max_retries: int = DEFAULT_MAX_RETRIES
-    default_retry_delay: float = DEFAULT_RETRY_DELAY
-    autoretry_for: tuple[type[BaseException], ...] = ()
-    retry_backoff: bool | float = False
-    retry_backoff_max: float = 600.0
-    retry_jitter: bool = True
-    soft_time_limit: int = DEFAULT_SOFT_TIME_LIMIT
-    time_limit: int = DEFAULT_TIME_LIMIT
-
-
 class TaskHandle:
     """Wrapper around a registered worker task function.
 
     Calling the handle directly invokes the wrapped function synchronously
     in-process (passing a ``TaskContext`` when ``bind=True``). ``.delay(...)``
-    and ``.apply_async(...)`` enqueue synchronously via ``tripl.worker.queue``.
+    and ``.apply_async(...)`` enqueue synchronously via ``tripl.jobs.queue``.
     """
 
-    def __init__(self, fn: Callable[..., Any], spec: TaskSpec) -> None:
+    def __init__(
+        self,
+        fn: Callable[..., Any],
+        spec: TaskSpec,
+        *,
+        bind: bool = False,
+        autoretry_for: tuple[type[BaseException], ...] = (),
+    ) -> None:
         self.fn = fn
         self.spec = spec
+        self.bind = bind
+        self.autoretry_for = autoretry_for
         self.name = spec.name
         self.__name__ = getattr(fn, "__name__", spec.name)
         self.__doc__ = getattr(fn, "__doc__", None)
@@ -110,7 +81,7 @@ class TaskHandle:
         self.soft_time_limit = spec.soft_time_limit
         self.time_limit = spec.time_limit
         self.lane: LaneName = spec.lane
-        if spec.bind:
+        if bind:
             self.run: Callable[..., Any] = types.MethodType(
                 fn, TaskContext(task_id="inline", retries=0)
             )
@@ -118,14 +89,14 @@ class TaskHandle:
             self.run = fn
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
-        if self.spec.bind:
+        if self.bind:
             ctx = TaskContext(task_id="inline", retries=0)
             return self.fn(ctx, *args, **kwargs)
         return self.fn(*args, **kwargs)
 
     def invoke(self, ctx: TaskContext, *args: Any, **kwargs: Any) -> Any:
         """Run the wrapped task function inside a worker with an explicit context."""
-        if self.spec.bind:
+        if self.bind:
             return self.fn(ctx, *args, **kwargs)
         return self.fn(*args, **kwargs)
 
@@ -145,33 +116,12 @@ class TaskHandle:
         return EagerResult(id=tid, result=res)
 
     def delay(self, *args: Any, **kwargs: Any) -> EnqueuedJob:
-        from tripl.worker.queue import enqueue_sync
-
-        return enqueue_sync(self, *args, kwargs=kwargs or None)
+        return enqueue_sync(self.spec, *args, kwargs=kwargs)
 
     def apply_async(
-        self,
-        args: tuple[Any, ...] | list[Any] = (),
-        kwargs: dict[str, Any] | None = None,
-        *,
-        countdown: float | None = None,
-        run_at: datetime | None = None,
-        organization_id: uuid.UUID | None = None,
-        dedup_key: str | None = None,
-        expires_seconds: int | None = None,
+        self, args: tuple[Any, ...] | list[Any] = (), **options: Unpack[EnqueueOptions]
     ) -> EnqueuedJob:
-        from tripl.worker.queue import enqueue_sync
-
-        return enqueue_sync(
-            self,
-            *args,
-            kwargs=kwargs,
-            countdown=countdown,
-            run_at=run_at,
-            organization_id=organization_id,
-            dedup_key=dedup_key,
-            expires_seconds=expires_seconds,
-        )
+        return enqueue_sync(self.spec, *args, **options)
 
     def __repr__(self) -> str:
         return f"<TaskHandle {self.name!r} lane={self.lane!r}>"
@@ -180,67 +130,17 @@ class TaskHandle:
 TASKS: dict[str, TaskHandle] = {}
 
 
-@overload
 def worker_task(
-    fn: Callable[..., Any],
-    /,
-) -> TaskHandle: ...
-
-
-@overload
-def worker_task(
+    spec: TaskSpec,
     *,
-    name: str,
     bind: bool = False,
-    lane: LaneName = "fast",
-    max_retries: int = DEFAULT_MAX_RETRIES,
-    default_retry_delay: float = DEFAULT_RETRY_DELAY,
     autoretry_for: tuple[type[BaseException], ...] = (),
-    retry_backoff: bool | float = False,
-    retry_backoff_max: float = 600.0,
-    retry_jitter: bool = True,
-    soft_time_limit: int = DEFAULT_SOFT_TIME_LIMIT,
-    time_limit: int = DEFAULT_TIME_LIMIT,
-) -> Callable[[Callable[..., Any]], TaskHandle]: ...
-
-
-def worker_task(
-    fn: Callable[..., Any] | None = None,
-    /,
-    *,
-    name: str | None = None,
-    bind: bool = False,
-    lane: LaneName = "fast",
-    max_retries: int = DEFAULT_MAX_RETRIES,
-    default_retry_delay: float = DEFAULT_RETRY_DELAY,
-    autoretry_for: tuple[type[BaseException], ...] = (),
-    retry_backoff: bool | float = False,
-    retry_backoff_max: float = 600.0,
-    retry_jitter: bool = True,
-    soft_time_limit: int = DEFAULT_SOFT_TIME_LIMIT,
-    time_limit: int = DEFAULT_TIME_LIMIT,
-) -> TaskHandle | Callable[[Callable[..., Any]], TaskHandle]:
-    """Register a synchronous function as a background worker task."""
+) -> Callable[[Callable[..., Any]], TaskHandle]:
+    """Register a synchronous function as the body of the background task ``spec``."""
 
     def _register(func: Callable[..., Any]) -> TaskHandle:
-        task_name = name or f"{func.__module__}.{func.__qualname__}"
-        spec = TaskSpec(
-            name=task_name,
-            lane=lane,
-            bind=bind,
-            max_retries=max_retries,
-            default_retry_delay=default_retry_delay,
-            autoretry_for=tuple(autoretry_for),
-            retry_backoff=retry_backoff,
-            retry_backoff_max=retry_backoff_max,
-            retry_jitter=retry_jitter,
-            soft_time_limit=soft_time_limit,
-            time_limit=time_limit,
-        )
-        handle = TaskHandle(func, spec)
-        TASKS[task_name] = handle
+        handle = TaskHandle(func, spec, bind=bind, autoretry_for=autoretry_for)
+        TASKS[spec.name] = handle
         return handle
 
-    if fn is not None:
-        return _register(fn)
     return _register

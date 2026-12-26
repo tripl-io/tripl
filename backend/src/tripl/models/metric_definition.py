@@ -6,7 +6,6 @@ from datetime import UTC, datetime
 from sqlalchemy import (
     JSON,
     Boolean,
-    DateTime,
     ForeignKey,
     Index,
     Integer,
@@ -158,15 +157,11 @@ class MetricDefinition(UUIDMixin, TimestampMixin, Base):
     )
 
     # --- Collection status (inline for v1; a job table can come later) ---
-    last_collected_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    last_collected_at: Mapped[datetime | None] = mapped_column(nullable=True)
     # Exclusive upper bound of the latest successfully processed collection
     # window. Unlike ``last_collected_at`` this is source-grid progress, so a
     # successful empty warehouse response still advances the scheduler.
-    last_collection_window_to: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    last_collection_window_to: Mapped[datetime | None] = mapped_column(nullable=True)
     last_collection_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
     last_collection_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     # When the newest failure was stamped. Symmetric with ``last_collected_at``,
@@ -175,9 +170,7 @@ class MetricDefinition(UUIDMixin, TimestampMixin, Base):
     # ``TimestampMixin`` sets ``onupdate=func.now()``, so an operator editing a
     # broken metric in order to fix it restarted the very cooldown they were
     # waiting out.
-    last_collection_failed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    last_collection_failed_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
     def mark_collection_error(self, message: str) -> None:
         """Put this metric into the error state — the only way it is entered.

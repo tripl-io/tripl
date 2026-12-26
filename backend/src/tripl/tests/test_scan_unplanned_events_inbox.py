@@ -236,7 +236,7 @@ def test_with_creation_off_no_property_is_minted_for_traffic_the_run_leaves_out(
 def test_with_creation_off_a_group_rule_mints_no_group_event(
     sync_session_factory: sessionmaker[Session],
 ) -> None:
-    """The merge pass is a second way to create an event, and obeys the same setting."""
+    """A group rule names an identity too, and it obeys the same setting."""
     rules = [{"name": "Pages", "conditions": [{"field": "screen", "pattern": "^/"}]}]
     with sync_session_factory() as session:
         project, event_type, fields = _catalog(session)
@@ -678,9 +678,7 @@ def test_a_draft_dry_run_reads_the_setting_the_form_holds(
 
 async def test_the_dry_run_api_stores_the_drafts_setting(
     client: AsyncClient,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(dry_run_tasks.dry_run_scan_config_async, "delay", lambda job_id: None)
     await client.post("/api/v1/projects", json={"name": "Draft", "slug": "draft-api"})
     source = await client.post(
         "/api/v1/data-sources",

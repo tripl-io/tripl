@@ -35,6 +35,7 @@ from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.services import attribution_text
 from tripl.services.attribution_text import format_attribution_line
+from tripl.tests._render_requests import render_request
 from tripl.worker.tasks import alerts_messages
 from tripl.worker.tasks.metrics import alert_payload
 
@@ -246,54 +247,23 @@ def _item(scope_type: str = "event") -> AlertDeliveryItem:
     )
 
 
-def _render(item: AlertDeliveryItem, cache: dict[uuid.UUID, tuple[str, ...]], fmt: str) -> str:
+def _render(item: AlertDeliveryItem, attribution: str, fmt: str) -> str:
     context = alerts_messages._build_item_template_context(
-        item, message_format=fmt, item_context_cache=cache
+        item, message_format=fmt, facts=alerts_messages.ItemFacts(attribution=attribution)
     )
     return context.variables["attribution_line"]
 
 
-def test_the_rendered_item_carries_a_why_line_from_the_cache() -> None:
+def test_the_rendered_item_carries_a_why_line_from_its_facts() -> None:
     item = _item()
     line = format_attribution_line(DROP_ATTRIBUTION, "drop")
-    rendered = _render(item, {item.id: ("", "", line)}, ALERT_MESSAGE_FORMAT_PLAIN)
-    assert rendered == f"\n  why: {line}"
+    assert _render(item, line, ALERT_MESSAGE_FORMAT_PLAIN) == f"\n  why: {line}"
+    assert _render(item, "", ALERT_MESSAGE_FORMAT_PLAIN) == ""
 
 
 def test_the_why_line_is_escaped_per_format() -> None:
-    item = _item()
-    rendered = _render(item, {item.id: ("", "", "a <b> & c")}, ALERT_MESSAGE_FORMAT_TELEGRAM_HTML)
+    rendered = _render(_item(), "a <b> & c", ALERT_MESSAGE_FORMAT_TELEGRAM_HTML)
     assert "&lt;b&gt; &amp; c" in rendered
-
-
-def test_a_legacy_two_tuple_cache_entry_renders_no_why_line() -> None:
-    item = _item()
-    assert _render(item, {item.id: ("▁▂", "os=ios -90%")}, "plain") == ""
-
-
-def test_the_item_attribution_is_loaded_once_and_cached(monkeypatch: pytest.MonkeyPatch) -> None:
-    item = _item()
-    calls: list[dict[str, Any]] = []
-
-    def fake_line(session: object, **kwargs: Any) -> str:
-        calls.append(kwargs)
-        return "90% of the drop comes from os = ios (−90 of −100)"
-
-    monkeypatch.setattr(alerts_messages, "attribution_line_for_scope", fake_line)
-    monkeypatch.setattr(alerts_messages, "build_alert_item_context", lambda *a, **k: ("", ""))
-    session = cast(Session, SimpleNamespace(no_autoflush=_NullContext()))
-    cache: dict[uuid.UUID, tuple[str, ...]] = {}
-    for fmt in ("plain", "slack_mrkdwn"):
-        alerts_messages._build_item_template_context(
-            item,
-            message_format=fmt,
-            session=session,
-            scan_config_id=uuid.uuid4(),
-            item_context_cache=cache,
-        )
-    assert len(calls) == 1
-    assert calls[0]["direction"] == "drop"
-    assert cache[item.id][2].startswith("90% of the drop")
 
 
 def test_non_volume_scopes_never_query_an_attribution(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -336,7 +306,6 @@ def test_the_ai_prompt_receives_the_attribution(monkeypatch: pytest.MonkeyPatch)
         captured["user_prompt"] = user_prompt
         return "explained"
 
-    monkeypatch.setattr("tripl.services.llm_service.is_enabled", lambda: True)
     monkeypatch.setattr("tripl.services.llm_service.complete", fake_complete)
     delivery = AlertDelivery(
         project_id=uuid.uuid4(),
@@ -349,10 +318,7 @@ def test_the_ai_prompt_receives_the_attribution(monkeypatch: pytest.MonkeyPatch)
     delivery.items = [item]
     line = format_attribution_line(DROP_ATTRIBUTION, "drop")
     result = alerts_messages._build_ai_explanation(
-        delivery,
-        scan_name="main",
-        project_name="AI",
-        item_context_cache={item.id: ("", "", line)},
+        render_request(delivery, facts={item.id: alerts_messages.ItemFacts(attribution=line)})
     )
     assert result == "explained"
     assert f"attribution: {line}" in captured["user_prompt"]

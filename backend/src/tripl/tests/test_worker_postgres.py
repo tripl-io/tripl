@@ -29,6 +29,9 @@ from sqlalchemy import create_engine, delete, func, select, text
 from sqlalchemy.engine import Connection, make_url
 from sqlalchemy.orm import Session, sessionmaker
 
+from tripl.jobs.queue import enqueue_in_tx_sync
+from tripl.jobs.schedules import IntervalSchedule, ScheduleEntry
+from tripl.jobs.spec import TaskSpec
 from tripl.models.worker_queue import (
     JOB_STATUS_FAILED,
     JOB_STATUS_QUEUED,
@@ -40,9 +43,7 @@ from tripl.models.worker_queue import (
     WorkerScheduleRow,
 )
 from tripl.worker.exceptions import DeferTask, SoftTimeLimitExceeded
-from tripl.worker.queue import enqueue_in_tx_sync
 from tripl.worker.registry import TASKS, worker_task
-from tripl.worker.schedules import IntervalSchedule, ScheduleEntry
 from tripl.worker.supervisor import (
     SupervisorConfig,
     WorkerSupervisor,
@@ -174,18 +175,20 @@ def pg_factory(pg_schema: str) -> Iterator[sessionmaker[Session]]:
         engine.dispose()
 
 
-@worker_task(name="tripl.tests.pg.ok", lane="fast", max_retries=0)
+@worker_task(TaskSpec(name="tripl.tests.pg.ok", lane="fast", max_retries=0))
 def _pg_ok_task(value: str) -> str:
     return value
 
 
-@worker_task(name="tripl.tests.pg.wh", lane="warehouse", max_retries=0)
+@worker_task(TaskSpec(name="tripl.tests.pg.wh", lane="warehouse", max_retries=0))
 def _pg_wh_task(value: str) -> str:
     return value
 
 
 @worker_task(
-    name="tripl.tests.pg.sleep", lane="fast", max_retries=0, soft_time_limit=1, time_limit=2
+    TaskSpec(
+        name="tripl.tests.pg.sleep", lane="fast", max_retries=0, soft_time_limit=1, time_limit=2
+    )
 )
 def _pg_sleep_task() -> str:
     deadline = time.monotonic() + 30.0
@@ -198,7 +201,9 @@ def _pg_sleep_task() -> str:
 
 
 @worker_task(
-    name="tripl.tests.pg.soft", lane="fast", max_retries=0, soft_time_limit=1, time_limit=5
+    TaskSpec(
+        name="tripl.tests.pg.soft", lane="fast", max_retries=0, soft_time_limit=1, time_limit=5
+    )
 )
 def _pg_soft_task(marker_path: str) -> str:
     try:
@@ -209,7 +214,7 @@ def _pg_soft_task(marker_path: str) -> str:
     return "unexpected"
 
 
-@worker_task(name="tripl.tests.pg.defer", lane="fast", max_retries=0)
+@worker_task(TaskSpec(name="tripl.tests.pg.defer", lane="fast", max_retries=0))
 def _pg_defer_task(seconds: int) -> None:
     raise DeferTask(datetime.now(UTC) + timedelta(seconds=seconds), reason="busy lease")
 
@@ -222,13 +227,13 @@ def test_transactional_enqueue_rollback_and_listen_notify(
         listener.execute("LISTEN tripl_worker_jobs")
 
         with pg_factory() as session:
-            rb_job = enqueue_in_tx_sync(session, _pg_ok_task, "rolled-back")
+            rb_job = enqueue_in_tx_sync(session, _pg_ok_task.spec, "rolled-back")
             session.rollback()
         with pg_factory() as session:
             assert session.get(WorkerJob, rb_job.job_id) is None
 
         with pg_factory() as session:
-            ok_job = enqueue_in_tx_sync(session, _pg_ok_task, "committed")
+            ok_job = enqueue_in_tx_sync(session, _pg_ok_task.spec, "committed")
             with pg_factory() as other:
                 assert other.get(WorkerJob, ok_job.job_id) is None
             session.commit()
@@ -246,7 +251,7 @@ def test_concurrent_skip_locked_claims_never_duplicate(
 ) -> None:
     with pg_factory() as session:
         for i in range(6):
-            enqueue_in_tx_sync(session, _pg_ok_task, f"item-{i}")
+            enqueue_in_tx_sync(session, _pg_ok_task.spec, f"item-{i}")
         session.commit()
 
     claimed_ids: list[uuid.UUID] = []
@@ -285,10 +290,9 @@ def test_concurrent_schedulers_enqueue_once(pg_factory: sessionmaker[Session]) -
     now = datetime.now(UTC)
     entry = ScheduleEntry(
         name="pg-test-tick",
-        task=_pg_ok_task.name,
+        task=_pg_ok_task.spec,
         schedule=IntervalSchedule(every_seconds=60),
         expires_seconds=60,
-        catchup="skip",
     )
     schedules = {entry.name: entry}
     with pg_factory() as session:
@@ -326,9 +330,9 @@ def test_soft_and_hard_time_limits_and_defer(
 ) -> None:
     marker = tmp_path / "soft.txt"
     with pg_factory() as session:
-        soft_job = enqueue_in_tx_sync(session, _pg_soft_task, str(marker))
-        hard_job = enqueue_in_tx_sync(session, _pg_sleep_task)
-        defer_job = enqueue_in_tx_sync(session, _pg_defer_task, 120)
+        soft_job = enqueue_in_tx_sync(session, _pg_soft_task.spec, str(marker))
+        hard_job = enqueue_in_tx_sync(session, _pg_sleep_task.spec)
+        defer_job = enqueue_in_tx_sync(session, _pg_defer_task.spec, 120)
         session.commit()
 
     sup = WorkerSupervisor(
@@ -371,7 +375,7 @@ def test_crash_recovery_and_lease_fencing_with_max_retries_zero(
     pg_schema: str, pg_factory: sessionmaker[Session]
 ) -> None:
     with pg_factory() as session:
-        job = enqueue_in_tx_sync(session, _pg_ok_task, "recover-me")
+        job = enqueue_in_tx_sync(session, _pg_ok_task.spec, "recover-me")
         session.commit()
 
     now = datetime.now(UTC)
@@ -443,10 +447,10 @@ def test_per_org_warehouse_cap_and_fast_lane_isolation(
     org_a = uuid.uuid4()
     org_b = uuid.uuid4()
     with pg_factory() as session:
-        enqueue_in_tx_sync(session, _pg_wh_task, "a1", organization_id=org_a)
-        enqueue_in_tx_sync(session, _pg_wh_task, "a2", organization_id=org_a)
-        enqueue_in_tx_sync(session, _pg_wh_task, "b1", organization_id=org_b)
-        enqueue_in_tx_sync(session, _pg_ok_task, "f1")
+        enqueue_in_tx_sync(session, _pg_wh_task.spec, "a1", organization_id=org_a)
+        enqueue_in_tx_sync(session, _pg_wh_task.spec, "a2", organization_id=org_a)
+        enqueue_in_tx_sync(session, _pg_wh_task.spec, "b1", organization_id=org_b)
+        enqueue_in_tx_sync(session, _pg_ok_task.spec, "f1")
         session.commit()
     now = datetime.now(UTC)
 
@@ -501,9 +505,9 @@ def test_locked_org_backlog_does_not_starve_other_orgs(
     org_b = uuid.uuid4()
     with pg_factory() as session:
         for i in range(30):
-            enqueue_in_tx_sync(session, _pg_wh_task, f"a{i}", organization_id=org_a)
+            enqueue_in_tx_sync(session, _pg_wh_task.spec, f"a{i}", organization_id=org_a)
         session.commit()
-        enqueue_in_tx_sync(session, _pg_wh_task, "b1", organization_id=org_b)
+        enqueue_in_tx_sync(session, _pg_wh_task.spec, "b1", organization_id=org_b)
         session.commit()
 
     with pg_factory() as other_replica, pg_factory() as session:

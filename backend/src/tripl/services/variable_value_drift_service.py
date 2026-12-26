@@ -1,8 +1,7 @@
 """Read/action helpers for VariableValueDrift records.
 
-Mirrors ``schema_drift_service``: the same read-time retention and "active"
-rule (``core.drift_activity``), and an accept action that mutates the plan (the
-variable's documented values) rather than just resolving the row.
+An ``accept`` changes the plan (the variable's documented values) as well as
+resolving the row.
 """
 
 from __future__ import annotations
@@ -25,6 +24,7 @@ from tripl.schemas.variable_value_drift import (
     VariableValueDriftResponse,
 )
 from tripl.services._allowed_values import merge_allowed_values
+from tripl.services._drift_triage import apply_triage
 from tripl.services.project_lookup import resolve_project_id
 from tripl.services.search_service import reindex_project_branch
 
@@ -115,41 +115,13 @@ async def apply_drift_action(
         raise HTTPException(status_code=404, detail="Value drift not found")
 
     drift, variable = row
-    now = datetime.now(UTC)
-    plan_changed = False
     if data.action == "accept":
         await _apply_acceptance_to_plan(session, drift=drift, variable=variable, scope=data.scope)
-        plan_changed = True
-        drift.status = "accepted"
-        drift.resolved_at = now
-        drift.resolved_by = user.id
-        drift.snoozed_until = None
-    elif data.action == "snooze":
-        drift.status = "snoozed"
-        drift.snoozed_until = data.snoozed_until
-        drift.resolved_at = None
-        drift.resolved_by = user.id
-    elif data.action == "false_positive":
-        drift.status = "false_positive"
-        drift.resolved_at = now
-        drift.resolved_by = user.id
-        drift.snoozed_until = None
-    elif data.action == "reopen":
-        drift.status = "open"
-        drift.resolved_at = None
-        drift.resolved_by = None
-        drift.snoozed_until = None
-    else:
-        raise HTTPException(status_code=422, detail="Unsupported value drift action")
-
-    if data.action == "reopen":
-        drift.resolution_note = None
-    elif "note" in data.model_fields_set:
-        drift.resolution_note = data.note
+    apply_triage(drift, data, user)
     await session.commit()
     await session.refresh(drift)
 
-    if plan_changed:
+    if data.action == "accept":
         await reindex_project_branch(
             session,
             project_id=project_id,

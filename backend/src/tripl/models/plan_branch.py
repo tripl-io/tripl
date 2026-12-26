@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, cast
 from sqlalchemy import (
     JSON,
     Boolean,
-    DateTime,
     ForeignKey,
     Index,
     String,
@@ -105,7 +104,7 @@ class PlanBranch(UUIDMixin, TimestampMixin, Base):
     origin_ids_complete: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default="false", nullable=False
     )
-    merged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    merged_at: Mapped[datetime | None] = mapped_column(nullable=True)
     merged_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,

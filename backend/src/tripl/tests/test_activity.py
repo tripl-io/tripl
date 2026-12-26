@@ -454,7 +454,7 @@ async def test_activity_feed_collapses_one_incident_into_one_rail_item(client: A
 
     assert len(anomaly_items) == 1, anomaly_items
     # The surviving rail item is the parent project_total, not the child scope.
-    assert anomaly_items[0]["title"] == "Spike on Incident Rail total"
+    assert anomaly_items[0]["title"] == "Spike on Project total"
     assert "/monitoring/project-total/" in anomaly_items[0]["target_path"]
 
 

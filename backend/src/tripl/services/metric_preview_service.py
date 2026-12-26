@@ -79,6 +79,7 @@ from tripl.schemas.metric_definition import (
     MetricPreviewResponse,
     MetricSeriesPreviewRequest,
 )
+from tripl.services.data_source_scope import load_project_data_source
 from tripl.services.fact_table_service import get_fact_table
 from tripl.services.project_lookup import resolve_project_id
 from tripl.services.warehouse_failure import (
@@ -438,10 +439,6 @@ async def preview_sql_metric(
     # Reuses the worker's bucket/value coercion so preview points match what a
     # collection would store. Imported lazily to keep the worker stack
     # out of module import (mirrors metric_definition_service).
-    # Function-local for the same reason ``get_saved_fact_metric_sql`` imports
-    # ``_fact_collection_group`` that way: this module is the light preview layer
-    # and must not pull the whole catalog service into its module import graph.
-    from tripl.services.metric_definition_service import load_project_data_source
     from tripl.worker.tasks.metrics.metric_collect import (
         SQL_VALUE_COLUMN,
         _coerce_bucket,
@@ -564,7 +561,6 @@ async def preview_fact_operand(
     """
     # Imported lazily so the worker stack stays out of module import (same
     # reason ``preview_sql_metric`` defers its import of the collector helpers).
-    from tripl.services.metric_definition_service import load_project_data_source
     from tripl.worker.tasks._errors import ScanError
     from tripl.worker.tasks.metrics._fact_conditions import (
         _fact_operand_measure,
@@ -704,7 +700,6 @@ async def _preview_fact_series(
     session: AsyncSession, slug: str, project_id: uuid.UUID, data: FactMetricDefinition
 ) -> MetricPreviewResponse:
     """Dry-run a ``fact`` draft: one bucketed aggregate per operand, then compose."""
-    from tripl.services.metric_definition_service import load_project_data_source
     from tripl.worker.analyzers.metric_composition import evaluate_composition
     from tripl.worker.tasks._errors import ScanError
     from tripl.worker.tasks.metrics._fact_conditions import (
@@ -867,10 +862,7 @@ async def _preview_event_composition_series(
     warehouse except the distinct-user denominator of ``per_distinct_user``,
     which is the collector's own query over the same bounded window.
     """
-    from tripl.services.metric_definition_service import (
-        _verify_composition_refs,
-        load_project_data_source,
-    )
+    from tripl.services.metric_definition_service import _verify_composition_refs
     from tripl.worker.analyzers.metric_composition import evaluate_composition
     from tripl.worker.tasks._errors import ScanError
     from tripl.worker.tasks.metrics.metric_collect import DEFAULT_USER_ID_COLUMN

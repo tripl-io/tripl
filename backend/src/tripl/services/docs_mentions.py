@@ -95,7 +95,6 @@ async def announce(
         recipients = await readers_among(session, doc.id, members)
         if not recipients:
             return
-        scope = "project" if doc.project_id is not None else "organization"
         who = await notification_announce.actor_label(session, actor.id)
         await notification_service.notify(
             session,
@@ -104,7 +103,7 @@ async def announce(
             entity_type=DOC_ENTITY,
             entity_id=doc.id,
             title=f"{who} mentioned you in {doc.title or doc.path}",
-            url=await project_link(session, project.id, f"/docs/{scope}/{doc.path}"),
+            url=await project_link(session, project.id, f"/docs/{doc.scope}/{doc.path}"),
             body=excerpt(rewrite_links_as_text(_body_of(doc.content))),
             actor_user_id=actor.id,
             user_ids=sorted(recipients, key=str),

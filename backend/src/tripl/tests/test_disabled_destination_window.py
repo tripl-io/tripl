@@ -32,7 +32,7 @@ issued on the TASK'S OWN session, as a Core UPDATE with
   the ``AlertDestination`` instance the task is holding still reading
   ``enabled=True`` while the row behind it reads disabled, which is exactly what
   a ``PATCH /alert-destinations/{id}`` committed on another connection leaves
-  behind — worker sessions are ``expire_on_commit=False`` (worker/db.py), so
+  behind — worker sessions are ``expire_on_commit=False`` (jobs/db.py), so
   nothing in these tasks would notice on its own. That staleness is the whole
   reason the second check has to RE-READ; re-calling
   ``assert_destination_enabled`` on the instance already in hand would return
@@ -43,10 +43,11 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 from sqlalchemy import update
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session, object_session, sessionmaker
 
 # Imported first, and for its side effect — the same import-order note
 # test_alert_message_content.py carries: celery_app's bottom-of-file registration is
@@ -151,14 +152,16 @@ def test_a_destination_switched_off_during_the_render_is_not_posted_to(
     original_render = messages_module._render_delivery_message
     flipped: list[bool] = []
 
-    def render_and_switch_off(delivery: AlertDelivery, **kwargs: object) -> tuple[str, str]:
+    def render_and_switch_off(
+        request: messages_module.RenderRequest, message_format: str, **kwargs: Any
+    ) -> str:
         """Render exactly as production does, with the toggle moving mid-render."""
         if not flipped:
-            session = kwargs["session"]
-            assert isinstance(session, Session), "the render lost its session"
+            session = object_session(request.delivery)
+            assert session is not None
             _switch_off_from_inside(session, destination_id)
             flipped.append(True)
-        return original_render(delivery, **kwargs)  # type: ignore[arg-type]
+        return original_render(request, message_format, **kwargs)
 
     monkeypatch.setattr("tripl.outbound.http.post_json", telegram_post_json)
     monkeypatch.setattr(alerts_module, "_render_delivery_message", render_and_switch_off)
@@ -280,13 +283,15 @@ def test_a_digest_group_whose_destination_went_off_mid_batch_is_not_posted_to(
     original_render = messages_module._render_delivery_message
     flipped: list[bool] = []
 
-    def render_and_switch_off(delivery: AlertDelivery, **kwargs: object) -> tuple[str, str]:
+    def render_and_switch_off(
+        request: messages_module.RenderRequest, message_format: str, **kwargs: Any
+    ) -> str:
         if not flipped:
-            session = kwargs["session"]
-            assert isinstance(session, Session), "the render lost its session"
+            session = object_session(request.delivery)
+            assert session is not None
             _switch_off_from_inside(session, destination_id)
             flipped.append(True)
-        return original_render(delivery, **kwargs)  # type: ignore[arg-type]
+        return original_render(request, message_format, **kwargs)
 
     # Patched on the module rather than on the task's globals because
     # ``send_alert_digest`` imports the renderer lazily, inside the function, to

@@ -26,6 +26,7 @@ from tripl.models.event_photo import EventPhoto
 from tripl.models.incident_summary import IncidentSummary
 from tripl.models.organization import Organization
 from tripl.models.project import Project
+from tripl.models.scan_config import ScanConfig
 from tripl.models.search_document import SearchDocument
 from tripl.schemas.activity import ActivityItemResponse
 from tripl.services import activity_service, event_photo_service
@@ -40,7 +41,11 @@ from tripl.services.project_links import (
 )
 from tripl.tests._members import add_org_member
 from tripl.tests.conftest import TestSessionLocal
-from tripl.worker.tasks.alerts_messages import _build_email_subject, _render_delivery_message
+from tripl.worker.tasks.alerts_messages import (
+    _build_email_subject,
+    _render_delivery_message,
+    build_render_request,
+)
 from tripl.worker.tasks.metrics.urls import _build_alert_audit_url
 from tripl.worker.tasks.notification_producers import _url_forms
 
@@ -142,14 +147,15 @@ def test_a_delivered_alert_and_its_email_subject_render_org_slug(sync_session: S
         matched_count=0,
     )
     delivery.items = []
-    message, _format = _render_delivery_message(
+    request = build_render_request(
+        sync_session,
         delivery,
         destination=destination,
         rule=rule,
-        scan_name="Scan",
+        scan_config=ScanConfig(id=delivery.scan_config_id, name="Scan"),
         project=project,
-        session=sync_session,
     )
+    message = _render_delivery_message(request, request.message_format)
     assert message == f"{ACME}/web"
 
     # The subject builder takes no session: it reads the project's own.

@@ -170,7 +170,7 @@ export function useIsPlatformAdmin(): boolean {
  *
  * Mirrors the backend's pair of gates on `PATCH /projects/{slug}` and the demo
  * reset/delete routes: `EditorUserDep` (an editing project role) AND
- * `_is_project_manager` (project role owner, i.e. an owner or admin of the
+ * `is_member_manager` (project role owner, i.e. an owner or admin of the
  * organization, or the user who created the project). The editor half is the
  * project's `can_mutate` / `my_role`: a creator who is a viewer of the project
  * manages nothing.

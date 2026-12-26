@@ -1,27 +1,21 @@
 """Which data sources a project may point at — one rule, every door.
 
-Four request doors ask this question: a ``sql`` metric's save and preview
-(``metric_definition_service.load_project_data_source``) and a fact table's save
-and preview (``fact_table_service._verify_data_source`` and
-``fact_table_introspection_service._load_project_data_source``). Until this
-module they answered it differently — the metric doors asked who OWNS the
-source, the fact-table doors asked whether a ``ScanConfig`` binds it to this
-project — and a user in the fact-table wizard could meet both verdicts for one
-id inside a single flow.
+Every request that names or opens a data source for a metric or a fact table
+goes through :func:`load_project_data_source`; the collector re-applies the same
+predicate to stored ids.
 
-OWNERSHIP is the rule that survived, because the binding rule is unworkable on
-the metric doors: a ``sql`` metric needs no scan at all (``check_metric_
-definitions_due`` selects active metrics with no ``ScanConfig`` join), creating
-a scan config is org-admin-only so there is no way for an owner to bless a
-metrics-only warehouse, and the check re-runs on every definition update — so a
-colour-only PATCH would 404 because the form resends the stored data source with
-it. What ownership costs the fact-table doors is written down in
+The rule is OWNERSHIP, not "a ``ScanConfig`` binds it to this project": a ``sql``
+metric needs no scan at all, creating a scan config is org-admin-only so an owner
+could not bless a metrics-only warehouse, and the check re-runs on every
+definition update, so a binding rule would 404 a colour-only PATCH that resends
+the stored data source. What ownership lets through is written down in
 :func:`data_source_out_of_project_scope`.
 """
 
 import uuid
 from collections.abc import Collection
 
+from fastapi import HTTPException
 from sqlalchemy import ColumnElement, and_, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,7 +23,7 @@ from tripl.models.data_source import DataSource
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 
-# The one sentence all four doors refuse with, at one status (404). It names the
+# The one sentence every door refuses with, at one status (404). It names the
 # real cause instead of claiming the row is missing: the older "Data source not
 # found" was justified as anti-enumeration, but ``GET /api/v1/data-sources``
 # hands every authenticated user the whole workspace inventory (id, name,
@@ -120,6 +114,26 @@ async def scanning_project_ids_for(
         select(ScanConfig.project_id).where(ScanConfig.data_source_id == data_source.id)
     )
     return set(rows.scalars().all())
+
+
+async def load_project_data_source(
+    session: AsyncSession, project_id: uuid.UUID, data_source_id: uuid.UUID
+) -> DataSource:
+    """The data source, or a 404 when it is missing or another project's.
+
+    A data source id selects the warehouse CREDENTIAL the project's SQL runs
+    under, and a saved metric then runs it unattended on every catalog tick, so
+    the id is never resolved without the project.
+    """
+    data_source = await session.get(DataSource, data_source_id)
+    if data_source is None or data_source_out_of_project_scope(
+        data_source,
+        project_id=project_id,
+        project_organization_id=await project_organization_id(session, project_id),
+        scanning_project_ids=await scanning_project_ids_for(session, data_source),
+    ):
+        raise HTTPException(status_code=404, detail=DATA_SOURCE_NOT_AVAILABLE)
+    return data_source
 
 
 def usable_by_project_clause(

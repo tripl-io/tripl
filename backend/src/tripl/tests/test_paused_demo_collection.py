@@ -57,7 +57,6 @@ def _pending_job_count(session: Session, scan_config_id: uuid.UUID) -> int:
 
 def test_check_metrics_due_skips_a_paused_demo_and_resumes_on_access(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     """The whole demo-pause behaviour in one run: silent while paused, live on access.
 
@@ -75,7 +74,7 @@ def test_check_metrics_due_skips_a_paused_demo_and_resumes_on_access(
             last_accessed=now - _IDLE - timedelta(hours=1),
         )
 
-    result, dispatched = _run_dispatcher(monkeypatch)
+    result, dispatched = _run_dispatcher()
 
     assert result == {"checked": 1, "dispatched": 0}
     assert dispatched == []
@@ -90,7 +89,7 @@ def test_check_metrics_due_skips_a_paused_demo_and_resumes_on_access(
         project.demo_last_accessed_at = datetime.now(UTC)
         session.commit()
 
-    result2, dispatched2 = _run_dispatcher(monkeypatch)
+    result2, dispatched2 = _run_dispatcher()
 
     assert result2 == {"checked": 1, "dispatched": 1}
     assert [config_id for config_id, _job_id in dispatched2] == [str(seeded.scan_config_id)]
@@ -100,7 +99,6 @@ def test_check_metrics_due_skips_a_paused_demo_and_resumes_on_access(
 
 def test_a_real_project_is_never_gated_by_demo_activity(
     sync_session_factory: sessionmaker[Session],
-    monkeypatch: MonkeyPatch,
 ) -> None:
     """A non-demo project carries no demo stamps at all and must still collect.
 
@@ -116,7 +114,7 @@ def test_a_real_project_is_never_gated_by_demo_activity(
         assert project is not None
         assert project.demo_last_accessed_at is None and project.demo_seeded_at is None
 
-    result, dispatched = _run_dispatcher(monkeypatch)
+    result, dispatched = _run_dispatcher()
 
     assert result == {"checked": 1, "dispatched": 1}
     assert len(dispatched) == 1
@@ -150,7 +148,7 @@ def test_a_paused_demo_is_skipped_before_its_cooldown_history_is_read(
             last_accessed=now - _IDLE - timedelta(hours=1),
         )
 
-    _paused_result, paused_dispatched = _run_dispatcher(monkeypatch)
+    _paused_result, paused_dispatched = _run_dispatcher()
     assert paused_dispatched == []
     assert measured == [], "a paused demo must not pay for the cooldown's job read"
 
@@ -160,7 +158,7 @@ def test_a_paused_demo_is_skipped_before_its_cooldown_history_is_read(
         project.demo_last_accessed_at = datetime.now(UTC)
         session.commit()
 
-    _active_result, active_dispatched = _run_dispatcher(monkeypatch)
+    _active_result, active_dispatched = _run_dispatcher()
     assert len(active_dispatched) == 1
     assert measured == [seeded.scan_config_id], "an active demo is still cooldown-checked"
 
@@ -196,8 +194,6 @@ _NOW = datetime(2026, 9, 18, 12, 0, tzinfo=UTC)
         (_NOW - timedelta(days=30), _NOW - timedelta(minutes=1), False, "old seed, fresh access"),
         # No evidence of activity at all — in production a demo still seeding.
         (None, None, True, "neither stamp"),
-        # SQLite drops tzinfo on read where Postgres keeps it; both must compare.
-        (None, (_NOW - timedelta(minutes=1)).replace(tzinfo=None), False, "naive access"),
     ],
 )
 def test_is_demo_paused_reads_the_demos_activity(

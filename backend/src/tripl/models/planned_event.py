@@ -6,7 +6,7 @@ from datetime import datetime
 from sqlalchemy import CheckConstraint, ForeignKey, Index, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from tripl.models.base import Base, TimestampMixin, UtcDateTime, UUIDMixin
+from tripl.models.base import Base, TimestampMixin, UUIDMixin
 
 PLANNED_EVENT_SOURCE_MANUAL = "manual"
 PLANNED_EVENT_SOURCE_HOLIDAY = "holiday"
@@ -50,8 +50,8 @@ class PlannedEvent(UUIDMixin, TimestampMixin, Base):
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
     label: Mapped[str] = mapped_column(String(200))
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
-    starts_at: Mapped[datetime] = mapped_column(UtcDateTime())
-    ends_at: Mapped[datetime] = mapped_column(UtcDateTime())
+    starts_at: Mapped[datetime]
+    ends_at: Mapped[datetime]
     direction: Mapped[str | None] = mapped_column(String(8), nullable=True)
     scope_type: Mapped[str | None] = mapped_column(String(16), nullable=True)
     scope_ref: Mapped[str | None] = mapped_column(String(120), nullable=True)

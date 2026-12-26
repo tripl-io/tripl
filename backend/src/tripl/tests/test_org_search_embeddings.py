@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import socket
+import urllib.request
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import replace
@@ -35,6 +36,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from tripl import crypto
 from tripl.config import settings
+from tripl.jobs.db import set_worker_session_factory
 from tripl.middleware import org_context
 from tripl.middleware.org_context import OrgRef, bound_org
 from tripl.models.app_setting import SERVICE_SETTINGS_KEY, AppSetting
@@ -50,7 +52,6 @@ from tripl.services.embedding_service import embedding_provenance
 from tripl.tests._org_settings import _move_to_org, _new_client, _register
 from tripl.tests._tenancy import use_multi_tenant
 from tripl.tests.conftest import TestSessionLocal
-from tripl.worker.db import set_worker_session_factory
 from tripl.worker.tasks import search as search_tasks
 
 API = "/api/v1"
@@ -181,12 +182,7 @@ def test_a_private_org_endpoint_is_refused_at_use_time(monkeypatch: pytest.Monke
 
     monkeypatch.setattr(socket, "getaddrinfo", rebound)
     called: list[object] = []
-    monkeypatch.setattr(
-        embedding_service.urllib.request, "urlopen", lambda *a, **k: called.append(a)
-    )
-    monkeypatch.setattr(
-        embedding_service.NO_REDIRECT_OPENER, "open", lambda *a, **k: called.append(a)
-    )
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", lambda *a, **k: called.append(a))
     assert embedding_service.embed_texts(["hello"], config=config) == []
     assert called == []
 
@@ -227,8 +223,7 @@ def test_an_org_endpoint_never_follows_a_redirect(monkeypatch: pytest.MonkeyPatc
         raise AssertionError("an organization's endpoint went through urllib")
 
     monkeypatch.setattr(safe_http, "send_pinned", send_pinned)
-    monkeypatch.setattr(embedding_service.NO_REDIRECT_OPENER, "open", plain)
-    monkeypatch.setattr(embedding_service.urllib.request, "urlopen", plain)
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", plain)
     assert embedding_service.embed_texts(["hello"], config=config) == [[0.01] * 4]
     assert via_pinned == [f"{ALPHA_URL}/embeddings"]
 
@@ -254,12 +249,7 @@ def test_a_malformed_endpoint_never_raises_out_of_the_client(
         embedding_host_guard=False,
     )
     called: list[object] = []
-    monkeypatch.setattr(
-        embedding_service.urllib.request, "urlopen", lambda *a, **k: called.append(a)
-    )
-    monkeypatch.setattr(
-        embedding_service.NO_REDIRECT_OPENER, "open", lambda *a, **k: called.append(a)
-    )
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", lambda *a, **k: called.append(a))
     assert embedding_service.embed_texts(["hello"], config=config) == []
     assert embedding_service.probe_embedding_dimensions(config) is not None
     assert called == []

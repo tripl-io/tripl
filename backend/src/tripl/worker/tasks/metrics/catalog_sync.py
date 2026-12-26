@@ -279,7 +279,7 @@ def _unfilled_json_path_candidates(
     and this query is project/branch-scoped with no config in it. Retiring a
     variable on its first observation anywhere therefore stranded every context
     minted after it: a new event on the path, an existing event that later gained
-    the field or the token, a context ``delete_variable_contexts_for_event_type``
+    the field or the token, a context ``sync_variable_contexts``
     dropped and a later run re-created, and a sibling config's events whenever
     another config sampled the shared path first. Each was written with
     ``observed_count=0`` and could never be asked about again — the production
@@ -428,8 +428,8 @@ def _rotating_window(
     The ordinal is the window end floored to the config's SCHEDULED INTERVAL,
     which is the only quantity in reach that counts RUNS. Two near misses are
     worth writing down. ``variable_values.updated_at`` looks like the obvious key
-    and orders nothing: catalog sync deletes and re-inserts every context it
-    touches on every run, so the column reads "now" for the whole table. The
+    but moves only when a write changes the row: a path that never yields a value
+    keeps its old timestamp, so oldest-first would pin the window on it. The
     collection window's own span looks like the next one and is not a run count
     at all — ``_resolve_collection_window`` starts it at the last stored bucket,
     which is about three intervals back on a config that is keeping up and thirty

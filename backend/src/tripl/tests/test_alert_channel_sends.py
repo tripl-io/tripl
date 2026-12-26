@@ -276,7 +276,7 @@ def test_send_alert_delivery_falls_back_from_telegram_markdownv2_to_plain(
 
     # The sparkline/top-movers DB build must run ONCE even though we render the
     # message twice (MarkdownV2 then the plain fallback) — the fallback reuses
-    # the cached context instead of re-querying.
+    # the loaded facts instead of re-querying.
     from tripl.worker.tasks import alerts_messages as alerts_messages_module
 
     real_build_context = alerts_messages_module.build_alert_item_context

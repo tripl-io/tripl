@@ -1900,10 +1900,6 @@ def live_events() -> tuple[EventDef, ...]:
     return tuple(event for event in EVENTS if event.base_rate > 0)
 
 
-def events_of_type(event_type_name: str) -> tuple[EventDef, ...]:
-    return tuple(event for event in EVENTS if event.event_type == event_type_name)
-
-
 def variables() -> tuple[VariableDef, ...]:
     return VARIABLES
 

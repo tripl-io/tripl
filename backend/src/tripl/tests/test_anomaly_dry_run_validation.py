@@ -6,14 +6,15 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import func, select
 
+from tripl.jobs.catalog import RUN_ANOMALY_SETTINGS_DRY_RUN
 from tripl.main import app
 from tripl.models.anomaly_settings_dry_run_job import AnomalySettingsDryRunJob
 from tripl.models.audit_log import AuditLog
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
-from tripl.tests._anomaly_dry_run_api_support import base_url, delays, make_project  # noqa: F401
+from tripl.tests._anomaly_dry_run_api_support import base_url, make_project
 from tripl.tests._members import add_member_by_slug
+from tripl.tests._queued_jobs import api_queued
 from tripl.tests.conftest import TestSessionLocal
-from tripl.worker.tasks.metrics import dry_run
 
 URL = "/dry-runs"
 
@@ -36,10 +37,7 @@ async def _settings_row() -> tuple[object, ...]:
 
 
 @pytest.mark.asyncio
-async def test_a_valid_draft_queues_a_job_and_saves_nothing(
-    client: AsyncClient,
-    delays: list[str],  # noqa: F811
-) -> None:
+async def test_a_valid_draft_queues_a_job_and_saves_nothing(client: AsyncClient) -> None:
     await make_project(client, "dry-ok")
     before = await _settings_row()
 
@@ -53,7 +51,7 @@ async def test_a_valid_draft_queues_a_job_and_saves_nothing(
     assert body["stale"] is False
     assert body["saved_settings"]["sigma_threshold"] == 3.0
     assert body["draft_settings"]["sigma_threshold"] == 6.0
-    assert delays == [body["id"]]
+    assert await api_queued(RUN_ANOMALY_SETTINGS_DRY_RUN) == [(body["id"],)]
     # The draft is on the job row only.
     assert await _settings_row() == before
     async with TestSessionLocal() as session:
@@ -66,10 +64,7 @@ async def test_a_valid_draft_queues_a_job_and_saves_nothing(
 
 
 @pytest.mark.asyncio
-async def test_the_default_window_is_two_weeks(
-    client: AsyncClient,
-    delays: list[str],  # noqa: F811
-) -> None:
+async def test_the_default_window_is_two_weeks(client: AsyncClient) -> None:
     await make_project(client, "dry-default")
     resp = await _post(client, "dry-default", {"draft": {"detect_events": False}})
     assert resp.status_code == 202
@@ -77,19 +72,16 @@ async def test_the_default_window_is_two_weeks(
 
 
 @pytest.mark.asyncio
-async def test_detection_off_is_refused(client: AsyncClient, delays: list[str]) -> None:  # noqa: F811
+async def test_detection_off_is_refused(client: AsyncClient) -> None:
     await make_project(client, "dry-off", detection=False)
     resp = await _post(client, "dry-off", {"draft": {"sigma_threshold": 6.0}})
     assert resp.status_code == 422
     assert "off" in resp.json()["detail"]
-    assert delays == []
+    assert await api_queued(RUN_ANOMALY_SETTINGS_DRY_RUN) == []
 
 
 @pytest.mark.asyncio
-async def test_a_project_without_a_scan_interval_is_refused(
-    client: AsyncClient,
-    delays: list[str],  # noqa: F811
-) -> None:
+async def test_a_project_without_a_scan_interval_is_refused(client: AsyncClient) -> None:
     await make_project(client, "dry-noscan", scan=False)
     resp = await _post(client, "dry-noscan", {"draft": {"sigma_threshold": 6.0}})
     assert resp.status_code == 422
@@ -99,7 +91,6 @@ async def test_a_project_without_a_scan_interval_is_refused(
 @pytest.mark.asyncio
 async def test_a_draft_equal_to_the_saved_settings_is_refused_unless_overrides_are_ignored(
     client: AsyncClient,
-    delays: list[str],  # noqa: F811
 ) -> None:
     await make_project(client, "dry-same")
 
@@ -114,10 +105,7 @@ async def test_a_draft_equal_to_the_saved_settings_is_refused_unless_overrides_a
 
 
 @pytest.mark.asyncio
-async def test_the_checks_of_a_real_save_apply_to_the_draft(
-    client: AsyncClient,
-    delays: list[str],  # noqa: F811
-) -> None:
+async def test_the_checks_of_a_real_save_apply_to_the_draft(client: AsyncClient) -> None:
     await make_project(client, "dry-checks")
 
     incoherent = await _post(
@@ -137,14 +125,11 @@ async def test_the_checks_of_a_real_save_apply_to_the_draft(
         base_url("dry-checks"), json={"min_history_buckets": 99, "baseline_window_buckets": 10}
     )
     assert saved.status_code == 422
-    assert delays == []
+    assert await api_queued(RUN_ANOMALY_SETTINGS_DRY_RUN) == []
 
 
 @pytest.mark.asyncio
-async def test_a_second_request_gets_409_with_the_running_jobs_id(
-    client: AsyncClient,
-    delays: list[str],  # noqa: F811
-) -> None:
+async def test_a_second_request_gets_409_with_the_running_jobs_id(client: AsyncClient) -> None:
     await make_project(client, "dry-busy")
     first = await _post(client, "dry-busy", {"draft": {"sigma_threshold": 6.0}})
     second = await _post(client, "dry-busy", {"draft": {"sigma_threshold": 7.0}})
@@ -157,31 +142,7 @@ async def test_a_second_request_gets_409_with_the_running_jobs_id(
 
 
 @pytest.mark.asyncio
-async def test_a_broker_outage_fails_the_job_instead_of_leaving_it_pending(
-    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    await make_project(client, "dry-broker")
-
-    def down(_job_id: str) -> None:
-        raise ConnectionError("broker down")
-
-    monkeypatch.setattr(dry_run.run_anomaly_settings_dry_run, "delay", down)
-    resp = await _post(client, "dry-broker", {"draft": {"sigma_threshold": 6.0}})
-
-    assert resp.status_code == 202
-    assert resp.json()["status"] == "failed"
-    assert "broker" in resp.json()["error_message"]
-    # A failed job frees the project for the next try.
-    monkeypatch.setattr(dry_run.run_anomaly_settings_dry_run, "delay", lambda _id: None)
-    again = await _post(client, "dry-broker", {"draft": {"sigma_threshold": 6.0}})
-    assert again.status_code == 202
-
-
-@pytest.mark.asyncio
-async def test_a_viewer_cannot_start_or_cancel_but_can_read(
-    client: AsyncClient,
-    delays: list[str],  # noqa: F811
-) -> None:
+async def test_a_viewer_cannot_start_or_cancel_but_can_read(client: AsyncClient) -> None:
     await make_project(client, "dry-viewer")
     started = await _post(client, "dry-viewer", {"draft": {"sigma_threshold": 6.0}})
     job_id = started.json()["id"]
@@ -206,7 +167,6 @@ async def test_a_viewer_cannot_start_or_cancel_but_can_read(
 async def test_a_read_scope_key_cannot_start_or_cancel(
     anon_client: AsyncClient,
     client: AsyncClient,
-    delays: list[str],  # noqa: F811
 ) -> None:
     await make_project(client, "dry-key")
     started = await _post(client, "dry-key", {"draft": {"sigma_threshold": 6.0}})

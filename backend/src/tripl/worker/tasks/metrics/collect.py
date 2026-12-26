@@ -8,6 +8,8 @@ from sqlalchemy import and_, case, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from tripl.core.id_chunks import chunked
+from tripl.jobs.catalog import COMMENT_SEEN_IN_DATA
+from tripl.jobs.queue import enqueue_in_tx_sync
 from tripl.models.event import Event, EventStatus
 from tripl.models.event_change import EVENT_CHANGE_SOURCE_SCAN, create_event_change
 from tripl.models.event_field_value import EventFieldValue
@@ -16,13 +18,6 @@ from tripl.models.implementation_ticket import ImplementationTicket
 from tripl.models.plan_branch import BranchKind, PlanBranch
 
 logger = logging.getLogger(__name__)
-
-# The worker task the tracker integration exposes for "seen in data" comments
-# (#258): ``args=[ticket_id, [event_id, ...], seen_at_iso]``. It posts ONE
-# comment per ticket — "Seen in production data at <time>; marked live." — on
-# Jira or Linear, whichever the ticket was opened on. Published by name so this
-# module does not import the tracker clients.
-SEEN_IN_DATA_COMMENT_TASK = "tripl.worker.tasks.implementation_tickets.comment_seen_in_data"
 
 # The statuses first data promotes to ``live``. Ordered by lifecycle rank.
 AUTO_LIVE_FROM: tuple[EventStatus, ...] = (EventStatus.ready_for_dev, EventStatus.implemented)
@@ -104,10 +99,8 @@ def _bump_event_last_seen(
         # second UPDATE, so one chunk still costs one events UPDATE per batch;
         # each column keeps its stored value unless its own guard passes.
         #
-        # synchronize_session=False: we don't need ORM identity-map sync here
-        # (the writer doesn't re-read Event in the same session), and the
-        # default in-memory evaluator chokes when the stored value is naive
-        # (SQLite test backend) but the new bucket is tz-aware.
+        # synchronize_session=False: the writer doesn't re-read Event in the
+        # same session, so the identity map needs no sync.
         batch_ids = [event_id for event_id, _bucket in batch]
         latest_case = case(dict(batch), value=Event.id)
         earliest_case = case(
@@ -279,13 +272,9 @@ def _queue_seen_in_data_comments(
     if not pending:
         return
 
-    from tripl.worker.queue import enqueue_in_tx_sync
-
     for tid_str, covered_keys, seen_iso in pending:
         try:
             with session.begin_nested():
-                enqueue_in_tx_sync(
-                    session, SEEN_IN_DATA_COMMENT_TASK, tid_str, covered_keys, seen_iso
-                )
+                enqueue_in_tx_sync(session, COMMENT_SEEN_IN_DATA, tid_str, covered_keys, seen_iso)
         except Exception:
             logger.exception("Failed to queue seen-in-data comment for ticket %s", tid_str)

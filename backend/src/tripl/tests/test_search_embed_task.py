@@ -17,10 +17,10 @@ from unittest.mock import MagicMock
 import pytest
 
 from tripl.config import settings
+from tripl.jobs.db import set_worker_session_factory
 from tripl.models.search_document import SearchDocument
 from tripl.services import embedding_service
 from tripl.services.app_settings_service import env_ai_config
-from tripl.worker.db import set_worker_session_factory
 from tripl.worker.exceptions import RetryTask as Retry
 from tripl.worker.tasks import search as search_tasks
 
@@ -204,20 +204,24 @@ def test_embeddings_are_posted_to_the_configured_endpoint(
     captured: list[str] = []
 
     class _Response:
+        status = 200
+
         def __enter__(self) -> _Response:
             return self
 
         def __exit__(self, *args: object) -> bool:
             return False
 
-        def read(self) -> bytes:
+        def read(self, _limit: int = -1) -> bytes:
             return json.dumps({"data": [{"embedding": [0.1, 0.2]}]}).encode("utf-8")
 
-    def _fake_urlopen(request: urllib.request.Request, timeout: float | None = None) -> _Response:
+    def _fake_open(
+        _self: object, request: urllib.request.Request, timeout: float | None = None
+    ) -> _Response:
         captured.append(request.full_url)
         return _Response()
 
-    monkeypatch.setattr(embedding_service.urllib.request, "urlopen", _fake_urlopen)
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", _fake_open)
     # Trailing slash on purpose: this is a BASE, and an operator who pastes their
     # provider's URL with one must not end up posting to a doubled path.
     monkeypatch.setattr(settings, "search_embedding_base_url", "https://llm.internal.example/v1/")

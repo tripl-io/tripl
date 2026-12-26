@@ -332,14 +332,9 @@ class VariableValueContextResponse(BaseModel):
     observed_count: int
     values: list[str] = []
     # When these stored values were last WRITTEN — not when a scan last
-    # confirmed them, and emphatically not when they were first seen. Two
-    # mechanisms produce it and both are honest only under that reading: the
-    # scan path DELETES the row and re-inserts a fresh uuid
-    # (``_event_generator_variables.insert_variable_contexts``), so on that path
-    # ``created_at`` is the last scan write and would be a fabrication if
-    # exposed as "first observed"; the metrics-replay merge
-    # (``worker.tasks.metrics.generation``) mutates in place, so
-    # ``TimestampMixin.onupdate`` fires, but only when the merge changed
+    # confirmed them, and emphatically not when they were first seen. The scan
+    # (``sync_variable_contexts``) and the metrics replay both update the row in
+    # place, so ``TimestampMixin.onupdate`` fires only when a write changed
     # something. A scan that re-observes nothing new leaves this frozen —
     # "last seen" and "last checked" are both wrong, "last refreshed" is what
     # it supports.

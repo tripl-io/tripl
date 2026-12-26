@@ -90,6 +90,44 @@ def _parse_describe_response(raw: str) -> AiDescribeResponse:
         return AiDescribeResponse(description=raw.strip(), field_suggestions=[])
 
 
+async def _field_lines(session: AsyncSession, event_type: EventType) -> list[str]:
+    field_defs = await session.scalars(
+        select(FieldDefinition)
+        .where(FieldDefinition.event_type_id == event_type.id)
+        .order_by(FieldDefinition.order)
+    )
+    lines: list[str] = []
+    for fd in field_defs:
+        opts = f", options: {', '.join(fd.enum_options)}" if fd.enum_options else ""
+        desc = f", current description: {fd.description}" if fd.description else ""
+        lines.append(
+            f"  - {fd.name} (display: {fd.display_name}, type: {fd.field_type}{opts}{desc})"
+        )
+    return ["Fields:", *lines] if lines else []
+
+
+async def _describe(session: AsyncSession, lines: list[str]) -> AiDescribeResponse:
+    config = await app_settings_service.get_ai_config(session, org_id=require_org_id())
+    # End the read transaction: no connection is held open across the model call.
+    await session.commit()
+    raw = await asyncio.to_thread(
+        llm_service.complete,
+        config.describe_system_prompt,
+        "\n".join(lines),
+        response_format=_DESCRIBE_RESPONSE_FORMAT,
+        config=config,
+    )
+    if raw is None:
+        raise HTTPException(
+            status_code=502,
+            detail=(
+                "AI provider request failed. Check the model and base URL in "
+                "service AI settings, and see backend logs for the provider error."
+            ),
+        )
+    return _parse_describe_response(raw)
+
+
 async def suggest_event_description(
     session: AsyncSession,
     slug: str,
@@ -117,16 +155,6 @@ async def suggest_event_description(
         )
     )
 
-    field_defs: list[FieldDefinition] = []
-    if event_type is not None:
-        result = await session.execute(
-            select(FieldDefinition)
-            .where(FieldDefinition.event_type_id == event_type.id)
-            .order_by(FieldDefinition.order)
-        )
-        field_defs = list(result.scalars().all())
-
-    # Build user prompt
     lines: list[str] = [
         f"Event name: {event.name}",
         f"Source name: {event.source_name or '(none)'}",
@@ -136,33 +164,8 @@ async def suggest_event_description(
         lines.append(f"Event type: {event_type.name} ({event_type.display_name})")
         if event_type.description:
             lines.append(f"Event type description: {event_type.description}")
-    if field_defs:
-        lines.append("Fields:")
-        for fd in field_defs:
-            opts = f", options: {', '.join(fd.enum_options)}" if fd.enum_options else ""
-            desc = f", current description: {fd.description}" if fd.description else ""
-            lines.append(
-                f"  - {fd.name} (display: {fd.display_name}, type: {fd.field_type}{opts}{desc})"
-            )
-
-    user_prompt = "\n".join(lines)
-    config = await app_settings_service.get_ai_config(session, org_id=require_org_id())
-    raw = await asyncio.to_thread(
-        llm_service.complete,
-        config.describe_system_prompt,
-        user_prompt,
-        response_format=_DESCRIBE_RESPONSE_FORMAT,
-        config=config,
-    )
-    if raw is None:
-        raise HTTPException(
-            status_code=502,
-            detail=(
-                "AI provider request failed. Check the model and base URL in "
-                "service AI settings, and see backend logs for the provider error."
-            ),
-        )
-    return _parse_describe_response(raw)
+        lines += await _field_lines(session, event_type)
+    return await _describe(session, lines)
 
 
 async def suggest_event_type_descriptions(
@@ -184,45 +187,13 @@ async def suggest_event_type_descriptions(
     if event_type is None:
         raise HTTPException(status_code=404, detail="Event type not found")
 
-    result = await session.execute(
-        select(FieldDefinition)
-        .where(FieldDefinition.event_type_id == event_type.id)
-        .order_by(FieldDefinition.order)
-    )
-    field_defs = list(result.scalars().all())
-
     lines: list[str] = [
         f"Event type name: {event_type.name}",
         f"Event type display name: {event_type.display_name}",
         f"Current description: {event_type.description or '(empty)'}",
     ]
-    if field_defs:
-        lines.append("Fields:")
-        for fd in field_defs:
-            opts = f", options: {', '.join(fd.enum_options)}" if fd.enum_options else ""
-            desc = f", current description: {fd.description}" if fd.description else ""
-            lines.append(
-                f"  - {fd.name} (display: {fd.display_name}, type: {fd.field_type}{opts}{desc})"
-            )
-
-    user_prompt = "\n".join(lines)
-    config = await app_settings_service.get_ai_config(session, org_id=require_org_id())
-    raw = await asyncio.to_thread(
-        llm_service.complete,
-        config.describe_system_prompt,
-        user_prompt,
-        response_format=_DESCRIBE_RESPONSE_FORMAT,
-        config=config,
-    )
-    if raw is None:
-        raise HTTPException(
-            status_code=502,
-            detail=(
-                "AI provider request failed. Check the model and base URL in "
-                "service AI settings, and see backend logs for the provider error."
-            ),
-        )
-    return _parse_describe_response(raw)
+    lines += await _field_lines(session, event_type)
+    return await _describe(session, lines)
 
 
 async def ask_plan(

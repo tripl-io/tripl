@@ -81,10 +81,7 @@ from tripl.services.scan_config_lookup import (
     load_governing_scan_configs,
 )
 from tripl.services.schema_drift_service import get_drift_counts_by_event_type
-from tripl.services.search_service import (
-    _queue_embedding_refresh,
-    _reindex_branch_documents,
-)
+from tripl.services.search_service import reindex_project_branch
 from tripl.services.shadow_identity import scan_identity_column
 from tripl.services.variable_value_service import attach_event_field_variable_values
 
@@ -227,15 +224,10 @@ async def _commit_plan_write(
     """Finish an event write: reindex, commit, then the after-commit side effects.
 
     The search index is rebuilt inside the write's own transaction, so a failing
-    reindex rolls both back. The embedding refresh is enqueued only after the
-    commit, so a rolled-back write never enqueues a stale one.
+    reindex rolls both back, and the embedding refresh is queued there too.
     """
     await session.flush()
-    _, ai_config = await _reindex_branch_documents(
-        session, project_id=project_id, branch_id=branch_id, slug=slug
-    )
-    await session.commit()
-    await _queue_embedding_refresh(project_id, branch_id, ai_config=ai_config)
+    await reindex_project_branch(session, project_id=project_id, branch_id=branch_id, slug=slug)
     if is_main:
         await cache.delete_prefix(cache.prefix_projects())
 

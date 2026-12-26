@@ -501,7 +501,7 @@ async def collect_status(
     Every count in the output comes from ``ProjectResponse.summary``, which the
     backend computes. That is deliberate and it is what keeps TRAP 2 shut:
     ``monitoring_signal_count`` is already filtered through
-    ``metrics_insights_service.is_significant_signal``, so reading it means the
+    ``signal_magnitude.is_significant_signal``, so reading it means the
     CLI agrees with the app's own badge BY CONSTRUCTION and carries no third copy
     of SIGNIFICANT_MIN_REL_EFFECT. Same for ``firing_monitor_count``, which the
     backend keeps in lockstep with MonitorsSummaryResponse.firing_count.

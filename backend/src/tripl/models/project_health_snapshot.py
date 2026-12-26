@@ -5,7 +5,7 @@ from datetime import date, datetime
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy import Date, DateTime, ForeignKey, Integer, UniqueConstraint, func
+from sqlalchemy import Date, ForeignKey, Integer, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from tripl.models.base import Base, UUIDMixin
@@ -35,4 +35,4 @@ class ProjectHealthSnapshot(UUIDMixin, Base):
     unhealthy_count: Mapped[int] = mapped_column(Integer, default=0)
     component_averages: Mapped[dict[str, Any]] = mapped_column(sa.JSON, default=dict)
     worst_events: Mapped[list[dict[str, Any]]] = mapped_column(sa.JSON, default=list)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())

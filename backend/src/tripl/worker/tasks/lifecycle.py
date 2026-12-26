@@ -34,6 +34,8 @@ from sqlalchemy.orm import Session
 
 from tripl.core.bucketing import to_utc
 from tripl.core.id_chunks import chunked
+from tripl.jobs.catalog import CHECK_LIFECYCLE_FINDINGS
+from tripl.jobs.db import _get_sync_session
 from tripl.models.event import Event, EventStatus
 from tripl.models.event_metric import EventMetric
 from tripl.models.lifecycle_finding import LifecycleFinding, LifecycleFindingKind
@@ -46,7 +48,6 @@ from tripl.services.lifecycle_rules import (
     lookback_start,
     window_volume,
 )
-from tripl.worker.db import _get_sync_session
 from tripl.worker.registry import worker_task
 from tripl.worker.tasks.notification_producers import produce_notifications
 
@@ -288,7 +289,7 @@ def load_open_findings(
     )
 
 
-@worker_task(name="tripl.worker.tasks.lifecycle.check_lifecycle_findings", lane="fast")
+@worker_task(CHECK_LIFECYCLE_FINDINGS)
 def check_lifecycle_findings() -> dict[str, int]:
     """Daily entry (``check-lifecycle-findings`` in ``worker/app.py``)."""
     session = _get_sync_session()

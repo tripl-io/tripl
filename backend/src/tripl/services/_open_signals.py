@@ -1,11 +1,10 @@
-"""Open, significant, counted scan-anomaly signals: the one implementation.
+"""Open scan-anomaly signals: the one implementation.
 
+The Anomalies page and the other signal lists read :func:`open_scan_signals`.
 The sidebar / ProjectsPage badge (``project_service._populate_monitoring_signals``)
 and the F15 health score's "signals" component
-(:func:`open_signal_counts_by_event`) both count "the signals
-the Anomalies page shows by default" for scan-backed scopes. They used to carry
-two copies of that rule; both now call :func:`open_counted_scan_signals`, which
-applies, in order:
+(:func:`open_signal_counts_by_event`) count the significant, unhidden subset of
+it, :func:`open_counted_scan_signals`. The open set is, in order:
 
 * the latest ``MetricAnomaly`` per ``(scan_config, scope_type, scope_ref)`` of
   the given projects and scopes (optionally restricted to some events);
@@ -15,15 +14,19 @@ applies, in order:
   the event id (``event_id IS NOT NULL``);
 * scan liveness (``latest_bucket_by_scan``): each scan's newest bucket over the
   rows those three scopes read, i.e. ``event_id IS NOT NULL OR event_type_id IS
-  NOT NULL``. This is the badge's historical rule; a scan's rows with neither id
-  set do not keep an outage anchor open;
-* ``classify_signal_state`` with the project's recent-signal window;
+  NOT NULL``, whatever scopes were asked for. A scan's rows with neither id set
+  do not keep an outage anchor open;
+* ``classify_signal_state`` with the project's recent-signal window.
+
+The counted subset then applies:
+
 * the "Significant" magnitude gate (``is_significant_signal``);
 * ``signal_triage_service.uncounted_signal_keys``: F01 verdicts, incident
   status, mutes and ``expected`` hide a signal.
 
 Catalog-metric signals (``scope_type = metric``, no scan config) are not handled
-here; the badge folds them in separately.
+here; ``metrics_insights_service.open_metric_signals`` is their one
+implementation, and both the lists and the badge add its rows.
 
 Open property drifts (F23, #306) are the second population both surfaces read,
 and they have one implementation here too: :func:`open_property_drift_counts`
@@ -51,13 +54,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Select, func, literal, or_, select, union_all
+from sqlalchemy import Select, and_, func, literal, or_, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.alerting_property_drift import active_property_drift_filters
 from tripl.core.analyzers.anomaly_detector import (
     SCOPE_EVENT,
     SCOPE_EVENT_TYPE,
+    SCOPE_METRIC,
     SCOPE_PROJECT_TOTAL,
 )
 from tripl.core.drift_activity import retention_cutoff
@@ -68,13 +72,13 @@ from tripl.models.property_drift import PropertyDrift
 from tripl.models.scan_config import ScanConfig
 from tripl.models.variable import Variable
 from tripl.services import signal_triage_service
-from tripl.services.metrics_insights_service import is_significant_signal
 from tripl.services.metrics_service import _get_project_recent_signal_windows
 from tripl.services.monitoring_utils import (
     classify_signal_state,
     latest_bucket_by_scan,
     scan_interval_to_timedelta,
 )
+from tripl.services.signal_magnitude import is_significant_signal
 
 SCAN_SCOPES: tuple[str, ...] = (SCOPE_PROJECT_TOTAL, SCOPE_EVENT_TYPE, SCOPE_EVENT)
 
@@ -86,7 +90,7 @@ _AnomalyRow = tuple[uuid.UUID, str, str | None, MetricAnomaly]
 
 @dataclass(frozen=True, slots=True)
 class OpenSignal:
-    """One open, significant signal no triage verdict hides."""
+    """One open scan signal."""
 
     project_id: uuid.UUID
     scan_name: str
@@ -276,7 +280,7 @@ async def _scan_liveness(
     )
 
 
-async def open_counted_scan_signals(
+async def open_scan_signals(
     session: AsyncSession,
     project_ids: Sequence[uuid.UUID],
     scope_types: Sequence[str] = SCAN_SCOPES,
@@ -284,7 +288,7 @@ async def open_counted_scan_signals(
     event_ids: Sequence[uuid.UUID] | None = None,
     now: datetime | None = None,
 ) -> list[OpenSignal]:
-    """Every open, significant, counted scan signal of ``project_ids``.
+    """Every open scan signal of ``project_ids``, whatever its size or verdict.
 
     ``scope_types`` picks among ``project_total``, ``event_type`` and ``event``.
     ``event_ids``, when given, restricts the ``event`` scope to those events
@@ -293,15 +297,18 @@ async def open_counted_scan_signals(
     if not project_ids:
         return []
     scopes = [scope for scope in SCAN_SCOPES if scope in scope_types]
-    event_refs: list[str] | None = None
+    # Keyed by ref, so an id repeated across two IN chunks is still read once.
+    wanted: dict[str, uuid.UUID] | None = None
     if event_ids is not None:
-        event_refs = [str(event_id) for event_id in event_ids]
-        if not event_refs:
+        wanted = {str(event_id): event_id for event_id in event_ids}
+        if not wanted:
             scopes = [scope for scope in scopes if scope != SCOPE_EVENT]
     if not scopes:
         return []
 
-    anomaly_rows = await _latest_anomalies(session, project_ids, scopes, event_refs)
+    anomaly_rows = await _latest_anomalies(
+        session, project_ids, scopes, None if wanted is None else list(wanted)
+    )
     if not anomaly_rows:
         return []
 
@@ -314,8 +321,7 @@ async def open_counted_scan_signals(
         key=str,
     )
     signal_event_ids: list[uuid.UUID] | None = None
-    if event_ids is not None:
-        wanted = {str(event_id): event_id for event_id in event_ids}
+    if wanted is not None:
         signal_event_ids = sorted(
             {
                 wanted[anomaly.scope_ref]
@@ -350,22 +356,36 @@ async def open_counted_scan_signals(
             interval=scan_interval_to_timedelta(interval),
             recent_window=recent_windows.get(project_id),
             # An outage announced once and never re-emitted is re-checked against
-            # the current series rather than its own age, and only
-            # while the anchor had volume to lose. The magnitude
-            # gate below already hides a zero-versus-zero row, so the expectation
-            # changes no number here today; it is passed because every surface
-            # must reach ``classify_signal_state`` with the same inputs.
+            # the current series rather than its own age, and only while the
+            # anchor had volume to lose.
             anomaly_actual_count=anomaly.actual_count,
             anomaly_expected_count=anomaly.expected_count,
             scan_latest_bucket=scan_latest.get(anomaly.scan_config_id),
         )
-        if state is None:
-            continue
-        # The AnomaliesPage's default "Significant" view: relative effect >= 0.5,
-        # incident children included, no incident dedup.
-        if not is_significant_signal(anomaly.actual_count, anomaly.expected_count):
-            continue
-        open_rows.append(OpenSignal(project_id, scan_name, state, anomaly))
+        if state is not None:
+            open_rows.append(OpenSignal(project_id, scan_name, state, anomaly))
+    return open_rows
+
+
+async def open_counted_scan_signals(
+    session: AsyncSession,
+    project_ids: Sequence[uuid.UUID],
+    scope_types: Sequence[str] = SCAN_SCOPES,
+    *,
+    event_ids: Sequence[uuid.UUID] | None = None,
+    now: datetime | None = None,
+) -> list[OpenSignal]:
+    """The rows of :func:`open_scan_signals` that are significant and that no
+    triage verdict hides: what the badge counts."""
+    # The AnomaliesPage's default "Significant" view: relative effect >= 0.5,
+    # incident children included, no incident dedup.
+    open_rows = [
+        row
+        for row in await open_scan_signals(
+            session, project_ids, scope_types, event_ids=event_ids, now=now
+        )
+        if is_significant_signal(row.anomaly.actual_count, row.anomaly.expected_count)
+    ]
     if not open_rows:
         return []
 
@@ -400,6 +420,48 @@ async def open_signal_counts_by_event(
         event_id = wanted[row.anomaly.scope_ref]
         counts[event_id] = counts.get(event_id, 0) + 1
     return counts
+
+
+async def latest_metric_anomalies(
+    session: AsyncSession,
+    metric_ids: Sequence[uuid.UUID],
+) -> dict[uuid.UUID, MetricAnomaly]:
+    """One batched query for the latest unplanned anomaly per metric.
+
+    Catalog-metric anomalies live in ``MetricAnomaly`` under
+    ``scope_type = 'metric'`` and ``scope_ref = str(metric_definition_id)``.
+    Both columns are matched so a foreign-scope row reusing the same UUID
+    cannot leak in.
+    """
+    if not metric_ids:
+        return {}
+    scope_refs = [str(metric_id) for metric_id in metric_ids]
+    by_ref = {str(metric_id): metric_id for metric_id in metric_ids}
+    ranked = (
+        select(
+            MetricAnomaly.id.label("id"),
+            func.row_number()
+            .over(
+                partition_by=MetricAnomaly.scope_ref,
+                order_by=(MetricAnomaly.bucket.desc(), MetricAnomaly.id.desc()),
+            )
+            .label("rn"),
+        )
+        .where(
+            MetricAnomaly.scope_type == SCOPE_METRIC,
+            MetricAnomaly.scope_ref.in_(scope_refs),
+            MetricAnomaly.planned_event_id.is_(None),
+        )
+        .subquery()
+    )
+    rows = (
+        await session.execute(
+            select(MetricAnomaly).join(
+                ranked, and_(ranked.c.id == MetricAnomaly.id, ranked.c.rn == 1)
+            )
+        )
+    ).scalars()
+    return {by_ref[anomaly.scope_ref]: anomaly for anomaly in rows}
 
 
 def _open_property_drifts_stmt(now: datetime) -> Select[*tuple[Any, ...]]:

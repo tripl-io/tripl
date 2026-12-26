@@ -25,7 +25,7 @@ from httpx import AsyncClient
 from tripl.core.adapters.base import ColumnInfo
 from tripl.models.data_source import DataSource
 from tripl.models.scan_config import ScanConfig
-from tripl.services import fact_table_introspection_service
+from tripl.services import data_source_scope, fact_table_introspection_service
 from tripl.services.data_source_scope import DATA_SOURCE_NOT_AVAILABLE
 from tripl.tests.conftest import TestSessionLocal
 
@@ -327,11 +327,7 @@ async def test_a_data_source_id_that_resolves_to_nothing_answers_the_same(
 
 
 async def test_a_preview_with_no_data_source_at_all_is_still_a_400(client: AsyncClient) -> None:
-    """The 404 is for a SCOPE verdict; a malformed request stays a 400.
-
-    Keeps the ``DataSourceNotAvailableError`` subclass honest — if it were
-    widened to every introspection failure, this would flip to 404.
-    """
+    """The 404 is for a SCOPE verdict; a malformed request stays a 400."""
     project = await _create_project(client, suffix="-nods")
 
     resp = await client.post(
@@ -471,3 +467,51 @@ async def test_an_explicit_null_data_source_id_on_a_fact_table_patch_still_unbin
 
     assert resp.status_code == 200, resp.text
     assert resp.json()["data_source_id"] is None
+
+
+async def test_every_door_asks_the_one_shared_rule(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Saving and previewing refuse as soon as the shared predicate does."""
+    project = await _create_project(client, suffix="-doors")
+    data_source = await _create_data_source(client, suffix="-doors")
+    slug, source_id = project["slug"], data_source["id"]
+    unbound = await client.post(_fact_tables_url(slug), json=_fact_table_payload("unbound"))
+    assert unbound.status_code == 201, unbound.text
+    metric = await _create_sql_metric(client, slug, source_id)
+    monkeypatch.setattr(
+        data_source_scope, "data_source_out_of_project_scope", lambda *_args, **_kwargs: True
+    )
+    config = {"metric_sql": "SELECT 1 AS value, now() AS t", "time_column": "t"}
+    definition = {"kind": "sql", "data_source_id": source_id, "interval": "1d", "config": config}
+
+    refusals = {
+        "fact table create": await client.post(
+            _fact_tables_url(slug), json=_fact_table_payload("late", source_id)
+        ),
+        "fact table update": await client.patch(
+            f"{_fact_tables_url(slug)}/{unbound.json()['id']}", json={"data_source_id": source_id}
+        ),
+        "fact table preview": await client.post(
+            f"{_fact_tables_url(slug)}/preview",
+            json={"data_source_id": source_id, "sql": "SELECT created_at FROM orders"},
+        ),
+        "metric create": await client.post(
+            _metrics_url(slug), json={**definition, "name": "late", "display_name": "Late"}
+        ),
+        "metric update": await client.patch(
+            f"{_metrics_url(slug)}/{metric['id']}", json={"definition": definition}
+        ),
+        "metric preview": await client.post(
+            f"{_metrics_url(slug)}/preview",
+            json={
+                "data_source_id": source_id,
+                "interval": "1d",
+                "sql": config["metric_sql"],
+                "time_column": config["time_column"],
+            },
+        ),
+    }
+
+    answers = {door: (resp.status_code, resp.json()["detail"]) for door, resp in refusals.items()}
+    assert answers == dict.fromkeys(refusals, (404, DATA_SOURCE_NOT_AVAILABLE))

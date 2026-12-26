@@ -27,8 +27,8 @@ invitations`` is the rewritten form of ``/users/invitations``.
 
 from __future__ import annotations
 
-import logging
 import uuid
+from dataclasses import replace
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -64,9 +64,6 @@ from tripl.services import (
     user_service,
 )
 from tripl.services.org_resolution import ORG_NOT_FOUND, suspended_error
-from tripl.worker.queue import enqueue_now
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/orgs", tags=["organizations"])
 
@@ -191,29 +188,7 @@ async def delete_org(
         target_name=org.slug,
         payload={"slug": org.slug, "name": org.name},
     )
-
-    from tripl.worker.tasks.org_delete import purge_organization
-
-    try:
-        await enqueue_now(purge_organization, str(org.id))
-    except Exception:
-        logger.exception("could not queue the purge of organization %s", org.slug)
-        await org_deletion_service.cancel_deletion(session, org.id, user=current_user)
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="The deletion could not be queued; the organization is still active",
-        ) from None
-    return org_service.org_response(
-        org_service.ManagedOrg(
-            id=org.id,
-            slug=org.slug,
-            name=org.name,
-            role=org.role,
-            status=OrganizationStatus.deleting.value,
-            created_at=org.created_at,
-            default_project_role=org.default_project_role,
-        )
-    )
+    return org_service.org_response(replace(org, status=OrganizationStatus.deleting.value))
 
 
 @router.get("/{org}/members", response_model=list[UserListItem])

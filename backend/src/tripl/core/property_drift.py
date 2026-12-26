@@ -38,12 +38,14 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from tripl.core.analyzers._event_generator_variables import (
     SCAN_PROVENANCE_DESCRIPTION,
+    PendingVariableContexts,
     VariableIndex,
 )
 from tripl.core.bucketing import to_utc
 from tripl.core.property_schema import (
     merge_nested_changes,
     object_schema_changes,
+    type_admits,
     union_object_schemas,
 )
 from tripl.models.event import Event
@@ -63,24 +65,9 @@ DEFAULT_REQUIRED_PRESENCE = 0.95
 # agreement would turn one finding into a new row, and a new alert, per scan.
 TYPE_CHANGE_CLEAR_GRACE = timedelta(days=7)
 
-# The observed type a variable type admits besides its own: a string may hold
-# dates, a date-time may be sampled as a bare date, and ``json`` is any
-# container. The frontend mirrors this table (``ALSO_ADMITS`` in
-# ``frontend/src/lib/propertyDrift.ts``) to name the type Accept writes: change
-# both together.
-_ALSO_ADMITS: dict[str, frozenset[str]] = {
-    "string": frozenset({"date", "datetime"}),
-    "datetime": frozenset({"date"}),
-    "json": frozenset({"string_array", "number_array"}),
-}
-
 
 def effective_threshold(event_threshold: float | None) -> float:
     return DEFAULT_REQUIRED_PRESENCE if event_threshold is None else event_threshold
-
-
-def type_admits(expected: str, observed: str) -> bool:
-    return expected == observed or observed in _ALSO_ADMITS.get(expected, frozenset())
 
 
 def admitting_type(observed_types: Sequence[str]) -> str | None:
@@ -227,7 +214,7 @@ def detect_event_property_drifts(
     project_id: uuid.UUID,
     branch_id: uuid.UUID | None,
     scan_config_id: uuid.UUID | None,
-    contexts: Mapping[tuple[uuid.UUID, uuid.UUID, uuid.UUID], Mapping[str, Any]],
+    contexts: PendingVariableContexts,
     measured_events: Collection[uuid.UUID],
     json_columns: Collection[str],
 ) -> int:
@@ -244,8 +231,6 @@ def detect_event_property_drifts(
     ):
         entries.setdefault(event_id, {})[variable_id] = required
 
-    # Also what narrows ``measured_events`` to events that still exist: a
-    # group rule may have merged one away after its presence was measured.
     thresholds: dict[uuid.UUID, float | None] = {
         event_id: threshold
         for event_id, threshold in session.execute(
@@ -254,10 +239,9 @@ def detect_event_property_drifts(
             )
         )
     }
-    measured_events = set(thresholds)
     presence: dict[tuple[uuid.UUID, uuid.UUID], float] = {}
     for (variable_id, event_id, _field_id), context in contexts.items():
-        rate = context.get("presence_rate")
+        rate = context.presence_rate
         if rate is None or event_id not in measured_events:
             continue
         key = (variable_id, event_id)

@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 import tripl.worker.app  # noqa: F401  (registers the tasks first)
 from tripl.crypto import encrypt_value
+from tripl.jobs.catalog import SEND_PLAN_CHANGE_DELIVERY
 from tripl.main import app
 from tripl.models.alert_delivery import AlertDeliveryStatus
 from tripl.models.alert_destination import AlertDestination
@@ -20,8 +21,10 @@ from tripl.models.plan_change_delivery import PlanChangeDelivery
 from tripl.models.plan_revision import PlanRevision
 from tripl.models.project import Project
 from tripl.services.plan_change_feed_service import enqueue_merge_changelog
+from tripl.tests._queued_jobs import api_queued
 from tripl.tests._sqlite import add_parents_first
 from tripl.tests.conftest import TestSessionLocal, engine
+from tripl.worker.exceptions import RetryTask
 from tripl.worker.tasks import plan_change_feed as feed
 from tripl.worker.tasks.plan_change_feed import send_plan_change_delivery
 
@@ -138,18 +141,6 @@ def _payload(*event_names: str) -> dict[str, Any]:
     }
 
 
-class _Dispatched:
-    def __init__(self) -> None:
-        self.ids: list[str] = []
-
-
-@pytest.fixture
-def dispatched(monkeypatch: pytest.MonkeyPatch) -> _Dispatched:
-    seen = _Dispatched()
-    monkeypatch.setattr(send_plan_change_delivery, "delay", lambda i: seen.ids.append(i))
-    return seen
-
-
 async def _seed_queue_fixture(client: AsyncClient) -> dict[str, Any]:
     await _project(client)
 
@@ -191,9 +182,7 @@ async def _enqueue(ids: dict[str, Any], *, before: dict[str, Any], after: dict[s
 
 
 @pytest.mark.asyncio
-async def test_only_opted_in_enabled_destinations_get_a_row(
-    client: AsyncClient, dispatched: _Dispatched
-) -> None:
+async def test_only_opted_in_enabled_destinations_get_a_row(client: AsyncClient) -> None:
     ids = await _seed_queue_fixture(client)
 
     sent = await _enqueue(ids, before=_payload("a"), after=_payload("a", "b"))
@@ -203,7 +192,7 @@ async def test_only_opted_in_enabled_destinations_get_a_row(
         rows = (await session.scalars(select(PlanChangeDelivery))).all()
     assert {str(r.destination_id) for r in rows} == {ids["opted_slack"], ids["opted_hook"]}
     assert all(r.status == AlertDeliveryStatus.pending.value for r in rows)
-    assert sorted(dispatched.ids) == sorted(str(r.id) for r in rows)
+    assert sorted(await api_queued(SEND_PLAN_CHANGE_DELIVERY)) == sorted((str(r.id),) for r in rows)
     changelog = rows[0].changelog
     assert changelog["branch_name"] == "rename *things*"
     assert [item["name"] for item in changelog["items"]] == ["b"]
@@ -211,7 +200,7 @@ async def test_only_opted_in_enabled_destinations_get_a_row(
 
 @pytest.mark.asyncio
 async def test_queueing_twice_for_one_merge_inserts_and_dispatches_nothing_new(
-    client: AsyncClient, dispatched: _Dispatched
+    client: AsyncClient,
 ) -> None:
     ids = await _seed_queue_fixture(client)
 
@@ -219,20 +208,20 @@ async def test_queueing_twice_for_one_merge_inserts_and_dispatches_nothing_new(
     second = await _enqueue(ids, before=_payload("a"), after=_payload("a", "b"))
 
     assert (first, second) == (2, 0)
-    assert len(dispatched.ids) == 2
+    assert len(await api_queued(SEND_PLAN_CHANGE_DELIVERY)) == 2
     async with TestSessionLocal() as session:
         assert len((await session.scalars(select(PlanChangeDelivery))).all()) == 2
 
 
 @pytest.mark.asyncio
-async def test_an_empty_diff_queues_nothing(client: AsyncClient, dispatched: _Dispatched) -> None:
+async def test_an_empty_diff_queues_nothing(client: AsyncClient) -> None:
     ids = await _seed_queue_fixture(client)
     assert await _enqueue(ids, before=_payload("a"), after=_payload("a")) == 0
-    assert dispatched.ids == []
+    assert await api_queued(SEND_PLAN_CHANGE_DELIVERY) == []
 
 
 @pytest.mark.asyncio
-async def test_a_demo_project_queues_nothing(client: AsyncClient, dispatched: _Dispatched) -> None:
+async def test_a_demo_project_queues_nothing(client: AsyncClient) -> None:
     ids = await _seed_queue_fixture(client)
     async with TestSessionLocal() as session:
         project = await session.get(Project, uuid.UUID(ids["project"]))
@@ -241,13 +230,11 @@ async def test_a_demo_project_queues_nothing(client: AsyncClient, dispatched: _D
         await session.commit()
 
     assert await _enqueue(ids, before=_payload("a"), after=_payload("a", "b")) == 0
-    assert dispatched.ids == []
+    assert await api_queued(SEND_PLAN_CHANGE_DELIVERY) == []
 
 
 @pytest.mark.asyncio
-async def test_a_destination_of_another_project_is_never_reached(
-    client: AsyncClient, dispatched: _Dispatched
-) -> None:
+async def test_a_destination_of_another_project_is_never_reached(client: AsyncClient) -> None:
     ids = await _seed_queue_fixture(client)
     other = await client.post("/api/v1/projects", json={"name": "Other", "slug": "other"})
     assert other.status_code == 201
@@ -267,9 +254,7 @@ async def test_a_destination_of_another_project_is_never_reached(
 
 
 @pytest.mark.asyncio
-async def test_merging_a_branch_queues_its_renames_and_additions(
-    client: AsyncClient, dispatched: _Dispatched
-) -> None:
+async def test_merging_a_branch_queues_its_renames_and_additions(client: AsyncClient) -> None:
     from tripl.tests._plan_branches import _approve_and_merge, _create_branch, _seed_plan
 
     slug = "feed-merge"
@@ -311,7 +296,7 @@ async def test_merging_a_branch_queues_its_renames_and_additions(
     assert str(row.destination_id) == destination.json()["id"]
     kinds = {(i["kind"], i["name"], i["previous_name"]) for i in row.changelog["items"]}
     assert kinds == {("renamed", "new_name", "old_name"), ("added", "fresh", None)}
-    assert dispatched.ids == [str(row.id)]
+    assert await api_queued(SEND_PLAN_CHANGE_DELIVERY) == [(str(row.id),)]
 
 
 async def _copy_of(main_event_id: str, branch_id: str) -> str:
@@ -363,6 +348,7 @@ def _delivery(
     kind: str = "webhook",
     is_demo: bool = False,
     plan_changes_enabled: bool = True,
+    name: str = "d",
     target_url: str = WEBHOOK_URL,
     claimed: bool = False,
 ) -> uuid.UUID:
@@ -373,7 +359,7 @@ def _delivery(
         id=uuid.uuid4(),
         project_id=project.id,
         type=kind,
-        name="d",
+        name=name,
         enabled=True,
         plan_changes_enabled=plan_changes_enabled,
         webhook_url_encrypted=encrypt_value(SLACK_URL) if kind == "slack" else None,
@@ -474,53 +460,55 @@ def test_a_private_target_is_refused_and_nothing_is_sent(
     assert row.status == AlertDeliveryStatus.failed.value and row.error_message
 
 
-def test_a_transient_error_is_retried_then_given_up_on(
-    feed_db: sessionmaker[Session], posts: _Posts, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "error",
+    [
+        "Connection refused",
+        "HTTP 429 from https://hooks.example.com/x",
+        "HTTP 503 from https://x.example/y",
+    ],
+)
+def test_a_transient_error_retries_the_job_then_gives_up(
+    feed_db: sessionmaker[Session], posts: _Posts, error: str
 ) -> None:
-    retries: list[dict[str, Any]] = []
-    monkeypatch.setattr(
-        send_plan_change_delivery, "apply_async", lambda **kwargs: retries.append(kwargs)
-    )
-    posts.error = RuntimeError("Connection refused")
+    posts.error = RuntimeError(error)
     row_id = _delivery(feed_db)
 
-    assert send_plan_change_delivery.run(str(row_id))["status"] == "retrying"
-    row = _row(feed_db, row_id)
-    assert (row.status, row.attempts, row.claimed_at) == ("pending", 1, None)
-    assert len(retries) == 1 and retries[0]["countdown"] > 0
+    countdowns: list[float | None] = []
+    for attempt in range(1, feed.MAX_ATTEMPTS):
+        with pytest.raises(RetryTask) as retry:
+            send_plan_change_delivery.run(str(row_id))
+        countdowns.append(retry.value.countdown)
+        row = _row(feed_db, row_id)
+        assert (row.status, row.attempts, row.claimed_at) == ("pending", attempt, None)
+    assert countdowns == [30, 60]
 
-    # The third failed attempt is final.
+    assert send_plan_change_delivery.run(str(row_id))["status"] == "failed"
+
+
+def test_a_row_whose_jobs_keep_dying_is_failed_after_the_last_attempt(
+    feed_db: sessionmaker[Session], posts: _Posts
+) -> None:
+    """The supervisor re-queues such a row, so something has to end it."""
+    row_id = _delivery(feed_db)
     with feed_db() as session:
         stored = session.get(PlanChangeDelivery, row_id)
         assert stored is not None
-        stored.attempts = feed.MAX_ATTEMPTS - 1
+        stored.attempts = feed.MAX_ATTEMPTS
         session.commit()
+
     assert send_plan_change_delivery.run(str(row_id))["status"] == "failed"
-    assert len(retries) == 1
-
-
-def test_http_429_and_5xx_are_retried(
-    feed_db: sessionmaker[Session], posts: _Posts, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    retries: list[Any] = []
-    monkeypatch.setattr(send_plan_change_delivery, "apply_async", lambda **k: retries.append(k))
-    for text in ("HTTP 429 from https://hooks.example.com/x", "HTTP 503 from https://x.example/y"):
-        posts.error = RuntimeError(text)
-        row_id = _delivery(feed_db)
-        assert send_plan_change_delivery.run(str(row_id))["status"] == "retrying"
-    assert len(retries) == 2
+    assert posts.calls == []
+    assert "Gave up" in (_row(feed_db, row_id).error_message or "")
 
 
 def test_a_non_transient_error_fails_without_retry(
-    feed_db: sessionmaker[Session], posts: _Posts, monkeypatch: pytest.MonkeyPatch
+    feed_db: sessionmaker[Session], posts: _Posts
 ) -> None:
-    retries: list[Any] = []
-    monkeypatch.setattr(send_plan_change_delivery, "apply_async", lambda **k: retries.append(k))
     posts.error = RuntimeError("HTTP 400 bad request")
     row_id = _delivery(feed_db)
 
     assert send_plan_change_delivery.run(str(row_id))["status"] == "failed"
-    assert retries == []
 
 
 def test_a_claimed_row_is_left_to_its_holder(feed_db: sessionmaker[Session], posts: _Posts) -> None:
@@ -538,6 +526,7 @@ def test_a_destination_that_opted_out_since_the_merge_gets_nothing(
 
 
 def test_a_demo_project_never_sends(feed_db: sessionmaker[Session], posts: _Posts) -> None:
-    row_id = _delivery(feed_db, is_demo=True)
+    # The refusal quotes the name, which must not make it look like a network blip.
+    row_id = _delivery(feed_db, is_demo=True, name="Checkout timeout")
     assert send_plan_change_delivery.run(str(row_id))["status"] == "failed"
     assert posts.calls == []

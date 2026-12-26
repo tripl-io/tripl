@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import Boolean, Float, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from tripl.models.base import Base, TimestampMixin, UtcDateTime, UUIDMixin
+from tripl.models.base import Base, TimestampMixin, UUIDMixin
 from tripl.models.domain_enums import AlertMessageFormat
 from tripl.models.enum_types import db_enum
 
@@ -198,10 +198,7 @@ class AlertRule(UUIDMixin, TimestampMixin, Base):
     # open/close state is updated before the dispatch check, deliberately, so a
     # mute does not leave the monitor stuck "firing" on a stale scope. The
     # API-side predicate is ``_alerting_monitors.is_rule_muted``.
-    muted_until: Mapped[datetime | None] = mapped_column(
-        UtcDateTime(),
-        nullable=True,
-    )
+    muted_until: Mapped[datetime | None] = mapped_column(nullable=True)
 
     destination: Mapped[AlertDestination] = relationship(back_populates="rules")
     filters: Mapped[list[AlertRuleFilter]] = relationship(

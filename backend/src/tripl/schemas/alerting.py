@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from typing import Any, Literal, cast
+from typing import Literal, Self, cast
 
 from pydantic import (
     BaseModel,
@@ -34,6 +34,7 @@ from tripl.models.domain_enums import (
 )
 from tripl.schemas.alert_owner import AlertOwnerNotificationResponse, AlertOwnerRef
 from tripl.schemas.integers import INT32_MAX
+from tripl.schemas.not_null_update import reject_explicit_nulls
 from tripl.schemas.time_guards import require_future_instant
 
 # Said in the contract because the field cannot say it itself: a destination
@@ -142,7 +143,7 @@ class AlertRuleBase(BaseModel):
         ``None`` is returned untouched rather than rejected, and nothing sends it
         today: pydantic never validates an unset default, and an explicit
         ``null`` for ``name`` is already refused by
-        ``reject_null_for_required_fields``. The arm stays because this field is
+        ``_reject_explicit_nulls``. The arm stays because this field is
         declared ``str | None``, so the whole declared type is covered here.
         """
         if value is None:
@@ -208,50 +209,13 @@ def _not_null_fields(schema: type[BaseModel], model: type[Base]) -> set[str]:
     return {name for name in schema.model_fields if name in columns and not columns[name].nullable}
 
 
-def _reject_explicit_nulls(data: Any, *, not_nullable: set[str]) -> Any:
-    """Refuse a PATCH body that spells a required field as ``null``.
-
-    Every field on the update schemas below is Optional-with-None, because
-    ``model_dump(exclude_unset=True)`` is the only thing that tells the service
-    "not mentioned" from "mentioned as null" — a distinction ``scan_config_id``
-    and the template fields genuinely need. The price is that a null and a real
-    value are indistinguishable field by field, and the update services then
-    assign whatever ``exclude_unset`` handed them.
-
-    For a field backed by a NOT NULL column that assignment is a real NULL: the
-    Python-side ``default=`` on the model applies on INSERT, not on UPDATE, so
-    the write reaches the database and fails there. An IntegrityError at commit
-    has no handler but the catch-all in ``main.py``, so the caller got
-    ``Internal server error`` for a body this layer had already accepted.
-    Refusing it here costs one dict walk and the answer names the field.
-    """
-    if not isinstance(data, dict):
-        # Pydantic routes model instances and arbitrary objects through a
-        # "before" validator too; only a mapping can carry an explicit null.
-        return data
-    nulled = sorted(
-        str(key) for key, value in data.items() if value is None and str(key) in not_nullable
-    )
-    if nulled:
-        raise ValueError(
-            f"Cannot be set to null: {', '.join(nulled)}. Omit a field to leave it unchanged."
-        )
-    return data
-
-
 class AlertRuleUpdate(AlertRuleBase):
-    # No docstring: a model's docstring is emitted as the schema ``description``
-    # in backend/openapi.json, and this class carries none today. The reasoning
-    # lives on ``_reject_explicit_nulls`` instead.
-    #
     # ``filters`` is a relationship, not a column: ``update_rule`` reads a null as
     # "not mentioned", so it is refused by name. ``[]`` is how filters are cleared.
     @model_validator(mode="before")
     @classmethod
-    def reject_null_for_required_fields(cls, data: Any) -> Any:
-        return _reject_explicit_nulls(
-            data, not_nullable=_not_null_fields(cls, AlertRule) | {"filters"}
-        )
+    def _reject_explicit_nulls(cls, data: object) -> object:
+        return reject_explicit_nulls(data, _not_null_fields(cls, AlertRule) | {"filters"})
 
 
 class AlertRuleResponse(BaseModel):
@@ -534,7 +498,7 @@ class AlertDestinationUpdate(BaseModel):
         # The None arm is kept on purpose, for the reason spelled out on
         # ``AlertRuleBase.normalize_name``: nothing reaches it today (an unset
         # default is never validated, and an explicit null is refused by
-        # ``reject_null_for_required_fields``), but the field is declared
+        # ``_reject_explicit_nulls``), but the field is declared
         # ``str | None`` and this covers that declaration.
         if value is None:
             return None
@@ -557,11 +521,11 @@ class AlertDestinationUpdate(BaseModel):
         )
 
     # Runs before every field validator above, so a null is named and refused
-    # before ``update_destination`` can assign it. See ``_reject_explicit_nulls``.
+    # before ``update_destination`` can assign it.
     @model_validator(mode="before")
     @classmethod
-    def reject_null_for_required_fields(cls, data: Any) -> Any:
-        return _reject_explicit_nulls(data, not_nullable=_not_null_fields(cls, AlertDestination))
+    def _reject_explicit_nulls(cls, data: object) -> object:
+        return reject_explicit_nulls(data, _not_null_fields(cls, AlertDestination))
 
 
 class AlertDestinationResponse(BaseModel):
@@ -1047,7 +1011,7 @@ class AlertInboxActionRequest(BaseModel):
     muted_until: datetime | None = None
 
     @model_validator(mode="after")
-    def validate_action(self) -> AlertInboxActionRequest:
+    def validate_action(self) -> Self:
         """Reject the action bodies that would be accepted and then do nothing.
 
         A ``mute`` with NO ``muted_until`` is no longer one of them. On the INBOX
@@ -1150,7 +1114,7 @@ class AlertInboxActionResponse(BaseModel):
 MAX_BULK_INBOX_ACTION_GROUPS = 200
 
 
-class AlertInboxBulkActionRequest(BaseModel):
+class AlertInboxBulkActionRequest(AlertInboxActionRequest):
     """One triage decision applied to several incidents at once.
 
     A TRIAGE SHORTCUT, not an incident record. There is no group-of-groups
@@ -1165,53 +1129,16 @@ class AlertInboxBulkActionRequest(BaseModel):
     no single member's release can speak for it — or leak the moment one member
     fired again. Copying the decision into the members has neither failure.
 
-    ``correlation_group_ids`` comes FIRST to match the ``<entity>_ids``-first
-    convention every other bulk body in the repo already uses
-    (``EventBulkUpdate``, ``EventBulkDelete``, ``VariableBulkUpdate``,
-    ``MetricBulkUpdate``, ``DeadEventArchiveRequest``); the action fields that
-    follow are exactly ``AlertInboxActionRequest``'s, and mean exactly the same
-    things, so the two bodies stay readable side by side.
+    ``action``, ``note`` and ``muted_until`` are ``AlertInboxActionRequest``'s and
+    follow the same rules; ``false_positive`` is refused.
     """
 
     correlation_group_ids: list[uuid.UUID] = Field(
         min_length=1, max_length=MAX_BULK_INBOX_ACTION_GROUPS
     )
-    action: AlertInboxAction
-    note: str | None = Field(None, max_length=2000)
-    # ``None`` on a ``mute`` is the INDEFINITE mute here too — "muted until I
-    # unmute" — exactly as on ``AlertInboxActionRequest``, and for the same
-    # reason. Bulk-muting a screenful of incidents an operator
-    # already knows are broken is the case that most needs it, so this route
-    # must not be the one place that demands an invented expiry date.
-    muted_until: datetime | None = None
 
     @model_validator(mode="after")
-    def validate_action(self) -> AlertInboxBulkActionRequest:
-        """Reject the three bodies this route cannot honour.
-
-        Mirrors ``AlertInboxActionRequest.validate_action`` twice — a ``note``
-        action whose entire effect is the note, sent without one, and a ``mute``
-        whose end has already passed, both of which are 200s that change
-        nothing — and adds the refusal that is specific to acting on MANY
-        incidents at once.
-        """
-        # Same guard, same reason as the single-incident body: the note write is
-        # conditional on ``note is not None``, so a ``{"action": "note"}`` with
-        # no note is a request that looks accepted and saves nothing.
-        # An EMPTY STRING stays valid: it is the documented way to clear a note.
-        if self.action == "note" and self.note is None:
-            raise ValueError("note is required when action is note")
-        # Also the same guard and the same reasons as the single-incident body —
-        # read ``AlertInboxActionRequest.validate_action`` for why an expired
-        # instant is a silence no reader can honour, and why the null arm must
-        # stay. It matters MORE here: this route exists to silence a screenful at
-        # once, so one mistyped instant is up to 200 incidents reported as muted
-        # and not one of them actually silenced.
-        if self.action == "mute" and self.muted_until is not None:
-            self.muted_until = require_future_instant(self.muted_until, field_name="muted_until")
-        # Same refusal as the single-incident body.
-        if self.action != "mute" and self.muted_until is not None:
-            raise ValueError("muted_until is only meaningful when action is mute")
+    def refuse_bulk_false_positive(self) -> Self:
         # ``false_positive`` is refused in bulk, and this is the ONLY action that
         # is. Direction is part of the correlation key (see
         # worker/tasks/metrics/dispatch.py), so ONE scope's spike and ONE scope's

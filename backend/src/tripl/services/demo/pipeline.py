@@ -57,8 +57,12 @@ from sqlalchemy.orm import Session
 
 from tripl.config import settings
 from tripl.core.bucketing import to_utc
-from tripl.core.demo_warehouse import incidents_between, promo_windows
-from tripl.core.demo_warehouse.calendar import PROMO_EVENT, PROMO_TITLE
+from tripl.core.demo_warehouse.calendar import (
+    PROMO_EVENT,
+    PROMO_TITLE,
+    incidents_between,
+    promo_windows,
+)
 from tripl.core.demo_warehouse.engine import connection_message
 from tripl.models.alert_correlation_state import AlertCorrelationState
 from tripl.models.data_source import DataSource, TestStatus
@@ -79,7 +83,7 @@ from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.models.signal_triage import SignalTriage
 from tripl.services.demo import noise
 from tripl.services.demo.builders.catalog import REVENUE_METRIC_NAME
-from tripl.services.demo.scenario import DemoContext
+from tripl.services.demo.context import DemoContext
 from tripl.services.planned_event_service import retag_planned_anomalies
 from tripl.services.search_service import reindex_project_branch
 
@@ -340,9 +344,6 @@ async def run_history_stage(
     check); the deliveries are enqueued by the caller once the demo is ready.
     """
     config_id = _require(ctx.scan_config_id, "scan config")
-
-    from tripl.worker.tasks.metrics.tasks import execute_collect_metrics
-
     start = first_build_start(ctx.now)
     windows = history_windows(ctx.now, start)
     scored_from, scored_to = scoring_window(ctx.now, start)
@@ -362,20 +363,14 @@ async def run_history_stage(
         # alone. A live collection resumes where the replays stopped, which is
         # this window's start, and runs up to the current hour.
         live = time_to == windows[-1][1] and time_to == _hour(ctx.now)
-        scores = time_to == scored_to
-        job_id = await _new_job(session, config_id)
-        with _collector_paused():
-            await session.run_sync(
-                execute_collect_metrics,
-                str(config_id),
-                str(job_id),
-                None if live else time_from.isoformat(),
-                None if live else time_to.isoformat(),
-                enqueue_delivery=deliveries.append,
-                skip_detection=not scores,
-                evaluation_from=scored_from if scores else None,
-            )
-        await _require_completed(session, job_id, "metrics collection" if live else "replay")
+        await _collect(
+            session,
+            config_id,
+            None if live else (time_from, time_to),
+            "metrics collection" if live else "replay",
+            deliveries=deliveries,
+            score_from=scored_from if time_to == scored_to else None,
+        )
         if between_jobs is not None:
             await between_jobs()
     if contracts_only is not None:
@@ -387,6 +382,39 @@ async def run_history_stage(
             time_from=contracts_only[0],
             time_to=contracts_only[1],
         )
+
+
+async def _collect(
+    session: AsyncSession,
+    config_id: uuid.UUID,
+    window: tuple[datetime, datetime] | None,
+    what: str,
+    *,
+    deliveries: list[str],
+    score_from: datetime | None = None,
+) -> None:
+    """Run one real collection job to completion; ``what`` names it in a failure.
+
+    No ``window`` is a live collection: it resumes where the stored history
+    stops. The job only stores what it reads unless ``score_from`` is given: it
+    then also detects, attributes and dispatches from that instant on.
+    """
+    from tripl.worker.tasks.metrics.tasks import execute_collect_metrics
+
+    time_from, time_to = (stamp.isoformat() for stamp in window) if window else (None, None)
+    job_id = await _new_job(session, config_id)
+    with _collector_paused():
+        await session.run_sync(
+            execute_collect_metrics,
+            str(config_id),
+            str(job_id),
+            time_from,
+            time_to,
+            enqueue_delivery=deliveries.append,
+            skip_detection=score_from is None,
+            evaluation_from=score_from,
+        )
+    await _require_completed(session, job_id, what)
 
 
 @contextmanager
@@ -505,7 +533,6 @@ async def fill_history(
     config_id = _require(ctx.scan_config_id, "scan config")
 
     from tripl.worker.tasks.metrics import demo_window
-    from tripl.worker.tasks.metrics.tasks import execute_collect_metrics
 
     # Keyed on the window's END only: a job whose start the warehouse horizon
     # clamped (``demo_window.clamp_demo_window_start``) records a later
@@ -541,17 +568,9 @@ async def fill_history(
                 horizon.isoformat(),
             )
             continue
-        job_id = await _new_job(session, config_id)
-        with _collector_paused():
-            await session.run_sync(
-                execute_collect_metrics,
-                str(config_id),
-                str(job_id),
-                time_from.isoformat(),
-                time_to.isoformat(),
-                skip_detection=True,
-            )
-        await _require_completed(session, job_id, "history replay")
+        await _collect(
+            session, config_id, (time_from, time_to), "history replay", deliveries=deliveries
+        )
         if between_jobs is not None:
             await between_jobs()
 
@@ -562,31 +581,22 @@ async def fill_history(
     scored_from, scored_to = scoring_window(ctx.now)
     live_scores = scored_to == _hour(ctx.now)
     if not live_scores:
-        job_id = await _new_job(session, config_id)
-        with _collector_paused():
-            await session.run_sync(
-                execute_collect_metrics,
-                str(config_id),
-                str(job_id),
-                (scored_to - _HOUR).isoformat(),
-                scored_to.isoformat(),
-                enqueue_delivery=deliveries.append,
-                evaluation_from=scored_from,
-            )
-        await _require_completed(session, job_id, "history scoring")
-    job_id = await _new_job(session, config_id)
-    with _collector_paused():
-        await session.run_sync(
-            execute_collect_metrics,
-            str(config_id),
-            str(job_id),
-            None,
-            None,
-            enqueue_delivery=deliveries.append,
-            skip_detection=not live_scores,
-            evaluation_from=scored_from if live_scores else None,
+        await _collect(
+            session,
+            config_id,
+            (scored_to - _HOUR, scored_to),
+            "history scoring",
+            deliveries=deliveries,
+            score_from=scored_from,
         )
-    await _require_completed(session, job_id, "metrics collection")
+    await _collect(
+        session,
+        config_id,
+        None,
+        "metrics collection",
+        deliveries=deliveries,
+        score_from=scored_from if live_scores else None,
+    )
     await collect_catalog_metrics(session, ctx, kinds={MetricKind.event_composition})
     await mark_weekly_promo_expected(session, ctx)
     await session.run_sync(retag_planned_anomalies, ctx.project_id)

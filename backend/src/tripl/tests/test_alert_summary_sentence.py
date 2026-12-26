@@ -30,7 +30,10 @@ from tripl.alert_templates import (
     summary_sentence,
 )
 from tripl.alert_timeline import BucketClock
+from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
+from tripl.models.alert_destination import AlertDestination
+from tripl.models.alert_rule import AlertRule
 from tripl.models.domain_enums import MetricScopeType
 from tripl.models.event import Event
 from tripl.models.event_type import EventType
@@ -38,6 +41,7 @@ from tripl.models.event_type_owner import EventTypeOwner
 from tripl.models.organization import DEFAULT_ORG_ID, OrganizationMember
 from tripl.models.project import Project
 from tripl.models.project_member import ProjectMember
+from tripl.models.scan_config import ScanConfig
 from tripl.models.user import User
 from tripl.services.alert_owner_routing import OwnerContact
 from tripl.tests._alert_messages import _assert_strict_markdownv2
@@ -365,6 +369,8 @@ def owner_lookups(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 
     monkeypatch.setattr(am, "resolve_owners_sync", fake_resolve)
     monkeypatch.setattr(am, "_event_owner_names", lambda *_args: {})
+    monkeypatch.setattr(am, "build_alert_item_context", lambda *_args, **_kwargs: ("", ""))
+    monkeypatch.setattr(am, "attribution_line_for_scope", lambda *_args, **_kwargs: "")
     return calls
 
 
@@ -373,15 +379,31 @@ def _send_text(
     message_format: str,
     *,
     items_template: str | None = None,
+    digest: bool = False,
 ) -> str:
-    return am._build_items_text(
-        items,
-        message_format=message_format,
-        items_template=items_template,
-        session=_NoQuerySession(),  # type: ignore[arg-type]
+    delivery = AlertDelivery(
+        id=uuid.uuid4(),
         project_id=uuid.uuid4(),
-        bucket_intervals={item.id: "1h" for item in items},
+        scan_config_id=uuid.uuid4(),
+        matched_count=len(items),
+        payload_snapshot={"digest": digest},
     )
+    delivery.items = items
+    request = am.build_render_request(
+        _NoQuerySession(),  # type: ignore[arg-type]
+        delivery,
+        destination=AlertDestination(id=uuid.uuid4(), type="webhook", name="hook"),
+        rule=AlertRule(
+            id=uuid.uuid4(),
+            name="rule",
+            message_format=message_format,
+            message_template="${items_text}",
+            items_template=items_template,
+        ),
+        scan_config=ScanConfig(id=delivery.scan_config_id, name="scan", interval="1h"),
+        project=None,
+    )
+    return am._render_delivery_message(request, request.message_format)
 
 
 def test_the_send_names_the_owner_and_the_hour(owner_lookups: list[int]) -> None:
@@ -395,6 +417,20 @@ def test_owners_are_looked_up_once_per_delivery(owner_lookups: list[int]) -> Non
     items = [_item(f"checkout_open_{index}") for index in range(8)]
     _send_text(items, ALERT_MESSAGE_FORMAT_PLAIN)
     assert owner_lookups == [8]
+
+
+def test_a_digest_looks_owners_up_only_for_a_template_with_the_sentence(
+    owner_lookups: list[int],
+) -> None:
+    _send_text([_item()], ALERT_MESSAGE_FORMAT_PLAIN, digest=True)
+    assert owner_lookups == []
+    _send_text(
+        [_item()],
+        ALERT_MESSAGE_FORMAT_PLAIN,
+        items_template="${summary_sentence}",
+        digest=True,
+    )
+    assert owner_lookups == [1]
 
 
 def test_a_saved_template_renders_unchanged_and_looks_nobody_up(
@@ -502,8 +538,13 @@ def test_the_send_names_the_events_own_owner_else_its_types(
             items,
             message_format=ALERT_MESSAGE_FORMAT_PLAIN,
             items_template="${summary_sentence}",
-            session=session,
-            project_id=project.id,
+            facts=am.load_item_facts(
+                session,
+                items,
+                scan_config_id=uuid.uuid4(),
+                scan_interval="1h",
+                owners_project_id=project.id,
+            ),
         )
     owned, unowned, left = text.split("\n")
     assert owned.endswith("(owner: Bob).")

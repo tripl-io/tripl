@@ -27,6 +27,8 @@ from tripl.alert_templates import (
     format_alert_link,
 )
 from tripl.alerting_validation import validate_webhook_target_url
+from tripl.jobs.catalog import SEND_PLAN_CHANGE_DELIVERY
+from tripl.jobs.db import _get_sync_session
 from tripl.models.alert_delivery import AlertDeliveryStatus
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.organization import Organization
@@ -35,11 +37,10 @@ from tripl.models.project import Project
 from tripl.outbound import channels, http
 from tripl.schemas.plan_revision import PlanChangelogItem
 from tripl.services import app_settings_service
-from tripl.services.alerting.guards import assert_egress_allowed
+from tripl.services.alerting.guards import SendRefusedError, assert_egress_allowed
 from tripl.services.plan_changelog import render_markdown, render_slack
 from tripl.services.project_links import project_url
-from tripl.worker.db import _get_sync_session
-from tripl.worker.exceptions import DeferTask
+from tripl.worker.exceptions import DeferTask, RetryTask
 from tripl.worker.registry import worker_task
 from tripl.worker.tasks._errors import is_transient_send_error
 from tripl.worker.tasks.alerts import _resolve_slack_webhook
@@ -96,8 +97,11 @@ _RETRYABLE_HTTP_RE = re.compile(r"\bHTTP (429|5\d\d) from\b")
 WEBHOOK_MAX_ITEMS = 1000
 
 
-def _is_retryable(text: str) -> bool:
+def _is_retryable(error: Exception) -> bool:
     """A network blip, a rate limit (429) or a server error (5xx)."""
+    if isinstance(error, SendRefusedError):
+        return False
+    text = str(error)
     return is_transient_send_error(text) or bool(_RETRYABLE_HTTP_RE.search(text))
 
 
@@ -195,11 +199,7 @@ def _check_still_allowed(destination: AlertDestination, project: Project) -> Non
     assert_egress_allowed(destination, project)
 
 
-@worker_task(
-    name="tripl.worker.tasks.plan_change_feed.send_plan_change_delivery",
-    bind=True,
-    lane="fast",
-)
+@worker_task(SEND_PLAN_CHANGE_DELIVERY, bind=True)
 def send_plan_change_delivery(self: object, delivery_id: str) -> dict[str, object]:
     session = _get_sync_session()
     try:
@@ -218,14 +218,7 @@ def send_plan_change_delivery(self: object, delivery_id: str) -> dict[str, objec
             if delivery.status == AlertDeliveryStatus.sent.value:
                 return {"status": "sent", "delivery_id": delivery_id}
             if delivery.status == AlertDeliveryStatus.pending.value and delivery.claimed_at:
-                claimed = (
-                    delivery.claimed_at
-                    if delivery.claimed_at.tzinfo is not None
-                    else delivery.claimed_at.replace(tzinfo=UTC)
-                )
-                wake_at = claimed.astimezone(UTC) + timedelta(
-                    minutes=CLAIM_LEASE_MINUTES, seconds=2
-                )
+                wake_at = delivery.claimed_at + timedelta(minutes=CLAIM_LEASE_MINUTES, seconds=2)
                 if (
                     wake_at > now
                     and getattr(getattr(self, "request", None), "id", "inline") != "inline"
@@ -234,6 +227,10 @@ def send_plan_change_delivery(self: object, delivery_id: str) -> dict[str, objec
             return {"status": "skipped", "delivery_id": delivery_id}
         session.refresh(delivery)
         try:
+            # ``supervisor.reconcile_plan_change_deliveries`` re-queues a row whose
+            # job died mid-send; without a bound it would do so forever.
+            if delivery.attempts > MAX_ATTEMPTS:
+                raise ValueError(f"Gave up after {MAX_ATTEMPTS} attempts without an outcome.")
             destination = session.get(AlertDestination, delivery.destination_id)
             project = session.get(Project, delivery.project_id)
             if destination is None or project is None:
@@ -247,11 +244,10 @@ def send_plan_change_delivery(self: object, delivery_id: str) -> dict[str, objec
                 return {"status": "missing", "delivery_id": delivery_id}
             delivery = failed_row
             delivery.claimed_at = None
-            if _is_retryable(str(exc)) and delivery.attempts < MAX_ATTEMPTS:
+            if _is_retryable(exc) and delivery.attempts < MAX_ATTEMPTS:
                 session.commit()
                 countdown = 30 * 2 ** (delivery.attempts - 1)
-                send_plan_change_delivery.apply_async(args=[delivery_id], countdown=countdown)
-                return {"status": "retrying", "delivery_id": delivery_id}
+                raise RetryTask(exc, countdown=countdown, max_retries=MAX_ATTEMPTS) from exc
             logger.exception("Failed to send plan change delivery %s", delivery_id)
             delivery.status = AlertDeliveryStatus.failed.value
             delivery.error_message = str(exc)[:2000]

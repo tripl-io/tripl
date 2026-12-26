@@ -25,10 +25,13 @@ _SERVER: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tripl.api.v1._auth_redirects", ("app_base_url", "error_redirect")),
     ("tripl.api.v1.auth", ("_set_session_cookie",)),
     ("tripl.worker.registry", ("worker_task", "TASKS", "TaskContext", "TaskHandle")),
-    ("tripl.worker.queue", ("enqueue_in_tx", "enqueue_in_tx_sync", "enqueue_now", "enqueue_sync")),
-    ("tripl.worker.schedules", ("CronSchedule", "IntervalSchedule", "ScheduleEntry")),
+    ("tripl.jobs.queue", ("enqueue_in_tx", "enqueue_in_tx_sync", "enqueue_now", "enqueue_sync")),
+    ("tripl.jobs.schedules", ("CronSchedule", "IntervalSchedule", "ScheduleEntry")),
     ("tripl.services.demo_service", ("_new_demo_project", "_purge_audit_trail")),
-    ("tripl.worker.db", ("_get_sync_session",)),
+    ("tripl.jobs.db", ("_get_sync_session",)),
+    ("tripl.jobs.spec", ("TaskSpec",)),
+    ("tripl.jobs.catalog", ("PURGE_ORGANIZATION",)),
+    ("tripl.worker.db", ("run_in_worker_session",)),
     # The audit webhook's request.
     ("tripl.outbound.safe_http", ("HttpResponse", "PrivateHostError", "check_https_url", "send")),
     # The escalation's destination step: the demo zero-egress check, then the

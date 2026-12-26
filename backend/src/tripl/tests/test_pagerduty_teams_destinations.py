@@ -27,6 +27,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 import tripl.alerting_validation as av
+from tripl.jobs.catalog import RESOLVE_PAGERDUTY_INCIDENTS
+from tripl.jobs.db import set_worker_session_factory
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination
@@ -48,8 +50,7 @@ from tripl.tests._pagerduty_teams import (
     _seed_delivery,
 )
 from tripl.tests.conftest import TestSessionLocal
-from tripl.worker.db import set_worker_session_factory
-from tripl.worker.tasks import alerts, alerts_pagerduty
+from tripl.worker.tasks import alerts
 from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
 
 # ---------------------------------------------------------------------------
@@ -784,4 +785,4 @@ def test_the_published_resolve_task_name_is_registered() -> None:
     from tripl.worker.app import load_worker_registry
 
     tasks, _ = load_worker_registry()
-    assert alerts_pagerduty.RESOLVE_TASK_NAME in tasks
+    assert RESOLVE_PAGERDUTY_INCIDENTS.name in tasks

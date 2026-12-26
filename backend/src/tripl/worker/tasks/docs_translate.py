@@ -14,6 +14,8 @@ import uuid
 
 from sqlalchemy.orm import Session
 
+from tripl.jobs.catalog import TRANSLATE_DOC
+from tripl.jobs.db import _get_sync_session
 from tripl.models.doc_file import DocFile
 from tripl.models.doc_translation import DocTranslation
 from tripl.models.project import Project
@@ -22,7 +24,6 @@ from tripl.services._docs_translation_rows import apply_text, mark_failed
 from tripl.services.docs_paths import content_bytes
 from tripl.services.docs_translate_text import TranslationError, translate_content
 from tripl.services.docs_translations import AI_OFF, MAX_TRANSLATION_BYTES, model_complete
-from tripl.worker.db import _get_sync_session
 from tripl.worker.registry import worker_task
 
 logger = logging.getLogger(__name__)
@@ -35,10 +36,7 @@ def _org_of(session: Session, doc: DocFile) -> uuid.UUID | None:
     return project.organization_id if project else None
 
 
-@worker_task(
-    name="tripl.worker.tasks.docs_translate.translate_doc",
-    lane="fast",
-)
+@worker_task(TRANSLATE_DOC)
 def translate_doc(translation_id: str) -> str:
     tid = uuid.UUID(translation_id)
     with _get_sync_session() as session:

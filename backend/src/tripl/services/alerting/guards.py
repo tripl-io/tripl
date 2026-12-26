@@ -1,19 +1,32 @@
 """What must hold right before an alert or a plain message leaves tripl.
 
-Each guard raises a ``ValueError`` whose text the operator reads.
+Each guard raises a :class:`SendRefusedError` whose text the operator reads.
 """
 
 from __future__ import annotations
 
+import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import object_session
 from sqlalchemy.orm.attributes import set_committed_value
 
+from tripl.core.id_chunks import chunked
+from tripl.models.alert_correlation_state import AlertCorrelationState
+from tripl.models.alert_delivery import AlertDelivery
+from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
+
+
+class SendRefusedError(ValueError):
+    """tripl's own decision not to send. Never retried automatically.
+
+    A type of its own because the message quotes operator-chosen names and the
+    last send error, whose wording alone can read as a transient failure.
+    """
 
 
 def assert_egress_allowed(destination: AlertDestination, project: Project | None) -> None:
@@ -47,7 +60,7 @@ def assert_egress_allowed(destination: AlertDestination, project: Project | None
         and project.is_demo
         and destination.type != AlertDestinationType.demo_sink
     ):
-        raise ValueError(
+        raise SendRefusedError(
             "External alert delivery is disabled for demo projects: destination "
             f"{destination.name!r} ({destination.type}) is not a local demo sink. "
             "Nothing was sent."
@@ -62,7 +75,7 @@ def assert_destination_enabled(destination: AlertDestination) -> None:
     destination selects — so a row exists at all only because the toggle was on
     when the signal fired. What none of them can cover is the interval between
     minting and sending, and that interval is not the millisecond it sounds
-    like: a ``.delay()`` that failed, the stranded-delivery
+    like: a retry waiting out its backoff, the stranded-delivery
     reaper's fifteen-minute redispatch, and the Inbox Retry button each hand an
     OLD row to a send task, and the toggle can have moved since. So the check
     belongs beside :func:`assert_egress_allowed`, for the same reason that one
@@ -82,9 +95,9 @@ def assert_destination_enabled(destination: AlertDestination) -> None:
 
     It raises rather than returning quietly so the Inbox carries a failed
     delivery naming the cause, instead of an alert that simply never arrived.
-    Nothing resurrects that row behind the operator's back either: the reaper's
-    failed arm excludes disabled destinations by design, and a hand-pressed
-    Retry meets this same guard while the toggle is still off.
+    Nothing resurrects that row behind the operator's back either: only a
+    transient error is retried automatically, and a hand-pressed Retry meets
+    this same guard while the toggle is still off.
 
     The **Test** button is deliberately NOT subject to this. It is a separate
     endpoint that writes no delivery, and checking credentials before switching
@@ -92,7 +105,7 @@ def assert_destination_enabled(destination: AlertDestination) -> None:
     (``services/_alerting_test_send.py``); disabled stops alerts, not answers.
     """
     if not destination.enabled:
-        raise ValueError(
+        raise SendRefusedError(
             f"Alert destination {destination.name!r} is disabled: alerts are not "
             "routed here. Nothing was sent."
         )
@@ -110,7 +123,7 @@ def assert_destination_still_enabled(destination: AlertDestination) -> None:
     channel off because of is the same storm that made the render slow.
 
     Re-READ rather than re-checked, and that is the whole of this function.
-    Worker sessions are built ``expire_on_commit=False`` (worker/db.py) and
+    Worker sessions are built ``expire_on_commit=False`` (jobs/db.py) and
     nothing between the two calls expires the row, so calling
     :func:`assert_destination_enabled` a second time on the same instance
     would hand back the value the first call already saw and could never
@@ -135,7 +148,7 @@ def assert_destination_still_enabled(destination: AlertDestination) -> None:
     honest answer available is the one already in hand.
 
     A destination DELETED mid-flight reads back as no row at all. That is
-    refused too, by the same ``ValueError`` and into the same ``failed`` row: a
+    refused too, by the same error and into the same ``failed`` row: a
     delivery pointing at a destination that no longer exists is not one to send
     to either, and saying so in the error the operator reads beats an
     ``ObjectDeletedError`` from the ORM.
@@ -147,7 +160,7 @@ def assert_destination_still_enabled(destination: AlertDestination) -> None:
                 select(AlertDestination.enabled).where(AlertDestination.id == destination.id)
             ).scalar_one_or_none()
         if still_enabled is None:
-            raise ValueError(
+            raise SendRefusedError(
                 f"Alert destination {destination.name!r} no longer exists; nothing was sent."
             )
         set_committed_value(destination, "enabled", still_enabled)
@@ -157,10 +170,10 @@ def assert_destination_still_enabled(destination: AlertDestination) -> None:
 def assert_rule_active(rule: AlertRule, *, now: datetime | None = None) -> None:
     """Refuse queued alerts after an operator disables or mutes their monitor."""
     if not rule.enabled:
-        raise ValueError(f"Alert rule {rule.name!r} is disabled; nothing was sent.")
+        raise SendRefusedError(f"Alert rule {rule.name!r} is disabled; nothing was sent.")
     muted_until = rule.muted_until
     if muted_until is not None and muted_until > (now or datetime.now(UTC)):
-        raise ValueError(f"Alert rule {rule.name!r} is muted; nothing was sent.")
+        raise SendRefusedError(f"Alert rule {rule.name!r} is muted; nothing was sent.")
 
 
 def assert_rule_still_active(rule: AlertRule) -> None:
@@ -172,7 +185,73 @@ def assert_rule_still_active(rule: AlertRule) -> None:
                 select(AlertRule.enabled, AlertRule.muted_until).where(AlertRule.id == rule.id)
             ).one_or_none()
         if state is None:
-            raise ValueError(f"Alert rule {rule.name!r} no longer exists; nothing was sent.")
+            raise SendRefusedError(f"Alert rule {rule.name!r} no longer exists; nothing was sent.")
         set_committed_value(rule, "enabled", state.enabled)
         set_committed_value(rule, "muted_until", state.muted_until)
     assert_rule_active(rule)
+
+
+#: Inbox statuses that mean "do not send this incident".
+SILENCING_INBOX_STATUSES = ("acknowledged", "resolved", "false_positive", "muted")
+
+
+def assert_retry_still_wanted(delivery: AlertDelivery) -> None:
+    """Refuse an automatic retry the reader no longer needs, right before it leaves.
+
+    Dispatch mints a sibling for a newer reading while a delivery waits, and an
+    operator can silence the incident meanwhile. Only a delivery whose EVERY
+    incident is covered is withheld; one item without an incident handle proves
+    nothing and sends. ``dispatch_attempts`` is 0 on a first send and on the
+    Inbox Retry, so neither is ever refused here.
+    """
+    session = object_session(delivery)
+    if delivery.dispatch_attempts == 0 or session is None:
+        return
+    # No autoflush, for the reason assert_destination_still_enabled gives.
+    with session.no_autoflush:
+        groups = set(
+            session.scalars(
+                select(AlertDeliveryItem.correlation_group_id).where(
+                    AlertDeliveryItem.delivery_id == delivery.id
+                )
+            )
+        )
+        if not groups or None in groups:
+            return
+        resent: set[uuid.UUID | None] = set()
+        silenced: set[uuid.UUID] = set()
+        for chunk in chunked(list(groups)):
+            resent.update(
+                session.scalars(
+                    select(AlertDeliveryItem.correlation_group_id)
+                    .join(AlertDelivery, AlertDeliveryItem.delivery_id == AlertDelivery.id)
+                    .where(
+                        AlertDeliveryItem.correlation_group_id.in_(chunk),
+                        AlertDelivery.destination_id == delivery.destination_id,
+                        AlertDelivery.created_at > delivery.created_at,
+                    )
+                )
+            )
+            silenced.update(
+                session.scalars(
+                    select(AlertCorrelationState.correlation_group_id).where(
+                        AlertCorrelationState.project_id == delivery.project_id,
+                        AlertCorrelationState.correlation_group_id.in_(chunk),
+                        AlertCorrelationState.status.in_(SILENCING_INBOX_STATUSES),
+                        # A lapsed timed mute no longer silences anything.
+                        or_(
+                            AlertCorrelationState.status != "muted",
+                            AlertCorrelationState.muted_until.is_(None),
+                            AlertCorrelationState.muted_until > datetime.now(UTC),
+                        ),
+                    )
+                )
+            )
+    if resent == groups:
+        reason = "a newer delivery to this destination carries the same incident"
+    elif silenced == groups:
+        reason = "the incident was silenced in the Inbox"
+    else:
+        return
+    last_error = f" Last error: {delivery.error_message}" if delivery.error_message else ""
+    raise SendRefusedError(f"Not retried: {reason}.{last_error}")

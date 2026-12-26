@@ -122,7 +122,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _default_session() -> Session:
-    from tripl.worker.db import SyncSessionLocal
+    from tripl.jobs.db import SyncSessionLocal
 
     return SyncSessionLocal()
 
@@ -135,7 +135,7 @@ def run(
 ) -> int:
     """Parse ``argv`` and run the command; the testable entry point.
 
-    ``session_factory`` defaults to the worker's sync engine (``worker.db``).
+    ``session_factory`` defaults to the worker's sync engine (``jobs.db``).
     """
     try:
         args = _parser().parse_args(list(argv))

@@ -42,6 +42,8 @@ from sqlalchemy.orm import Session, selectinload
 from tripl.alert_templates import ALERT_MESSAGE_FORMAT_PLAIN
 from tripl.alert_timeline import BucketClock
 from tripl.core.bucketing import optional_to_utc, to_utc
+from tripl.jobs.catalog import NOTIFY_OWNERS
+from tripl.jobs.db import _get_sync_session
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_owner_notification import (
@@ -54,17 +56,12 @@ from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.services import alert_owner_routing, app_settings_service
-from tripl.worker.db import _get_sync_session
 from tripl.worker.registry import worker_task
 
 logger = logging.getLogger(__name__)
 
 
-@worker_task(
-    name="tripl.worker.tasks.alert_owner_notify.notify_owners",
-    bind=True,
-    lane="fast",
-)
+@worker_task(NOTIFY_OWNERS, bind=True)
 def notify_owners(self: object, delivery_id: str) -> dict[str, object]:
     session = _get_sync_session()
     try:
@@ -96,8 +93,8 @@ def _owned_items(
 
 def _delivery_clock(
     session: Session, delivery: AlertDelivery, project_timezone: str | None
-) -> tuple[BucketClock, dict[uuid.UUID, str | None]]:
-    """The clock and bucket intervals the delivery's own message wrote its times with.
+) -> tuple[BucketClock, str | None]:
+    """The clock the delivery's own message wrote its times with, and its scan's interval.
 
     Built from ALL the delivery's items, as the channel render builds it, so an
     owner's line reads "13:00" or "Nov 26 13:00" exactly where the channel's
@@ -108,10 +105,9 @@ def _delivery_clock(
 
     scan_config = session.get(ScanConfig, delivery.scan_config_id)
     items = list(delivery.items)
-    intervals = resolve_bucket_intervals(
-        session, items, scan_config.interval if scan_config else None
-    )
-    return bucket_clock(items, project_timezone, intervals), intervals
+    scan_interval = scan_config.interval if scan_config else None
+    intervals = resolve_bucket_intervals(session, items, scan_interval)
+    return bucket_clock(items, project_timezone, intervals), scan_interval
 
 
 def _items_text(
@@ -121,7 +117,7 @@ def _items_text(
     *,
     digest: bool,
     clock: BucketClock,
-    bucket_intervals: dict[uuid.UUID, str | None],
+    scan_interval: str | None,
     timeline_items: list[AlertDeliveryItem] | None = None,
 ) -> str:
     """The owner's item lines, the defaults picked per item (a drift has its own).
@@ -129,17 +125,17 @@ def _items_text(
     The lines carry their bucket time, and the email has no window line to say
     which zone that is in, so it says so above them.
     """
-    from tripl.worker.tasks.alerts_messages import _build_items_text
+    from tripl.worker.tasks.alerts_messages import _build_items_text, load_item_facts
 
     text = _build_items_text(
         items,
         message_format=ALERT_MESSAGE_FORMAT_PLAIN,
         items_template=None,
-        session=session,
-        scan_config_id=scan_config_id,
+        facts=load_item_facts(
+            session, items, scan_config_id=scan_config_id, scan_interval=scan_interval
+        ),
         digest=digest,
         clock=clock,
-        bucket_intervals=bucket_intervals,
         timeline_items=timeline_items,
     )
     if text.strip():
@@ -325,7 +321,7 @@ def _notify_owners(session: Session, delivery_id: uuid.UUID) -> dict[str, object
     )
     # Resolved before the loop, like the values above: the lines show their
     # bucket time in the project's zone, as the channel message does.
-    clock, bucket_intervals = _delivery_clock(session, delivery, project.timezone)
+    clock, scan_interval = _delivery_clock(session, delivery, project.timezone)
     delivery_items = list(delivery.items)
     counts = {"sent": 0, "failed": 0, "skipped": 0, "already": 0}
     for contact, items in owned:
@@ -361,7 +357,7 @@ def _notify_owners(session: Session, delivery_id: uuid.UUID) -> dict[str, object
                     items,
                     digest=digest,
                     clock=clock,
-                    bucket_intervals=bucket_intervals,
+                    scan_interval=scan_interval,
                     timeline_items=delivery_items,
                 ),
             )

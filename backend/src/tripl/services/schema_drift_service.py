@@ -22,6 +22,7 @@ from tripl.schemas.schema_drift import (
     SchemaDriftListResponse,
     SchemaDriftResponse,
 )
+from tripl.services._drift_triage import apply_triage
 from tripl.services.project_lookup import resolve_project_id
 from tripl.services.scan_config_lookup import (
     name_format_conflict_detail,
@@ -182,7 +183,6 @@ async def apply_drift_action(
         raise HTTPException(status_code=404, detail="Schema drift not found")
 
     drift, event_type = row
-    now = datetime.now(UTC)
     plan_changed = False
     if data.action == "accept":
         plan_changed = await _apply_acceptance_to_plan(
@@ -191,41 +191,7 @@ async def apply_drift_action(
             event_type=event_type,
             force=data.force,
         )
-        drift.status = "accepted"
-        drift.resolved_at = now
-        drift.resolved_by = user.id
-        drift.snoozed_until = None
-    elif data.action == "snooze":
-        drift.status = "snoozed"
-        drift.snoozed_until = data.snoozed_until
-        drift.resolved_at = None
-        drift.resolved_by = user.id
-    elif data.action == "false_positive":
-        drift.status = "false_positive"
-        drift.resolved_at = now
-        drift.resolved_by = user.id
-        drift.snoozed_until = None
-    elif data.action == "reopen":
-        drift.status = "open"
-        drift.resolved_at = None
-        drift.resolved_by = None
-        drift.snoozed_until = None
-    else:
-        raise HTTPException(status_code=422, detail="Unsupported schema drift action")
-
-    # SEPARATE DEFECT (found while reading the accept path): ``note``
-    # is optional on every action, so assigning it unconditionally erased a note
-    # an earlier action had stored — snooze-with-note then reopen-without wiped
-    # it. ``reopen`` still clears it: a reopened drift has no resolution any more.
-    #
-    # OMITTED and EXPLICITLY NULL are different requests, and only
-    # ``model_fields_set`` can tell them apart — ``data.note is None`` collapses
-    # both. Without the distinction the first fix took away the only way to CLEAR
-    # a note without reopening the drift, so a wrong note was permanent.
-    if data.action == "reopen":
-        drift.resolution_note = None
-    elif "note" in data.model_fields_set:
-        drift.resolution_note = data.note
+    apply_triage(drift, data, user)
     await session.commit()
     await session.refresh(drift)
 

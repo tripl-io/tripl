@@ -4,11 +4,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal
+from typing import Any
 
 from tripl.core.alert_schedule import CronSpec, next_fire_at, parse_cron
-
-CatchupPolicy = Literal["skip", "coalesce_one"]
+from tripl.jobs.spec import TaskSpec
 
 
 def _field_str(value: str | int) -> str:
@@ -102,17 +101,15 @@ class IntervalSchedule:
 
 @dataclass(frozen=True)
 class ScheduleEntry:
-    """One periodic task entry owned by the database-backed scheduler."""
+    """One periodic task entry owned by the database-backed scheduler.
+
+    A tick that comes up after ``expires_seconds`` (the scheduler was down) is
+    skipped; an entry without it runs once for all the ticks it missed.
+    """
 
     name: str
-    task: str
+    task: TaskSpec
     schedule: CronSchedule | IntervalSchedule
     args: tuple[Any, ...] = ()
     kwargs: dict[str, Any] = field(default_factory=dict)
     expires_seconds: int | None = None
-    catchup: CatchupPolicy | None = None
-
-    def resolved_catchup(self) -> CatchupPolicy:
-        if self.catchup is not None:
-            return self.catchup
-        return "skip" if self.expires_seconds is not None else "coalesce_one"

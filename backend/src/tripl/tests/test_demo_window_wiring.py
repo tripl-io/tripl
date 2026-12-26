@@ -28,8 +28,8 @@ from sqlalchemy.orm import Session, sessionmaker
 import tripl.worker.app  # noqa: F401
 from tripl.config import settings
 from tripl.core.bucketing import to_utc
-from tripl.core.demo_warehouse import EVENTS_SCAN_SQL
 from tripl.core.demo_warehouse import status as warehouse_status_module
+from tripl.core.demo_warehouse.schema import EVENTS_SCAN_SQL
 from tripl.models.data_source import DataSource, DBType
 from tripl.models.event_metric import EventMetric
 from tripl.models.project import Project

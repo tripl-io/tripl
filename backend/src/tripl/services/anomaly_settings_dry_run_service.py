@@ -18,6 +18,7 @@ from fastapi import HTTPException
 from sqlalchemy import and_, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tripl.jobs.catalog import RUN_ANOMALY_SETTINGS_DRY_RUN
 from tripl.models.anomaly_scope_override import AnomalyScopeOverride
 from tripl.models.anomaly_settings_dry_run_job import AnomalySettingsDryRunJob
 from tripl.models.domain_enums import AnomalyDryRunStatus, MetricScopeType
@@ -33,10 +34,10 @@ from tripl.schemas.anomaly_settings_dry_run import (
     DryRunVerdictFilter,
 )
 from tripl.services import project_anomaly_settings_service as settings_service
-from tripl.services import signal_verdict_report_service
 from tripl.services._alerting_cursors import decode_dry_run_cursor, encode_dry_run_cursor
+from tripl.services._job_start import start_job
+from tripl.services.annotation_scope_names import PROJECT_TOTAL_NAME, resolve_scope_names
 from tripl.services.project_lookup import resolve_project_id
-from tripl.worker.queue import enqueue_in_tx
 
 NOT_FOUND_DETAIL = "Dry run not found"
 _ACTIVE = (AnomalyDryRunStatus.pending.value, AnomalyDryRunStatus.running.value)
@@ -126,12 +127,9 @@ async def start_dry_run(
             },
         )
 
-    from tripl.models.project import Project
-    from tripl.worker.tasks.metrics.dry_run import run_anomaly_settings_dry_run
-
-    org_id = await session.scalar(select(Project.organization_id).where(Project.id == project_id))
     now = datetime.now(UTC)
     job = AnomalySettingsDryRunJob(
+        id=uuid.uuid4(),
         project_id=project_id,
         requested_by=requested_by,
         ignore_overrides=data.ignore_overrides,
@@ -143,25 +141,9 @@ async def start_dry_run(
         overrides_fingerprint=await overrides_fingerprint(session, project_id),
         status=AnomalyDryRunStatus.pending.value,
     )
-    session.add(job)
-    await session.flush()
-    try:
-        await enqueue_in_tx(
-            session,
-            run_anomaly_settings_dry_run,
-            str(job.id),
-            organization_id=org_id,
-        )
-    except Exception:  # noqa: BLE001
-        job.status = AnomalyDryRunStatus.failed.value
-        job.completed_at = datetime.now(UTC)
-        job.error_message = "Failed to dispatch task to worker (broker unavailable)"
-        await session.commit()
-        await session.refresh(job)
-        return job
-    await session.commit()
-    await session.refresh(job)
-    return job
+    return await start_job(
+        session, job, RUN_ANOMALY_SETTINGS_DRY_RUN, str(job.id), project_id=project_id
+    )
 
 
 async def _get_job(
@@ -320,8 +302,11 @@ async def list_signals(
     if planned is not None:
         rows = [row for row in rows if bool(row["planned"]) is planned]
     page = rows[start : start + limit]
-    names = await signal_verdict_report_service.scope_names(
-        session, project_id, {(str(row["scope_type"]), str(row["scope_ref"])) for row in page}
+    names = await resolve_scope_names(
+        session,
+        project_id,
+        {(str(row["scope_type"]), str(row["scope_ref"])) for row in page},
+        project_total_label=PROJECT_TOTAL_NAME,
     )
     items = [
         AnomalySettingsDryRunSignal(

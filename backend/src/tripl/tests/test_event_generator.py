@@ -13,20 +13,18 @@ from sqlalchemy.orm import Session
 
 from tripl.core import plan_scope
 from tripl.core.adapters.base import ColumnInfo
+from tripl.core.analyzers._event_generator_merge import merge_existing_events_for_group_rules
 from tripl.core.analyzers._event_generator_variables import (
     SCAN_PROVENANCE_DESCRIPTION,
     VARIABLE_VALUE_SAMPLE_LIMIT,
-    preserve_existing_variable_context_values,
+    ContextFacts,
+    ensure_variable,
 )
 from tripl.core.analyzers._event_identity import (
     insert_event_claiming_identity as _insert_event_claiming_identity,
 )
 from tripl.core.analyzers.cardinality import BreakdownAnalysis, CardinalityResult
-from tripl.core.analyzers.event_generator import (
-    _ensure_variable,
-    generate_events,
-    merge_existing_events_for_group_rules,
-)
+from tripl.core.analyzers.event_generator import generate_events
 from tripl.models.alert_destination import AlertDestination
 from tripl.models.alert_rule import AlertRule
 from tripl.models.alert_rule_filter import AlertRuleFilter
@@ -944,138 +942,6 @@ class TestEventGeneration:
         assert context.observed_count == 5
         assert context.value_kind == "high"
 
-    def test_merge_past_the_sample_cap_keeps_a_low_enumeration_intact(
-        self, sync_session: Session, project_and_type
-    ):
-        """A low row is an exact enumeration: the sample cap must not trim it.
-
-        Low legitimately holds up to the cardinality threshold's worth of
-        values untrimmed — the popover renders it as "All values", and the
-        replay sink documents why trimming it to the sample cap makes that
-        badge lie. So a merge that outgrows the CAP but not the THRESHOLD
-        keeps every value and stays low; demoting at the cap here rewrote
-        every 21..100-value enumeration as a 20-value sample on its first
-        rescan.
-        """
-        project, et, fds = project_and_type
-        variable = Variable(
-            id=uuid.uuid4(),
-            project_id=project.id,
-            name="plan_group",
-            source_name="plan_group",
-            variable_type="string",
-        )
-        event = Event(
-            id=uuid.uuid4(),
-            project_id=project.id,
-            event_type_id=et.id,
-            name="Merged",
-            source_name="Merged",
-            order=0,
-        )
-        sync_session.add_all([variable, event])
-        sync_session.flush()
-        existing_values = [f"v{i:02d}" for i in range(VARIABLE_VALUE_SAMPLE_LIMIT - 2)]
-        sync_session.add(
-            VariableValue(
-                id=uuid.uuid4(),
-                project_id=project.id,
-                variable_id=variable.id,
-                event_id=event.id,
-                field_definition_id=fds["screen"].id,
-                source_column="screen",
-                value_kind="low",
-                observed_count=len(existing_values),
-                values=existing_values,
-            )
-        )
-        sync_session.commit()
-
-        key = (variable.id, event.id, fds["screen"].id)
-        # Two values re-observed, three new: the union holds cap + 1 distinct.
-        # The incoming kind is HIGH on purpose — a sampled JSON-path
-        # observation always arrives high — and must not decide the merged
-        # row's kind: the union below the threshold is still an enumeration.
-        incoming = [*existing_values[-2:], "w0", "w1", "w2"]
-        contexts = {
-            key: {
-                "variable_id": variable.id,
-                "event_id": event.id,
-                "field_definition_id": fds["screen"].id,
-                "source_column": "screen",
-                "value_kind": "high",
-                "observed_count": len(incoming),
-                "values": incoming,
-            }
-        }
-
-        prior = preserve_existing_variable_context_values(
-            sync_session,
-            project_id=project.id,
-            branch_id=None,
-            contexts=contexts,
-        )
-
-        context = contexts[key]
-        assert context["values"] == [*existing_values, "w0", "w1", "w2"]
-        assert len(context["values"]) == VARIABLE_VALUE_SAMPLE_LIMIT + 1
-        assert context["observed_count"] == VARIABLE_VALUE_SAMPLE_LIMIT + 1
-        assert context["value_kind"] == "low"
-        # The snapshot is the PRE-merge stored list — what the write counter
-        # compares the re-inserted row against.
-        assert prior == {key: existing_values}
-
-        # Crossing the cardinality THRESHOLD is what demotes: rerun the same
-        # merge with the threshold forced down to the cap — now the union's
-        # 21 distinct values outgrow an exact enumeration, the row leaves
-        # ``low``, the list trims to the sample cap, and the count keeps the
-        # uncapped truth. Same fixtures, so the two boundaries are compared
-        # on identical data.
-        contexts[key] = {
-            "variable_id": variable.id,
-            "event_id": event.id,
-            "field_definition_id": fds["screen"].id,
-            "source_column": "screen",
-            "value_kind": "low",
-            "observed_count": len(incoming),
-            "values": list(incoming),
-        }
-        preserve_existing_variable_context_values(
-            sync_session,
-            project_id=project.id,
-            branch_id=None,
-            contexts=contexts,
-            cardinality_threshold=VARIABLE_VALUE_SAMPLE_LIMIT,
-        )
-        demoted = contexts[key]
-        assert demoted["values"] == [*existing_values, "w0", "w1"]
-        assert len(demoted["values"]) == VARIABLE_VALUE_SAMPLE_LIMIT
-        assert demoted["observed_count"] == VARIABLE_VALUE_SAMPLE_LIMIT + 1
-        assert demoted["value_kind"] == "high"
-
-        # And the RESTORE arm restores the kind with the values: an empty
-        # planned-high observation over the stored low row must hand back the
-        # untrimmed enumeration as ``low``, or the next merge trims it.
-        contexts[key] = {
-            "variable_id": variable.id,
-            "event_id": event.id,
-            "field_definition_id": fds["screen"].id,
-            "source_column": "screen",
-            "value_kind": "high",
-            "observed_count": 0,
-            "values": [],
-        }
-        preserve_existing_variable_context_values(
-            sync_session,
-            project_id=project.id,
-            branch_id=None,
-            contexts=contexts,
-        )
-        restored = contexts[key]
-        assert restored["values"] == existing_values
-        assert restored["value_kind"] == "low"
-        assert restored["observed_count"] == len(existing_values)
-
     def test_variable_values_written_counts_only_new_or_changed_rows(
         self, sync_session: Session, project_and_type
     ):
@@ -1709,7 +1575,7 @@ class TestEventGeneration:
         action_values = [fv for fv in field_values if fv.field_definition_id == fds["action"].id]
         assert len(action_values) == 1
 
-    def test_group_rule_merges_existing_matching_events_and_metrics(
+    def test_applying_group_rules_merges_events_and_metrics_a_scan_left_alone(
         self, sync_session: Session, project_and_type
     ):
         project, et, fds = project_and_type
@@ -1760,6 +1626,13 @@ class TestEventGeneration:
             ),
         }
         analysis = _make_analysis(cardinality)
+        rules = [
+            {
+                "name": "button events",
+                "condition_logic": "all",
+                "conditions": [{"field": "action", "pattern": "^button:"}],
+            }
+        ]
         result = generate_events(
             sync_session,
             project.id,
@@ -1767,17 +1640,23 @@ class TestEventGeneration:
             analysis,
             fds,
             event_name_format="{action}",
-            event_group_rules=[
-                {
-                    "name": "button events",
-                    "condition_logic": "all",
-                    "conditions": [{"field": "action", "pattern": "^button:"}],
-                }
-            ],
+            event_group_rules=rules,
         )
         sync_session.commit()
 
-        assert result.events_merged == 2
+        assert result.events_grouped == 2
+        assert result.events_created == 1
+        assert all(sync_session.get(Event, event.id) is not None for event in old_events)
+
+        merged = merge_existing_events_for_group_rules(
+            sync_session,
+            project_id=project.id,
+            event_type_ids=[et.id],
+            event_group_rules=rules,
+        )
+        sync_session.commit()
+
+        assert merged == 2
         events = (
             sync_session.execute(select(Event).where(Event.project_id == project.id))
             .scalars()
@@ -1949,7 +1828,7 @@ class TestEventGeneration:
         assert resolved == main_branch_id
 
         # Scoped lookup finds the existing main-branch variable without raising.
-        created = _ensure_variable(
+        created = ensure_variable(
             sync_session, project.id, "property.spot_id", "string", branch_id=resolved
         )
         assert created == 0
@@ -1987,7 +1866,7 @@ class TestEventGeneration:
 
         monkeypatch.setattr(sync_session, "flush", _flush_once_fails)
 
-        created = _ensure_variable(
+        created = ensure_variable(
             sync_session,
             project.id,
             "property.concurrent",
@@ -2699,15 +2578,12 @@ def _drift_rows(session: Session, project_id):
 
 def _make_context_entry(variable, event, fd, values):
     return {
-        (variable.id, event.id, fd.id): {
-            "variable_id": variable.id,
-            "event_id": event.id,
-            "field_definition_id": fd.id,
-            "source_column": "screen",
-            "value_kind": "low",
-            "observed_count": len(values),
-            "values": list(values),
-        }
+        (variable.id, event.id, fd.id): ContextFacts(
+            source_column="screen",
+            value_kind="low",
+            observed_count=len(values),
+            values=list(values),
+        )
     }
 
 
@@ -4007,7 +3883,7 @@ def test_group_merge_folds_colliding_contexts_instead_of_violating_the_unique_co
 ):
     # uq_variable_value_context is the bare (variable_id, event_id,
     # field_definition_id), so a blanket ``UPDATE ... SET event_id`` would raise
-    # on the second row. This pins the easy half of ``_fold_context_facts``:
+    # on the second row. This pins the easy half of ``ContextFacts.fold``:
     # ``high`` on either side wins the kind and neither side's samples are
     # dropped. The columns it decides from BOTH sides — threshold demotion and
     # the union's size as the count — are pinned by the two tests at the end of
@@ -4382,8 +4258,7 @@ def test_excluding_a_variable_keeps_the_values_it_already_observed(
     makes the value change — ``normalize_variable_tokens`` stops resolving the
     token, so the stored ``${locale}`` reverts to the raw ``${payload.locale}``
     the planner emits — and a changed value is what
-    ``delete_variable_contexts_for_event_type`` used to read as "this context is
-    no longer true".
+    ``sync_variable_contexts`` otherwise reads as "this context is no longer true".
 
     The trigger is the display name differing from the emitted token, so this is
     NOT confined to dotted paths: a manually-created variable adopted through a
@@ -4877,82 +4752,6 @@ def test_group_merge_repoints_an_open_ticket_and_leaves_a_closed_one(
     closed = sync_session.get(ImplementationTicket, closed_ticket.id)
     assert closed is not None
     assert closed.event_ids == [str(source.id)], "history is not rewritten"
-
-
-# --- contexts recorded before the merge that deletes their event ---
-
-
-# Matches the ``tap-${action_id}`` template the event stores and none of the raw
-# warehouse values, so the planner leaves the row ungrouped and the merge pass
-# claims it.
-_STORED_TEMPLATE_RULE = [
-    {
-        "name": "Templated taps",
-        "condition_logic": "all",
-        "conditions": [{"field": "action", "pattern": r"\$\{"}],
-    },
-]
-
-
-def test_a_rule_matching_only_the_stored_template_keeps_this_runs_observations(
-    sync_session: Session, project_and_type
-):
-    """A merge that deletes an event this run just recorded contexts for.
-
-    ``generate_events`` records contexts into an in-memory map keyed on
-    ``event.id`` and inserts them AFTER the merge pass, which can
-    ``session.delete`` one of those events. Inserting them under the dead id
-    raises ``IntegrityError`` on ``variable_values_event_id_fkey`` and fails the
-    whole scan job; dropping them loses the only observations the group event,
-    which is in no plan, will get.
-    """
-    project, et, fds = project_and_type
-    analysis = _make_analysis(
-        {
-            "screen": CardinalityResult(
-                column=ColumnInfo("screen", "String"),
-                count=5000,
-                is_low=False,
-                sample_values=[f"/users/{i}/profile" for i in range(200)],
-            ),
-            "action": CardinalityResult(
-                column=ColumnInfo("action", "String"),
-                count=5000,
-                is_low=False,
-                sample_values=[f"tap-{i}" for i in range(200)],
-            ),
-        }
-    )
-    # Every row plans the same event, so one stands for all 40 000.
-    analysis.rows = analysis.rows[:1]
-    result = generate_events(
-        sync_session,
-        project.id,
-        et.id,
-        analysis,
-        fds,
-        event_group_rules=_STORED_TEMPLATE_RULE,
-    )
-    sync_session.commit()
-
-    # Pinned so the test cannot pass by the rule claiming the row in the planner
-    # or never matching at all.
-    assert result.events_grouped == 0
-    assert result.events_created == 1
-    assert result.events_merged == 1
-
-    [group] = sync_session.execute(select(Event).where(Event.project_id == project.id)).scalars()
-    assert group.source_name == "Templated taps"
-
-    # ``action`` now shows the rule's pattern, so only ``screen`` still names a
-    # variable; its observation followed the event's volume.
-    [context] = _contexts(sync_session, project.id)
-    assert context.event_id == group.id
-    assert context.field_definition_id == fds["screen"].id
-    assert context.value_kind == "high"
-    assert context.observed_count == 200
-    assert len(context.values) == VARIABLE_VALUE_SAMPLE_LIMIT
-    assert result.variable_values_written == 1
 
 
 # --- folding two stored contexts decides every column from both sides ---

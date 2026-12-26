@@ -12,7 +12,7 @@
  * ``relative_effect`` on each signal and this module reads it, so the sidebar's
  * ``monitoring_signal_count`` and this gate cannot disagree by construction.
  * Only the THRESHOLD is still duplicated, in
- * ``services/metrics_insights_service.SIGNIFICANT_MIN_REL_EFFECT``.
+ * ``services/signal_magnitude.SIGNIFICANT_MIN_REL_EFFECT``.
  */
 import type { MonitoringSignal } from '@/types'
 

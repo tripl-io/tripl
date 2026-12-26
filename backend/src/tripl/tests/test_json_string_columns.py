@@ -274,10 +274,8 @@ class TestApi:
         assert preview.status_code == 422
 
     async def test_preview_and_dry_run_jobs_carry_the_columns(
-        self, client: AsyncClient, project: dict, monkeypatch: pytest.MonkeyPatch
+        self, client: AsyncClient, project: dict
     ) -> None:
-        monkeypatch.setattr(scan_tasks.preview_scan_config_async, "delay", lambda *a: None)
-        monkeypatch.setattr(dry_run_tasks.dry_run_scan_config_async, "delay", lambda *a: None)
         ds = await _data_source(client, "clickhouse")
         preview = await client.post(
             f"/api/v1/projects/{project['slug']}/scans/preview",

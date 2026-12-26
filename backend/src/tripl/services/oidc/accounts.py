@@ -11,15 +11,13 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl import tenancy
-from tripl.models.api_key import ApiKey
 from tripl.models.email_verification_token import EmailVerificationToken
-from tripl.models.password_reset_token import PasswordResetToken
 from tripl.models.user import User
-from tripl.models.user_session import UserSession
+from tripl.services import auth_service
 from tripl.services.oidc.flow import unusable_password_hash
 
 
@@ -47,28 +45,14 @@ async def reclaim(session: AsyncSession, user: User, now: datetime) -> None:
     held: the password becomes unusable, and every session, API key, password
     reset and verification token of the account goes.
     """
-    # Lock the row first: a password sign-in re-reads the hash under a share
-    # lock before it creates a session, so one that verified the old password
-    # either finishes before this runs (and its session is deleted below) or
-    # waits and sees the unusable hash.
-    current_epoch = await session.scalar(
-        select(User.credential_epoch).where(User.id == user.id).with_for_update()
+    await auth_service.revoke_all_credentials(
+        session, user, new_password_hash=await unusable_password_hash(), now=now
     )
-    user.password_hash = await unusable_password_hash()
-    user.credential_epoch = (current_epoch or 0) + 1
-    for model in (UserSession, PasswordResetToken, EmailVerificationToken):
-        await session.execute(
-            delete(model)
-            .where(model.user_id == user.id)
-            .execution_options(synchronize_session=False)
-        )
     await session.execute(
-        update(ApiKey)
-        .where(ApiKey.user_id == user.id, ApiKey.revoked_at.is_(None))
-        .values(revoked_at=now)
+        delete(EmailVerificationToken)
+        .where(EmailVerificationToken.user_id == user.id)
         .execution_options(synchronize_session=False)
     )
-    await session.flush()
 
 
 async def reclaim_if_unproven(session: AsyncSession, user: User) -> bool:

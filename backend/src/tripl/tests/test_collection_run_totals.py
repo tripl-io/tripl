@@ -71,7 +71,6 @@ def _summary(catalog: CatalogSyncResult) -> dict[str, object]:
         ("events_created", "events_created", 5),
         ("events_skipped", "events_skipped", 5),
         ("events_grouped", "events_grouped", 5),
-        ("events_merged", "events_merged", 5),
         ("variables_created", "variables_created", 5),
         # One query's columns, seen by every group: the widest, not the sum.
         ("columns_analyzed", "columns_analyzed", 3),

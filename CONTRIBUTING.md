@@ -550,8 +550,9 @@ When adding an HTTP feature:
 
 When adding heavy, retryable, or scheduled work:
 
-1. Add a `@worker_task` entrypoint under `worker/tasks/` (scan, metrics,
-   alerts, maintenance, search) and list a new module in `TASK_MODULES`
+1. Add a `TaskSpec` to `jobs/catalog.py` (name, lane, retries, time limits) and a
+   `@worker_task(SPEC)` entrypoint under `worker/tasks/` (scan, metrics, alerts,
+   maintenance, search), and list a new module in `TASK_MODULES`
    (`worker/app.py`).
 2. Put the actual analysis in `core/analyzers/` and any warehouse access in a
    `core/adapters/` adapter.

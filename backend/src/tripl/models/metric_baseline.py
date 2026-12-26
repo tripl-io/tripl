@@ -6,7 +6,7 @@ from datetime import datetime
 from sqlalchemy import Float, ForeignKey, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
-from tripl.models.base import Base, UtcDateTime, UUIDMixin
+from tripl.models.base import Base, UUIDMixin
 from tripl.models.domain_enums import MetricScopeType
 from tripl.models.enum_types import db_enum
 
@@ -47,7 +47,7 @@ class MetricBaseline(UUIDMixin, Base):
     )
     scope_type: Mapped[str] = mapped_column(db_enum(MetricScopeType, "metric_scope_type"))
     scope_ref: Mapped[str] = mapped_column(String(64))
-    bucket: Mapped[datetime] = mapped_column(UtcDateTime())
+    bucket: Mapped[datetime]
     expected_count: Mapped[float] = mapped_column(Float)
     effective_stddev: Mapped[float] = mapped_column(Float)
     # Why a bucket outside the band carries no anomaly row: ``sparse_low`` or

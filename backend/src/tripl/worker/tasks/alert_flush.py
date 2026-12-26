@@ -70,6 +70,8 @@ from tripl.alerting_matching import (
 )
 from tripl.core.alert_schedule import previous_fire_at
 from tripl.core.bucketing import optional_to_utc
+from tripl.jobs.catalog import FLUSH_DUE_ALERT_DIGESTS
+from tripl.jobs.db import _get_sync_session
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_destination import AlertDestination
 from tripl.models.alert_pending_item import AlertPendingItem
@@ -78,7 +80,11 @@ from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.services.active_org_scope import in_active_org
 from tripl.services.alerting.candidates import build_event_type_by_event_id
-from tripl.worker.db import _get_sync_session
+from tripl.services.alerting.send_queue import (
+    COMBINABLE_CHANNELS,
+    queue_delivery,
+    queue_digest,
+)
 from tripl.worker.registry import worker_task
 from tripl.worker.tasks.metrics.dispatch import (
     _create_delivery,
@@ -404,16 +410,10 @@ def _build_digest(
     return delivery_ids
 
 
-def _dispatch_digest(
-    session: Session,
-    *,
-    destination_id: uuid.UUID,
-    delivery_ids: list[uuid.UUID],
-    send_one: object,
-    send_group: object,
-    combinable: frozenset[str],
+def _queue_digest_sends(
+    session: Session, destination: AlertDestination, delivery_ids: list[uuid.UUID]
 ) -> None:
-    """Send this destination's flushed deliveries as one message, or as N.
+    """Queue this destination's flushed deliveries as one message, or as N.
 
     Combining is decided by the number of DISTINCT RULES, never by the number
     of deliveries. The flush mints one AlertDelivery per (rule, scan config), so
@@ -421,26 +421,26 @@ def _dispatch_digest(
     "N alerts" banners for the same rule in one message. One rule therefore
     always keeps the ordinary per-delivery path.
     """
-    destination = session.get(AlertDestination, destination_id)
-    rule_ids = set(
-        session.execute(
-            select(AlertDelivery.rule_id).where(AlertDelivery.id.in_(delivery_ids))
-        ).scalars()
-    )
-    combine = destination is not None and destination.type in combinable and len(rule_ids) > 1
-    if combine:
-        send_group.delay([str(value) for value in delivery_ids])  # type: ignore[attr-defined]
+    minted = session.execute(
+        select(AlertDelivery.rule_id, AlertDelivery.created_at).where(
+            AlertDelivery.id.in_(delivery_ids)
+        )
+    ).all()
+    if destination.type in COMBINABLE_CHANNELS and len({row.rule_id for row in minted}) > 1:
+        queue_digest(
+            session,
+            delivery_ids,
+            destination_id=destination.id,
+            created_at=minted[0].created_at,
+        )
         return
     for delivery_id in delivery_ids:
-        send_one.delay(str(delivery_id))  # type: ignore[attr-defined]
+        queue_delivery(session, delivery_id)
 
 
-@worker_task(name="tripl.worker.tasks.alert_flush.flush_due_alert_digests", lane="fast")
+@worker_task(FLUSH_DUE_ALERT_DIGESTS)
 def flush_due_alert_digests() -> dict[str, int]:
     """Send the digest for every destination whose cadence has come round."""
-    from tripl.worker.tasks.alert_digest_send import COMBINABLE_CHANNELS, send_alert_digest
-    from tripl.worker.tasks.alerts import send_alert_delivery
-
     session = _get_sync_session()
     lock_conn, acquired = try_acquire_advisory_lock(session, _ALERT_FLUSH_ADVISORY_LOCK_KEY)
     if not acquired:
@@ -450,7 +450,7 @@ def flush_due_alert_digests() -> dict[str, int]:
 
     checked = 0
     flushed = 0
-    dispatched: dict[uuid.UUID, list[uuid.UUID]] = {}
+    delivered = 0
     swept = 0
     try:
         now = datetime.now(UTC)
@@ -508,6 +508,7 @@ def flush_due_alert_digests() -> dict[str, int]:
         for destination in draining:
             try:
                 delivery_ids = _build_digest(session, destination, now=now)
+                _queue_digest_sends(session, destination, delivery_ids)
             except Exception:
                 session.rollback()
                 logger.exception("Failed to drain buffer for destination %s", destination.id)
@@ -516,7 +517,7 @@ def flush_due_alert_digests() -> dict[str, int]:
             session.commit()
             if delivery_ids:
                 flushed += 1
-                dispatched.setdefault(destination.id, []).extend(delivery_ids)
+                delivered += len(delivery_ids)
 
         rows = session.execute(
             select(AlertDestination, Project.timezone)
@@ -606,6 +607,7 @@ def flush_due_alert_digests() -> dict[str, int]:
             # (B) Claim the CONTENT, in the same transaction.
             try:
                 delivery_ids = _build_digest(session, destination, now=now)
+                _queue_digest_sends(session, destination, delivery_ids)
             except Exception:
                 # Roll the watermark back with everything else: advancing it
                 # while the rows stayed buffered would mean a full cadence
@@ -614,7 +616,8 @@ def flush_due_alert_digests() -> dict[str, int]:
                 logger.exception("Failed to build digest for destination %s", destination.id)
                 continue
 
-            # (C) One commit for the watermark, the deliveries and the claim.
+            # (C) One commit for the watermark, the deliveries, their send jobs
+            # and the claim.
             session.commit()
 
             if not delivery_ids:
@@ -624,29 +627,12 @@ def flush_due_alert_digests() -> dict[str, int]:
                 # destination back into a near-immediate one.
                 continue
             flushed += 1
-            dispatched.setdefault(destination.id, []).extend(delivery_ids)
-
-        # Enqueued after the commit, exactly as collect_metrics does it. If a
-        # publish is lost the deliveries are already `pending`, so the existing
-        # stranded-delivery reaper ships them within 15 minutes. Digest members
-        # retain their digest layout when the reaper dispatches them.
-        for destination_id, delivery_ids in dispatched.items():
-            try:
-                _dispatch_digest(
-                    session,
-                    destination_id=destination_id,
-                    delivery_ids=delivery_ids,
-                    send_one=send_alert_delivery,
-                    send_group=send_alert_digest,
-                    combinable=COMBINABLE_CHANNELS,
-                )
-            except Exception:
-                logger.exception("Failed to dispatch digest for destination %s", destination_id)
+            delivered += len(delivery_ids)
 
         return {
             "checked": checked,
             "flushed": flushed,
-            "deliveries": sum(len(ids) for ids in dispatched.values()),
+            "deliveries": delivered,
             "swept": swept,
         }
     finally:

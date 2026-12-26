@@ -27,7 +27,8 @@ from sqlalchemy import func, select
 
 import tripl
 from tripl.alerting_matching import DriftAlertCandidate
-from tripl.core.demo_warehouse import DEAD_EVENT, roster
+from tripl.core.demo_warehouse import roster
+from tripl.core.demo_warehouse.roster import DEAD_EVENT
 from tripl.models.audit_log import AuditLog
 from tripl.models.domain_enums import MetricScopeType, ProjectGenerationStatus
 from tripl.models.event import Event

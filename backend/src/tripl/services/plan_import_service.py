@@ -46,7 +46,7 @@ from tripl.services.event_service import (
 from tripl.services.plan_branch_service import resolve_branch_id
 from tripl.services.project_access import members_among
 from tripl.services.project_lookup import resolve_project
-from tripl.services.search_service import _queue_embedding_refresh, _reindex_branch_documents
+from tripl.services.search_service import reindex_project_branch
 
 # The pattern a new property name must match, the same one the property form uses.
 _PROPERTY_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
@@ -527,11 +527,7 @@ async def apply_plan_csv(
             status_code=409,
             detail="The tracking plan changed while importing. Preview the file again.",
         ) from exc
-    _, ai_config = await _reindex_branch_documents(
-        session, project_id=project_id, branch_id=ctx.branch_id, slug=slug
-    )
-    await session.commit()
-    await _queue_embedding_refresh(project_id, ctx.branch_id, ai_config=ai_config)
+    await reindex_project_branch(session, project_id=project_id, branch_id=ctx.branch_id, slug=slug)
     if is_main:
         await cache.delete_prefix(cache.prefix_event_types(project_id))
         await cache.delete_prefix(cache.prefix_projects())
