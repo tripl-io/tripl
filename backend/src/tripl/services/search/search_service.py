@@ -1,15 +1,11 @@
-"""Search service — public API, and the index write path.
+"""Search service: public API and index write path.
 
-This module is the stable import surface for all callers, and it OWNS the
-reindex side: the incremental diff (:func:`_reindex_branch_documents`), the
-builder-version stamp, the demo-fixture embedding path, and the ``text_vector``
-/ index DDL. Read-side implementation is delegated to two private siblings:
+Stable import surface for callers and owner of the write path: incremental
+branch reindexing (:func:`_reindex_branch_documents`), builder-version stamps,
+demo-fixture embeddings, and ``text_vector`` updates.
 
-* ``search_documents``  — building a branch's documents, one builder per kind
-* ``search_query``      — querying, ranking, result shaping
-
-Calling this a pure facade (as this docstring once did) is what let reviewers
-skip the half of the subsystem that actually writes rows.
+``search_documents`` builds the documents this module stores. ``search_query`` is
+the read side: querying, ranking, and result shaping.
 """
 
 from __future__ import annotations
@@ -179,17 +175,12 @@ def _embedding_state_reusable(
     current_model: str,
     demo_fixture_model: str | None = None,
 ) -> bool:
-    """Whether a content-unchanged row's embedding state fits the current config.
+    """Return whether a content-unchanged row's embedding state can be kept.
 
-    See :func:`_reindex_branch_documents` for the full reasoning; in short,
-    ``failed`` rows are never reused (so every reindex retries them) and
-    ``ready`` rows are reused only under the same model.
-
-    ``demo_fixture_model`` is set only for the keyless demo (embeddings
-    disabled, demo project, fixture present): fixture-stamped rows are
-    ``ready`` under the fixture's model, and dropping them on every reindex
-    would defeat the incremental diff and open a committed window with no
-    semantic-eligible rows.
+    Never reuses ``failed`` rows, so a reindex retries them. When enabled, keeps
+    every ``pending`` row, but ``ready`` rows only under ``current_model``: the
+    index must not mix vector spaces. When disabled, keeps ``disabled`` rows, plus
+    ``ready`` rows stamped with ``demo_fixture_model``.
     """
     if not enabled:
         if status == "ready" and demo_fixture_model is not None:
@@ -205,33 +196,11 @@ async def _reindex_branch_documents(
     branch_id: uuid.UUID,
     slug: str | None = None,
 ) -> tuple[int, AiConfig]:
-    """Incrementally rebuild the branch's search index WITHOUT committing.
+    """Incrementally rebuild a branch's search index without committing.
 
-    Diffs the freshly built documents against the existing rows on the unique
-    ``(entity_type, entity_id)`` key instead of delete-all + insert-all, so an
-    unchanged row survives the reindex with its ``text_vector`` and embedding
-    intact. A row is KEPT only when its ``content_hash`` equals the rebuilt
-    document's hash — identical hash means identical searchable text, so the
-    stored row (including its text vector and any ready embedding) can stay
-    untouched — AND its embedding state is consistent with the current config:
-
-    * embeddings disabled: only ``disabled`` rows are kept;
-    * embeddings enabled: ``pending`` rows are kept (the queued refresh picks
-      them up) and ``ready`` rows are kept only under the SAME model — a
-      ``ready`` row under a different model is re-inserted as ``pending`` so
-      the index never mixes vectors from different models;
-    * ``failed`` rows are deliberately NOT kept, so any reindex retries them;
-    * ``disabled`` rows are not kept once embeddings are enabled (they would
-      otherwise never get embedded).
-
-    Everything else is deleted and re-inserted with the status derived from
-    the config (see ``_doc_to_model``). The work participates in the caller's
-    transaction and the caller owns the commit; callers that mutate primary
-    data first can thus cover the data write and the index rebuild in a single
-    atomic transaction.
-
-    Returns the document count and the resolved ``AiConfig`` so the caller can
-    queue the embedding refresh before its commit, in the same transaction.
+    A row is kept only if its ``content_hash`` is unchanged and its embedding state
+    is reusable; every other row is deleted and re-inserted. Returns the document
+    count and the ``AiConfig``. The caller queues embeddings with it, then commits.
     """
     # A transaction lock serializes reindexes of the same branch across API
     # and worker processes. Commit or rollback releases it automatically.
@@ -243,7 +212,7 @@ async def _reindex_branch_documents(
 
     project_slug = slug or await _project_slug(session, project_id)
     documents = await _build_documents(session, project_id, branch_id, project_slug)
-    # The owning organization's vector space (F20 PR10).
+    # Resolve the owning organization's embedding config.
     ai_config = await app_settings_service.get_embedding_config_for_project(session, project_id)
     demo_fixture_model = await _demo_fixture_model(session, project_id, ai_config)
 
@@ -332,13 +301,10 @@ async def reindex_project_branch(
     schedule_embeddings: bool = True,
     commit: bool = True,
 ) -> ReindexOutcome:
-    """Rebuild a branch's search documents.
+    """Rebuild a branch's search index and optionally queue embeddings.
 
-    ``commit=False`` leaves both writes flushed but uncommitted, for a caller
-    that owns the transaction: demo provisioning seeds a whole project in one
-    phase-2 transaction and must still be able to roll it back when the user
-    cancels. The embedding job is queued in the same transaction as the rows
-    it embeds, so it is dropped with them.
+    With ``commit=False``, document writes and the queued embedding job stay
+    uncommitted in the caller's transaction so both commit or roll back together.
     """
     count, ai_config = await _reindex_branch_documents(
         session,
@@ -365,13 +331,10 @@ async def reindex_project_branch(
 async def reindex_main_branch(
     session: AsyncSession, project_id: uuid.UUID, *, slug: str | None = None
 ) -> ReindexOutcome:
-    """Rebuild the project's MAIN branch index after a write to a project-global entity.
+    """Rebuild the main branch index after mutating a project-global entity.
 
-    Metrics, fact tables, scan configs, alert rules and docs are not branched,
-    so a write to one refreshes only the main branch index eagerly; feature
-    branch indexes pick the change up on their next rebuild. Without this, what
-    the user just created stays unfindable in the command palette until some
-    unrelated reindex happens to fire.
+    Non-branched entities (metrics, fact tables, scan configs, alert rules, docs)
+    refresh only main eagerly. Working branches pick them up on next rebuild.
     """
     main_branch_id = await resolve_branch_id(session, project_id, None)
     return await reindex_project_branch(
@@ -426,21 +389,11 @@ async def _apply_demo_search_embeddings(
     branch_id: uuid.UUID,
     ai_config: AiConfig,
 ) -> int:
-    """Keyless demo semantic search: stamp precomputed fixture vectors.
+    """Stamp precomputed fixture vectors on PostgreSQL demo projects.
 
-    Postgres + demo projects only. Covers every path through
-    :func:`reindex_project_branch` — demo provisioning/reset, the lazily built
-    demo feature-branch index, and manual reindex. A missing or stale fixture
-    makes this a no-op and the demo stays lexical-only, exactly as before.
-
-    When live embeddings are enabled, stamping is skipped entirely, whatever
-    the model. Live rows and live queries are matched on
-    :func:`~tripl.services.search.embedding_service.embedding_provenance` (endpoint,
-    provider, model and width), and the fixture records only a model name, so
-    a stamped row could never match a live query vector, and the stale-search
-    sweep would select its branch on every run because the row's
-    ``embedding_model`` never equals the current provenance. The queued
-    worker embeds the pending rows under the current provenance instead.
+    Skipped whenever live embeddings are enabled: live queries match on
+    ``embedding_provenance`` while the fixture stores only a model name, so
+    stamped rows would never match live vectors and would fail staleness checks.
     """
     if not _is_postgres(session):
         return 0
@@ -459,43 +412,11 @@ async def _apply_demo_search_embeddings(
     )
 
 
-#: How many rows each retrieval leg pulls before fusion, no matter what page
-#: size the caller asked for.
-#:
-#: WHY THE WINDOW MUST NOT TRACK THE PAGE SIZE
-#: -------------------------------------------
-#: :func:`merge_results` SUMS the two legs: a document found lexically AND
-#: semantically keeps ``lexical + cosine * weight``, while a document found by
-#: one leg keeps only that leg's score. So the bonus is not a property of the
-#: document — it is a property of the document having landed inside BOTH
-#: windows. Shrink the window and a document that was #35 semantically silently
-#: stops being paid for it, which moves the TOP of the list, not just its tail.
-#:
-#: The previous rule (``+24`` while ``capped_limit < 50``) was also not
-#: monotonic: ``limit=49`` retrieved 73 candidates and ``limit=50`` retrieved
-#: 50, so asking for MORE results made the engine consider FEWER of them. That
-#: is what produced the reported fault — ``q='экран спота'`` answering with a
-#: different top-1 at ``limit=5`` than at ``limit=50``.
-#:
-#: WHY 100
-#: -------
-#: It is above every window the old rule could produce (its maximum was 73), so
-#: no interactive query retrieves fewer candidates than it does today, and it
-#: equals the page size cap on ``GET /search`` (``Query(le=100)``), so the
-#: largest page the HTTP API can ask for is exactly one window. ``max`` rather
-#: than a plain constant because internal callers may request a larger window.
-#:
-#: AND ONE ROW PAST IT
-#: ----------------------------------
-#: :func:`search_project` asks each leg for ``candidate_limit + 1``. Every leg
-#: and :func:`merge_results` stop at whatever number they are handed, so a leg
-#: that came back exactly full is indistinguishable from one that returned
-#: everything there was — and ``truncated`` exists to tell those two apart. The
-#: probe row is ranked with the rest and then dropped by ``finalize_results``,
-#: which trims to the page size, so it cannot appear in an answer; it only makes
-#: saturation observable instead of guessed. It does not reintroduce the fault
-#: above either: the retrieved window is still the same for every page size
-#: below the cap, and still monotonic in ``limit``.
+#: Minimum candidate window fetched per retrieval leg before fusion (matches
+#: ``GET /search``'s 100-row cap). Keeping a fixed floor prevents smaller page
+#: limits from dropping dual-leg overlap and reordering top hits.
+#: :func:`search_project` fetches ``max(limit, CANDIDATE_WINDOW) + 1`` so the
+#: probe row detects truncation without ever entering the returned page.
 CANDIDATE_WINDOW = 100
 
 
@@ -514,16 +435,10 @@ async def search_project(
     viewer: User | None = None,
     also_exclude_doc_ids: Sequence[uuid.UUID] = (),
 ) -> SearchResponse:
-    # ``viewer`` is who asks (F24, GH #308): docs catalog notes hidden from them
-    # are left out inside the ranking query, before the window and the page cut,
-    # so they never take a slot or show in ``truncated``. ``None`` (an internal
-    # caller) sees only notes visible at their level to everyone.
-    # ``project_id`` lets a caller that has already resolved the project (the
-    # docs catalog) skip a second slug lookup; ``slug`` is then ignored.
-    # Sanitize here rather than in the router: this is the single funnel every
-    # caller goes through (HTTP search and ai_service.ask_plan),
-    # and it runs before the dialect split so the lexical SQL, the embedding
-    # call, and the demo fixture lookup all see the same cleaned string.
+    # ``viewer`` filters hidden docs inside each query before ``LIMIT``
+    # (``None`` sees only universally visible notes). Supplying ``project_id``
+    # skips slug resolution and ignores ``slug``. Sanitize here, the single
+    # funnel for HTTP and ``ai_service.ask_plan``, before the dialect split.
     normalized_query = _sanitize_query(query)
     if not normalized_query:
         return SearchResponse(items=[], total=0, truncated=False, semantic_used=False)
@@ -581,14 +496,10 @@ async def search_project(
     window_overflowed = False
     if group_variants:
         window_overflowed = len(items) > candidate_limit
-        # Rank the WHOLE window, fold, and only then trim: folding after
-        # the trim would let a group of eight fill eight of twelve rows and then
-        # shrink the page to five, and the members past the page would never be
-        # counted. Ranking is a sort and confidence a per-row stamp, so running
-        # `finalize_results` at window size first gives the same rows the same
-        # ranks and figures the page-size call would have. Trimming to the
-        # window drops the probe row, which must not be folded into a group or
-        # surface as a row of its own.
+        # Finalize at ``candidate_limit`` first (dropping the probe row so it is
+        # never folded), fold variants across the full window, then trim to
+        # ``capped_limit`` so collapsed groups do not shrink the page or miss
+        # members past the page boundary.
         items = await _group_event_variants(
             session,
             _finalize_results(items, candidate_limit),
@@ -614,21 +525,10 @@ async def search_project(
     return SearchResponse(
         items=items,
         total=len(items),
-        # A dropped hit, observed rather than inferred. `retrieval_limit` fetched
-        # one row past the window, so a retrieved set bigger than the page IS a
-        # hit this response does not carry, and a set that fits IS the whole
-        # answer — which is what every consumer of this flag was already told it
-        # means.
-        #
-        # There is deliberately no `candidate_count >= candidate_limit` disjunct
-        # beside it. That reads "the window filled", which is a different claim:
-        # at `limit=100` — the maximum `GET /search` accepts — a query matching
-        # exactly 100 documents fills the window while the body carries every hit
-        # either leg can produce, and the flag would have said `true` with no
-        # `limit` left to raise.
-        #
-        # With `group_variants` the probe is gone before folding, so the raw
-        # overflow is carried in `window_overflowed` instead.
+        # True only when a hit was actually dropped (observed via the +1 probe
+        # row). Do not add ``candidate_count >= candidate_limit``: an exact
+        # 100-row match at ``limit=100`` is complete. ``window_overflowed``
+        # preserves the raw overflow signal when ``group_variants`` drops the probe.
         truncated=window_overflowed or candidate_count > len(items),
         semantic_used=semantic_used,
     )
@@ -675,13 +575,11 @@ class _VariantBucket:
 
 
 def _name_format_regex(name_format: str) -> regex.Pattern[str] | None:
-    """A matcher that reads a name back into its placeholder values, or ``None``.
+    """Build a regex to parse placeholder values from an event name, or ``None``.
 
-    ``None`` for a format that cannot be read back unambiguously enough to
-    group on: a repeated placeholder, two placeholders with no literal between
-    them (``{a}{b}`` splits ``xyz`` any way you like), or a bare ``{column}``
-    with no literal at all — every event of the type would "differ only in
-    that placeholder" and fold into one row.
+    Returns ``None`` for ambiguous formats: repeated placeholders, adjacent
+    placeholders with no literal separator (``{a}{b}``), or a bare placeholder
+    with no literals at all.
     """
     keys = format_keys(name_format)
     if not keys or len(set(keys)) != len(keys):
@@ -694,13 +592,10 @@ def _name_format_regex(name_format: str) -> regex.Pattern[str] | None:
 
 
 def _parse_is_unambiguous(name_format: str, values: Sequence[str]) -> bool:
-    """Whether a lazy read-back of a name is the only way to read it.
+    """Return whether a lazy regex parse of ``name_format`` is unique.
 
-    A value that contains a literal next to its placeholder could have been
-    split at that literal instead: with ``{screen} | {action}``, the name
-    ``A | B | Click`` reads as ``A`` + ``B | Click`` or ``A | B`` + ``Click``.
-    Two such events can then look like they differ in one placeholder when both
-    differ, so a name like that is left out of grouping rather than guessed at.
+    Rejects any parsed value containing an adjacent literal delimiter so
+    ambiguous names are left ungrouped instead of misgrouped.
     """
     literals = NAME_FORMAT_PATTERN.split(name_format)[::2]
     for position, value in enumerate(values):
@@ -789,22 +684,11 @@ def group_event_variants(
     event_types: Mapping[uuid.UUID, uuid.UUID],
     name_formats: Iterable[str],
 ) -> list[SearchResult]:
-    """Fold event hits that are variants of one another under the best-ranked one.
+    """Fold variant event hits under their highest-ranked representative.
 
-    Two events are variants when they share an event type and their names,
-    read back through the same naming rule, differ in the value of exactly ONE
-    placeholder. The rules are the project's scan ``event_name_format``\\ s plus
-    the default ``column=value | column=value`` name a scan without a format
-    writes. A name no rule reads back — hand-written, or renamed by a group rule
-    — is never folded: the palette reported ``Home Screen View`` and eight
-    ``event_name=Home Screen View | …`` rows as look-alikes, and only the eight
-    are variants.
-
-    Greedy in rank order: the best-ranked hit not yet folded picks, among the
-    placeholders it could vary on, the one that gathers the most unfolded hits,
-    and becomes that group's representative in its own rank position. The other
-    members leave the list. Every other row keeps its place, so the result is
-    still in rank order.
+    Variants share an ``event_type`` and parse under one rule (scan format or
+    ``col=val | ...``) differing in one placeholder. Unparsed names never fold.
+    Greedily picks each leader's largest unfolded group, preserving rank order.
     """
     formats = [
         (name_format, pattern)
@@ -916,14 +800,11 @@ async def _group_event_variants(
 
 
 def qualify_result_routes(result: SearchResult, org_slug: str) -> SearchResult:
-    """``result`` with its route paths org-qualified (F20 PR8, critique #21).
+    """Return a copy of ``result`` with org-qualified ``route_path`` values.
 
-    A stored document keeps the org-less ``/p/{slug}/...`` route it was built
-    with: ``route_path`` is part of ``content_hash``, so writing the
-    organization into it would change every hash and re-embed the whole corpus
-    once, for a link that can be completed here for free. The organization slug
-    is immutable, so completing it at read time is exact. Returns a copy; the
-    folded variants are qualified the same way.
+    Stored documents keep org-less ``/p/{slug}/...`` routes: ``route_path`` is part
+    of ``content_hash``, so storing the org slug would re-embed the whole corpus.
+    Org slugs are immutable, so adding them at read time is exact.
     """
     group = result.variant_group
     update: dict[str, object] = {
@@ -984,40 +865,12 @@ async def _ensure_index_exists(
     project_id: uuid.UUID,
     branch_id: uuid.UUID,
 ) -> None:
-    """Ask for the branch's index once — the first time this process searches it.
+    """Queue a build the first time this process searches a branch with no index rows.
 
-    WHY THE ANSWER IS KEPT FOR THE PROCESS LIFETIME
-    ------------------------------------------------------------
-    The probe answers one question — has this branch ever been indexed — and the
-    only thing a "no" can trigger is one rebuild. Both are dead weight afterwards,
-    and the command palette is not a once-a-page caller: it issues a request per
-    debounce boundary, so every keystroke that crossed one paid for this round
-    trip before any searching started.
-
-    The case that actually hurt is the branch that indexes to ZERO documents (a
-    project whose catalog is still empty). Its probe answers ``None`` forever, so
-    without the memo EVERY search re-ran a full :func:`reindex_project_branch`
-    from a GET: build every document, diff it against the table, delete, insert,
-    and COMMIT.
-
-    WHY THE BUILD IS ENQUEUED RATHER THAN RUN HERE
-    -----------------------------------------------------------
-    The memo bounded that cost to once per branch; the first search still paid it
-    in full, inside a GET, with the user waiting. It is handed to
-    ``tripl.worker.tasks.search.reindex_search_branch`` instead, which makes the
-    price explicit rather than hidden: the FIRST search of a never-indexed branch
-    answers with an empty list and the branch is searchable from the next one.
-    Nothing else could enqueue it — the staleness sweep in
-    ``worker/tasks/search.py`` selects on ``builder_version``, so it cannot see a
-    branch that has no rows at all.
-
-    The memo is recorded whether or not the enqueue succeeded, so a failed enqueue
-    costs one wasted attempt per branch instead of one per search. A branch left
-    unindexed that way is picked up by the same triggers every other branch
-    relies on: a CRUD mutation, the post-scan reindex of main, or an explicit
-    ``POST /search/reindex``. Those triggers now cover every document kind — the
-    ``scan_config``/``alert_rule`` gap this docstring used to describe has since been
-    closed.
+    The check is remembered even if the enqueue fails: a branch with no documents
+    always looks unindexed, so every search would queue a rebuild. The build never
+    runs inside the GET, so that first search returns no hits. The staleness sweep
+    cannot cover this case: it only sees existing rows.
     """
     memo_key = (project_id, branch_id)
     if memo_key in _CHECKED_BRANCH_INDEXES:
@@ -1037,116 +890,12 @@ async def _ensure_index_exists(
     _CHECKED_BRANCH_INDEXES.add(memo_key)
 
 
-#: The stored-vector expression: the STEMMED lexemes of a document, plus its
-#: SURFACE lexemes, in one tsvector.
-#:
-#: WHY BOTH, WHEN STEMMING IS THE RIGHT DEFAULT
-#: --------------------------------------------
-#: Stemming was right and is kept. What it did not anticipate is that Snowball
-#: OVER-stems, and that it over-stems the shortest form of a word — the bare
-#: nominative — hardest. Measured on production: ``to_tsvector('tripl_search',
-#: 'уловы улов уловов')`` is ``'ул':2 'улов':1,3``. Russian Snowball computes its
-#: RV region for ``улов`` as ``лов``, that region ends in ``ов`` (the masculine
-#: genitive-plural ending), so the ending is stripped and the nominative lands on
-#: ``ул`` — a lexeme NO inflected form of the same word ever produces. Every
-#: inflected form lands on ``улов``. The word is therefore split into two
-#: disjoint lexical classes by the very dictionary that was supposed to unify it.
-#:
-#: This is not one unlucky word. Measured lemma / over-stem, with the number of
-#: production ``search_documents`` rows holding each:
-#:
-#:     экран/экра 414/3971 · показа/показ 341/429 · открыт/откр 302/260
-#:     закрыт/закр 183/100 · создан/созда 124/172 · найден/найд 18/181
-#:     выключен/выключ 10/137 · архив/арх 23/53 · улов/ул 151/0
-#:
-#: Which FORM produces which lexeme is looked up, not inferred — the natural
-#: guess is wrong for the word with the biggest numbers::
-#:
-#:     экран -> экра · экрана -> экра · экраны -> экра · экране -> экран
-#:
-#: That table also kills the cheap fix. A query-side-only expansion assumes the
-#: documents stranded on the over-stem are a negligible tail. They are the
-#: MAJORITY for ``экран``: 3971 rows store the over-stem ``экра`` and 414 store
-#: ``экран``. Under a stem-only index ``q='экране'`` expands to
-#: ``'экран' | 'экране'``, reaches the 414 and misses the 3971 — and nothing on
-#: the query side can ever reach them, because they store a lexeme (``экра``)
-#: that is not a word anyone types. (``q='экрана'`` is the mirror trap: it
-#: expands to ``'экра' | 'экрана'``, reaches the 3971 on its stem exactly as it
-#: did before, and its surface term matches nothing at all, since a stem-only
-#: index stores ``экрана`` nowhere.) The breakage is bidirectional and the
-#: DOCUMENT side is the one that has to carry the surface form.
-#:
-#: WHAT THE SECOND LEG BUYS, STATED AS A CONDITION AND NOT AS A SLOGAN
-#: -------------------------------------------------------------------
-#: A document (and a query) now carries ``{stem(w), surface(w)}`` for every token
-#: ``w``. Two forms A and B of one word meet iff those two sets intersect. They
-#: already met when ``stem(A) == stem(B)``; the new leg adds the case that was
-#: missing, ``surface(A) == stem(B)`` — which is EXACTLY the over-stem failure,
-#: because the form that gets over-stripped is spelled the same as the stem the
-#: forms in the OTHER class produce. ``улов`` indexes ``{ул, улов}``, ``уловы``
-#: indexes ``{улов, уловы}``, and they meet on ``улов`` from either direction;
-#: ``экран`` ``{экра, экран}`` and ``экране`` ``{экран, экране}`` meet on
-#: ``экран``, having met nowhere before.
-#:
-#: It is not a universal guarantee and should not be sold as one: two forms that
-#: BOTH over-stem, to different lexemes, and whose surfaces match neither stem,
-#: still miss each other — measured, not hypothetical: ``экрана``
-#: ``{экра, экрана}`` against ``экране`` ``{экран, экране}`` is disjoint and this
-#: change does not repair it. What it repairs is every pair with an over-stemmed
-#: form on one side, which is the population the row counts above are about.
-#:
-#: It also does not, and cannot, guarantee that two DIFFERENT words stay apart.
-#: ``surface(A) == stem(B)`` is a string equality; nothing in it asks whether A
-#: and B are forms of one word, so an unrelated word spelled like another's stem
-#: now matches it. What IS guaranteed is that the change is purely additive (both
-#: legs OR-ed on both sides, the stem leg unchanged, so no existing match is
-#: lost) and that new matches require a whole shared spelling rather than a
-#: prefix. The residue is checked empirically over this vocabulary by
-#: ``tests/relevance/test_stemming_invariants.py``, not argued.
-#:
-#: WHY A SECOND CONFIGURATION RATHER THAN ``'simple'``
-#: ---------------------------------------------------
-#: ``tripl_search_surface`` (created by the migration that introduced this
-#: expression) is byte-for-byte what ``tripl_search`` was before stemming:
-#: ``COPY = simple`` with the six word token types on ``unaccent, simple``. The
-#: ``unaccent`` is load-bearing, not decoration. The stem leg unaccents a token
-#: before stemming it, so ``зачёты`` stems via ``зачеты``; if the surface leg
-#: skipped ``unaccent`` it would index ``зачёт`` while the stem leg of every
-#: inflected form produced ``зачет``, and the ``surface(A) == stem(B)`` identity
-#: the whole fix rests on would break on every word containing ``ё``.
-#:
-#: This is NOT the per-language pair the stemmed configuration rejects. That rejection is
-#: about needing to CLASSIFY a query (``spot`` vs ``спот`` vs ``screen спота``)
-#: to pick one configuration, and about two stored columns and two indexes. Here
-#: both configurations are applied unconditionally to every token, nothing is
-#: classified, and the two results are concatenated into the ONE existing
-#: ``text_vector`` behind the ONE existing GIN index.
-#: THE TITLE IS WEIGHTED, EVERYTHING ELSE IS NOT
-#: ----------------------------------------------------------
-#: ``setweight`` was never used, so every lexeme was weight D and ``ts_rank_cd``
-#: scaled all of them by the same 0.1 from its default ``{0.1, 0.2, 0.4, 1.0}``.
-#: The lexical leg therefore could not tell a title match from a body match at
-#: all — measured, 1305 inverted pairs out of 8224 on the final score.
-#:
-#: WHY ONLY THE TITLE, AND WHY THE REST IS PINNED AT D RATHER THAN LEFT ALONE
-#: Three variants were measured on production against the three real inversions.
-#: Lifting ``keywords`` to B (the intuitive choice) FAILED: the documents in the
-#: fault carry the query IN their keywords, because ``_variable_document``
-#: writes the bound event's name there — ``${property.query}`` holds ``search``
-#: from ``spotlight_search`` — so weighting keywords lifted the offender almost
-#: as much as the victim and the inversion survived (paywall gap 0.92, lift
-#: +0.689). Title-only closed all three and is also the simplest.
-#:
-#: ``'D'`` is written explicitly rather than relied on as the default because
-#: that is what makes the guarantee readable: a document with no title match is
-#: scored exactly as it was before this change. Measured, not argued — for
-#: ``${property.newValue}``, ``${property.query}`` and
-#: ``spot_screen_community_open_feed`` the final score moved 0.000.
-#:
-#: The leg is still bounded: flag 32 is ``rank/(rank+1)``, so ``lexical_score``
-#: cannot exceed 1.0 however far an A-weighted rank climbs, and the ladder it is
-#: calibrated against is untouched. What changes is discrimination WITHIN the
-#: leg, which is the whole point.
+#: Stored tsvector: stemmed plus surface lexemes. Keep both legs here and in
+#: ``search_query.TEXT_QUERY_EXPRESSION``: Russian Snowball over-stems some word
+#: forms, and a query-only surface leg cannot reach documents stored that way.
+#: ``tripl_search_surface`` also unaccents, unlike ``simple``, so ``ё`` matches.
+#: Only ``title`` gets weight ``A``: a variable's ``keywords`` hold the names of
+#: its bound events, so weighting them lifts the variable along with the event.
 TEXT_VECTOR_EXPRESSION = """
     setweight(to_tsvector('tripl_search', coalesce(title, '')), 'A')
     || setweight(to_tsvector('tripl_search_surface', coalesce(title, '')), 'A')
@@ -1169,23 +918,11 @@ async def _refresh_text_vectors(
     project_id: uuid.UUID,
     branch_id: uuid.UUID,
 ) -> None:
-    """Vectorize the rows a reindex just inserted, with the stem+surface expression.
+    """Fill ``text_vector`` for newly inserted rows using :data:`TEXT_VECTOR_EXPRESSION`.
 
-    THIS EXPRESSION AND THE MIGRATION'S MUST STAY BYTE-IDENTICAL
-    ------------------------------------------------------------------------
-    A migration rebuilds every stored vector once; this function writes every
-    vector produced after that. If the two expressions disagree, half the table
-    is indexed one way and half the other, no error is raised anywhere, and the
-    only symptom is that some documents are unreachable by some forms of some
-    words — which is the bug being fixed, reintroduced silently and partially.
-    Keeping copies in sync by saying so in a
-    docstring is a convention and a convention is not a check.
-
-    So the string now lives in :data:`TEXT_VECTOR_EXPRESSION`, the migration
-    keeps its own frozen copy (a migration must not import application code — it
-    has to keep meaning what it meant on the day it ran), and
-    ``tests/test_alembic_revisions.py`` compares the two constants directly. The
-    duplication is deliberate; the silence about it was the defect.
+    Rows kept by the incremental reindex are never recomputed, so a change to the
+    expression needs a migration that rebuilds every stored vector. Otherwise old
+    and new rows are indexed differently with no error.
     """
     # Only freshly inserted rows need vectorizing: rows kept by the
     # incremental reindex have an unchanged searchable text (identical

@@ -28,53 +28,12 @@ _IDENTIFIER_SEPARATORS = re.compile(r"[._]+")
 
 
 def _spaced_identifiers(values: Sequence[object | None]) -> str:
-    """Space-separated aliases for the snake_case / dotted names in ``values``.
+    """Return deduplicated space-separated aliases for snake_case and dotted names.
 
-    INDEX-TIME HALF OF THE SPACED-ALIAS FIX
-    ---------------------------------------
-    Entities are named ``screen_spot`` and people type ``screen spot``. The
-    tsvector already survives that (the text-search parser splits on ``_``), but
-    the ranking's boost ladder does not: its tiers are ``LIKE``/regex
-    comparisons against the STORED text, so ``lower(title) = 'screen spot'``,
-    ``LIKE 'screen spot%'`` and ``LIKE '%screen spot%'`` all miss a title that is
-    spelled ``screen_spot``. Measured: ``q='screen spot'`` ranked the
-    ``screen_spot`` event 5th at 4.545.
-
-    So each identifier is ALSO indexed in its spaced form. Together with the
-    query-time half (``search_query.token_boundary_regex`` folds a spaced query
-    into the underscored form) the two spellings reach each other from either
-    side. Three properties are load-bearing:
-
-    * only the ALIAS is added, once per distinct identifier and only when it
-      actually differs — this is not a second copy of the document text, which
-      would feed the very term-frequency inflation the normalization fix targets;
-    * it is applied to ``keywords`` and never to a tag document, whose
-      ``keywords`` is exactly ``tag.name`` and is compared for EQUALITY by the
-      4.0 tier — appending anything there would silently delete that tier;
-    * every call site passes an entity's NAME — never a value. Check that when
-      adding one. What ``keywords`` means for the 3.5/3.25 tiers is an entity's
-      IDENTITY, and this function's whole job is to make the segments of an
-      identity reachable; a value spelled into the same column would take the
-      same tiers without being anything anyone named.
-
-    "IDENTITY" AND NOT "CURATED", DELIBERATELY
-    -------------------------------------------------------
-    A variable that the scanner auto-detected is still passed through here by
-    ``_variable_document`` — ``variable.name`` is derived from the source column,
-    so ``${property.spot_id}`` gains the alias ``property spot id`` and
-    ``q='spot'`` can reach it at the 3.5 tier on a name nobody typed. That is
-    intended, and calling it "curated" would be a lie this docstring is not going
-    to tell: the entity exists, that IS what it is called, and the ranking's
-    complaint behind that fix was never about names — it was about one document
-    repeating a harvested VALUE more often than the entity named after it. The
-    event named ``spot`` still wins ``q='spot'`` on the 5.0 exact-title tier,
-    which is above anything an alias can buy.
-
-    Dots are folded in the same pass (``page_data.extra.spot_id`` ->
-    ``page data extra spot id``) because the text-search parser classifies a
-    dotted name as a single host-like token and indexes it WHOLE — unlike the
-    underscore, which it splits — so without the alias a search for ``spot_id``
-    cannot reach the variable literally called ``page_data.extra.spot_id``.
+    Both separators need an alias: the boost ladder compares stored text and its
+    regex treats ``_`` as a word character, while tsvector keeps dotted names
+    whole. Pairs with ``search_query.token_boundary_regex``. Pass entity names,
+    never observed values. Never append to tag ``keywords`` (exact 4.0 tier).
     """
     aliases: list[str] = []
     seen: set[str] = set()
@@ -102,13 +61,10 @@ SEARCH_LABEL_MAX_CHARS = 500
 
 
 def embed_text_for(*, title: str, subtitle: str, keywords: str, body: str) -> str:
-    """Build the text that gets embedded for one search document.
+    """Build the text embedded for one search document, capped at ``EMBED_TEXT_MAX_CHARS``.
 
-    Single source of truth for the embed-text recipe — the worker task and the
-    demo embedding fixture pipeline both call this, so the two can never drift.
-    Keywords come BEFORE the potentially huge body so that truncation drops
-    the low-signal text first, and the joined text is capped at
-    ``EMBED_TEXT_MAX_CHARS`` characters.
+    Shared by the worker task and the demo fixture pipeline so both stay in sync.
+    ``keywords`` precedes ``body`` so truncation drops low-signal body text first.
     """
     joined = "\n".join([title, subtitle, keywords, body]).strip()
     return joined[:EMBED_TEXT_MAX_CHARS]
@@ -123,10 +79,9 @@ class BuiltDocument:
     subtitle: str
     body: str
     keywords: str
-    # ORG-LESS on purpose: ``/p/{slug}/...`` (critique #21, F20 PR8). It is part
-    # of ``content_hash``, so writing the organization into it would change every
-    # stored hash and re-embed the whole corpus. ``search_service`` completes it
-    # to ``/o/{org}/p/{slug}/...`` when it serves a result.
+    # Org-less ``/p/{slug}/...`` on purpose: ``route_path`` is part of
+    # ``content_hash``, so adding the org slug would change every stored hash
+    # and re-embed the corpus. ``search_service`` qualifies it at read time.
     route_path: str
     description: str = ""
     archived: bool = False

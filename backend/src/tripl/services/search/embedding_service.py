@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 #: ``search_embedding_base_url`` — see :func:`embeddings_url`.
 OPENAI_EMBEDDINGS_BASE_URL = "https://api.openai.com/v1"
 
-#: What the save-time probe embeds (F20 PR10). Any short text would do.
+#: Sample text embedded by the save-time dimension probe.
 _PROBE_TEXT = "tripl embedding dimension check"
 
 #: How much of the endpoint's answer is read: room for a large batch of
@@ -26,14 +26,11 @@ _MAX_RESPONSE_BYTES = 64 * 1024 * 1024
 
 
 def embedding_provenance(config: AiConfig) -> str:
-    """Stable identity of the embedding space stored in a 128-char DB field.
+    """Return a stable identity for the embedding space, sized for a 128-char DB column.
 
-    Per organization (F20 PR10): the endpoint is the CONFIG's, so two
-    organizations on the same model behind different endpoints never compare
-    vectors with each other. An organization that inherits the operator's
-    endpoint gets exactly the operator's identity — the value every document
-    stored before per-organization embeddings was stamped with — so nothing is
-    re-embedded when organizations arrive (critique #21).
+    Includes the config's endpoint URL, provider, model, and vector width so vectors
+    from different endpoints are never compared. Inheriting the operator's endpoint
+    produces the same hash as the operator config and avoids re-embedding.
     """
     source = "\n".join(
         (
@@ -60,25 +57,11 @@ def sanitize_embedding(values: list[float]) -> list[float]:
 
 
 def embeddings_url(config: AiConfig | None = None) -> str:
-    """The embeddings endpoint ``config`` posts to.
+    """Return the embeddings endpoint URL for ``config`` or the operator default.
 
-    ``None`` is the operator's endpoint (``SEARCH_EMBEDDING_BASE_URL``); an
-    organization's config carries its own (F20 PR10).
-
-    Read at CALL time rather than bound at import, so a test — and an operator
-    reading the value back out of a running process — sees the configured
-    endpoint rather than whatever the environment held when this module was
-    first imported.
-
-    Built from a BASE exactly as ``llm_service`` builds its chat endpoint
-    (``ai_base_url.rstrip("/") + "/chat/completions"``), so one provider's two
-    endpoints are configured alike rather than one taking a base and the other a
-    full URL.
-
-    This was a hardcoded api.openai.com constant while the docs told self-hosters
-    to point ``SEARCH_EMBEDDING_*`` at their own endpoint to keep plan text
-    inside their infrastructure. Following that instruction sent the text to
-    OpenAI anyway, with the operator's own credential attached.
+    Reads ``settings.search_embedding_base_url`` at call time when ``config`` is
+    ``None`` so runtime changes and tests take effect. Appends ``/embeddings`` to
+    a base URL to match ``llm_service``.
     """
     base = (
         settings.search_embedding_base_url if config is None else config.search_embedding_base_url
@@ -87,13 +70,11 @@ def embeddings_url(config: AiConfig | None = None) -> str:
 
 
 def _host_allowed(cfg: AiConfig) -> bool:
-    """Whether an organization's endpoint may be sent to at all.
+    """Return whether ``cfg``'s embedding endpoint is allowed.
 
-    Only for a config that says so (``embedding_host_guard``: the endpoint came
-    from an organization). Such an endpoint must be https: its request goes
-    through ``safe_http.send_pinned``, which resolves the name right before the
-    request, refuses a private address and connects to the vetted one, and only
-    speaks TLS.
+    When ``embedding_host_guard`` is set (an organization-supplied endpoint),
+    require ``https`` with a hostname because ``safe_http.send`` pins DNS and
+    speaks TLS only.
     """
     if not cfg.embedding_host_guard:
         return True
@@ -122,13 +103,11 @@ def embed_query(text: str, *, config: AiConfig, timeout: float = 30) -> list[flo
 
 
 def probe_embedding_dimensions(config: AiConfig, *, timeout: float = 15) -> str | None:
-    """Embed one short text with ``config``; ``None`` when the vector fits the index.
+    """Embed one short text and return ``None`` if the vector fits the index column.
 
-    The save-time check of an organization's embedding settings (F20 PR10): the
-    column is vector(:attr:`~tripl.config.Settings.search_embedding_dimensions`)
-    for everyone, so a model that answers with another width would have every
-    document marked ``failed`` with nothing on any screen to say why. Blocking
-    (HTTP): async callers run it in a thread. Returns the reason otherwise.
+    Verifies the vector width matches ``Settings.search_embedding_dimensions`` and
+    contains only finite floats. Returns an error reason on failure. Blocking
+    HTTP call: async callers must run this in a thread.
     """
     if config.search_embedding_provider != "openai":
         return (
@@ -215,22 +194,11 @@ def embed_texts(texts: list[str], *, config: AiConfig, timeout: float = 30) -> l
         logger.error("Search embedding response is larger than %s bytes", _MAX_RESPONSE_BYTES)
         return []
 
-    # A 200 is not a promise of a parseable body. The endpoint is
-    # operator-configurable, so a gateway in front of a self-hosted provider can
-    # answer 200 with an HTML error page (JSONDecodeError, a ValueError), bytes
-    # that are not UTF-8 at all (UnicodeDecodeError, also a ValueError — which is
-    # why the undecoded body is handed to ``json.loads`` inside this guard rather
-    # than decoded above it), a JSON array instead of an object (AttributeError
-    # on ``.get``), or a vector carrying a null or a string (TypeError/ValueError
-    # in ``float``). All of them degrade to [] like the transport failures above,
-    # because every caller — the request path's semantic leg and the worker task
-    # alike — is written against "no embeddings" and not against an exception.
-    #
-    # Vectors land at the position the PROVIDER named, not at the position they
-    # happened to arrive in: an OpenAI-compatible ``data`` array carries an
-    # ``index`` per item and does not promise order. Skipping an unusable entry
-    # while appending to a list attributed every later vector to the wrong text —
-    # document N's embedding written onto document N-1, silently.
+    # Pass raw bytes to ``json.loads`` inside the guard so non-UTF-8, non-JSON,
+    # non-object, or bad-element responses degrade to [] as callers expect.
+    # Key vectors by each item's ``index`` rather than append order: providers
+    # do not promise ordering, and skipping an invalid item must not shift
+    # later vectors onto the wrong input text.
     try:
         parsed = cast(dict[str, Any], json.loads(answer.body))
         data = parsed.get("data")
