@@ -27,6 +27,7 @@ from sqlalchemy.orm import InstrumentedAttribute, Session, aliased
 from tripl.alert_templates import (
     LIFECYCLE_KIND_SUCCESSOR_SILENT,
     LIFECYCLE_KIND_SUNSET_OVERDUE,
+    trim_alert_text,
 )
 from tripl.alerting_matching import (
     SCOPE_DISTRIBUTION_DRIFT,
@@ -65,7 +66,6 @@ from tripl.models.variable_value_drift import VariableValueDrift
 from tripl.services.alerting_rendering import (
     SCOPE_SCHEMA_DRIFT,
     format_distribution_drift_sample,
-    trim_alert_text,
 )
 
 

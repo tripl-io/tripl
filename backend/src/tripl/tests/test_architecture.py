@@ -21,7 +21,7 @@ from tripl.tests._import_graph import Import, read_imports
 
 # Which first-level modules and packages of ``tripl`` make up each layer.
 LAYER_UNITS = {
-    "base": "__init__ alerting_validation config db_config json_paths semver",
+    "base": "__init__ alerting_validation config context db_config json_paths semver",
     "models": "models",
     "core": "core",
     "jobs": "jobs",

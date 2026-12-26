@@ -47,7 +47,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl import tenancy
-from tripl.middleware.org_context import OrgRef
+from tripl.context import OrgRef
 from tripl.models.domain_enums import OrganizationStatus
 from tripl.models.organization import (
     DEFAULT_ORG_ID,

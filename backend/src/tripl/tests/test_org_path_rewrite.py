@@ -14,13 +14,11 @@ from urllib.parse import urlsplit
 import pytest
 from httpx import AsyncClient
 
+from tripl.context import OrgRef, bound_org, current_org
 from tripl.middleware.org_context import (
     ORG_ORIGINAL_PATH_STATE_KEY,
     ORG_REWRITE_PREFIXES,
     ORG_SCOPE_STATE_KEY,
-    OrgRef,
-    bound_org,
-    current_org,
 )
 from tripl.middleware.org_path_rewrite import (
     OrgPathRewriteMiddleware,

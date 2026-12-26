@@ -21,6 +21,11 @@ from tripl.core.analyzers.anomaly_detector import (
     expand_series,
     forecast_next_buckets,
 )
+from tripl.core.analyzers.version_activation import (
+    DEFAULT_ACTIVE_SHARE_MIN,
+    compile_prerelease_pattern,
+    resolve_share_min,
+)
 from tripl.core.collection_schedule import (
     load_collection_progress,
     scan_config_collection_schedule,
@@ -78,11 +83,6 @@ from tripl.services.monitoring_utils import (
 )
 from tripl.services.plan_branch_service import ensure_main_branch_id, resolve_branch_id
 from tripl.services.project_lookup import resolve_project
-from tripl.services.version_activation import (
-    DEFAULT_ACTIVE_SHARE_MIN,
-    compile_prerelease_pattern,
-    resolve_share_min,
-)
 from tripl.services.version_rollup import rollup_versions
 
 

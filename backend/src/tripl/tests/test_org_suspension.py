@@ -23,7 +23,7 @@ from fastapi import HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tripl.middleware.org_context import OrgRef, bound_org
+from tripl.context import OrgRef, bound_org
 from tripl.models.domain_enums import OrganizationStatus
 from tripl.models.organization import DEFAULT_ORG_ID, Organization, OrganizationMember
 from tripl.models.platform_step_in import PlatformStepIn

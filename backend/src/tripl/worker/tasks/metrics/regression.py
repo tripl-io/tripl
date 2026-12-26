@@ -31,11 +31,11 @@ from tripl.core.analyzers.release_regression import (
     ReleaseRegressionResult,
     detect_release_regressions_by_scope,
 )
+from tripl.core.analyzers.version_activation import compile_prerelease_pattern, resolve_share_min
 from tripl.models.event_metric_breakdown import EventMetricBreakdown
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.release_regression import ReleaseComparability, ReleaseRegression
 from tripl.models.scan_config import ScanConfig
-from tripl.services.version_activation import compile_prerelease_pattern, resolve_share_min
 from tripl.worker.tasks.metrics.release_annotations import (
     fold_version_traffic,
     is_release,

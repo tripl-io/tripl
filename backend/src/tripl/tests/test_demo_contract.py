@@ -28,6 +28,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tripl.core.analyzers.distribution_drift import PSI_BAND_MINOR, PSI_BAND_SIGNIFICANT
+from tripl.core.analyzers.release_annotations import release_annotation_label
 from tripl.core.bucketing import to_utc
 from tripl.core.demo_warehouse import roster
 from tripl.core.demo_warehouse.calendar import (
@@ -53,7 +54,6 @@ from tripl.services.demo import noise, pipeline
 from tripl.services.demo.builders.branches import MERGED_BRANCH_NAME
 from tripl.services.demo.builders.catalog import REVENUE_BREAKDOWN_COLUMNS, REVENUE_METRIC_NAME
 from tripl.services.demo.builders.collaboration import DOCS, WATCHED
-from tripl.services.release_annotations import release_annotation_label
 from tripl.tests._full_demo_snapshot import (
     FullDemoEnv,
     ensure_full_demo_snapshot,

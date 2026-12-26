@@ -31,6 +31,7 @@ apply_startup_service_overrides()
 from tripl import __version__, crypto, extensions, tenancy  # noqa: E402
 from tripl.api.v1.router import router as v1_router  # noqa: E402
 from tripl.api_docs import install_pages as install_api_docs_pages  # noqa: E402
+from tripl.context import bound_request_id  # noqa: E402
 from tripl.database import engine  # noqa: E402
 from tripl.logging_config import configure_logging  # noqa: E402
 from tripl.middleware import (  # noqa: E402
@@ -42,7 +43,7 @@ from tripl.middleware.app_path import app_path  # noqa: E402
 from tripl.middleware.body_limit import BodyLimitMiddleware  # noqa: E402
 from tripl.middleware.nul_path import NulPathMiddleware  # noqa: E402
 from tripl.middleware.org_path_rewrite import OrgPathRewriteMiddleware  # noqa: E402
-from tripl.middleware.request_id import bound_request_id, request_id_from_scope  # noqa: E402
+from tripl.middleware.request_id import request_id_from_scope  # noqa: E402
 from tripl.middleware.security_headers import build_security_headers  # noqa: E402
 from tripl.observability.metrics import render_metrics  # noqa: E402
 from tripl.services import telemetry_service  # noqa: E402

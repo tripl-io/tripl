@@ -46,6 +46,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tripl import tenancy
 from tripl.alerting_validation import reject_private_host
 from tripl.config import refused_photo_mime, settings
+from tripl.core.google_service_account import (
+    GOOGLE_TOKEN_URI,
+    GOOGLE_UNIVERSE_DOMAIN,
+    UnsafeServiceAccount,
+    pinned_service_account_info,
+)
 from tripl.jobs.catalog import REINDEX_ORG_SEARCH_DOCUMENTS
 from tripl.jobs.queue import enqueue_now
 from tripl.services import app_settings_service, embedding_service, org_storage_csp
@@ -66,12 +72,6 @@ from tripl.services._org_settings_merge import (
     split_list,
 )
 from tripl.services.app_settings_service import ResolvedSettings
-from tripl.storage.photo_storage import (
-    GOOGLE_TOKEN_URI,
-    GOOGLE_UNIVERSE_DOMAIN,
-    UnsafeServiceAccount,
-    pinned_service_account_info,
-)
 
 logger = logging.getLogger(__name__)
 

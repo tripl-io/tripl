@@ -17,7 +17,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tripl.middleware.org_context import require_org_id
+from tripl.context import require_org_id
 from tripl.models.api_key import ApiKey
 from tripl.models.domain_enums import ApiKeyScope
 from tripl.models.project import Project

@@ -64,10 +64,10 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
     from starlette.responses import Response
 
+    from tripl.context import OrgRef
     from tripl.core.plan_policy import PlanPolicyContext, PolicyViolation
     from tripl.crypto import SecretCipher
     from tripl.jobs.schedules import ScheduleEntry
-    from tripl.middleware.org_context import OrgRef
     from tripl.models.audit_log import AuditLog
     from tripl.models.domain_enums import OrganizationRole
     from tripl.models.project import Project

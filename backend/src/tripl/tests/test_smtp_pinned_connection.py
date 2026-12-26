@@ -22,7 +22,8 @@ from typing import Any
 import pytest
 
 from tripl.config import SMTP_SECURITY_IMPLICIT_TLS, SMTP_SECURITY_STARTTLS
-from tripl.outbound import safe_http, safe_smtp, smtp
+from tripl.core import safe_http
+from tripl.outbound import safe_smtp, smtp
 from tripl.outbound.smtp import SMTP_TIMEOUT_SECONDS
 from tripl.services import _email_test_send, _settings_probe
 from tripl.services.app_settings_service import EmailConfig, email_config_for, resolve_settings

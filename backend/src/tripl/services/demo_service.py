@@ -21,10 +21,9 @@ from sqlalchemy import ColumnElement, and_, delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl import cache, extensions
+from tripl.context import OrgRef, bound_org, current_request_id, require_org_id
 from tripl.jobs.catalog import FILL_DEMO_HISTORY, SEED_DEMO_PROJECT
 from tripl.jobs.queue import enqueue_now
-from tripl.middleware.org_context import OrgRef, bound_org, require_org_id
-from tripl.middleware.request_id import current_request_id
 from tripl.models.audit_log import AuditLog
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import DemoHistoryStatus, ProjectGenerationStatus

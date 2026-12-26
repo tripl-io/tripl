@@ -36,6 +36,7 @@ from tripl.core.analyzers.anomaly_detector import (
     settling_buckets_for,
 )
 from tripl.core.analyzers.distribution_drift import compute_psi
+from tripl.core.analyzers.release_annotations import releases_to_annotate
 from tripl.core.analyzers.release_regression import (
     RegressionSettings,
     detect_release_regressions_by_scope,
@@ -44,7 +45,6 @@ from tripl.core.demo_warehouse import calendar, roster, rows, schema, traffic
 from tripl.models.data_source import DEMO_DB_TYPES, DBType
 from tripl.schemas.data_source import CONNECTION_SETTINGS_MODELS
 from tripl.services.demo import noise, pipeline
-from tripl.services.release_annotations import releases_to_annotate
 from tripl.tests._demo_hour_counts import hour_counts
 
 HOUR = calendar.HOUR

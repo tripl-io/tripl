@@ -13,9 +13,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from tripl import cache
+from tripl.context import require_org_id
 from tripl.core.adapters.errors import WarehouseCapabilityError
+from tripl.core.adapters.settings import SSLKEY_STORAGE_KEY
 from tripl.crypto import encrypt_value
-from tripl.middleware.org_context import require_org_id
 from tripl.models.data_source import DEMO_DB_TYPES, DataSource, DBType, TestStatus
 from tripl.models.domain_enums import MetricKind
 from tripl.models.fact_table import FactTable
@@ -25,7 +26,6 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.schemas.data_source import (
     DATA_SOURCE_SCAN_REFS_LIMIT,
-    SSLKEY_STORAGE_KEY,
     ConnectionSettingsError,
     DataSourceConnectionTest,
     DataSourceConnectionTestResponse,

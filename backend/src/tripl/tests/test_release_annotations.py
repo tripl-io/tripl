@@ -26,6 +26,11 @@ from sqlalchemy.sql.dml import Insert
 from tripl.core.adapters.base import ColumnInfo
 from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.analyzers.event_generator import GenerationResult
+from tripl.core.analyzers.release_annotations import (
+    RELEASE_ANNOTATION_COLOR,
+    release_annotation_label,
+    releases_to_annotate,
+)
 from tripl.models import Base
 from tripl.models.chart_annotation import ChartAnnotation
 from tripl.models.data_source import DataSource
@@ -35,11 +40,6 @@ from tripl.models.event_metric_breakdown import EventMetricBreakdown
 from tripl.models.event_type import EventType
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
-from tripl.services.release_annotations import (
-    RELEASE_ANNOTATION_COLOR,
-    release_annotation_label,
-    releases_to_annotate,
-)
 from tripl.tests._catalog_seed import add_event
 from tripl.tests._metrics_world import _create_scan_config
 from tripl.tests._pg_url import _engine_or_skip

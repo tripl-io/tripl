@@ -16,7 +16,7 @@ from httpx import AsyncClient
 from sqlalchemy import delete, select
 
 from tripl.config import DEPLOYMENT_SELF_HOSTED, settings
-from tripl.middleware.org_context import OrgRef
+from tripl.context import OrgRef
 from tripl.models.api_key import ApiKey
 from tripl.models.domain_enums import OrganizationRole
 from tripl.models.organization import (

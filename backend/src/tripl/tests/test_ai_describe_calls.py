@@ -12,7 +12,7 @@ from fastapi import HTTPException
 from httpx import AsyncClient
 from sqlalchemy import select
 
-from tripl.middleware.org_context import OrgRef, bound_org
+from tripl.context import OrgRef, bound_org
 from tripl.models.event import Event
 from tripl.models.event_type import EventType
 from tripl.models.organization import DEFAULT_ORG_ID

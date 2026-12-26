@@ -39,9 +39,10 @@ from starlette.routing import Route
 
 from tripl import crypto, database
 from tripl.config import settings
+from tripl.context import OrgRef, bind_org, bound_org, reset_org
+from tripl.core.google_service_account import GOOGLE_TOKEN_URI, UnsafeServiceAccount
 from tripl.main import app
 from tripl.middleware import security_headers
-from tripl.middleware.org_context import OrgRef, bind_org, bound_org, reset_org
 from tripl.models.app_setting import SERVICE_SETTINGS_KEY, AppSetting
 from tripl.models.domain_enums import OrganizationStatus
 from tripl.models.event_photo import EventPhoto
@@ -58,11 +59,9 @@ from tripl.services import (
 from tripl.services.app_settings_service import resolve_settings
 from tripl.storage import photo_storage
 from tripl.storage.photo_storage import (
-    GOOGLE_TOKEN_URI,
     MissingStorageCredentials,
     StorageConfig,
     StoredObject,
-    UnsafeServiceAccount,
     driver_for_config,
     reset_photo_storage,
 )

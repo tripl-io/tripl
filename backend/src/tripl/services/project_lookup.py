@@ -2,8 +2,8 @@
 
 A slug names a project only inside an organization, so every lookup here is
 filtered by the organization bound for this request
-(:func:`tripl.middleware.org_context.require_org_id`), and raises
-:class:`~tripl.middleware.org_context.OrgContextMissing` when none is bound —
+(:func:`tripl.context.require_org_id`), and raises
+:class:`~tripl.context.OrgContextMissing` when none is bound —
 never a silent default. Code elsewhere must not compare ``Project.slug`` itself;
 ``tests/test_project_slug_guard.py`` enforces that. Inside a single query that
 joins ``Project``, filter with :func:`project_slug_clause`.
@@ -21,7 +21,7 @@ from fastapi import HTTPException
 from sqlalchemy import ColumnElement, and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tripl.middleware.org_context import current_org_id, require_org_id
+from tripl.context import current_org_id, require_org_id
 from tripl.models.organization import DEFAULT_ORG_ID
 from tripl.models.project import Project
 
@@ -33,7 +33,7 @@ def owning_org_id() -> uuid.UUID:
 
     Not for creating projects, data sources, API keys or invitations: since F20
     PR5 those columns have no default and their create paths call
-    :func:`~tripl.middleware.org_context.require_org_id`, so a write with no
+    :func:`~tripl.context.require_org_id`, so a write with no
     organization bound fails instead of landing in the default organization.
     """
     return current_org_id() or DEFAULT_ORG_ID

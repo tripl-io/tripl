@@ -12,9 +12,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
+from tripl.core.analyzers.version_activation import active_release_versions, released_versions
 from tripl.schemas.event_metric import AppVersionInfo
 from tripl.semver import APP_VERSION_OTHER_LABEL, order_versions
-from tripl.services.version_activation import active_release_versions, released_versions
 
 # (version, is_other)
 VersionKey = tuple[str, bool]

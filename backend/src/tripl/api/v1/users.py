@@ -28,7 +28,7 @@ from tripl.api.deps import (
     request_org_role,
 )
 from tripl.api.v1._members import change_member_role
-from tripl.middleware.org_context import require_org_id
+from tripl.context import require_org_id
 from tripl.models.domain_enums import OrganizationRole
 from tripl.schemas.auth import UserListItem, UserRoleUpdate
 from tripl.schemas.invitation import (

@@ -17,7 +17,7 @@ from urllib.parse import urlparse
 from tripl import __version__
 from tripl.alerting_validation import reject_private_host
 from tripl.config import settings
-from tripl.outbound import safe_http
+from tripl.core import safe_http
 
 
 def _safe_url_for_error(url: str) -> str:

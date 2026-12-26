@@ -246,7 +246,7 @@ Core planning entities:
   Org roles and project roles are the only permission source (the old
   instance role, `users.role`, is dropped), and `app_settings` reads must filter `organization_id IS NULL` (operator scope).
   Org context: every authenticated request acts in one organization,
-  bound in `middleware/org_context.py` by `api/deps.py` (`get_current_user` /
+  bound in `context.py` by `api/deps.py` (`get_current_user` /
   `_resolve_api_key_user` via `services/org_resolution.py`) BEFORE any slug is
   resolved. Order: API key's org (a differing path org is 404); else the path
   org from `/api/v1/orgs/{org}/...` (membership required, else 404); else

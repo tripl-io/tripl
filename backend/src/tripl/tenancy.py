@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from fastapi import Request
     from sqlalchemy.ext.asyncio import AsyncSession
 
-    from tripl.middleware.org_context import OrgRef
+    from tripl.context import OrgRef
     from tripl.models.user import User
     from tripl.schemas.auth import RegisterRequest
 

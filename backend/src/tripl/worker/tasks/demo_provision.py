@@ -24,8 +24,8 @@ import contextlib
 import logging
 import uuid
 
+from tripl.context import bound_request_id
 from tripl.jobs.catalog import FILL_DEMO_HISTORY, SEED_DEMO_PROJECT
-from tripl.middleware.request_id import bound_request_id
 from tripl.services import demo_history_service, demo_service
 from tripl.worker.db import run_in_worker_session
 from tripl.worker.registry import worker_task

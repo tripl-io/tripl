@@ -30,6 +30,7 @@ from tripl.alert_templates import (
     render_footer_line,
     scope_has_direction,
     summary_sentence,
+    trim_alert_text,
 )
 from tripl.alert_timeline import (
     BucketClock,
@@ -279,13 +280,6 @@ def render_firings_message(
         AlertTemplateContext(variables=overall_variables, message_format=message_format),
     ).rstrip()
     return rendered_items, rendered_message
-
-
-def trim_alert_text(value: str | None, *, max_length: int = 500) -> str | None:
-    """Cut alert text to ``max_length`` characters, ending in ``...`` when cut."""
-    if value is None or len(value) <= max_length:
-        return value
-    return value[: max_length - 3] + "..."
 
 
 def format_distribution_drift_sample(drift: DistributionDrift) -> str:

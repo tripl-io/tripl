@@ -27,7 +27,7 @@ from tripl.core.analyzers.attribution import (
     release_context_at,
     release_line,
 )
-from tripl.services.release_annotations import releases_to_annotate
+from tripl.core.analyzers.release_annotations import releases_to_annotate
 
 
 def _sum_of(column: ColumnContribution) -> float:

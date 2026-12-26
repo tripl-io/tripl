@@ -46,6 +46,7 @@ from sqlalchemy.orm import Session
 
 from tripl import crypto
 from tripl.config import Settings, refused_photo_mime, settings
+from tripl.context import current_org_id
 from tripl.models.app_setting import AI_SETTINGS_KEY, SERVICE_SETTINGS_KEY, AppSetting
 from tripl.observability.metrics import settings_read_failures_total
 from tripl.outbound.smtp import EmailConfig as EmailConfig
@@ -269,8 +270,6 @@ async def get_search_embedding_config(session: AsyncSession, *, project_id: uuid
     organization that is not the project's fails closed (semantic search off)
     rather than spend either organization's key on the other's corpus.
     """
-    from tripl.middleware.org_context import current_org_id
-
     org_id = await project_org_id(session, project_id)
     if org_id is None:
         return disabled_ai_config()

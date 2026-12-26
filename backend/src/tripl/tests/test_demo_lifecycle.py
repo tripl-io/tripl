@@ -430,7 +430,7 @@ async def test_a_redelivered_seed_task_changes_nothing(client: AsyncClient) -> N
 
 
 def test_seed_task_binds_the_creating_request_id(monkeypatch: pytest.MonkeyPatch) -> None:
-    from tripl.middleware.request_id import current_request_id
+    from tripl.context import current_request_id
     from tripl.worker.tasks import demo_provision
 
     seen: list[str | None] = []

@@ -30,7 +30,7 @@ from sqlalchemy import insert, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from tripl.config import settings
-from tripl.middleware.org_context import OrgRef, bound_org
+from tripl.context import OrgRef, bound_org
 from tripl.models import Base
 from tripl.models.organization import (
     DEFAULT_ORG_ID,

@@ -39,7 +39,7 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
-from tripl.middleware.org_context import require_org_id
+from tripl.context import require_org_id
 from tripl.models.notification import Notification, NotificationKind
 from tripl.models.organization import OrganizationMember
 from tripl.models.project import Project

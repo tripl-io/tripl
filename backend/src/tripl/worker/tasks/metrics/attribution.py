@@ -57,6 +57,7 @@ from tripl.core.analyzers.attribution import (
     release_activations,
     release_context_at,
 )
+from tripl.core.analyzers.version_activation import compile_prerelease_pattern, resolve_share_min
 from tripl.core.bucketing import to_utc
 from tripl.core.bulk_rows import upsert
 from tripl.core.intervals import get_interval
@@ -68,7 +69,6 @@ from tripl.models.metric_anomaly_attribution import MetricAnomalyAttribution
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
 from tripl.services.anomaly_attribution_service import has_breakdown_columns
-from tripl.services.version_activation import compile_prerelease_pattern, resolve_share_min
 from tripl.worker.tasks.metrics.release_annotations import (
     RELEASE_ANNOTATION_LOOKBACK,
     load_version_series,

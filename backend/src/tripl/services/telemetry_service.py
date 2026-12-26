@@ -34,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl import __version__, extensions, tenancy
 from tripl.config import settings
+from tripl.core import safe_http
 from tripl.core.bucketing import to_utc
 from tripl.models.app_setting import AppSetting
 from tripl.models.data_source import DataSource
@@ -41,7 +42,6 @@ from tripl.models.event_type import EventType
 from tripl.models.project import Project
 from tripl.models.scan_job import ScanJob
 from tripl.models.user import User
-from tripl.outbound import safe_http
 
 logger = logging.getLogger(__name__)
 

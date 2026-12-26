@@ -188,7 +188,7 @@ def _materialize_tls_files(pems: dict[str, str]) -> _TlsFiles:
 
 
 #: A schema name in a ``search_path``. Deliberately the same shape as
-#: ``schemas.data_source._SEARCH_PATH_RE``, which validates the value on the way IN:
+#: ``core.adapters.settings._SEARCH_PATH_RE``, which validates the value on the way IN:
 #: a legal Postgres identifier may contain ``$`` after the first character, and the
 #: two layers must accept exactly the same set or a config the API took would be
 #: rejected at connect time. A leading ``$`` is still out, so ``$user`` cannot slip

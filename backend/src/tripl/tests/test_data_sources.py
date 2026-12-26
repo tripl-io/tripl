@@ -12,13 +12,13 @@ from tripl.core.adapters import postgres as postgres_module
 from tripl.core.adapters.errors import WarehouseCapabilityError
 from tripl.core.adapters.postgres import _resolve_sslmode
 from tripl.core.adapters.registry import build_adapter
-from tripl.crypto import decrypt_value, encrypt_value
-from tripl.models.audit_log import AuditLog
-from tripl.models.data_source import DataSource
-from tripl.schemas.data_source import (
+from tripl.core.adapters.settings import (
     DEFAULT_BIGQUERY_MAXIMUM_BYTES_BILLED,
     DEFAULT_TIMEOUT_SECONDS,
 )
+from tripl.crypto import decrypt_value, encrypt_value
+from tripl.models.audit_log import AuditLog
+from tripl.models.data_source import DataSource
 from tripl.schemas.data_source_schema import (
     ColumnSchema,
     DataSourceSchemaResponse,

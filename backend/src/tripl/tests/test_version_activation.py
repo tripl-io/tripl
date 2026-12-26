@@ -10,9 +10,7 @@ the raw SemVer-max only when nothing has activated.
 import re
 from datetime import datetime
 
-from tripl.semver import APP_VERSION_OTHER_LABEL, order_versions
-from tripl.services.metrics_service import _build_app_version_series
-from tripl.services.version_activation import (
+from tripl.core.analyzers.version_activation import (
     activation_bucket,
     active_release_versions,
     compile_prerelease_pattern,
@@ -20,6 +18,8 @@ from tripl.services.version_activation import (
     released_versions,
     resolve_share_min,
 )
+from tripl.semver import APP_VERSION_OTHER_LABEL, order_versions
+from tripl.services.metrics_service import _build_app_version_series
 
 DAYS = [datetime(2026, 1, d) for d in range(1, 6)]  # 5 daily buckets
 

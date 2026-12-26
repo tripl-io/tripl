@@ -507,7 +507,7 @@ def _public_hosts_only(monkeypatch: pytest.MonkeyPatch, address: str) -> list[st
         resolved.append(host)
         return [(None, None, None, None, (address, 443))]
 
-    monkeypatch.setattr("tripl.outbound.safe_http._resolve", fake_resolve)
+    monkeypatch.setattr("tripl.core.safe_http._resolve", fake_resolve)
     return resolved
 
 

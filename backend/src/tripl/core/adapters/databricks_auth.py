@@ -8,7 +8,7 @@ Two ways to authenticate, both stored in the data source's encrypted
 * ``oauth_m2m`` — a service principal's OAuth client ID (the source's
   ``username``) and secret (its ``password``). The client-credentials exchange
   is done here rather than through ``databricks-sdk`` so it adds no
-  dependency, and so that it goes through :mod:`tripl.outbound.safe_http`
+  dependency, and so that it goes through :mod:`tripl.core.safe_http`
   like every other request tripl makes to a host a user typed: on an instance
   that only reaches public hosts the token endpoint is resolved, vetted and
   connected to at the vetted address, redirects are refused, and the whole
@@ -25,6 +25,8 @@ import time
 from collections.abc import Callable
 from urllib.parse import urlencode
 
+from tripl.config import settings
+from tripl.core import safe_http
 from tripl.core.adapters.errors import WarehouseCapabilityError
 
 #: Domains Databricks serves workspaces from (AWS, Azure, GCP, and the US
@@ -74,8 +76,6 @@ def check_workspace_host(host: str) -> None:
     ``public_hosts_only`` an operator may point at any host (a private-link
     workspace, a proxy) on purpose.
     """
-    from tripl.config import settings
-
     name = host.strip().lower().rstrip(".")
     # A bare DNS name, always: the host is spliced into the token URL and handed
     # to the driver as a hostname, and the suffix test below must see the name
@@ -132,8 +132,6 @@ class ServicePrincipalCredentials:
             return self._token
 
     def _fetch(self) -> tuple[str, float]:
-        from tripl.outbound import safe_http
-
         basic = base64.b64encode(f"{self._client_id}:{self._client_secret}".encode()).decode()
         body = urlencode({"grant_type": "client_credentials", "scope": _OAUTH_SCOPE}).encode()
         try:

@@ -71,10 +71,9 @@ from tripl.main import app  # noqa: E402
 
 _app_settings.apply_startup_service_overrides = _real_apply_startup_service_overrides
 from tripl.api.v1.auth import reset_status_cache  # noqa: E402
+from tripl.context import OrgRef, bind_org, bound_request_id, reset_org  # noqa: E402
 from tripl.core.adapters.registry import set_adapter_factory  # noqa: E402
-from tripl.middleware.org_context import OrgRef, bind_org, reset_org  # noqa: E402
 from tripl.middleware.rate_limit import reset_rate_limiters  # noqa: E402
-from tripl.middleware.request_id import bound_request_id  # noqa: E402
 from tripl.models import Base  # noqa: E402
 from tripl.models.data_source import TestStatus  # noqa: E402
 from tripl.models.organization import DEFAULT_ORG_ID, DEFAULT_ORG_SLUG  # noqa: E402

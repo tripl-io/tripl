@@ -1246,3 +1246,10 @@ def summary_sentence(facts: SummaryFacts) -> str:
         text = _volume_sentence(facts)
     text = text.rstrip().removesuffix(".") + _owners_clause(facts.owners)
     return f"{text}."
+
+
+def trim_alert_text(value: str | None, *, max_length: int = 500) -> str | None:
+    """Cut alert text to ``max_length`` characters, ending in ``...`` when cut."""
+    if value is None or len(value) <= max_length:
+        return value
+    return value[: max_length - 3] + "..."

@@ -26,9 +26,9 @@ from cryptography.fernet import InvalidToken
 from sqlalchemy import Column, Table, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tripl.core.adapters.settings import SSLKEY_STORAGE_KEY
 from tripl.models import Base
 from tripl.models.app_setting import AI_SETTINGS_KEY, SERVICE_SETTINGS_KEY, TRACKER_DEFAULTS_KEY
-from tripl.schemas.data_source import SSLKEY_STORAGE_KEY
 from tripl.services._app_settings_fields import SECRET_FIELDS as SETTINGS_SECRET_FIELDS
 from tripl.services.org_tracker_defaults_service import SECRET_FIELDS as TRACKER_SECRET_FIELDS
 

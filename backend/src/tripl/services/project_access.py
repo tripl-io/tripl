@@ -79,7 +79,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.selectable import Subquery
 
 from tripl import extensions
-from tripl.middleware.org_context import current_org_id, require_org_id, stepped_in
+from tripl.context import current_org_id, require_org_id, stepped_in
 from tripl.models.domain_enums import OrganizationRole, OrganizationStatus, ProjectMemberRole
 from tripl.models.organization import Organization, OrganizationMember
 from tripl.models.platform_step_in import PlatformStepIn

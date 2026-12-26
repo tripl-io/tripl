@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl import extensions, tenancy
 from tripl.auth_utils import hash_password, hash_session_token, normalize_email
-from tripl.middleware.org_context import require_org_id
+from tripl.context import require_org_id
 from tripl.models.audit_log import AuditLog
 from tripl.models.domain_enums import OrganizationRole
 from tripl.models.invitation import Invitation

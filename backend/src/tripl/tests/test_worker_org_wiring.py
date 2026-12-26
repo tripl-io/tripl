@@ -38,10 +38,10 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from tripl import crypto
 from tripl.config import DEPLOYMENT_SELF_HOSTED, settings
+from tripl.context import OrgRef, bind_org, reset_org
 from tripl.core.adapters.base import ColumnInfo
 from tripl.core.adapters.registry import set_adapter_factory
 from tripl.jobs.db import set_worker_session_factory
-from tripl.middleware.org_context import OrgRef, bind_org, reset_org
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination

@@ -2,14 +2,8 @@
 
 TOP_LEVEL_VIOLATIONS: frozenset[str] = frozenset(
     {
-        "tripl.alerting_property_drift -> tripl.services.alerting_rendering",
         "tripl.anomaly_context -> tripl.services.source_freshness",
-        "tripl.core.adapters.bigquery -> tripl.schemas.data_source",
         "tripl.core.adapters.registry -> tripl.crypto",
-        "tripl.core.adapters.registry -> tripl.schemas.data_source",
-        "tripl.core.adapters.registry -> tripl.schemas.trino_settings",
-        "tripl.core.analyzers.attribution -> tripl.services.version_activation",
-        "tripl.core.analyzers.release_regression -> tripl.services.version_activation",
         "tripl.core.demo_warehouse.connection -> tripl.tenancy",
         "tripl.middleware.body_limit -> tripl.services.event_photo_service",
         "tripl.middleware.security_headers -> tripl.services.org_storage_csp",
@@ -24,9 +18,6 @@ TOP_LEVEL_VIOLATIONS: frozenset[str] = frozenset(
 
 DEFERRED_VIOLATIONS: frozenset[str] = frozenset(
     {
-        "tripl.core.adapters.bigquery -> tripl.storage.photo_storage",
-        "tripl.core.adapters.databricks_auth -> tripl.outbound.safe_http",
-        "tripl.core.adapters.registry -> tripl.outbound.safe_http",
         "tripl.services.demo.pipeline -> tripl.worker.tasks.lifecycle",
         "tripl.services.demo.pipeline -> tripl.worker.tasks.metrics.contract_check",
         "tripl.services.demo.pipeline -> tripl.worker.tasks.metrics.demo_window",

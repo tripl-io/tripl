@@ -39,10 +39,9 @@ from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
 from tripl import cache
+from tripl.context import OrgRef, bound_org, current_request_id
 from tripl.core.bucketing import to_utc
 from tripl.core.demo_warehouse.calendar import PROMO_EVENT
-from tripl.middleware.org_context import OrgRef, bound_org
-from tripl.middleware.request_id import current_request_id
 from tripl.models.domain_enums import DemoHistoryStatus, ProjectGenerationStatus
 from tripl.models.event import Event
 from tripl.models.metric_definition import MetricDefinition

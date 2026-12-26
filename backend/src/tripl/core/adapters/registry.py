@@ -4,23 +4,27 @@ import importlib
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, cast
 
+from tripl.config import settings
 from tripl.core.adapters.base import BaseAdapter
-from tripl.crypto import decrypt_value
-from tripl.models.data_source import DataSource
-
-if TYPE_CHECKING:
-    from tripl.core.adapters.postgres import PostgresAdapter
-from tripl.schemas.data_source import (
+from tripl.core.adapters.errors import WarehouseCapabilityError
+from tripl.core.adapters.settings import (
     DEFAULT_BIGQUERY_MAXIMUM_BYTES_BILLED,
     DEFAULT_TIMEOUT_SECONDS,
     SSLKEY_STORAGE_KEY,
+    AthenaSettings,
     BigQuerySettings,
     ClickHouseSettings,
     DatabricksSettings,
     PostgresSettings,
     SnowflakeSettings,
+    TrinoSettings,
 )
-from tripl.schemas.trino_settings import AthenaSettings, TrinoSettings
+from tripl.core.safe_http import PrivateHostError, public_address
+from tripl.crypto import decrypt_value
+from tripl.models.data_source import DataSource
+
+if TYPE_CHECKING:
+    from tripl.core.adapters.postgres import PostgresAdapter
 
 AdapterFactory = Callable[[DataSource, str], BaseAdapter]
 
@@ -139,10 +143,6 @@ def _public_or_refuse(hostname: str, port: int) -> str | None:
     The vetted public address, ``None`` when outbound hosts need not be public,
     and a :class:`WarehouseCapabilityError` when the name resolves privately.
     """
-    from tripl.config import settings
-    from tripl.core.adapters.errors import WarehouseCapabilityError
-    from tripl.outbound.safe_http import PrivateHostError, public_address
-
     if not settings.public_hosts_only:
         return None
     try:
@@ -340,8 +340,6 @@ def _build_athena(ds: DataSource, password: str) -> BaseAdapter:
 def _refuse_synthetic(ds: DataSource, password: str) -> BaseAdapter:
     # A demo built before the demo warehouse stays readable, but nothing serves
     # its source any more: every path that would query it says what to do.
-    from tripl.core.adapters.errors import WarehouseCapabilityError
-
     raise WarehouseCapabilityError(
         "This demo was built by an older version of tripl and its sample data source "
         "no longer exists. Reset the demo to rebuild it."

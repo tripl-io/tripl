@@ -43,6 +43,11 @@ from tripl.core.analyzers.anomaly_detector import (
     SeriesPoint,
     expand_series,
 )
+from tripl.core.analyzers.version_activation import (
+    DEFAULT_ACTIVE_SHARE_MIN,
+    compile_prerelease_pattern,
+    resolve_share_min,
+)
 from tripl.core.intervals import get_interval
 from tripl.core.metrics.value_kind import is_count_shaped
 from tripl.metric_grid import grid_population_filter, metric_grid_stmt, metric_grids
@@ -75,11 +80,6 @@ from tripl.services.metrics_service import (
 )
 from tripl.services.monitoring_utils import classify_signal_state, scan_interval_to_timedelta
 from tripl.services.project_lookup import resolve_project
-from tripl.services.version_activation import (
-    DEFAULT_ACTIVE_SHARE_MIN,
-    compile_prerelease_pattern,
-    resolve_share_min,
-)
 from tripl.services.version_rollup import rollup_versions
 
 

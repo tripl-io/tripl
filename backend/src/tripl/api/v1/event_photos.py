@@ -8,7 +8,7 @@ from fastapi.responses import Response
 
 from tripl.api.audit import AuditDep
 from tripl.api.deps import EditorUserDep, SessionDep, refuse_on_public_demo
-from tripl.middleware.org_context import current_org
+from tripl.context import current_org
 from tripl.middleware.rate_limit import photo_upload_rate_limiter, retry_after_for_key
 from tripl.schemas.event_photo import (
     EventPhotoCommentCreate,

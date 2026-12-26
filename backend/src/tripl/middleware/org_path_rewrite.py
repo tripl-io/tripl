@@ -33,12 +33,12 @@ from urllib.parse import quote, urlsplit, urlunsplit
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from tripl.context import bind_org, reset_org
 from tripl.middleware.app_path import root_prefix
 from tripl.middleware.org_context import (
     ORG_ORIGINAL_PATH_STATE_KEY,
     ORG_REWRITE_PREFIXES,
     ORG_SCOPE_STATE_KEY,
-    _org_var,
 )
 
 _PREFIX_ALTERNATION = "|".join(re.escape(p) for p in ORG_REWRITE_PREFIXES)
@@ -71,7 +71,7 @@ class OrgPathRewriteMiddleware:
         # Fence the organization per request: nothing bound before this request
         # (a test's own binding, a previous request on the same task) is visible
         # inside it, and nothing bound inside it outlives it.
-        token = _org_var.set(None)
+        token = bind_org(None)
         try:
             if scope["type"] == "http":
                 rewritten = _rewritten(scope)
@@ -80,7 +80,7 @@ class OrgPathRewriteMiddleware:
                 scope = rewritten
             await self.app(scope, receive, send)
         finally:
-            _org_var.reset(token)
+            reset_org(token)
 
 
 def _rewritten(scope: Scope) -> Scope:

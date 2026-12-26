@@ -11,7 +11,7 @@ from sqlalchemy import ColumnElement, desc, func, null, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl import extensions
-from tripl.middleware.branch_context import current_branch
+from tripl.context import current_branch
 from tripl.models.audit_log import AuditLog
 from tripl.models.project import Project
 from tripl.models.user import User

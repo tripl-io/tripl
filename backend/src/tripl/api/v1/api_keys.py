@@ -21,7 +21,7 @@ from tripl.api.deps import (
     require_browser_session,
     require_org_member,
 )
-from tripl.middleware.org_context import current_org, require_org_id
+from tripl.context import current_org, require_org_id
 from tripl.models.domain_enums import ApiKeyScope
 from tripl.models.user_session import AUTH_METHOD_SSO
 from tripl.schemas.api_key import (

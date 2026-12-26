@@ -20,6 +20,7 @@ from sqlalchemy import select
 
 from tripl import crypto
 from tripl.config import settings
+from tripl.core.adapters.settings import SSLKEY_STORAGE_KEY
 from tripl.extensions import Extension, override_extensions
 from tripl.models import Base
 from tripl.models.alert_destination import AlertDestination
@@ -29,7 +30,6 @@ from tripl.models.organization import DEFAULT_ORG_ID
 from tripl.models.photo_storage_config import PhotoStorageConfig
 from tripl.models.project import Project
 from tripl.models.project_tracker_config import ProjectTrackerConfig
-from tripl.schemas.data_source import SSLKEY_STORAGE_KEY
 from tripl.services.stored_secrets import (
     CORE_SLOTS,
     ColumnSecret,

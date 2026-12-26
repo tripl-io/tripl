@@ -15,7 +15,7 @@ from starlette.requests import Request
 
 from tripl.api import deps
 from tripl.api.v1 import metrics
-from tripl.middleware.org_context import OrgRef
+from tripl.context import OrgRef
 
 
 def _request(method: str, endpoint: Any) -> Request:
