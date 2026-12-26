@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import Any
 
 from fastapi import HTTPException
@@ -41,6 +41,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from tripl.core.id_chunks import chunked
 from tripl.models.event import Event
 from tripl.models.event_field_value import EventFieldValue
 from tripl.models.event_meta_value import EventMetaValue
@@ -298,9 +299,9 @@ def _base_item(
 
 
 async def _doomed_event_ids(
-    session: AsyncSession, entity_type: str, entity: object
+    session: AsyncSession, entity_type: str, entity_ids: list[uuid.UUID]
 ) -> list[uuid.UUID]:
-    """The events that will disappear when *entity* is deleted.
+    """The events that will disappear when the entities are deleted.
 
     An ``event`` is itself; an ``event_type`` takes its events with it through
     the database cascade — ``EventType`` maps no ``events`` relationship, so
@@ -308,18 +309,14 @@ async def _doomed_event_ids(
     no events at all.
     """
     if entity_type == "event":
-        return [entity.id]  # type: ignore[attr-defined]
+        return entity_ids
+    doomed: list[uuid.UUID] = []
     if entity_type == "event_type":
-        return list(
-            (
-                await session.execute(
-                    select(Event.id).where(Event.event_type_id == entity.id)  # type: ignore[attr-defined]
-                )
-            )
-            .scalars()
-            .all()
-        )
-    return []
+        for chunk in chunked(entity_ids):
+            doomed += (
+                await session.execute(select(Event.id).where(Event.event_type_id.in_(chunk)))
+            ).scalars()
+    return doomed
 
 
 async def _find_entity(
@@ -878,8 +875,7 @@ async def recreate_from_snapshot(
 ) -> Any:
     """Build snapshot ``item`` on the branch and return the new row.
 
-    ``payload`` is the snapshot ``item`` comes from: the base for a revert,
-    main's or another branch's for an update or a transfer. ``parent`` is the
+    ``payload`` is the base snapshot ``item`` comes from. ``parent`` is the
     event type of a field definition, which its item does not name.
 
     The revert gets here once ``_row_renamed_from`` has declined to call the
@@ -1189,8 +1185,8 @@ async def apply_revert_entry(
                 ),
             )
         entity = await _find_entity(session, project_id, branch_id, data)
-        await delete_branch_entity(
-            session, project_id=project_id, entity_type=data.entity_type, entity=entity
+        await delete_branch_entities(
+            session, project_id=project_id, entity_type=data.entity_type, entities=[entity]
         )
         return
 
@@ -1452,20 +1448,22 @@ async def row_renamed_from(
     return await _row_renamed_from(session, project_id, branch_id, data, base_item, base_payload)
 
 
-async def delete_branch_entity(
-    session: AsyncSession, *, project_id: uuid.UUID, entity_type: str, entity: Any
+async def delete_branch_entities(
+    session: AsyncSession, *, project_id: uuid.UUID, entity_type: str, entities: Sequence[Any]
 ) -> None:
-    """Delete one branch row the way reverting its addition deletes it.
+    """Delete branch rows of one type the way reverting their addition deletes them.
 
-    No row survives to re-point at, so the references to it, and to the events
+    No row survives to re-point at, so the references to them, and to the events
     an event type takes through the database cascade, are dropped. The events'
-    discussion is not plan content: it is handed to the main twin first.
+    discussion is not plan content: it is handed to the main twins first.
     """
-    doomed_event_ids = await _doomed_event_ids(session, entity_type, entity)
+    entity_ids = [entity.id for entity in entities]
+    doomed_event_ids = await _doomed_event_ids(session, entity_type, entity_ids)
     await drop_dangling_event_references(session, project_id=project_id, event_ids=doomed_event_ids)
     if entity_type == "event_type":
         await drop_dangling_event_type_references(
-            session, project_id=project_id, event_type_ids=[entity.id]
+            session, project_id=project_id, event_type_ids=entity_ids
         )
     await rescue_branch_event_threads(session, project_id=project_id, event_ids=doomed_event_ids)
-    await session.delete(entity)
+    for entity in entities:
+        await session.delete(entity)

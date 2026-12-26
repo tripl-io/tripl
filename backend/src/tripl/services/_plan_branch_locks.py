@@ -61,6 +61,15 @@ fixed order, and waits for nothing else while holding them. Anything new that
 takes a working branch's row while holding another one must take them in the
 same order.
 
+A scan takes none of these rows, so the merge meets it on the plan's own rows.
+In one transaction a collection first updates main's variables, then writes
+events and their values. A merge deletes and rewrites events before variables,
+so it takes the rows of the variables it is about to write first
+(:func:`lock_variables_for_merge`), and waits for a scan while holding no event.
+A scan that inserts the very variable or event a merge creates can still close a
+cycle on the unique index; the merge answers that with a 409 to try again
+(:func:`is_retryable`).
+
 PostgreSQL only: SQLite (the unit suite) has one writer at a time and no row
 locks, so the lock clause is left off there. The row is still read afresh, so
 callers see the same row either way.
@@ -69,21 +78,38 @@ callers see the same row either way.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
 
 from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tripl.core.id_chunks import chunked
 from tripl.models.plan_branch import BranchKind, PlanBranch
+from tripl.models.variable import Variable
 
 __all__ = [
     "hold_branch_for_plan_write",
     "hold_branches_for_transfer",
     "hold_main_plan_for_write",
+    "is_retryable",
     "lock_branch_for_update",
     "lock_main_plan_for_merge",
+    "lock_variables_for_merge",
     "locks_rows",
 ]
+
+
+# SQLSTATEs of a transaction the database aborted to break a cycle or an
+# unserializable read: worth one more try, not a 500.
+_RETRYABLE_SQLSTATES = frozenset({"40P01", "40001"})
+
+
+def is_retryable(exc: DBAPIError) -> bool:
+    """Whether the database aborted the transaction for a concurrent one's sake."""
+    codes = (getattr(exc.orig, "sqlstate", None), getattr(exc.orig, "pgcode", None))
+    return any(code in _RETRYABLE_SQLSTATES for code in codes)
 
 
 def locks_rows(session: AsyncSession) -> bool:
@@ -203,3 +229,24 @@ async def lock_main_plan_for_merge(session: AsyncSession, main_branch_id: uuid.U
     await session.execute(
         select(PlanBranch.id).where(PlanBranch.id == main_branch_id).with_for_update(key_share=True)
     )
+
+
+async def lock_variables_for_merge(
+    session: AsyncSession, variable_ids: Collection[uuid.UUID], *, moves_keys: bool
+) -> None:
+    """Hold main's variables a merge writes, before it writes any of main's events.
+
+    ``moves_keys``: one of them is deleted, renamed or given another scan
+    identity. PostgreSQL then needs the full row lock, and a weaker one taken
+    here would be raised later, with events held. One mode for all of them,
+    because a second statement would break the id order.
+    """
+    if not variable_ids or not locks_rows(session):
+        return
+    for chunk in chunked(sorted(variable_ids)):
+        await session.execute(
+            select(Variable.id)
+            .where(Variable.id.in_(chunk))
+            .order_by(Variable.id)
+            .with_for_update(key_share=not moves_keys)
+        )

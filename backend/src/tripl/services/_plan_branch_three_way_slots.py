@@ -66,17 +66,20 @@ def build_slots(
     *,
     origins_complete: bool,
     blockers: list[dict[str, Any]],
+    last_namesake: bool = False,
 ) -> list[Slot]:
     """Every entity of one type, placed on the three sides.
 
     Rows the branch's pairing leaves ambiguous (namesakes on a branch opened
     before origin ids) are left out altogether: nothing says which of them a
-    change of main's belongs to, and the update does not guess — the same rule
-    ``merge_slots`` follows with ``branch_known``. Leaving them out is only
-    safe while main left them alone: the new base is main, so a change of
+    change of main's belongs to, and the update does not guess. Leaving them
+    out is only safe while main left them alone: the new base is main, so a change of
     main's that is not applied would read as the branch undoing it, and the
     next merge would undo it on main. Every such change is appended to
     ``blockers``, and the caller refuses the update while there is one.
+
+    ``last_namesake`` is the merge's answer instead: the last branch row of an
+    ambiguous name lands on the last base row, and the others are left alone.
     """
     base_items = _items(base, entity_type)
     main_items = _items(main, entity_type)
@@ -131,8 +134,11 @@ def build_slots(
         else:
             branch_added.append(row)
     ambiguous_keys: set[Hashable] = set()
-    for amb_key, (olds, _news) in branch_side.ambiguous.items():
+    for amb_key, (olds, news) in branch_side.ambiguous.items():
         ambiguous_keys.add(amb_key)
+        if last_namesake:
+            slot_of[id(olds[-1])].branch = news[-1]
+            olds = olds[:-1]
         unknown.update(id(item) for item in olds)
 
     # Local import: the checks module reads this one.

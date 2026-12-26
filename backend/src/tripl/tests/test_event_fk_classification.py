@@ -571,21 +571,15 @@ def test_the_delete_path_policy_is_pinned_against_the_executor() -> None:
 # lived nowhere before this file existed, which is how the merge came to handle
 # six columns out of eighteen.
 #
-# All five drop, and none of them has a survivor to consider: the merge's two
-# deletes remove MAIN rows whose event type the branch removed or that the
-# branch deleted on purpose, and revert and delete_branch remove branch-local
-# rows outright.
+# All of them drop, and none has a survivor to consider: the merge deletes MAIN
+# rows the branch deleted on purpose, alone or with their event type, and revert
+# and delete_branch remove branch-local rows outright.
 DELETE_PATH_CALLERS: dict[str, str] = {
     "services/event_service.py": "delete_event, bulk_delete_events",
     "services/event_type_service.py": "delete_event_type — its events go by DB cascade, unseen",
-    "services/_plan_branch_merge_events.py": (
-        "the merge's two arms that delete main events: apply_event_types (main events "
-        "orphaned by an event type the branch removed) and apply_events (main events the "
-        "branch deleted)"
-    ),
     "services/plan_branch_revert_service.py": (
-        "revert_change, the 'added' arm — the branch-local event, or its event type's "
-        "events via the same invisible cascade"
+        "delete_branch_entities — for the revert of an addition, and for every event or "
+        "event type a merge deletes from main or an update or transfer from a branch"
     ),
     "services/plan_branch_service.py": "delete_branch — every event on the branch, by cascade",
 }

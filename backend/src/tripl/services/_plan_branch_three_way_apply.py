@@ -23,6 +23,9 @@ carries it as ``origin_id`` (``_Applier.branch_events_for``), so an override mai
 on an event the branch renamed still lands on that event. The names are
 written back from the ids at the end.
 
+``apply_ops`` plays a merge as well (``placed``): the target is then main and
+the item side the branch, as ``_MergeApplier`` writes it.
+
 Rows a snapshot cannot tell apart stay as they are spelled: namesake events
 (two events of one type sharing a name) on either side, where the database
 would know the row by id and a snapshot does not. The applier refuses such an
@@ -71,7 +74,12 @@ class _Merged:
     """The branch snapshot being rewritten, with references held by id."""
 
     def __init__(
-        self, branch: Mapping[str, Any], main: Mapping[str, Any], *, origins_complete: bool
+        self,
+        branch: Mapping[str, Any],
+        main: Mapping[str, Any],
+        *,
+        origins_complete: bool,
+        placed: Mapping[str, str] | None,
     ) -> None:
         state = copy.deepcopy(dict(branch))
         self.rest = {k: v for k, v in state.items() if k not in _COLLECTIONS}
@@ -98,6 +106,7 @@ class _Merged:
             for fd in item.get("field_definitions") or []
         }
         self.origins_complete = origins_complete
+        self.placed = placed
 
         # The branch's own references, by id where the name names one row.
         by_key = _unique((_key(item), event_id) for event_id, item in self.events.items())
@@ -312,7 +321,7 @@ class _Merged:
                 return None
             item = self.fit_values(item, str(item["event_type_name"]))
             item["event_type_id"] = event_type["id"]
-            item["origin_id"] = item_id
+            self.link_origin(item)
             # The successor follows with the deferred fields, by main's id.
             item["superseded_by"] = None
             self.successor[item_id] = None
@@ -326,9 +335,16 @@ class _Merged:
                 event_type = self.type_named(str(item[f"{side}_event_type_name"]))
                 assert event_type is not None
                 item[f"{side}_event_type_id"] = event_type["id"]
-            item["origin_id"] = item_id
+            self.link_origin(item)
             self.relations[item_id] = item
         return item
+
+    def link_origin(self, item: dict[str, Any]) -> None:
+        """A created copy names its original; main's rows are their own (``origin_of``)."""
+        if self.placed is None:
+            item["origin_id"] = item["id"]
+        else:
+            item.pop("origin_id", None)
 
     # -- writes (``write_snapshot_fields``) ----------------------------------------
 
@@ -360,6 +376,9 @@ class _Merged:
         """
         if main_event_id is None:
             return None
+        if self.placed is not None:
+            landed = self.placed.get(main_event_id, main_event_id)
+            return landed if landed in self.events else None
         copies = self._origins().get(main_event_id, [])
         if len(copies) == 1:
             return copies[0]
@@ -378,10 +397,14 @@ class _Merged:
     def write_successor(self, row: dict[str, Any], item: Mapping[str, Any]) -> None:
         main_event = self.main_events.get(str(item.get("id")), item)
         spelled = main_event.get("superseded_by")
-        target = (
-            self.branch_event_for(self.main_event_by_dotted.get(str(spelled))) if spelled else None
-        )
+        main_id = self.main_event_by_dotted.get(str(spelled)) if spelled else None
         row_id = str(row["id"])
+        if self.placed is not None and spelled and main_id is None:
+            # Namesakes: the merge follows the row's id, which no snapshot tells.
+            self.successor.pop(row_id, None)
+            row["superseded_by"] = spelled
+            return
+        target = self.branch_event_for(main_id)
         self.successor[row_id] = target if target != row_id else None
 
     def write_overrides(
@@ -399,14 +422,8 @@ class _Merged:
             if wanted is not None and main_id not in wanted:
                 continue
             target = self.branch_event_for(main_id)
-            if target is not None:
-                placed.append(
-                    {
-                        _EVENT: target,
-                        "values": copy.deepcopy(override.get("values")),
-                        "required": bool(override.get("required", False)),
-                    }
-                )
+            if target is not None or (self.placed is not None and main_id is None):
+                placed.append({**copy.deepcopy(override), _EVENT: target})
         kept = {str(event_id) for event_id in keep}
         placed = [entry for entry in placed if entry[_EVENT] not in kept]
         placed_ids = {entry[_EVENT] for entry in placed}
@@ -498,6 +515,7 @@ def apply_ops(  # noqa: C901
     ops: Sequence[Op],
     *,
     origins_complete: bool = True,
+    placed: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """The branch snapshot ``branch`` with ``ops`` applied, as ``apply_update_plan`` would.
 
@@ -505,8 +523,13 @@ def apply_ops(  # noqa: C901
     variables, meta fields and events this creates carry main's ids (a created
     event also names it as its ``origin_id``, as the applier's copy does);
     the branch's own rows keep theirs.
+
+    ``placed`` makes it a merge: ``branch`` is main's snapshot, ``main`` the
+    branch's, ``ops`` a ``Landing``'s, and ``placed`` maps each paired branch
+    event to its row on main. The result is main after the merge, except for
+    photos, which the merge combines and this copies whole.
     """
-    state = _Merged(branch, main, origins_complete=origins_complete)
+    state = _Merged(branch, main, origins_complete=origins_complete, placed=placed)
 
     # 1. Deletions, children first. Main's event and field deletions each go
     # in one pass: one event sweeps every override and successor, one field
@@ -552,7 +575,8 @@ def apply_ops(  # noqa: C901
             name = str(variable.get("name"))
             if name in moving:
                 variable["name"] = moving[name]
-        for event in state.events.values():
+        # The branch's values name the new tokens already, so a merge carries none.
+        for event in state.events.values() if placed is None else ():
             for f in ("field_values", "meta_values"):
                 if isinstance(event.get(f), list):
                     event[f] = retoken_values(event[f], variable_renames)

@@ -66,10 +66,10 @@ class _TransferApplier(_Applier):
     """Writes source items onto the target branch.
 
     * ``create`` refuses where the default writer would silently skip (a
-      parent the target lacks) or drop (a value whose definition it lacks),
-      and gives the new event or relation the MAIN origin of the source row —
-      None for one the source itself added — never the source row's id, which
-      main never held and a merge would read as main having deleted it. The
+      parent the target lacks) or drop (a value whose definition it lacks).
+    * ``origin_of`` gives a new event or relation the MAIN origin of the source
+      row — None for one the source itself added — never the source row's id,
+      which main never held and a merge would read as main having deleted it. The
       item keeps the source id: ``copy_photos``, ``write_successor`` and
       ``write_overrides`` read the source rows by it.
     * ``branch_events_for`` maps source event ids to the target's rows: the
@@ -109,13 +109,13 @@ class _TransferApplier(_Applier):
                 f"What '{(op.main or {}).get('name')}' hangs off is not on '{self.target_name}'. "
                 "Add it there first, or include the change that adds it.",
             )
-        item = op.main or {}
-        if op.entity_type in ("event", "relation"):
-            origin = item.get("origin_id")
-            row.origin_id = uuid.UUID(str(origin)) if origin else None
-        if op.entity_type == "event":
-            self.created[uuid.UUID(str(item["id"]))] = row
+        if op.entity_type == "event" and op.main is not None:
+            self.created[uuid.UUID(str(op.main["id"]))] = row
         return row
+
+    def origin_of(self, item: dict[str, Any]) -> uuid.UUID | None:
+        origin = item.get("origin_id")
+        return uuid.UUID(str(origin)) if origin else None
 
     async def fit_values(self, item: dict[str, Any], event_type_name: str) -> dict[str, Any]:
         """The default fitting, refusing instead of dropping while an event is created.

@@ -1,4 +1,4 @@
-"""The merge's photos arm: each landed event's attachments and their discussion.
+"""The merge's photos: one landed event's attachments and their discussion.
 
 An event's design canvas is touched only when the branch's changed from the
 base, and then attachment by attachment, three-way. ``storage_key`` and
@@ -9,7 +9,7 @@ object already gone. But a doomed row gets no replacement — ``_photo_identity`
 includes the key, and one identity is never both doomed and added — so it can
 be the key's LAST holder: a screenshot deleted on the branch leaves its blob to
 main's row, and deleting that row here used to strand the object for good. Its
-key is collected instead (``MergeContext.released_blobs``), and
+key is returned instead (``_MergeApplier.released_blobs``), and
 ``merge_branch`` deletes the blob after the commit unless some row still holds
 it.
 
@@ -29,9 +29,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.models.event_photo import EventPhoto
 from tripl.models.event_photo_comment import EventPhotoComment
-from tripl.services._plan_branch_merge_state import MergeContext, MergedEvents
 from tripl.services._plan_branch_three_way_model import Slot
-from tripl.services.event_photo_service import PHOTO_KIND_PHOTO
+from tripl.services.event_photo_service import PHOTO_KIND_PHOTO, BlobRef
 from tripl.services.plan_revision_service import _snapshot_fingerprint
 
 
@@ -374,123 +373,116 @@ async def _merge_photo_comments(
     await session.flush()
 
 
-async def apply_photos(ctx: MergeContext, events: MergedEvents) -> None:
-    """Merge each changed canvas of a branch event that landed on a surviving main row."""
-    session, project_id = ctx.session, ctx.project_id
-    surviving_main_ids = events.surviving_main_ids
-    branch_event_snapshot_by_id = events.branch_event_snapshot_by_id
-    for b_ev, target, base_event in events.landings:
-        main_ev_id = target.id
-        if main_ev_id not in surviving_main_ids:
-            continue
-        branch_event_snapshot = branch_event_snapshot_by_id[str(b_ev.id)]
-        if base_event is not None and branch_event_snapshot.get("photos") == base_event.get(
-            "photos"
-        ):
-            continue
-        branch_photos = list(
-            (
-                await session.execute(
-                    select(EventPhoto)
-                    .where(EventPhoto.event_id == b_ev.id)
-                    .order_by(EventPhoto.created_at.asc())
-                )
+async def merge_photos(
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    main_event_id: uuid.UUID,
+    branch_event_id: uuid.UUID,
+    base_event: dict[str, Any] | None,
+) -> set[BlobRef]:
+    """Merge the branch event's canvas into main's; the uploads main's lost rows pointed at."""
+    branch_photos = list(
+        (
+            await session.execute(
+                select(EventPhoto)
+                .where(EventPhoto.event_id == branch_event_id)
+                .order_by(EventPhoto.created_at.asc())
             )
-            .scalars()
-            .all()
         )
-        main_photos = list(
-            (
-                await session.execute(
-                    select(EventPhoto)
-                    .where(EventPhoto.event_id == main_ev_id)
-                    .order_by(EventPhoto.created_at.asc())
-                )
+        .scalars()
+        .all()
+    )
+    main_photos = list(
+        (
+            await session.execute(
+                select(EventPhoto)
+                .where(EventPhoto.event_id == main_event_id)
+                .order_by(EventPhoto.created_at.asc())
             )
-            .scalars()
-            .all()
         )
-        # Pair the two sides up by what each attachment IS, rather than
-        # replacing main's whole canvas, and decide every
-        # attachment three-way against the base. The gate above compares the
-        # raw subtree, comments included, so this block also runs when the
-        # branch only talked about a photo — and then the branch's photo SET
-        # equals the base's, which must leave main's own additions, deletions
-        # and moves after the cut exactly as they are.
-        base_photos_by_identity: dict[tuple[object, ...], list[dict[str, Any]]] = {}
-        for base_photo in (base_event or {}).get("photos") or []:
-            if isinstance(base_photo, dict):
-                base_photos_by_identity.setdefault(_snapshot_photo_identity(base_photo), []).append(
-                    base_photo
-                )
-        branch_by_identity: dict[tuple[object, ...], list[EventPhoto]] = {}
-        for bp in branch_photos:
-            branch_by_identity.setdefault(_photo_identity(bp), []).append(bp)
-        main_by_identity: dict[tuple[object, ...], list[EventPhoto]] = {}
-        for m_ph in main_photos:
-            main_by_identity.setdefault(_photo_identity(m_ph), []).append(m_ph)
-
-        kept_pairs: list[tuple[EventPhoto, EventPhoto]] = []
-        added_pairs: list[tuple[uuid.UUID, EventPhoto]] = []
-        doomed_photo_ids: list[uuid.UUID] = []
-        base_thread_by_source_id: dict[uuid.UUID, tuple[set[tuple[object, ...]], bool]] = {}
-        for identity in {**branch_by_identity, **main_by_identity}:
-            b_rows = branch_by_identity.get(identity, [])
-            m_rows = main_by_identity.get(identity, [])
-            base_rows = base_photos_by_identity.get(identity, [])
-            keep = _three_way_count(base=len(base_rows), ours=len(m_rows), theirs=len(b_rows))
-            pairs, added, doomed_rows = _split_identity_rows(m_rows, b_rows, keep)
-            doomed_photo_ids.extend(m_ph.id for m_ph in doomed_rows)
-            for m_ph in doomed_rows:
-                if m_ph.kind == PHOTO_KIND_PHOTO and m_ph.storage_backend and m_ph.storage_key:
-                    ctx.released_blobs.add(
-                        (str(m_ph.storage_backend), m_ph.storage_key, m_ph.storage_config_id)
-                    )
-            base_sort_orders = {base_photo.get("sort_order") for base_photo in base_rows}
-            for main_photo, bp in pairs:
-                # Position is left out of the identity so that re-ordering a
-                # canvas does not read as "different attachment"; it is
-                # carried over only when the branch is the side that moved it.
-                if bp.sort_order not in base_sort_orders:
-                    main_photo.sort_order = bp.sort_order
-            kept_pairs.extend(pairs)
-            added_pairs.extend((uuid.uuid4(), bp) for bp in added)
-            for bp in b_rows:
-                base_thread_by_source_id[bp.id] = _base_thread_for(bp, base_rows)
-
-        if doomed_photo_ids:
-            await session.execute(delete(EventPhoto).where(EventPhoto.id.in_(doomed_photo_ids)))
-            await session.flush()
-
-        for new_ph_id, bp in added_pairs:
-            session.add(
-                EventPhoto(
-                    id=new_ph_id,
-                    project_id=project_id,
-                    event_id=main_ev_id,
-                    uploaded_by_user_id=bp.uploaded_by_user_id,
-                    original_filename=bp.original_filename,
-                    content_type=bp.content_type,
-                    size_bytes=bp.size_bytes,
-                    kind=bp.kind,
-                    external_url=bp.external_url,
-                    storage_backend=bp.storage_backend,
-                    storage_key=bp.storage_key,
-                    storage_org_id=bp.storage_org_id,
-                    storage_config_id=bp.storage_config_id,
-                    sort_order=bp.sort_order,
-                )
+        .scalars()
+        .all()
+    )
+    # Paired by what each attachment IS and decided one by one: a branch that
+    # only talked about a photo gets here too, and must leave main's own
+    # additions, deletions and moves as they are.
+    released_blobs: set[BlobRef] = set()
+    base_photos_by_identity: dict[tuple[object, ...], list[dict[str, Any]]] = {}
+    for base_photo in (base_event or {}).get("photos") or []:
+        if isinstance(base_photo, dict):
+            base_photos_by_identity.setdefault(_snapshot_photo_identity(base_photo), []).append(
+                base_photo
             )
+    branch_by_identity: dict[tuple[object, ...], list[EventPhoto]] = {}
+    for bp in branch_photos:
+        branch_by_identity.setdefault(_photo_identity(bp), []).append(bp)
+    main_by_identity: dict[tuple[object, ...], list[EventPhoto]] = {}
+    for m_ph in main_photos:
+        main_by_identity.setdefault(_photo_identity(m_ph), []).append(m_ph)
+
+    kept_pairs: list[tuple[EventPhoto, EventPhoto]] = []
+    added_pairs: list[tuple[uuid.UUID, EventPhoto]] = []
+    doomed_photo_ids: list[uuid.UUID] = []
+    base_thread_by_source_id: dict[uuid.UUID, tuple[set[tuple[object, ...]], bool]] = {}
+    for identity in {**branch_by_identity, **main_by_identity}:
+        b_rows = branch_by_identity.get(identity, [])
+        m_rows = main_by_identity.get(identity, [])
+        base_rows = base_photos_by_identity.get(identity, [])
+        keep = _three_way_count(base=len(base_rows), ours=len(m_rows), theirs=len(b_rows))
+        pairs, added, doomed_rows = _split_identity_rows(m_rows, b_rows, keep)
+        doomed_photo_ids.extend(m_ph.id for m_ph in doomed_rows)
+        for m_ph in doomed_rows:
+            if m_ph.kind == PHOTO_KIND_PHOTO and m_ph.storage_backend and m_ph.storage_key:
+                released_blobs.add(
+                    (str(m_ph.storage_backend), m_ph.storage_key, m_ph.storage_config_id)
+                )
+        base_sort_orders = {base_photo.get("sort_order") for base_photo in base_rows}
+        for main_photo, bp in pairs:
+            # Position is left out of the identity so that re-ordering a
+            # canvas does not read as "different attachment"; it is
+            # carried over only when the branch is the side that moved it.
+            if bp.sort_order not in base_sort_orders:
+                main_photo.sort_order = bp.sort_order
+        kept_pairs.extend(pairs)
+        added_pairs.extend((uuid.uuid4(), bp) for bp in added)
+        for bp in b_rows:
+            base_thread_by_source_id[bp.id] = _base_thread_for(bp, base_rows)
+
+    if doomed_photo_ids:
+        await session.execute(delete(EventPhoto).where(EventPhoto.id.in_(doomed_photo_ids)))
         await session.flush()
 
-        for target_photo_id, source_photo in [
-            *((main_photo.id, bp) for main_photo, bp in kept_pairs),
-            *((new_ph_id, bp) for new_ph_id, bp in added_pairs),
-        ]:
-            await _merge_photo_comments(
-                session,
-                target_photo_id=target_photo_id,
-                source_photo_id=source_photo.id,
-                base_thread=base_thread_by_source_id.get(source_photo.id, (set(), False)),
+    for new_ph_id, bp in added_pairs:
+        session.add(
+            EventPhoto(
+                id=new_ph_id,
+                project_id=project_id,
+                event_id=main_event_id,
+                uploaded_by_user_id=bp.uploaded_by_user_id,
+                original_filename=bp.original_filename,
+                content_type=bp.content_type,
+                size_bytes=bp.size_bytes,
+                kind=bp.kind,
+                external_url=bp.external_url,
+                storage_backend=bp.storage_backend,
+                storage_key=bp.storage_key,
+                storage_org_id=bp.storage_org_id,
+                storage_config_id=bp.storage_config_id,
+                sort_order=bp.sort_order,
             )
-        await session.flush()
+        )
+    await session.flush()
+
+    for target_photo_id, source_photo in [
+        *((main_photo.id, bp) for main_photo, bp in kept_pairs),
+        *((new_ph_id, bp) for new_ph_id, bp in added_pairs),
+    ]:
+        await _merge_photo_comments(
+            session,
+            target_photo_id=target_photo_id,
+            source_photo_id=source_photo.id,
+            base_thread=base_thread_by_source_id.get(source_photo.id, (set(), False)),
+        )
+    await session.flush()
+    return released_blobs

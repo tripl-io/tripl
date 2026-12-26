@@ -326,7 +326,9 @@ Every error body is a JSON object with `detail`:
   conflicts answers `409` with `{"detail": {...}}` holding
   `unresolved_field_conflicts` (`entity_type`, `name`, `field`: rows of any
   entity type with no current choice, settled by `POST .../resolutions`),
-  `conflicts` (`entity_type`, `name`: what no choice settles), or both; the branch
+  `conflicts` (`entity_type`, `name`: what no choice settles), or both, and one
+  that met a scan writing `main` answers `409` with `merge_retry`, worth one more
+  try; the branch
   transfer and update-from-main refusals are described with
   [moving changes between branches](#moving-or-copying-changes-to-another-branch)
   and [updating a branch from main](#updating-a-branch-from-main).

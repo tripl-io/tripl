@@ -9,6 +9,7 @@ them back.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import uuid
 from collections.abc import Mapping, Sequence
@@ -19,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.models.plan_branch import BranchStatus
 from tripl.schemas.plan_branch import MergedEventPreview, MergedValue
+from tripl.services._plan_branch_merge_apply import in_row_order, row_places
 from tripl.services._plan_branch_sides import read_sides, require_complete_base
 from tripl.services._plan_branch_three_way_apply import apply_ops
 from tripl.services._plan_branch_three_way_model import PRESENCE_FIELD
@@ -109,6 +111,9 @@ async def merge_preview_event(
     base, main, branch_payload = sides.base, sides.main, sides.branch
 
     plan, choices = await plan_with_choices(session, branch, sides)
+    origins_complete = branch.origin_ids_complete
+    places = {} if origins_complete else await row_places(session, project.id, branch_id)
+    branch_payload = in_row_order(branch_payload, places)
     # An event-type attribute changes nothing the event itself shows, so an
     # open one stops the merge without being this event's conflict.
     open_rows = [
@@ -135,11 +140,11 @@ async def merge_preview_event(
             main,
             branch_side,
             target=target,
-            origins_complete=branch.origin_ids_complete,
+            origins_complete=origins_complete,
             blocking=blocking,
         )
 
-    try:
+    def projected() -> MergedEventProjection:
         projection = merged_event(base, branch_payload, target)
         now = projection.preview
         if choices and not now.blocked:
@@ -147,8 +152,9 @@ async def merge_preview_event(
             # can respell what this event refers to: read it off the branch as
             # the merge leaves it, with main as its base, by the id a rename
             # leaves alone. Gone from there, main's deletion was chosen.
-            landing = apply_ops(
-                branch_payload, main, plan.ops, origins_complete=branch.origin_ids_complete
+            landing = in_row_order(
+                apply_ops(branch_payload, main, plan.ops, origins_complete=origins_complete),
+                places,
             )
             with contextlib.suppress(EventNotFound):
                 landed = merged_event(main, landing, EventTarget(id=now.ref_id))
@@ -157,6 +163,10 @@ async def merge_preview_event(
                 projection = landed._replace(
                     preview=shown.model_copy(update={"event_id": now.event_id})
                 )
+        return projection
+
+    try:
+        projection = await asyncio.to_thread(projected)
     except EventNotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except AmbiguousEvent as exc:

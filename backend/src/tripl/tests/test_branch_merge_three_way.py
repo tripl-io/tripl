@@ -1,8 +1,7 @@
 """Branch merge: photos and their discussion merge three-way against the base.
 
 Each test here pins one side's change after the cut surviving the other side's
-unrelated change — the shape the photos arm and the comment merge used to get
-wrong by treating the branch's current state as the whole answer.
+unrelated change: the branch's current state is never the whole answer.
 """
 
 import json
@@ -74,8 +73,8 @@ async def _comments(photo_id: str | uuid.UUID) -> list[EventPhotoComment]:
 @pytest.mark.asyncio
 async def test_a_comment_only_branch_leaves_main_photo_changes_alone(client: AsyncClient) -> None:
     """main adds Q and deletes R after the cut; the branch only
-    comments on P. The photos arm used to replace main's set with the branch's,
-    deleting Q and putting R back."""
+    comments on P. Main's set is not replaced with the branch's, which
+    would delete Q and put R back."""
     slug = "merge3w-set"
     await _seed_plan(client, slug)
     main_event_id = await _main_event_id(client, slug)

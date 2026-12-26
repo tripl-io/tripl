@@ -14,7 +14,7 @@ Identity is the merge's own (design §1):
 * variables by ``source_name`` where one side carries it, else by name, so a
   rename on either side is one row, not a removal beside an addition;
 * events and relations by id: main's rows by their own ids, which the base
-  recorded, the branch's by ``origin_id`` (``pair_rows``, as ``merge_slots``).
+  recorded, the branch's by ``origin_id`` (``pair_rows``).
 
 ``ours`` is main and ``theirs`` the branch throughout, as in the merge engine,
 and a stored resolution names the value to END with: ``ours`` takes main's,

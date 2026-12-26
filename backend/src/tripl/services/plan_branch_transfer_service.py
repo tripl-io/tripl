@@ -61,7 +61,7 @@ from tripl.schemas.plan_branch import (
 )
 from tripl.schemas.plan_revision import PlanDiffEntry
 from tripl.services import plan_branch_service
-from tripl.services._plan_branch_locks import hold_branches_for_transfer
+from tripl.services._plan_branch_locks import hold_branches_for_transfer, is_retryable
 from tripl.services._plan_branch_transfer_apply import _TransferApplier, _TransferRefusal
 from tripl.services._plan_branch_transfer_deps import (
     Sides,
@@ -98,10 +98,6 @@ _apply = apply_update_plan
 
 # The throwaway branch a null-target preview cuts; never committed.
 _PREVIEW_BRANCH_PREFIX = "transfer-preview-"
-
-# SQLSTATEs of a transaction the database aborted to break a cycle or an
-# unserializable read: worth one more try, not a 500.
-_RETRYABLE_SQLSTATES = frozenset({"40P01", "40001"})
 
 
 class TransferOutcome(NamedTuple):
@@ -144,11 +140,6 @@ def _conflicts_error(conflicts: Sequence[dict[str, Any]]) -> HTTPException:
         status_code=409,
         detail={"transfer_conflicts": rows, "message": rows[0]["message"]},
     )
-
-
-def _is_retryable(exc: DBAPIError) -> bool:
-    codes = (getattr(exc.orig, "sqlstate", None), getattr(exc.orig, "pgcode", None))
-    return any(code in _RETRYABLE_SQLSTATES for code in codes)
 
 
 # --- the branches ---------------------------------------------------------------
@@ -723,7 +714,7 @@ async def transfer_changes(
         ) from exc
     except DBAPIError as exc:
         await session.rollback()
-        if not _is_retryable(exc):
+        if not is_retryable(exc):
             raise
         raise HTTPException(
             status_code=409,

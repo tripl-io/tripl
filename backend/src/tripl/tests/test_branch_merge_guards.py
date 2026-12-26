@@ -16,7 +16,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy import event as sa_event
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
 from tripl.config import settings
@@ -192,9 +192,9 @@ async def test_a_blob_that_cannot_be_deleted_never_fails_the_merge(
 
 
 @contextmanager
-def _the_merge_commit_is_refused() -> Iterator[None]:
-    """A constraint refusing the merge at its last step: the commit carrying the
-    merged revision, when every write ``_apply_merge`` makes — the photos arm's
+def _the_merge_commit_is_refused(error: DBAPIError) -> Iterator[None]:
+    """The database refusing the merge at its last step: the commit carrying the
+    merged revision, when every write ``_apply_merge`` makes — the photos'
     bulk delete included — has already been sent."""
 
     def refuse(session: Session) -> None:
@@ -202,7 +202,7 @@ def _the_merge_commit_is_refused() -> Iterator[None]:
             isinstance(row, PlanRevision) and (row.summary or "").startswith("Merged branch")
             for row in session.new
         ):
-            raise IntegrityError("COMMIT", {}, Exception("refused by the test"))
+            raise error
 
     sa_event.listen(Session, "before_commit", refuse)
     try:
@@ -216,7 +216,7 @@ async def test_a_merge_that_fails_after_deleting_a_screenshot_keeps_its_blob(
     client: AsyncClient, local_photos: Path
 ) -> None:
     """The blob goes only once the merge has committed. Released inside the
-    transaction — right after the photos arm deletes main's row — a merge that
+    transaction — right after the photo merge deletes main's row — a merge that
     failed later rolled that row back, and main showed a screenshot whose
     object was already gone."""
     slug = "merge-fails-keeps-blob"
@@ -226,7 +226,8 @@ async def test_a_merge_that_fails_after_deleting_a_screenshot_keeps_its_blob(
     branch_id = await _create_branch(client, slug)
     await _delete_copy_on_branch(client, slug, branch_id, storage_key)
 
-    with _the_merge_commit_is_refused():
+    refused = IntegrityError("COMMIT", {}, Exception("refused by the test"))
+    with _the_merge_commit_is_refused(refused):
         merged = await _approve_and_merge(client, slug, branch_id)
     assert merged.status_code == 409, merged.text
     assert merged.json()["detail"]["merge_constraint_violation"] is True
@@ -247,3 +248,41 @@ async def test_a_merge_that_fails_after_deleting_a_screenshot_keeps_its_blob(
     assert served.status_code == 200
     assert served.content == _PNG
     assert blob.read_bytes() == _PNG
+
+
+class _Aborted(Exception):
+    """A driver error carrying the SQLSTATE PostgreSQL ended the transaction with."""
+
+    def __init__(self, sqlstate: str) -> None:
+        super().__init__(sqlstate)
+        self.sqlstate = sqlstate
+
+
+@pytest.mark.asyncio
+async def test_a_merge_the_database_aborted_for_a_scan_can_be_repeated(client: AsyncClient) -> None:
+    slug = "merge-aborted"
+    await _seed_plan(client, slug)
+    branch_id = await _create_branch(client, slug)
+
+    with _the_merge_commit_is_refused(DBAPIError("COMMIT", {}, _Aborted("40P01"))):
+        aborted = await _approve_and_merge(client, slug, branch_id)
+    assert aborted.status_code == 409, aborted.text
+    assert aborted.json()["detail"]["merge_retry"] is True
+
+    merged = await client.post(f"/api/v1/projects/{slug}/branches/{branch_id}/merge")
+    assert merged.status_code == 200, merged.text
+
+
+@pytest.mark.asyncio
+async def test_a_database_error_no_retry_helps_is_not_answered_with_one(
+    client: AsyncClient,
+) -> None:
+    slug = "merge-disk-full"
+    await _seed_plan(client, slug)
+    branch_id = await _create_branch(client, slug)
+
+    with (
+        _the_merge_commit_is_refused(DBAPIError("COMMIT", {}, _Aborted("53100"))),
+        pytest.raises(DBAPIError),
+    ):
+        await _approve_and_merge(client, slug, branch_id)

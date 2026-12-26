@@ -17,7 +17,7 @@ the branch merges.
 
 One rule follows the merge rather than the update: an event's status. A
 merge never archives main's event because the branch did, and keeps the
-higher of two other statuses (``_plan_merge_preview._status_after``), so the
+higher of two other statuses (``merged_status``), so the
 merged plan's statuses are the ones main will hold after the merge.
 
 Read-only: no lock is taken and nothing is written. On PostgreSQL the three
@@ -38,11 +38,11 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.models.plan_branch import BranchKind, PlanBranch
+from tripl.services._plan_branch_landing import merged_status
 from tripl.services._plan_branch_sides import base_is_complete, read_sides
 from tripl.services._plan_branch_three_way import plan_three_way
 from tripl.services._plan_branch_three_way_apply import apply_ops
 from tripl.services._plan_branch_three_way_model import PRESENCE_FIELD, ThreeWay
-from tripl.services._plan_merge_preview import _status_after
 from tripl.services.plan_branch_conflicts import is_behind, load_current_choices
 from tripl.services.plan_branch_service import (
     _CONSISTENT_READ_ISOLATION,
@@ -143,7 +143,7 @@ def _taken(row: Mapping[str, Any], choice: str | None) -> str:
         main_status, branch_status = row.get("ours"), row.get("theirs")
         if main_status is not None and branch_status is not None:
             main_event = {"status": main_status}
-            status, _dropped = _status_after(main_event, main_event, {"status": branch_status})
+            status, _dropped = merged_status(main_event, main_event, {"status": branch_status})
             if status != branch_status:
                 return "main"
     return "branch"
@@ -207,7 +207,7 @@ def merge_statuses(merged: dict[str, Any], main: Mapping[str, Any]) -> dict[str,
     for event in merged.get("events", []):
         main_event = main_events.get(str(event.get("origin_id") or ""))
         if main_event is not None and event.get("status") != main_event.get("status"):
-            status, _dropped = _status_after(main_event, main_event, event)
+            status, _dropped = merged_status(main_event, main_event, event)
             event = {**event, "status": status}
         events.append(event)
     return {**merged, "events": events}

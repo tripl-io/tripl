@@ -166,8 +166,7 @@ async def test_merge_writes_each_copys_edits_onto_its_own_origin(client: AsyncCl
 async def test_merge_moves_an_override_onto_the_namesake_its_event_came_from(
     client: AsyncClient,
 ) -> None:
-    """Override mapping: the override arm mapped each override's event through
-    a one-row-per-key map and put it on the namesake that map kept."""
+    """An override follows the row its event landed on, never a namesake of it."""
     slug = "origin-merge-override"
     _, first, second = await _namesakes(client, slug)
     created = await client.post(

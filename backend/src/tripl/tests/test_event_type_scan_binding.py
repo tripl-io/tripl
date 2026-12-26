@@ -8,7 +8,7 @@ named it, and an unbound config with no ``event_type_column`` discovers nothing
 from the data, so it went on listing and running and collecting zero events.
 Both doors that can delete an event type now refuse first — the CRUD delete
 (``event_type_service.delete_event_type``) and a branch merge that removed the
-type (``plan_branch_merge_service._apply_merge``) — through the one predicate in
+type (``_plan_branch_merge_apply.refuse_merge``) — through the one predicate in
 ``scan_config_lookup.scan_configs_binding_event_types``. The 409 they share is
 ``event_type_binding_conflict_detail``, which has a singular and a plural
 wording; both are exercised here.
@@ -289,10 +289,8 @@ async def test_merging_a_branch_that_removed_a_bound_event_type_is_refused(
     outcome the CRUD delete refuses, reached without anyone pressing Delete on
     an event type.
 
-    RED on a revert: remove the ``removed_main_ets`` binding guard from
-    ``_apply_merge`` and the merge answers 200, deletes main's ``checkout`` and
-    leaves 'Checkout scan' bound to nothing — so ``== 409`` fails and so does
-    the assertion that main still holds the type.
+    Without the check in ``refuse_merge`` the merge answers 200, deletes main's
+    ``checkout`` and leaves 'Checkout scan' bound to nothing.
     """
     slug = "b7r-merge-bound"
     project_id = await _project(client, slug)

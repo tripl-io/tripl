@@ -36,8 +36,11 @@ from starlette.requests import Request
 from tripl.api import deps
 from tripl.models.event import Event
 from tripl.models.event_photo_comment import EventPhotoComment
+from tripl.models.field_definition import FieldDefinition
 from tripl.models.plan_branch import BranchKind, PlanBranch
 from tripl.models.user import User
+from tripl.models.variable import Variable
+from tripl.models.variable_value import VariableValue
 from tripl.services import _plan_branch_locks, event_comment_service, plan_branch_merge_service
 from tripl.tests._branch_events import _ask, _branch_track_id, _create_event
 from tripl.tests._pg_app import _PgApp
@@ -222,7 +225,7 @@ async def test_the_merge_locks_main_before_it_reads_main(
 
 @pytest.mark.asyncio
 async def test_the_helpers_lock_nothing_on_sqlite() -> None:
-    """Off PostgreSQL no statement carries a lock clause, and main's two emit none."""
+    """Off PostgreSQL no statement carries a lock clause, and the merge's on main emit none."""
     statements: list[str] = []
 
     def record(_conn: Any, _cursor: Any, statement: str, *_rest: Any) -> None:
@@ -235,6 +238,9 @@ async def test_the_helpers_lock_nothing_on_sqlite() -> None:
             assert len(statements) == 1
             await _plan_branch_locks.hold_main_plan_for_write(session, uuid.uuid4())
             await _plan_branch_locks.lock_main_plan_for_merge(session, uuid.uuid4())
+            await _plan_branch_locks.lock_variables_for_merge(
+                session, [uuid.uuid4()], moves_keys=True
+            )
     finally:
         event.remove(engine.sync_engine, "before_cursor_execute", record)
     assert len(statements) == 1
@@ -271,13 +277,20 @@ async def test_the_helpers_emit_the_lock_modes_the_design_depends_on() -> None:
     await _plan_branch_locks.hold_branch_for_plan_write(session, uuid.uuid4())
     await _plan_branch_locks.hold_main_plan_for_write(session, uuid.uuid4())
     await _plan_branch_locks.lock_main_plan_for_merge(session, uuid.uuid4())
+    ids = [uuid.uuid4(), uuid.uuid4()]
+    await _plan_branch_locks.lock_variables_for_merge(session, ids, moves_keys=False)
+    await _plan_branch_locks.lock_variables_for_merge(session, ids, moves_keys=True)
+    await _plan_branch_locks.lock_variables_for_merge(session, [], moves_keys=True)
     with pytest.raises(HTTPException):  # the fake finds no row
         await _plan_branch_locks.lock_branch_for_update(session, uuid.uuid4(), uuid.uuid4())
     rendered = [str(s.compile(dialect=postgresql.dialect())) for s in fake.statements]
     assert rendered[0].rstrip().endswith("FOR SHARE")
     assert rendered[1].rstrip().endswith("FOR SHARE OF plan_branches")
     assert rendered[2].rstrip().endswith("FOR NO KEY UPDATE")
-    assert rendered[3].rstrip().endswith("FOR UPDATE")
+    assert rendered[3].rstrip().endswith("ORDER BY variables.id FOR NO KEY UPDATE")
+    assert rendered[4].rstrip().endswith("ORDER BY variables.id FOR UPDATE")
+    assert len(rendered) == 6
+    assert rendered[5].rstrip().endswith("FOR UPDATE")
 
 
 # --- PostgreSQL: the interleavings -------------------------------------------
@@ -641,3 +654,68 @@ async def test_a_transition_arriving_mid_merge_waits_then_is_refused(
             select(PlanBranch.status).where(PlanBranch.id == uuid.UUID(branch_id))
         )
     assert status == "merged"
+
+
+@pytest.mark.postgres
+@pytest.mark.asyncio
+async def test_a_merge_waits_for_a_scan_without_holding_an_event_the_scan_needs(
+    pg_app: _PgApp,
+) -> None:
+    """A collection updates a variable, reads the warehouse, then writes an event's values.
+
+    The merge edits that variable and deletes that event. Holding the event while
+    it waits for the variable would deadlock the two.
+    """
+    client, slug = pg_app.client, "pg-merge-and-scan"
+    await _seed_plan(client, slug)
+    created = await client.post(f"/api/v1/projects/{slug}/properties", json={"name": "plan"})
+    assert created.status_code == 201, created.text
+    variable_id = uuid.UUID(created.json()["id"])
+    branch_id = await _create_branch(client, slug)
+    listed = await client.get(f"/api/v1/projects/{slug}/properties?branch={branch_id}")
+    copy_id = next(v["id"] for v in listed.json()["items"] if v["name"] == "plan")
+    edited = await client.patch(
+        f"/api/v1/projects/{slug}/properties/{copy_id}?branch={branch_id}",
+        json={"description": "from the branch"},
+    )
+    assert edited.status_code == 200, edited.text
+    event_copy = await _event_id(client, slug, "purchase:success", branch_id)
+    deleted = await client.delete(f"/api/v1/projects/{slug}/events/{event_copy}?branch={branch_id}")
+    assert deleted.status_code == 204, deleted.text
+    await _transition(client, slug, branch_id, "submit")
+    await _transition(client, slug, branch_id, "approve")
+    main_event = uuid.UUID(await _event_id(client, slug, "purchase:success", None))
+
+    async with pg_app.sessions() as scan:
+        row = await scan.get(Event, main_event)
+        assert row is not None
+        field_id = await scan.scalar(
+            select(FieldDefinition.id).where(FieldDefinition.event_type_id == row.event_type_id)
+        )
+        await scan.execute(
+            update(Variable).where(Variable.id == variable_id).values(variable_type="number")
+        )
+        merge = asyncio.create_task(
+            client.post(f"/api/v1/projects/{slug}/branches/{branch_id}/merge")
+        )
+        await asyncio.sleep(_SETTLE_SECONDS)
+        assert not merge.done(), "the merge did not wait for the scan's variable"
+        scan.add(
+            VariableValue(
+                project_id=row.project_id,
+                branch_id=row.branch_id,
+                variable_id=variable_id,
+                event_id=main_event,
+                field_definition_id=field_id,
+                source_column="name",
+            )
+        )
+        await asyncio.wait_for(scan.commit(), _DEADLINE_SECONDS)
+
+    merged = await asyncio.wait_for(merge, _DEADLINE_SECONDS)
+    assert merged.status_code == 200, merged.text
+    async with pg_app.sessions() as session:
+        variable = await session.get(Variable, variable_id)
+        assert variable is not None
+        assert (variable.description, variable.variable_type) == ("from the branch", "number")
+        assert await session.get(Event, main_event) is None
