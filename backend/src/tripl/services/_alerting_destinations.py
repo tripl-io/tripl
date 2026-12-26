@@ -42,6 +42,7 @@ from tripl.schemas.alerting import (
     AlertRuleResponse,
     AlertRuleUpdate,
 )
+from tripl.services import search_service
 from tripl.services._alerting_from_policy import assert_from_override_allowed
 from tripl.services._alerting_health import (
     DestinationHealth,
@@ -97,16 +98,8 @@ async def _assert_public_channel_urls(destination_type: str, values: Mapping[str
 
 
 async def _reindex_main_branch(session: AsyncSession, project_id: uuid.UUID, slug: str) -> None:
-    """``search_service.reindex_main_branch`` after an alert-rule write.
-
-    Imported late because the module graph is cyclic here: ``search_service``
-    imports ``project_service``, which imports ``alerting_service``, which
-    imports this module. Same reason ``plan_branch_merge_service`` defers its
-    own reindex import.
-    """
-    from tripl.services.search_service import reindex_main_branch
-
-    await reindex_main_branch(session, project_id, slug=slug)
+    """``search_service.reindex_main_branch`` after an alert-rule write."""
+    await search_service.reindex_main_branch(session, project_id, slug=slug)
 
 
 def _destination_query(project_id: uuid.UUID) -> Select[AlertDestination]:

@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl import extensions
+from tripl.core.adapters import registry as adapter_registry
 from tripl.core.adapters.errors import WarehouseCapabilityError
 from tripl.models.data_source import DataSource
 from tripl.models.user import User
@@ -72,9 +73,7 @@ async def _may_read_catalog(
 
 def _run_schema_introspection(ds: DataSource) -> DataSourceSchemaResponse:
     """Open a sync adapter, read the catalog, return the schema. Always closes."""
-    from tripl.core.adapters.registry import build_adapter
-
-    adapter = build_adapter(ds)
+    adapter = adapter_registry.build_adapter(ds)
     try:
         tables = adapter.get_schema_tables()
     finally:

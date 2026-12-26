@@ -28,7 +28,7 @@ from tripl.schemas.variable import (
 )
 from tripl.services import variable_retirement_service
 from tripl.services._allowed_values import merge_allowed_values
-from tripl.services.plan_branch_service import resolve_branch_id
+from tripl.services.plan_branch_lookup import resolve_branch_id
 from tripl.services.project_lookup import resolve_project_id
 from tripl.services.search_service import reindex_project_branch
 from tripl.services.variable_value_service import attach_variable_summaries

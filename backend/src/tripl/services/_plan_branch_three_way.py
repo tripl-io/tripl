@@ -33,6 +33,7 @@ from tripl.services._plan_branch_three_way_model import (
     _RENAMEABLE,
     _VALUE_FIELDS,
     ENTITY_TYPES,
+    MAIN_WINS_FIELDS,
     Choice,
     Op,
     Slot,
@@ -40,6 +41,7 @@ from tripl.services._plan_branch_three_way_model import (
     _canonical_list,
     _value,
     conflict_name,
+    conflicting_fields,
     entity_key,
     fields_of,
 )
@@ -64,7 +66,6 @@ from tripl.services._plan_branch_update_checks import (
     ambiguous_reference_writes,
     identity_clashes,
 )
-from tripl.services.plan_branch_conflicts import MAIN_WINS_FIELDS, conflicting_fields
 from tripl.services.plan_entity_columns import CONFLICT_KEYS
 
 

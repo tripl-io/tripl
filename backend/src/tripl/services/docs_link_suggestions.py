@@ -50,7 +50,7 @@ from tripl.services._docs_link_targets import NAME_KINDS
 from tripl.services._search_query import sanitize_query
 from tripl.services.docs_access import any_scope_filter, visible_docs_clause
 from tripl.services.docs_links import raw_link
-from tripl.services.plan_branch_service import resolve_branch_id
+from tripl.services.plan_branch_lookup import resolve_branch_id
 
 MAX_SUGGESTIONS = 50
 MAX_QUERY_CHARS = 200

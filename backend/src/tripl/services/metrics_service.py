@@ -81,7 +81,7 @@ from tripl.services.monitoring_utils import (
     scan_interval_to_timedelta,
     scan_liveness_cutoff,
 )
-from tripl.services.plan_branch_service import ensure_main_branch_id, resolve_branch_id
+from tripl.services.plan_branch_lookup import ensure_main_branch_id, resolve_branch_id
 from tripl.services.project_lookup import resolve_project
 from tripl.services.version_rollup import rollup_versions
 

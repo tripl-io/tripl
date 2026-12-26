@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import Select, exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tripl import database
 from tripl.models.app_setting import SERVICE_SETTINGS_KEY, AppSetting
 from tripl.models.event_photo import EventPhoto
 from tripl.models.organization import Organization
@@ -71,9 +72,7 @@ async def load_from_database() -> dict[uuid.UUID, str]:
     written with, so an organization that moved back to the operator's store
     still serves its older photos from ``storage.googleapis.com``.
     """
-    from tripl.database import async_session
-
-    async with async_session() as session:
+    async with database.async_session() as session:
         rows = await session.execute(
             select(AppSetting.organization_id, AppSetting.value, Organization.slug)
             .join(Organization, Organization.id == AppSetting.organization_id)

@@ -15,7 +15,14 @@ from tripl.core import safe_regex
 from tripl.core.adapters.errors import WarehouseCapabilityError
 from tripl.core.adapters.sql_common import validate_identifier_column
 from tripl.core.json_string_columns import JSON_STRING_UNSUPPORTED
-from tripl.json_paths import extract_json_path, json_scalar_text, split_property_field
+from tripl.json_paths import (
+    decode_json_path_value,
+    extract_json_path,
+    flatten_json_paths,
+    format_json_path_value,
+    json_scalar_text,
+    split_property_field,
+)
 from tripl.models.domain_enums import MetricAggregation
 
 logger = logging.getLogger(__name__)
@@ -684,12 +691,6 @@ class BaseAdapter(abc.ABC):
         """
         if not json_columns or path_limit <= 0 or sample_limit <= 0 or sample_row_limit <= 0:
             return {column: {} for column in json_columns}
-
-        from tripl.json_paths import (
-            decode_json_path_value,
-            flatten_json_paths,
-            format_json_path_value,
-        )
 
         column_names, rows = self.get_preview_rows(
             base_query,

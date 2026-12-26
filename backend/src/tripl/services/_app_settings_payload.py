@@ -17,8 +17,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl import __version__
 from tripl.config import settings
+from tripl.core.demo_warehouse import status as demo_warehouse_status
 from tripl.models.worker_queue import WorkerHeartbeat
-from tripl.services import migration_status_service
+from tripl.services import migration_status_service, telemetry_service
 from tripl.services._app_settings_fields import (
     FIELD_SECTIONS,
     READ_ONLY_ENV_FIELDS,
@@ -73,10 +74,8 @@ def _demo_warehouse_status() -> dict[str, Any] | None:
 
     Off the event loop: reading it may open a connection to the warehouse.
     """
-    from tripl.core.demo_warehouse.status import warehouse_status
-
     try:
-        return warehouse_status().as_dict()
+        return demo_warehouse_status.warehouse_status().as_dict()
     except Exception:
         logger.warning("could not read the demo warehouse status", exc_info=True)
         return None
@@ -89,10 +88,6 @@ def public_service_settings(
     demo_warehouse: dict[str, Any] | None = None,
     active_workers: int = 0,
 ) -> dict[str, Any]:
-    # Here, not at the top: telemetry_service reaches llm_service, which imports
-    # the app_settings_service facade this module is part of.
-    from tripl.services import telemetry_service
-
     values = resolved.values
     sections: dict[str, dict[str, Any]] = {}
     sources: dict[str, SettingSource] = {}

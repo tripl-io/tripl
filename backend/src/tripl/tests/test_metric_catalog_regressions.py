@@ -61,11 +61,6 @@ import pytest
 from httpx import AsyncClient, Response
 from sqlalchemy import func, select
 
-# Imported for its side effect and BEFORE anything reaches a worker task module:
-# that package is import-order sensitive (alerts -> celery_app -> metrics ->
-# alerts), and the definition-update guard below pulls in
-# ``worker.tasks.metrics.schedule`` lazily from inside the request.
-import tripl.worker.app  # noqa: F401
 from tripl.models.audit_log import AuditLog
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import AnomalyDirection, MetricScopeType

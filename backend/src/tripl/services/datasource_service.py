@@ -14,8 +14,11 @@ from sqlalchemy.orm import selectinload
 
 from tripl import cache
 from tripl.context import require_org_id
+from tripl.core.adapters import registry as adapter_registry
 from tripl.core.adapters.errors import WarehouseCapabilityError
 from tripl.core.adapters.settings import SSLKEY_STORAGE_KEY
+from tripl.core.demo_warehouse import engine as demo_warehouse_engine
+from tripl.core.demo_warehouse import status as demo_warehouse_status
 from tripl.crypto import encrypt_value
 from tripl.models.data_source import DEMO_DB_TYPES, DataSource, DBType, TestStatus
 from tripl.models.domain_enums import MetricKind
@@ -37,6 +40,7 @@ from tripl.schemas.data_source import (
     connection_settings_response,
     parse_connection_settings,
 )
+from tripl.services._alerting_destinations import disable_rules_bound_to_scan
 from tripl.services.fact_table_dependents import (
     fact_table_conflict_detail,
     metrics_depending_on,
@@ -595,13 +599,6 @@ async def _refresh_main_search_indexes(session: AsyncSession, project_ids: list[
     cascade away with it can belong to several projects at once. No slug is passed
     because the data-source routes are workspace-level and carry none; the
     reindexer resolves it from the project id.
-
-    Unlike ``_alerting_destinations._reindex_main_branch``, this import is NOT
-    deferred: the cycle that helper documents (``search_service`` ->
-    ``project_service`` -> ``alerting_service``)
-    never reaches this module — nothing in ``search_service``'s import graph
-    imports ``datasource_service`` — so this can import at the top like
-    ``scan_service`` does.
     """
     for project_id in project_ids:
         try:
@@ -671,8 +668,6 @@ async def _reject_delete_that_strands_a_metric(session: AsyncSession, ds_id: uui
 
 async def delete_data_source(session: AsyncSession, ds_id: uuid.UUID) -> str:
     """Returns the deleted row's name, for the audit trail."""
-    from tripl.services._alerting_destinations import disable_rules_bound_to_scan
-
     ds = await _fetch_data_source(session, ds_id, with_scan_configs=True)
     await _reject_delete_that_strands_a_metric(session, ds.id)
     # Deleting a source takes its scan configs with it (``DataSource.scan_configs``
@@ -768,9 +763,7 @@ def _demo_engine(ds: DataSource) -> Literal["postgres", "memory"] | None:
     """
     if ds.db_type != DBType.demo:
         return None
-    from tripl.core.demo_warehouse.status import peek_engine
-
-    engine = peek_engine()
+    engine = demo_warehouse_status.peek_engine()
     if engine is None:
         return None
     return "postgres" if engine == "postgres" else "memory"
@@ -852,10 +845,8 @@ def _friendly_test_error(exc: Exception) -> str:
 
 def _run_adapter_test(ds: DataSource) -> tuple[bool, str]:
     """Open a sync adapter, run a probe, return (ok, message). Always closes."""
-    from tripl.core.adapters.registry import build_adapter
-
     try:
-        adapter = build_adapter(ds)
+        adapter = adapter_registry.build_adapter(ds)
     except Exception as exc:
         logger.exception("Data source adapter build failed for %s", ds.id)
         return False, _friendly_test_error(exc)
@@ -870,9 +861,7 @@ def _run_adapter_test(ds: DataSource) -> tuple[bool, str]:
             adapter.close()
 
     if ok and ds.db_type == DBType.demo:
-        from tripl.core.demo_warehouse.engine import connection_message
-
-        return True, connection_message(adapter)
+        return True, demo_warehouse_engine.connection_message(adapter)
     return (ok, "Connection successful" if ok else "Connection probe returned no rows")
 
 

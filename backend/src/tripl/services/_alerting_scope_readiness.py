@@ -60,7 +60,7 @@ async def load_scope_readiness(
     COLLECTED that the builder would still pick up. Either alone is readiness;
     the two must stay symmetric across the scopes.
     """
-    # Read-only, deliberately: ``plan_branch_service.ensure_main_branch_id``
+    # Read-only, deliberately: ``plan_branch_lookup.ensure_main_branch_id``
     # CREATES the branch when it is missing, and this path is a GET. A project
     # with no main branch yields a NULL here, the ``branch_id ==`` comparisons
     # below match nothing, and readiness comes back False — which is the honest

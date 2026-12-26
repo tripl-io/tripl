@@ -8404,7 +8404,7 @@ export interface components {
          *
          *     The ``main`` branch is stored with ``merged`` here: the migration that added
          *     branches, ``default_branch_id`` and
-         *     ``plan_branch_service.ensure_main_branch_id`` all write it so. That status
+         *     ``plan_branch_lookup.ensure_main_branch_id`` all write it so. That status
          *     says nothing about main, so code must decide main-ness by ``kind == main``
          *     BEFORE it reads the status. The read-only refusal of writes to a merged or
          *     closed branch (``api.deps.get_branch_id_override``,

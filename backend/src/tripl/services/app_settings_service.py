@@ -47,7 +47,9 @@ from sqlalchemy.orm import Session
 from tripl import crypto
 from tripl.config import Settings, refused_photo_mime, settings
 from tripl.context import current_org_id
+from tripl.jobs import db as jobs_db
 from tripl.models.app_setting import AI_SETTINGS_KEY, SERVICE_SETTINGS_KEY, AppSetting
+from tripl.models.project import Project
 from tripl.observability.metrics import settings_read_failures_total
 from tripl.outbound.smtp import EmailConfig as EmailConfig
 from tripl.outbound.smtp import email_sender_for as email_sender_for
@@ -151,9 +153,7 @@ async def get_service_settings(session: AsyncSession) -> dict[str, Any]:
 
 
 def _open_sync_session() -> Session:
-    from tripl.jobs.db import SyncSessionLocal
-
-    return SyncSessionLocal()
+    return jobs_db.SyncSessionLocal()
 
 
 def _resolve_sync(session: Session | None, org_id: uuid.UUID | None) -> ResolvedSettings:
@@ -242,8 +242,6 @@ def get_embedding_config_sync(
 
 async def project_org_id(session: AsyncSession, project_id: uuid.UUID) -> uuid.UUID | None:
     """The organization a project belongs to, read from the database."""
-    from tripl.models.project import Project
-
     org_id: uuid.UUID | None = await session.scalar(
         select(Project.organization_id).where(Project.id == project_id)
     )
@@ -288,8 +286,6 @@ def get_embedding_config_for_project_sync(
 
 def project_org_id_sync(session: Session | None, project_id: uuid.UUID) -> uuid.UUID | None:
     """The organization a project belongs to, read from the database (worker paths)."""
-    from tripl.models.project import Project
-
     stmt = select(Project.organization_id).where(Project.id == project_id)
     if session is not None:
         return session.scalar(stmt)
@@ -382,9 +378,7 @@ def apply_startup_service_overrides(session: Session | None = None) -> list[str]
         if session is not None:
             overrides = get_service_overrides_sync(session)
         else:
-            from tripl.jobs.db import SyncSessionLocal
-
-            with SyncSessionLocal() as own_session:
+            with jobs_db.SyncSessionLocal() as own_session:
                 overrides = get_service_overrides_sync(own_session)
     except Exception:
         logger.warning(

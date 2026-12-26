@@ -282,6 +282,8 @@ def _already_told(
 
 
 def _signal_drafts(session: Session, config: ScanConfig) -> list[_Draft]:
+    # Package-init cycle: metrics/__init__.py imports metrics.tasks, which
+    # imports this module.
     from tripl.worker.tasks.metrics.signals import (
         _get_active_metric_anomaly_candidates,
         _get_latest_active_anomalies,

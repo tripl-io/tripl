@@ -20,13 +20,13 @@ from sqlalchemy import select
 
 from tripl.models.plan_branch import PlanBranch
 from tripl.models.project import Project
+from tripl.services._plan_branch_three_way_model import (
+    conflicting_fields,
+)
 from tripl.services._plan_merge_preview import (
     AmbiguousEvent,
     EventTarget,
     project_merged_event,
-)
-from tripl.services.plan_branch_conflicts import (
-    conflicting_fields,
 )
 from tripl.services.plan_entity_columns import CONFLICT_KEYS
 from tripl.services.plan_revision_service import build_plan_snapshot

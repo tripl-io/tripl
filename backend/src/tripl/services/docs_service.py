@@ -214,7 +214,7 @@ async def resolve_refs(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         parsed.append(docs_links.LinkRef(kind, target, qualifier))
-    return await docs_links.resolve_links(session, project, parsed, user_id=caller.user.id)
+    return await _docs_link_targets.resolve_links(session, project, parsed, user_id=caller.user.id)
 
 
 async def backlinks(

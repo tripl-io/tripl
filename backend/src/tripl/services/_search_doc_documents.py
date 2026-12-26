@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.models.doc_file import DocFile, DocLink
 from tripl.models.project import Project
-from tripl.services._search_documents import BuiltDocument, _join, _spaced_identifiers
+from tripl.services._search_document_base import BuiltDocument, _join, _spaced_identifiers
 from tripl.services.docs_access import any_scope_filter
 from tripl.services.docs_frontmatter import split_frontmatter
 from tripl.services.docs_links import ID_KINDS, rewrite_links_as_text

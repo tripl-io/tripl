@@ -25,9 +25,9 @@ from tripl.services._plan_branch_three_way_model import (
     _value,
     entity_key,
     fields_of,
+    main_keeps,
 )
 from tripl.services._plan_branch_three_way_slots import build_slots
-from tripl.services.plan_branch_conflicts import main_keeps
 
 Snapshot = Mapping[str, Any]
 

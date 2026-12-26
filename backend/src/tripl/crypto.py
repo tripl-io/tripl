@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from cryptography.fernet import Fernet, InvalidToken
 
+from tripl import extensions
 from tripl.config import settings
 
 if TYPE_CHECKING:
@@ -87,9 +88,7 @@ _chosen: tuple[list[Extension], SecretCipher] | None = None
 def active_cipher() -> SecretCipher:
     """The first extension's cipher, else :data:`DEFAULT_CIPHER`. Chosen once."""
     global _chosen
-    from tripl.extensions import extensions
-
-    loaded = extensions()
+    loaded = extensions.extensions()
     if _chosen is not None and _chosen[0] is loaded:
         return _chosen[1]
     cipher: SecretCipher = DEFAULT_CIPHER

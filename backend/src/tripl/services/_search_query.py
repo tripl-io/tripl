@@ -30,7 +30,7 @@ from tripl.schemas.search import (
 )
 from tripl.schemas.text_filters import strip_nul_bytes
 from tripl.services import app_settings_service
-from tripl.services._search_documents import _clean
+from tripl.services._search_document_base import _clean
 from tripl.services.demo.search_embeddings import demo_query_embedding, load_demo_embedding_fixture
 from tripl.services.embedding_service import embed_query, embedding_provenance, sanitize_embedding
 
@@ -1144,7 +1144,7 @@ def token_boundary_regex(query: str) -> str | None:
     word character, so ``\\mscreen_spot\\M`` still matches only the whole
     identifier and never a fragment of ``screen_spot_v2``.
 
-    The index-time half lives in ``_search_documents._spaced_identifiers``,
+    The index-time half lives in ``_search_document_base._spaced_identifiers``,
     which puts the SPACED alias of each identifier into the document's
     keywords; between the two, ``screen_spot`` and ``screen spot`` reach each
     other whichever side the underscore is on. The SQLite fallback scorer gets

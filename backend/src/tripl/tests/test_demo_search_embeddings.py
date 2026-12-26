@@ -31,11 +31,8 @@ from tripl.core.demo_warehouse import calendar, rows
 from tripl.models.plan_branch import PlanBranch
 from tripl.models.search_document import SearchDocument
 from tripl.schemas.search import SearchResult
-from tripl.services._search_documents import (
-    EMBED_TEXT_MAX_CHARS,
-    build_documents,
-    embed_text_for,
-)
+from tripl.services._search_document_base import EMBED_TEXT_MAX_CHARS, embed_text_for
+from tripl.services._search_documents import build_documents
 from tripl.services.app_settings_service import AiConfig, env_ai_config
 from tripl.services.demo import search_embeddings
 from tripl.services.demo.search_embeddings import (

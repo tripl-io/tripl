@@ -26,12 +26,12 @@ from typing import Any
 from tripl.services._plan_branch_three_way_model import (
     Op,
     Slot,
+    comparable_field,
     conflict_label,
     conflict_name,
     entity_key,
     fields_of,
 )
-from tripl.services.plan_branch_conflicts import comparable_field
 
 
 def ambiguous_main_changes(

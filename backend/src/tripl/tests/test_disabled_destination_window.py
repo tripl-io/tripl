@@ -293,10 +293,9 @@ def test_a_digest_group_whose_destination_went_off_mid_batch_is_not_posted_to(
             flipped.append(True)
         return original_render(request, message_format, **kwargs)
 
-    # Patched on the module rather than on the task's globals because
-    # ``send_alert_digest`` imports the renderer lazily, inside the function, to
-    # break the cycle its own comment documents — so the name is resolved from
-    # ``alerts_messages`` at call time and this is the binding it reads.
+    # Patched on the module: ``alert_digest_send`` calls
+    # ``alerts_messages._render_delivery_message`` through the module, so the name
+    # is resolved at call time.
     monkeypatch.setattr(messages_module, "_render_delivery_message", render_and_switch_off)
 
     result, posts = _run_digest(monkeypatch, sync_session_factory, [delivery_id])

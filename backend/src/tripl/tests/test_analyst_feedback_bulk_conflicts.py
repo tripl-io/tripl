@@ -31,12 +31,15 @@ from tripl.models.meta_field_definition import MetaFieldDefinition
 from tripl.models.plan_branch_merge_resolution import PlanBranchMergeResolution
 from tripl.models.user import User
 from tripl.services._plan_branch_three_way import plan_three_way
-from tripl.services._plan_branch_three_way_model import PRESENCE_FIELD, ThreeWay
-from tripl.services.plan_branch_conflicts import (
+from tripl.services._plan_branch_three_way_model import (
     MAIN_WINS_FIELDS,
+    PRESENCE_FIELD,
+    ThreeWay,
+    main_keeps,
+)
+from tripl.services.plan_branch_conflicts import (
     conflicts_response,
     detect_field_conflicts,
-    main_keeps,
 )
 from tripl.tests._branch_conflicts import _event, _refused, _sides
 from tripl.tests._branch_update import (

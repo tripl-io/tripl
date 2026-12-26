@@ -73,6 +73,7 @@ from tripl.services._plan_branch_transfer_deps import (
 from tripl.services._plan_branch_update_apply import apply_update_plan
 from tripl.services._plan_branch_update_checks import identity_clashes
 from tripl.services.plan_branch_conflicts import is_behind
+from tripl.services.plan_branch_lookup import ensure_main_branch_id
 from tripl.services.plan_branch_revert_service import (
     apply_revert_entry,
     base_payload_for,
@@ -82,7 +83,6 @@ from tripl.services.plan_branch_revert_service import (
 from tripl.services.plan_branch_service import (
     _resolve_project,
     deep_copy_plan_to_branch,
-    ensure_main_branch_id,
 )
 from tripl.services.plan_branch_update_service import refresh_derived
 from tripl.services.plan_revision_service import (

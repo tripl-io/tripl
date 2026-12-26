@@ -36,11 +36,11 @@ from tripl.services.plan_branch_conflicts import (
     merge_refusals,
     plan_with_choices,
 )
+from tripl.services.plan_branch_lookup import ensure_main_branch_id
 from tripl.services.plan_branch_service import (
     _get_branch,
     _reject_main,
     _resolve_project,
-    ensure_main_branch_id,
 )
 
 _LANDED = (BranchStatus.merged.value, BranchStatus.closed.value)

@@ -42,10 +42,8 @@ from tripl.schemas.search import (
     SearchVariantGroup,
 )
 from tripl.services import app_settings_service, docs_access
-from tripl.services._search_documents import (
-    DOCUMENT_BUILDER_VERSION,
-    BuiltDocument,
-)
+from tripl.services._search_document_base import BuiltDocument
+from tripl.services._search_documents import DOCUMENT_BUILDER_VERSION
 from tripl.services._search_documents import (
     build_documents as _build_documents,
 )
@@ -74,8 +72,12 @@ from tripl.services._search_query import (
     token_boundary_regex as _token_boundary_regex,
 )
 from tripl.services.app_settings_service import AiConfig
+from tripl.services.demo.search_embeddings import (
+    apply_demo_embedding_fixture,
+    load_demo_embedding_fixture,
+)
 from tripl.services.embedding_service import embedding_provenance, sanitize_embedding
-from tripl.services.plan_branch_service import resolve_branch_id
+from tripl.services.plan_branch_lookup import resolve_branch_id
 from tripl.services.project_links import project_org_slugs, qualify_project_path
 from tripl.services.project_lookup import resolve_project_id
 
@@ -412,8 +414,6 @@ async def _demo_fixture_model(
     is_demo = await session.scalar(select(Project.is_demo).where(Project.id == project_id))
     if not is_demo:
         return None
-    from tripl.services.demo.search_embeddings import load_demo_embedding_fixture
-
     fixture = load_demo_embedding_fixture()
     return fixture.model if fixture is not None else None
 
@@ -446,11 +446,6 @@ async def _apply_demo_search_embeddings(
     is_demo = await session.scalar(select(Project.is_demo).where(Project.id == project_id))
     if not is_demo:
         return 0
-    from tripl.services.demo.search_embeddings import (
-        apply_demo_embedding_fixture,
-        load_demo_embedding_fixture,
-    )
-
     fixture = load_demo_embedding_fixture()
     if fixture is None:
         return 0

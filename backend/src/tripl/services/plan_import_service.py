@@ -43,7 +43,7 @@ from tripl.services.event_service import (
     _resolve_event_name_format,
     _subscribe_authors_and_owners,
 )
-from tripl.services.plan_branch_service import resolve_branch_id
+from tripl.services.plan_branch_lookup import resolve_branch_id
 from tripl.services.project_access import members_among
 from tripl.services.project_lookup import resolve_project
 from tripl.services.search_service import reindex_project_branch

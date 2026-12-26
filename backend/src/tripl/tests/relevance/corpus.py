@@ -120,7 +120,7 @@ from tripl.models.field_definition import FieldDefinition
 from tripl.models.project import Project
 from tripl.models.variable import Variable, VariableType
 from tripl.models.variable_value import VariableValue, VariableValueKind
-from tripl.services.plan_branch_service import ensure_main_branch_id
+from tripl.services.plan_branch_lookup import ensure_main_branch_id
 
 #: Distinctive enough that it cannot collide with a project a developer actually
 #: has, in the (unsupported) event someone points the harness at a real database.
