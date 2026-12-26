@@ -1,7 +1,7 @@
 """Which metrics a fact table's shape is holding up, and the sentence that says so.
 
 There is exactly ONE definition of "this metric would break if that fact table
-changed" and it lives here. The pattern is ``services/scan_config_lookup`` for a
+changed" and it lives here. The pattern is ``services/scans/scan_config_lookup`` for a
 different entity: that module exists because three doors could delete a
 ``FieldDefinition`` and strand a scan's event-name format, so it holds one
 predicate plus one message builder and every door calls both.

@@ -1,6 +1,6 @@
 /**
  * Split a note into its YAML frontmatter block and Markdown body, the way
- * `services/docs_frontmatter.split_frontmatter` does: the block starts at
+ * `services/docs/docs_frontmatter.split_frontmatter` does: the block starts at
  * byte 0 with `---` on its own line and closes with `---` or `...` on its own
  * line. The editor preview renders the body; the server parses the YAML.
  */

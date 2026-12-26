@@ -1467,7 +1467,7 @@ export interface paths {
          *     ``AlertDestinationTestResponse``).
          *
          *     Recorded in the audit log rather than as an AlertDelivery, so the Delivery
-         *     log keeps meaning "an alert fired"; see ``services/alerting_test_send``.
+         *     log keeps meaning "an alert fired"; see ``services/alerting/alerting_test_send``.
          */
         post: operations["test_alert_destination_api_v1_projects__slug__alert_destinations__destination_id__test_post"];
         delete?: never;

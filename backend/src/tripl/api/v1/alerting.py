@@ -162,7 +162,7 @@ async def test_alert_destination(
     ``AlertDestinationTestResponse``).
 
     Recorded in the audit log rather than as an AlertDelivery, so the Delivery
-    log keeps meaning "an alert fired"; see ``services/alerting_test_send``.
+    log keeps meaning "an alert fired"; see ``services/alerting/alerting_test_send``.
     """
     # The name comes back with the result, read off the load the send already
     # did and taken BEFORE the network call — so the audit entry still names the

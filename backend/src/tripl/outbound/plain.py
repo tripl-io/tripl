@@ -1,7 +1,7 @@
 """One plain message through an alert destination's channel: not an alert delivery.
 
 Several senders reach a destination's channel with no alert behind the message:
-the destination's **Test** button (``services/alerting_test_send``), the weekly
+the destination's **Test** button (``services/alerting/alerting_test_send``), the weekly
 plan digest and the sunset alert (``worker.tasks.alerts_digest``), and an
 extension's own notices (the Enterprise escalations). All call
 :func:`send_plain_message`, so a new channel, a changed validator or a

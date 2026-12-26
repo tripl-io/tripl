@@ -146,7 +146,7 @@ def _scope_partition_id(scope_type: str, *, config_id: uuid.UUID) -> uuid.UUID |
     of them left the other two paging on the next collection, and the Inbox
     listed up to N rows for a single incident.
 
-    ``services/alerting_deliveries`` asks the same question of the
+    ``services/alerting/alerting_deliveries`` asks the same question of the
     false-positive ratchet and answers it the same way.
 
     ``lifecycle`` (GH #258) is project-global for the same reason: a finding

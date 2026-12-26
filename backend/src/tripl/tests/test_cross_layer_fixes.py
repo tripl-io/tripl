@@ -153,7 +153,7 @@ async def test_retry_hands_the_send_task_a_row_it_can_claim(
 
     The final assertion is the real one and it runs the real claim rather than
     re-deriving the rule: delete ``delivery.claimed_at = None`` from
-    ``services/alerting_deliveries.retry_delivery`` and ``_claim_delivery``
+    ``services/alerting/alerting_deliveries.retry_delivery`` and ``_claim_delivery``
     returns False here, with the two assertions above it still passing — which
     is precisely why this is worth a test. It is the same assertion, on the same
     line of reasoning, that ``test_alert_delivery_requeue`` makes for the reaper's failed arm;

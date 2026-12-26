@@ -3,7 +3,7 @@
 * one question, two answers. The ``sql``-metric doors decided
   which data source a project may use by OWNERSHIP; the fact-table doors demanded
   a ``ScanConfig`` in the project. Both are now the ownership rule in
-  ``services/data_source_scope``, which WIDENS the fact-table doors: a
+  ``services/scans/data_source_scope``, which WIDENS the fact-table doors: a
   workspace-global warehouse nobody scans is shared, and reachable from every
   project. That is a deliberate decision, and the tests below say so out loud.
 * the same misconfiguration answered 400 on the fact-table

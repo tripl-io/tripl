@@ -889,10 +889,9 @@ async def count_open_incidents(
     DELIVERY's ``created_at``, the same ``INBOX_MAX_SOURCE_ITEMS`` bound with the
     same tie-break, the same "an item with a correlation_group_id is an incident"
     grouping, and the same ``_effective_inbox_status`` — under which a LAPSED
-    mute is open again. It is exposed on ``alerting_service`` so the caller needs
-    none of the private helpers, the two constants, or the three models: reaching
-    into a module the facade's own docstring calls private is how a badge and its
-    page drift apart in the first place.
+    mute is open again. The caller therefore needs none of the private helpers,
+    the two constants, or the three models: a second copy of these rules is how a
+    badge and its page drift apart in the first place.
 
     The inbox's joins to destination, rule and scan config are NOT replayed,
     because they cannot drop a row: those three columns on AlertDelivery are all

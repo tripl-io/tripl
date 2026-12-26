@@ -170,7 +170,7 @@ def load_distribution_drift_candidates(
 ) -> list[DistributionDriftAlertCandidate]:
     """Significant band only: every scored bucket is stored, the quiet ones too.
 
-    ``services/alerting_scope_readiness.load_scope_readiness`` mirrors the band
+    ``services/alerting/alerting_scope_readiness.load_scope_readiness`` mirrors the band
     clause: a row this query can never select must not count as readiness.
     """
     return [

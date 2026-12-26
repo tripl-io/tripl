@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
+from tripl.core.bucketing import to_utc
 from tripl.core.intervals import INTERVALS
 
 # Default freshness window for an open signal. Projects can override it via
@@ -38,17 +39,6 @@ LATEST_SCAN_STALE_INTERVALS = 3
 _SCAN_INTERVAL_DELTAS: dict[str, timedelta] = {code: spec.delta for code, spec in INTERVALS.items()}
 
 
-def _utc_bucket(bucket: datetime) -> datetime:
-    """SQLite drops timezone metadata from UTC buckets; restore it for comparisons.
-
-    ``core.bucketing.to_utc`` written out again, on purpose: this module imports
-    no ``tripl`` module at all (``test_monitoring_utils_is_a_pure_leaf``).
-    """
-    if bucket.tzinfo is None:
-        return bucket.replace(tzinfo=UTC)
-    return bucket.astimezone(UTC)
-
-
 def scan_interval_to_timedelta(interval: str | None) -> timedelta | None:
     """Map a ScanInterval value (e.g. ``"1d"``) to a ``timedelta``.
 
@@ -66,7 +56,7 @@ def recent_signal_window_from_hours(hours: int | None) -> timedelta | None:
     Returns ``None`` for an absent/unset value so callers can hand the result
     straight to ``classify_signal_state``'s ``recent_window`` and land on the
     default ``RECENT_SIGNAL_WINDOW``. Takes an ``int`` rather than an ORM row so
-    this module stays a pure leaf.
+    this module needs no model import.
     """
     if hours is None:
         return None
@@ -115,7 +105,7 @@ def scan_liveness_cutoff(
     measured against a different window than the decision it feeds is exactly
     how the two signal paths drifted before.
     """
-    reference = _utc_bucket(now) if now is not None else datetime.now(UTC)
+    reference = to_utc(now) if now is not None else datetime.now(UTC)
     window = recent_window if recent_window is not None else RECENT_SIGNAL_WINDOW
     return reference - _freshness_horizon(scan_interval_to_timedelta(interval), window)
 
@@ -137,7 +127,7 @@ def latest_bucket_by_scan(
         if scan_config_id is None or bucket is None:
             continue
         current = latest.get(scan_config_id)
-        if current is None or _utc_bucket(bucket) > _utc_bucket(current):
+        if current is None or to_utc(bucket) > to_utc(current):
             latest[scan_config_id] = bucket
     return latest
 
@@ -216,12 +206,9 @@ def classify_signal_state(
 
     The single classifier for BOTH signal paths — the request path that renders
     the Anomalies page, the badge, the catalog and the drilldown, and the
-    worker's alert-candidacy pass in ``worker.tasks.metrics.signals``. It used to
-    be two hand-maintained copies, on the stated grounds that the worker must not
-    import the services layer; this module imports no ``tripl`` module at all, so
-    that never applied, and the copies drifted twice inside one PR,
-    each time showing a signal open on the page
-    while the alerting path treated it as closed.
+    worker's alert-candidacy pass in ``worker.tasks.metrics.signals``. The worker
+    imports it from here: a second copy that drifts shows a signal open on the
+    page while the alerting path treats it as closed.
 
     The optional inputs below are the ones only some callers can answer, and each
     defaults to the value that reproduces the behaviour of a caller that cannot:
@@ -248,13 +235,13 @@ def classify_signal_state(
     if latest_metric_bucket is None:
         return None
 
-    reference = _utc_bucket(now) if now is not None else datetime.now(UTC)
+    reference = to_utc(now) if now is not None else datetime.now(UTC)
     # Absent per-project override, every branch below behaves exactly as it did
     # when the 24h constant was read directly.
     window = recent_window if recent_window is not None else RECENT_SIGNAL_WINDOW
     horizon = _freshness_horizon(interval, window)
 
-    if _utc_bucket(anomaly_bucket) >= _utc_bucket(latest_metric_bucket) - emission_lag:
+    if to_utc(anomaly_bucket) >= to_utc(latest_metric_bucket) - emission_lag:
         latest_scan_cutoff = reference - horizon
         if _bucket_is_recent(anomaly_bucket, latest_scan_cutoff):
             return "latest_scan"
@@ -289,7 +276,7 @@ def classify_signal_state(
 
 def _bucket_is_recent(bucket: datetime, cutoff: datetime) -> bool:
     """Compare SQLite and PostgreSQL buckets as UTC instants."""
-    return _utc_bucket(bucket) >= _utc_bucket(cutoff)
+    return to_utc(bucket) >= to_utc(cutoff)
 
 
 class _MonitorState(Protocol):

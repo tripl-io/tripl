@@ -169,7 +169,7 @@ class TestFreshnessHorizon:
         ``signals.py`` used to keep its own copy of the constant, the interval
         table, the two predicates and the classifier, on the stated grounds that
         the worker must not import the request-path services layer. That reason
-        was false (see ``test_monitoring_utils_is_a_pure_leaf`` below) and the
+        was false (the worker sits above services and may import them) and the
         copies drifted twice inside one PR — one fix widened only the
         display copy's freshness horizon, another only its recent branch —
         each time making the UI show a signal open while the alerting path acted

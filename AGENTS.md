@@ -177,7 +177,7 @@ Backend entrypoints:
 Backend layers:
 - `backend/src/tripl/models`: SQLAlchemy models.
 - `backend/src/tripl/schemas`: Pydantic request/response models.
-- `backend/src/tripl/services`: business logic used by routers, one package per domain (`plan`, `events`, `scans`, `metrics`, `signals`, `alerting`, `docs`, `search`, `projects`, `orgs`, `accounts`, `settings`, `notifications`, `ai`, `audit`, `demo`). A new module goes into its domain's package, not into `services/` itself.
+- `backend/src/tripl/services`: business logic used by routers, one package per domain (`plan`, `events`, `scans`, `metrics`, `signals`, `alerting`, `docs`, `search`, `projects`, `project_templates`, `orgs`, `accounts`, `oidc`, `settings`, `notifications`, `ai`, `audit`, `demo`). A new module goes into its domain's package, not into `services/` itself.
 - `backend/src/tripl/api/v1`: thin HTTP layer.
 - `backend/src/tripl/middleware`: request-id, security headers, rate limiting.
 - `backend/src/tripl/crypto.py`: at-rest encryption of stored secrets (one source of truth for all callers): Fernet under `ENCRYPTION_KEY`, or an extension's cipher (`Extension.secret_cipher`). Every stored secret is listed in `services/settings/stored_secrets.py`; a new `*_encrypted` column or `encrypt_value` caller must be added there.

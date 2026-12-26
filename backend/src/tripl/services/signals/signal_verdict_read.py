@@ -89,7 +89,7 @@ class VerdictRecord:
 
 
 class IncidentLike(Protocol):
-    """Structural stand-in for ``alerting_service.SignalIncidentRef``.
+    """Structural stand-in for ``alerting_deliveries.SignalIncidentRef``.
 
     A protocol so this module need not import the alerting services, which pull
     in far more than a read helper should.

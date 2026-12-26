@@ -182,7 +182,7 @@ from dataclasses import dataclass
 
 # Document titles, which is what a search result carries. Events are titled by
 # name, variables by ``${name}``, fields and event types by display name — see
-# ``services/search_documents``.
+# ``services/search/search_documents``.
 EVENT_SPOT = "spot"
 EVENT_SCREEN_SPOT = "screen_spot"
 EVENT_SCREEN_HOME = "screen_home"
@@ -326,7 +326,7 @@ CASES: tuple[RelevanceCase, ...] = (
         # THE MUTATION THIS CASE EXISTS TO FAIL, NAMED EXACTLY
         # Reverting `ts_rank_cd(d.text_vector, q.tsq, 32)` to
         # `ts_rank_cd(d.text_vector, q.tsq)` in
-        # `services/search_query.postgres_lexical_search` must turn this case red.
+        # `services/search/search_query.postgres_lexical_search` must turn this case red.
         # Nothing else in the table can do that: measured on this corpus, deleting
         # the flag left all fourteen other outcomes byte-identical, because flag 32
         # is `rank / (rank + 1)` and therefore only bends OUTLIERS — an ordinary

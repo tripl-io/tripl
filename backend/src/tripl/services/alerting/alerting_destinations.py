@@ -965,7 +965,7 @@ async def delete_destination(
 
     Returned rather than left to the caller to fetch: the row is gone once this
     commits, so a route that wanted to name it had to load the destination a
-    second time beforehand — and the only loader exposed on the service facade is
+    second time beforehand — and the loader a route calls is
     ``get_destination_response``, which drags in the four delete-impact aggregates
     of ``load_destination_health`` purely to read one string.
     """

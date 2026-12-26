@@ -99,7 +99,7 @@ async def data_source(client: AsyncClient, project: dict) -> dict:
     """A data source this project is allowed to use.
 
     The rule the sql-metric save path applies is OWNERSHIP, not binding (see
-    ``services/data_source_scope``): a workspace-global source (``project_id``
+    ``services/scans/data_source_scope``): a workspace-global source (``project_id``
     NULL) that no project scans is already reachable from everywhere, so this
     source would be in scope with no ``ScanConfig`` at all. The binding is added
     anyway so the claim is explicit — it is this project that scans it, which is
@@ -329,7 +329,7 @@ async def _bind_data_source(project_id: str, data_source_id: str, name: str) -> 
     """Point a project's ScanConfig at a data source.
 
     On a workspace-global source (``project_id`` NULL) this is what CLAIMS it:
-    ``services/data_source_scope`` reads "scanned by some other project and not
+    ``services/scans/data_source_scope`` reads "scanned by some other project and not
     by this one" as "theirs", so binding a source to the NEIGHBOUR project is how
     these tests build an out-of-scope source. A source nobody scans is shared and
     reachable from every project, so the binding is never what grants access —

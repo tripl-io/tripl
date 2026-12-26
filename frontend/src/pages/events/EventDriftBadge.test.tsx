@@ -33,7 +33,7 @@ const DRIFT = {
   detected_at: '2026-07-26T00:00:00Z',
 }
 
-// The real 409 from services/schema_drift_service._reject_if_name_format_needs.
+// The real 409 from services/events/schema_drift_service._reject_if_name_format_needs.
 // api/client.ts puts a plain-string `detail` straight into ApiError.message, so
 // the popover can render it with no parsing.
 const CONFLICT_DETAIL =

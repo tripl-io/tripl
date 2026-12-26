@@ -277,7 +277,7 @@ async def _populate_open_incident_counts(
     The sidebar badge next to "Alerting" showed the destination count, so it read
     "Alerting 1" beside a page listing 52 open incidents. The fix
     is only worth anything if the number agrees with the page, so the counting is
-    not done here at all: ``alerting_service.count_open_incidents`` owns it, next
+    not done here at all: ``alerting_deliveries.count_open_incidents`` owns it, next
     to the ``list_alert_inbox`` whose window, cap and lapsed-mute rule it has to
     match. A copy of any of those rules on this side is exactly how the badge and
     the page drift apart, and this module has no business reaching into the

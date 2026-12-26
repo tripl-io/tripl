@@ -24,7 +24,7 @@ counted in ``tripl_settings_read_failures_total``.
 
 Layout: this module holds the async and sync scope accessors, startup override
 application and override writes. The field catalogue, stored overrides, section
-config builders, resolution and public payload live in the ``_app_settings_*``
+config builders, resolution and public payload live in the ``app_settings_*``
 siblings (and ``EmailConfig`` / ``email_sender_for`` in ``outbound.smtp``), and
 callers import those names directly from the module that defines them.
 """

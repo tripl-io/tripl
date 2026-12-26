@@ -74,7 +74,10 @@ Locally, all of the above (except the warehouses) run under Docker Compose:
   - `docs`, `search`, `ai`, `notifications`, `audit`, `demo`: what their names say.
   - `projects`, `orgs`, `accounts`: access and membership at each level; sign-in,
     API keys and invitations are in `accounts`, the OpenID Connect flow in `oidc`.
-  - `settings`: operator and organization settings, stored secrets, telemetry.
+    `orgs` also holds organization settings, issue tracker defaults and photo storage.
+  - `project_templates`: the built-in starter tracking plans, as data.
+  - `settings`: operator settings, the values in effect for an organization, stored
+    secrets, telemetry.
 - Shared compute that both the request path and the worker need — warehouse
   **adapters** (including per-warehouse connection settings in
   `core/adapters/settings.py`), **analyzers** (anomaly/drift/scan/release logic),

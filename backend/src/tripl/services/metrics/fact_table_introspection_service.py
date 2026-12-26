@@ -16,7 +16,7 @@ to twenty raw warehouse rows as ``sample_rows``, which nothing in the product
 displayed; see :func:`_run_introspection`.
 
 Scope: a data source is global in this schema, and which project may use it is
-decided by OWNERSHIP — see ``services/data_source_scope``, whose rule this door
+decided by OWNERSHIP — see ``services/scans/data_source_scope``, whose rule this door
 shares with the fact-table save door and both ``sql``-metric doors. The
 introspection refuses any data source that is identifiably another project's.
 

@@ -88,7 +88,7 @@ class AlertDestination(UUIDMixin, TimestampMixin, Base):
     # flush would be a new value every time and could never reject anything.
     #
     # `now()` is written here only as the SEED: attaching or changing a cadence
-    # stamps the current clock (`services/alerting_destinations`, plus the
+    # stamps the current clock (`services/alerting/alerting_destinations`, plus the
     # defensive first-tick adoption in the flusher) so the first digest is the
     # next real fire rather than a backlog dump. NULL means no cadence — or a
     # destination that was disabled, which forgets its alerting state.

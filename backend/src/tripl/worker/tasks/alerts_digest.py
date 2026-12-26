@@ -59,7 +59,7 @@ def _send_digest_to_destination(
     docstring no longer claims every dispatch path funnels through a send task,
     and names these two instead. The one other
     destination send that bypasses the send tasks is the **Test** button
-    (``services/alerting_test_send.send_destination_test``), and it stays
+    (``services/alerting/alerting_test_send.send_destination_test``), and it stays
     outside this guard on purpose: it answers a question ABOUT a destination
     rather than delivering an alert, so it refuses a demo with an ``ok=False``
     explanation the operator can read instead of raising.

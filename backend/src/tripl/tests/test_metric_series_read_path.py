@@ -1,6 +1,6 @@
 """Catalog-metric series and the metrics read path.
 
-Regression tests for four findings in ``services/metric_series_service``:
+Regression tests for four findings in ``services/metrics/metric_series_service``:
 
 * breakdowns zero-filled FRACTIONAL series because
   ``get_metric_breakdowns`` was the only caller that never passed
@@ -19,7 +19,7 @@ Regression tests for four findings in ``services/metric_series_service``:
 * a stored non-finite value 500'd the whole series read on
   ``round()``.
 
-and for three more in ``services/metrics_service``, the event-metrics read path:
+and for three more in ``services/metrics/metrics_service``, the event-metrics read path:
 
 * ``get_events_metrics`` filtered by the BRANCH copy's
   event-type id, which no metric row carries, so every tab's Dynamics card was
@@ -30,7 +30,7 @@ and for three more in ``services/metrics_service``, the event-metrics read path:
 * ``get_platform_presence`` hydrated one row per (event,
   platform, bucket) of the scan's whole history to build a set.
 
-and for five that span both plus ``services/metrics_insights_service``:
+and for five that span both plus ``services/metrics/metrics_insights_service``:
 
 * every read path fitted an STL/MSTL on the event loop,
   including a per-event batch that threw the result away.
@@ -580,7 +580,7 @@ class TestNonFiniteValues:
 # --------------------------------------------------------------- events read
 #
 # The four below live one layer out from the catalog-metric series above, in
-# ``services/metrics_service``: the Events page's Dynamics card, the Breakdowns
+# ``services/metrics/metrics_service``: the Events page's Dynamics card, the Breakdowns
 # tab, the Scan detail presence matrix and the owner-only data-source stats.
 
 

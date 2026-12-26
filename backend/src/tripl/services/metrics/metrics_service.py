@@ -1819,7 +1819,7 @@ async def _main_branch_event_type_id(
     """The MAIN-branch ``EventType`` a possibly branch-copied type id stands for.
 
     ``event_metrics`` rows only ever reference main events — a scan never sees a
-    working branch (see ``services/branch_counterparts``) — while the Events
+    working branch (see ``services/plan/branch_counterparts``) — while the Events
     page on a branch filters by the branch copy's type, which the deep copy gave
     a fresh uuid. Filtering the series by that id matched no row at all, so every
     event-type tab's Dynamics card read "no recent volume" while the sparklines

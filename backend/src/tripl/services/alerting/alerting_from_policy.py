@@ -3,9 +3,9 @@
 On a hosted instance an organization's alert mail normally leaves through the
 OPERATOR's relay, and the operator's server must not send under a sender the
 organization merely typed in. Send time ignores the override there
-(``app_settings_service.email_sender_for``); this refuses to store one in the
+(``outbound.smtp.email_sender_for``); this refuses to store one in the
 first place unless the organization runs its own relay, so save and send apply
-the same rule (``app_settings_service.relay_is_scope_owned``) and a stored
+the same rule (``app_settings_email.relay_is_scope_owned``) and a stored
 override is never silently dropped. A self-hosted instance is unaffected: its
 default organization IS the operator scope.
 """

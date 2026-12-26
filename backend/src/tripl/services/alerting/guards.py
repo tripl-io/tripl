@@ -50,7 +50,7 @@ def assert_egress_allowed(destination: AlertDestination, project: Project | None
     it is a backstop, because both tasks already exclude demo projects in their
     SELECT. The one destination send genuinely outside it is the
     **Test** button, which calls this predicate from
-    ``services/alerting_test_send.send_destination_test``.
+    ``services/alerting/alerting_test_send.send_destination_test``.
 
     The send tasks run it BEFORE rendering, so a refusal costs no AI round-trip;
     the digest sender runs it after building its message and says why there.

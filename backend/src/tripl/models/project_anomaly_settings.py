@@ -17,7 +17,7 @@ DEFAULT_MIN_EXPECTED_COUNT = 50
 
 # How long (wall clock) an anomaly keeps counting as an OPEN signal on the
 # Anomalies page and in the sidebar badge. 24h is the historical hard-coded
-# value in services/monitoring_utils.RECENT_SIGNAL_WINDOW, kept as the default
+# value in services/signals/monitoring_utils.RECENT_SIGNAL_WINDOW, kept as the default
 # so behaviour is unchanged until a project opts into a different window.
 DEFAULT_RECENT_SIGNAL_WINDOW_HOURS = 24
 

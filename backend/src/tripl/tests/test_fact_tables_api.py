@@ -31,7 +31,7 @@ async def _bind_data_source_to_project(project_id: str, data_source_id: str) -> 
     """Point a project's ScanConfig at a data source.
 
     On a workspace-global source (``project_id`` NULL) this is what CLAIMS it:
-    ``services/data_source_scope`` reads "scanned by some other project and not
+    ``services/scans/data_source_scope`` reads "scanned by some other project and not
     by this one" as "theirs", so binding is how these tests build an out-of-scope
     source. A source nobody scans is shared and reachable from every project.
     """

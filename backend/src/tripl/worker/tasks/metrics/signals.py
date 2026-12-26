@@ -10,13 +10,12 @@ hand-maintained copies it drifted twice inside one PR — one fix widened
 only the display copy's freshness horizon, another only its recent branch
 — each time making the UI render a signal open while this path acted as though
 it were closed. This file used to justify the copies with "the worker must not
-import the async request-path services layer"; that was never true of
-``monitoring_utils``, which imports no ``tripl`` module at all (pinned by
-``test_monitors_summary.test_monitoring_utils_is_a_pure_leaf``), and the worker
-already imports ``tripl.services`` from a dozen sibling task modules.
+import the async request-path services layer"; no such rule exists: the worker
+already imports ``tripl.services`` from a dozen sibling task modules, and
+``monitoring_utils`` itself needs only ``tripl.core``.
 
 What stays local is what is session- and model-bound and therefore cannot live
-in a pure leaf: ``_scan_config_freshness_inputs`` and ``_emission_lag``, which
+in ``monitoring_utils``: ``_scan_config_freshness_inputs`` and ``_emission_lag``, which
 resolve this path's INPUTS to that shared rule.
 """
 

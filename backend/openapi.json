@@ -42884,7 +42884,7 @@
     },
     "/api/v1/projects/{slug}/alert-destinations/{destination_id}/test": {
       "post": {
-        "description": "Send one fixed test message through this destination's real channel.\n\nEditor-only: it puts a message in somebody's Slack/Telegram/inbox and, for a\ntracker destination, opens a ticket. Always 200 \u2014 a channel refusal is the\nanswer the caller asked for, not a server fault (see\n``AlertDestinationTestResponse``).\n\nRecorded in the audit log rather than as an AlertDelivery, so the Delivery\nlog keeps meaning \"an alert fired\"; see ``services/alerting_test_send``.",
+        "description": "Send one fixed test message through this destination's real channel.\n\nEditor-only: it puts a message in somebody's Slack/Telegram/inbox and, for a\ntracker destination, opens a ticket. Always 200 \u2014 a channel refusal is the\nanswer the caller asked for, not a server fault (see\n``AlertDestinationTestResponse``).\n\nRecorded in the audit log rather than as an AlertDelivery, so the Delivery\nlog keeps meaning \"an alert fired\"; see ``services/alerting/alerting_test_send``.",
         "operationId": "test_alert_destination_api_v1_projects__slug__alert_destinations__destination_id__test_post",
         "parameters": [
           {

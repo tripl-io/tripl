@@ -360,7 +360,7 @@ async def accept_shadow_event(
         # ``create_event`` now refuses outright — and with it
         # the whole branch accept flow. Translated by NAME to the branch's own
         # copy, which is the pairing ``load_governing_scan_configs_by_type`` and
-        # ``services/branch_counterparts`` already use in the other direction.
+        # ``services/plan/branch_counterparts`` already use in the other direction.
         # Only for the DETECTED id: an id the operator picked came from a list
         # scoped to the branch they are accepting on.
         event_type_id = await _event_type_on_branch(
