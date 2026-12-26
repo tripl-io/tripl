@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from tripl.core.json_string_columns import scan_source_query
 from tripl.core.plan_scope import main_branch_id
+from tripl.core.scan_naming import scan_group_column
 from tripl.models.data_source import DataSource
 from tripl.models.event_type import EventType
 from tripl.models.scan_config import ScanConfig
@@ -26,7 +27,6 @@ from tripl.services import app_settings_service
 from tripl.worker.db import _build_adapter
 from tripl.worker.tasks.metrics.schema_drift import _detect_field_contract_violations
 from tripl.worker.utils.reserved_columns import reserved_catalog_columns
-from tripl.worker.utils.scan_naming import scan_group_column
 from tripl.worker.utils.scan_preset import preset_scan_columns
 
 

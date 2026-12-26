@@ -20,6 +20,7 @@ from tripl.core.analyzers.anomaly_detector import (
 )
 from tripl.core.bucketing import to_utc
 from tripl.core.intervals import get_interval
+from tripl.core.metrics.value_kind import is_count_shaped
 from tripl.metric_grid import metric_grid_stmt, metric_grids
 from tripl.metric_monitoring import monitored_metric_criteria
 from tripl.models.distribution_drift import DistributionDrift, mover_float
@@ -79,7 +80,6 @@ from tripl.services.signal_magnitude import (
     relative_effect,
 )
 from tripl.services.signal_triage_service import SignalKey
-from tripl.worker.analyzers.metric_value_kind import is_count_shaped
 
 
 @dataclass(frozen=True, slots=True)

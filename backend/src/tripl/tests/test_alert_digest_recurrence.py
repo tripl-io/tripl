@@ -46,6 +46,7 @@ from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.project import Project
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
+from tripl.services import alerting_rendering as ar
 from tripl.tests._catalog_seed import add_event
 from tripl.tests._render_requests import render_request
 from tripl.tests._sqlite import add_parents_first
@@ -341,16 +342,16 @@ def test_every_default_digest_template_includes_the_mark() -> None:
 def test_the_headline_names_a_recurring_item_only_when_nothing_else_moved() -> None:
     chronic = _morning()[:2]
 
-    assert am._digest_headline(chronic, 2).endswith("worst slider_moved down 100%")
+    assert ar.digest_headline(chronic, 2).endswith("worst slider_moved down 100%")
     # And a first-time spike beats a recurring drop.
     with_rise = [*chronic, _morning()[2]]
-    assert am._digest_headline(with_rise, 3).endswith("worst screen_view up 172%")
+    assert ar.digest_headline(with_rise, 3).endswith("worst screen_view up 172%")
 
 
 def test_recurring_scopes_keep_their_headline_counts() -> None:
     items = _morning()
 
-    groups = am._digest_groups(items)
+    groups = ar.digest_groups(items)
 
     assert [heading for heading, _ in groups] == ["2 down", "2 up"]
     assert [[item.scope_name for item in group] for _, group in groups] == [

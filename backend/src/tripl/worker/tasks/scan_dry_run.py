@@ -31,9 +31,11 @@ from tripl.core.analyzers.event_plan import (
     plan_events,
     unnamed_skip_detail,
 )
+from tripl.core.errors import CollectionError
 from tripl.core.json_string_columns import scan_source_query
 from tripl.core.name_template import NameFormatError
 from tripl.core.plan_scope import main_branch_id
+from tripl.core.scan_naming import scan_group_column
 from tripl.core.scan_setup_preset import PRESET_EVENT_TYPE_NAME, is_event_properties_preset
 from tripl.core.warehouse_types import is_complex_type
 from tripl.jobs.catalog import DRY_RUN_SCAN_CONFIG_ASYNC
@@ -45,13 +47,12 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_dry_run_job import ScanDryRunJob
 from tripl.worker.db import _build_adapter
 from tripl.worker.registry import worker_task
-from tripl.worker.tasks._errors import NO_EVENT_NAMING_MSG, ScanError
+from tripl.worker.tasks._errors import NO_EVENT_NAMING_MSG
 from tripl.worker.tasks._job_runs import mark_running, run_draft_job
 from tripl.worker.utils.event_types import event_type_name_rejection
 from tripl.worker.utils.name_warnings import dry_run_name_warnings
 from tripl.worker.utils.query_windows import TimeWindow, resolve_lookback_window
 from tripl.worker.utils.reserved_columns import reserved_catalog_columns
-from tripl.worker.utils.scan_naming import scan_group_column
 from tripl.worker.utils.scan_preset import preset_scan_columns
 
 # How many refused group values are spelled out before the rest are counted. A
@@ -173,7 +174,7 @@ def _dry_run_targets(
 
     group_column = scan_group_column(config)
     if group_column is None:
-        raise ScanError(NO_EVENT_NAMING_MSG)
+        raise CollectionError(NO_EVENT_NAMING_MSG)
 
     group_values, grouped = analyze_cardinality_grouped(
         adapter,

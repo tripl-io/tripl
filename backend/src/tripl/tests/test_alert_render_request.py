@@ -26,12 +26,12 @@ from tripl.models.alert_destination import AlertDestination
 from tripl.models.alert_rule import AlertRule
 from tripl.models.domain_enums import MetricScopeType
 from tripl.models.scan_config import ScanConfig
-from tripl.services.alerting_rendering import drift_facts
+from tripl.services.alerting_rendering import ItemFacts, drift_facts
 from tripl.tests._render_requests import render_request
 from tripl.worker.tasks import alerts_messages as am
 
 _BUCKET = datetime(2026, 11, 26, 14, tzinfo=UTC)
-_FACTS = am.ItemFacts(
+_FACTS = ItemFacts(
     sparkline="▁▅█",
     top_movers="platform=ios",
     attribution="most of it comes from ios",

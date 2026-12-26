@@ -35,8 +35,8 @@ from datetime import datetime, timedelta
 from tripl.config import settings
 from tripl.core.bucketing import floor_to_bucket, to_utc
 from tripl.core.demo_warehouse.status import warehouse_status
+from tripl.core.errors import CollectionError
 from tripl.core.intervals import get_interval
-from tripl.worker.tasks._errors import ScanError
 
 
 def demo_warehouse_horizon(now: datetime) -> datetime:
@@ -72,7 +72,7 @@ def clamp_demo_window_start(
             f"the demo warehouse holds data from {horizon:%Y-%m-%d %H:%M} UTC only; "
             "nothing of this window is left to collect."
         )
-        raise ScanError(msg)
+        raise CollectionError(msg)
     # Hand the bound back in the awareness it arrived in (naive on SQLite).
     return clamped if time_from.tzinfo is not None else clamped.replace(tzinfo=None)
 
@@ -102,5 +102,5 @@ def clamp_demo_window_end(
             f"the demo warehouse is written through {status.written_through:%Y-%m-%d %H:%M} UTC "
             "only; this window is collected once the writer has caught up."
         )
-        raise ScanError(msg)
+        raise CollectionError(msg)
     return complete if time_to.tzinfo is not None else complete.replace(tzinfo=None)

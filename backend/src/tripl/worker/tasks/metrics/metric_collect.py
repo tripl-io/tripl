@@ -55,67 +55,70 @@ from tripl.core.adapters.base import AggregateSpec, BaseAdapter, rank_top_n_once
 from tripl.core.adapters.measure_validator import (
     SqlDialect,
     dialect_for_db_type,
-    requires_measure,
     validate_select_sql,
 )
 from tripl.core.bucketing import floor_to_bucket, to_utc
 from tripl.core.bulk_rows import delete_window
 from tripl.core.collection_progress import collection_progress_to
+from tripl.core.errors import CollectionError
 from tripl.core.intervals import IntervalSpec, get_interval
+from tripl.core.metrics.coercion import (
+    DEFAULT_USER_ID_COLUMN,
+    SQL_VALUE_COLUMN,
+    coerce_bucket,
+    coerce_value,
+)
+from tripl.core.metrics.composition import evaluate_composition
+from tripl.core.metrics.fact_aggregation import (
+    SpecDedupKey,
+    SpecRegistry,
+    collect_distinct_user_series,
+    metric_query_fetch_limit,
+    reject_truncated_rows,
+)
+from tripl.core.metrics.fact_conditions import (
+    FactOperand,
+    breakdown_population_filter,
+    config_str,
+    filtered_fact_query,
+    operand_from_config,
+    resolve_batch_operand,
+    validate_breakdown_columns,
+)
+from tripl.core.metrics.windows import (
+    DEFAULT_COLLECTION_BUCKETS,
+    batch_chunk_interval_code,
+    compute_manual_collect_window,
+    iter_window_chunks,
+    parse_task_datetime,
+)
 from tripl.jobs.catalog import COLLECT_FACT_METRICS_BATCH, COLLECT_METRIC_DEFINITIONS
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import (
-    MetricAggregation,
     MetricComposition,
     MetricKind,
     MetricStatus,
 )
 from tripl.models.event_metric import EventMetric
 from tripl.models.fact_table import FactTable
-
-# Re-exported deliberately (``X as X`` is the explicit-re-export form): the
-# constants moved to the model beside the one method that writes them, and
-# ``schedule.py`` plus four test modules import them from HERE. Keeping the name
-# reachable is what makes the relocation cost zero call sites.
 from tripl.models.metric_definition import (
-    COLLECTION_STATUS_ERROR as COLLECTION_STATUS_ERROR,
+    COLLECTION_STATUS_RUNNING,
+    COLLECTION_STATUS_SUCCESS,
+    MetricDefinition,
 )
-from tripl.models.metric_definition import (
-    COLLECTION_STATUS_RUNNING as COLLECTION_STATUS_RUNNING,
-)
-from tripl.models.metric_definition import (
-    COLLECTION_STATUS_SUCCESS as COLLECTION_STATUS_SUCCESS,
-)
-from tripl.models.metric_definition import MetricDefinition
 from tripl.models.metric_value import MetricValue
 from tripl.models.metric_value_breakdown import MetricValueBreakdown
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.services.data_source_scope import data_source_out_of_project_scope
-from tripl.worker.analyzers.metric_composition import evaluate_composition
 from tripl.worker.exceptions import SoftTimeLimitExceeded
 from tripl.worker.registry import worker_task
-from tripl.worker.tasks._errors import ScanError, user_facing_error
-from tripl.worker.tasks.metrics._fact_conditions import (
-    _breakdown_population_filter,
-    _config_str,
-    _fact_operand_measure,
-    _FactOperand,
-    _filtered_fact_query,
-    _operand_from_config,
-    _resolve_batch_operand,
-    _resolve_fact_operand_query,
-    _validate_breakdown_columns,
-    _validate_condition_columns,
-    _validated_measure_column,
-)
+from tripl.worker.tasks._errors import user_facing_error
 from tripl.worker.tasks.metrics._helpers import (
     _build_adapter,
     _get_sync_session,
-    _parse_task_datetime,
 )
 from tripl.worker.tasks.metrics.detect import recalculate_collected_metric_anomalies
-from tripl.worker.tasks.metrics.generation import _iter_window_chunks
 from tripl.worker.tasks.metrics.metric_rows import (
     _upsert_metric_value_breakdown_rows,
     _upsert_metric_values_rows,
@@ -193,109 +196,9 @@ def mark_collection_error(definition: MetricDefinition, message: str) -> None:
     definition.mark_collection_error(message)
 
 
-# First-collection lookback for fact / sql metrics (in interval buckets),
-# mirroring collect_metrics' ``time_to - delta * 30`` default.
-DEFAULT_COLLECTION_BUCKETS = 30
-
 # How far back an ``event_composition`` metric reaches on a grid it has never
 # stored a value for, in that grid's own interval buckets.
-#
-# An event_composition metric has no interval and no watermark of its own, so
-# its only resume signal is its last STORED bucket — and a ``per_distinct_user``
-# metric whose denominator is permanently zero (a wrong ``user_id_column``, say)
-# never stores one. Without this cap such a metric would re-query the whole
-# retained event-metric history on every 300 s dispatch, and once that history
-# held more than ``METRIC_QUERY_ROW_LIMIT`` non-empty buckets it would error out
-# on every run with no way back. Two orders of magnitude below that ceiling, so
-# ``_reject_truncated_rows`` is unreachable from the composition path.
 EVENT_COMPOSITION_BACKFILL_BUCKETS = 5_000
-
-# Manual "collect now" backfill: reach back this many interval buckets so a
-# freshly-created metric's chart is not empty, regardless of prior collection
-# state. Capped by ``MANUAL_COLLECT_MAX_WINDOW`` so a coarse interval (1d/1w)
-# does not reach back months/years.
-MANUAL_COLLECT_BACKFILL_BUCKETS = 48
-MANUAL_COLLECT_MAX_WINDOW = timedelta(days=30)
-
-# Per-query row ceiling; one row per bucket (no breakdown) or per
-# (bucket, breakdown_value), so this comfortably bounds a normal window.
-#
-# Every call site asks for ``metric_query_fetch_limit()`` and runs the result
-# through ``_reject_truncated_rows``. Asking for exactly the limit cannot tell a
-# window that happens to have 100,000 rows from one the warehouse cut short, and
-# the difference is not cosmetic here: collection WINDOW-DELETEs the chunk before
-# UPSERTing, so a truncated read deletes rows it will never write back. The tail
-# of the window is silently erased and the metric reads as a clean series with a
-# hole in it.
-METRIC_QUERY_ROW_LIMIT = 100_000
-
-
-def metric_query_fetch_limit() -> int:
-    """The ``LIMIT`` actually sent to the warehouse: the ceiling plus a probe row.
-
-    Two numbers, one rule: ``METRIC_QUERY_ROW_LIMIT`` is the ceiling
-    ``_reject_truncated_rows`` compares against, and this is what the query asks
-    for. They must differ by exactly one or truncation detection stops working
-    (see the comment on the constant above), so the ``+ 1`` is written once here
-    rather than at each call site.
-
-    It is a FUNCTION, not a derived module constant, for two reasons. First,
-    ``METRIC_QUERY_ROW_LIMIT`` is a module global that tests rebind —
-    ``monkeypatch.setattr(metric_collect, "METRIC_QUERY_ROW_LIMIT", n)`` appears
-    in tests/test_scans.py and tests/test_metric_collector_column_guards.py — and a
-    value computed at import time would not follow the patch, making the fetch limit and the
-    ceiling disagree in exactly the tests that exist to make them agree. Second,
-    ``services/metric_preview_service`` calls this to disclose the statement
-    ``GET /metrics/{id}/generated-sql`` promises is "the exact adapter SQL used
-    by collection"; before this existed that endpoint passed the bare ceiling and
-    disclosed ``LIMIT 100000`` for a statement that runs ``LIMIT 100001``.
-    """
-    return METRIC_QUERY_ROW_LIMIT + 1
-
-
-def _reject_truncated_rows[RowT](
-    rows: Sequence[RowT],
-    *,
-    what: str,
-    chunk_from: datetime | None = None,
-    chunk_to: datetime | None = None,
-) -> list[RowT]:
-    """Fail the chunk rather than write a partial one, and trim the probe row.
-
-    Mirrors the event-metrics path (``chunk_processing.py``): the caller asked
-    for one row more than the ceiling, so ``> limit`` means the warehouse had
-    more to give. Raising is the point — the alternative is a window-delete
-    followed by a short re-insert, which loses the tail with no error anywhere.
-
-    Raises ``ScanError``, not ``ValueError``: the message below is written for
-    the user and names the two things they can change, but only a ``ScanError``
-    is surfaced verbatim by ``user_facing_error`` — as a ``ValueError`` it was
-    overwritten with the generic internal-error summary on
-    ``last_collection_error`` / ``ScanJob.error_message``. Every
-    caller funnels this into an ``except Exception`` that stamps the failure via
-    ``user_facing_error``, so the change is confined to which text is persisted.
-    """
-    if len(rows) > METRIC_QUERY_ROW_LIMIT:
-        window = ""
-        if chunk_from is not None and chunk_to is not None:
-            window = f" for chunk {chunk_from.isoformat()}..{chunk_to.isoformat()}"
-        msg = (
-            f"{what} reached the metric query row limit ({METRIC_QUERY_ROW_LIMIT})"
-            f"{window}; narrow the metric's breakdown or use a shorter replay chunk "
-            "interval — collecting it would overwrite the window with partial data"
-        )
-        raise ScanError(msg)
-    return list(rows)
-
-
-# Default value column a ``sql`` metric must project (alias the measure
-# ``AS value``); override per metric with config ``value_column``. The time
-# column name is taken from the metric config.
-SQL_VALUE_COLUMN = "value"
-
-# Column used for the per_distinct_user denominator when the metric config does
-# not name one. Documented default; override with config ``user_id_column``.
-DEFAULT_USER_ID_COLUMN = "user_id"
 
 # Longest breakdown value we persist (matches the breakdown column width).
 MAX_BREAKDOWN_VALUE_LENGTH = 500
@@ -322,11 +225,6 @@ def _fact_breakdown_value(raw: object) -> str:
     digest = hashlib.sha256(value.encode("utf-8")).hexdigest()[:_LONG_VALUE_DIGEST_LENGTH]
     keep = MAX_BREAKDOWN_VALUE_LENGTH - _LONG_VALUE_DIGEST_LENGTH - 1
     return f"{value[:keep]}~{digest}"
-
-
-def _coerce_value(raw: object) -> float:
-    """Coerce a warehouse aggregate cell to ``float`` (ints, Decimals, strings)."""
-    return float(cast("float | int | str", raw))
 
 
 def _build_metric_value_rows(
@@ -391,24 +289,6 @@ def _resolve_value_window(
     return time_from, time_to
 
 
-def compute_manual_collect_window(interval_code: str) -> tuple[datetime, datetime]:
-    """Resolve the [from, to) backfill window for a manual single-metric collect.
-
-    ``to`` is the latest complete interval boundary; ``from`` reaches back
-    ``MANUAL_COLLECT_BACKFILL_BUCKETS`` buckets, but the span is capped to
-    ``MANUAL_COLLECT_MAX_WINDOW`` so coarse intervals stay bounded. Concretely:
-    15m -> 48 buckets (12h), 1h -> 48 (2d), 6h -> 48 (12d), 1d -> 30 (30d),
-    1w -> 4 (28d). Unlike ``_resolve_value_window`` this ignores any previously
-    stored bucket so a re-trigger always backfills the same recent window.
-    """
-    delta = get_interval(interval_code).delta
-    time_to = floor_to_bucket(datetime.now(UTC), interval_code)
-    max_buckets = max(1, int(MANUAL_COLLECT_MAX_WINDOW / delta))
-    buckets = min(MANUAL_COLLECT_BACKFILL_BUCKETS, max_buckets)
-    time_from = time_to - delta * buckets
-    return time_from, time_to
-
-
 def _effective_value_window(
     session: Session,
     *,
@@ -465,8 +345,8 @@ def _parse_window_override(
         raise ValueError(msg)
     if window_from is None or window_to is None:
         return None
-    time_from = _parse_task_datetime(window_from)
-    time_to = _parse_task_datetime(window_to)
+    time_from = parse_task_datetime(window_from)
+    time_to = parse_task_datetime(window_to)
     if time_from >= time_to:
         msg = "window_from must be earlier than window_to"
         raise ValueError(msg)
@@ -624,98 +504,28 @@ def _composition_backfill_region(
 
 
 def _dialect_for_data_source(ds: DataSource) -> SqlDialect:
-    """The SQL dialect a data source's filters/queries must be compiled for.
-
-    A ``db_type`` with no dialect is a configuration error, and it is raised as a
-    ``ScanError`` so it surfaces on the metric like every other collection failure
-    rather than as an unhandled worker crash.
-    """
+    """The SQL dialect a data source's filters/queries must be compiled for."""
     try:
         return dialect_for_db_type(ds.db_type)
     except ValueError as exc:
-        raise ScanError(str(exc)) from exc
+        raise CollectionError(str(exc)) from exc
 
 
 def _load_fact_table(
     session: Session, fact_table_id: uuid.UUID, *, project_id: uuid.UUID
 ) -> FactTable:
-    """Load a bound FactTable for a fact metric or raise a ``ScanError``.
-
-    The worker has global visibility (no project scope on ``session.get``), so
-    the loaded fact table's ``project_id`` is checked against the metric's
-    ``project_id`` as defence in depth against a cross-project reference.
-    """
+    """Load a bound FactTable for a fact metric or raise a ``CollectionError``."""
     fact_table = session.get(FactTable, fact_table_id)
     if fact_table is None:
         msg = f"FactTable {fact_table_id} for fact metric not found"
-        raise ScanError(msg)
+        raise CollectionError(msg)
     if fact_table.project_id != project_id:
         msg = f"FactTable {fact_table_id} does not belong to project {project_id}"
-        raise ScanError(msg)
+        raise CollectionError(msg)
     if fact_table.data_source_id is None:
         msg = f"FactTable {fact_table_id} has no data source bound"
-        raise ScanError(msg)
+        raise CollectionError(msg)
     return fact_table
-
-
-def _aggregate_fact_window(
-    adapter: BaseAdapter,
-    *,
-    fact_table: FactTable,
-    operand: _FactOperand,
-    allowed_columns: set[str],
-    dialect: SqlDialect,
-    interval_code: str,
-    chunk_from: datetime,
-    chunk_to: datetime,
-) -> dict[datetime, float]:
-    """One draft fact operand's per-bucket values, for the metric series preview.
-
-    ``allowed_columns`` is the caller's introspection of the RAW fact SQL. Applies
-    the guards of ``_resolve_batch_operand``, so a draft fails like the collection.
-    """
-    base_query = _resolve_fact_operand_query(fact_table, operand, dialect=dialect)
-    measure = _fact_operand_measure(operand)
-    if requires_measure(operand.aggregation):
-        if measure is None:
-            msg = (
-                f"aggregation {operand.aggregation.value!r} requires a "
-                "measure_column / distinct_column"
-            )
-            raise ScanError(msg)
-        # Empty-allowlist rejection and the ValueError -> ScanError translation
-        # both live in the shared helper, so this path and the batched
-        # ``_resolve_batch_operand`` report the same named failure.
-        measure = _validated_measure_column(measure, allowed_columns=allowed_columns)
-    # Condition columns cleared ``validate_identifier`` when the metric was saved
-    # and were checked against the fact table's columns AS THEY WERE THEN;
-    # nothing rechecked them here, so a column dropped or renamed in the
-    # warehouse since compiled into a query that failed deep inside the worker.
-    _validate_condition_columns(operand, allowed_columns=allowed_columns)
-    _cols, rows = adapter.get_time_bucketed_multi_aggregate(
-        base_query,
-        fact_table.timestamp_column,
-        interval_code,
-        [AggregateSpec("_value", operand.aggregation, measure)],
-        chunk_from,
-        chunk_to,
-        limit=metric_query_fetch_limit(),
-    )
-    rows = _reject_truncated_rows(
-        rows,
-        what="Fact metric aggregate",
-        chunk_from=chunk_from,
-        chunk_to=chunk_to,
-    )
-    values: dict[datetime, float] = {}
-    for row in rows:
-        cell = row[-1]
-        if cell is None:
-            # ``sum``/``avg`` over rows that are all NULL for the measure: an ABSENT
-            # bucket, as in the stored series (``_GroupScans.series``).
-            continue
-        values[_coerce_bucket(row[0], interval_code)] = _coerce_value(cell)
-    return values
 
 
 def _metric_breakdown_columns(definition: MetricDefinition) -> list[str]:
@@ -758,53 +568,6 @@ def _resolve_fact_composition(definition: MetricDefinition) -> MetricComposition
 # limited breakdown's, see ``_BreakdownScanKey``).
 
 
-# A spec's dedup identity: same aggregation, same measure/distinct column and
-# the same combined filter expression aggregate to the SAME warehouse column, so
-# two metrics needing the same aggregate share one column in the scan. The
-# combined filter string (built deterministically by ``_resolve_combined_filter``)
-# is the true identity, so equal effective filters — whatever named/free-text mix
-# produced them — dedup to one column.
-_SpecDedupKey = tuple[MetricAggregation, str | None, str | None]
-
-
-@dataclass
-class _SpecRegistry:
-    """Dedup'd ``AggregateSpec`` list for one scan (a fact table or a breakdown).
-
-    ``register`` returns the stable column alias key for an operand, reusing the
-    same key (and column) for operands that share aggregation / measure / filter.
-    """
-
-    specs: list[AggregateSpec] = field(default_factory=list)
-    _keys: dict[_SpecDedupKey, str] = field(default_factory=dict)
-
-    def register(
-        self,
-        *,
-        aggregation: MetricAggregation,
-        measure: str | None,
-        filter_sql: str | None,
-    ) -> str:
-        dedup: _SpecDedupKey = (aggregation, measure, filter_sql)
-        key = self._keys.get(dedup)
-        if key is None:
-            key = f"k{len(self.specs)}"
-            self._keys[dedup] = key
-            self.specs.append(
-                AggregateSpec(
-                    key=key,
-                    aggregation=aggregation,
-                    column=measure,
-                    filter_sql=filter_sql,
-                )
-            )
-        return key
-
-    def key_of(self, spec: AggregateSpec) -> str | None:
-        """This scan's key for the aggregate another scan registered as ``spec``."""
-        return self._keys.get((spec.aggregation, spec.column, spec.filter_sql))
-
-
 # A breakdown scan is keyed by (fact table, column, values_limit, ranking window,
 # ranking filter). A limited breakdown folds its tail into "Other", so it can only be
 # shared by metrics that rank the same rows: same limit, same collection window, same
@@ -827,7 +590,7 @@ def _breakdown_scan_key(
         column,
         values_limit,
         window if values_limit is not None else None,
-        _breakdown_population_filter(operand_filters, values_limit=values_limit),
+        breakdown_population_filter(operand_filters, values_limit=values_limit),
     )
 
 
@@ -859,7 +622,7 @@ class _SharedScan:
     #: Cells before the aggregates in a row: the bucket, then a breakdown's value
     #: and ``is_other``.
     group_columns: int
-    registry: _SpecRegistry = field(default_factory=_SpecRegistry)
+    registry: SpecRegistry = field(default_factory=SpecRegistry)
     #: Every chunk's rows, one cell per registered spec after the group columns.
     #: Chunks are interval-aligned, so no bucket straddles two of them.
     rows: list[tuple[object, ...]] = field(default_factory=list)
@@ -907,29 +670,6 @@ class _GroupScans:
             if cell is not None and window[0] <= bucket < window[1]:
                 values[bucket] = cell
         return values
-
-
-def _batch_chunk_interval_code(definitions: list[MetricDefinition]) -> str | None:
-    """Smallest ``replay_chunk_interval`` configured across the group's metrics.
-
-    The batch's covering window is chunked by the most aggressive (smallest)
-    chunk any member requested, so no member's warehouse scan ends up wider than
-    the chunk it asked for. ``None`` (no member configures chunking) keeps the
-    single covering query. Unknown codes are ignored so one metric's bad config
-    never aborts the whole group.
-    """
-    codes = {definition.replay_chunk_interval for definition in definitions}
-    deltas: list[tuple[str, timedelta]] = []
-    for code in codes:
-        if not code:
-            continue
-        try:
-            deltas.append((code, get_interval(code).delta))
-        except ValueError:
-            logger.warning("Ignoring unknown replay_chunk_interval %r in batch", code)
-    if not deltas:
-        return None
-    return min(deltas, key=lambda item: item[1])[0]
 
 
 def _stamp_metric_success(
@@ -1072,7 +812,7 @@ class _FactBatchContext:
             ds = self.session.get(DataSource, data_source_id)
             if ds is None:
                 msg = "DataSource for fact metric not found"
-                raise ScanError(msg)
+                raise CollectionError(msg)
             # Before the credential is opened, and again for a project that has
             # not been cleared for this source yet — see ``scoped`` above. The
             # repeat ``session.get`` costs no query: the row is already in the
@@ -1117,7 +857,7 @@ class _FactBatchContext:
             adapter.close()
 
 
-def _fact_metric_operands(definition: MetricDefinition) -> tuple[_FactOperand, ...]:
+def _fact_metric_operands(definition: MetricDefinition) -> tuple[FactOperand, ...]:
     """The operands a fact metric aggregates: one, or a ratio's two in order."""
     config = definition.config or {}
     if _resolve_fact_composition(definition) is MetricComposition.ratio:
@@ -1125,16 +865,16 @@ def _fact_metric_operands(definition: MetricDefinition) -> tuple[_FactOperand, .
         denominator = config.get("denominator")
         if not isinstance(numerator, Mapping) or not isinstance(denominator, Mapping):
             msg = "ratio fact metric requires numerator and denominator operands in config"
-            raise ScanError(msg)
-        return _operand_from_config(numerator), _operand_from_config(denominator)
+            raise CollectionError(msg)
+        return operand_from_config(numerator), operand_from_config(denominator)
     if definition.aggregation is None:
         msg = "single fact metric requires an aggregation"
-        raise ScanError(msg)
+        raise CollectionError(msg)
     if definition.fact_table_id is None:
         msg = "fact metric requires a fact_table_id"
-        raise ScanError(msg)
+        raise CollectionError(msg)
     return (
-        _operand_from_config(
+        operand_from_config(
             {
                 **config,
                 "fact_table_id": str(definition.fact_table_id),
@@ -1153,14 +893,14 @@ def _plan_metric(
 ) -> _MetricPlan:
     """Validate one metric and register its aggregates in the group's shared scans."""
     operands: list[tuple[uuid.UUID, str]] = []
-    aggregates: list[_SpecDedupKey] = []
+    aggregates: list[SpecDedupKey] = []
     allowed_columns: set[str] = set()
     for operand in _fact_metric_operands(definition):
         fact_table, adapter = context.resolve(
             operand.fact_table_id, project_id=definition.project_id
         )
         allowed_columns = context.allowed_columns(fact_table, adapter)
-        measure, filter_sql = _resolve_batch_operand(
+        measure, filter_sql = resolve_batch_operand(
             operand,
             fact_table=fact_table,
             allowed_columns=allowed_columns,
@@ -1181,10 +921,8 @@ def _plan_metric(
                 "ratio fact metric breakdowns require numerator and denominator "
                 "to use the same fact table"
             )
-            raise ScanError(msg)
-        # Without this an unknown dimension fails in the adapter as a bare
-        # ``ValueError``, and the metric card shows an internal error naming nothing.
-        _validate_breakdown_columns(breakdown_columns, allowed_columns=allowed_columns)
+            raise CollectionError(msg)
+        validate_breakdown_columns(breakdown_columns, allowed_columns=allowed_columns)
         for column in breakdown_columns:
             scan_key = _breakdown_scan_key(
                 fact_table_id,
@@ -1227,8 +965,8 @@ def _combine_cells(cells: Sequence[object]) -> float | None:
     the reading ``evaluate_composition`` gives an absent bucket.
     """
     if len(cells) == 1:
-        return None if cells[0] is None else _coerce_value(cells[0])
-    numerator, denominator = (0.0 if cell is None else _coerce_value(cell) for cell in cells)
+        return None if cells[0] is None else coerce_value(cells[0])
+    numerator, denominator = (0.0 if cell is None else coerce_value(cell) for cell in cells)
     return None if denominator == 0 else numerator / denominator
 
 
@@ -1259,7 +997,7 @@ def _assemble_metric(session: Session, scans: _GroupScans, plan: _MetricPlan) ->
         scan = scans.breakdowns[breakdown.scan_key]
         positions = [scan.position(key) for key in breakdown.spec_keys]
         for row in scan.rows:
-            bucket = _coerce_bucket(row[0], scans.interval_code)
+            bucket = coerce_bucket(row[0], scans.interval_code)
             if not (time_from <= bucket < time_to):
                 continue
             value = _combine_cells([row[position] for position in positions])
@@ -1316,7 +1054,7 @@ def _is_query_error(exc: Exception) -> bool:
     row limit), where rescanning per aggregate only multiplies the load. ``OSError``
     covers ``TimeoutError``, ``ConnectionError`` and every ``requests`` exception.
     """
-    if isinstance(exc, (ScanError, OSError)):
+    if isinstance(exc, (CollectionError, OSError)):
         return False
     if _WAREHOUSE_FAILURE_CLASSES.intersection(cls.__name__ for cls in type(exc).__mro__):
         return False
@@ -1413,7 +1151,7 @@ def _scan_fact_chunk(
         *chunk,
         limit=metric_query_fetch_limit(),
     )
-    rows = _reject_truncated_rows(
+    rows = reject_truncated_rows(
         rows,
         what=f"Batched fact aggregate for fact table {fact_table.id}",
         chunk_from=chunk[0],
@@ -1423,8 +1161,8 @@ def _scan_fact_chunk(
     # and is then blamed on its own aggregate like any other query error.
     return col_names, [
         (
-            _coerce_bucket(row[0], interval_code),
-            *(None if cell is None else _coerce_value(cell) for cell in row[1:]),
+            coerce_bucket(row[0], interval_code),
+            *(None if cell is None else coerce_value(cell) for cell in row[1:]),
         )
         for row in rows
     ]
@@ -1442,7 +1180,7 @@ def _scan_fact_breakdown_chunk(
 ) -> _ScanResult:
     """One multi-aggregate breakdown scan of a fact table over one chunk."""
     col_names, rows = adapter.get_time_bucketed_multi_aggregate_breakdown(
-        _filtered_fact_query(fact_table.sql, ranking_filter),
+        filtered_fact_query(fact_table.sql, ranking_filter),
         fact_table.timestamp_column,
         interval_code,
         column,
@@ -1451,7 +1189,7 @@ def _scan_fact_breakdown_chunk(
         values_limit=values_limit,
         limit=metric_query_fetch_limit(),
     )
-    return col_names, _reject_truncated_rows(
+    return col_names, reject_truncated_rows(
         rows,
         what=f"Batched fact breakdown {column!r}",
         chunk_from=chunk[0],
@@ -1659,10 +1397,10 @@ def _run_fact_interval_group(
             # fine interval one bucketed scan of the whole window could outlast the
             # soft time limit. Only a limited breakdown's top-N ranking pre-query,
             # an un-bucketed GROUP BY, spans its metric's whole window.
-            chunks = _iter_window_chunks(
+            chunks = iter_window_chunks(
                 *covering,
                 interval_delta=interval_spec.delta,
-                chunk_interval_code=_batch_chunk_interval_code(definitions),
+                chunk_interval_code=batch_chunk_interval_code(definitions),
             )
             _run_shared_scans(context, scans, covering=covering, chunks=chunks)
             _write_fact_metrics(
@@ -1732,7 +1470,7 @@ def _reject_foreign_data_source(
             "This metric's data source belongs to another project and cannot be "
             "used here. Repoint the metric at a data source this project may use."
         )
-        raise ScanError(msg)
+        raise CollectionError(msg)
 
 
 def _collect_sql(
@@ -1759,15 +1497,15 @@ def _collect_sql(
     """
     if definition.data_source_id is None or definition.interval is None:
         msg = "sql metric requires a data source and interval"
-        raise ScanError(msg)
+        raise CollectionError(msg)
 
     config = definition.config or {}
-    metric_sql = _config_str(config, "metric_sql")
-    time_column = _config_str(config, "time_column")
+    metric_sql = config_str(config, "metric_sql")
+    time_column = config_str(config, "time_column")
     if metric_sql is None or time_column is None:
         msg = "sql metric requires metric_sql and time_column in config"
-        raise ScanError(msg)
-    value_column = _config_str(config, "value_column") or SQL_VALUE_COLUMN
+        raise CollectionError(msg)
+    value_column = config_str(config, "value_column") or SQL_VALUE_COLUMN
 
     try:
         safe_sql = validate_select_sql(
@@ -1779,12 +1517,12 @@ def _collect_sql(
         # the bare ValueError escape made ``user_facing_error`` fall back to
         # "Scan failed due to an internal error." on a mistake the user can
         # actually fix.
-        raise ScanError(str(exc)) from exc
+        raise CollectionError(str(exc)) from exc
 
     ds = session.get(DataSource, definition.data_source_id)
     if ds is None:
         msg = "DataSource for sql metric not found"
-        raise ScanError(msg)
+        raise CollectionError(msg)
     _reject_foreign_data_source(session, project_id=definition.project_id, data_source=ds)
 
     adapter = _build_adapter(ds)
@@ -1800,7 +1538,7 @@ def _collect_sql(
             window_override=window,
             manual_backfill=manual_backfill,
         )
-        chunks = _iter_window_chunks(
+        chunks = iter_window_chunks(
             time_from,
             time_to,
             interval_delta=delta,
@@ -1814,7 +1552,7 @@ def _collect_sql(
                 time_from=chunk_from,
                 time_to=chunk_to,
             )
-            rows = _reject_truncated_rows(
+            rows = reject_truncated_rows(
                 rows,
                 what="SQL metric query",
                 chunk_from=chunk_from,
@@ -1823,14 +1561,14 @@ def _collect_sql(
             index_by_name = {name: i for i, name in enumerate(column_names)}
             if value_column not in index_by_name or time_column not in index_by_name:
                 msg = f"sql metric must project {value_column!r} and {time_column!r} columns"
-                raise ScanError(msg)
+                raise CollectionError(msg)
             value_idx = index_by_name[value_column]
             time_idx = index_by_name[time_column]
             values: dict[datetime, float | None] = {}
             for row in rows:
-                bucket = _coerce_bucket(row[time_idx], interval_spec.code)
+                bucket = coerce_bucket(row[time_idx], interval_spec.code)
                 cell = row[value_idx]
-                values[bucket] = None if cell is None else _coerce_value(cell)
+                values[bucket] = None if cell is None else coerce_value(cell)
             value_rows = _build_metric_value_rows(
                 metric_definition_id=definition.id,
                 scan_config_id=None,
@@ -1851,12 +1589,6 @@ def _collect_sql(
     return {"values": total_values, "_collection_window_to": time_to}
 
 
-def _coerce_bucket(raw: object, interval_code: str) -> datetime:
-    """Coerce a projected time cell to an interval-floored aware datetime."""
-    dt = raw if isinstance(raw, datetime) else _parse_task_datetime(str(raw))
-    return floor_to_bucket(dt, interval_code)
-
-
 def _open_probed_adapter(ds: DataSource) -> BaseAdapter:
     """Build ``ds``'s adapter and probe its connection; closed again if the probe fails."""
     adapter = _build_adapter(ds)
@@ -1866,94 +1598,6 @@ def _open_probed_adapter(ds: DataSource) -> BaseAdapter:
         adapter.close()
         raise
     return adapter
-
-
-def _collect_distinct_user_series(
-    session: Session,
-    *,
-    scan_config: ScanConfig,
-    user_id_column: str,
-    time_from: datetime,
-    time_to: datetime,
-    connect: Callable[[DataSource], BaseAdapter] | None = None,
-) -> dict[datetime, float]:
-    """Collect a per-bucket ``count_distinct(user_id)`` series from the warehouse.
-
-    The denominator for ``per_distinct_user``: a fresh warehouse query against
-    the source scan config's data source / base query, bucketed on the config's
-    interval. Builds and closes its own adapter (each grid can have a different
-    data source).
-
-    ``connect`` builds the adapter and probes its connection (by default
-    :func:`_open_probed_adapter`). The metric preview passes its own, which
-    marks a failure there as a failure to connect: an editor sees that by kind,
-    never the driver's text, which names the warehouse host and port.
-    """
-    if (
-        scan_config.data_source_id is None
-        or scan_config.time_column is None
-        or scan_config.interval is None
-    ):
-        return {}
-    ds = session.get(DataSource, scan_config.data_source_id)
-    if ds is None:
-        msg = "DataSource for the composition source scan config not found"
-        raise ScanError(msg)
-
-    interval_spec = get_interval(scan_config.interval)
-    adapter = (connect or _open_probed_adapter)(ds)
-    try:
-        # Populate the adapter's column allowlist BEFORE the aggregate. Every
-        # adapter fills ``_allowed_columns`` only in ``get_columns``, and both
-        # ``validate_measure_column`` and the adapters' ``_validate_column``
-        # short-circuit their membership check on an empty allowlist — so
-        # skipping this call left the only column guard the identifier regex
-        # does not already cover switched off on this path alone. Mirrors
-        # ``_aggregate_fact_window`` / ``collect_metrics``.
-        columns = adapter.get_columns(scan_config.base_query)
-        if not columns:
-            msg = (
-                "The composition source scan's query returned no columns; the "
-                "distinct-user column cannot be validated."
-            )
-            raise ScanError(msg)
-        allowed_columns = {column.name for column in columns}
-        if user_id_column not in allowed_columns:
-            # Named explicitly rather than left to the adapter: the adapter would
-            # raise a plain ``ValueError``, which ``user_facing_error`` refuses to
-            # surface, so the metric would read "Scan failed due to an internal
-            # error." with nothing pointing at the misconfigured column.
-            msg = (
-                f"Distinct-user column {user_id_column!r} is not projected by the "
-                "composition source scan's query; set the metric's user_id_column "
-                "to one of the columns that scan selects."
-            )
-            raise ScanError(msg)
-        _cols, rows = adapter.get_time_bucketed_multi_aggregate(
-            scan_config.base_query,
-            scan_config.time_column,
-            interval_spec.code,
-            [AggregateSpec("_value", MetricAggregation.count_distinct, user_id_column)],
-            time_from,
-            time_to,
-            limit=metric_query_fetch_limit(),
-        )
-    finally:
-        adapter.close()
-    rows = _reject_truncated_rows(
-        rows,
-        what="Distinct-user denominator query",
-        chunk_from=time_from,
-        chunk_to=time_to,
-    )
-    # Launder the bucket cell exactly like every sibling collection path does
-    # (_aggregate_fact_window, _scan_fact_chunk). A bare cast() was a lie: the
-    # adapters disagree on tz-awareness — ClickHouse hands back a NAIVE datetime while
-    # PostgreSQL returns the same instant as aware — so the naive key met the aware
-    # bucket read back from event_metrics, and every per_distinct_user metric on a
-    # ClickHouse source died with "can't compare offset-naive and offset-aware
-    # datetimes". _coerce_bucket stamps UTC and floors to the interval.
-    return {_coerce_bucket(row[0], interval_spec.code): _coerce_value(row[-1]) for row in rows}
 
 
 def _compose_grid_region(
@@ -1994,13 +1638,25 @@ def _compose_grid_region(
             return 0, False
         # Bound the warehouse distinct-user query to the numerator range so its
         # densified union with the numerator can never exceed that range.
-        distinct = _collect_distinct_user_series(
-            session,
-            scan_config=scan_config,
-            user_id_column=user_id_column,
-            time_from=min(numerator),
-            time_to=max(numerator) + delta,
-        )
+        if (
+            scan_config.data_source_id is None
+            or scan_config.time_column is None
+            or scan_config.interval is None
+        ):
+            distinct: dict[datetime, float] = {}
+        else:
+            ds = session.get(DataSource, scan_config.data_source_id)
+            if ds is None:
+                msg = "DataSource for the composition source scan config not found"
+                raise CollectionError(msg)
+            distinct = collect_distinct_user_series(
+                ds,
+                scan_config=scan_config,
+                user_id_column=user_id_column,
+                time_from=min(numerator),
+                time_to=max(numerator) + delta,
+                connect=_open_probed_adapter,
+            )
         values = evaluate_composition(composition, numerator=numerator, denominator=distinct)
 
     if not values:
@@ -2079,14 +1735,14 @@ def _collect_event_composition(
     """
     binding_error = event_composition_binding_error(definition)
     if binding_error is not None:
-        raise ScanError(binding_error)
+        raise CollectionError(binding_error)
     raw_composition = definition.composition
     if raw_composition is None:  # pragma: no cover - the guard above already raised
         # Unreachable, and kept anyway: the guard owns the rule so that
         # ``_event_composition_due`` can ask the same question, which leaves the
         # type checker unable to see the narrowing it used to get here.
         msg = "event_composition metric requires a composition"
-        raise ScanError(msg)
+        raise CollectionError(msg)
     composition = (
         raw_composition
         if isinstance(raw_composition, MetricComposition)
@@ -2111,7 +1767,7 @@ def _collect_event_composition(
     )
 
     config = definition.config or {}
-    user_id_column = _config_str(config, "user_id_column") or DEFAULT_USER_ID_COLUMN
+    user_id_column = config_str(config, "user_id_column") or DEFAULT_USER_ID_COLUMN
     stored_bounds_by_grid = _composition_stored_bounds_by_grid(
         session, metric_definition_id=definition.id
     )
@@ -2323,7 +1979,9 @@ def _run_fact_metrics_batch(
         if definition.interval is None:
             totals["metrics"] += 1
             totals["errors"] += 1
-            _stamp_metric_error(session, definition, ScanError("fact metric requires an interval"))
+            _stamp_metric_error(
+                session, definition, CollectionError("fact metric requires an interval")
+            )
             continue
         by_interval.setdefault(str(definition.interval), []).append(definition)
 

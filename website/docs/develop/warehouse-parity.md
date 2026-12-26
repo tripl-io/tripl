@@ -179,8 +179,8 @@ dialect default already agrees:
 `floor_to_bucket(value, code)` in `core/bucketing.py` is the definition all of them
 are measured against.
 
-The same origins govern the **window**, not only the bucket. `_floor_to_interval`
-/ `_ceil_to_interval` in `worker/tasks/metrics/_helpers.py` — which produce the
+The same origins govern the **window**, not only the bucket. `floor_to_interval`
+/ `ceil_to_interval` in `core/metrics/windows.py` — which produce the
 `[time_from, time_to)` bounds a collection or a replay hands the adapter, and the
 "latest complete interval" boundary `check_metrics_due` compares a scan against —
 bin on `floor_to_bucket`'s grid, weeks from `WEEK_ORIGIN` included. They used to

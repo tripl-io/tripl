@@ -75,7 +75,6 @@ from tripl.tests._fact_table_api import (
 )
 from tripl.tests._queued_jobs import api_queued
 from tripl.tests.conftest import TestSessionLocal
-from tripl.worker.tasks.metrics import metric_collect
 
 # ── Seeding helpers ──────────────────────────────────────────────────────────
 #
@@ -487,7 +486,9 @@ async def test_generated_sql_discloses_the_executed_limit_and_window(
     assert resp.status_code == 200, resp.text
     queries = resp.json()["queries"]
     assert queries, "expected at least one compiled statement"
-    executed_limit = metric_collect.METRIC_QUERY_ROW_LIMIT + 1
+    from tripl.core.metrics import fact_aggregation
+
+    executed_limit = fact_aggregation.METRIC_QUERY_ROW_LIMIT + 1
     for query in queries:
         assert f"LIMIT {executed_limit}" in query["sql"], query["sql"][-120:]
 
@@ -542,10 +543,14 @@ def test_fetch_limit_follows_a_patched_ceiling() -> None:
     ``monkeypatch.setattr(metric_collect, "METRIC_QUERY_ROW_LIMIT", n)``, which is
     what ``test_scans`` and ``test_metric_collector_column_guards`` already do.
     """
+    from tripl.core.metrics import fact_aggregation
+
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(metric_collect, "METRIC_QUERY_ROW_LIMIT", 7)
-        assert metric_collect.metric_query_fetch_limit() == 8
-    assert metric_collect.metric_query_fetch_limit() == metric_collect.METRIC_QUERY_ROW_LIMIT + 1
+        patch.setattr(fact_aggregation, "METRIC_QUERY_ROW_LIMIT", 7)
+        assert fact_aggregation.metric_query_fetch_limit() == 8
+    assert (
+        fact_aggregation.metric_query_fetch_limit() == fact_aggregation.METRIC_QUERY_ROW_LIMIT + 1
+    )
 
 
 # ── Project scoping of a metric's data source ────────────────────────────────

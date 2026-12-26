@@ -6,7 +6,6 @@ from httpx import AsyncClient
 from sqlalchemy import func, select
 
 import tripl.core.adapters.registry as adapter_registry
-import tripl.worker.tasks.metrics.metric_collect as mc
 from tripl.api.deps import get_current_user
 from tripl.core.adapters.measure_validator import SqlDialect
 from tripl.jobs.catalog import COLLECT_FACT_METRICS_BATCH, COLLECT_METRIC_DEFINITIONS
@@ -1542,9 +1541,8 @@ class TestMetricCollectionSchedule:
         would skip it for up to a full interval — and a "due now" that does not
         happen is the report that sends somebody digging through worker logs.
         """
-        from tripl.models.metric_definition import MetricDefinition
-        from tripl.worker.tasks.metrics.metric_collect import COLLECTION_STATUS_ERROR
-        from tripl.worker.tasks.metrics.schedule import metric_definition_cooldown_until
+        from tripl.core.collection_schedule import metric_definition_cooldown_until
+        from tripl.models.metric_definition import COLLECTION_STATUS_ERROR, MetricDefinition
 
         metric = await _create_sql_metric(
             client,
@@ -2529,12 +2527,17 @@ class TestFactPreview:
         assert resp.status_code == 200, resp.text
         assert resp.json()["error"] is None
 
+        from tripl.core.metrics.fact_conditions import (
+            operand_from_config,
+            resolve_fact_operand_query,
+        )
+
         async with TestSessionLocal() as session:
             fact_table = await session.get(FactTable, uuid.UUID(bound_fact_table["id"]))
             assert fact_table is not None
-            expected = mc._resolve_fact_operand_query(
+            expected = resolve_fact_operand_query(
                 fact_table,
-                mc._operand_from_config(operand),
+                operand_from_config(operand),
                 dialect=SqlDialect.clickhouse,
             )
         assert adapter.calls[0]["sql"] == expected

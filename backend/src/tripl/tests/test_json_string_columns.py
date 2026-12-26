@@ -28,6 +28,7 @@ from tripl.core.adapters.demo_memory import DemoMemoryAdapter
 from tripl.core.adapters.errors import WarehouseCapabilityError
 from tripl.core.adapters.postgres import PostgresAdapter
 from tripl.core.adapters.registry import set_adapter_factory
+from tripl.core.errors import CollectionError
 from tripl.core.json_string_columns import (
     MAX_JSON_STRING_COLUMNS,
     resolve_json_string_source,
@@ -50,7 +51,6 @@ from tripl.schemas.scan_config import (
 )
 from tripl.worker.tasks import scan as scan_tasks
 from tripl.worker.tasks import scan_dry_run as dry_run_tasks
-from tripl.worker.tasks._errors import ScanError
 from tripl.worker.utils.scan_preset import preset_scan_columns
 
 FROM = datetime(2026, 4, 1, tzinfo=UTC)
@@ -688,7 +688,7 @@ class TestScanOverText:
             preset=True,
             json_string_columns=[],
         )
-        with pytest.raises(ScanError, match="Parse as JSON"):
+        with pytest.raises(CollectionError, match="Parse as JSON"):
             scan_tasks.run_scan.run(str(config_id), str(job_id))
 
     def test_preset_columns_of_a_parsed_source(self) -> None:

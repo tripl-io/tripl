@@ -835,27 +835,17 @@ class TestScanConfigsCRUD:
     def test_user_facing_error_sanitizes_internals_but_keeps_curated_messages(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # Curated ScanError messages are user-actionable and surfaced verbatim,
-        # under the "Scan failed" prefix the UI matches on. The sanitiser adds it
-        # so no raise site has to remember to — before that, all
-        # sixty-odd curated messages reached the browser and were thrown away
-        # there, one layer past where an earlier fix had rescued them.
-        curated = scan_tasks.ScanError(
+        from tripl.core.errors import CollectionError
+        from tripl.core.metrics import fact_aggregation
+
+        curated = CollectionError(
             "The scan query reached the configured row limit (60000); increase scan_row_limit"
         )
         assert scan_tasks.user_facing_error(curated) == f"Scan failed: {curated}"
 
-        # The metrics row-limit guards are the real producers of that shape, and
-        # they must raise ScanError — as bare ValueErrors their (already
-        # user-written) text was thrown away and replaced by the generic internal
-        # -error line, which is why a real failing scan told the operator nothing.
-        # Exercise the guard itself rather than a hand-written
-        # string so a regression to ValueError fails here.
-        from tripl.worker.tasks.metrics import metric_collect
-
-        monkeypatch.setattr(metric_collect, "METRIC_QUERY_ROW_LIMIT", 2)
-        with pytest.raises(scan_tasks.ScanError) as excinfo:
-            metric_collect._reject_truncated_rows([1, 2, 3], what="Fact metric aggregate")
+        monkeypatch.setattr(fact_aggregation, "METRIC_QUERY_ROW_LIMIT", 2)
+        with pytest.raises(CollectionError) as excinfo:
+            fact_aggregation.reject_truncated_rows([1, 2, 3], what="Fact metric aggregate")
         row_limit_message = scan_tasks.user_facing_error(excinfo.value)
         assert row_limit_message == f"Scan failed: {excinfo.value}"
         assert "Fact metric aggregate reached the metric query row limit (2)" in row_limit_message
@@ -914,10 +904,11 @@ class TestScanConfigsCRUD:
         of every ``ScanError`` in this repository until recently, which is why
         this asserts the property rather than four specific strings.
         """
+        from tripl.core.errors import CollectionError
         from tripl.core.name_template import NameFormatError
 
         for exc in (
-            scan_tasks.ScanError("the scan config has no event group rules"),
+            CollectionError("the scan config has no event group rules"),
             NameFormatError("Scan failed: the event name format references unknown keys: action"),
             TimeoutError("HTTPConnectionPool(host='wh.internal', port=8123): Read timed out"),
             ConnectionError("clickhouse-connect: Connection refused to 10.0.0.4:9000"),
@@ -937,12 +928,12 @@ class TestScanConfigsCRUD:
         import ``worker``. Doubling the prefix there would silently spend 13
         characters of a budget that was computed without them.
         """
-        already = scan_tasks.ScanError("Scan failed: the event name format references unknown keys")
+        from tripl.core.errors import CollectionError
+
+        already = CollectionError("Scan failed: the event name format references unknown keys")
         assert scan_tasks.user_facing_error(already) == str(already)
 
-        # Capped AFTER prefixing: the cap bounds what a UI row renders, and that
-        # is the final string rather than the body it was assembled from.
-        assert len(scan_tasks.user_facing_error(scan_tasks.ScanError("x" * 600))) == (
+        assert len(scan_tasks.user_facing_error(CollectionError("x" * 600))) == (
             task_errors._MAX_CURATED_LEN
         )
 
@@ -1319,9 +1310,9 @@ class TestScanConfigsCRUD:
         assert surviving == {"plan"}
 
     def test_scan_error_and_user_facing_error_are_shared_from_errors_module(self) -> None:
-        # scan.py re-exports the canonical implementations from worker.tasks._errors
-        # so the metrics task sanitises with identical logic.
-        assert scan_tasks.ScanError is task_errors.ScanError
+        from tripl.core.errors import CollectionError
+
+        assert CollectionError in task_errors._CURATED_ERRORS
         assert scan_tasks.user_facing_error is task_errors.user_facing_error
 
 

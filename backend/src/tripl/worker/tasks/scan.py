@@ -26,8 +26,10 @@ from tripl.core.analyzers.cardinality import (
 from tripl.core.analyzers.event_generator import GenerationResult, generate_events
 from tripl.core.analyzers.event_plan import breakdown_row_count
 from tripl.core.analyzers.preview import build_json_paths_payload, build_preview_payload
+from tripl.core.errors import CollectionError
 from tripl.core.json_string_columns import scan_source_query
 from tripl.core.plan_scope import main_branch_id
+from tripl.core.scan_naming import scan_group_column
 from tripl.core.scan_setup_preset import is_event_properties_preset
 from tripl.jobs.catalog import APPLY_EVENT_GROUPS, PREVIEW_SCAN_CONFIG_ASYNC, RUN_SCAN
 from tripl.jobs.db import _get_sync_session
@@ -43,7 +45,7 @@ from tripl.services import app_settings_service
 from tripl.worker.db import _build_adapter
 from tripl.worker.registry import worker_task
 from tripl.worker.search_reindex import reindex_main_branch_from_worker
-from tripl.worker.tasks._errors import NO_EVENT_NAMING_MSG, ScanError, user_facing_error
+from tripl.worker.tasks._errors import NO_EVENT_NAMING_MSG, user_facing_error
 from tripl.worker.tasks._job_runs import (
     commit_unless_cancelled,
     mark_running,
@@ -54,15 +56,12 @@ from tripl.worker.tasks._job_runs import (
 from tripl.worker.utils.event_types import ensure_event_type_with_fields
 from tripl.worker.utils.query_windows import TimeWindow, resolve_lookback_window
 from tripl.worker.utils.reserved_columns import reserved_catalog_columns
-from tripl.worker.utils.scan_naming import scan_group_column
 from tripl.worker.utils.scan_preset import ensure_preset_event_type, preset_scan_columns
 from tripl.worker.variable_sweep import retire_unused_variables, retired_details_line
 
 logger = logging.getLogger(__name__)
 
-# ``ScanError`` and ``user_facing_error`` live in ``_errors`` so the metrics
-# task can sanitise its user-facing fields with the same logic.
-__all__ = ["ScanError", "user_facing_error"]
+__all__ = ["user_facing_error"]
 
 
 def _task_id(task: object) -> str | None:
@@ -217,7 +216,7 @@ def _scan_catalog(session: Session, config: ScanConfig, job: ScanJob) -> dict[st
                     "The scan query reached the configured row limit "
                     f"({scan_row_limit}); increase scan_row_limit to avoid partial generation"
                 )
-                raise ScanError(msg)
+                raise CollectionError(msg)
 
             event_type = session.get(EventType, event_type_id)
             if event_type is None:
@@ -244,7 +243,7 @@ def _scan_catalog(session: Session, config: ScanConfig, job: ScanJob) -> dict[st
             scan_rows_processed = len(analysis.rows)
             catalog_rows_scanned = _warehouse_rows([analysis])
         else:
-            raise ScanError(NO_EVENT_NAMING_MSG)
+            raise CollectionError(NO_EVENT_NAMING_MSG)
 
         # A true undo on a stop because neither ``generate_events`` nor
         # ``merge_existing_events_for_group_rules`` commits internally. A
@@ -361,7 +360,7 @@ def _scan_with_grouping(
             "Grouped scan query reached configured row limit "
             f"({row_limit}); increase scan_row_limit to avoid partial generation"
         )
-        raise ScanError(msg)
+        raise CollectionError(msg)
     logger.info(f"Grouped scan: {len(group_values)} groups found for {col_name!r}")
     scan_rows_processed = sum(len(analysis.rows) for analysis in grouped_results.values())
     catalog_rows_scanned = _warehouse_rows(grouped_results.values())
@@ -456,7 +455,7 @@ def apply_event_groups(self: object, scan_config_id: str, job_id: str) -> dict[s
 def _apply_groups(session: Session, config: ScanConfig, job: ScanJob) -> dict[str, object]:
     if not config.event_group_rules:
         msg = "The scan config has no event group rules"
-        raise ScanError(msg)
+        raise CollectionError(msg)
 
     mark_running(session, job)
 

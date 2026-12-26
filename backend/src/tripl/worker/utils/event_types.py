@@ -24,17 +24,10 @@ from sqlalchemy.orm import Session
 from tripl.core.adapters.base import ColumnInfo
 from tripl.core.analyzers._event_generator_lock import lock_project_catalog
 from tripl.core.analyzers.cardinality import _is_json_type
+from tripl.core.errors import CollectionError
 from tripl.core.plan_scope import main_branch_id
 from tripl.models.event_type import EventType
 from tripl.models.field_definition import FieldDefinition
-
-# ``worker.tasks._errors`` is a LEAF: it imports ``core.name_template`` and
-# nothing else, and ``worker/tasks/__init__.py`` is empty, so naming it here
-# imports no task module and the reasoning in the docstring above still holds.
-# The import earns its place — a plain ``ValueError`` is scrubbed to "Scan
-# failed due to an internal error." by ``user_facing_error``, which is exactly
-# the message this guard exists to replace.
-from tripl.worker.tasks._errors import ScanError
 
 logger = logging.getLogger(__name__)
 
@@ -125,7 +118,7 @@ def ensure_event_type_with_fields(
     # operator reads it there first instead of finding out from a failed job.
     rejection = event_type_name_rejection(et_name)
     if rejection is not None:
-        raise ScanError(rejection)
+        raise CollectionError(rejection)
     # Before the first shared insert; see ``lock_project_catalog``.
     lock_project_catalog(session, project_id)
 

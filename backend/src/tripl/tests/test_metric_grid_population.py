@@ -25,6 +25,7 @@ from httpx import AsyncClient
 from sqlalchemy import select, update
 from sqlalchemy.dialects import sqlite
 
+from tripl.core.errors import CollectionError
 from tripl.metric_grid import MetricGrid, grid_population_filter
 from tripl.models.anomaly_scope_override import AnomalyScopeOverride
 from tripl.models.domain_enums import MetricScopeType
@@ -48,7 +49,6 @@ from tripl.tests._metric_series import data_source as data_source
 from tripl.tests._metric_series import project as project
 from tripl.tests._plan_branches import _create_branch, _seed_plan
 from tripl.tests.conftest import TestSessionLocal
-from tripl.worker.tasks._errors import ScanError
 from tripl.worker.tasks.metrics import detect as metrics_detect
 from tripl.worker.tasks.metrics.metric_collect import _FactBatchContext
 
@@ -326,7 +326,7 @@ class TestFactBatchCacheScope:
         context.scoped.add((data_source_id, project_b))
         context.scoped.add((data_source_id, project_a))
 
-        with pytest.raises(ScanError, match="does not belong"):
+        with pytest.raises(CollectionError, match="does not belong"):
             context.resolve(fact_table.id, project_id=project_b)
 
         # The owning project still hits the cache.

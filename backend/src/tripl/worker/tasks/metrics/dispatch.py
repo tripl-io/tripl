@@ -44,7 +44,7 @@ from tripl.services.alerting.candidates import (
     load_drift_candidates,
 )
 from tripl.services.alerting.guards import SILENCING_INBOX_STATUSES
-from tripl.worker.tasks.alerts_pagerduty import queue_pagerduty_resolves
+from tripl.services.alerting.send_queue import queue_pagerduty_resolves
 from tripl.worker.tasks.metrics.alert_payload import (
     _build_attribution_lines,
     _build_delivery_snapshot,

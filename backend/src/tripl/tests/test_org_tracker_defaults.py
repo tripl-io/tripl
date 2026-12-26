@@ -39,6 +39,8 @@ from tripl.services.org_tracker_defaults_service import (
     effective_jira,
     effective_linear,
     inherited_fields,
+    resolve_jira_config,
+    resolve_linear_config,
 )
 from tripl.tests._org_settings import _move_to_org, _new_client, _register
 from tripl.tests._tenancy import use_multi_tenant
@@ -149,8 +151,8 @@ def test_linear_key_and_team_fall_back_independently() -> None:
 
 def test_no_defaults_is_the_project_alone() -> None:
     """An empty project config with no organization defaults stays incomplete."""
-    assert impl_tasks._resolve_jira_config(_config(), NO_DEFAULTS) is None
-    assert impl_tasks._resolve_linear_config(_config(tracker_type="linear")) is None
+    assert resolve_jira_config(_config(), NO_DEFAULTS) is None
+    assert resolve_linear_config(_config(tracker_type="linear")) is None
 
 
 def _public_dns(monkeypatch: pytest.MonkeyPatch, address: str = "93.184.216.34") -> None:
@@ -162,14 +164,14 @@ def _public_dns(monkeypatch: pytest.MonkeyPatch, address: str = "93.184.216.34")
 
 def test_the_worker_resolves_with_the_org_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     _public_dns(monkeypatch)
-    assert impl_tasks._resolve_jira_config(_config(), ORG_DEFAULTS) == (
+    assert resolve_jira_config(_config(), ORG_DEFAULTS) == (
         "https://alpha.atlassian.net",
         "bot@alpha.example.com",
         "org-jira-token",
         "ALPHA",
         "Task",
     )
-    assert impl_tasks._resolve_linear_config(_config(tracker_type="linear"), ORG_DEFAULTS) == (
+    assert resolve_linear_config(_config(tracker_type="linear"), ORG_DEFAULTS) == (
         "lin_org_key",
         "team-alpha",
     )
@@ -177,7 +179,7 @@ def test_the_worker_resolves_with_the_org_defaults(monkeypatch: pytest.MonkeyPat
 
 def test_a_private_org_site_is_refused_at_use(monkeypatch: pytest.MonkeyPatch) -> None:
     _public_dns(monkeypatch, "10.1.2.3")
-    assert impl_tasks._resolve_jira_config(_config(), ORG_DEFAULTS) is None
+    assert resolve_jira_config(_config(), ORG_DEFAULTS) is None
 
 
 # ── the ticket worker ───────────────────────────────────────────────────────

@@ -41,9 +41,8 @@ from tripl.services.alerting.candidates import (
     load_schema_drift_candidates,
     load_variable_value_drift_candidates,
 )
-from tripl.services.alerting_rendering import render_firing_item
+from tripl.services.alerting_rendering import build_items_text, render_firing_item
 from tripl.tests._import_graph import read_imports
-from tripl.worker.tasks.alerts_messages import _build_items_text
 from tripl.worker.tasks.metrics.signals import live_candidate_rows
 
 _NOW = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
@@ -358,7 +357,7 @@ def test_every_item_variable_previews_as_it_is_sent(scope_type: str, message_for
         message_format=message_format,
         items_template=template,
     )
-    sent = _build_items_text(
+    sent = build_items_text(
         [AlertDeliveryItem(id=uuid.uuid4(), delivery_id=uuid.uuid4(), **shared)],
         message_format=message_format,
         items_template=template,

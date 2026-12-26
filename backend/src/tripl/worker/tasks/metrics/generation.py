@@ -15,7 +15,6 @@ import re
 import uuid
 from collections.abc import Collection
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
 from typing import cast
 
 from sqlalchemy import select
@@ -31,9 +30,9 @@ from tripl.core.analyzers._json_object_properties import is_object_property
 from tripl.core.analyzers.cardinality import _is_json_type
 from tripl.core.analyzers.event_generator import GenerationResult
 from tripl.core.analyzers.event_plan import event_name_format_columns
-from tripl.core.intervals import get_interval
 from tripl.core.name_template import VARIABLE_TOKEN_PATTERN
 from tripl.core.plan_scope import main_branch_id
+from tripl.core.scan_naming import scan_group_column
 from tripl.json_paths import format_json_path_value
 from tripl.models.event import Event
 from tripl.models.event_metric import EventMetric
@@ -44,7 +43,6 @@ from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.models.variable import Variable
 from tripl.models.variable_value import VariableValue, VariableValueKind
 from tripl.worker.tasks.metrics.metric_rows import _get_scan_json_value_path_map
-from tripl.worker.utils.scan_naming import scan_group_column
 
 logger = logging.getLogger(__name__)
 
@@ -57,44 +55,6 @@ _JSON_PATH_PART_PATTERN = re.compile(r"\A[a-zA-Z_][a-zA-Z0-9_]*\Z")
 # this bound exists only so a malformed or future-version payload at the head
 # of that list cannot cost the caller a good snapshot sitting one row behind it.
 _SNAPSHOT_JOB_SCAN_LIMIT = 5
-
-
-def _iter_window_chunks(
-    time_from: datetime,
-    time_to: datetime,
-    *,
-    interval_delta: timedelta,
-    chunk_interval_code: str | None,
-) -> list[tuple[datetime, datetime]]:
-    """Split ``[time_from, time_to)`` into interval-aligned sub-windows.
-
-    Each chunk spans ``chunk_interval_code`` worth of wall-clock, rounded down to
-    a whole number of buckets (never below one bucket). This bounds the per-query
-    range so a long replay runs several queries instead of one that times out.
-    ``chunk_interval_code`` of ``None`` keeps the legacy single-query behavior.
-    Boundaries stay interval-aligned because ``time_from``/``time_to`` come from
-    ``_floor_to_interval``/``_ceil_to_interval`` — which bin on
-    ``core.bucketing.floor_to_bucket``'s grid, weeks from Monday included — and
-    the step is a whole multiple of the interval, so no bucket is ever split
-    across two chunks. That last claim only became true once the window helpers
-    stopped anchoring weeks at 2000-01-01, a Saturday: a
-    Saturday-bounded weekly replay wrote a full Monday bucket from one chunk and
-    then overwrote it with the two-day tail from the next.
-    """
-    if chunk_interval_code is None or time_from >= time_to:
-        return [(time_from, time_to)]
-
-    chunk_delta = get_interval(chunk_interval_code).delta
-    buckets_per_chunk = max(1, int(chunk_delta // interval_delta))
-    step = interval_delta * buckets_per_chunk
-
-    chunks: list[tuple[datetime, datetime]] = []
-    cursor = time_from
-    while cursor < time_to:
-        chunk_to = min(cursor + step, time_to)
-        chunks.append((cursor, chunk_to))
-        cursor = chunk_to
-    return chunks
 
 
 def _field_template(values: list[str]) -> str | None:

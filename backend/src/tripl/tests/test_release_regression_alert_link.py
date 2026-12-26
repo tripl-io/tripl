@@ -43,8 +43,8 @@ from tripl.alert_templates import (
 )
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.domain_enums import MetricScopeType
+from tripl.services.alerting_rendering import build_item_template_context
 from tripl.worker.tasks.alerts_messages import (
-    _build_item_template_context,
     telegram_message_length,
 )
 from tripl.worker.tasks.metrics.urls import _build_alert_audit_url
@@ -121,7 +121,7 @@ def _full_item(item: AlertDeliveryItem) -> AlertDeliveryItem:
 def _render(item: AlertDeliveryItem, message_format: str = "plain") -> str:
     return render_alert_template(
         get_default_items_template(message_format),
-        _build_item_template_context(item, message_format=message_format),
+        build_item_template_context(item, message_format=message_format),
     )
 
 
@@ -270,7 +270,7 @@ def test_an_eight_item_delivery_stays_within_two_telegram_messages(
     items_text = "\n".join(_render(item, message_format).rstrip() for item in items)
     message = render_alert_template(
         get_default_message_template(message_format),
-        _build_item_template_context(items[0], message_format=message_format),
+        build_item_template_context(items[0], message_format=message_format),
     )
     body = message + items_text
     assert telegram_message_length(body) < 2 * 4096 - 1024

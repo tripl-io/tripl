@@ -19,6 +19,7 @@ from tripl.core.analyzers.event_plan import RowNaming, name_row
 from tripl.core.bucketing import stored_bucket, to_utc
 from tripl.core.bulk_rows import Excluded, delete_keys, upsert
 from tripl.core.json_string_columns import scan_source_query
+from tripl.core.scan_naming import group_column_index
 from tripl.json_paths import (
     MAX_PROPERTY_FIELDS,
     group_json_value_paths,
@@ -36,7 +37,6 @@ from tripl.models.metric_value_breakdown import MetricValueBreakdown
 from tripl.models.scan_config import ScanConfig
 from tripl.models.shadow_event_candidate import SHADOW_STATUS_NEW, ShadowEventCandidate
 from tripl.worker.tasks.metrics._helpers import MAX_BREAKDOWN_VALUE_LENGTH
-from tripl.worker.utils.scan_naming import group_column_index
 
 logger = logging.getLogger(__name__)
 

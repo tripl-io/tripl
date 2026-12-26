@@ -21,6 +21,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 
 from tripl.core.bucketing import to_utc
+from tripl.core.collection_schedule import METRIC_DEFINITION_DISPATCH_ADVISORY_LOCK_KEY
 from tripl.models.audit_log import AuditLog
 from tripl.models.event_metric import EventMetric
 from tripl.models.metric_definition import MetricDefinition
@@ -34,10 +35,7 @@ from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks import demo_runtime
 from tripl.worker.tasks.alert_flush import _ALERT_FLUSH_ADVISORY_LOCK_KEY
 from tripl.worker.tasks.metrics.freshness_sweep import _FRESHNESS_SWEEP_ADVISORY_LOCK_KEY
-from tripl.worker.tasks.metrics.schedule import (
-    _DISPATCH_ADVISORY_LOCK_KEY,
-    _METRIC_DEFINITION_DISPATCH_ADVISORY_LOCK_KEY,
-)
+from tripl.worker.tasks.metrics.schedule import _DISPATCH_ADVISORY_LOCK_KEY
 
 _OPEN_BRANCH = "feature/checkout-funnel"
 
@@ -45,7 +43,7 @@ _OPEN_BRANCH = "feature/checkout-funnel"
 def test_the_prune_lock_key_is_its_own() -> None:
     keys = {
         _DISPATCH_ADVISORY_LOCK_KEY,
-        _METRIC_DEFINITION_DISPATCH_ADVISORY_LOCK_KEY,
+        METRIC_DEFINITION_DISPATCH_ADVISORY_LOCK_KEY,
         _ALERT_FLUSH_ADVISORY_LOCK_KEY,
         _FRESHNESS_SWEEP_ADVISORY_LOCK_KEY,
         demo_runtime._PRUNE_DEMOS_ADVISORY_LOCK_KEY,

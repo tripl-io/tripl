@@ -22,7 +22,16 @@ from tripl.core.adapters.measure_validator import (
 )
 from tripl.core.bucketing import floor_to_bucket, to_utc
 from tripl.core.collection_progress import collection_progress_to
+from tripl.core.collection_schedule import (
+    METRIC_DEFINITION_DISPATCH_ADVISORY_LOCK_KEY,
+    metric_collection_in_progress,
+    metric_definition_cooldown_until,
+)
 from tripl.core.intervals import get_interval
+from tripl.core.metrics.windows import (
+    DEFAULT_COLLECTION_BUCKETS,
+    compute_manual_collect_window,
+)
 from tripl.jobs.catalog import COLLECT_FACT_METRICS_BATCH, COLLECT_METRIC_DEFINITIONS
 from tripl.jobs.queue import enqueue_now
 from tripl.metric_grid import MetricGrid, grid_population_filter, metric_grid_stmt, metric_grids
@@ -33,7 +42,7 @@ from tripl.models.event import Event
 from tripl.models.event_type import EventType
 from tripl.models.fact_table import FactTable
 from tripl.models.metric_anomaly import MetricAnomaly
-from tripl.models.metric_definition import MetricDefinition
+from tripl.models.metric_definition import COLLECTION_STATUS_RUNNING, MetricDefinition
 from tripl.models.metric_value import MetricValue
 from tripl.models.metric_value_breakdown import MetricValueBreakdown
 from tripl.schemas.event_metric import MetricSignalResponse
@@ -949,15 +958,6 @@ def _collection_schedule(
     delta = get_interval(interval_code).delta
     moment = to_utc(now)
 
-    # A metric in the error state is not dispatched until its cooldown expires,
-    # however far behind its watermark has fallen. Asking the scheduler rather
-    # than reproducing its rule: this function used to answer from the watermark
-    # alone, so the drilldown said "due now" for a metric the dispatcher would
-    # skip for up to a full interval. Imported lazily, like the two
-    # other scheduler reads in this module, to keep the request path out of the
-    # worker import graph.
-    from tripl.worker.tasks.metrics.schedule import metric_definition_cooldown_until
-
     cooldown_until = metric_definition_cooldown_until(metric, now=moment)
     if cooldown_until is not None:
         return cooldown_until, False
@@ -1400,22 +1400,6 @@ async def update_metric_definition(
     metric_id: uuid.UUID,
     data: MetricDefinitionUpdate,
 ) -> MetricDefinition:
-    # Imported lazily, like this module's other scheduler reads, to keep the
-    # request path out of the worker import graph.
-    from tripl.worker.tasks.metrics.schedule import _metric_collection_in_progress
-
-    # A definition edit does the same read/check/write the dispatcher does —
-    # read ``last_collection_status``, decide nothing is running, then write
-    # (here: delete the series and reset the marker). Unlocked, a scheduler tick could
-    # stamp ``running`` and dispatch in the window between this read and the
-    # commit at the bottom, and the clear would then wipe the marker the tick
-    # just wrote and race the worker writing old-definition buckets.
-    # So this takes the SAME advisory-lock key
-    # ``trigger_metric_collection`` and the scheduler use, and for the same reason;
-    # the transaction-scoped lock is released by the commit below, which is the
-    # write it has to cover. It MUST precede every ORM read in this transaction.
-    # A presentation-only PATCH clears nothing and takes no lock, so a colour or
-    # status edit still lands mid-tick.
     if data.definition is not None and not await _try_acquire_metric_dispatch_transaction_lock(
         session
     ):
@@ -1427,7 +1411,7 @@ async def update_metric_definition(
     # bump ``updated_at`` (``onupdate``), which is the timestamp the staleness
     # half of the guard reads — a crashed run's dead ``running`` marker would
     # then look freshly alive and block the very edit that replaces it.
-    collection_running = _metric_collection_in_progress(metric, now=datetime.now(UTC))
+    collection_running = metric_collection_in_progress(metric, now=datetime.now(UTC))
     # Presentation/lifecycle/dimension/monitoring fields: only the ones the client
     # explicitly sent. ``definition`` is applied separately below; ``name`` has no
     # update field and so can never be touched here.
@@ -1612,13 +1596,6 @@ async def effective_manual_window(
     in between can still move it by an interval or two. That residual is not the
     same thing as the structural 28-vs-210 gap this closes.
     """
-    # Function-local for the reason every worker import in this module is:
-    # keeping the worker stack out of the request path's import graph.
-    from tripl.worker.tasks.metrics.metric_collect import (
-        DEFAULT_COLLECTION_BUCKETS,
-        compute_manual_collect_window,
-    )
-
     manual_from, manual_to = compute_manual_collect_window(interval_code)
     if not definitions:
         return manual_from, manual_to
@@ -1728,13 +1705,9 @@ async def _try_acquire_metric_dispatch_transaction_lock(session: AsyncSession) -
     if bind.dialect.name != "postgresql":
         return True
 
-    from tripl.worker.tasks.metrics.schedule import (
-        _METRIC_DEFINITION_DISPATCH_ADVISORY_LOCK_KEY,
-    )
-
     acquired = await session.scalar(
         text("SELECT pg_try_advisory_xact_lock(:key)"),
-        {"key": _METRIC_DEFINITION_DISPATCH_ADVISORY_LOCK_KEY},
+        {"key": METRIC_DEFINITION_DISPATCH_ADVISORY_LOCK_KEY},
     )
     return bool(acquired)
 
@@ -1755,13 +1728,6 @@ async def trigger_metric_collection(
     has never stored a value for. Collection is idempotent (window-delete then
     upsert), so re-triggering never duplicates rows.
     """
-    # Imported here to avoid importing the worker stack at module load.
-    from tripl.worker.tasks.metrics.metric_collect import (
-        COLLECTION_STATUS_RUNNING,
-        compute_manual_collect_window,
-    )
-    from tripl.worker.tasks.metrics.schedule import _metric_collection_in_progress
-
     # This MUST precede every ORM read in the manual dispatch transaction. The
     # scheduler uses the same advisory-lock key, closing the read/check/write
     # race between a manual click and a scheduler tick.
@@ -1785,7 +1751,7 @@ async def trigger_metric_collection(
     )
 
     if any(
-        _metric_collection_in_progress(definition, now=datetime.now(UTC))
+        metric_collection_in_progress(definition, now=datetime.now(UTC))
         for definition in collection_group
     ):
         # Release the transaction lock immediately; nothing has been changed.

@@ -41,6 +41,7 @@ from tripl.core.adapters.base import ColumnInfo
 from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.analyzers.cardinality import BreakdownAnalysis, CardinalityResult
 from tripl.core.analyzers.event_generator import GenerationResult
+from tripl.core.errors import CollectionError
 from tripl.models.data_source import DataSource
 from tripl.models.event import Event
 from tripl.models.event_metric_breakdown import EventMetricBreakdown
@@ -53,7 +54,7 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.services import scan_service
 from tripl.worker.tasks import scan as scan_tasks
-from tripl.worker.tasks._errors import ScanError, user_facing_error
+from tripl.worker.tasks._errors import user_facing_error
 from tripl.worker.tasks.metrics.regression import _recalculate_release_regressions
 from tripl.worker.tasks.scan_dry_run import _MAX_REFUSAL_ERRORS, build_dry_run_payload
 from tripl.worker.utils.event_types import (
@@ -1011,7 +1012,7 @@ def test_auto_created_event_type_refuses_a_blank_name(
         project_id, _config = _grouped_config(session)
 
         for blank in ("", "   ", "\t\n"):
-            with pytest.raises(ScanError) as excinfo:
+            with pytest.raises(CollectionError) as excinfo:
                 ensure_event_type_with_fields(
                     session, project_id, blank, _GROUP_COLUMNS, {"screen"}
                 )
@@ -1048,7 +1049,7 @@ def test_auto_created_event_type_refuses_a_name_longer_than_the_column(
     with sync_session_factory() as session:
         project_id, _config = _grouped_config(session)
 
-        with pytest.raises(ScanError) as excinfo:
+        with pytest.raises(CollectionError) as excinfo:
             ensure_event_type_with_fields(
                 session, project_id, _TOO_LONG, _GROUP_COLUMNS, {"screen"}
             )
@@ -1105,7 +1106,7 @@ def test_a_refused_name_is_never_reshaped_into_the_catalog(
         project_id, _config = _grouped_config(session)
 
         for value in (f"{shared}-one", f"{shared}-two"):
-            with pytest.raises(ScanError):
+            with pytest.raises(CollectionError):
                 ensure_event_type_with_fields(
                     session, project_id, value, _GROUP_COLUMNS, {"screen"}
                 )
@@ -1151,7 +1152,7 @@ def test_manual_grouped_run_refuses_an_unusable_group_value(
             lambda *a, **k: (["home", ""], {"home": analysis, "": analysis}),
         )
 
-        with pytest.raises(ScanError) as excinfo:
+        with pytest.raises(CollectionError) as excinfo:
             scan_tasks._scan_with_grouping(
                 session,
                 project_id,
@@ -1215,7 +1216,7 @@ def test_dry_run_promises_only_the_group_values_a_run_would_accept(
         # Group order is the same on both sides, so the run raises on the FIRST
         # refused value — and the sentence it persists is the one the preview
         # already showed, word for word.
-        with pytest.raises(ScanError) as excinfo:
+        with pytest.raises(CollectionError) as excinfo:
             ensure_event_type_with_fields(session, project_id, "", _GROUP_COLUMNS, {"screen"})
         assert payload["errors"][0] == str(excinfo.value)
 

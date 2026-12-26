@@ -18,11 +18,11 @@ import pytest
 import tripl
 from tripl.core.analyzers.attribution import release_line
 from tripl.core.bucketing import optional_to_utc
+from tripl.core.metrics.windows import parse_task_datetime
 from tripl.models.alert_rule import AlertRule
 from tripl.schemas.scan_config import ScanMetricsReplayRequest
 from tripl.schemas.time_guards import require_future_instant
 from tripl.worker.tasks.alert_owner_notify import _rule_is_muted
-from tripl.worker.tasks.metrics._helpers import _parse_task_datetime
 
 PLUS_TWO = timezone(timedelta(hours=2))
 TEN_UTC = datetime(2026, 9, 1, 10, tzinfo=UTC)
@@ -39,11 +39,11 @@ def test_optional_to_utc_passes_none_through_and_normalizes_the_rest() -> None:
 
 def test_a_task_datetime_parses_to_utc_whatever_its_offset() -> None:
     for text in ("2026-09-01T10:00:00Z", "2026-09-01T12:00:00+02:00", "2026-09-01T10:00:00"):
-        parsed = _parse_task_datetime(text)
+        parsed = parse_task_datetime(text)
         assert parsed == TEN_UTC
         assert parsed.tzinfo is UTC
     with pytest.raises(ValueError):
-        _parse_task_datetime("not a time")
+        parse_task_datetime("not a time")
 
 
 def test_a_replay_window_arrives_in_utc() -> None:

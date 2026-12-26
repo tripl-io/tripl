@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.config import settings
 from tripl.core.bucketing import to_utc
+from tripl.core.metrics.windows import iter_window_chunks
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.project import Project
 from tripl.models.schema_drift import SchemaDrift
@@ -33,7 +34,6 @@ from tripl.services import demo_history_service, demo_service
 from tripl.services.demo import noise, pipeline
 from tripl.services.demo.context import DemoContext
 from tripl.tests.conftest import TestSessionLocal
-from tripl.worker.tasks.metrics.generation import _iter_window_chunks
 
 
 @pytest.fixture
@@ -179,7 +179,7 @@ def test_a_fill_job_replays_one_chunk(monkeypatch: pytest.MonkeyPatch) -> None:
     for hour in range(0, 24 * 7, 5):
         now = datetime(2026, 10, 12, tzinfo=UTC) + timedelta(hours=hour)
         for start, end in pipeline.fill_windows(now):
-            chunks = _iter_window_chunks(
+            chunks = iter_window_chunks(
                 start, end, interval_delta=timedelta(hours=1), chunk_interval_code="1d"
             )
             assert chunks == [(start, end)]

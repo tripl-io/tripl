@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.analyzers.event_generator import GenerationResult
+from tripl.core.errors import CollectionError
 from tripl.jobs.catalog import COLLECT_METRICS
 from tripl.models.distribution_drift import DistributionDrift
 from tripl.models.event import Event
@@ -21,7 +22,7 @@ from tripl.services.source_freshness import DEFAULT_SETTLING
 from tripl.tests._fake_warehouse import FakeWarehouse
 from tripl.tests._metrics_world import _create_scan_config
 from tripl.tests._metrics_world import source_never_late as source_never_late
-from tripl.worker.tasks._errors import ScanError, user_facing_error
+from tripl.worker.tasks._errors import user_facing_error
 from tripl.worker.tasks.metrics import catalog_sync as metrics_catalog_sync
 from tripl.worker.tasks.metrics import chunk_processing as metrics_chunk_processing
 from tripl.worker.tasks.metrics import tasks as metrics
@@ -1078,7 +1079,9 @@ def test_collect_metrics_fails_when_query_exceeds_row_limit(
 
     monkeypatch.setattr(metrics_catalog_sync, "generate_events", fake_generate_events)
 
-    with pytest.raises(ScanError, match="Metrics query reached configured row limit") as excinfo:
+    with pytest.raises(
+        CollectionError, match="Metrics query reached configured row limit"
+    ) as excinfo:
         metrics.collect_metrics.run(config_id, job_id)
 
     [counts_call] = adapter.calls_to("get_time_bucketed_counts")

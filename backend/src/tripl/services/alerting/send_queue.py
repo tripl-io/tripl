@@ -10,17 +10,24 @@ from __future__ import annotations
 import uuid
 from collections.abc import Collection, Iterable, Sequence
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from tripl.core.bucketing import to_utc
 from tripl.core.id_chunks import chunked
-from tripl.jobs.catalog import SEND_ALERT_DELIVERY, SEND_ALERT_DIGEST
+from tripl.jobs.catalog import (
+    RESOLVE_PAGERDUTY_INCIDENTS,
+    SEND_ALERT_DELIVERY,
+    SEND_ALERT_DIGEST,
+)
 from tripl.jobs.queue import enqueue_in_tx, enqueue_in_tx_sync
 from tripl.models.alert_delivery import AlertDelivery
+from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestinationType
+from tripl.models.project import Project
 from tripl.models.worker_queue import JOB_STATUS_QUEUED, JOB_STATUS_RUNNING, WorkerJob
 
 # How long an attempt holds its delivery, and how long a `pending` delivery
@@ -98,3 +105,53 @@ def with_live_job(session: Session, deliveries: Iterable[AlertDelivery]) -> Coll
             )
         )
     return {delivery_id for delivery_id, own in keys.items() if own & live}
+
+
+def _pagerduty_triggered_here(project_id: uuid.UUID, group_ids: Iterable[uuid.UUID]) -> Any:
+    """EXISTS: a PagerDuty delivery of this project carries one of these correlation groups."""
+    return select(
+        exists()
+        .where(
+            AlertDeliveryItem.delivery_id == AlertDelivery.id,
+            AlertDeliveryItem.correlation_group_id.in_(list(group_ids)),
+            AlertDelivery.project_id == project_id,
+            AlertDelivery.channel == AlertDestinationType.pagerduty.value,
+        )
+        .correlate(None)
+    )
+
+
+def queue_pagerduty_resolves(
+    session: Session, project_id: uuid.UUID, group_ids: Iterable[uuid.UUID]
+) -> None:
+    """Sync (worker) side: resolve these PagerDuty incidents atomically with this transaction."""
+    ids = sorted(set(group_ids), key=str)
+    if not ids or not session.execute(_pagerduty_triggered_here(project_id, ids)).scalar():
+        return
+    org_id = session.scalar(select(Project.organization_id).where(Project.id == project_id))
+    with session.begin_nested():
+        enqueue_in_tx_sync(
+            session,
+            RESOLVE_PAGERDUTY_INCIDENTS,
+            str(project_id),
+            [str(group_id) for group_id in ids],
+            organization_id=org_id,
+        )
+
+
+async def queue_pagerduty_resolves_async(
+    session: AsyncSession, project_id: uuid.UUID, group_ids: Iterable[uuid.UUID]
+) -> None:
+    """Async (API) side of :func:`queue_pagerduty_resolves`."""
+    ids = sorted(set(group_ids), key=str)
+    if not ids or not await session.scalar(_pagerduty_triggered_here(project_id, ids)):
+        return
+    org_id = await session.scalar(select(Project.organization_id).where(Project.id == project_id))
+    async with session.begin_nested():
+        await enqueue_in_tx(
+            session,
+            RESOLVE_PAGERDUTY_INCIDENTS,
+            str(project_id),
+            [str(group_id) for group_id in ids],
+            organization_id=org_id,
+        )

@@ -9,6 +9,7 @@ from typing import NamedTuple
 from sqlalchemy.orm import Session
 
 import tripl.worker.app  # noqa: F401
+from tripl.core.collection_schedule import METRICS_COLLECTION_MODE
 from tripl.jobs.catalog import COLLECT_METRICS
 from tripl.models.data_source import DataSource
 from tripl.models.event_metric import EventMetric
@@ -18,7 +19,6 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.tests._queued_jobs import take_worker_queued
 from tripl.worker.tasks.metrics import schedule as metrics_schedule
-from tripl.worker.tasks.metrics import tasks as metrics_tasks
 
 
 class _Seeded(NamedTuple):
@@ -115,7 +115,7 @@ def _seed_scan_config(
                 # The positive ``mode`` stamp is what marks a job as this
                 # dispatcher's own scheduled collection; no ``time_to``, so the
                 # watermark contributes nothing and due-ness rests on the bucket.
-                result_summary={"mode": metrics_tasks.METRICS_COLLECTION_MODE},
+                result_summary={"mode": METRICS_COLLECTION_MODE},
             ),
         ]
     )

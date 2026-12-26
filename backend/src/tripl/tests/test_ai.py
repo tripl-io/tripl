@@ -20,7 +20,8 @@ from tripl.services import llm_service
 from tripl.services.app_settings_service import env_ai_config
 from tripl.services.ai_service import _parse_describe_response, _strip_markdown_fences
 from tripl.tests._render_requests import render_request
-from tripl.worker.tasks.alerts_messages import ItemFacts, _append_ai_explanation
+from tripl.services.alerting_rendering import ItemFacts
+from tripl.worker.tasks.alerts_messages import _append_ai_explanation
 from tripl.worker.tasks import alerts as alerts_task
 
 

@@ -48,6 +48,7 @@ from tripl.core.adapters.measure_validator import (
     quote_timestamp_literal,
 )
 from tripl.core.name_template import format_keys
+from tripl.core.scan_naming import scan_group_column
 from tripl.core.warehouse_types import TimeKind
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import FieldDefinitionType
@@ -60,7 +61,6 @@ from tripl.services.scan_config_lookup import (
     governing_config,
     load_governing_scan_configs_by_type,
 )
-from tripl.worker.utils.scan_naming import scan_group_column
 
 ROW_LIMIT = 100
 LOOKBACK = timedelta(days=1)

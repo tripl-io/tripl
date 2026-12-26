@@ -24,12 +24,12 @@ from sqlalchemy.orm import Session
 
 from tripl.core.adapters.base import ColumnInfo
 from tripl.core.analyzers.cardinality import _is_json_type
+from tripl.core.errors import CollectionError
 from tripl.core.json_string_columns import JSON_STRING_ENGINE_NAMES
 from tripl.core.scan_setup_preset import PRESET_EVENT_TYPE_NAME, is_event_properties_preset
 from tripl.core.warehouse_types import is_string_type
 from tripl.models.event_type import EventType
 from tripl.models.scan_config import ScanConfig
-from tripl.worker.tasks._errors import ScanError
 from tripl.worker.utils.event_types import ensure_event_type_with_fields
 from tripl.worker.utils.reserved_columns import reserved_catalog_columns
 
@@ -82,7 +82,7 @@ def preset_scan_columns(config: ScanConfig, columns: list[ColumnInfo]) -> list[C
         return columns
     problem = preset_column_problem(config, columns)
     if problem is not None:
-        raise ScanError(problem)
+        raise CollectionError(problem)
     kept = {
         config.event_name_column,
         config.properties_column,

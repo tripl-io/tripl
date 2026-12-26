@@ -61,9 +61,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tripl.core.bucketing import to_utc
+from tripl.core.metrics.windows import parse_task_datetime
 from tripl.models.event_metric import EventMetric
 from tripl.models.scan_job import ScanJob, ScanJobStatus
-from tripl.worker.tasks.metrics._helpers import _parse_task_datetime
 
 
 def covered_buckets_from_scan_jobs(
@@ -142,8 +142,8 @@ def covered_buckets_from_scan_jobs(
         if not isinstance(raw_from, str) or not isinstance(raw_to, str):
             continue
         try:
-            window_from = _parse_task_datetime(raw_from)
-            window_to = _parse_task_datetime(raw_to)
+            window_from = parse_task_datetime(raw_from)
+            window_to = parse_task_datetime(raw_to)
         # result_summary is free-form JSON, so a recorded bound can be malformed
         # (ValueError) or not a string at all (TypeError).
         except ValueError, TypeError:

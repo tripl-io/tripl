@@ -1,26 +1,25 @@
 """One bucketed-aggregate read per shape, and a value alias no measure can carry."""
 
 from datetime import UTC, datetime
-from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 
 import pytest
-from sqlalchemy.orm import Session
 
 from tripl.core.adapters.base import AggregateSpec, BaseAdapter
 from tripl.core.adapters.demo_memory import DemoMemoryAdapter
 from tripl.core.adapters.measure_validator import dialect_for_db_type
 from tripl.core.adapters.multi_aggregate_sql import compile_time_bucketed_multi_aggregate_sql
 from tripl.core.adapters.registry import adapter_class, supported_db_types
+from tripl.core.metrics.fact_aggregation import (
+    aggregate_fact_window,
+    collect_distinct_user_series,
+)
+from tripl.core.metrics.fact_conditions import operand_from_config
+from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import MetricAggregation, ScanInterval
 from tripl.models.fact_table import FactTable
 from tripl.models.scan_config import ScanConfig
 from tripl.tests._fake_warehouse import FakeWarehouse
-from tripl.worker.tasks.metrics._fact_conditions import _operand_from_config
-from tripl.worker.tasks.metrics.metric_collect import (
-    _aggregate_fact_window,
-    _collect_distinct_user_series,
-)
 
 _BUCKET = datetime(2026, 4, 1, 10, tzinfo=UTC)
 _FROM = datetime(2026, 4, 1, tzinfo=UTC)
@@ -51,10 +50,10 @@ def test_the_series_preview_never_aliases_its_value_to_a_source_column(
     columns = ("ts", "value", "bucket", "count")
     for measure in columns:
         warehouse = FakeWarehouse(multi_aggregate_rows=[(_BUCKET, 3)])
-        values = _aggregate_fact_window(
+        values = aggregate_fact_window(
             warehouse,
             fact_table=FactTable(name="f", sql="SELECT * FROM f", timestamp_column="ts"),
-            operand=_operand_from_config(
+            operand=operand_from_config(
                 {
                     "fact_table_id": _FACT_TABLE_ID,
                     "aggregation": aggregation.value,
@@ -90,8 +89,8 @@ def test_the_distinct_user_series_never_aliases_its_value_to_a_source_column(
         time_column="ts",
         interval=ScanInterval.h1,
     )
-    values = _collect_distinct_user_series(
-        cast(Session, SimpleNamespace(get=lambda *_: object())),
+    values = collect_distinct_user_series(
+        DataSource(name="ds", db_type="clickhouse"),
         scan_config=config,
         user_id_column=user_column,
         time_from=_FROM,

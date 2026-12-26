@@ -229,7 +229,7 @@ CLI layers (`cli/src/tripl_cli`):
   snapshot-to-events function, `render.py` is its JSON Lines and ASCII output.
 - User-facing reference: [website/docs/run/cli.md](website/docs/run/cli.md).
   `scan_checks.py` mirrors the backoff constants in
-  `backend/src/tripl/worker/tasks/metrics/schedule.py` — change one, change both.
+  `backend/src/tripl/core/collection_schedule.py` — change one, change both.
 
 ## Domain Model Cheat Sheet
 
@@ -544,6 +544,7 @@ If the task is about metrics or anomaly detection:
 - `backend/src/tripl/services/metrics_service.py`
 - `backend/src/tripl/services/metric_definition_service.py`
 - `backend/src/tripl/services/metric_series_service.py`
+- `backend/src/tripl/core/metrics/` and `backend/src/tripl/core/collection_schedule.py`
 - `backend/src/tripl/worker/tasks/metrics/`
 - `backend/src/tripl/core/analyzers/anomaly_detector.py`
 - `backend/src/tripl/models/event_metric.py`

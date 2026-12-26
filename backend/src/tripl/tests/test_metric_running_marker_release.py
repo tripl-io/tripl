@@ -16,6 +16,15 @@ from _pytest.monkeypatch import MonkeyPatch
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.models.domain_enums import MetricAggregation, MetricStatus, ScanInterval
+from tripl.models.metric_definition import (
+    COLLECTION_STATUS_ERROR as ERROR,
+)
+from tripl.models.metric_definition import (
+    COLLECTION_STATUS_RUNNING as RUNNING,
+)
+from tripl.models.metric_definition import (
+    COLLECTION_STATUS_SUCCESS as SUCCESS,
+)
 from tripl.models.metric_definition import MetricDefinition
 from tripl.tests._fact_metrics import (
     B10,
@@ -27,10 +36,6 @@ from tripl.tests._fact_metrics import (
 )
 from tripl.worker.exceptions import SoftTimeLimitExceeded
 from tripl.worker.tasks.metrics import metric_collect
-
-RUNNING = metric_collect.COLLECTION_STATUS_RUNNING
-SUCCESS = metric_collect.COLLECTION_STATUS_SUCCESS
-ERROR = metric_collect.COLLECTION_STATUS_ERROR
 
 
 class _InterruptedAdapter(_BatchAdapter):
@@ -182,7 +187,7 @@ def test_any_failure_that_aborts_the_batch_errors_the_unfinished_metrics(
     def _broken_chunks(*args: Any, **kwargs: Any) -> Any:
         raise RuntimeError("no chunks")
 
-    monkeypatch.setattr(metric_collect, "_iter_window_chunks", _broken_chunks)
+    monkeypatch.setattr(metric_collect, "iter_window_chunks", _broken_chunks)
 
     with pytest.raises(RuntimeError):
         metric_collect.collect_fact_metrics_batch.run([str(metric_id) for metric_id in ids])

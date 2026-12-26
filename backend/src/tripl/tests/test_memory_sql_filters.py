@@ -22,16 +22,16 @@ from tripl.core.adapters.measure_validator import (
     SqlDialect,
     quote_sql_string_literal,
 )
+from tripl.core.metrics.fact_conditions import (
+    FactCondition,
+    FactOperand,
+    resolve_batch_operand,
+    resolve_condition_fragment,
+    resolve_fact_operand_query,
+)
 from tripl.models.domain_enums import MetricAggregation as MA
 from tripl.models.fact_table import FactTable
 from tripl.tests._memory_rows import RowsAdapter
-from tripl.worker.tasks.metrics._fact_conditions import (
-    _FactCondition,
-    _FactOperand,
-    _resolve_batch_operand,
-    _resolve_condition_fragment,
-    _resolve_fact_operand_query,
-)
 
 ANCHOR = datetime(2026, 6, 1, tzinfo=UTC)
 
@@ -78,8 +78,8 @@ def _counts(adapter: RowsAdapter, filter_sql: str | None) -> dict[datetime, obje
 
 def _condition_fragment(operator: str, value: object, dialect: SqlDialect) -> str:
     """Compile one visual condition the way the collector compiles it."""
-    return _resolve_condition_fragment(
-        _FactCondition(column="status", operator=operator, value=value),
+    return resolve_condition_fragment(
+        FactCondition(column="status", operator=operator, value=value),
         dialect=dialect,
         column_types={"status": "string"},
     )
@@ -191,17 +191,17 @@ def test_wrapped_where_subquery_matches_the_conditional_aggregate(dialect: SqlDi
     Both queries are built by the real helpers.
     """
     fact_table = _orders_fact_table()
-    operand = _FactOperand(
+    operand = FactOperand(
         fact_table_id=fact_table.id,
         aggregation=MA.sum,
         measure_column="amount",
         distinct_column=None,
         row_filters=("completed",),
         filter_sql=None,
-        conditions=(_FactCondition(column="status", operator="eq", value="completed"),),
+        conditions=(FactCondition(column="status", operator="eq", value="completed"),),
     )
-    preview_query = _resolve_fact_operand_query(fact_table, operand, dialect=dialect)
-    _measure, batched_filter = _resolve_batch_operand(
+    preview_query = resolve_fact_operand_query(fact_table, operand, dialect=dialect)
+    _measure, batched_filter = resolve_batch_operand(
         operand, fact_table=fact_table, allowed_columns={"amount", "status"}, dialect=dialect
     )
     assert preview_query.startswith("SELECT * FROM (")

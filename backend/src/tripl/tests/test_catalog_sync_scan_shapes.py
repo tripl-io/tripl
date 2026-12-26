@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from tripl.core.adapters.base import ColumnInfo
 from tripl.core.analyzers._event_generator_variables import SCAN_PROVENANCE_DESCRIPTION
 from tripl.core.analyzers.event_generator import GenerationResult
+from tripl.core.errors import CollectionError
 from tripl.models.event import Event
 from tripl.models.event_type import EventType
 from tripl.models.field_definition import FieldDefinition
@@ -19,7 +20,6 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.variable import Variable
 from tripl.models.variable_value import VariableValue
 from tripl.tests._metrics_world import _create_scan_config
-from tripl.worker.tasks._errors import ScanError
 from tripl.worker.tasks.metrics import catalog_sync
 from tripl.worker.tasks.metrics.schema_drift import FieldContractOutcome
 
@@ -141,7 +141,7 @@ def test_a_truncated_scan_names_the_limit_to_raise(
     config = _config(sync_session, shape)
     _stub(monkeypatch, row_limit_reached=True)
 
-    with pytest.raises(ScanError) as excinfo:
+    with pytest.raises(CollectionError) as excinfo:
         _sync(sync_session, config)
 
     assert str(excinfo.value) == (f"{message}; increase scan_row_limit to avoid partial generation")

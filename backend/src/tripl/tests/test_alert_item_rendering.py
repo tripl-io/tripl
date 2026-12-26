@@ -10,7 +10,7 @@ from tripl.tests._alert_world import _metric_scope_delivery_item
 def test_release_regression_item_renders_readable_release_line() -> None:
     from tripl.alert_templates import get_default_items_template, render_alert_template
     from tripl.models.alert_delivery_item import AlertDeliveryItem
-    from tripl.worker.tasks.alerts_messages import _build_item_template_context
+    from tripl.services.alerting_rendering import build_item_template_context
 
     item = AlertDeliveryItem(
         id=uuid.uuid4(),
@@ -30,7 +30,7 @@ def test_release_regression_item_renders_readable_release_line() -> None:
         drift_field="2.1.0",
         sample_value="2.0.0",
     )
-    context = _build_item_template_context(item, message_format="plain")
+    context = build_item_template_context(item, message_format="plain")
     rendered = render_alert_template(get_default_items_template("plain"), context)
     assert "Release regression Login" in rendered
     # "vs 2.0.0", not "(was 2.0.0)": the line now continues into the basis
@@ -52,7 +52,7 @@ def test_an_event_item_does_not_offer_the_same_link_twice() -> None:
     """
     from tripl.alert_templates import get_default_items_template, render_alert_template
     from tripl.models.alert_delivery_item import AlertDeliveryItem
-    from tripl.worker.tasks.alerts_messages import _build_item_template_context
+    from tripl.services.alerting_rendering import build_item_template_context
 
     event_id = uuid.uuid4()
     same = f"https://tripl.example/p/demo/monitoring/event/{event_id}"
@@ -75,7 +75,7 @@ def test_an_event_item_does_not_offer_the_same_link_twice() -> None:
     )
     rendered = render_alert_template(
         get_default_items_template("plain"),
-        _build_item_template_context(item, message_format="plain"),
+        build_item_template_context(item, message_format="plain"),
     )
     assert rendered.count(same) == 1, rendered
     assert "monitoring:" not in rendered
@@ -86,7 +86,7 @@ def test_a_scope_whose_two_links_differ_still_offers_both() -> None:
     which are different pages, so collapsing must not reach that case."""
     from tripl.alert_templates import get_default_items_template, render_alert_template
     from tripl.models.alert_delivery_item import AlertDeliveryItem
-    from tripl.worker.tasks.alerts_messages import _build_item_template_context
+    from tripl.services.alerting_rendering import build_item_template_context
 
     event_id, type_id = uuid.uuid4(), uuid.uuid4()
     details = f"https://tripl.example/p/demo/monitoring/event/{event_id}"
@@ -110,7 +110,7 @@ def test_a_scope_whose_two_links_differ_still_offers_both() -> None:
     )
     rendered = render_alert_template(
         get_default_items_template("plain"),
-        _build_item_template_context(item, message_format="plain"),
+        build_item_template_context(item, message_format="plain"),
     )
     assert details in rendered
     assert monitoring in rendered
@@ -134,10 +134,10 @@ def test_format_metric_alert_value_percent_rules() -> None:
 
 def test_metric_scope_percent_item_renders_scaled_values() -> None:
     from tripl.alert_templates import get_default_items_template, render_alert_template
-    from tripl.worker.tasks.alerts_messages import ItemFacts, _build_item_template_context
+    from tripl.services.alerting_rendering import ItemFacts, build_item_template_context
 
     item = _metric_scope_delivery_item(actual=0.08, expected=0.04, delta=0.04)
-    context = _build_item_template_context(
+    context = build_item_template_context(
         item, message_format="plain", facts=ItemFacts(metric_unit="%")
     )
     rendered = render_alert_template(get_default_items_template("plain"), context)
@@ -146,7 +146,7 @@ def test_metric_scope_percent_item_renders_scaled_values() -> None:
     assert "delta=4% (100.0%)" in rendered
 
     fractional = _metric_scope_delivery_item(actual=0.083, expected=0.04, delta=0.043)
-    context = _build_item_template_context(
+    context = build_item_template_context(
         fractional, message_format="plain", facts=ItemFacts(metric_unit="%")
     )
     rendered = render_alert_template(get_default_items_template("plain"), context)
@@ -157,14 +157,14 @@ def test_metric_scope_percent_item_renders_scaled_values() -> None:
 def test_metric_scope_non_percent_and_event_items_render_unchanged() -> None:
     """Regression: only unit='%' opts in — other units and scopes stay raw."""
     from tripl.alert_templates import get_default_items_template, render_alert_template
-    from tripl.worker.tasks.alerts_messages import ItemFacts, _build_item_template_context
+    from tripl.services.alerting_rendering import ItemFacts, build_item_template_context
 
     template = get_default_items_template("plain")
     item = _metric_scope_delivery_item(actual=12.0, expected=4.0, delta=8.0)
     for unit in (None, "users", "ms"):
         rendered = render_alert_template(
             template,
-            _build_item_template_context(
+            build_item_template_context(
                 item, message_format="plain", facts=ItemFacts(metric_unit=unit)
             ),
         )
@@ -189,7 +189,7 @@ def test_metric_scope_non_percent_and_event_items_render_unchanged() -> None:
     )
     rendered = render_alert_template(
         template,
-        _build_item_template_context(event_item, message_format="plain"),
+        build_item_template_context(event_item, message_format="plain"),
     )
     assert "actual=200" in rendered
     assert "expected=20.5" in rendered

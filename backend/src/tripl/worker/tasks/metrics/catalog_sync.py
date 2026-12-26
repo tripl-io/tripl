@@ -36,6 +36,7 @@ from tripl.core.analyzers.cardinality import (
 )
 from tripl.core.analyzers.event_generator import GenerationResult, generate_events
 from tripl.core.analyzers.event_plan import OBJECT_PROPERTY_SCHEMA
+from tripl.core.errors import CollectionError
 from tripl.core.intervals import INTERVALS
 from tripl.core.json_string_columns import scan_source_query
 from tripl.core.plan_scope import main_branch_id
@@ -46,6 +47,7 @@ from tripl.core.property_drift import (
     type_findings,
 )
 from tripl.core.property_schema import infer_property_type
+from tripl.core.scan_naming import scan_group_column
 from tripl.core.scan_setup_preset import is_event_properties_preset
 from tripl.json_paths import decode_json_path_value, format_json_path_value
 from tripl.models.event import Event
@@ -53,7 +55,7 @@ from tripl.models.event_type import EventType
 from tripl.models.scan_config import ScanConfig
 from tripl.models.variable import Variable
 from tripl.models.variable_value import VariableValue
-from tripl.worker.tasks._errors import NO_EVENT_NAMING_MSG, ScanError
+from tripl.worker.tasks._errors import NO_EVENT_NAMING_MSG
 from tripl.worker.tasks.metrics.generation import (
     _build_variable_lookup,
     _load_existing_generation_results,
@@ -64,7 +66,6 @@ from tripl.worker.tasks.metrics.schema_drift import (
     _detect_field_contract_violations,
 )
 from tripl.worker.utils.event_types import ensure_event_type_with_fields
-from tripl.worker.utils.scan_naming import scan_group_column
 from tripl.worker.utils.scan_preset import ensure_preset_event_type
 
 if TYPE_CHECKING:
@@ -848,7 +849,7 @@ def _analyses(
             f"{subject} configured row limit "
             f"({row_limit}); increase scan_row_limit to avoid partial generation"
         )
-        raise ScanError(msg)
+        raise CollectionError(msg)
     return analyses
 
 
@@ -968,7 +969,7 @@ def sync_catalog(
     elif group_column is None and config.event_type_id is None:
         # ScanError, like run_scan's: anything else reaches the run report as
         # "Scan failed due to an internal error." instead of the setting to fix.
-        raise ScanError(NO_EVENT_NAMING_MSG)
+        raise CollectionError(NO_EVENT_NAMING_MSG)
     else:
         analyses = _analyses(
             adapter,

@@ -37,6 +37,7 @@ from tripl.core.analyzers.anomaly_detector import (
 from tripl.core.bucketing import floor_to_bucket, to_utc
 from tripl.core.bulk_rows import delete_window, upsert
 from tripl.core.intervals import get_interval
+from tripl.core.metrics.value_kind import is_count_shaped
 from tripl.event_monitoring import events_are_scored
 from tripl.metric_grid import MetricGrid, grid_population_filter, metric_grid_stmt, metric_grids
 from tripl.metric_monitoring import is_metric_monitored, monitored_metric_criteria
@@ -60,7 +61,6 @@ from tripl.services.source_freshness import (
     is_holding,
     load_settling_delay,
 )
-from tripl.worker.analyzers.metric_value_kind import is_count_shaped
 from tripl.worker.tasks.metrics.coverage import covered_buckets_from_scan_jobs
 
 # Fractional (ratio/average/sql) catalog metrics drop the count-shaped

@@ -66,10 +66,13 @@ Locally, all of the above (except the warehouses) run under Docker Compose:
 - Routers live under `src/tripl/api/v1` and stay thin; business rules live in
   `src/tripl/services`.
 - Shared compute that both the request path and the worker need — warehouse
-  **adapters**, **analyzers** (anomaly/drift/scan logic), and interval helpers —
-  lives in a neutral `src/tripl/core` kernel that imports neither `services` nor
-  `worker`; the request path hands work to the worker through the PostgreSQL job
-  queue (`jobs/queue.py`), naming each task by its spec in `jobs/catalog.py`.
+  **adapters**, **analyzers** (anomaly/drift/scan logic), **metrics** collection
+  primitives (`core/metrics/`), collection scheduling (`core/collection_schedule.py`),
+  curated errors (`core/errors.py`), scan naming (`core/scan_naming.py`), and
+  interval helpers — lives in a neutral `src/tripl/core` kernel that imports
+  neither `services` nor `worker`; the request path hands work to the worker
+  through the PostgreSQL job queue (`jobs/queue.py`), naming each task by its
+  spec in `jobs/catalog.py`.
 - `src/tripl/outbound` holds the HTTP, SMTP, chat-channel and tracker clients,
   below `services`.
 - `src/tripl/tests/test_architecture.py` holds the table of which layer may

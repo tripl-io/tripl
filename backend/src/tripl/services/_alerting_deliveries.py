@@ -70,8 +70,8 @@ from tripl.services._alerting_cursors import (
 from tripl.services._alerting_delivered_verdicts import still_flagged_by_item
 from tripl.services._signal_verdict_read import VERDICT_ACTIONS, status_agrees
 from tripl.services._signal_verdict_rows import delete_verdict_rows
+from tripl.services.alerting.send_queue import queue_pagerduty_resolves_async
 from tripl.services.project_lookup import resolve_project as _get_project
-from tripl.worker.tasks.alerts_pagerduty import queue_pagerduty_resolves_async
 
 logger = logging.getLogger(__name__)
 

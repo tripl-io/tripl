@@ -64,8 +64,11 @@ def test_simulator_renders_same_percent_values_as_worker() -> None:
     numbers for the same percent metric."""
     from tripl.alert_templates import get_default_items_template, render_alert_template
     from tripl.schemas.alerting import SimulatedRuleFiring
-    from tripl.services.alerting_rendering import render_firing_item
-    from tripl.worker.tasks.alerts_messages import ItemFacts, _build_item_template_context
+    from tripl.services.alerting_rendering import (
+        ItemFacts,
+        build_item_template_context,
+        render_firing_item,
+    )
 
     metric_id = str(uuid.uuid4())
     bucket = datetime(2026, 5, 1, 12, tzinfo=UTC)
@@ -98,9 +101,7 @@ def test_simulator_renders_same_percent_values_as_worker() -> None:
     item.bucket = bucket
     live = render_alert_template(
         template,
-        _build_item_template_context(
-            item, message_format="plain", facts=ItemFacts(metric_unit="%")
-        ),
+        build_item_template_context(item, message_format="plain", facts=ItemFacts(metric_unit="%")),
     ).rstrip()
 
     assert "actual=8.3%" in simulated

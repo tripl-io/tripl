@@ -44,6 +44,7 @@ from tripl.core.analyzers.anomaly_detector import (
     expand_series,
 )
 from tripl.core.intervals import get_interval
+from tripl.core.metrics.value_kind import is_count_shaped
 from tripl.metric_grid import grid_population_filter, metric_grid_stmt, metric_grids
 from tripl.metric_monitoring import is_metric_monitored
 from tripl.models.event_metric_breakdown import EventMetricBreakdown
@@ -80,7 +81,6 @@ from tripl.services.version_activation import (
     resolve_share_min,
 )
 from tripl.services.version_rollup import rollup_versions
-from tripl.worker.analyzers.metric_value_kind import is_count_shaped
 
 
 async def _resolve_metric(

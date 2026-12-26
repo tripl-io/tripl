@@ -75,7 +75,7 @@ from tripl.models.metric_definition import MetricDefinition
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.services import app_settings_service
-from tripl.services.alerting_rendering import render_firings_message
+from tripl.services.alerting_rendering import build_items_text, render_firings_message
 from tripl.tests._alert_digests import slack_post
 from tripl.tests._alert_messages import (
     _BUCKET,
@@ -94,7 +94,7 @@ from tripl.tests._sunset_findings import open_sunset_finding
 # ``__all__``, the way the existing sunset coverage in test_deprecated_sunset_check.py does.
 from tripl.worker.tasks.alerts import check_deprecated_sunset_events, send_weekly_plan_digest
 from tripl.worker.tasks.alerts_digest import _send_digest_to_destination
-from tripl.worker.tasks.alerts_messages import _build_items_text, _build_plan_digest_message
+from tripl.worker.tasks.alerts_messages import _build_plan_digest_message
 
 _EVENT_ID = uuid.UUID("c36b3ba0-0000-4000-8000-00000000165a")
 # Monkeypatch targets are spelled as strings for the same reason: resolving the
@@ -153,7 +153,7 @@ _DRIFT_SCOPES: dict[str, dict[str, object]] = {
 
 
 def _delivered(item: AlertDeliveryItem, *, message_format: str, items_template: str) -> str:
-    return _build_items_text([item], message_format=message_format, items_template=items_template)
+    return build_items_text([item], message_format=message_format, items_template=items_template)
 
 
 @pytest.mark.parametrize(
@@ -327,7 +327,7 @@ def test_a_drift_s_default_item_has_no_direction_and_no_counts(
     (previewed,), _message = render_firings_message(
         rule, [firing], destination=destination, project=Project(name="Shop", slug="shop")
     )
-    delivered = _build_items_text([item], message_format=message_format, items_template=None)
+    delivered = build_items_text([item], message_format=message_format, items_template=None)
 
     assert previewed == delivered
     if message_format == ALERT_MESSAGE_FORMAT_PLAIN:

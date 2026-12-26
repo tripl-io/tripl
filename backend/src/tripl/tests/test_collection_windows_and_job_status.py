@@ -35,7 +35,17 @@ from sqlalchemy.orm import Session, sessionmaker
 from tripl.core.adapters.base import ColumnInfo
 from tripl.core.adapters.registry import set_adapter_factory
 from tripl.core.bucketing import floor_to_bucket
+from tripl.core.collection_schedule import (
+    METRICS_COLLECTION_MODE,
+    is_dispatcher_collection_job,
+)
+from tripl.core.errors import CollectionError
 from tripl.core.intervals import INTERVALS, get_interval
+from tripl.core.metrics.windows import (
+    ceil_to_interval,
+    floor_to_interval,
+    iter_window_chunks,
+)
 from tripl.jobs.catalog import COLLECT_METRICS
 from tripl.models.data_source import DataSource
 from tripl.models.event import Event
@@ -47,11 +57,9 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.tests._catalog_seed import add_event
 from tripl.tests._queued_jobs import api_queued, take_worker_queued
-from tripl.worker.tasks._errors import ScanError, user_facing_error
+from tripl.worker.tasks._errors import user_facing_error
 from tripl.worker.tasks.metrics import schedule as metrics_schedule
 from tripl.worker.tasks.metrics import tasks as metrics_tasks
-from tripl.worker.tasks.metrics._helpers import _ceil_to_interval, _floor_to_interval
-from tripl.worker.tasks.metrics.generation import _iter_window_chunks
 from tripl.worker.utils import job_status
 
 GENERIC_FAILURE = "Scan failed due to an internal error."
@@ -140,8 +148,8 @@ def test_worker_window_bounds_agree_with_the_bucket_contract(code: str) -> None:
     """
     delta = get_interval(code).delta
     for moment in _INSTANTS:
-        assert _floor_to_interval(moment, delta) == floor_to_bucket(moment, code)
-        ceiled = _ceil_to_interval(moment, delta)
+        assert floor_to_interval(moment, delta) == floor_to_bucket(moment, code)
+        ceiled = ceil_to_interval(moment, delta)
         # A ceiling is itself a boundary, and never earlier than the floor.
         assert floor_to_bucket(ceiled, code) == ceiled
         assert ceiled >= floor_to_bucket(moment, code)
@@ -150,12 +158,12 @@ def test_worker_window_bounds_agree_with_the_bucket_contract(code: str) -> None:
 def test_weekly_replay_chunks_never_split_a_monday_bucket() -> None:
     """``_iter_window_chunks`` promises no bucket spans two chunks; for 1w it lied."""
     delta = get_interval("1w").delta
-    time_from = _floor_to_interval(datetime(2026, 8, 1, 9, tzinfo=UTC), delta)
-    time_to = _ceil_to_interval(datetime(2026, 8, 29, 9, tzinfo=UTC), delta)
+    time_from = floor_to_interval(datetime(2026, 8, 1, 9, tzinfo=UTC), delta)
+    time_to = ceil_to_interval(datetime(2026, 8, 29, 9, tzinfo=UTC), delta)
     assert time_from.weekday() == 0
     assert time_to.weekday() == 0
 
-    chunks = _iter_window_chunks(time_from, time_to, interval_delta=delta, chunk_interval_code="1w")
+    chunks = iter_window_chunks(time_from, time_to, interval_delta=delta, chunk_interval_code="1w")
 
     assert len(chunks) > 1
     for chunk_from, chunk_to in chunks:
@@ -182,7 +190,7 @@ def test_replay_into_the_incomplete_interval_is_a_curated_scan_error(
         boundary = floor_to_bucket(datetime.now(UTC), "1d")
         requested_to = boundary + timedelta(hours=1)
 
-        with pytest.raises(ScanError) as excinfo:
+        with pytest.raises(CollectionError) as excinfo:
             metrics_tasks._resolve_collection_window(
                 session,
                 config=config,
@@ -564,7 +572,7 @@ def test_silent_stream_resume_window_is_bounded_by_the_collection_watermark(
     """
     with sync_session_factory() as session:
         config = _create_scan_config(session)
-        boundary = _floor_to_interval(datetime.now(UTC), timedelta(hours=1))
+        boundary = floor_to_interval(datetime.now(UTC), timedelta(hours=1))
         _add_bucket(session, config, boundary - timedelta(days=30))
         _seed_completed_collection(session, config.id, window_to=boundary)
 
@@ -585,7 +593,7 @@ def test_a_collection_outage_still_resumes_from_the_last_stored_bucket(
     """
     with sync_session_factory() as session:
         config = _create_scan_config(session)
-        boundary = _floor_to_interval(datetime.now(UTC), timedelta(hours=1))
+        boundary = floor_to_interval(datetime.now(UTC), timedelta(hours=1))
         _add_bucket(session, config, boundary - timedelta(hours=5))
 
         time_from, _time_to, _is_replay = _scheduled_window(session, config)
@@ -599,7 +607,7 @@ def test_a_replay_window_is_not_read_as_the_live_resume_point(
     """A historical replay must not push the live grid's resume point forward."""
     with sync_session_factory() as session:
         config = _create_scan_config(session)
-        boundary = _floor_to_interval(datetime.now(UTC), timedelta(hours=1))
+        boundary = floor_to_interval(datetime.now(UTC), timedelta(hours=1))
         _add_bucket(session, config, boundary - timedelta(hours=5))
         _seed_completed_collection(
             session,
@@ -651,7 +659,7 @@ def test_a_saturday_watermark_still_opens_the_window_on_a_monday(
     """A pre-.10 weekly watermark must not re-phase the window it resumes."""
     with sync_session_factory() as session:
         config = _create_scan_config(session, interval="1w")
-        monday = _floor_to_interval(datetime.now(UTC), _WEEK)
+        monday = floor_to_interval(datetime.now(UTC), _WEEK)
         # The Saturday a pre-deploy run recorded as the grid it collected up to.
         saturday = monday - timedelta(days=9)
         assert saturday.weekday() == 5
@@ -666,7 +674,7 @@ def test_a_saturday_watermark_still_opens_the_window_on_a_monday(
     # Floored onto the Monday grid first, THEN backed off two buckets.
     assert time_from == monday - 4 * _WEEK
     assert time_from.weekday() == 0
-    assert _floor_to_interval(time_from, _WEEK) == time_from
+    assert floor_to_interval(time_from, _WEEK) == time_from
     # The bound and the warehouse agree, which is the whole point of the floor:
     # nothing the ``GROUP BY`` returns can be keyed below the window.
     assert floor_to_bucket(time_from, "1w") == time_from
@@ -684,7 +692,7 @@ def test_stale_daily_buckets_do_not_open_a_weekly_window_mid_week(
     """
     with sync_session_factory() as session:
         config = _create_scan_config(session, interval="1w")
-        monday = _floor_to_interval(datetime.now(UTC), _WEEK)
+        monday = floor_to_interval(datetime.now(UTC), _WEEK)
         wednesday = monday - timedelta(days=12)
         assert wednesday.weekday() == 2
         _add_bucket(session, config, wednesday)
@@ -695,7 +703,7 @@ def test_stale_daily_buckets_do_not_open_a_weekly_window_mid_week(
     # ``last_bucket + 1w`` is ``monday - 5d`` (a Wednesday); its Monday is
     # ``monday - 1w``, and two buckets back from that is ``monday - 3w``.
     assert time_from == monday - 3 * _WEEK
-    assert _floor_to_interval(time_from, _WEEK) == time_from
+    assert floor_to_interval(time_from, _WEEK) == time_from
     assert floor_to_bucket(time_from, "1w") == time_from
 
 
@@ -820,11 +828,8 @@ def test_the_dispatcher_reads_the_collection_identity_from_one_place() -> None:
     exclusion. Cheap structural guard against that splitting again.
     """
     assert (
-        metrics_schedule._is_dispatcher_collection_job
-        is metrics_tasks._is_dispatcher_collection_job
+        metrics_schedule.is_dispatcher_collection_job is metrics_tasks.is_dispatcher_collection_job
     )
-    assert not metrics_tasks._is_dispatcher_collection_job({"events_created": 0})
-    assert not metrics_tasks._is_dispatcher_collection_job(None)
-    assert metrics_tasks._is_dispatcher_collection_job(
-        {"mode": metrics_tasks.METRICS_COLLECTION_MODE}
-    )
+    assert not is_dispatcher_collection_job({"events_created": 0})
+    assert not is_dispatcher_collection_job(None)
+    assert is_dispatcher_collection_job({"mode": METRICS_COLLECTION_MODE})

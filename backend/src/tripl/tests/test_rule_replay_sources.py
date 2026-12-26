@@ -77,9 +77,8 @@ from tripl.models.schema_drift import SchemaDrift
 from tripl.models.variable import Variable
 from tripl.models.variable_value_drift import VariableValueDrift
 from tripl.schemas.alerting import SimulatedRuleFiring
-from tripl.services.alerting_rendering import render_firing_item
+from tripl.services.alerting_rendering import build_items_text, render_firing_item
 from tripl.tests.conftest import TestSessionLocal
-from tripl.worker.tasks.alerts_messages import _build_items_text
 
 _EVENT_NAME = "checkout:completed"
 _VARIABLE_NAME = "tier"
@@ -971,7 +970,7 @@ def test_the_preview_words_a_release_regression_the_way_the_send_does(
     template = get_default_items_template(message_format)
 
     previewed = render_firing_item(firing, message_format=message_format, items_template=template)
-    delivered = _build_items_text([item], message_format=message_format, items_template=template)
+    delivered = build_items_text([item], message_format=message_format, items_template=template)
 
     assert previewed == delivered
 
@@ -991,7 +990,7 @@ def test_the_preview_adopted_the_send_s_release_wording_and_not_an_empty_one() -
     previewed = render_firing_item(
         firing, message_format=ALERT_MESSAGE_FORMAT_PLAIN, items_template=template
     )
-    delivered = _build_items_text(
+    delivered = build_items_text(
         [item], message_format=ALERT_MESSAGE_FORMAT_PLAIN, items_template=template
     )
 
@@ -1021,7 +1020,7 @@ def test_a_release_regression_with_no_baseline_is_not_called_adoption_adjusted()
     previewed = render_firing_item(
         firing, message_format=ALERT_MESSAGE_FORMAT_PLAIN, items_template=template
     )
-    delivered = _build_items_text(
+    delivered = build_items_text(
         [item], message_format=ALERT_MESSAGE_FORMAT_PLAIN, items_template=template
     )
 

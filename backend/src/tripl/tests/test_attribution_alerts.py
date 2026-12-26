@@ -34,6 +34,7 @@ from tripl.models.metric_anomaly_attribution import MetricAnomalyAttribution
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.services import attribution_text
+from tripl.services.alerting_rendering import ItemFacts, build_item_template_context
 from tripl.services.attribution_text import format_attribution_line
 from tripl.tests._render_requests import render_request
 from tripl.worker.tasks import alerts_messages
@@ -248,8 +249,8 @@ def _item(scope_type: str = "event") -> AlertDeliveryItem:
 
 
 def _render(item: AlertDeliveryItem, attribution: str, fmt: str) -> str:
-    context = alerts_messages._build_item_template_context(
-        item, message_format=fmt, facts=alerts_messages.ItemFacts(attribution=attribution)
+    context = build_item_template_context(
+        item, message_format=fmt, facts=ItemFacts(attribution=attribution)
     )
     return context.variables["attribution_line"]
 
@@ -318,7 +319,7 @@ def test_the_ai_prompt_receives_the_attribution(monkeypatch: pytest.MonkeyPatch)
     delivery.items = [item]
     line = format_attribution_line(DROP_ATTRIBUTION, "drop")
     result = alerts_messages._build_ai_explanation(
-        render_request(delivery, facts={item.id: alerts_messages.ItemFacts(attribution=line)})
+        render_request(delivery, facts={item.id: ItemFacts(attribution=line)})
     )
     assert result == "explained"
     assert f"attribution: {line}" in captured["user_prompt"]

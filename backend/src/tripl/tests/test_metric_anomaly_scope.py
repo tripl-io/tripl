@@ -631,6 +631,7 @@ def test_percent_metric_items_render_scaled_values_via_batched_unit_lookup(
     with one batched MetricDefinition query, and the render writes the stored
     fractions ×100 with a '%' suffix."""
     from tripl.alert_templates import get_default_items_template
+    from tripl.services.alerting_rendering import build_items_text
     from tripl.worker.tasks import alerts_messages
 
     with sync_session_factory() as session:
@@ -675,7 +676,7 @@ def test_percent_metric_items_render_scaled_values_via_batched_unit_lookup(
         facts = alerts_messages.load_item_facts(
             session, items, scan_config_id=config.id, scan_interval="1h"
         )
-        text = alerts_messages._build_items_text(
+        text = build_items_text(
             items,
             message_format="plain",
             items_template=get_default_items_template("plain"),

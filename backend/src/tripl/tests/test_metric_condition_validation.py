@@ -5,6 +5,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from tripl.core.adapters.measure_validator import SqlDialect
+from tripl.core.metrics.fact_conditions import resolve_condition_fragment
 from tripl.models.fact_table import FactTable
 from tripl.schemas.fact_table import FactTableRowFilter, FactTableUpdate
 from tripl.schemas.metric_definition import FactCondition, FactMetricDefinition, FactOperand
@@ -18,7 +19,6 @@ from tripl.services.metric_preview_service import (
     _ensure_generated_sql_query_capacity,
     _ensure_saved_fact_filter_input_budget,
 )
-from tripl.worker.tasks.metrics._fact_conditions import _resolve_condition_fragment
 
 
 @pytest.mark.parametrize(
@@ -93,20 +93,20 @@ def test_contains_escapes_like_wildcards(dialect: SqlDialect, expected: str) -> 
     """`contains "100%"` must not match everything starting with 100."""
     condition = FactCondition(column="plan", operator="contains", value="100%")
 
-    sql = _resolve_condition_fragment(condition, dialect=dialect)
+    sql = resolve_condition_fragment(condition, dialect=dialect)
 
     assert sql.endswith(f"LIKE {expected}"), sql
 
 
 def test_contains_escapes_single_character_wildcard_and_the_escape_itself() -> None:
-    underscore = _resolve_condition_fragment(
+    underscore = resolve_condition_fragment(
         FactCondition(column="plan", operator="contains", value="a_b"),
         dialect=SqlDialect.postgres,
     )
     assert underscore.endswith("LIKE '%a\\_b%'"), underscore
 
     # A literal backslash is doubled FIRST, so it cannot escape the escape.
-    backslash = _resolve_condition_fragment(
+    backslash = resolve_condition_fragment(
         FactCondition(column="plan", operator="contains", value="a\\b"),
         dialect=SqlDialect.postgres,
     )
@@ -118,7 +118,7 @@ def test_like_keeps_the_users_wildcards(operator: str) -> None:
     """`like` is the operator where the pattern IS the point — never escaped."""
     condition = FactCondition(column="plan", operator=operator, value="pro_%")
 
-    sql = _resolve_condition_fragment(condition, dialect=SqlDialect.postgres)
+    sql = resolve_condition_fragment(condition, dialect=SqlDialect.postgres)
 
     assert sql.endswith("'pro_%'"), sql
 

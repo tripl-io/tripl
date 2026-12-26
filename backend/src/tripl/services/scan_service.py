@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl import cache
 from tripl.core.bucketing import floor_to_bucket, to_utc
+from tripl.core.collection_schedule import STALE_ACTIVE_SCAN_JOB_TIMEOUT
 from tripl.core.json_string_columns import (
     check_json_string_columns_roles,
     check_json_string_db_type,
@@ -523,7 +524,6 @@ async def _reject_if_already_running(session: AsyncSession, scan_config_id: uuid
     reaper will clear, and must not block a new run forever.
     """
     from tripl.services import demo_history_service
-    from tripl.worker.tasks.metrics._helpers import STALE_ACTIVE_SCAN_JOB_TIMEOUT
 
     project_id = await session.scalar(
         select(ScanConfig.project_id)

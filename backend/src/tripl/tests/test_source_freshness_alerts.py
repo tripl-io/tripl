@@ -43,10 +43,10 @@ from tripl.models.alert_rule import AlertRule
 from tripl.models.alert_rule_state import AlertRuleState
 from tripl.models.domain_enums import AlertDriftType
 from tripl.models.scan_config import ScanConfig
+from tripl.services.alerting_rendering import build_item_template_context
 from tripl.tests._freshness_scans import _SCAN_NAME, _now, _seed
 from tripl.tests._queued_jobs import take_worker_queued
 from tripl.worker.tasks import alerts as alerts_task
-from tripl.worker.tasks.alerts_messages import _build_item_template_context
 from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
 from tripl.worker.tasks.metrics import freshness_sweep
 from tripl.worker.tasks.metrics.signals import _get_source_freshness_candidates
@@ -237,7 +237,7 @@ def test_one_delay_produces_one_alert(sync_session_factory: sessionmaker[Session
         assert item.direction == "drop"
         rendered = render_alert_template(
             get_default_items_template("plain"),
-            _build_item_template_context(item, message_format="plain"),
+            build_item_template_context(item, message_format="plain"),
         )
         assert f"Data late: {_SCAN_NAME} — newest event 7h ago" in rendered
         assert "(expected within 3h)" in rendered

@@ -33,7 +33,9 @@ from sqlalchemy.orm import Session, sessionmaker
 import tripl.worker.app  # noqa: F401
 from tripl.config import settings
 from tripl.core.bucketing import to_utc
+from tripl.core.collection_schedule import METRICS_COLLECTION_MODE
 from tripl.core.demo_warehouse import status as warehouse_status_module
+from tripl.core.errors import CollectionError
 from tripl.jobs.catalog import COLLECT_METRICS
 from tripl.jobs.db import set_worker_session_factory
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
@@ -58,10 +60,9 @@ from tripl.tests._queued_jobs import take_worker_queued
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks import alerts as alerts_task
 from tripl.worker.tasks import demo_runtime
-from tripl.worker.tasks._errors import ScanError, is_transient_send_error
+from tripl.worker.tasks._errors import is_transient_send_error
 from tripl.worker.tasks.metrics import demo_window
 from tripl.worker.tasks.metrics import schedule as metrics_schedule
-from tripl.worker.tasks.metrics import tasks as metrics_tasks
 
 _HOUR = timedelta(hours=1)
 
@@ -156,7 +157,7 @@ def _seed_config(
                 status=ScanJobStatus.completed.value,
                 created_at=stale_at,
                 completed_at=stale_at,
-                result_summary={"mode": metrics_tasks.METRICS_COLLECTION_MODE},
+                result_summary={"mode": METRICS_COLLECTION_MODE},
             ),
         ]
     )
@@ -286,7 +287,7 @@ def test_a_clamp_rounds_up_onto_the_grid_and_keeps_naive_bounds_naive(
 def test_a_window_the_warehouse_holds_nothing_of_is_refused_not_zeroed() -> None:
     now = datetime(2026, 10, 16, 9, 40, tzinfo=UTC)
     horizon = _hour(now) - timedelta(days=settings.demo_warehouse_retention_days)
-    with pytest.raises(ScanError):
+    with pytest.raises(CollectionError):
         demo_window.clamp_demo_window_start(
             horizon - timedelta(days=3),
             horizon - timedelta(days=1),

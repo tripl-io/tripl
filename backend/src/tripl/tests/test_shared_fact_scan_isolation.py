@@ -28,6 +28,7 @@ from trino import exceptions as trino
 
 from tripl.core.adapters.base import AggregateSpec, BaseAdapter
 from tripl.core.adapters.errors import WarehouseCapabilityError
+from tripl.core.errors import CollectionError
 from tripl.models.domain_enums import (
     MetricAggregation,
     MetricComposition,
@@ -51,7 +52,6 @@ from tripl.tests._fact_metrics import (
     _seed_project_and_ds,
     _values_for,
 )
-from tripl.worker.tasks._errors import ScanError
 from tripl.worker.tasks.metrics import metric_collect
 
 BAD_FILTER = "countyr = 'DE'"
@@ -278,7 +278,7 @@ WAREHOUSE_FAILURES: list[Exception] = [
     requests.Timeout("read timed out"),
     ConnectionResetError("reset"),
     TimeoutError("query exceeded the 30s timeout"),
-    ScanError("reached the metric query row limit"),
+    CollectionError("reached the metric query row limit"),
 ]
 
 

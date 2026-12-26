@@ -34,8 +34,8 @@ from tripl_cli.model import (
 CHECK_ID = "scans"
 CHECK_TITLE = "Scheduled metrics collection"
 
-# backend/src/tripl/worker/tasks/metrics/tasks.py::METRICS_COLLECTION_MODE. The
-# dispatcher stamps this into result_summary AT JOB CREATION (schedule.py:360),
+# backend/src/tripl/core/collection_schedule.py::METRICS_COLLECTION_MODE. The
+# dispatcher stamps this into result_summary AT JOB CREATION (schedule.py),
 # so a failure that died before it could write anything else still carries the
 # mark. `scan_jobs` is shared with manual catalog scans, metrics replays
 # ("metrics_replay"), event-group applies and, on servers older than demo
@@ -43,9 +43,9 @@ CHECK_TITLE = "Scheduled metrics collection"
 # positively, never by exclusion.
 DISPATCHER_MODE = "metrics_collection"
 
-# Mirrors backend/src/tripl/worker/tasks/metrics/schedule.py:
+# Mirrors backend/src/tripl/core/collection_schedule.py:
 #   FAILURE_BACKOFF_AFTER = 3, FAILURE_BACKOFF_MAX_INTERVALS = 8,
-#   FAILURE_BACKOFF_CEILING = timedelta(hours=24), _failure_backoff_delay().
+#   FAILURE_BACKOFF_CEILING = timedelta(hours=24), failure_backoff_delay().
 # This is a SECOND copy of those constants and it will eventually drift from the
 # backend's. It is defused three ways rather than pretended away: the JSON key
 # says _estimate, the printed sentence says "about", and backoff_after ships as
@@ -55,7 +55,7 @@ FAILURE_BACKOFF_MAX_INTERVALS = 8
 FAILURE_BACKOFF_CEILING_SECONDS = 24 * 3600
 
 # The backend's own generic fallback (worker/tasks/_errors.py::user_facing_error).
-# Anything that is not an author-curated ScanError collapses to this string, so
+# Anything that is not an author-curated CollectionError collapses to this string, so
 # quoting it as "the cause" is precisely the wall the incident hit for four days.
 GENERIC_SCAN_ERROR = "Scan failed due to an internal error."
 

@@ -10,8 +10,9 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
 from tripl.outbound import pagerduty
+from tripl.services.alerting.send_queue import queue_pagerduty_resolves
 from tripl.tests._pagerduty_teams import _capture_pagerduty, _queued_resolves, _seed_delivery
-from tripl.worker.tasks import alerts, alerts_pagerduty
+from tripl.worker.tasks import alerts
 
 
 @pytest.mark.parametrize("status", [status.value for status in AlertDeliveryStatus])
@@ -29,7 +30,7 @@ def test_a_recorded_key_is_queued_and_resolved_in_every_status(
         project_id = delivery.project_id
 
     with sync_session_factory() as session:
-        alerts_pagerduty.queue_pagerduty_resolves(session, project_id, [paged, unsent])
+        queue_pagerduty_resolves(session, project_id, [paged, unsent])
         session.commit()
     assert _queued_resolves(sync_session_factory) == [
         [str(project_id), sorted([str(paged), str(unsent)])]

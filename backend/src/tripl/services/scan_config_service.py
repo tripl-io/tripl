@@ -15,10 +15,13 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tripl.core.collection_schedule import (
+    load_collection_progress,
+    scan_config_collection_schedule,
+)
 from tripl.models.event_metric import EventMetric
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
-from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.schemas.scan_config import (
     ScanConfigDetailResponse,
     ScanConfigResponse,
@@ -153,22 +156,7 @@ async def _metrics_schedule(
     ``metrics_service``'s scheduler read, to keep the request path out of the
     worker import graph until it is used.
     """
-    from tripl.worker.tasks.metrics.schedule import (
-        scan_config_collection_progress,
-        scan_config_collection_schedule,
-    )
-    from tripl.worker.tasks.metrics.tasks import _RECENT_JOB_SCAN_LIMIT
-
-    rows = await session.execute(
-        select(ScanJob.result_summary, ScanJob.completed_at)
-        .where(
-            ScanJob.scan_config_id == config.id,
-            ScanJob.status == ScanJobStatus.completed.value,
-        )
-        .order_by(ScanJob.created_at.desc())
-        .limit(_RECENT_JOB_SCAN_LIMIT)
-    )
-    last_run_at, watermark = scan_config_collection_progress(rows.tuples().all())
+    last_run_at, watermark = await load_collection_progress(session, config.id)
 
     delta = scan_interval_to_timedelta(config.interval)
     if delta is None or not config.time_column:

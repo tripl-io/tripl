@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.core.adapters.registry import set_adapter_factory
+from tripl.core.errors import CollectionError
 from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import (
     MetricAggregation,
@@ -47,7 +48,7 @@ from tripl.models.scan_config import ScanConfig
 from tripl.services import metrics_service
 from tripl.tests._fake_warehouse import FakeWarehouse
 from tripl.tests.conftest import TestSessionLocal
-from tripl.worker.tasks._errors import ScanError, user_facing_error
+from tripl.worker.tasks._errors import user_facing_error
 from tripl.worker.tasks.metrics import metric_collect, metric_rows
 
 _BUCKET = datetime(2026, 1, 1, 10, tzinfo=UTC)
@@ -246,7 +247,7 @@ class TestCollectionRefusesAForeignWarehouse:
 
             _forbid_adapters()
 
-            with pytest.raises(ScanError, match="belongs to another project"):
+            with pytest.raises(CollectionError, match="belongs to another project"):
                 metric_collect._collect_sql(session, definition=definition)
 
     @pytest.mark.parametrize(
@@ -337,7 +338,7 @@ class TestCollectionRefusesAForeignWarehouse:
             assert fact_table.id == scanning_ft.id
             assert builds == [shared_ds.id]
 
-            with pytest.raises(ScanError, match="belongs to another project"):
+            with pytest.raises(CollectionError, match="belongs to another project"):
                 context.resolve(borrower_ft.id, project_id=borrower.id)
 
             # The refusal cost no second connection either.
@@ -382,7 +383,7 @@ class TestStoredSqlReportsTheValidatorsMessage:
 
         Reverting: remove the ``except ValueError: raise ScanError(str(exc))``
         around ``validate_select_sql`` and the ``ValueError`` escapes, so
-        ``pytest.raises(ScanError)`` fails. Downgrading the message to a generic
+        ``pytest.raises(CollectionError)`` fails. Downgrading the message to a generic
         ScanError fails the ``user_facing_error`` assertion instead.
         """
         with sync_session_factory() as session:
@@ -397,7 +398,7 @@ class TestStoredSqlReportsTheValidatorsMessage:
 
             _forbid_adapters()
 
-            with pytest.raises(ScanError) as caught:
+            with pytest.raises(CollectionError) as caught:
                 metric_collect._collect_sql(session, definition=definition)
 
         surfaced = user_facing_error(caught.value)
