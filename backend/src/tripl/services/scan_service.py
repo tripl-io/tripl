@@ -598,7 +598,7 @@ async def trigger_metrics_replay(
     # filling — it holds no complete bucket to replay — and it refuses it AFTER
     # the job exists, so the caller got a 201 and then an unexplained failed run.
     # Answer it here instead, before any ScanJob row is created. This is the same
-    # boundary the worker computes: ``_floor_to_interval`` is
+    # boundary the worker computes: ``floor_to_interval`` is
     # ``floor_to_bucket``'s grid, and the worker's ``now`` is never earlier than
     # this one, so a window accepted here cannot be refused there.
     latest_complete = floor_to_bucket(datetime.now(UTC), config.interval)

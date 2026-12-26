@@ -204,7 +204,7 @@ def test_a_successful_dispatcher_job_ends_the_streak(now: datetime) -> None:
 def test_backoff_delay_matches_the_backend_formula(
     interval_seconds: int, streak: int, expected: int | None
 ) -> None:
-    """Pins the SECOND copy of schedule.py's FAILURE_BACKOFF_* constants."""
+    """Pins the SECOND copy of collection_schedule.py's FAILURE_BACKOFF_* constants."""
     assert backoff_delay_seconds(streak, interval_seconds) == expected
 
 

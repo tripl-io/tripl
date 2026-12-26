@@ -359,8 +359,8 @@ def process_chunk(  # noqa: C901, PLR0915
     rows = rows[:metrics_row_limit]
     stats.rows_scanned = len(rows)
     if query_truncated:
-        # ScanError, not ValueError: this message already names the setting to
-        # change, and only a ScanError survives ``user_facing_error`` verbatim.
+        # CollectionError, not ValueError: this message already names the setting to
+        # change, and only a CollectionError survives ``user_facing_error`` verbatim.
         # As a ValueError it was replaced on ScanJob.error_message by the generic
         # "Scan failed due to an internal error.", so the one thing that would
         # have told the user what to do only ever reached the worker log.
@@ -567,7 +567,7 @@ def process_chunk(  # noqa: C901, PLR0915
         event_names=event_name_of,
     )
     if breakdown_truncated:
-        # ScanError so the "increase metrics_row_limit" instruction survives
+        # CollectionError so the "increase metrics_row_limit" instruction survives
         # user_facing_error and lands on ScanJob.error_message.
         msg = (
             "Metrics breakdown query reached configured row limit "
@@ -619,7 +619,7 @@ def process_chunk(  # noqa: C901, PLR0915
         et_by_name=et_by_name,
     )
     if drifts_truncated:
-        # ScanError so the "increase metrics_row_limit" instruction survives
+        # CollectionError so the "increase metrics_row_limit" instruction survives
         # user_facing_error and lands on ScanJob.error_message.
         msg = (
             "Distribution drift query reached configured row limit "

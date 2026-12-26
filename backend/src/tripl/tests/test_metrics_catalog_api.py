@@ -2666,7 +2666,7 @@ class TestFactPreview:
         monkeypatch: pytest.MonkeyPatch,
     ):
         # The measure is checked against the columns the FILTERED query actually
-        # returned — the same allowlist check `_aggregate_fact_window` runs before
+        # returned — the same allowlist check `aggregate_fact_window` runs before
         # it aggregates.
         adapter = _PreviewStubAdapter(["created_at", "user_id"], [])
         _patch_preview_adapter(monkeypatch, adapter)

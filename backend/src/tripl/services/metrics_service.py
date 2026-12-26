@@ -943,8 +943,7 @@ async def _get_collection_timing(
     least three intervals back, and a newest bucket older than that leaves the
     config due whatever its exact value — so no second ``event_metrics`` read.
     The job read is the one ``_last_collected_window_to`` makes, capped the same
-    way. Imported lazily, like ``metric_definition_service``'s scheduler read,
-    to keep the request path out of the worker import graph until it is used.
+    way.
     """
     last_collected_at, watermark = await load_collection_progress(session, scan_config_id)
     delta = scan_interval_to_timedelta(interval)

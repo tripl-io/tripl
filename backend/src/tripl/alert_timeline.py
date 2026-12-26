@@ -1,7 +1,7 @@
 """When each alert in a message happened, and what one window's alerts say together.
 
 Pure functions over delivered items: no database and no message markup. The
-digest renderer (``worker.tasks.alerts_messages``) writes each line's time and
+digest renderer (``services.alerting_rendering``) writes each line's time and
 the per-scope timeline from them, and the AI note's prompt quotes the two
 window-level patterns found here, so the note and the lines under it are built
 from the same facts.

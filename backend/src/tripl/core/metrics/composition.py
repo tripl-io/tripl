@@ -15,7 +15,12 @@ from tripl.models.domain_enums import MetricComposition
 
 
 def normalize_series(series: Mapping[datetime, float]) -> dict[datetime, float]:
-    """Stamp every bucket key as aware UTC so independently sourced series align."""
+    """Stamp every bucket key as aware UTC so independently sourced series align.
+
+    Both sides must be normalized here, even if a caller already did it: warehouses
+    and the app DB disagree on tz-awareness (ClickHouse and SQLite naive, PostgreSQL
+    aware), and fixing one side only moves the crash.
+    """
     return {to_utc(bucket): value for bucket, value in series.items()}
 
 

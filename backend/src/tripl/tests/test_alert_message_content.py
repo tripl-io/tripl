@@ -316,7 +316,7 @@ def test_a_drift_s_default_item_has_no_direction_and_no_counts(
     Through the count template every drift read "up", and a distribution drift
     quoted the row counts of the two windows it compared. Rendered the way a
     rule that keeps the default items template renders it: the preview through
-    ``render_firings_message``, the send through ``_build_items_text`` with no
+    ``render_firings_message``, the send through ``build_items_text`` with no
     template, each picking the default per item.
     """
     facts = _DIRECTIONLESS_DRIFTS[scope]

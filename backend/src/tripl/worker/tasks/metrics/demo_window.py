@@ -58,7 +58,7 @@ def clamp_demo_window_start(
     """``time_from``, moved forward to the warehouse horizon when it reaches past it.
 
     The clamped start is rounded UP to the config's grid, so it stays a bucket
-    boundary inside the retained data. Raises :class:`ScanError` when nothing
+    boundary inside the retained data. Raises :class:`CollectionError` when nothing
     of the window is left, rather than collecting an empty window as zeros.
     """
     horizon = demo_warehouse_horizon(now)
@@ -86,7 +86,7 @@ def clamp_demo_window_end(
     """``time_to``, pulled back to the last bucket the writer completed (PostgreSQL only).
 
     Floors ``written_through`` to the config's grid, so a bucket is collected
-    only once every row of it is in the warehouse. Raises :class:`ScanError`
+    only once every row of it is in the warehouse. Raises :class:`CollectionError`
     when the writer has not completed any bucket of the window yet (the next
     collection picks it up), rather than collecting it partial.
     """

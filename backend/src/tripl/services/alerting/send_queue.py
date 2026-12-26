@@ -108,7 +108,10 @@ def with_live_job(session: Session, deliveries: Iterable[AlertDelivery]) -> Coll
 
 
 def _pagerduty_triggered_here(project_id: uuid.UUID, group_ids: Iterable[uuid.UUID]) -> Any:
-    """EXISTS: a PagerDuty delivery of this project carries one of these correlation groups."""
+    """EXISTS: a PagerDuty delivery of this project carries one of these correlation groups.
+
+    Any status on purpose: a failed or still-running delivery may already have paged.
+    """
     return select(
         exists()
         .where(
@@ -124,7 +127,11 @@ def _pagerduty_triggered_here(project_id: uuid.UUID, group_ids: Iterable[uuid.UU
 def queue_pagerduty_resolves(
     session: Session, project_id: uuid.UUID, group_ids: Iterable[uuid.UUID]
 ) -> None:
-    """Sync (worker) side: resolve these PagerDuty incidents atomically with this transaction."""
+    """Sync (worker) side: resolve these PagerDuty incidents atomically with this transaction.
+
+    Only inserts the task row into the caller's transaction, so a rolled-back close
+    resolves nothing and PagerDuty never holds up the caller.
+    """
     ids = sorted(set(group_ids), key=str)
     if not ids or not session.execute(_pagerduty_triggered_here(project_id, ids)).scalar():
         return

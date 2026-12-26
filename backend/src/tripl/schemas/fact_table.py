@@ -92,7 +92,8 @@ class FactTableRowFilter(BaseModel):
     # ``FactTableResponse`` reads stored filters through it. The gate only gets
     # stricter, and a filter saved under an older gate made every read of its
     # fact table a 500, so the form could not load it to be fixed. The
-    # collector re-checks every fragment before it runs (``_fact_conditions``).
+    # collector re-checks every fragment before it runs
+    # (``core.metrics.fact_conditions``).
     # The docstring above is the OpenAPI description, so it stays short.
     name: str = Field(min_length=1, max_length=255)
     sql: str = Field(min_length=1, max_length=32768)
@@ -119,7 +120,7 @@ def _reject_duplicate_filter_names(
     """Row-filter names are the key metrics reference them by, so they must be unique.
 
     A fact metric stores the NAME and the collector resolves it to the FIRST match
-    (``worker/tasks/metrics/_fact_conditions._resolve_named_filter_fragment``
+    (``core.metrics.fact_conditions._resolve_named_filter_fragment``
     returns on the first row whose ``name`` matches). Two filters sharing a name
     therefore make the metric form offer the same label twice while only one of the
     two fragments can ever run, and the save-time membership check cannot see it:

@@ -149,12 +149,10 @@ async def _metrics_schedule(
     The dispatcher collects only a config with an interval AND a time column
     (``check_metrics_due``), so either missing means no next run. The next run
     is the scheduler's bucket-half due check
-    (``schedule.scan_config_collection_schedule``): the earliest moment the
-    config is due, which the dispatcher may still hold back (a live job, the
+    (``core.collection_schedule.scan_config_collection_schedule``): the earliest
+    moment the config is due, which the dispatcher may still hold back (a live job, the
     failure backoff, a demo's cooldown) — the same promise the monitoring
-    drilldown's ``next_collection_at`` makes. Imported lazily, like
-    ``metrics_service``'s scheduler read, to keep the request path out of the
-    worker import graph until it is used.
+    drilldown's ``next_collection_at`` makes.
     """
     last_run_at, watermark = await load_collection_progress(session, config.id)
 

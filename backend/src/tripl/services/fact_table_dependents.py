@@ -13,8 +13,8 @@ aggregates or filters on, and unbinding the data source) and
 at something that no longer exists, and the reference is stored by NAME or by id
 inside opaque JSON — nothing repoints it. The failure is not raised at edit time
 today: it surfaces later, in a worker task, as
-``_fact_conditions._resolve_named_filter_fragment``'s "row filter {name!r} is not
-defined on fact table {id}", as ``_fact_conditions``'s ``allowed_columns``
+``core.metrics.fact_conditions._resolve_named_filter_fragment``'s "row filter
+{name!r} is not defined on fact table {id}", as that module's ``allowed_columns``
 rejection of a measure / breakdown / condition column, or as ``metric_collect``'s
 "FactTable {id} has no data source bound", against a metric the user did not
 touch.

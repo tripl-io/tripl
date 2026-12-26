@@ -1100,7 +1100,7 @@ def _create_delivery(
         # the smallest.
         # The one deliberate exception is the raw ${percent_delta}
         # template variable, whose documented contract is a bare
-        # number; see ``alerts_messages._build_item_template_context``.
+        # number; see ``services.alerting_rendering.item_template_variables``.
         #
         # ZERO is the placeholder condition, not "not positive". A
         # signed catalog metric has a real baseline at -100 and a real
@@ -1125,7 +1125,7 @@ def _create_delivery(
         # ``tripl.models.*``, so every backend surface can and does route
         # through it: this writer, the audit snapshot
         # (``alert_payload._build_delivery_snapshot``), the message and
-        # digest renderers in ``worker/tasks/alerts_messages``,
+        # digest renderers in ``services.alerting_rendering``,
         # ``services._alerting_deliveries``, ``schemas/alerting``'s response
         # validators, ``services.alerting_service.simulate_rule`` and the
         # demo builder. Only the frontend restates it, in
@@ -1312,8 +1312,8 @@ def _bucket_steps(
 
     The scan's interval, except for a catalog metric that collects on its own
     (a daily ``fact`` metric alerting through an hourly scan) — the same rule
-    ``alerts_messages.resolve_bucket_intervals`` applies when it labels the
-    line. Returned under the key ``""`` for every non-metric scope. One batched
+    ``services.alerting_rendering.resolve_bucket_intervals`` applies when it
+    labels the line. Returned under the key ``""`` for every non-metric scope. One batched
     query, only when a metric scope is in the batch.
     """
     scan_step = INTERVALS[config.interval].delta if config.interval in INTERVALS else None

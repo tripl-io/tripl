@@ -451,7 +451,7 @@ def _detect_field_contract_violations(
     carries all three of the guarantees that make it legible rather than
     convenient:
 
-    * curated errors are re-raised. ``ScanError`` / ``NameFormatError`` /
+    * curated errors are re-raised. ``CollectionError`` / ``NameFormatError`` /
       ``WarehouseCapabilityError`` carry an author-written sentence naming the
       setting to change, and ``user_facing_error`` surfaces it verbatim. Those
       the operator can act on; hiding one behind a counter would trade a

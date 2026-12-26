@@ -362,7 +362,7 @@ class EventMetricsResponse(BaseModel):
     sigma_threshold: float = DEFAULT_SIGMA_THRESHOLD
     # When the scan's newest completed metrics collection finished, and the
     # earliest moment the scheduler will dispatch the next one — the bucket half
-    # of its due check (``schedule.scan_config_collection_schedule``), so a live
+    # of its due check (``collection_schedule.scan_config_collection_schedule``), so a live
     # job, the failure backoff or a demo's cooldown can still defer it. Equal to
     # the response time when collection is due now. Both NULL on a path with no
     # scan config or no interval; ``last_collected_at`` is also NULL before the

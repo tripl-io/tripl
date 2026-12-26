@@ -843,8 +843,8 @@ def _analyses(
         subject = "Grouped scan query reached"
         logger.info(f"Grouped scan: {len(group_values)} groups for {group_column!r}")
     if any(getattr(analysis, "row_limit_reached", False) for analysis in analyses.values()):
-        # ScanError, not ValueError: the message names the setting to change,
-        # and user_facing_error only surfaces ScanError verbatim.
+        # CollectionError, not ValueError: the message names the setting to change,
+        # and user_facing_error only surfaces CollectionError verbatim.
         msg = (
             f"{subject} configured row limit "
             f"({row_limit}); increase scan_row_limit to avoid partial generation"
@@ -967,7 +967,7 @@ def sync_catalog(
             replay_event_mappings,
         )
     elif group_column is None and config.event_type_id is None:
-        # ScanError, like run_scan's: anything else reaches the run report as
+        # CollectionError, like run_scan's: anything else reaches the run report as
         # "Scan failed due to an internal error." instead of the setting to fix.
         raise CollectionError(NO_EVENT_NAMING_MSG)
     else:

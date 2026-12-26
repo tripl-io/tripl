@@ -181,9 +181,9 @@ def _seed_fact_metric(
 class _CredentialOpened(RuntimeError):
     """Raised by the stand-in adapter factory when a credential is opened.
 
-    Deliberately NOT a ``ScanError``: every guard below is supposed to refuse
+    Deliberately NOT a ``CollectionError``: every guard below is supposed to refuse
     before the warehouse connection is built, so a test that expects a
-    ``ScanError`` fails loudly — rather than passing on the wrong exception — if
+    ``CollectionError`` fails loudly — rather than passing on the wrong exception — if
     the guard is removed and the collector walks on to build an adapter.
     """
 
@@ -238,7 +238,7 @@ class TestCollectionRefusesAForeignWarehouse:
     ) -> None:
         """Reverting: delete the ``_reject_foreign_data_source`` call in
         ``_collect_sql`` and this raises ``_CredentialOpened`` instead of
-        ``ScanError`` — i.e. the collection reached the foreign credential."""
+        ``CollectionError`` — i.e. the collection reached the foreign credential."""
         with sync_session_factory() as session:
             project = _seed_project(session, "owner")
             other = _seed_project(session, "intruder")
@@ -313,7 +313,7 @@ class TestCollectionRefusesAForeignWarehouse:
         workspace-global source); B must still be refused.
 
         Reverting: change the resolve guard back to ``if adapter is None:`` and
-        B's call returns A's cached adapter with no ``ScanError`` at all, so the
+        B's call returns A's cached adapter with no ``CollectionError`` at all, so the
         ``pytest.raises`` below fails.
         """
         with sync_session_factory() as session:
@@ -381,10 +381,10 @@ class TestStoredSqlReportsTheValidatorsMessage:
         ``user_facing_error``, so it was persisted as "Scan failed due to an
         internal error." on a mistake the user can fix in one edit.
 
-        Reverting: remove the ``except ValueError: raise ScanError(str(exc))``
+        Reverting: remove the ``except ValueError: raise CollectionError(str(exc))``
         around ``validate_select_sql`` and the ``ValueError`` escapes, so
         ``pytest.raises(CollectionError)`` fails. Downgrading the message to a generic
-        ScanError fails the ``user_facing_error`` assertion instead.
+        CollectionError fails the ``user_facing_error`` assertion instead.
         """
         with sync_session_factory() as session:
             project = _seed_project(session, "owner")

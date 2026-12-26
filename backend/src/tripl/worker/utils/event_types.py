@@ -74,7 +74,7 @@ def event_type_name_rejection(value: str) -> str | None:
     stays padded — and anything that cannot be stored verbatim is refused.
 
     Returns the bare reason so both surfaces can use it: the run raises it as a
-    ``ScanError`` (``user_facing_error`` prefixes "Scan failed:"), and the dry
+    ``CollectionError`` (``user_facing_error`` prefixes "Scan failed:"), and the dry
     run appends it to ``errors`` unprefixed, the way it already reports a
     ``NameFormatError`` it will not fail the preview over.
     """

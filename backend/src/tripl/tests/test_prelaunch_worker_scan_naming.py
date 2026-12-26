@@ -5,7 +5,7 @@ picks a column and then a fixed Event type, and tells them the column then
 names nothing. The manual run and the dry run agreed; the scheduled collection,
 a replay and the metric-row collectors let the column win, so every tick filed
 the volume under event types named after the column's values. All of them now
-ask ``worker.utils.scan_naming``.
+ask ``core.scan_naming``.
 
 A config that names its events neither way now fails a scheduled run with the
 curated message instead of "Scan failed due to an internal error.".

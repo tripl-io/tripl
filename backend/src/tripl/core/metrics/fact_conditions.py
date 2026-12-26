@@ -158,7 +158,11 @@ def fact_operand_measure(operand: FactOperand) -> str | None:
 
 
 def _checked_fragment(fragment: str, label: str) -> str:
-    """``fragment`` after the read-only gate, raising ``CollectionError`` on refusal."""
+    """``fragment`` after the read-only gate, raising ``CollectionError`` on refusal.
+
+    The gate only gets stricter, so a fragment saved under an older one can fail
+    here; a bare ``ValueError`` would hide the reason from the user who can fix it.
+    """
     try:
         return validate_sql_fragment(fragment)
     except ValueError as exc:
@@ -195,7 +199,11 @@ def _condition_scalar_literal(
     time_kind: TimeKind,
     column_type: str | None,
 ) -> str:
-    """One comparison literal, typed as a UTC timestamp when the column is a time column."""
+    """One comparison literal, typed as a UTC timestamp when the column is a time column.
+
+    An offset-less literal is read in the column's timezone (ClickHouse) or the
+    session's (PostgreSQL); the typed literal pins UTC.
+    """
     if time_kind is not TimeKind.unsupported and isinstance(value, str):
         moment = parse_utc_timestamp(value)
         if moment is not None:
@@ -247,7 +255,12 @@ def _condition_text(value: object, dialect: SqlDialect) -> str:
 
 
 def _escape_like_wildcards(text: str) -> str:
-    """Neutralise ``%`` and ``_`` so ``contains`` matches literally."""
+    """Neutralise ``%`` and ``_`` so ``contains`` matches literally.
+
+    Escape the backslash FIRST. A dialect without a default LIKE escape must also
+    emit an ``ESCAPE`` clause. ``like`` / ``not_like`` must not come through here:
+    there the pattern is the point.
+    """
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
@@ -293,7 +306,12 @@ def resolve_condition_fragment(
 
     ``column_types`` holds normalized types (number/bool/string/timestamp) for
     value validation; ``native_column_types`` holds the warehouse spelling
-    (DATE/DATETIME/TIMESTAMP) so time-literal emission distinguishes them.
+    (DATE/DATETIME/TIMESTAMP) so time-literal emission distinguishes them. The maps
+    are not interchangeable: native types in ``column_types`` silently disable value
+    validation.
+
+    Security: there are no bound parameters, so the column must pass
+    ``quote_identifier`` and every value must go through a ``quote_*`` helper.
     """
     quoted = quote_identifier(condition.column, dialect)
     operator = condition.operator
@@ -389,7 +407,11 @@ def _fact_column_types(fact_table: FactTable) -> dict[str, str]:
 
 
 def _fact_native_column_types(fact_table: FactTable) -> dict[str, str]:
-    """``{column: native warehouse type}`` with fallback to the bucketed type."""
+    """``{column: native warehouse type}`` with fallback to the bucketed type.
+
+    The fallback keeps time literals typed for a fact table saved without
+    ``native_type``.
+    """
     types: dict[str, str] = {}
     for column in fact_table.columns or []:
         if not isinstance(column, Mapping):
@@ -411,7 +433,11 @@ def resolve_combined_filter(
     filter_sql: str | None,
     conditions: tuple[FactCondition, ...] = (),
 ) -> str | None:
-    """Resolve named filters, free-text SQL, and visual conditions into one WHERE."""
+    """Resolve named filters, free-text SQL, and visual conditions into one WHERE.
+
+    Named filters and ``filter_sql`` are written for one warehouse and pass through
+    verbatim after the read-only gate; only the conditions are rendered for ``dialect``.
+    """
     fragments = [_resolve_named_filter_fragment(fact_table, name) for name in row_filters]
     if filter_sql is not None:
         fragments.append(_checked_fragment(filter_sql, "filter_sql"))
@@ -456,7 +482,11 @@ def filtered_fact_query(source: str, row_filter: str | None) -> str:
 def breakdown_population_filter(
     operand_filters: Sequence[str | None], *, values_limit: int | None
 ) -> str | None:
-    """The rows a breakdown's top-N values are ranked over, as one filter."""
+    """The rows a breakdown's top-N values are ranked over, as one filter.
+
+    These are the rows ANY operand reads. ``None`` is the whole fact table: an
+    operand without a filter reads all of it, and an unlimited breakdown ranks nothing.
+    """
     if values_limit is None:
         return None
     distinct: list[str] = []
@@ -471,7 +501,13 @@ def breakdown_population_filter(
 
 
 def validated_measure_column(measure: str, *, allowed_columns: set[str]) -> str:
-    """Hold a measure column to the fact table's allowlist, raising ``CollectionError``."""
+    """Hold a measure column to the fact table's allowlist, raising ``CollectionError``.
+
+    An empty allowlist DISABLES the column check: adapters fill ``_allowed_columns``
+    only in ``get_columns``, and ``validate_measure_column`` / ``_validate_column``
+    skip membership on an empty set. So introspect first, and refuse an empty result.
+    A bare ``ValueError`` would reach the user as an internal error.
+    """
     if not allowed_columns:
         msg = "fact table query returned no columns; cannot validate measure column"
         raise CollectionError(msg)
@@ -484,7 +520,11 @@ def validated_measure_column(measure: str, *, allowed_columns: set[str]) -> str:
 def validate_breakdown_columns(
     breakdown_columns: Sequence[str], *, allowed_columns: set[str]
 ) -> None:
-    """Hold breakdown dimensions to the fact table's column allowlist."""
+    """Hold breakdown dimensions to the fact table's column allowlist.
+
+    The save-time check reads a stored snapshot, and the warehouse can drop a column
+    after it; this one reads the live introspection.
+    """
     if not breakdown_columns:
         return
     if not allowed_columns:
@@ -498,7 +538,10 @@ def validate_breakdown_columns(
 
 
 def validate_condition_columns(operand: FactOperand, *, allowed_columns: set[str]) -> None:
-    """Hold condition columns to the fact table's column allowlist."""
+    """Hold condition columns to the fact table's column allowlist.
+
+    A live check for the same reason as :func:`validate_breakdown_columns`.
+    """
     if not operand.conditions:
         return
     if not allowed_columns:

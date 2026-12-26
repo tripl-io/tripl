@@ -119,8 +119,9 @@ _SERIES_BATCH = 50
 # It is a real decision, not an accident of the first value that arrived:
 #
 #  * ``core.bucketing`` already declares it for the whole pipeline ("a naive
-#    datetime is ASSUMED to be UTC"), and ``metric_composition.normalize_series``
-#    already enforces it at the other junction where two series meet;
+#    datetime is ASSUMED to be UTC"), and
+#    ``core.metrics.composition.normalize_series`` already enforces it at the
+#    other junction where two series meet;
 #  * PostgreSQL — what production runs on — hands back aware values from every
 #    ``timestamptz`` bucket column, so aware is the majority convention already;
 #  * the alternative (strip to naive) would have to UNDO a correct annotation on

@@ -240,7 +240,7 @@ def test_collect_fact_floors_naive_bucket_to_utc(
     """fact buckets are interval-floored + UTC-coerced like the sql path.
 
     A warehouse adapter returning a naive, interval-unaligned datetime must be
-    normalized through ``_coerce_bucket`` before storage (so a later
+    normalized through ``coerce_bucket`` before storage (so a later
     ``_resolve_value_window`` cannot mix naive and aware bounds), not stored
     verbatim as the old ``cast(datetime, row[0])`` did.
     """

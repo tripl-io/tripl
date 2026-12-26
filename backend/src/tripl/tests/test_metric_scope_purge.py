@@ -1015,7 +1015,7 @@ def _delivery_item(
 def test_digest_files_a_signed_metric_as_a_drop_not_as_unbaselined() -> None:
     """A negative baseline is a baseline, in the headline and in the groups.
 
-    ``_digest_headline`` and ``_digest_groups`` bucket the same list and must
+    ``digest_headline`` and ``digest_groups`` bucket the same list and must
     bucket it the SAME way — the heading says "1 down" and the group under it
     holds the item. Asking ``expected_count > 0`` filed the signed row under
     "new", which is the group for a counter that fired from nothing: it is sorted

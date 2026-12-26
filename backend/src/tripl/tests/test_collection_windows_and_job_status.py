@@ -3,7 +3,7 @@
 Five defects on the same seam — the window a collection run is given, and who is
 allowed to close the job that ran it:
 
-* ``_floor_to_interval`` anchored at 2000-01-01, a *Saturday*, so
+* ``floor_to_interval`` anchored at 2000-01-01, a *Saturday*, so
   every ``1w`` window bound sat five days off the Monday grid the warehouse
   adapters, ``core.bucketing`` and the frontend all bin weeks on.
 * a replay period reaching into the interval still filling was
@@ -138,7 +138,7 @@ _INSTANTS = [
 
 @pytest.mark.parametrize("code", sorted(INTERVALS))
 def test_worker_window_bounds_agree_with_the_bucket_contract(code: str) -> None:
-    """``_floor_to_interval`` must be ``floor_to_bucket`` on every interval code.
+    """``floor_to_interval`` must be ``floor_to_bucket`` on every interval code.
 
     These bounds ARE the window the warehouse's own ``GROUP BY`` is evaluated
     over. Off the bucket grid, a chunked replay splits a bucket across two chunks
@@ -156,7 +156,7 @@ def test_worker_window_bounds_agree_with_the_bucket_contract(code: str) -> None:
 
 
 def test_weekly_replay_chunks_never_split_a_monday_bucket() -> None:
-    """``_iter_window_chunks`` promises no bucket spans two chunks; for 1w it lied."""
+    """``iter_window_chunks`` promises no bucket spans two chunks; for 1w it lied."""
     delta = get_interval("1w").delta
     time_from = floor_to_interval(datetime(2026, 8, 1, 9, tzinfo=UTC), delta)
     time_to = ceil_to_interval(datetime(2026, 8, 29, 9, tzinfo=UTC), delta)
@@ -647,7 +647,7 @@ def test_a_never_collected_config_still_backfills_thirty_buckets(
 # leading partial bucket BELOW the window: the window's delete
 # (``bucket >= time_from``) misses it and the upsert then overwrites a complete
 # bucket's count with the two-day tail of it. The bound must satisfy the
-# invariant ``_floor_to_interval`` states in its own docstring.
+# invariant ``floor_to_interval`` states in its own docstring.
 
 
 _WEEK = timedelta(weeks=1)

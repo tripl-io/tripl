@@ -717,7 +717,7 @@ def _seed_both_coverage_halves(session: Session, scan_config_id: uuid.UUID) -> N
     one half alone passes with the stamping removed.
 
     * the job-window half: a COMPLETED job whose ``result_summary`` records
-      ``[_JOB_BASE, +3h)``, parsed back through ``_parse_task_datetime``;
+      ``[_JOB_BASE, +3h)``, parsed back through ``parse_task_datetime``;
     * the presence half: stored ``EventMetric`` rows at +3h and +4h, seeded in
       the NAIVE spelling because that is what sqlite hands back regardless of
       what was written (and what PostgreSQL never does).

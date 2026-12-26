@@ -219,7 +219,7 @@ export function sqlFiltersFromStored(filterSql: string | null): string[] {
  * an OR fragment's precedence intact inside the joined string). Adding NO wrap
  * to a single fragment is safe because the collector parenthesises every
  * stored fragment itself before ANDing it with `row_filters` / `conditions`
- * (`_resolve_combined_filter` in metric_collect.py) — and, with
+ * (`resolve_combined_filter` in core/metrics/fact_conditions.py) — and, with
  * {@link sqlFiltersFromStored}, it keeps the load→save round trip a fixed
  * point.
  *

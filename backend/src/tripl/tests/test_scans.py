@@ -901,7 +901,7 @@ class TestScanConfigsCRUD:
         when it starts with "scan failed", and collapses everything else into a
         bare "Scan failed." A curated message without the prefix is therefore not
         styled differently — it is deleted before anyone reads it. That was true
-        of every ``ScanError`` in this repository until recently, which is why
+        of every ``CollectionError`` in this repository until recently, which is why
         this asserts the property rather than four specific strings.
         """
         from tripl.core.errors import CollectionError

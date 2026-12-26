@@ -108,7 +108,7 @@ def _hours_since_last_scheduled_collection(
     consumed the slot this cooldown rations, and repeated failure is the failure
     backoff's job, not this one's.
 
-    ``_RECENT_JOB_SCAN_LIMIT`` bounds ROWS, and the stricter filter skips more of
+    ``RECENT_JOB_SCAN_LIMIT`` bounds ROWS, and the stricter filter skips more of
     them, so a demo with a long run of manual scans can bury its dispatcher job
     and read as "no recent collection". That errs toward collecting, which is the
     safe direction and the same one the CLI's ``scan_history_window_full``
@@ -130,6 +130,8 @@ def _hours_since_last_scheduled_collection(
     return None
 
 
+# Not the streak length that saturates the delay: the LIMIT counts ROWS, and manual
+# scans and replays sit between dispatcher jobs.
 _FAILURE_STREAK_SCAN_LIMIT = RECENT_JOB_SCAN_LIMIT
 
 
@@ -165,6 +167,8 @@ def _consecutive_failure_streak(
             break
         streak += 1
         if last_failure_at is None:
+            # ``created_at`` fallback: a NULL ``completed_at`` must not read as failed
+            # infinitely long ago.
             stamped = completed_at if completed_at is not None else created_at
             last_failure_at = to_utc(stamped)
     return streak, last_failure_at

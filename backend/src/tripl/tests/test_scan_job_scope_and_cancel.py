@@ -1017,7 +1017,7 @@ def test_auto_created_event_type_refuses_a_blank_name(
                     session, project_id, blank, _GROUP_COLUMNS, {"screen"}
                 )
             assert "blank value" in str(excinfo.value)
-            # A ScanError is surfaced verbatim; anything else would reach the
+            # A CollectionError is surfaced verbatim; anything else would reach the
             # operator as the generic "Scan failed due to an internal error."
             # banner this message exists to replace.
             assert user_facing_error(excinfo.value) == f"Scan failed: {excinfo.value}"

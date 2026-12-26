@@ -958,6 +958,8 @@ def _collection_schedule(
     delta = get_interval(interval_code).delta
     moment = to_utc(now)
 
+    # The scheduler's own rule: answering from the watermark alone would say "due
+    # now" for a metric the dispatcher skips until its error cooldown expires.
     cooldown_until = metric_definition_cooldown_until(metric, now=moment)
     if cooldown_until is not None:
         return cooldown_until, False
@@ -1400,6 +1402,11 @@ async def update_metric_definition(
     metric_id: uuid.UUID,
     data: MetricDefinitionUpdate,
 ) -> MetricDefinition:
+    # MUST precede every ORM read in this transaction. Same advisory-lock key as
+    # ``trigger_metric_collection`` and the scheduler: otherwise a tick can stamp
+    # ``running`` between our read and the commit, and clearing the series would
+    # wipe that marker and race a worker writing old-definition buckets. The commit
+    # below releases the lock. A presentation-only PATCH takes no lock.
     if data.definition is not None and not await _try_acquire_metric_dispatch_transaction_lock(
         session
     ):

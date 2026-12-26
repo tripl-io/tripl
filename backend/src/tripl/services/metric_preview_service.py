@@ -20,11 +20,11 @@ warehouse.
   and refuses with the same message; the worker's collection
   does not call it.
 * ``preview_fact_operand`` compiles a draft ``fact`` operand's row filter with
-  the worker's OWN ``_resolve_fact_operand_query`` (fed the very config dict a
+  the collector's OWN ``resolve_fact_operand_query`` (fed the very config dict a
   save would persist) and executes the result, bounded to one row.
 * ``preview_metric_series`` is the series dry run for the two kinds that have
   no SELECT of their own: a ``fact`` draft runs one
-  ``_aggregate_fact_window`` per operand over the last closed buckets
+  ``aggregate_fact_window`` per operand over the last closed buckets
   (``fact_series_preview_window``), and an ``event_composition`` draft
   composes the already-collected event counts of one scan grid with the
   collector's ``evaluate_composition``.
@@ -356,14 +356,13 @@ async def _load_project_fact_table(
 
     ``get_saved_fact_metric_sql`` walks a saved metric's operands, and an operand
     can name a fact table that is gone. That is a fact about ONE metric in the
-    batch, so it must reach the ``except (ScanError, ValueError)`` handler and come
+    batch, so it must reach the ``except (CollectionError, ValueError)`` handler and come
     back as the 422 that names the metric — not escape as a bare
     ``HTTPException(404, "Fact table not found")`` telling the client the metric
     it asked for does not exist.
 
-    A ``ValueError`` rather than a ``ScanError`` because nothing about this is a
-    warehouse failure, and because ``ValueError`` costs the module no worker
-    import. The 404 caught here can only be the fact table's own: the caller
+    A ``ValueError`` rather than a ``CollectionError`` because nothing about this is a
+    warehouse failure. The 404 caught here can only be the fact table's own: the caller
     resolved the slug before reaching this, through ``get_metric_definition``,
     which raises 404 for an unknown project itself.
     """
@@ -561,12 +560,12 @@ async def preview_fact_operand(
 
     Divergence is designed out rather than tested for. The request body IS a
     :class:`FactOperand`, so ``to_config()`` produces the exact dict a save would
-    persist; that dict is parsed by the worker's own ``_operand_from_config`` and
-    compiled by the worker's own ``_resolve_fact_operand_query`` for the fact
+    persist; that dict is parsed by the collector's own ``operand_from_config`` and
+    compiled by the collector's own ``resolve_fact_operand_query`` for the fact
     table's data-source dialect. The SQL previewed here is therefore the SQL the
     collection will run — not a re-implementation of it. The measure/distinct
     column is then checked against the columns the filtered query actually
-    returned, exactly as ``_aggregate_fact_window`` does before aggregating.
+    returned, exactly as ``aggregate_fact_window`` does before aggregating.
 
     Read-only boundary: unchanged and un-weakened. Free-text filters clear
     ``validate_sql_fragment`` at the ``FactOperand`` schema boundary (no comments,
@@ -650,7 +649,7 @@ def fact_series_preview_window(interval_code: str, *, now: datetime) -> tuple[da
     """``[time_from, time_to)`` of a fact draft's series preview, on the bucket grid.
 
     Both edges sit on bucket boundaries, as the collector's windows do
-    (``_floor_to_interval``): an unaligned start would draw a first bucket
+    (``core.metrics.windows.floor_to_interval``): an unaligned start would draw a first bucket
     holding a fraction of its interval, and ``now`` as the end would draw the
     still-open bucket — neither is a value a collection would store. The span
     is ``PREVIEW_WINDOW_BUCKETS`` buckets, capped at
@@ -673,7 +672,12 @@ def _run_fact_series(
     time_from: datetime,
     time_to: datetime,
 ) -> list[dict[datetime, float]]:
-    """Aggregate each operand over one window with the collector's guards."""
+    """Aggregate each operand over one window with the collector's guards.
+
+    Runs in a worker thread (sync warehouse drivers). Each operand introspects
+    the RAW fact SQL on its own adapter, so columns are checked against what the
+    warehouse returns today, not against what was recorded at save time.
+    """
     series: list[dict[datetime, float]] = []
     for operand, fact_table, ds, dialect in targets:
         adapter = _connect(ds)
@@ -1032,7 +1036,7 @@ async def get_saved_fact_metric_sql(
                     if fact_table is None:
                         # Deliberately NOT ``get_fact_table``: that raises
                         # ``HTTPException(404, "Fact table not found")``, which is
-                        # neither ``ScanError`` nor ``ValueError`` and so walks
+                        # neither ``CollectionError`` nor ``ValueError`` and so walks
                         # straight past the handler below. The client asked about a
                         # metric that exists; a bare 404 on the whole request says
                         # the metric is missing, which is a different and wrong
@@ -1128,7 +1132,7 @@ async def get_saved_fact_metric_sql(
                         column_types=column_types,
                         # The collector's fetch limit, not the ceiling: every
                         # collection call site asks for one probe row above
-                        # METRIC_QUERY_ROW_LIMIT so ``_reject_truncated_rows`` can
+                        # METRIC_QUERY_ROW_LIMIT so ``reject_truncated_rows`` can
                         # tell a full window from a cut-short one. Passing the bare
                         # ceiling here disclosed ``LIMIT 100000`` for a statement
                         # that runs ``LIMIT 100001`` — a one-character difference,

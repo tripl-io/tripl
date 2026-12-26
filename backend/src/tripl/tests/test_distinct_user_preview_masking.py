@@ -3,7 +3,7 @@
 Every other preview runner builds its adapter through
 ``metric_preview_service._connect``, which marks a failure there as a failure
 to connect and words it by kind. The distinct-user denominator is the
-collector's own query (``metric_collect._collect_distinct_user_series``), which
+collector's own query (``fact_aggregation.collect_distinct_user_series``), which
 built and probed its adapter itself, so a driver's text naming the warehouse
 host and port reached an editor whenever no statement hint matched it. The
 preview now hands the collector ``_connect_and_probe``.

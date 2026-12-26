@@ -9,18 +9,18 @@ user-facing field (a scan/metrics job's ``error_message``, a data source's
 
 ``user_facing_error`` maps any exception to a short, category-specific summary
 that is safe to persist verbatim, while the caller logs the full exception
-separately. ``ScanError`` opts a message *into* verbatim surfacing for
+separately. ``core.errors.CollectionError`` opts a message *into* verbatim surfacing for
 controlled, user-actionable conditions (a configuration problem, a row-limit
 hit, ...).
 
 A second exception is admitted to that curated set: ``core.name_template
-.NameFormatError``. It is raised in ``core``, which must never import ``worker``,
-so it cannot subclass ``ScanError``; admitting it by type here rather than
-wrapping it at each call site means every caller of the name-format code — there
-are two today and a third will come — surfaces the real reason without opting in.
+.NameFormatError``. It is a separate ``core`` exception, not a
+``CollectionError``; admitting it by type here rather than wrapping it at each
+call site means every caller of the name-format code surfaces the real reason
+without opting in.
 
 A third is ``core.adapters.errors.WarehouseCapabilityError``, on the identical
-bargain and for the identical reason. It also lives in ``core``, it is documented
+bargain and for the identical reason. It also lives in ``core``, documented
 at its definition as a message tripl authored about a configuration the operator
 can act on, and ``datasource_service`` and ``metric_preview_service`` already
 surface it verbatim on their own paths — the worker was the one consumer that
@@ -36,6 +36,11 @@ from tripl.core.adapters.errors import WarehouseCapabilityError
 from tripl.core.errors import CollectionError
 from tripl.core.name_template import NameFormatError
 
+# Security: these messages reach users verbatim. ``WarehouseCapabilityError`` is
+# raised in the adapters next to driver text, so every raise site may interpolate
+# only operator-supplied values, names (never values) of secret settings, a column
+# type or a server version. A site that cannot promise that must wrap its error in
+# ``CollectionError`` at the worker boundary; do not widen this tuple.
 _CURATED_ERRORS = (CollectionError, NameFormatError, WarehouseCapabilityError)
 
 # A curated message is surfaced verbatim; cap its length so an
@@ -49,7 +54,7 @@ _MAX_CURATED_LEN = 500
 # everything else to a bare "Scan failed."
 #
 # The generic branches below always satisfied it and the curated branch never
-# did, so until the prefix fix every author-written ``ScanError`` in this repository
+# did, so until the prefix fix every author-written ``CollectionError`` in this repository
 # — some sixty of them, the entire reason the curated set exists — was discarded
 # by the UI and rendered as the one message it was written to replace. One raise
 # site worked, ``_apply_name_format``, and only because it spells the prefix

@@ -1132,8 +1132,9 @@ def resolve_pagerduty_incidents(
     """Resolve the PagerDuty incidents tripl just closed; best effort, never raises.
 
     Published after the commit that closed them, by
-    ``alerts_pagerduty.queue_pagerduty_resolves`` (automatic close in dispatch)
-    and its async twin (Inbox Resolve). See that module for the whole design.
+    ``services.alerting.send_queue.queue_pagerduty_resolves`` (automatic close in
+    dispatch) and its async twin (Inbox Resolve). See
+    ``worker.tasks.alerts_pagerduty`` for the whole design.
     """
     session = _get_sync_session()
     try:

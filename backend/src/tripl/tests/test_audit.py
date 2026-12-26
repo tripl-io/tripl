@@ -1066,6 +1066,10 @@ def test_the_scan_pipeline_cannot_write_audit_rows() -> None:
     Recording in the ROUTER is what keeps it that way. This test freezes the
     property cheaply, without standing up a sync-worker fixture: it reads
     imports, so a comment mentioning audit_service does not trip it.
+
+    One module is expected: ``worker/demo/provision.py`` runs over an
+    ``AsyncSession`` and files the single ``project.create`` row for the person who
+    asked for the demo. Its builders and every task stay covered.
     """
     package = Path(audit_service.__file__).parent.parent
     offenders: list[str] = []
@@ -1085,7 +1089,7 @@ def test_the_scan_pipeline_cannot_write_audit_rows() -> None:
                 if any("audit_service" in name for name in names):
                     offenders.append(str(path.relative_to(package)))
 
-    assert offenders == []
+    assert offenders == ["worker/demo/provision.py"]
 
 
 # --- audit_log indexes: the model, the migrations, and the queries ---

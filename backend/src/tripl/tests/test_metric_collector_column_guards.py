@@ -1,8 +1,9 @@
 """Column guards and the bounded resume region of the metric collectors.
 
-Three defects, one worker module (``worker/tasks/metrics/metric_collect.py``):
+Three defects in ``worker/tasks/metrics/metric_collect.py`` and
+``core/metrics/fact_aggregation.py``:
 
-* ``_collect_distinct_user_series`` queried the warehouse without
+* ``collect_distinct_user_series`` queried the warehouse without
   ever calling ``get_columns``, so the adapter's column allowlist stayed empty and
   every membership check short-circuited; and a fact metric's missing measure
   column escaped as a plain ``ValueError``, which ``user_facing_error`` replaces
@@ -725,7 +726,7 @@ def _stored_buckets(session_factory: sessionmaker[Session], def_id: str) -> set[
 
     ``to_utc`` because ``MetricValue.bucket`` reads back naive on sqlite and aware
     on PostgreSQL, and the composed values that went in were aware either way
-    (``metric_composition.normalize_series``). The EXPECTATION therefore has to be
+    (``core.metrics.composition.normalize_series``). The EXPECTATION therefore has to be
     stamped as well — ``_b()`` is the file's naive fixture anchor, and an aware set
     never equals a naive one even bucket for bucket.
     """

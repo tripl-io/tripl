@@ -23,8 +23,10 @@ from tripl.models.domain_enums import MetricAggregation
 from tripl.models.fact_table import FactTable
 from tripl.models.scan_config import ScanConfig
 
-# Per-query row ceiling; callers request one probe row beyond this so truncation
-# fails the chunk rather than writing a partial window.
+# Per-query row ceiling. Every caller must query with ``metric_query_fetch_limit()``
+# and pass the rows through ``reject_truncated_rows``. Collection window-deletes
+# before it upserts, so a truncated read silently erases rows it never writes back.
+# The fetch limit must stay exactly ceiling + 1, or truncation cannot be detected.
 METRIC_QUERY_ROW_LIMIT = 100_000
 
 
@@ -40,7 +42,11 @@ def reject_truncated_rows[RowT](
     chunk_from: datetime | None = None,
     chunk_to: datetime | None = None,
 ) -> list[RowT]:
-    """Fail the chunk rather than write a partial one when the probe row arrives."""
+    """Fail the chunk rather than write a partial one when the probe row arrives.
+
+    Raises ``CollectionError``, not ``ValueError``: only that is shown to the user
+    verbatim.
+    """
     if len(rows) > METRIC_QUERY_ROW_LIMIT:
         window = ""
         if chunk_from is not None and chunk_to is not None:
@@ -54,6 +60,7 @@ def reject_truncated_rows[RowT](
     return list(rows)
 
 
+# Operands with the same key share one aggregate column of a scan.
 SpecDedupKey = tuple[MetricAggregation, str | None, str | None]
 
 
@@ -102,7 +109,10 @@ def aggregate_fact_window(
     chunk_from: datetime,
     chunk_to: datetime,
 ) -> dict[datetime, float]:
-    """One fact operand's per-bucket values over ``[chunk_from, chunk_to)``."""
+    """One fact operand's per-bucket values over ``[chunk_from, chunk_to)``.
+
+    ``allowed_columns`` is the caller's introspection of the RAW fact SQL.
+    """
     base_query = resolve_fact_operand_query(fact_table, operand, dialect=dialect)
     measure = fact_operand_measure(operand)
     if requires_measure(operand.aggregation):
@@ -133,6 +143,7 @@ def aggregate_fact_window(
     for row in rows:
         cell = row[-1]
         if cell is None:
+            # Every measure in the bucket was NULL: an absent bucket, not a zero.
             continue
         values[coerce_bucket(row[0], interval_code)] = coerce_value(cell)
     return values
@@ -154,7 +165,10 @@ def collect_distinct_user_series(
     interval_spec = get_interval(scan_config.interval)
     adapter = connect(data_source)
     try:
-        # Populate the adapter's column allowlist before issuing the aggregate.
+        # An empty allowlist DISABLES the column check: adapters fill
+        # ``_allowed_columns`` only in ``get_columns``, and
+        # ``validate_measure_column`` / ``_validate_column`` skip membership on an
+        # empty set. So introspect first, and refuse an empty result.
         columns = adapter.get_columns(scan_config.base_query)
         if not columns:
             msg = (

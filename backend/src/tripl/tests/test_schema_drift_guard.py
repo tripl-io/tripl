@@ -85,7 +85,7 @@ async def _seed(
         )
         # The column is stamped on the unbound seeds only. A bound scan can
         # carry one too (the scan form saves both), but the bound Event type
-        # names every row then (``worker.utils.scan_naming``), so the column
+        # names every row then (``core.scan_naming``), so the column
         # would only be a reserved name here, not the thing under test.
         discovery_column = config_event_type_column if bound_event_type_id is None else None
         session.add(

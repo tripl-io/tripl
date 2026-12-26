@@ -2299,7 +2299,7 @@ def test_a_contract_check_that_fails_costs_the_check_and_not_the_collection(
 def test_a_curated_failure_still_reaches_the_user_verbatim() -> None:
     """The swallow is scoped: an author-written, actionable message is re-raised.
 
-    ``ScanError`` / ``NameFormatError`` / ``WarehouseCapabilityError`` name the
+    ``CollectionError`` / ``NameFormatError`` / ``WarehouseCapabilityError`` name the
     setting to change and ``user_facing_error`` surfaces them verbatim. Catching
     one here would trade a diagnosable failure for an undiagnosable success,
     which is the objection this whole branch has to answer.

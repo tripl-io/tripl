@@ -342,7 +342,7 @@ DIGEST_ALERT_ITEMS_TEMPLATES: dict[str, str] = {
 }
 
 # A drift in a digest: its kind and scope, under the drift group's heading
-# (``alerts_messages._digest_groups``). No "actual vs expected": for a drift
+# (``services.alerting_rendering.digest_groups``). No "actual vs expected": for a drift
 # those are row counts, not what changed — the link carries that. The time,
 # like every digest line's, so the drift group reads in the same clock.
 DIGEST_DRIFT_ALERT_ITEMS_TEMPLATES: dict[str, str] = {

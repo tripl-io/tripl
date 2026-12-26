@@ -344,7 +344,7 @@ def test_metric_error_cooldown_is_the_shared_backoff_curves_first_step(
     """Pins the two dispatchers to ONE curve instead of two drifting constants.
 
     The catalog path cannot count a failure streak (there is no job table for
-    metrics), so it applies ``_failure_backoff_delay`` at the threshold. If that
+    metrics), so it applies ``failure_backoff_delay`` at the threshold. If that
     curve's first step ever changes, this must move with it rather than leaving
     the catalog metrics retrying on a private schedule.
     """

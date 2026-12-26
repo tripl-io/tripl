@@ -13,7 +13,7 @@ Bucket convention
 -----------------
 **Every bucket this module returns is TZ-AWARE UTC**, and so is every bound it
 compares one against. That is the same convention
-``worker.analyzers.metric_composition.normalize_series`` already imposes where
+``core.metrics.composition.normalize_series`` already imposes where
 two independently sourced series meet, and the one
 ``core.bucketing`` states for the whole pipeline: a naive datetime IS UTC, it
 just has not said so.
@@ -21,7 +21,7 @@ just has not said so.
 It has to be stated, because this set is built from halves that disagree by
 nature:
 
-* the job-window half parses ``result_summary`` through ``_parse_task_datetime``
+* the job-window half parses ``result_summary`` through ``parse_task_datetime``
   and is aware UTC no matter what;
 * the presence half is a raw ``event_metrics.bucket`` read, which yields AWARE
   values on PostgreSQL (``timestamptz``) and NAIVE ones on SQLite;
@@ -30,7 +30,7 @@ nature:
 
 Scope of the defect this convention closes, stated exactly: the set was only ever
 mixed on SQLITE. On PostgreSQL every half was already aware — ``timestamptz``
-columns, ``_parse_task_datetime``, and an orchestrator window minted from an
+columns, ``parse_task_datetime``, and an orchestrator window minted from an
 aware clock — and Python compares and hashes aware datetimes BY INSTANT, so even
 a set holding two different offsets keys alike. Production was NOT under-reporting
 coverage. On SQLite the series buckets the detector loads come back naive too, so

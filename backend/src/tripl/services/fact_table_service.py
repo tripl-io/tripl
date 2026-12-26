@@ -119,13 +119,13 @@ async def _reject_updates_that_strand_a_metric(
     Three edits are referential, not presentational:
 
     * dropping or renaming a named row filter — metrics store the NAME, and
-      ``_fact_conditions._resolve_named_filter_fragment`` raises at collection
-      time when it no longer resolves;
+      ``core.metrics.fact_conditions._resolve_named_filter_fragment`` raises at
+      collection time when it no longer resolves;
     * dropping or renaming an introspected column — metrics store the NAME of the
-      column they aggregate, break down by, or filter on, and ``_fact_conditions``
-      rejects it against ``allowed_columns`` at collection time. A re-preview
-      against a query that no longer projects the column sends exactly this
-      PATCH;
+      column they aggregate, break down by, or filter on, and
+      ``core.metrics.fact_conditions`` rejects it against ``allowed_columns``
+      at collection time. A re-preview against a query that no longer projects the
+      column sends exactly this PATCH;
     * unbinding the data source — ``metric_collect`` raises "FactTable ... has no
       data source bound" for every metric on the table.
 

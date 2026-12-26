@@ -330,7 +330,7 @@ def _resolve_collection_window(
         effective_from = to_utc(floor_to_interval(requested_from, delta))
         effective_to = to_utc(ceil_to_interval(requested_to, delta))
         if effective_to > time_to:
-            # ``ScanError``, not ``ValueError``: this is the one refusal in here
+            # ``CollectionError``, not ``ValueError``: this is the one refusal in here
             # a user can actually provoke (the Replay dialog's own defaults used
             # to land on it), and a bare ValueError is sanitised down to "Scan
             # failed due to an internal error." on the run report. The API
@@ -374,7 +374,7 @@ def _resolve_collection_window(
         # ``min`` so a future-dated bucket (clock skew on the source) cannot push
         # the start past the end and invert the window.
         #
-        # ``_floor_to_interval`` because neither input is guaranteed to sit on
+        # ``floor_to_interval`` because neither input is guaranteed to sit on
         # THIS config's grid, and every bound handed to the warehouse must:
         # ``floor_to_interval(bound, delta) == bound`` is the invariant the
         # helper's own docstring states and ``generation`` relies on. Two ways it

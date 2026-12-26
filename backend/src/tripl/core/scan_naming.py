@@ -3,6 +3,11 @@
 A config can carry both fields when an Event type is chosen after a column; the
 chosen Event type always wins so manual runs, dry runs, scheduled collections,
 replays, and SQL previews agree.
+
+The column stays reserved even when an Event type is chosen:
+``reserved_catalog_columns`` and the generators' ``event_type_column=`` take
+``config.event_type_column``, not ``scan_group_column()``, so it never becomes a
+catalogued field. An event name format may still read it.
 """
 
 from __future__ import annotations

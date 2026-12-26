@@ -33,7 +33,7 @@ def relative_effect(actual: float, expected: float, *, count_shaped: bool = True
     metric anomalies the detector deliberately admits (``detect.py`` drops the
     zero-fill and min-expected gates for fractional metrics) were invisible at
     the default magnitude level. Shape is decided the one way the
-    codebase already decides it, ``metric_value_kind.is_count_shaped``.
+    codebase already decides it, ``core.metrics.value_kind.is_count_shaped``.
 
     Measured when this was written: of 191 open signals on production, all were
     event scope and none were affected — the fault was latent, waiting for the

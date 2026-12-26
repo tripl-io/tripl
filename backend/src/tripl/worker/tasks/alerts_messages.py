@@ -483,7 +483,7 @@ def _render_delivery_message(
     rule, project, digest = request.rule, request.project, request.digest
     # Gated separately: a rule with a custom message template and the default
     # item template still gets the compact digest items. None: the defaults,
-    # which ``_build_items_text`` picks per item, since a drift has its own.
+    # which ``build_items_text`` picks per item, since a drift has its own.
     message_template = normalize_message_template(rule.message_template)
     items_template = normalize_message_template(rule.items_template)
     rendered_items = delivery.items if items is None else items

@@ -1033,7 +1033,7 @@ def test_collect_metrics_fails_when_query_exceeds_row_limit(
 ) -> None:
     """A truncated read aborts the chunk AND tells the user what to change.
 
-    The guard raises ``ScanError`` rather than ``ValueError`` so that
+    The guard raises ``CollectionError`` rather than ``ValueError`` so that
     ``user_facing_error`` surfaces the curated text verbatim. As a ``ValueError``
     it fell through to the generic "Scan failed due to an internal error.", which
     left the one actionable instruction — raise ``metrics_row_limit`` — visible

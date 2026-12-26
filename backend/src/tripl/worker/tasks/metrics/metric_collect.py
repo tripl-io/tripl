@@ -197,7 +197,10 @@ def mark_collection_error(definition: MetricDefinition, message: str) -> None:
 
 
 # How far back an ``event_composition`` metric reaches on a grid it has never
-# stored a value for, in that grid's own interval buckets.
+# stored a value for, in that grid's own interval buckets. Keep far below
+# ``METRIC_QUERY_ROW_LIMIT``: a metric that never stores a bucket (denominator
+# always zero) re-reads this whole range on every 300 s dispatch, and above the row
+# limit it would fail on every run.
 EVENT_COMPOSITION_BACKFILL_BUCKETS = 5_000
 
 # Longest breakdown value we persist (matches the breakdown column width).

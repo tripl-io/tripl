@@ -149,7 +149,7 @@ def consecutive_failure_streak(jobs: Sequence[JsonDict]) -> FailureStreak:
 
 
 def backoff_delay_seconds(streak: int, interval_seconds: int) -> int | None:
-    """Port of ``schedule.py::_failure_backoff_delay``. None means no wait.
+    """Port of ``core/collection_schedule.py::failure_backoff_delay``. None means no wait.
 
     Two ceilings, because one is not enough across a 15m..1w interval range:
     MAX_INTERVALS keeps a 15m config at 2h rather than days, CEILING keeps a 1w

@@ -319,7 +319,11 @@ def resolve_bucket_intervals(
     items: list[AlertDeliveryItem],
     scan_interval: str | None,
 ) -> dict[uuid.UUID, str | None]:
-    """The interval each item's bucket was collected at, by item id."""
+    """The interval each item's bucket was collected at, by item id.
+
+    The scan's, except for a catalog metric that collects on its own: a daily metric
+    alerting through an hourly scan has a daily bucket.
+    """
     metric_ids: set[uuid.UUID] = set()
     for item in items:
         if item.scope_type != SCOPE_METRIC:
@@ -386,7 +390,12 @@ def _digest_split(
     list[AlertDeliveryItem],
     list[AlertDeliveryItem],
 ]:
-    """``(drops, spikes, drifts, unbaselined)`` shared by headline and groups."""
+    """``(drops, spikes, drifts, unbaselined)`` of one digest.
+
+    The headline and the groups must share this split. Ask drift first (its expected
+    count of 0 would read as new), and decide new with ``has_baseline``, never a sign
+    test: signed metrics have negative baselines.
+    """
     drops: list[AlertDeliveryItem] = []
     spikes: list[AlertDeliveryItem] = []
     drifts: list[AlertDeliveryItem] = []
@@ -408,7 +417,10 @@ def _drift_count(count: int) -> str:
 
 
 def digest_headline(items: list[AlertDeliveryItem], total: int) -> str:
-    """Deterministic digest summary line naming counts and worst drop or spike."""
+    """Digest summary line naming counts and worst drop or spike.
+
+    Deterministic: it is the notification preview and must be true with the LLM off.
+    """
     if not items:
         return f"{total} alerts"
     downs, ups, drifts, new = _digest_split(items)
@@ -422,6 +434,7 @@ def digest_headline(items: list[AlertDeliveryItem], total: int) -> str:
     counted = ", ".join(part for part in counts if part)
     if counted:
         parts.append(counted)
+    # A drop before a spike, and a first-time incident before a recurring one.
     fresh_downs = [item for item in downs if not is_recurring(item)]
     fresh_ups = [item for item in ups if not is_recurring(item)]
     worst = next(
@@ -442,7 +455,10 @@ def _by_scope_then_time(
     group: list[AlertDeliveryItem],
     rank: Callable[[AlertDeliveryItem], float],
 ) -> list[AlertDeliveryItem]:
-    """Order ``group`` by each scope's best rank (first-time first), then by time."""
+    """Order ``group`` by each scope's best rank (first-time first), then by time.
+
+    Ties keep the delivery's order, which the drift group (ranked by nothing) relies on.
+    """
     best: dict[tuple[str, str], float] = {}
     first_seen: dict[tuple[str, str], int] = {}
     fresh: set[tuple[str, str]] = set()
@@ -466,7 +482,11 @@ def _by_scope_then_time(
 def digest_groups(
     items: list[AlertDeliveryItem],
 ) -> list[tuple[str, list[AlertDeliveryItem]]]:
-    """Order a digest's items into triage groups: drops, spikes, drifts, new."""
+    """Order a digest's items into triage groups: drops, spikes, drifts, new.
+
+    Drops first on purpose. Recurring scopes go last inside each group. A scope's
+    lines stay together.
+    """
     drops, spikes, drifts, unbaselined = _digest_split(items)
 
     by_percent = lambda item: -abs(item.percent_delta)  # noqa: E731
@@ -490,11 +510,15 @@ def _scope_timeline(
     clock: BucketClock,
     message_format: str,
 ) -> str:
-    """Format a reversing scope's timeline suffix, or empty when one-directional."""
+    """Format a reversing scope's timeline suffix, or empty when one-directional.
+
+    The result is finished markup, so the labels and the separators are escaped here.
+    """
     incidents = timelines.get(scope_key(item))
     if not incidents:
         return ""
     own = next((index for index, other in enumerate(incidents) if other.id == item.id), 0)
+    # The run shown always holds this line's own incident.
     start = min(
         max(own - _SCOPE_TIMELINE_MAX_INCIDENTS + 1, 0),
         max(len(incidents) - _SCOPE_TIMELINE_MAX_INCIDENTS, 0),
@@ -538,7 +562,13 @@ def build_items_text(
     timeline_items: list[AlertDeliveryItem] | None = None,
     group_notes: bool = False,
 ) -> str:
-    """Render every item it is given, optionally grouped for a digest."""
+    """Render every item it is given, optionally grouped for a digest.
+
+    Every item: one left out here would still be stamped as notified. Length limits
+    are met by sending more messages (``split_telegram_messages``).
+
+    ``timeline_items`` is the whole digest when ``items`` is one message's share of it.
+    """
     item_facts = facts or {}
     item_clock = clock or bucket_clock(items, None)
     timelines = (
@@ -572,6 +602,7 @@ def build_items_text(
         rendered = [line for line in (render_one(item) for item in group) if line]
         if not rendered:
             continue
+        # Escape the heading first, then bold it: escaping markup prints it literally.
         label = format_alert_bold(escape_alert_value(heading, message_format), message_format)
         note = (
             escape_alert_value(_digest_group_note(group[0]), message_format) if group_notes else ""

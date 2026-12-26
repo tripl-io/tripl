@@ -37,7 +37,7 @@ from tripl.worker.utils.reserved_columns import reserved_catalog_columns
 def preset_column_problem(config: ScanConfig, columns: list[ColumnInfo]) -> str | None:
     """Why the preset's two columns cannot be scanned as configured, or None.
 
-    Worded for a person: the run raises it as a ``ScanError`` (which
+    Worded for a person: the run raises it as a ``CollectionError`` (which
     ``user_facing_error`` shows verbatim) and the dry run lists it as an error.
     """
     if not is_event_properties_preset(config.setup_preset):
@@ -75,7 +75,7 @@ def preset_scan_columns(config: ScanConfig, columns: list[ColumnInfo]) -> list[C
     """The columns a run reads: all of them, or the preset's own.
 
     ``columns`` has the time column removed already, as every caller does.
-    Raises ``ScanError`` when the preset's columns are missing or the properties
+    Raises ``CollectionError`` when the preset's columns are missing or the properties
     column is not JSON.
     """
     if not is_event_properties_preset(config.setup_preset):
