@@ -42,6 +42,7 @@ from tripl.schemas.project import (
 )
 from tripl.services import (
     alerting_service,
+    demo_status,
     plan_branch_service,
     project_anomaly_settings_service,
     signal_triage_service,
@@ -555,9 +556,7 @@ async def _serialize_project(
     response.summary = summary
     response.generation_progress = await _demo_generation_progress(session, project)
     if project.is_demo:
-        from tripl.services import demo_history_service
-
-        response.demo_history_progress = await demo_history_service.fill_progress(session, project)
+        response.demo_history_progress = await demo_status.fill_progress(session, project)
     return response
 
 
@@ -567,19 +566,17 @@ async def _demo_generation_progress(session: AsyncSession, project: Project) -> 
     Read off the replay jobs' own progress summaries, which the replay commits
     after every chunk, so a poll sees it move while the seed task runs.
     """
-    from tripl.services.demo import pipeline
-
     if (
         not project.is_demo
         or project.generation_status != ProjectGenerationStatus.seeding.value
-        or project.generation_stage != pipeline.STAGE_HISTORY
+        or project.generation_stage != demo_status.STAGE_HISTORY
     ):
         return None
-    config_id = await pipeline.demo_scan_config_id(session, project.id)
+    config_id = await demo_status.demo_scan_config_id(session, project.id)
     if config_id is None:
         return 0
-    summaries = await pipeline.replay_summaries(session, config_id)
-    return pipeline.history_progress(summaries, span=pipeline.first_build_span())
+    summaries = await demo_status.replay_summaries(session, config_id)
+    return demo_status.history_progress(summaries, span=demo_status.first_build_span())
 
 
 def _serialize_projects(

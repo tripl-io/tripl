@@ -36,10 +36,9 @@ from tripl.schemas.metric_definition import (
     SqlConfig,
     SqlMetricCreate,
 )
-from tripl.services.demo.context import DemoContext
+from tripl.worker.demo.constants import REVENUE_METRIC_NAME
+from tripl.worker.demo.context import DemoContext
 
-#: The catalog metric the planned promo and the metric breakdown are about.
-REVENUE_METRIC_NAME = "revenue_completed"
 #: Revenue is split by the buyer's country (a catalog metric breakdown).
 REVENUE_BREAKDOWN_COLUMNS = ("country",)
 

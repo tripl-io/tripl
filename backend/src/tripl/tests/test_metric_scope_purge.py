@@ -1151,7 +1151,7 @@ _BASELINE_MODULES = (
     "tripl.schemas.alerting",
     "tripl.services._alerting_deliveries",
     "tripl.services.alerting_rendering",
-    "tripl.services.demo.builders.alerts",
+    "tripl.worker.demo.builders.alerts",
     "tripl.worker.tasks.alerts_messages",
     "tripl.worker.tasks.metrics.alert_payload",
     "tripl.worker.tasks.metrics.dispatch",

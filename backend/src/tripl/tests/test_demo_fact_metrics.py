@@ -14,7 +14,6 @@ from sqlalchemy.orm import Session, sessionmaker
 from tripl.core.adapters.registry import set_adapter_factory
 from tripl.models.domain_enums import MetricAggregation, MetricComposition, MetricKind
 from tripl.models.metric_definition import MetricDefinition
-from tripl.services.demo.pipeline import _collect_metrics
 from tripl.tests._fact_metrics import (
     WINDOW_FROM,
     WINDOW_TO,
@@ -24,6 +23,7 @@ from tripl.tests._fact_metrics import (
     _values_for,
 )
 from tripl.tests._fake_warehouse import FakeWarehouse
+from tripl.worker.demo.pipeline import _collect_metrics
 from tripl.worker.tasks.metrics import metric_collect
 
 WINDOW = (WINDOW_FROM, WINDOW_TO)

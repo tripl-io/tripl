@@ -10,12 +10,12 @@ import pytest
 from sqlalchemy.pool import NullPool
 
 from tripl.services import (
-    demo_history_service,
-    demo_service,
     org_deletion_service,
     telemetry_service,
 )
 from tripl.worker import db as worker_db
+from tripl.worker.demo import history as demo_history
+from tripl.worker.demo import provision as demo_provision_runner
 from tripl.worker.tasks import demo_provision, health, org_delete, telemetry
 
 ID = str(uuid.uuid4())
@@ -79,9 +79,15 @@ def _service(value: object) -> Callable[..., Awaitable[Any]]:
 @pytest.mark.parametrize(
     ("module", "service", "returned", "task", "expected"),
     [
-        (demo_service, "finish_demo_provision", "ready", demo_provision.seed_demo_project, "ready"),
         (
-            demo_history_service,
+            demo_provision_runner,
+            "finish_demo_provision",
+            "ready",
+            demo_provision.seed_demo_project,
+            "ready",
+        ),
+        (
+            demo_history,
             "finish_demo_history",
             "continued",
             demo_provision.fill_demo_history,

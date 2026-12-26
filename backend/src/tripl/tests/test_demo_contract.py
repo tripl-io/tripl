@@ -50,15 +50,17 @@ from tripl.models.event_metric import EventMetric
 from tripl.models.event_type import EventType
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.project import Project
-from tripl.services.demo import noise, pipeline
-from tripl.services.demo.builders.branches import MERGED_BRANCH_NAME
-from tripl.services.demo.builders.catalog import REVENUE_BREAKDOWN_COLUMNS, REVENUE_METRIC_NAME
-from tripl.services.demo.builders.collaboration import DOCS, WATCHED
+from tripl.services import demo_status
 from tripl.tests._full_demo_snapshot import (
     FullDemoEnv,
     ensure_full_demo_snapshot,
     open_full_demo_env,
 )
+from tripl.worker.demo import pipeline
+from tripl.worker.demo.builders.branches import MERGED_BRANCH_NAME
+from tripl.worker.demo.builders.catalog import REVENUE_BREAKDOWN_COLUMNS
+from tripl.worker.demo.builders.collaboration import DOCS, WATCHED
+from tripl.worker.demo.constants import REVENUE_METRIC_NAME
 
 DEMO_COVERED_SURFACES: frozenset[str] = frozenset(
     {
@@ -227,7 +229,7 @@ async def _assert_the_replay_saw_the_calendar(
         )
         assert seeded_at is not None
         now = to_utc(seeded_at)
-        scan_config_id = await pipeline.demo_scan_config_id(session, project_id)
+        scan_config_id = await demo_status.demo_scan_config_id(session, project_id)
         assert scan_config_id is not None
         detected = await _detected(session, scan_config_id)
 
@@ -331,7 +333,7 @@ async def _assert_the_replay_saw_the_calendar(
         )
         published = {
             release_annotation_label(version): at
-            for version, at in releases_between(noise.history_start(now), now)
+            for version, at in releases_between(demo_status.history_start(now), now)
         }
         assert releases
         assert len({row.label for row in releases}) == len(releases)

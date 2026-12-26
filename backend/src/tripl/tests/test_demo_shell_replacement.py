@@ -23,6 +23,7 @@ from tripl.models.project_member import ProjectMember
 from tripl.models.user import User
 from tripl.services import demo_service
 from tripl.tests.conftest import TestSessionLocal
+from tripl.worker.demo import provision as demo_provision
 
 
 @pytest.fixture(autouse=True)
@@ -30,7 +31,7 @@ def _no_op_seed(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _nothing(*_args: object, **_kwargs: object) -> None:
         return None
 
-    monkeypatch.setattr(demo_service, "_seed_demo_content", _nothing)
+    monkeypatch.setattr(demo_provision, "_seed_demo_content", _nothing)
 
 
 async def _no_broker(*_args: object, **_kwargs: object) -> None:
@@ -108,7 +109,7 @@ async def test_every_replacement_carries_the_same_identity_over(
         assert reset.status_code in (200, 202), reset.text
     else:
         async with TestSessionLocal() as session:
-            await demo_service._replace_shell(
+            await demo_provision._replace_shell(
                 session, old_id, ProjectGenerationStatus(how), "boom" if how == "failed" else None
             )
 

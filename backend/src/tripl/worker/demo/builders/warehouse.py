@@ -3,7 +3,7 @@
 Authors what a team does when it connects a warehouse: one data source and one
 scan config. Nothing is observed here — the source points at the shared demo
 warehouse (:mod:`tripl.core.demo_warehouse`), and the provisioning pipeline
-(:mod:`tripl.services.demo.pipeline`) runs tripl's real scan and metrics replay
+(:mod:`tripl.worker.demo.pipeline`) runs tripl's real scan and metrics replay
 over it. The config is the one the warehouse contract asks for: the scan's base
 query, event types grouped by ``event_type``, events named by ``event_name``,
 and day-sized replay chunks (the in-memory engine reads at most eight days of
@@ -23,8 +23,8 @@ from tripl.core.demo_warehouse.schema import EVENTS_SCAN_SQL, SUGGESTED_JSON_VAL
 from tripl.models.data_source import DataSource, DBType
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
-from tripl.services.demo.context import DemoContext
 from tripl.services.project_service import demo_data_source_name
+from tripl.worker.demo.context import DemoContext
 
 SCAN_CONFIG_NAME = "Demo scan"
 PLATFORM_COLUMN = "platform"

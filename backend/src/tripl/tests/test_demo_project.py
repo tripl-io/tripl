@@ -42,15 +42,15 @@ from tripl.models.project import Project
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
 from tripl.models.variable import Variable
-from tripl.services import demo_service, duplicate_service, plan_branch_service
-from tripl.services.demo import noise
-from tripl.services.demo.builders import plan
-from tripl.services.demo.builders.branches import CHANGED_EVENT_NAME
-from tripl.services.demo.context import DEMO_SEED, DemoContext
+from tripl.services import demo_service, demo_status, duplicate_service, plan_branch_service
 from tripl.services.project_service import demo_data_source_name
 from tripl.tests._audit_feed import org_audit
 from tripl.tests._demo_plan import seed_demo_content
 from tripl.tests.conftest import TestSessionLocal
+from tripl.worker.demo import provision as demo_provision
+from tripl.worker.demo.builders import plan
+from tripl.worker.demo.constants import CHANGED_EVENT_NAME
+from tripl.worker.demo.context import DEMO_SEED, DemoContext
 
 _OPEN_BRANCH = "feature/checkout-funnel"
 
@@ -101,7 +101,7 @@ def _no_op_seed(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _nothing(_session: AsyncSession, **_kwargs: object) -> None:
         return None
 
-    monkeypatch.setattr(demo_service, "_seed_demo_content", _nothing)
+    monkeypatch.setattr(demo_provision, "_seed_demo_content", _nothing)
 
 
 # ── One provisioned demo: the authored plan, its source, reset, delete ──────
@@ -128,7 +128,7 @@ async def _assert_the_plan_is_the_roster(client: AsyncClient, slug: str) -> None
     }
     for name, age_days in ages.items():
         assert age_days >= 1, f"{name} first seen only {age_days:.1f}d ago — reads as brand new"
-    assert ages["Home Screen View"] >= noise.history_days() - 1, ages["Home Screen View"]
+    assert ages["Home Screen View"] >= demo_status.history_days() - 1, ages["Home Screen View"]
     # Part of the catalog falls inside the Overview KPI's 14-day lookback, so
     # its "active events" sparkline is not a flat zero.
     assert any(age_days < 13 for age_days in ages.values())
@@ -457,7 +457,7 @@ def test_first_seen_follows_the_plan_and_never_the_wall_clock() -> None:
     non_core = [event for event in catalog if "core" not in event.tags]
     last_rank = len(non_core) - 1
     rank_of = {event.name: rank for rank, event in enumerate(non_core)}
-    history_start = noise.history_start(_FIXED_NOW)
+    history_start = demo_status.history_start(_FIXED_NOW)
 
     def created(event: roster.EventDef) -> datetime:
         return plan.created_at_for(

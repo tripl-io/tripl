@@ -41,6 +41,7 @@ from tripl.schemas.scan_config import (
     check_replay_chunk_against_interval,
     check_scalar_columns_unreserved,
 )
+from tripl.services import demo_status
 from tripl.services._job_start import start_job
 from tripl.services.plan_branch_service import resolve_branch_id
 from tripl.services.project_lookup import resolve_project_id
@@ -523,8 +524,6 @@ async def _reject_if_already_running(session: AsyncSession, scan_config_id: uuid
     activity marker is older than STALE_ACTIVE_SCAN_JOB_TIMEOUT is a corpse the
     reaper will clear, and must not block a new run forever.
     """
-    from tripl.services import demo_history_service
-
     project_id = await session.scalar(
         select(ScanConfig.project_id)
         .where(ScanConfig.id == scan_config_id)
@@ -533,7 +532,7 @@ async def _reject_if_already_running(session: AsyncSession, scan_config_id: uuid
     )
     # A demo's history fill replays this config job after job; a run between
     # two of them would interleave with the next one the same way.
-    if project_id is not None and await demo_history_service.fill_in_progress(session, project_id):
+    if project_id is not None and await demo_status.fill_in_progress(session, project_id):
         raise HTTPException(
             status_code=409,
             detail="This demo is still filling in its history. Try again in a few minutes.",

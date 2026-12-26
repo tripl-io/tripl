@@ -122,7 +122,7 @@ class Project(UUIDMixin, TimestampMixin, Base):
     # demo built before the fill existed.
     demo_history_status: Mapped[str | None] = mapped_column(String(16), nullable=True, default=None)
     # How many times the stall sweep re-queued a fill whose worker died
-    # (``demo_history_service.stalled_fill_action``); it gives up after a few.
+    # (``demo_status.stalled_fill_action``); it gives up after a few.
     demo_history_attempts: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
     )

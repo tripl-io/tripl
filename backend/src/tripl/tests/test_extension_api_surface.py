@@ -67,7 +67,7 @@ _TEST_SEAMS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("tripl.crypto", ("_fernet",)),
     ("tripl.extensions", ("_load",)),
     ("tripl.services.auth_service", ("_get_user_by_email",)),
-    ("tripl.services.demo_service", ("_seed_demo_content",)),
+    ("tripl.worker.demo.provision", ("_seed_demo_content",)),
     ("tripl.services.oidc.idp_http", ("_send",)),
     ("tripl.core.safe_http", ("_WatchedHTTPSHandler",)),
     ("tripl.worker.tasks._demo_pause", ("is_demo_paused",)),

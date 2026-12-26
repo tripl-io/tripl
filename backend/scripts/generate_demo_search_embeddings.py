@@ -41,7 +41,6 @@ from tripl.models.organization import (
 from tripl.models.plan_branch import PlanBranch
 from tripl.services._search_documents import build_documents, embed_text_for
 from tripl.services.app_settings_service import env_ai_config
-from tripl.services.demo.context import DEMO_RECIPE_VERSION
 from tripl.services.demo.search_embeddings import (
     DEFAULT_FIXTURE_PATH,
     embed_text_key,
@@ -49,6 +48,7 @@ from tripl.services.demo.search_embeddings import (
     identity_sidecar_path,
     normalize_demo_query,
 )
+from tripl.services.demo_status import DEMO_RECIPE_VERSION
 from tripl.services.embedding_service import embed_texts
 from tripl.services.search_service import sanitize_embedding
 
@@ -150,7 +150,9 @@ async def _collect_demo_embed_texts(session: AsyncSession) -> CollectedTexts:
     either state's text has its own vector rather than the other's.
     """
     from tripl.core.demo_warehouse import calendar, rows
-    from tripl.services import demo_history_service, demo_service
+    from tripl.services import demo_service
+    from tripl.worker.demo import history as demo_history
+    from tripl.worker.demo import provision as demo_provision
 
     # A script has no request organization; the demo seed resolves its project
     # by slug, so bind the default organization for that call (F20 PR2).
@@ -161,7 +163,7 @@ async def _collect_demo_embed_texts(session: AsyncSession) -> CollectedTexts:
     async def _seed_inline(
         caller: AsyncSession, project_id: uuid.UUID, _request_id: object
     ) -> None:
-        await demo_service.finish_demo_provision(caller, project_id)
+        await demo_provision.finish_demo_provision(caller, project_id)
 
     fills: list[uuid.UUID] = []
 
@@ -206,11 +208,11 @@ async def _collect_demo_embed_texts(session: AsyncSession) -> CollectedTexts:
                 texts.append(embed_text)
 
     original_seed = demo_service.enqueue_demo_seed
-    original_fill = demo_service.enqueue_demo_history_fill
+    original_fill = demo_history.enqueue_demo_history_fill
     original_mode = settings.demo_warehouse_mode
     original_type_change = calendar.property_type_broken
     demo_service.enqueue_demo_seed = _seed_inline  # type: ignore[assignment]
-    demo_service.enqueue_demo_history_fill = _hold_fill  # type: ignore[assignment]
+    demo_history.enqueue_demo_history_fill = _hold_fill  # type: ignore[assignment]
     settings.demo_warehouse_mode = "memory"
     try:
         with bound_org(OrgRef(DEFAULT_ORG_ID, DEFAULT_ORG_SLUG)):
@@ -224,13 +226,13 @@ async def _collect_demo_embed_texts(session: AsyncSession) -> CollectedTexts:
                     raise SystemExit(f"the demo build ended {project.generation_status!r}")
                 await _read_documents(project.id, project.slug)
                 for project_id in fills:
-                    outcome = await demo_history_service.finish_demo_history(session, project_id)
+                    outcome = await demo_history.finish_demo_history(session, project_id)
                     if outcome != "complete":
                         raise SystemExit(f"the demo's history fill ended {outcome!r}")
                 await _read_documents(project.id, project.slug)
     finally:
         demo_service.enqueue_demo_seed = original_seed
-        demo_service.enqueue_demo_history_fill = original_fill
+        demo_history.enqueue_demo_history_fill = original_fill
         settings.demo_warehouse_mode = original_mode
         calendar.property_type_broken = original_type_change
         rows.clear_cache()

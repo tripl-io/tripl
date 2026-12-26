@@ -9,7 +9,7 @@ project and nothing half-made is left behind. That is also why it does not call
 ``plan_branch_service.create_branch``: that service commits the request session
 and retries in fresh REPEATABLE READ sessions, which a project that does not
 exist yet (uncommitted) cannot survive. The non-committing branch shape here is
-the one ``services/demo/builders/branches.py`` uses. No race exists: main is
+the one ``worker/demo/builders/branches.py`` uses. No race exists: main is
 empty and the project is invisible to every other transaction until the commit,
 so the base snapshot is empty and every seeded row reads as "added" in the
 branch diff.

@@ -27,9 +27,9 @@ from tripl.models.project import Project
 from tripl.models.subscription import Subscription, SubscriptionEntityType, SubscriptionReason
 from tripl.models.user import User
 from tripl.services import _docs_store as docs_store
-from tripl.services.demo.builders.catalog import REVENUE_METRIC_NAME
-from tripl.services.demo.context import DemoContext
 from tripl.services.docs_frontmatter import parse_frontmatter
+from tripl.worker.demo.constants import REVENUE_METRIC_NAME
+from tripl.worker.demo.context import DemoContext
 
 #: Two events whose names differ by one word and mean opposite things.
 NOT_A_DUPLICATE = ("Push Permission Granted", "Push Permission Denied")

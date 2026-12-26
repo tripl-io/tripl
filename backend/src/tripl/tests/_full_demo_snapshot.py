@@ -31,9 +31,9 @@ from tripl.config import settings
 from tripl.database import get_session
 from tripl.main import app
 from tripl.models import Base
-from tripl.services import demo_service
-from tripl.services.demo import noise
+from tripl.services import demo_status
 from tripl.tests._sqlite import enable_sqlite_foreign_keys
+from tripl.worker.demo import pipeline as demo_pipeline
 
 _SNAPSHOT_USER_EMAIL = "full-demo-snapshot@example.com"
 _SNAPSHOT_USER_PASSWORD = "Password123!"
@@ -80,7 +80,7 @@ async def _build_snapshot(building_db: Path, meta_tmp: Path) -> None:
     previous_override = app.dependency_overrides.get(get_session)
     previous_warehouse_mode = settings.demo_warehouse_mode
     previous_history_days = settings.demo_history_days
-    previous_enqueue_deliveries = demo_service.enqueue_alert_deliveries
+    previous_enqueue_deliveries = demo_pipeline.enqueue_alert_deliveries
     captured: list[str] = []
 
     async def _override_get_session() -> AsyncGenerator[AsyncSession]:
@@ -96,8 +96,8 @@ async def _build_snapshot(building_db: Path, meta_tmp: Path) -> None:
 
         app.dependency_overrides[get_session] = _override_get_session
         settings.demo_warehouse_mode = "memory"
-        settings.demo_history_days = noise.DEMO_HISTORY_DAYS
-        demo_service.enqueue_alert_deliveries = _record_deliveries
+        settings.demo_history_days = demo_status.DEMO_HISTORY_DAYS
+        demo_pipeline.enqueue_alert_deliveries = _record_deliveries
 
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
             register_resp = await ac.post(
@@ -137,7 +137,7 @@ async def _build_snapshot(building_db: Path, meta_tmp: Path) -> None:
             app.dependency_overrides[get_session] = previous_override
         settings.demo_warehouse_mode = previous_warehouse_mode
         settings.demo_history_days = previous_history_days
-        demo_service.enqueue_alert_deliveries = previous_enqueue_deliveries
+        demo_pipeline.enqueue_alert_deliveries = previous_enqueue_deliveries
         await building_engine.dispose()
 
 
@@ -186,7 +186,7 @@ async def open_full_demo_env(
 
     app.dependency_overrides[get_session] = _override_get_session
     settings.demo_warehouse_mode = "memory"
-    settings.demo_history_days = noise.DEMO_HISTORY_DAYS
+    settings.demo_history_days = demo_status.DEMO_HISTORY_DAYS
     try:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
             login_resp = await ac.post(

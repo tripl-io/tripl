@@ -30,8 +30,9 @@ from tripl.models.event_type_owner import EventTypeOwner
 from tripl.models.event_type_relation import EventTypeRelation
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.meta_field_definition import MetaFieldDefinition
-from tripl.services.demo import noise
-from tripl.services.demo.context import DemoContext
+from tripl.services.demo_status import history_start
+from tripl.worker.demo import noise
+from tripl.worker.demo.context import DemoContext
 
 #: The warehouse column a demo event is named by. Every event type carries it
 #: as a field because the scan's name format ``{event_name}`` reads it: a
@@ -89,7 +90,7 @@ def created_at_for(
     if event.name == roster.DEAD_EVENT:
         return now - DEAD_EVENT_LAST_SEEN - timedelta(days=30)
     if _CORE_TAG in event.tags:
-        return noise.history_start(now) + timedelta(hours=jitter % 12)
+        return history_start(now) + timedelta(hours=jitter % 12)
     if event.status in _PLANNED_STATUSES:
         # Being designed now: written within the last fortnight.
         return now - timedelta(days=1 + (jitter % 13), hours=jitter % 7)

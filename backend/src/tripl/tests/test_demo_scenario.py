@@ -27,11 +27,12 @@ from tripl.models.event_type_owner import EventTypeOwner
 from tripl.models.event_type_relation import EventTypeRelation
 from tripl.models.project import Project
 from tripl.services import plan_branch_service
-from tripl.services.demo import noise, pipeline
-from tripl.services.demo.builders import plan as plan_builder
-from tripl.services.demo.context import DEMO_RECIPE_VERSION, DEMO_SEED, DemoContext
+from tripl.services.demo_status import DEMO_RECIPE_VERSION
 from tripl.tests._demo_plan import seed_demo_content
 from tripl.tests.conftest import TestSessionLocal
+from tripl.worker.demo import noise, pipeline
+from tripl.worker.demo.builders import plan as plan_builder
+from tripl.worker.demo.context import DEMO_SEED, DemoContext
 
 # A fixed clock for the deterministic / builder-level tests.
 _FIXED_NOW = datetime(2026, 5, 1, 12, 0, 0, tzinfo=UTC)

@@ -30,7 +30,7 @@ from tripl.models.plan_branch import BranchKind, PlanBranch
 from tripl.models.plan_branch_comment import PlanBranchComment
 from tripl.models.plan_revision import PlanRevision
 from tripl.models.project import Project
-from tripl.services.demo import pipeline
+from tripl.services import demo_status
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks import demo_runtime
 from tripl.worker.tasks.alert_flush import _ALERT_FLUSH_ADVISORY_LOCK_KEY
@@ -63,7 +63,7 @@ async def test_the_demos_conversion_and_branch_timeline_are_what_they_claim(
         project_id = (
             await session.execute(select(Project.id).where(Project.slug == slug))
         ).scalar_one()
-        scan_config_id = await pipeline.demo_scan_config_id(session, project_id)
+        scan_config_id = await demo_status.demo_scan_config_id(session, project_id)
 
         # Purchase conversion is a ratio of two series the demo charts beside
         # it: a value a reader could not reproduce from them would be a lie.

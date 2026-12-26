@@ -1257,7 +1257,7 @@ class SimulatedRuleFiring(BaseModel):
 
         Both builders of this DTO go through here — the rule simulator
         (``alerting_service.simulate_rule``) and the demo seeder
-        (``services/demo``). They used to be two
+        (``worker/demo``). They used to be two
         hand-maintained constructor calls, and they had already drifted: the
         seeder never passed the drift fields, so a field added here reached the
         live replay and silently not the demo.

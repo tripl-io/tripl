@@ -425,7 +425,9 @@ def _seed_demos_inline(monkeypatch: pytest.MonkeyPatch) -> None:
     days of history the first build covers it all and no fill is queued; a test
     that sets the full history gets the filled demo back.
     """
-    from tripl.services import demo_history_service, demo_service
+    from tripl.services import demo_service
+    from tripl.worker.demo import history as demo_history
+    from tripl.worker.demo import provision as demo_provision
 
     def _inline(
         run: Callable[[AsyncSession, uuid.UUID], Awaitable[object]],
@@ -447,12 +449,12 @@ def _seed_demos_inline(monkeypatch: pytest.MonkeyPatch) -> None:
         return _enqueue
 
     monkeypatch.setattr(
-        demo_service, "enqueue_demo_seed", _inline(demo_service.finish_demo_provision)
+        demo_service, "enqueue_demo_seed", _inline(demo_provision.finish_demo_provision)
     )
     monkeypatch.setattr(
-        demo_service,
+        demo_history,
         "enqueue_demo_history_fill",
-        _inline(demo_history_service.finish_demo_history),
+        _inline(demo_history.finish_demo_history),
     )
 
 
@@ -474,12 +476,12 @@ def _hold_demo_alert_deliveries(
 
     The delivery rows themselves are written exactly as in production, ``pending``.
     """
-    from tripl.services import demo_service
+    from tripl.worker.demo import pipeline as demo_pipeline
 
     async def _record(_session: AsyncSession, delivery_ids: list[str]) -> None:
         demo_enqueued_deliveries.extend(delivery_ids)
 
-    monkeypatch.setattr(demo_service, "enqueue_alert_deliveries", _record)
+    monkeypatch.setattr(demo_pipeline, "enqueue_alert_deliveries", _record)
 
 
 @pytest.fixture(autouse=True)

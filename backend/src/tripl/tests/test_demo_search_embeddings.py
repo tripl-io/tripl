@@ -38,7 +38,6 @@ from tripl.services._search_documents import (
 )
 from tripl.services.app_settings_service import AiConfig, env_ai_config
 from tripl.services.demo import search_embeddings
-from tripl.services.demo.context import DEMO_RECIPE_VERSION
 from tripl.services.demo.search_embeddings import (
     apply_demo_embedding_fixture,
     demo_query_embedding,
@@ -46,6 +45,7 @@ from tripl.services.demo.search_embeddings import (
     load_demo_embedding_fixture,
     normalize_demo_query,
 )
+from tripl.services.demo_status import DEMO_RECIPE_VERSION
 from tripl.services.search_service import (
     _apply_demo_search_embeddings,
     _embedding_state_reusable,

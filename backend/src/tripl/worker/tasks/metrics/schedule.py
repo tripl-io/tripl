@@ -47,6 +47,7 @@ from tripl.models.metric_value import MetricValue
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob, ScanJobStatus
+from tripl.services import demo_status
 from tripl.services.active_org_scope import in_active_org, project_in_active_org
 from tripl.worker.registry import worker_task
 from tripl.worker.tasks._demo_pause import is_demo_paused
@@ -401,11 +402,10 @@ def _sweep_stalled_history_fills(session: Session, *, now: datetime) -> None:
     A fill marks itself ``failed`` on any error, but a worker that dies (killed,
     out of memory, a deploy) leaves it ``filling``, and the demo would wait for
     it forever: its scheduled collections and catalog metrics are held while it
-    fills. ``demo_history_service.stalled_fill_action`` decides from the fill's
+    fills. ``demo_status.stalled_fill_action`` decides from the fill's
     last sign of life; a re-queued task that finds the fill alive after all
     leaves it to its holder (the fill lock).
     """
-    from tripl.services import demo_history_service
     from tripl.worker.tasks.demo_provision import fill_demo_history
 
     filling = session.execute(
@@ -425,7 +425,7 @@ def _sweep_stalled_history_fills(session: Session, *, now: datetime) -> None:
         markers = [to_utc(m) for m in (newest_job, seeded_at) if m is not None]
         if not markers:
             continue
-        action = demo_history_service.stalled_fill_action(max(markers), attempts, now)
+        action = demo_status.stalled_fill_action(max(markers), attempts, now)
         if action == "wait":
             continue
         claim = (
@@ -449,7 +449,7 @@ def _sweep_stalled_history_fills(session: Session, *, now: datetime) -> None:
         if action == "fail":
             logger.warning(
                 "%s project_id=%s error=stalled attempts=%s",
-                demo_history_service.DEMO_HISTORY_FILL_FAILED_EVENT,
+                demo_status.DEMO_HISTORY_FILL_FAILED_EVENT,
                 project_id,
                 attempts,
             )

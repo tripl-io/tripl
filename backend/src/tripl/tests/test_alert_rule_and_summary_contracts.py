@@ -25,9 +25,9 @@ from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_rule_state import AlertRuleState
 from tripl.models.event_metric import EventMetric
 from tripl.models.metric_anomaly import MetricAnomaly
-from tripl.services.demo.builders.plan import _META_FIELD_SPECS
 from tripl.tests._signal_projects import _project_with_scan
 from tripl.tests.conftest import TestSessionLocal
+from tripl.worker.demo.builders.plan import _META_FIELD_SPECS
 
 # --------------------------------------------------------------------------- #
 # Shared setup

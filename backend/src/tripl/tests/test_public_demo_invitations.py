@@ -16,9 +16,10 @@ from tripl.models.organization import DEFAULT_ORG_ID, Organization, Organization
 from tripl.models.project import Project
 from tripl.models.project_member import ProjectMember
 from tripl.models.user import User
-from tripl.services import auth_service, demo_service, invitation_email, invitation_service
+from tripl.services import auth_service, invitation_email, invitation_service
 from tripl.tests._tenancy import use_public_demo
 from tripl.tests.conftest import TestSessionLocal
+from tripl.worker.demo import provision as demo_provision
 
 
 async def _mint(client, email="invited@example.com", role="member"):
@@ -278,7 +279,7 @@ async def test_a_demo_generated_after_acceptance_is_shared_with_colleagues(
     # stays explicit and the new demo is the creator's alone.
     await _add_org_member("colleague@example.com", "member")
     await _add_org_member("admin@example.com", "admin")
-    monkeypatch.setattr(demo_service, "_seed_demo_content", _skip_seed)
+    monkeypatch.setattr(demo_provision, "_seed_demo_content", _skip_seed)
     if public_demo:
         use_public_demo(monkeypatch)
     created = await client.post("/api/v1/projects/demo")

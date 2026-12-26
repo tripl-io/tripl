@@ -3,7 +3,7 @@
 A live collection checks the plan's field contracts against the rows of its
 window (``catalog_sync``); a replay skips the check. A demo's first build,
 when a history fill follows it, leaves its live collection to the fill
-(``services.demo.pipeline.run_history_stage``), so without this the demo would
+(``worker.demo.pipeline.run_history_stage``), so without this the demo would
 open without the contract violations the warehouse carries, and the tour's
 schema-drift step would wait for the fill. It stores the drifts the check
 finds and nothing else: no buckets, no catalog changes, no detection.

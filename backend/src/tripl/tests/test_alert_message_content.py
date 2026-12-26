@@ -591,7 +591,7 @@ def _seed_egress_project(
 
     Enabled, and of type ``slack``: those are the two predicates the tasks
     filter on, so this is the only kind of destination either can reach. A demo
-    ships its external example DISABLED (services/demo/builders/alerts.py), so
+    ships its external example DISABLED (worker/demo/builders/alerts.py), so
     an enabled one on a demo is the hand-written row that the API's create and
     update guards refuse and that only these two tasks would ever have sent to.
     """

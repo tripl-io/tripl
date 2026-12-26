@@ -15,7 +15,7 @@ from tripl.core.demo_warehouse.calendar_doc import (
     calendar_markdown,
     replace_block,
 )
-from tripl.services.demo.builders.warehouse import DISTRIBUTION_DRIFT_FIELDS
+from tripl.worker.demo.builders.warehouse import DISTRIBUTION_DRIFT_FIELDS
 
 PAGE = Path(__file__).resolve().parents[4] / "website" / "docs" / "use" / "demo-workspace.md"
 

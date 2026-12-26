@@ -44,8 +44,9 @@ from tripl.core.analyzers.release_regression import (
 from tripl.core.demo_warehouse import calendar, roster, rows, schema, traffic
 from tripl.models.data_source import DEMO_DB_TYPES, DBType
 from tripl.schemas.data_source import CONNECTION_SETTINGS_MODELS
-from tripl.services.demo import noise, pipeline
+from tripl.services import demo_status
 from tripl.tests._demo_hour_counts import hour_counts
+from tripl.worker.demo import noise, pipeline
 
 HOUR = calendar.HOUR
 #: A fixed "now", mid-hour and mid-slice, so nothing depends on the wall clock.
@@ -420,7 +421,7 @@ def _builds(step: timedelta) -> Iterator[datetime]:
 @pytest.fixture
 def _full_history(monkeypatch: pytest.MonkeyPatch) -> None:
     # The shipped history; the suite's two days start on the hour.
-    monkeypatch.setattr(settings, "demo_history_days", noise.DEMO_HISTORY_DAYS)
+    monkeypatch.setattr(settings, "demo_history_days", demo_status.DEMO_HISTORY_DAYS)
 
 
 @pytest.mark.usefixtures("_full_history")
@@ -435,7 +436,7 @@ def test_every_build_hour_scores_three_promo_sends_from_their_first_hour() -> No
     """
     for hour in range(24 * 7):
         now = _CYCLE_START + timedelta(hours=hour, minutes=7, seconds=30)
-        start = noise.history_start(now)
+        start = demo_status.history_start(now)
         sends = calendar.promo_windows(start, start + timedelta(days=21))
         assert len(sends) == 3, now
         assert all(begin >= start for begin, _ in sends), now
@@ -449,7 +450,7 @@ def test_every_build_hour_scores_three_promo_sends_from_their_first_hour() -> No
 @pytest.fixture(scope="module")
 def cycle_paywall_counts() -> dict[datetime, int]:
     """The promo event's rows an hour, for every history a cycle's builds replay."""
-    hour = _CYCLE_START - timedelta(days=noise.DEMO_HISTORY_DAYS + 1)
+    hour = _CYCLE_START - timedelta(days=demo_status.DEMO_HISTORY_DAYS + 1)
     counts: dict[datetime, int] = {}
     while hour < _CYCLE_START + _CYCLE:
         counts[hour] = sum(
@@ -474,7 +475,7 @@ def test_a_demo_built_at_any_hour_flags_three_weekly_promo_sends(
     """
     promo_hour = calendar.PROMO_START // HOUR
     for now in _builds(timedelta(hours=17)):
-        start = noise.history_start(now)
+        start = demo_status.history_start(now)
         scored_from, scored_to = pipeline.scoring_window(now)
         points = [
             SeriesPoint(bucket=bucket, count=count)
@@ -605,7 +606,7 @@ def test_no_incident_lands_on_the_promo_event() -> None:
 @pytest.fixture(scope="module")
 def cycle_version_counts() -> dict[datetime, dict[tuple[str, str, str], int]]:
     """Rows an hour per ``(event, event type, app version)``, across the cycle's histories."""
-    t0 = _CYCLE_START - timedelta(days=noise.DEMO_HISTORY_DAYS + 1)
+    t0 = _CYCLE_START - timedelta(days=demo_status.DEMO_HISTORY_DAYS + 1)
     out: dict[datetime, dict[tuple[str, str, str], int]] = {}
     for hour, hour_rows in rows.hours_between("events", t0, _CYCLE_START + _CYCLE):
         out[hour] = dict(
@@ -630,7 +631,7 @@ def test_a_demo_built_at_any_hour_marks_only_releases_it_saw_ship(
     """
     for now in _builds(timedelta(hours=3)):
         latest = now.replace(minute=0, second=0, microsecond=0) - HOUR
-        for start in (pipeline.first_build_start(now), noise.history_start(now)):
+        for start in (demo_status.first_build_start(now), demo_status.history_start(now)):
             by_version: dict[str, dict[datetime, int]] = {}
             all_traffic: dict[datetime, int] = {}
             for hour, counts in cycle_version_counts.items():
@@ -666,7 +667,7 @@ def test_the_by_version_tab_shows_a_release_regression_at_every_hour_of_a_cycle(
         by_event: dict[str, dict[str, dict[datetime, int]]] = {}
         by_type: dict[str, dict[str, dict[datetime, int]]] = {}
         for hour, counts in cycle_version_counts.items():
-            if not noise.history_start(now) <= hour <= latest:
+            if not demo_status.history_start(now) <= hour <= latest:
                 continue
             for (name, event_type, version), n in counts.items():
                 all_traffic[hour] = all_traffic.get(hour, 0) + n

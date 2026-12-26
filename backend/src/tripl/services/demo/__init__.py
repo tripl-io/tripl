@@ -1,1 +1,1 @@
-"""The demo recipe: its context, its authored builders and the pipeline that observes it."""
+"""Request-path helpers for demo projects (precomputed search embeddings)."""

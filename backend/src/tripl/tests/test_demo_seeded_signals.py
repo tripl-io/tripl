@@ -38,11 +38,11 @@ from tripl.models.alert_delivery import AlertDelivery, AlertDeliveryStatus
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.project import Project
-from tripl.services.demo.builders.alerts import DEMO_SINK_NAME, FLAKY_SINK_NAME
 from tripl.tests._full_demo_snapshot import (
     ensure_full_demo_snapshot,
     open_full_demo_sync_factory,
 )
+from tripl.worker.demo.builders.alerts import DEMO_SINK_NAME, FLAKY_SINK_NAME
 from tripl.worker.tasks import alerts as alerts_task
 
 # The first line of the default plain template: "[tripl · ${project_name}] ${matched_count} alerts".

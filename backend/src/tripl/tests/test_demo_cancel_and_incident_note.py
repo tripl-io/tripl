@@ -14,8 +14,10 @@ from tripl.models.audit_log import AuditLog
 from tripl.models.domain_enums import ProjectGenerationStatus
 from tripl.models.project import Project
 from tripl.services import demo_service
-from tripl.services.demo import pipeline
 from tripl.tests.conftest import TestSessionLocal
+from tripl.worker.demo import pipeline
+from tripl.worker.demo import provision as demo_provision
+from tripl.worker.demo.context import DemoContext
 
 _CANCEL = "/api/v1/projects/demo/cancel"
 _SEEDING = ProjectGenerationStatus.seeding.value
@@ -135,20 +137,20 @@ async def test_a_cancel_after_the_last_check_still_discards_the_demo(
     async def _no_content(*_args: object, **_kwargs: object) -> None:
         return None
 
-    real_check = demo_service._raise_if_cancelled
+    real_check = demo_provision._raise_if_cancelled
     answers: list[dict[str, object]] = []
 
     async def _cancel_after_check(session: object, project_id: uuid.UUID) -> None:
         await real_check(session, project_id)  # type: ignore[arg-type]
         answers.append((await client.post(_CANCEL)).json())
 
-    monkeypatch.setattr(demo_service, "_seed_demo_content", _no_content)
-    monkeypatch.setattr(demo_service, "_raise_if_cancelled", _cancel_after_check)
+    monkeypatch.setattr(demo_provision, "_seed_demo_content", _no_content)
+    monkeypatch.setattr(demo_provision, "_raise_if_cancelled", _cancel_after_check)
     await _add_demo(client, "late-cancel")
     async with TestSessionLocal() as session:
         project_id = await session.scalar(select(Project.id).where(Project.slug == "late-cancel"))
         assert project_id is not None
-        outcome = await demo_service.finish_demo_provision(session, project_id)
+        outcome = await demo_provision.finish_demo_provision(session, project_id)
 
     assert answers == [{"cancelled": True, "slug": "late-cancel", "state": "stopped"}]
     assert outcome == "cancelled"
@@ -203,7 +205,7 @@ async def test_the_incident_note_never_replaces_a_visitors(
         ids = [state.id for state in states]
 
     async with TestSessionLocal() as session:
-        ctx = pipeline.DemoContext(
+        ctx = DemoContext(
             project_id=project_id,
             branch_id=uuid.uuid4(),
             slug="noted",

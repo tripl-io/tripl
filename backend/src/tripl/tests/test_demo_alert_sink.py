@@ -29,12 +29,12 @@ from tripl.models.data_source import DataSource
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.services import alerting_service
-from tripl.services.demo import pipeline
-from tripl.services.demo.builders.alerts import DEMO_SINK_NAME, FIRING_RULE_NAME, FLAKY_SINK_NAME
 from tripl.services.demo_service import create_demo_project
 from tripl.tests._queued_jobs import api_queued
 from tripl.tests._sqlite import add_parents_first
 from tripl.tests.conftest import TestSessionLocal
+from tripl.worker.demo import pipeline
+from tripl.worker.demo.builders.alerts import DEMO_SINK_NAME, FIRING_RULE_NAME, FLAKY_SINK_NAME
 from tripl.worker.tasks import alerts as alerts_task
 
 

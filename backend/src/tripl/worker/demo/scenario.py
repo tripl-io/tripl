@@ -5,7 +5,7 @@ builders author what a team writes by hand — the tracking plan, variables, the
 warehouse connection, detection settings, the metrics catalog, alerting,
 collaboration, branches and the audit trail. Everything observed (volumes,
 anomalies, drift, regressions, shadow events, metric values, alert deliveries)
-is left to tripl's own pipeline, which :mod:`tripl.services.demo.pipeline` runs
+is left to tripl's own pipeline, which :mod:`tripl.worker.demo.pipeline` runs
 over the demo warehouse between the two functions here. The builders never
 commit; the caller owns the transaction.
 """
@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tripl.services.demo.builders import (
+from tripl.worker.demo.builders import (
     activity,
     alerts,
     audit,
@@ -26,7 +26,7 @@ from tripl.services.demo.builders import (
     variables,
     warehouse,
 )
-from tripl.services.demo.context import DemoContext
+from tripl.worker.demo.context import DemoContext
 
 
 async def seed_authored_plan(session: AsyncSession, ctx: DemoContext) -> None:
