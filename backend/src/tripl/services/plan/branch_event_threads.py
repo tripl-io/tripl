@@ -1,18 +1,12 @@
-"""Keep a branch event's discussion when the row it hangs on goes away.
+"""Move branch event discussions onto their main twins before deleting branch rows.
 
-A branch row holds a thread of its own only when it had no main twin to anchor
-on at the time — an event created on the branch, or a question asked before a
-scan (or an author) gave main a row for that identity. Once that twin exists,
-``event_comment_service.event_thread`` reads both anchors, so the discussion is
-visible from either side. Deleting the branch row then took its half through
-the ``event_photo_comments`` FK cascade, although the twin that shows it is
-still there.
+A branch row holds its own thread when it had no main twin at the time of the comment.
+Once a twin exists, ``event_comment_service.event_thread`` reads both anchors, but
+deleting the branch row would still cascade-delete its half of the thread.
 
-The merge already moves these threads onto main. Every other
-door that deletes a branch event — the event delete and bulk delete, the event
-type delete that cascades its events, the revert of an ``added`` entity, and
-deleting the branch itself — runs ``rescue_branch_event_threads`` first, with
-the same UPDATE the merge uses (``move_event_threads``).
+Every path that deletes branch events must call ``rescue_branch_event_threads`` first:
+event delete, event type delete, branch delete, and ``delete_branch_entities`` (revert
+and update from main). It uses the same ``move_event_threads`` as the merge.
 """
 
 from __future__ import annotations
@@ -35,16 +29,11 @@ __all__ = ["move_event_threads", "rescue_branch_event_threads"]
 async def move_event_threads(
     session: AsyncSession, *, target_by_event_id: Mapping[uuid.UUID, uuid.UUID]
 ) -> None:
-    """Re-anchor each event's own discussion (``photo_id IS NULL``) on its target.
+    """Move each event's own comments (``photo_id IS NULL``) and subscriptions to its target.
 
-    The rows are MOVED, not copied: ids, replies and resolution state go
-    unchanged, beside whatever thread the target row already had. A reply
-    always hangs on its parent's anchor (``event_comment_service.create_comment``),
-    so one UPDATE per anchor moves whole threads and never strands an answer.
-
-    The event's watchers (``subscriptions``, #259) move with the thread: they
-    are kept under the id the discussion lives on, so a subscription left on
-    the source row would stop hearing about the thread it followed.
+    Rows are updated in place, not copied, so ids and resolution state survive. One update
+    moves whole threads only because ``event_comment_service.create_comment`` anchors a reply
+    on its parent's event. Watchers whose subscription stayed would stop hearing about it.
     """
     await subscription_service.rekey_event_subscriptions(
         session, target_by_event_id=dict(target_by_event_id)
@@ -65,17 +54,11 @@ async def move_event_threads(
 async def rescue_branch_event_threads(
     session: AsyncSession, *, project_id: uuid.UUID, event_ids: Collection[uuid.UUID]
 ) -> None:
-    """Before *event_ids* are deleted, hand each one's thread to its main twin.
+    """Move threads on doomed branch events to their current main twins before delete.
 
-    Only rows that hold a thread AND have a twin move: main's own rows are not
-    in ``main_counterparts``' answer, and a branch row with no twin has nowhere
-    for its discussion to go, so it goes with the row, as it does in the merge
-    when main has deleted the event. The twin is the one ``event_thread`` reads
-    through right now, so after the delete the discussion reads exactly as it
-    did before — only from one anchor instead of two.
-
-    Bounded by how many of the doomed rows hold a thread of their own, not by
-    how many are being deleted.
+    Only branch rows that both hold comments and have a main twin move. Main rows
+    are ignored by ``main_counterparts``, and branch rows without a twin lose
+    their threads with the row. Work scales with commented rows, not total ids.
     """
     for chunk in chunked(list(event_ids)):
         anchored = (

@@ -1,15 +1,11 @@
-"""Importing a tracking plan from a CSV file: preview what changes, then apply it.
+"""Import a tracking plan from CSV: preview changes and apply atomically.
 
-One CSV row is one event, or one property of an event: the event's columns
-repeat on each of its property rows. Matching is by name on the requested
-branch: an event type by its name or display name, an event by its name within
-its type, a property by its name. A blank cell never clears anything: it means
-"the file does not say".
+Each CSV row describes an event or one property on an event. Matches existing
+rows on the requested branch by name (or event-type display name); blank cells
+never clear existing values.
 
-The preview and the apply build the same plan from the same file, so what the
-preview lists is what the apply writes. The apply refuses a file with any row
-error and writes everything in one transaction, so a file is imported whole or
-not at all.
+Preview and apply share the same planner so apply writes exactly what preview
+shows. Apply rejects any file with row errors and writes in one transaction.
 """
 
 import re

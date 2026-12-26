@@ -1,11 +1,11 @@
 """Column- and variable-shaped edges: what reads a field, and where a variable lives.
 
-Split out of ``dependency_edges`` (which holds the edge builders and the
-vocabulary) because a field is the one entity whose dependents are found by
-NAME as well as by id: a composition metric's breakdown, an event's or a scan's
-metric breakdown columns, and — as ``possible`` edges only — a fact metric's
-column, a variable binding or a whole identifier in free SQL
-(``dependency_sql``). Reads only.
+A field is the one entity whose dependents are found by name as well as by id. A name
+read within the field's own event type is ``direct``: a composition metric's breakdown,
+an event's breakdown column, or a column setting of a scan bound to that type. Any other
+name match is ``possible``: a fact metric or fact-table column, a variable binding, a
+column setting of a scan bound to no type, or an identifier in free SQL
+(``dependency_sql``). Read-only.
 """
 
 from __future__ import annotations
@@ -168,12 +168,10 @@ def _scan_column_relation(scan: ScanConfig, name: str) -> str | None:
 def _scan_column_edge(
     scope: Scope, scan: ScanConfig, name: str, type_ids: set[uuid.UUID]
 ) -> Edge | None:
-    """A scan reading the field: ``direct`` when bound to its type, else a hint.
+    """Return an edge when a scan reads the field: direct if bound to its type, else possible.
 
-    A column setting on a scan bound to THIS type is a direct read; on an
-    unbound scan (every type) it is only a name match; on a scan bound to
-    another type it is someone else's column. The scan's ``base_query``
-    mentioning the name is always only ``possible``.
+    Column settings on an unbound scan (all types) and matches in ``base_query``
+    are ``possible``. Column settings on a scan bound to another type are ignored.
     """
     relation = _scan_column_relation(scan, name)
     if relation is not None:

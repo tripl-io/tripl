@@ -1,25 +1,13 @@
-"""Uploaded ``tripl check`` runs: record one, list the history, and "used in code" for an event.
+"""Store uploaded ``tripl check`` runs, list history and report event code usage.
 
-The rule the whole module keeps: per project, repository and check directory
-(``check_root``, the directory the check scanned or its config's path, so
-several apps in one repository keep a snapshot each), at most one run is *current*, the newest run
-on that repository's default branch, and only a current run keeps its calls.
-Recording a default-branch run makes it the current one and deletes the calls
-of the run it replaces, in the same transaction, so "used in code" is always
-one snapshot per repository and directory and a call removed from the code
-disappears from the event. A run on any other ref is stored as a summary
-(counts, commit, ref, pipeline) and never touches the current run, and so is a
-merge request run whatever its ref: it checks a merged tree, not the default
-branch.
+Per ``(project_id, repository, check_root)``, at most one run is ``is_current``
+and keeps ``CheckRunCall`` rows. A default-branch run that is not older replaces it
+and deletes its calls in the same transaction. Every other run is a summary only.
 
-"Newest" is by what the CI says, not by arrival: a default-branch run older
-than the current one goes to the history only (:func:`is_older_than`), so a
-re-run of an old pipeline that finishes last never puts old code back. The
-pipeline creation times decide when both runs carry one; else the commit
-timestamps, when both carry one; else the later upload wins. Summaries older than
-``CHECK_RUN_RETENTION_DAYS`` are deleted by the daily
-``maintenance.cleanup_check_runs``; a current run is never deleted for its
-age, since it is what the event pages show.
+Age is compared by ``pipeline_created_at`` when both runs have it, else by
+``committed_at``, so a late re-run of an old pipeline does not replace a newer
+snapshot. With neither to compare, the later upload wins. Non-current summaries past
+``CHECK_RUN_RETENTION_DAYS`` are pruned by ``maintenance.cleanup_check_runs``.
 """
 
 from __future__ import annotations
@@ -89,12 +77,11 @@ def is_older_than(data: CheckRunCreate, current: CheckRun) -> bool:
 async def _lock_repository(
     session: AsyncSession, project_id: uuid.UUID, repository: str, check_root: str
 ) -> None:
-    """Serialize two uploads of one repository directory on PostgreSQL, so one run stays current.
+    """Serialize uploads per repository directory on PostgreSQL so one run stays current.
 
-    Two default-branch pipelines finishing together would each demote the
-    other's run before inserting their own. A transaction-scoped advisory lock
-    makes the second wait for the first to commit. A no-op on SQLite, which
-    serializes writers anyway.
+    Without the lock, concurrent default-branch uploads do not see each other's run and
+    both end up current: no unique index prevents it. The advisory lock is held until
+    the transaction ends. No-op on SQLite, which serializes writers.
     """
     if session.get_bind().dialect.name != "postgresql":
         return

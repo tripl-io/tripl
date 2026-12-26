@@ -197,12 +197,11 @@ def _paired_items(
 def build_changelog(
     entries: Iterable[PlanDiffEntry],
 ) -> tuple[list[PlanChangelogItem], dict[str, int], int]:
-    """Items in section, group and name order, the five counts, and the housekeeping count.
+    """Group diff entries into sorted changelog items, section counts and housekeeping count.
 
-    A rename is a removed and an added entry that share an entity type and a
-    non-null entity id, whatever their parents (a merge renames the row in place, so main
-    keeps its id). A deprecation is a changed event whose status ends at
-    ``deprecated``.
+    Pairs removed and added entries sharing an entity type and non-null
+    ``entity_id`` as renames or moves. Marks changed events whose status becomes
+    ``deprecated`` as deprecations.
     """
     housekeeping = 0
     removed: dict[tuple[str, str], PlanDiffEntry] = {}

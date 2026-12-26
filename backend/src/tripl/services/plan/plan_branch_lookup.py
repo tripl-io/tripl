@@ -16,23 +16,17 @@ if TYPE_CHECKING:
 
 MAIN_BRANCH_NAME = "main"
 
-# The isolation under which every read of one transaction sees ONE committed
-# state, per dialect. Postgres needs it: its default READ
-# COMMITTED gives each statement a fresh snapshot. SQLite, the test database, is
-# deliberately absent. SQLAlchemy has no REPEATABLE READ for it, pysqlite does not
-# honour its SERIALIZABLE for reads (it emits no BEGIN before a SELECT), and the
-# suite runs every session on one connection, where no other writer can
-# interleave.
+# Snapshot isolation per dialect so every read in a transaction sees one state.
+# PostgreSQL defaults to READ COMMITTED, where each statement sees a new state.
+# SQLite is omitted because SQLAlchemy lacks REPEATABLE READ for it and tests
+# run on a single connection with no concurrent writers.
 _CONSISTENT_READ_ISOLATION: dict[str, IsolationLevel] = {"postgresql": "REPEATABLE READ"}
 
 
 async def ensure_main_branch_id(session: AsyncSession, project_id: uuid.UUID) -> uuid.UUID:
-    """Return the project's main branch id, creating it on first use.
+    """Return the project's main branch id, creating it lazily on first use.
 
-    Resolved lazily (rather than only at project creation) so every code path —
-    including projects seeded directly via the ORM in tests — gets a valid
-    ``branch_id`` for the live plan. Flushes (not commits) so it joins the
-    caller's transaction.
+    Flushes without committing so the new row joins the caller's transaction.
     """
     existing = await session.scalar(
         select(PlanBranch.id).where(
@@ -58,12 +52,10 @@ async def resolve_branch_id(
     project_id: uuid.UUID,
     branch_id_override: uuid.UUID | None = None,
 ) -> uuid.UUID:
-    """Resolve which branch a service call should act on.
+    """Resolve the target branch id for a service call (``None`` means main).
 
-    Service code passes the editor's optional override through (``None`` =
-    operate on main). Defence in depth: even though the API dep already
-    validates the override against the slug, the service re-checks ownership so
-    non-HTTP callers (workers, tests) can't slip into the wrong project.
+    Re-checks ``branch.project_id == project_id`` (404 on mismatch) so non-HTTP
+    callers cannot cross project boundaries.
     """
     if branch_id_override is None:
         return await ensure_main_branch_id(session, project_id)
@@ -74,15 +66,11 @@ async def resolve_branch_id(
 
 
 async def _begin_consistent_read(session: AsyncSession) -> None:
-    """Open ``session``'s transaction at the level whose reads share one state.
+    """Start a transaction on ``session`` at the dialect's consistent-read isolation level.
 
-    Postgres fixes a transaction's isolation at its first statement, so the
-    level has to ride on the BEGIN and ``session`` must not have started a
-    transaction yet. The request session always has — the auth dependency read
-    the user through it before any service ran — and SQLAlchemy refuses to raise
-    the level in place, so callers pass a session of their own.
-    SQLAlchemy restores the engine default when the connection goes back to the
-    pool, so the level ends with this transaction.
+    Must be called on a fresh session before any statement starts a transaction
+    (the request session is already open from auth). SQLAlchemy resets the
+    isolation level when the connection returns to the pool.
     """
     level = _CONSISTENT_READ_ISOLATION.get(session.get_bind().dialect.name)
     if level is not None:

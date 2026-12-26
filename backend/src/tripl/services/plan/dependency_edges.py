@@ -1,19 +1,12 @@
-"""One-hop resolvers: every edge into and out of one entity.
+"""One-hop dependency resolvers returning ``(upstream, downstream)`` edges per entity kind.
 
-Each ``*_deps`` function answers for one kind and returns ``(upstream,
-downstream)``. ``dependency_service`` picks the function, runs the second hop
-and dedupes; nothing here writes, and nothing here refuses anything — the one
-blocking dependency check stays ``fact_table_dependents`` (GH #257: warn only).
+Read-only and advisory: nothing here writes or blocks changes. Only
+``fact_table_dependents`` enforces a blocking check.
 
-Two readings of an edge:
-
-* ``direct`` — a stored id (a metric's ``numerator_event_id``, an alert
-  filter's values, a relation's field ids, a variable context's field) or a
-  column name read in the entity's OWN scope (an event's metric breakdown
-  columns, a composition metric's breakdown over events of the field's type);
-* ``possible`` — a name match without a scope tying it to this entity: a
-  whole identifier inside free SQL (``dependency_sql``), a fact-table column
-  or a variable binding that happens to carry the field's name.
+Edge certainty is either ``direct`` (a stored id or a column read within the
+entity's own scope, such as an event or composition metric breakdown) or
+``possible`` (a name match alone: in free SQL, a fact metric or fact-table
+column, a variable binding, or a column setting of a scan bound to no type).
 """
 
 from __future__ import annotations

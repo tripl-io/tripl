@@ -1,38 +1,15 @@
-"""The plan an "Update from main" would leave on a branch, built from snapshots.
+"""Pure in-memory executor of three-way ``Op``s over plan snapshots.
 
-``plan_branch_update_apply.apply_update_plan`` writes a three-way plan's
-``Op``s onto the branch's ROWS. ``apply_ops`` here plays the same ops onto a
-deep copy of the branch SNAPSHOT instead and returns the payload the branch
-would snapshot to afterwards, without touching the database. A branch check
-(``plan_branch_merged_plan_service``) validates against that payload: the
-branch as it will be once main's later changes are in.
+Mirrors ``plan_branch_update_apply.apply_update_plan`` step for step (deletes,
+renames with token rewrites, parent-first creates, field writes, origin links,
+deferred references) so read-only checks and previews match database writes.
+Changes to ``_Applier`` or ``apply_update_plan`` must stay in sync here
+(verified by ``test_plan_branch_three_way_apply``).
 
-It follows ``apply_update_plan`` step for step, in the same order, so the two
-cannot answer differently: deletions (children first, with their cascades),
-renames (variables carrying their ``${token}``s along), creations parents
-first, field writes and origin links, then the fields that name other rows.
-A change to ``_Applier`` / ``apply_update_plan`` must be made here too;
-``test_plan_branch_three_way_apply`` runs both on the same branches and
-compares the results.
-
-References are held by event id while the ops run, the way the rows hold them:
-a snapshot names an override's event by ``(event type, event name)`` and a
-successor by ``"type.name"``, and names move. Main's references are placed the
-way the applier places them, through main's event id and the branch copy that
-carries it as ``origin_id`` (``_Applier.branch_events_for``), so an override main added
-on an event the branch renamed still lands on that event. The names are
-written back from the ids at the end.
-
-``apply_ops`` plays a merge as well (``placed``): the target is then main and
-the item side the branch, as ``_MergeApplier`` writes it.
-
-Rows a snapshot cannot tell apart stay as they are spelled: namesake events
-(two events of one type sharing a name) on either side, where the database
-would know the row by id and a snapshot does not. The applier refuses such an
-update outright (409), and the planner names it as a blocker first.
-
-Pure: snapshot dicts and ops in, a new snapshot dict out; the inputs are
-never modified.
+Tracks event references by id while ops run and re-renders names at the end;
+ambiguous namesakes stay as spelled. Pass ``placed`` to replay a merge onto
+main, as ``_MergeApplier`` writes it, instead of an update onto a branch.
+Never mutates inputs.
 """
 
 from __future__ import annotations
@@ -64,7 +41,7 @@ def _override_key(override: Mapping[str, Any]) -> tuple[str, str]:
 
 
 def _unique(pairs: Iterable[tuple[Any, str]]) -> dict[Any, str]:
-    """``key -> id`` for every key exactly one row holds; namesakes name no row."""
+    """Map each unique key to its row id, omitting keys shared by namesakes."""
     pairs = list(pairs)
     counts = Counter(key for key, _id in pairs)
     return {key: row_id for key, row_id in pairs if counts[key] == 1}
@@ -98,8 +75,7 @@ class _Merged:
         self.relations: dict[str, dict[str, Any]] = {
             str(item["id"]): item for item in state.get("relations", [])
         }
-        # field definition id -> its event type's id, so finding one is a
-        # lookup rather than a scan of every type's fields per op.
+        # Map field definition id to its owning event type id.
         self.field_owner: dict[str, str] = {
             str(fd.get("id")): type_id
             for type_id, item in self.types.items()
@@ -114,8 +90,8 @@ class _Merged:
         for variable in self.variables.values():
             for override in variable.get("event_value_overrides") or []:
                 override[_EVENT] = by_key.get(_override_key(override))
-        # event id -> successor id (None: none). An event missing here keeps the
-        # successor it spells: one naming a namesake, which no id stands for.
+        # Map event id to successor id (None if none). Events naming an
+        # ambiguous namesake are omitted so they retain their spelled value.
         self.successor: dict[str, str | None] = {}
         for event_id, item in self.events.items():
             spelled = item.get("superseded_by")
@@ -198,7 +174,7 @@ class _Merged:
 
     def delete_fields(self, field_ids: Iterable[str]) -> None:
         """Field definitions, with their relations and values, one pass per event type."""
-        doomed: dict[str, set[str]] = defaultdict(set)  # type id -> field names
+        doomed: dict[str, set[str]] = defaultdict(set)  # type id to field names
         ends: set[tuple[Any, Any]] = set()
         gone: set[str] = set()
         for field_id in field_ids:
@@ -517,17 +493,13 @@ def apply_ops(  # noqa: C901
     origins_complete: bool = True,
     placed: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
-    """The branch snapshot ``branch`` with ``ops`` applied, as ``apply_update_plan`` would.
+    """Return a copy of ``branch`` with ``ops`` applied, matching ``apply_update_plan``.
 
-    ``main`` is main's snapshot the ops were planned against. Event types,
-    variables, meta fields and events this creates carry main's ids (a created
-    event also names it as its ``origin_id``, as the applier's copy does);
-    the branch's own rows keep theirs.
-
-    ``placed`` makes it a merge: ``branch`` is main's snapshot, ``main`` the
-    branch's, ``ops`` a ``Landing``'s, and ``placed`` maps each paired branch
-    event to its row on main. The result is main after the merge, except for
-    photos, which the merge combines and this copies whole.
+    Created rows keep the ids of the ``main`` items. Created events and relations
+    also name them as ``origin_id``. ``placed`` (paired branch event id to main's id)
+    makes it a merge. The arguments then swap: pass main's snapshot as ``branch`` and
+    the branch's as ``main``. A merge sets no ``origin_id`` and copies photos whole,
+    while the real merge combines them.
     """
     state = _Merged(branch, main, origins_complete=origins_complete, placed=placed)
 

@@ -1,11 +1,8 @@
-"""Row-level warnings on a branch diff that are not differences.
+"""Attach diff warnings for branch events missing a required scan identity.
 
-A diff says what changed between the base and the branch. It cannot say that
-an ADDED event is broken in a way the merge will not fix — and on production
-that was the case for every event authored on a branch before the naming rule
-reached branches: no ``source_name``, a free-text ``name``, and
-a merge that would land a row the scan can never match. The reviewer approving
-the branch is the last person who can catch it, so the diff tells them.
+Flags added or changed events whose governing scan naming rule expects a
+``source_name`` that is missing, so reviewers catch rows a scan would fail to
+match before merging.
 """
 
 from __future__ import annotations
@@ -33,12 +30,10 @@ async def attach_identity_warnings(
     entries: list[PlanDiffEntry],
     branch_snapshot: dict[str, Any],
 ) -> None:
-    """Warn on every added/changed event that has no scan identity but should.
+    """Attach warnings to added or changed events that lack a ``source_name`` under a naming rule.
 
-    Three shapes, in the order an operator can act on them: the rule's
-    placeholders are not all filled; the identity the rule derives is already
-    held by another event on the branch; or the row was simply authored before
-    the rule reached branches and carries the identity nowhere.
+    Distinguishes missing placeholder field values, collisions with an existing
+    event's identity on the branch, and events missing a stamped identity.
     """
     candidates = [
         entry

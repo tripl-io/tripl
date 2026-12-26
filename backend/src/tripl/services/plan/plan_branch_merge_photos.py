@@ -1,19 +1,10 @@
-"""The merge's photos: one landed event's attachments and their discussion.
+"""Three-way merge for event photo attachments and their comment threads.
 
-An event's design canvas is touched only when the branch's changed from the
-base, and then attachment by attachment, three-way. ``storage_key`` and
-``external_url`` are reused — no blob copies. Doomed rows go by one bulk delete
-that never touches storage, and must not inside this transaction: a merge
-failing after it rolls the rows back, and they would come back pointing at an
-object already gone. But a doomed row gets no replacement — ``_photo_identity``
-includes the key, and one identity is never both doomed and added — so it can
-be the key's LAST holder: a screenshot deleted on the branch leaves its blob to
-main's row, and deleting that row here used to strand the object for good. Its
-key is returned instead (``_MergeApplier.released_blobs``), and
-``merge_branch`` deletes the blob after the commit unless some row still holds
-it.
-
-Nothing here commits.
+Attachments are matched by content identity without copying blobs; ``storage_key``
+and ``external_url`` are reused. Deleted main rows are bulk-deleted without
+touching storage inside the transaction so a rollback cannot leave rows pointing
+at missing blobs. Their blob refs are returned in ``released_blobs`` for
+post-commit cleanup if no remaining row references them. Does not commit.
 """
 
 from __future__ import annotations
@@ -40,15 +31,11 @@ def _plain(value: object) -> object:
 
 
 def _photo_identity(photo: EventPhoto) -> tuple[object, ...]:
-    """What makes two attachment rows the same attachment across a branch.
+    """Stable content identity for matching an attachment across branches and snapshots.
 
-    Branch creation copies every one of these verbatim — ``storage_key``
-    included, since no blob is duplicated — so a photo and its branch twin agree
-    on all of them and on nothing else: the ids differ by construction, and
-    ``created_at`` is when the copy was made. ``sort_order`` is deliberately
-    absent, so that re-ordering a canvas on a branch is a move rather than a
-    delete-and-replace. The key is fingerprinted the way the snapshot records
-    it, so a row and the merge base's entry for it compare equal.
+    Excludes ``id``, ``created_at`` and ``sort_order`` so canvas reorders update
+    in place rather than deleting and recreating rows. Fingerprints
+    ``storage_key`` the same way plan snapshots do.
     """
     return (
         _plain(photo.kind),
@@ -75,13 +62,12 @@ def _snapshot_photo_identity(photo: dict[str, Any]) -> tuple[object, ...]:
 
 
 def with_discussion_of(main: dict[str, Any], slots: Sequence[Slot]) -> dict[str, Any]:
-    """Main's snapshot as a branch's new base, each photo's comments as the old base had them.
+    """Return ``main`` as a new branch base with each photo's comments taken from the old base.
 
-    ``slots`` are the events before the update. The branch never takes main's
-    side of a discussion, so a comment only main gained must not read as one
-    the branch deleted. Nor may the thread of a photo the branch had dropped:
-    the update adds it back without comments. With a copy of a repeated
-    attachment dropped, nothing says whose thread is left, so none is kept.
+    Updates do not copy main's comments onto the branch, so main-only comments in
+    the base would read as branch deletions. A photo the branch removed gets none.
+    If it removed any copy of a repeated attachment, no copy keeps comments,
+    because nothing says whose thread is left.
     """
     slot_of = {slot.main["id"]: slot for slot in slots if slot.main is not None}
 
@@ -116,13 +102,10 @@ def with_discussion_of(main: dict[str, Any], slots: Sequence[Slot]) -> dict[str,
 
 
 def _three_way_count(*, base: int, ours: int, theirs: int) -> int:
-    """How many copies of one attachment main keeps after the merge.
+    """Three-way merged copy count for one attachment identity.
 
-    The same three-way rule every other attribute follows, applied to a count:
-    a side that left the count where the base had it defers to the other side.
-    When both moved it the same way that is one change, not two; when they moved
-    it differently (conflict detection normally stops that first) the branch's
-    delta is applied on top of main's.
+    An unchanged side defers to the other. Equal moves count once; divergent
+    moves apply the branch delta on top of main's count, clamped at zero.
     """
     if theirs == base:
         return ours
@@ -134,14 +117,10 @@ def _three_way_count(*, base: int, ours: int, theirs: int) -> int:
 def _split_identity_rows[M, B](
     main_rows: Sequence[M], branch_rows: Sequence[B], keep: int
 ) -> tuple[list[tuple[M, B]], list[B], list[M]]:
-    """Main's and the branch's rows of one attachment, sorted into what happens.
+    """Partition main and branch rows of one attachment into ``(pairs, added, doomed)``.
 
-    Returns ``(pairs, added, doomed)``: main rows kept beside the branch row
-    whose discussion merges into them, branch rows copied onto main as new
-    attachments, and main rows deleted — so that main ends with exactly
-    ``keep``. Additions are reserved first: when both sides added copies,
-    pairing a main copy with a branch copy would spend a branch row that is
-    one of the branch's additions.
+    Leaves main with ``keep`` rows total. Reserves branch additions first so
+    concurrent additions on both sides are not consumed as pairs.
     """
     kept_main = list(main_rows[:keep])
     doomed = list(main_rows[keep:])
@@ -154,13 +133,11 @@ def _split_identity_rows[M, B](
 def _base_thread_for(
     branch_photo: EventPhoto, base_rows: Sequence[dict[str, Any]]
 ) -> tuple[set[tuple[object, ...]], bool]:
-    """The base comment keys a branch photo's thread is compared against.
+    """Return ``(base_comment_keys, deletions_allowed)`` for one branch photo.
 
-    Usually one base entry has the photo's identity. When the same attachment
-    is on the event more than once, the entry in the branch photo's slot is
-    its own; failing that, the union of every copy's thread answers "was this
-    comment here at the cut?" but not "which copy was it on?" — so the second
-    value says whether a missing comment may be read as a branch deletion.
+    A single base copy is the photo's own. Among several, the only one with the
+    same ``sort_order`` is. If none can be singled out, all copies' keys are joined
+    and deletions are not allowed: a missing comment may be another copy's.
     """
     same_slot = [p for p in base_rows if p.get("sort_order") == branch_photo.sort_order]
     attributed = same_slot if len(same_slot) == 1 else list(base_rows)
@@ -193,14 +170,11 @@ def _snapshot_comment_keys(threads: Sequence[Any]) -> set[tuple[object, ...]]:
 def _comment_thread_in_order(
     rows: Sequence[EventPhotoComment],
 ) -> list[tuple[EventPhotoComment, tuple[object, ...]]]:
-    """The thread parent-first, each row paired with a content key.
+    """Return comments parent-first, each paired with its snapshot content key.
 
-    The key answers "is this the same comment?" the way the plan snapshot does —
-    by who wrote it and what it says (fingerprinted exactly as the snapshot
-    fingerprints them, so a key can be looked up in the merge base), plus where
-    it hangs — with an occurrence number so that saying the same thing twice
-    under one parent stays two comments. Parent-first order lets a caller insert
-    a reply after the comment it answers, which is what the self-FK needs.
+    Keys include parent key, fingerprinted author and body, and sibling
+    occurrence index so duplicate texts stay distinct. Parent-first order
+    satisfies the self-FK when inserting replies.
     """
     by_parent: dict[uuid.UUID | None, list[EventPhotoComment]] = {}
     known = {row.id for row in rows}
@@ -289,17 +263,11 @@ async def _merge_photo_comments(
     source_photo_id: uuid.UUID,
     base_thread: tuple[set[tuple[object, ...]], bool],
 ) -> None:
-    """Merge the source thread into the target's, three-way against the base.
+    """Merge ``source_photo_id`` comments into ``target_photo_id`` three-way against base.
 
-    A merge used to hand main the branch's discussion and nothing else, because
-    it replaced the photo rows outright; then it took the plain union, which
-    brought back every comment main had deleted since the cut and never carried
-    a branch-side deletion over. ``base_thread`` is the thread's keys as they
-    stood at the cut, so each side's own change can be told apart: a comment
-    new on the branch is added, one main deleted stays deleted (with any reply
-    the branch wrote under it), and one the branch deleted is removed from main
-    too — the last only when the base thread is known to be THIS photo's
-    (``base_thread[1]``), since a deletion on a guess is not recoverable.
+    Adds new branch comments, keeps main deletions (dropping branch replies
+    under them), and applies branch deletions only when ``base_thread[1]`` is
+    true so ambiguous duplicate photos never delete comments by mistake.
     """
     base_keys, deletions_allowed = base_thread
     target_rows = list(

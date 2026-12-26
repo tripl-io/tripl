@@ -1,32 +1,14 @@
-"""What depends on a plan entity, and what a planned change would touch (GH #257).
+"""On-demand dependency and change-impact queries across plan and monitoring entities.
 
-tripl answers "what breaks if I change this?" here, for events, event types,
-fields, variables, metrics, fact tables, alert rules and relations. The graph is
-computed on demand from the stored references — nothing is persisted, so there
-is no migration and nothing to keep in sync.
+Advisory only: reports breaking changes without blocking writes (only
+``fact_table_dependents`` enforces a 409 check). A ``possible`` edge is only a hint:
+a name match that no stored id confirms, in free SQL or in a column or binding of
+the same name.
 
-**Warn, never block.** The owner's decision on #257: breaking changes are
-reported, and the one refusal stays exactly where it was —
-``fact_table_dependents`` answering 409 to a fact-table edit that would strand
-a metric. Delete, deprecate and rename keep their server-side behaviour; the UI
-shows these answers in its confirm dialogs. A ``possible`` edge (a name found in
-free SQL, see ``dependency_sql``) is labelled as such and is only a hint.
-
-Three entry points:
-
-* :func:`resolve` — one entity's upstream and downstream edges, one hop by
-  default and two when asked (``depth=2``, at most ``_MAX_SECOND_HOP``
-  neighbours expanded per request);
-* :func:`impact_response` — a caller's planned change set, each change with
-  the objects it affects (always one hop) and a "2 metrics and 1 alert rule"
-  summary;
-* :func:`branch_impact_response` — the same shape, computed from a working
-  branch's diff (``plan_branch_service.diff_branch``): every event, event
-  type, field and variable the branch deletes, renames, deprecates or edits.
-
-Branch-aware throughout: branch rows are read on the branch, and the
-project-wide rows that store MAIN ids (metrics, alert rules, scans) are matched
-against the branch row's main twin too (``dependency_locate``).
+Entry points: :func:`resolve` (1-2 hops, bounded by ``_MAX_SECOND_HOP``),
+:func:`impact_response` (one-hop batch impact) and :func:`branch_impact_response`
+(branch diff impact). Branch-aware via ``dependency_locate`` so project-wide
+references stored under main ids match branch copies through their main twins.
 """
 
 from __future__ import annotations
@@ -300,12 +282,10 @@ async def impact_response(
     branch_id: uuid.UUID | None,
     changes: Sequence[ImpactChange],
 ) -> ImpactResponse:
-    """What each planned change would affect, one hop. Reads only; refuses nothing.
+    """Return one-hop downstream impact for each planned change. Read-only.
 
-    Always depth 1: a confirm dialog lists what the change touches directly,
-    and two hops over a 200-change batch is expensive. One ``Scope`` serves the
-    whole batch, so the project-wide tables, the branch variables and the event
-    rows (primed up front) are each read once.
+    Fixed at depth 1 because batches can be large. Shares one ``Scope`` across
+    the batch so project-wide tables, variables and primed events load once.
     """
     scope = await _scope(session, project_id, branch_id, slug)
     await scope.prime_events(change.id for change in changes if change.kind == "event")
@@ -405,25 +385,11 @@ async def _entry_entity(
 async def branch_impact_response(
     session: AsyncSession, *, slug: str, branch_id: uuid.UUID
 ) -> ImpactResponse:
-    """The branch diff's deletions, renames, deprecations and edits, with what each touches.
+    """Return the impact of a branch diff's deletions, renames, deprecations and edits.
 
-    Built on ``plan_branch_service.diff_branch`` — the diff the branch page
-    already shows, including its rename pairing — so the panel and the diff can
-    never disagree about what changed. Per entry:
-
-    * a REMOVED row (not half of a rename) is a ``delete``; it no longer exists
-      on the branch, so it is read on main, where its dependents still point;
-    * a rename pair is one ``rename``, read on main through the removed half —
-      the id everything project-wide stores. Besides the diff's own pairing, a
-      removed event whose main id is the ``origin_id`` of an ADDED branch event
-      is that event under a new name, so it is a ``rename`` too;
-    * a removed event type does not list, among what it affects, the events
-      and fields the same diff removes: those are items of their own, and
-      counting them twice would inflate the type's summary;
-    * a CHANGED row is a ``deprecate`` when its status moved to deprecated or
-      archived, otherwise a ``change``; it is read on the branch;
-    * additions are skipped (nothing can depend on a row that does not exist
-      yet), and so are housekeeping rows, which are the machine's doing.
+    Skips additions and housekeeping. Reads removed and renamed rows on main, where their
+    dependents still point, and changed rows on the branch. A removed event type omits
+    events and fields the same diff removes: they are items of their own.
     """
     project_id = await resolve_project_id(session, slug)
     diff = await diff_branch(session, slug, branch_id)

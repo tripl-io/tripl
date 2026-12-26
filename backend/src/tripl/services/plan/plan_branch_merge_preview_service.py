@@ -86,12 +86,11 @@ async def merge_preview_event(
     event_type: str | None = None,
     event_name: str | None = None,
 ) -> MergedEventPreview:
-    """The event by any side's id, or by ``(event_type, event_name)`` on any side.
+    """Project one event by id or ``(event_type, event_name)`` as it will land on main.
 
-    Refuses as the merge would: 409 ``incomplete_base_snapshot`` with the
-    merge's own detail for a base the merge cannot read. 409 ``branch_not_open``
-    for a merged or closed branch, where main already holds the answer, and 409
-    ``ambiguous_event`` for a namesake the merge cannot place.
+    Raises 409 ``incomplete_base_snapshot`` for incomplete bases, 409
+    ``branch_not_open`` for merged or closed branches, 409 ``ambiguous_event``
+    for unplaceable namesakes, and 404 if not found.
     """
     project = await _resolve_project(session, slug)
     branch = await _get_branch(session, project.id, branch_id)

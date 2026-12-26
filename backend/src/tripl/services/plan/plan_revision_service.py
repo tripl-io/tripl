@@ -1,9 +1,10 @@
 """Tracking-plan snapshot + diff service.
 
 build_plan_snapshot constructs a deterministic JSON payload of the entire
-project schema. compute_plan_diff compares two payloads entry-by-entry and
-returns a flat list of added / removed / changed records keyed by the
-entity's natural identifier (so deleted-and-recreated rows still align).
+project schema. ``compute_plan_diff_entries`` compares two payloads and returns
+a flat list of added, removed and changed records. Events and relations are
+paired by origin id first and by natural key second. Other entities are paired
+by natural key, so a row that was deleted and recreated still aligns.
 """
 
 from __future__ import annotations
@@ -81,20 +82,11 @@ def _public_snapshot_payload(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _approval_relevant_payload(payload: dict[str, Any]) -> dict[str, Any]:
-    """The snapshot minus discussion — what an approval actually answers for.
+    """Return ``payload`` stripped of ``origin_id``s and photo comments for plan hashing.
 
-    Photo comment threads are in the snapshot because a *revision* records the
-    whole branch, but an approval answers a narrower question: "is this plan
-    still the one I reviewed?". A reply typed under a spec screenshot changes
-    no plan content, and it voided every approval on the branch —
-    merge then refused with ``current=0`` while author and reviewer both
-    correctly insisted nobody had touched the plan.
-
-    Projected here rather than in ``build_plan_snapshot`` so revision payloads,
-    their diffs and the merge base keep the comments they are supposed to
-    record. Photos themselves stay in: attaching or removing a spec screenshot
-    changes what a reviewer is being asked to approve, while talking about one
-    does not.
+    Keeps attachments themselves (which are plan content) while excluding
+    discussion comments and branch-copy bookkeeping. Projected here so stored
+    revisions and diffs retain full comment threads.
     """
     payload = _without_origin_ids(payload)
     events = payload.get("events")
@@ -111,13 +103,10 @@ def _approval_relevant_payload(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _without_origin_ids(payload: dict[str, Any]) -> dict[str, Any]:
-    """The payload with the branch copies' ``origin_id`` left out.
+    """Return ``payload`` without ``origin_id`` bookkeeping fields on events and relations.
 
-    ``origin_id`` is bookkeeping — which main row a copy came from — not plan
-    content, and hashing it would void approvals with nothing to review: the
-    migration that introduced it backfilled it onto branches already approved.
-    It is deliberately not a foreign key, so main deleting
-    the row a copy came from leaves the copy's ``origin_id`` in place.
+    ``origin_id`` records which main row a copy came from. It is not plan content,
+    so hashing it would void approvals when only that link is written or changed.
     """
     projected = payload
     for key in _ORIGIN_CARRYING_SETS:
@@ -143,16 +132,10 @@ _ORIGIN_CARRYING_SETS = ("events", "relations")
 
 
 def photos_without_comments(photos: list[Any]) -> list[Any]:
-    """A snapshot ``photos`` list with every photo's discussion removed.
+    """Strip ``comments`` from snapshot photos and re-sort by canonical JSON.
 
-    Re-sorted AFTER stripping, or the removal leaks through the ORDER.
-    ``serialize_photos`` sorts by canonical JSON of the whole photo dict, and
-    "comments" sorts first among a photo's keys — so with two or more photos a
-    new comment can swap their positions, and dropping the field afterwards
-    leaves that reordering in place. Sorting the stripped dicts makes the order
-    depend only on the attachments. Approval hashing and merge conflict
-    detection both compare through this, so they cannot disagree about whether
-    a comment changed the plan.
+    Re-sorting after stripping prevents comment text from affecting attachment
+    order. Shared by approval hashing and merge conflict comparison.
     """
     stripped = [
         {key: value for key, value in photo.items() if key != "comments"}
@@ -167,15 +150,10 @@ def photos_without_comments(photos: list[Any]) -> list[Any]:
 
 
 def plan_snapshot_hash(payload: dict[str, Any]) -> str:
-    """Stable sha256 of the plan content a branch approval covers.
+    """Stable SHA-256 of plan content for approval freshness, validation and concurrency checks.
 
-    Used to pin a branch approval to the exact content it reviewed
-    (PlanBranchApproval.plan_hash): the snapshot builder is deterministic
-    (name-ordered queries), so canonical JSON of equal content hashes equal.
-
-    Hashes ``_approval_relevant_payload``, not the raw snapshot, so commenting
-    on a photo cannot invalidate a review. Every caller of this function is an
-    approval-freshness check; nothing else stores or compares this digest.
+    Hashes ``_approval_relevant_payload`` so photo comments and ``origin_id``s
+    do not change the digest.
     """
     canonical = json.dumps(
         _approval_relevant_payload(payload), sort_keys=True, separators=(",", ":"), default=str
@@ -184,19 +162,10 @@ def plan_snapshot_hash(payload: dict[str, Any]) -> str:
 
 
 def _meta_value_order(member: dict[str, Any]) -> tuple[str, str]:
-    """The one order an event's ``meta_values`` are written and compared in.
+    """Sort key ``(meta_field_name, value)`` for deterministic ``meta_values`` order.
 
-    By field name, then by value. The name alone was enough while a meta field
-    held one value per event; with ``allow_multiple`` a field
-    holds several rows and nothing orders them — the selectin load has no ORDER
-    BY, ``update_event`` deletes and re-inserts them in payload order, and a heap
-    reorder moves them with no edit at all. A stable sort on the name kept that
-    arrival order, so one unchanged set could serialize two ways: a diff row, a
-    stale approval and a spurious merge conflict out of nothing.
-
-    For a field with one value per event the order is exactly what it was, so a
-    snapshot without a multi-value field hashes as it did before. ``str`` on both
-    halves so a hand-edited payload cannot make the sort raise.
+    Secondary sorting by value keeps multi-value meta fields
+    (``allow_multiple``) deterministic regardless of DB return order.
     """
     return (str(member.get("meta_field_name", "")), str(member.get("value", "")))
 
@@ -208,9 +177,8 @@ async def build_plan_snapshot(
 ) -> dict[str, Any]:
     """Construct a deterministic JSON snapshot of the project schema.
 
-    Scoped to a single branch. When ``branch_id`` is omitted it resolves the
-    project's main branch (the live plan), so existing callers keep snapshotting
-    main unchanged.
+    Scoped to a single branch. When ``branch_id`` is omitted, the project's main
+    branch (the live plan) is used.
     """
     if branch_id is None:
         branch_id = await session.scalar(
@@ -422,13 +390,8 @@ async def build_plan_snapshot(
             key=lambda item: json.dumps(item, sort_keys=True, separators=(",", ":")),
         )
 
-    # The successor is serialized by NATURAL KEY, never as a uuid. The merge
-    # applies branch changes onto main BY (event_type_name, name) and matched
-    # main rows keep their own live ids, so a branch-local uuid means nothing
-    # over there. Exactly the reason `event_type_name` rides beside the raw
-    # `event_type_id` below. Neither is a change key: the name is half of the
-    # key the diff aligns events by, so it cannot differ within a change, and
-    # the id is branch-local.
+    # Serialize ``superseded_by`` as ``"<type>.<name>"``, not as a UUID. Every branch
+    # copy has its own id, so a UUID would read as a change in every branch diff.
     event_by_id = {ev.id: ev for ev in events_rows}
 
     def _superseded_key(ev: Event) -> str | None:
@@ -471,15 +434,15 @@ async def build_plan_snapshot(
             ),
             "tags": sorted(tag.name for tag in ev.tags),
             "photos": serialize_photos(ev.id),
-            # Only where there is one, so a main snapshot, and every stored
-            # base, reads exactly as it did before origin ids existed.
+            # Written only on branch copies: main snapshots and stored bases
+            # carry no such key.
             **({"origin_id": str(ev.origin_id)} if ev.origin_id is not None else {}),
         }
         for ev in events_rows
     ]
-    # The id breaks the tie between namesakes. The query orders by name alone,
-    # so two rows sharing (type, name) came back in whatever order the database
-    # chose, and the approval hash moved with no edit.
+    # The id breaks the tie between namesakes. The query orders by name alone, so
+    # without it the database could reorder them and change the approval hash
+    # with no edit.
     events.sort(key=lambda event: (event["event_type_name"], event["name"], event["id"]))
 
     relations_rows = (
@@ -555,15 +518,9 @@ def _entity_counts(payload: dict[str, Any]) -> dict[str, int]:
 #: somewhere a request can reach.
 _COUNTED_COLLECTIONS = ("event_types", "events", "variables", "meta_fields", "relations")
 
-#: Counting a snapshot list in the database rather than in Python. A revision
-#: is written at every branch creation, every merge and every manual snapshot,
-#: and ``payload`` is a plain JSON column with no deferral, so a page of the
-#: History tab (50 by default, 200 at most) pulled that many WHOLE plan
-#: snapshots over the wire and json-decoded them on the event loop only to take
-#: ``len()`` of five lists. Postgres and SQLite are the only
-#: dialects this runs on; both count a JSON array in place, and only the syntax
-#: differs. A list the payload lacks — a snapshot older than the key — is NULL
-#: on both and counts 0, as the Python did.
+#: Count top-level snapshot JSON arrays in SQL so revision listings do not load
+#: full ``payload`` blobs into Python. Supports PostgreSQL and SQLite; missing
+#: keys return 0.
 _ARRAY_LENGTH_SQL = {
     "postgresql": "COALESCE(json_array_length(plan_revisions.payload -> '{key}'), 0)",
     "sqlite": "COALESCE(json_array_length(plan_revisions.payload, '$.{key}'), 0)",
@@ -656,15 +613,11 @@ def _item_key_and_value(item: Any, key_fields: tuple[str, ...]) -> tuple[str, An
 
 
 def _collection_item_changes(field: str, old_value: Any, new_value: Any) -> list[PlanValueChange]:
-    """Per-member diff of a collection-valued field, keyed by natural identity.
+    """Return per-member diff items for a collection field, keyed by natural identity.
 
-    Empty when the field isn't a known collection, when either side isn't a list
-    (a v1 base stored overrides as a dict — cross-shape keying is meaningless),
-    when a member doesn't fit the declared shape, or when two members share a
-    key (photos, for one, may repeat a filename — nothing in the schema stops
-    them, and keying by it would let one member mask another's removal). In each
-    of those cases the field change still carries its raw before/after, so the
-    reviewer sees the whole collection rather than a lie about part of it.
+    Returns ``[]`` (falling back to whole-field before/after) for unknown fields,
+    non-list values, malformed members, or duplicate keys within a side (such as
+    photos sharing a filename).
     """
     key_fields = _COLLECTION_ITEM_KEYS.get(field)
     if key_fields is None:
@@ -723,26 +676,20 @@ def _format_change(change: PlanFieldChange) -> str:
     return f"{change.field}: {change.before!r} → {change.after!r}"
 
 
-# Snapshot keys added to v2 WITHOUT a version bump, with the value an older v2
-# payload is read as carrying. A bump would make every open branch unmergeable
-# ("recreate it from current main", plan_branch_merge_service) for the sake of
-# one optional text column, so the older shape is upgraded on read instead.
+# Snapshot keys added to v2 without a version bump, with the value an older v2
+# payload is read as carrying. Do not bump the version for an optional key: every
+# open branch would become unmergeable, because
+# ``plan_branch_sides.require_complete_base`` refuses a base of another version.
 _V2_EVENT_DEFAULTS: dict[str, Any] = {
     "title": "",
     "superseded_by": None,
-    # F23 (#306): an older snapshot predates the per-event threshold.
     "required_presence_threshold": None,
 }
-# Same argument for the meta field's ``allow_multiple``: an
-# older payload predates the key, and ``_field_changes_between`` refuses to
-# treat one absent from a current-version payload as skew, so
-# without this every pre-existing snapshot would diff every meta field as
-# changed.
+# Same for ``allow_multiple``: current-version diffs treat absent keys as real
+# changes rather than version skew, so older v2 payloads are backfilled on read.
 _V2_META_FIELD_DEFAULTS: dict[str, Any] = {"allow_multiple": False}
-# F23 (#306) added ``json_schema`` to a variable and ``required`` to each of its
-# per-event entries. Without them every stored base would read each variable
-# with an override as changed, and the conflict scan would call an untouched
-# variable a conflict as soon as main edited its overrides.
+# Backfill ``json_schema`` and override ``required`` on older v2 snapshots so
+# untouched variables do not diff or conflict as changed.
 _V2_VARIABLE_DEFAULTS: dict[str, Any] = {"json_schema": None}
 _V2_OVERRIDE_DEFAULTS: dict[str, Any] = {"required": False}
 
@@ -761,21 +708,17 @@ def _with_override_defaults(variable: Any) -> Any:
     }
 
 
-# Member attributes the diff does not read as a change on their own. A field
-# value's ``is_authored`` flips when a person re-saves a scan-observed value
-# unchanged (every save used to do that); the reviewer sees the
-# same text on both sides and a row claiming it changed. The flag still rides
-# along in ``before``/``after`` — it is only not a difference by itself.
+# Member attributes ignored when deciding if a collection changed. ``is_authored``
+# can flip without changing the field's text value; it still appears in
+# ``before``/``after``.
 _MEMBER_ATTRS_NOT_A_CHANGE: dict[str, tuple[str, ...]] = {"field_values": ("is_authored",)}
 
 
 def _with_ordered_meta_values(event: Any) -> Any:
-    """``event`` with its meta values in ``_meta_value_order`` — itself if already so.
+    """Return ``event`` with ``meta_values`` sorted by ``_meta_value_order`` (same dict if sorted).
 
-    A revision stores the snapshot exactly as it was serialized, and one written
-    before the ordering fix holds a multi-value field's rows in whatever order the
-    database returned them. Read beside a fresh snapshot of the same content,
-    that order alone would be a change to the diff and a divergence to the merge.
+    Normalizes older stored revisions whose multi-value meta rows were saved in
+    arbitrary DB order so unchanged events compare equal.
     """
     if not isinstance(event, dict):
         return event
@@ -789,18 +732,11 @@ def _with_ordered_meta_values(event: Any) -> Any:
 
 
 def with_snapshot_defaults(payload: dict[str, Any]) -> dict[str, Any]:
-    """The payload with the keys later v2 serializers added, and meta values in order.
+    """Backfill optional v2 snapshot keys and sort ``meta_values`` without mutating ``payload``.
 
-    Fills in the keys later v2 serializers added, and puts each event's meta
-    values in the order ``build_plan_snapshot`` now emits them — an ordering
-    fixed without a version bump for the reason the defaults were,
-    so a stored base's meta values compare equal to a fresh
-    snapshot's of the same content.
-
-    Returns a new dict when something was missing or out of order and the same
-    object when nothing was, so callers holding a base payload can normalize it
-    once and pass it everywhere — the diff, the conflict scan and the merge all
-    read the same shape. The input is never modified.
+    Upgrades older v2 snapshots on read so diffs, conflict scans and merges all
+    compare the same shape without requiring a snapshot version bump. Returns
+    the input object unchanged when nothing needs normalization.
     """
     filled = payload
     for key, defaults in (
@@ -844,13 +780,10 @@ def _comparable(field: str, value: Any) -> Any:
 
 
 def _snapshot_values_equal(old_value: Any, new_value: Any) -> bool:
-    """Value equality tolerant of snapshot-version shape drift.
+    """Compare two snapshot values, treating empty dict and empty list as equal.
 
-    v1 payloads stored a variable's ``event_value_overrides`` as a dict where
-    v2 stores a list — when both sides are empty containers they describe the
-    same (absent) content, so treat them as equal. Non-empty containers of
-    differing shapes still compare unequal (cross-shape comparison is
-    meaningless; reporting "changed" is the safe outcome).
+    Tolerates v1-to-v2 shape drift (for example v1 dict vs v2 list on empty
+    ``event_value_overrides``); non-empty mismatched shapes compare unequal.
     """
     if (
         isinstance(old_value, (dict, list))
@@ -869,18 +802,9 @@ def _field_changes_between(
     *,
     old_is_current_version: bool,
 ) -> list[PlanFieldChange]:
-    # Snapshot-version skew is tolerated ONLY when ``old`` predates the current
-    # PLAN_SNAPSHOT_VERSION. A pre-bump (v1) payload legitimately lacks keys the
-    # v2 serializer added; comparing those absent keys would flag every
-    # pre-existing entity as "changed" (None vs the v2 default, e.g. None vs [] /
-    # None vs False), so we skip keys missing from an older ``old``.
-    #
-    # When ``old`` IS the current version, the invariant is that
-    # ``build_plan_snapshot`` emits every change key. A key missing from a
-    # current-version ``old`` is therefore NOT version skew — it is a genuine
-    # divergence (e.g. a future conditionally-omitting serializer path). We must
-    # NOT silently drop it: treat the absent key as a real change so the diff
-    # surfaces instead of being lost.
+    # Skip keys absent from ``old`` only when ``old`` predates
+    # ``PLAN_SNAPSHOT_VERSION`` (v1 skew). On current-version payloads,
+    # ``build_plan_snapshot`` emits every key, so an absent key is a real diff.
     changed_keys = [
         key
         for key in keys
@@ -905,12 +829,10 @@ def _field_changes_between(
 
 
 def _public_state(item: dict[str, Any]) -> dict[str, Any]:
-    """The user-facing state of a plan entity for the diff detail view.
+    """Return user-facing entity state for diff display, stripping internal keys.
 
-    Strips DB ids (``id`` and ``*_id`` foreign keys), the cosmetic ``order``,
-    internal join keys (``_event_type_name``), and the nested
-    ``field_definitions`` list — the latter surface as their own diff entries,
-    so embedding them here would be redundant and noisy.
+    Drops ``id``, ``*_id``, ``order``, ``_*`` keys and nested
+    ``field_definitions`` (which appear as separate diff entries).
     """
     return {
         key: _sanitize_public_value(value, key=key)
@@ -934,23 +856,11 @@ _SHARED_KEY_TYPES = ("event", "relation")
 
 
 def _shared_key_warning(entity_type: str, name: str, parent: str | None) -> str:
-    """The notice on an entry whose natural key more than one row holds.
+    """Build a warning for an entry whose natural key is shared by multiple unplaced rows.
 
-    Said only where the ids leave the rows unpaired: ``_placed_entries`` pairs
-    every branch copy with the base row it came from (``origin_id``) and every
-    main row with itself, and what reaches ``_diff_by_key`` is the rows under a
-    key several of them share with no id to tell them apart — in practice a
-    branch opened before origin ids, whose namesakes the migration could not
-    link. There one row per key is matched, and the merge and
-    a revert match the same way, so a change to one of them can show on, or
-    land on, the other.
-
-    It deliberately claims NOTHING about the merge refusing. A refusal was
-    written and then removed: the branch is how an analyst CLEANS
-    UP a pair of namesakes — delete both copies, author one row in their place —
-    and refusing that merge takes away the only door out of the state the message
-    complains about (test_event_comment_main_twin holds exactly that
-    workflow).
+    Only emitted when id pairing leaves ambiguous namesakes that fall back to
+    name matching. Does not claim the merge refuses: merging a branch is how
+    analysts clean up duplicate namesakes.
     """
     if entity_type == "event":
         return (
@@ -1035,15 +945,11 @@ def _placed_entries(
     old_is_current_version: bool,
     origins_complete: bool,
 ) -> tuple[list[PlanDiffEntry], list[dict[str, Any]], list[dict[str, Any]]]:
-    """Entries for the rows ``pair_rows`` places, and the rows it leaves over.
+    """Emit diff entries for rows placed by ``pair_rows`` and return remaining ambiguous rows.
 
-    Placed by origin id — a branch copy names the base row it came from, a
-    main row is its own — or as the only unplaced row under its key on both
-    sides. A row renamed onto another key is its old key removed and its new
-    key added, as the diff has always shown a rename. The rows returned are
-    the ones under a key the ids leave ambiguous (a branch opened before origin
-    ids with namesakes the migration could not tell apart), for the
-    one-row-per-key matching to handle as it always has.
+    Pairs by origin id or unique natural key, splitting renames into removed
+    plus added entries. Ambiguous keys (such as namesakes on branches without
+    complete origin ids) return for ``_diff_by_key`` to handle.
     """
     change_keys = tuple(change_keys)
     pairing = pair_rows(
@@ -1128,15 +1034,10 @@ def _diff_by_key(  # noqa: C901
     new_by_key = {key_of(item): item for item in new_items}
     entries: list[PlanDiffEntry] = []
 
-    # ``collision_items`` is a THIRD side read for nothing but this count: main
-    # as it stands now, which a base-to-branch diff never looks at. The merge
-    # pairs main's rows with the base by their own ids, and the branch's by
-    # origin id, so a key main holds twice is safe wherever the ids place the
-    # branch's rows. The rows that reach this function are the ones they do not
-    # (a branch opened before origin ids, left incomplete by the migration):
-    # there the merge falls back to one row per key and can write the branch's
-    # change onto either of main's namesakes. Read off the two sides alone, that
-    # diff called the key safe.
+    # Events and relations reach this function only under a key that one diffed
+    # side holds more than once, so ``collision_items`` (current main) adds no
+    # warning of its own. A key that only main holds twice needs none: the merge
+    # pairs main's rows with the base by id.
     shared_keys: set[object] = set()
     if entity_type in _SHARED_KEY_TYPES:
         for items in (old_items, new_items, collision_items):
@@ -1150,12 +1051,10 @@ def _diff_by_key(  # noqa: C901
         return [_shared_key_warning(entity_type, name_of(item), parent)]
 
     def sides_hold_the_same_rows(key: object) -> bool:
-        """Whether old and new hold the same rows under ``key``, order aside.
+        """Return True if old and new hold the same multiset of rows under ``key``.
 
-        Read only for a shared key, and only to decide whether the collapse hid
-        something: the rows are paired off by "no change between them" — the
-        same comparison the changed branch makes — and any row left over on
-        either side is a difference the one-per-key matching cannot show.
+        Compares unordered rows via ``_field_changes_between`` so unchanged
+        namesake sets do not emit spurious diffs or hide real differences.
         """
         old_rows = [item for item in old_items if key_of(item) == key]
         new_rows = [item for item in new_items if key_of(item) == key]
@@ -1214,13 +1113,9 @@ def _diff_by_key(  # noqa: C901
         old_item = old_by_key.get(key)
         if old_item is None:
             continue
-        # Under a shared key the two representatives are not a pair: each side
-        # kept whichever row it listed last, and ``build_plan_snapshot`` orders
-        # events by name alone, so two snapshots of the SAME namesakes can list
-        # them in either order. Comparing the representatives then reads one
-        # namesake as an edit of the other, and a project that has namesakes is
-        # ahead of, and behind, everything for ever. Say nothing when the sides
-        # hold the same rows.
+        # Branch copies have independent UUIDs, so ``old_by_key`` and
+        # ``new_by_key`` can pick different namesake representatives; skip when
+        # both sides hold the same unordered set of rows.
         if key in shared_keys and sides_hold_the_same_rows(key):
             continue
         field_changes = _field_changes_between(
@@ -1246,18 +1141,9 @@ def _diff_by_key(  # noqa: C901
                 )
             )
 
-    # A shared key can otherwise produce NO entry at all. Both sides collapse to
-    # one representative, and when a deleted namesake is not the one that sorted
-    # last, the survivor lands in the slot the pair used to share: the two
-    # representatives then compare equal, the deletion is invisible and so is
-    # the warning, which rides on an entry. Which namesake is
-    # the representative is not even stable — ``build_plan_snapshot`` orders
-    # events by name alone, so ties keep whatever order the database returned.
-    # Stand an entry in, but only where the sides genuinely differ under the
-    # key: a project that merely has namesakes must not read as ahead of, or
-    # behind, anything on every diff it is in. A key one side alone holds is
-    # already entered by the added/removed pass, and a key only
-    # ``collision_items`` holds twice has no row here to hang a notice on.
+    # Emit a stand-in entry when a shared key differs across sides but the
+    # collapsed last-row representatives happened to compare equal (for example
+    # deleting a non-last namesake), so the change and warning stay visible.
     for key, new_item in new_by_key.items():
         old_item = old_by_key.get(key)
         if old_item is None or key in entered or key not in shared_keys:
@@ -1289,19 +1175,13 @@ def compute_plan_diff_entries(
     key_collisions_from: dict[str, Any] | None = None,
     origins_complete: bool = False,
 ) -> list[PlanDiffEntry]:
-    """The changes between two plan snapshots, one entry per entity.
+    """Compute flat diff entries between ``old_payload`` and ``new_payload``.
 
-    ``key_collisions_from`` is a third snapshot read for one purpose: keys that
-    more than one of ITS rows holds join the ones the two diffed sides hold
-    twice, so the entry carries the shared-key warning. A branch diff passes
-    main as it stands now, which neither the frozen base nor the branch shows
-    and which the merge will nonetheless have to match rows against.
-
-    ``origins_complete`` says the new side records the origin of every row it
-    holds for an old one — true of main against any snapshot of main, and of
-    a branch whose ``origin_ids_complete`` is set. Rows under a name several
-    of them share are then entered one by one rather than matched one per name
-    with a warning.
+    ``key_collisions_from`` (current main) is read only to count shared keys. A key that
+    only it holds twice gets no warning.
+    Pass ``origins_complete=True`` only when the new side is main or a branch with
+    ``origin_ids_complete``: namesakes the ids do not place are then entered as
+    removed and added, without the shared-key warning.
     """
     old_payload = with_snapshot_defaults(old_payload)
     new_payload = with_snapshot_defaults(new_payload)

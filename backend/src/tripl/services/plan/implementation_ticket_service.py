@@ -37,21 +37,10 @@ async def list_branch_tickets(
     slug: str,
     branch_id: uuid.UUID,
 ) -> list[ImplementationTicketResponse]:
-    """Tracker tickets opened for one branch, oldest first.
+    """Return tracker tickets opened for one branch, oldest first.
 
-    Read-only counterpart to the create-on-merge worker: the
-    mapping was persisted but unreachable, so a user who merged a branch had no
-    way back to the Jira issue it opened.
-
-    Scoping goes through :func:`plan_branch_lookup.resolve_branch_id` rather
-    than a local ``branch.project_id == project_id`` check: it REUSES an
-    existing ownership check instead of adding another one.
-
-    Not the only one, though — the sibling branch routes (detail, diff,
-    comments, conflicts, delete, transition, reviewers) go through
-    ``plan_branch_service._get_branch``, a second spelling of the same
-    predicate, and ``deps.get_branch_id_override`` is a third. Reusing one of
-    those beats writing a fourth, which is all this choice claims.
+    Verifies branch ownership in the resolved project through
+    :func:`plan_branch_lookup.resolve_branch_id`.
     """
     project_id = await resolve_project_id(session, slug)
     resolved_branch_id = await resolve_branch_id(session, project_id, branch_id)
@@ -75,30 +64,11 @@ async def list_event_tickets(
     event_id: uuid.UUID,
     branch_id: uuid.UUID | None = None,
 ) -> list[ImplementationTicketResponse]:
-    """Every tracker ticket that named this event, oldest first.
+    """Return all tracker tickets referencing ``event_id``, oldest first.
 
-    The mapping already existed and nothing read it this way:
-    ``uq_implementation_ticket_branch`` is one ticket per BRANCH, and
-    ``event_ids`` lists the events that branch touched — so an event carried by
-    three merged branches is named by three rows, and the only route asked
-    "which tickets did this branch open?".
-
-    Scoping borrows :func:`event_service.get_event` with ``strict_branch=False``,
-    the predicate ``get_event_history`` already uses for the other per-event
-    sub-resource list. That is a REUSE rather than a fourth spelling of the
-    branch-ownership check the docstring above warns about — those three are all
-    branch predicates and none of them fits a route with no branch in its path.
-    ``get_event`` resolves the project itself and 404s on an id from another
-    one, which is the leak that matters here.
-
-    A branch copy reads through to its main twin, because ``event_ids`` holds
-    MAIN ids and the history belongs to the event, not to one copy of it — the
-    same rule the discussion follows.
-
-    Filtering happens in Python on purpose: ``event_ids`` is a JSON column, and
-    containment over it is spelled differently on every dialect this project
-    runs on. The row count is the project's ticket count, one per merged
-    branch, so the scan is bounded by something a person created by hand.
+    Scopes via :func:`event_service.get_event` (404 across projects) and resolves
+    branch copies to main twins because ``event_ids`` stores main ids. Filters
+    JSON ``event_ids`` in Python for dialect portability.
     """
     event = await get_event(session, slug, event_id, branch_id, strict_branch=False)
     project_id = event.project_id
@@ -151,7 +121,7 @@ def _load_comment_inputs(
     config = session.scalar(
         select(ProjectTrackerConfig).where(ProjectTrackerConfig.project_id == ticket.project_id)
     )
-    # The organization's tracker defaults (F20 PR12), under the project's values.
+    # Organization-level tracker defaults used as fallback under project settings.
     defaults = defaults_for_project_sync(session, ticket.project_id)
     # Freshly loaded, so every column the HTTP half reads is already populated
     # and nothing it touches can trigger a lazy load.
@@ -164,15 +134,10 @@ def _post_ticket_comment(
     text: str,
     defaults: OrgTrackerDefaults = NO_DEFAULTS,
 ) -> bool:
-    """The network half of ``add_ticket_comment_async``: no session, never raises.
+    """Post a tracker comment without a DB session. Never raises.
 
-    Posts on the tracker that OPENED the ticket, and only while the project is
-    still configured for that same tracker — a project that switched from Jira
-    to Linear holds a Linear key, and sending it to Jira (or a Jira token to
-    Linear) would hand one vendor the other's credential.
-
-    The worker's config helpers are imported here: ``implementation_tickets``
-    imports services at its top.
+    Only posts when the project's active tracker matches ``ticket.tracker_type``
+    so credentials for one vendor are never sent to another.
     """
     try:
         if config is None or not config.enabled:
@@ -217,13 +182,11 @@ def _post_ticket_comment(
 async def add_ticket_comment_async(
     session: AsyncSession, ticket: ImplementationTicket, text: str
 ) -> bool:
-    """Comment ``text`` on ``ticket`` in its tracker (Jira or Linear); True on success.
+    """Post ``text`` on ``ticket`` in Jira or Linear, returning True on success.
 
-    Best effort: returns False — never raises — when the project has no enabled
-    tracker, the config is incomplete, the ticket never came back from the
-    tracker, or the call fails. The blocking HTTP (10s timeout per call) runs
-    off the loop, so call this after the transaction that decided the
-    transition has committed, not while it holds row locks.
+    Best effort: returns False and never raises on missing config or failure.
+    Runs blocking HTTP (10s timeout) in a worker thread, so call after
+    committing the transaction rather than while holding row locks.
     """
     try:
         config, ref, defaults = await session.run_sync(_load_comment_inputs, ticket)

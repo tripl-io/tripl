@@ -86,12 +86,10 @@ async def _load_fresh_approver_ids(
     branch_id: uuid.UUID,
     current_plan_hash: str,
 ) -> tuple[set[uuid.UUID], int]:
-    """Distinct users whose approval matches the branch's CURRENT content.
+    """Return ``(fresh_user_ids, stale_count)`` for approvals matching ``current_plan_hash``.
 
-    An approval stamped for earlier content (or a legacy NULL-hash row) is
-    stale — the branch changed after the review, so it must not satisfy any
-    merge gate. Returns ``(fresh_ids, stale_count)``; approvals
-    whose user was deleted (NULL user_id) never count.
+    Approvals with a mismatched or NULL hash are counted as stale; approvals
+    whose user was deleted (NULL ``user_id``) are ignored.
     """
     approvals = await session.execute(
         select(PlanBranchApproval.user_id, PlanBranchApproval.plan_hash).where(
@@ -117,13 +115,11 @@ async def _check_min_approvals(
     branch: PlanBranch,
     current_plan_hash: str,
 ) -> None:
-    """Block the merge until the project's approval quota is met.
+    """Raise 409 unless enough current project editors have fresh approvals on ``branch``.
 
-    Counts distinct users with a FRESH approval (content hash matches the
-    branch's current plan). The author's own approval is discarded when the
-    policy blocks self-approval (defense in depth — the approve transition
-    already rejects it, but rows created before the policy flipped on must
-    not satisfy the gate either).
+    Excludes ``branch.created_by`` when ``block_self_approval`` is enabled even
+    if the approval predates that setting, and excludes users who lost editor
+    access.
     """
     policy = await read_branch_merge_policy(session, project_id)
     if policy.min_approvals <= 0:
@@ -159,20 +155,11 @@ async def _check_min_approvals(
 async def _event_thread_twins(
     session: AsyncSession, *, project_id: uuid.UUID, branch_id: uuid.UUID
 ) -> dict[uuid.UUID, uuid.UUID | None]:
-    """Branch row → the main twin its discussion reads through to, for every
-    branch row that holds a thread of its own (None: no twin yet).
+    """Map thread-holding branch event ids to their current main twin id (or None).
 
-    Read BEFORE the merge writes anything, so the twin is the very one
-    ``event_comment_service.event_thread`` anchors new threads on right now —
-    through ``main_counterparts``, which pairs by type and scan identity. The
-    merge pairs by type and NAME, and the two part ways when main's row for the
-    identity carries another display name (an accepted shadow event, say): the
-    merge then creates a second main row under the branch's name, and moving
-    the old thread onto THAT split the discussion between it and the twin that
-    already held every thread started since.
-
-    Bounded by how many branch rows hold a thread of their own, not by the
-    size of the catalog every branch copies.
+    Must run before merge writes so threads follow the ``main_counterparts``
+    twin used by ``event_comment_service.event_thread`` instead of splitting
+    onto a newly created main row. Scales with commented branch events.
     """
     anchored_ids = set(
         (
@@ -202,10 +189,11 @@ async def _event_thread_twins(
 async def _move_event_subscriptions_to_main(
     session: AsyncSession, *, landed_by_branch_event_id: dict[uuid.UUID, uuid.UUID]
 ) -> None:
-    """Re-key ``event`` subscriptions still held by branch rows onto main (#259).
+    """Re-key ``event`` subscriptions from branch rows onto their landed main rows.
 
-    Only branch rows somebody actually watches are touched, so this is bounded
-    by the branch's subscriptions, not by the catalog the branch copied.
+    Muted subscriptions move too, so a mute survives the merge. Only events with
+    a subscription are passed on, so work scales with watched events, not
+    catalog size.
     """
     if not landed_by_branch_event_id:
         return
@@ -238,19 +226,11 @@ async def _hand_over_event_discussions(
     landed: dict[uuid.UUID, uuid.UUID],
     deleted: set[uuid.UUID],
 ) -> None:
-    """Hand each branch event's own discussion and its watchers over to main.
+    """Move each branch event's discussion thread and subscriptions onto main.
 
-    ``landed`` is the main row each branch event is after the merge, ``deleted``
-    the main events the merge removed.
-
-    Not plan content, so ungated by any diff. A thread goes to the twin the
-    branch row reads through today when the merge kept it, else to the main row
-    the branch row itself landed on. A row that landed nowhere — main deleted
-    it, or it is one of several namesakes nothing tells apart — keeps its
-    thread, as one whose event main deleted always has. Threads are moved, not
-    copied: none came from main, so there is no base to merge three ways
-    against. The landing is the slot the field writes used, so a thread about
-    one namesake cannot move onto the other.
+    Prefers the pre-merge ``thread_twins`` row when not in ``deleted``, falling
+    back to ``landed``. Rows that landed nowhere keep their thread on the branch
+    row. Moves rows directly rather than merging three ways.
     """
     thread_targets: dict[uuid.UUID, uuid.UUID] = {}
     for branch_event_id, twin_id in thread_twins.items():
@@ -259,9 +239,8 @@ async def _hand_over_event_discussions(
         elif branch_event_id in landed:
             thread_targets[branch_event_id] = landed[branch_event_id]
     await move_event_threads(session, target_by_event_id=thread_targets)
-    # Watchers of a branch-only event with no thread of its own (its author
-    # and owner, subscribed at creation) follow it to the main row it landed
-    # on, as the thread-holding rows' watchers just did (#259).
+    # ``move_event_threads`` moved the subscriptions of the events it was given.
+    # Move those of the other landed events here.
     await _move_event_subscriptions_to_main(
         session,
         landed_by_branch_event_id={
@@ -299,16 +278,11 @@ async def _apply_merge(
     branch_payload: dict[str, Any],
     origins_complete: bool,
 ) -> frozenset[BlobRef]:
-    """Apply the branch's plan onto main; the uploads whose photos main lost.
+    """Apply the branch onto main in place and return released photo blob refs.
 
-    Matched rows are updated in place, so what is linked to them by id
-    (metrics, photos, alerts) survives. Only what the branch changed from the
-    base is written: ``merge_branch`` lets no divergent edit through to here.
-
-    Main is read again rather than taken from the gate (``checked_main``): a scan
-    writes main's events without waiting for the merge's lock, and a row it added
-    or a status it raised since must be matched, not duplicated or lowered. That
-    read follows the wait for the variables, which can be a scan's whole run.
+    Updates matched rows in place so attached metrics, photos and alerts survive.
+    Re-reads main after locking the variables it writes: scans ignore the merge's
+    lock on main and can add rows or raise statuses after ``checked_main`` was read.
     """
     await _lock_written_variables(session, base_payload, checked_main, branch_payload)
     # Before any write: the twin each thread-holding branch row reads its
@@ -337,12 +311,10 @@ async def _apply_merge(
 def _touched_event_type_names(
     base_payload: dict[str, Any], branch_payload: dict[str, Any]
 ) -> set[str]:
-    """Event-type names whose metadata differs between base and branch.
+    """Return event-type names added, removed, or with changed type-level metadata.
 
-    Used to decide which event types' owners must approve the merge. Picks up
-    additions, removals, and metadata changes (``CONFLICT_KEYS``). Pure
-    add/remove of children under an unchanged type does not count for v1 —
-    owner gating triggers on type-level edits only.
+    Used for event-type owner approval gating. Child-only changes under an
+    unchanged event type do not trigger owner gating.
     """
     base_by_name = {e["name"]: e for e in base_payload.get("event_types", [])}
     branch_by_name = {e["name"]: e for e in branch_payload.get("event_types", [])}
@@ -360,14 +332,10 @@ async def _owners_still_members(
     project_id: uuid.UUID,
     owners_by_et: dict[uuid.UUID, set[uuid.UUID]],
 ) -> dict[uuid.UUID, set[uuid.UUID]]:
-    """Drop owners who cannot approve a branch: no role, or a viewer's.
+    """Filter event-type owners to users who still have editor access in the project.
 
-    Removing a member deletes their ownership rows, but a row that predates
-    that cleanup (or slipped past it) must neither block a merge on an approval
-    its holder can no longer give nor put them on the reviewer list of a
-    project they cannot see. The same holds for a viewer — made owner as one, or
-    demoted since — as approving takes editor access. An event type left with no
-    such owner counts as unowned.
+    Prevents removed members or viewers from blocking merges or being assigned
+    as reviewers. Types left with no eligible owner count as unowned.
     """
     all_owner_ids: set[uuid.UUID] = set()
     for ids in owners_by_et.values():
@@ -453,12 +421,10 @@ async def _check_plan_policies(
     branch_payload: dict[str, Any],
     current_plan_hash: str,
 ) -> None:
-    """Block the merge on an installed extension's blocking plan policy.
+    """Raise 409 if any installed extension reports a blocking merge policy violation.
 
-    Asked after the project's own gates passed, with who approved the branch's
-    CURRENT content (a stale approval clears nothing here either), less anyone
-    who has since lost editor access, as in the other two gates. Without an
-    extension nothing is asked and nothing is loaded.
+    Passes fresh approvals filtered to current project editors. No-op when no
+    extensions are installed.
     """
     if not extensions.extensions():
         return
@@ -494,17 +460,11 @@ async def assign_owner_reviewers_for_branch(
     project_id: uuid.UUID,
     branch: PlanBranch,
 ) -> list[uuid.UUID]:
-    """Upsert the owners of every touched event type as reviewers of ``branch``.
+    """Upsert eligible owners of touched main event types as reviewers on ``branch``.
 
-    Invoked when a branch enters review (the ``submit`` transition) so the people
-    whose approval the merge gate later requires (:func:`_check_owner_approvals`)
-    are surfaced as expected reviewers up front, without a manual lookup. The
-    branch author is never assigned to review their own branch; whether an author
-    may *approve* their own owned type is a separate policy.
-
-    Idempotent: the ``(branch_id, user_id)`` unique key plus the pre-read of
-    existing reviewers means a re-submit adds nothing new. Does not commit — it
-    joins the caller's transaction.
+    Called on ``submit`` so required owner approvers appear up front. Excludes
+    ``branch.created_by`` and users without editor access. Idempotent; does not
+    commit.
     """
     main_branch_id = await ensure_main_branch_id(session, project_id)
 
@@ -562,13 +522,11 @@ def _snapshot_event_key(event: dict[str, Any]) -> tuple[str, str]:
 def _touched_event_names(
     base_payload: dict[str, Any], branch_payload: dict[str, Any]
 ) -> set[tuple[str, str]]:
-    """Events added or changed on the branch relative to its merge base.
+    """Return ``(event_type_name, name)`` keys added or with changed status or description.
 
-    ADDED = a ``(event_type_name, name)`` present on the branch but not the base
-    (moving an event to another type is one of these). CHANGED = a key on both
-    whose ``status`` or ``description`` differs. These are exactly the events an
-    implementation ticket should cover — a pure reorder (``order`` only) or
-    unchanged carry-over is ignored."""
+    Moving an event to another type counts as added. Pure reorders and unchanged
+    carry-overs are excluded.
+    """
     base_by_key = {_snapshot_event_key(e): e for e in base_payload.get("events", [])}
     touched: set[tuple[str, str]] = set()
     for key, branch_event in {
@@ -606,12 +564,10 @@ async def _enqueue_implementation_ticket(
     branch_name: str,
     event_ids: list[str],
 ) -> None:
-    """Best-effort: open one tracker ticket covering the branch's added/changed
-    events when the project has an enabled tracker config.
+    """Best-effort enqueue of a tracker ticket for added or changed merged events.
 
-    The merge is already committed by the time this runs, so any failure here —
-    config lookup or the job enqueue — must be swallowed and logged rather than
-    propagated. It must NEVER fail or roll back the merge.
+    Runs after the merge commits; logs and swallows all errors so tracker
+    failures never fail or roll back the merge.
     """
     try:
         if not event_ids:
@@ -636,9 +592,7 @@ async def _enqueue_implementation_ticket(
 class _MergeOutcome(NamedTuple):
     # The post-merge snapshot of the live plan.
     post_payload: dict[str, Any]
-    # ``(storage_backend, storage_key, storage_config_id)`` of every uploaded
-    # photo the merge deleted from main, for ``_release_photo_blobs``
-    # (F20 PR11).
+    # Uploaded photos deleted from main by the merge, for ``_release_photo_blobs``.
     released_blobs: frozenset[BlobRef]
     # The merge revision recorded in the same commit.
     revision_id: uuid.UUID
@@ -647,13 +601,10 @@ class _MergeOutcome(NamedTuple):
 async def _release_photo_blobs(
     session: AsyncSession, *, branch_id: uuid.UUID, blobs: frozenset[BlobRef]
 ) -> None:
-    """Best-effort: delete the blobs the committed merge left no row pointing at.
+    """Best-effort deletion of unreferenced photo blobs after the merge commits.
 
-    Runs after the commit, so a blob is never gone while a rolled-back merge
-    would still point at it, and in a session of its own, so a failed read
-    cannot leave the request's session in an aborted transaction for the reads
-    after it. The merge is committed by then: nothing here may fail it or roll
-    it back, and a blob this misses is one orphaned object, logged.
+    Uses a dedicated session so a failure cannot abort the request session.
+    Never raises or rolls back the committed merge.
     """
     if not blobs:
         return
@@ -674,43 +625,17 @@ async def _commit_merged_plan(
     plan: ThreeWay,
     sides: Sides,
 ) -> _MergeOutcome:
-    """Apply the branch onto main, record the revision, and commit.
+    """Apply the branch onto main, record the merge revision and commit.
 
-    Returns the post-merge snapshot of the live plan and the photo blobs the
-    merge released.
-
-    Where both sides changed something, the chosen sides land by "Update from
-    main" first, in this transaction: ``plan.ops`` are written onto the branch
-    and main becomes its base, so what the merge then finds changed on the branch
-    is what was chosen, for every entity type. Approvals that counted for this
-    merge move to the content it landed.
-
-    Everything that writes lives in here, which makes this the one place a
-    database constraint can reject a merge. It used to have no answer for that:
-    the IntegrityError travelled all the way to ``unhandled_exception_handler``
-    and the caller got a bare 500 naming nothing, on a branch that would keep
-    failing the same way until someone renamed a row by hand.
-
-    A rename cycle, or a scan identity moving between rows, is settled by the
-    order the writes go out in (``apply_update_plan``), and a row taking the
-    identity of one the merge deletes is refused before any write
-    (``takes_deleted_identity``). What still arrives here is a shape not
-    modelled, such as a row a scan added in the meantime. It is still the user's
-    merge that cannot proceed, and 409 says that; the constraint's own text
-    stays in the log, where an operator can read it against the request id,
-    rather than in a response body that would leak the schema.
+    If both sides changed something, the chosen sides are first written onto the
+    branch, main becomes its base and fresh approvals move to the new content hash.
+    An ``IntegrityError`` or a retryable ``DBAPIError`` becomes a 409. The
+    constraint's text goes only to the log: in the response it would leak the schema.
     """
-    # Bound to plain locals BEFORE the first write, and that ordering is the
-    # whole point. A failed flush rolls back to the ROOT transaction, and
-    # ``SessionTransaction._restore_snapshot(dirty_only=False)`` expires EVERY
-    # state in the identity map on the way — ``branch`` included, and ``_expire``
-    # takes all of its mapped attributes out of ``__dict__``, the primary key
-    # among them. ``expire_on_commit=False`` (``database.py``) does not save us:
-    # that flag guards only the COMMIT path. So reading ``branch.id`` in the
-    # except arm below would trigger an expired-attribute reload — implicit IO on
-    # the sync Session from plain async code, outside ``greenlet_spawn``, i.e.
-    # ``MissingGreenlet`` — and the caller would get back exactly the bare 500
-    # this function exists to replace.
+    # Copy ORM attributes to locals before writing: a rollback on IntegrityError
+    # expires every object in the identity map (expire_on_commit=False only
+    # covers commits), so reading ``branch.id`` in the except block would trigger
+    # lazy async IO and raise MissingGreenlet.
     branch_id = branch.id
     branch_name = branch.name
     origins_complete = branch.origin_ids_complete
@@ -800,20 +725,10 @@ async def merge_branch(
         raise HTTPException(status_code=409, detail="Branch must be approved before merging")
 
     main_branch_id = await ensure_main_branch_id(session, project.id)
-    # Main is locked from here to the commit, BEFORE main_payload is read for
-    # the conflict check. Without it a main edit committed
-    # between that read and ``_apply_merge`` was invisible to the check, and
-    # the apply step, which compares the branch against the BASE, wrote the
-    # branch's value over it: no conflict, no warning, no trail. Plan writes to
-    # main hold main's row FOR SHARE (``api.deps.get_branch_id_override``, the
-    # photo path), so each one now either commits before this lock is granted,
-    # and the check below sees it, or waits until this merge commits and
-    # applies on top of it. A lock rather than re-checking main's fingerprint
-    # before the apply: a recheck still leaves the gap between the recheck and
-    # the apply, and would fail a merge the user can only retry, while the lock
-    # is one statement whose effect a two-session test can pin. Taken after the
-    # branch's own lock, the order every merge uses; ``plan_branch_locks``
-    # holds the deadlock audit. A no-op off PostgreSQL.
+    # Lock main after the working branch (``plan_branch_locks`` lock order) and
+    # before reading main for conflict checks, so concurrent main plan writes
+    # commit before the check or wait until after the merge commits. No-op off
+    # PostgreSQL.
     await lock_main_plan_for_merge(session, main_branch_id)
     sides = await read_sides(session, project.id, branch, main_branch_id)
     require_complete_base(sides.base)
@@ -895,16 +810,9 @@ async def merge_branch(
         event_ids=branch.scope_event_ids or [],
     )
 
-    # Refresh main's search index right away — the merge just rewrote main's
-    # entities, and the next worker-side refresh (post-scan) or CRUD edit may be
-    # far off. Best-effort: the merge is committed, so a search-index failure
-    # must never fail the merge response.
-    #
-    # In a session of its own. On the request's session a failed flush left it
-    # waiting for a rollback (a failed statement leaves Postgres in an aborted
-    # transaction), so the reads below 500'd a merge that is already committed —
-    # and rolling back here instead would expire every object the caller holds
-    # on that session, the current user the router audits with included.
+    # Best-effort immediate search reindex in a separate session so a failure
+    # cannot abort the request session or expire objects held by the caller
+    # after the merge has already committed.
     try:
         async with AsyncSession(session.bind, expire_on_commit=False) as reindex_session:
             # The branch's own rows changed too where choices landed on it.
@@ -981,12 +889,11 @@ async def _announce_merge(
     author_id: uuid.UUID | None,
     actor_id: uuid.UUID,
 ) -> None:
-    """``branch_merged`` (#259) to the author, the reviewers and the branch's watchers.
+    """Best-effort ``branch_merged`` notification to author, reviewers and watchers.
 
-    Best-effort and in a session of its own, for the reason the search reindex
-    above gives: the merge is committed, and a failure on the request's session
-    would 500 it or expire what the caller still holds. ``notify`` drops the
-    actor, non-members and whoever muted the branch.
+    Runs in a separate session so failures cannot abort the request session or
+    affect the committed merge. ``notify`` filters out the actor, non-members
+    and muted users.
     """
     try:
         async with AsyncSession(session.bind, expire_on_commit=False) as notify_session:

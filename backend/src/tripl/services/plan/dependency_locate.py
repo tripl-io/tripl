@@ -1,21 +1,13 @@
-"""Find the asked-about row on the right branch, and every id that means it.
+"""Locate entities on the requested branch and collect all ids that refer to them.
 
-Plan rows (events, event types, fields, variables, relations and the variable
-contexts) are copied per branch under NEW ids; metrics, fact tables, alert
-rules and scan configurations are project-wide and store MAIN ids. So a
-dependency question about a branch row has two halves: the branch-scoped
-references are read on the branch itself, and the project-wide ones are matched
-against the row's main twin as well as its own id.
+Plan rows are copied per branch with new ids, while metrics, fact tables, alert
+rules and scan configs are project-wide and store main ids. Branch-scoped edges
+are read on the branch, and project-wide edges match both the branch id and its
+main twin.
 
-The twin rules are the ones the rest of the branch code already uses:
-
-* an event pairs through ``origin_id`` first and then the scan identity, via
-  ``branch_counterparts.main_counterparts``;
-* a relation pairs through its own ``origin_id``;
-* event types, fields and variables carry no ``origin_id`` and pair by their
-  unique natural key (type name; type name + field name; variable name).
-
-Nothing here writes.
+Pairing rules: events use ``origin_id`` then scan identity via
+``branch_counterparts.main_counterparts``; relations use ``origin_id``; event
+types, fields and variables match by unique natural key. Read-only.
 """
 
 from __future__ import annotations
@@ -74,18 +66,11 @@ TYPE_LOAD = (lazyload(EventType.field_definitions),)
 
 @dataclass(slots=True)
 class Scope:
-    """One dependency request's session, project, branch and read cache.
+    """Per-request session, branch context, query caches and second-hop budget.
 
-    The project-wide tables are read once per request and kept here, so a
-    two-hop walk (or a 200-change impact batch) does not re-read every metric
-    for every neighbour. The per-branch lookups are cached too: a branch's
-    variables, event types by name, events by id and each branch event's main
-    twin — ``prime_events`` loads a whole neighbour list in two queries before
-    the per-neighbour resolvers run.
-
-    ``expansions_left`` is the request's second-hop budget (see
-    ``dependency_service``): shared by the upstream and downstream walks, so
-    one request never expands more than that many neighbours in total.
+    Caches project-wide tables and branch lookups so multi-hop and batch impact
+    walks avoid repeated queries. ``expansions_left`` caps total second-hop
+    neighbour expansions shared across upstream and downstream walks.
     """
 
     session: AsyncSession
@@ -104,7 +89,7 @@ class Scope:
     _variables: dict[uuid.UUID, list[Variable]] = field(default_factory=dict)
     _types_by_name: dict[tuple[uuid.UUID, str], EventType | None] = field(default_factory=dict)
     _events: dict[uuid.UUID, Event] = field(default_factory=dict)
-    # Branch event id → its main twin's id (None: no twin). Main rows absent.
+    # Branch event id to its main twin id (None if unpaired). Main rows are omitted.
     _twins: dict[uuid.UUID, uuid.UUID | None] = field(default_factory=dict)
 
     @property
@@ -272,12 +257,11 @@ async def _event_in_project(scope: Scope, event_id: uuid.UUID) -> Event | None:
 
 
 async def locate_event(scope: Scope, event_id: uuid.UUID) -> Event | None:
-    """The event on the asked branch: the row itself, or its copy there.
+    """Locate ``event_id`` on the requested branch, hopping from main to its branch copy.
 
-    A MAIN id asked about on a branch answers with the branch copy (its
-    ``origin_id``), so a link from a metric page into a branch lands on the
-    branch's own row. A row deleted on the branch answers with the main row it
-    came from, which is what a "what did deleting this touch" question needs.
+    A main id resolved on a working branch returns its ``origin_id`` copy when
+    present. If the branch has no copy, for example after a delete there, returns
+    the main row itself.
     """
     event = await _event_in_project(scope, event_id)
     if event is None:

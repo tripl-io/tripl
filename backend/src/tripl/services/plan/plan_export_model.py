@@ -33,7 +33,7 @@ class FieldMeta:
 class TypeMeta:
     display_name: str = ""
     description: str = ""
-    # Field name -> presentation metadata.
+    # Map field name to presentation metadata.
     fields: Mapping[str, FieldMeta] = field(default_factory=dict)
 
 
@@ -88,14 +88,14 @@ class ExportPlan:
         return self.snapshot.variable_allowed.get(token, ())
 
     def overrides_for(self, event: PlanEvent) -> dict[str, list[str]]:
-        """The event's per-event variable overrides, token -> values, tokens sorted."""
+        """Return sorted per-event variable overrides mapping token to allowed values."""
         ctx = self.contexts.get(event.id)
         if ctx is None:
             return {}
         return {token: list(ctx.overrides[token]) for token in sorted(ctx.overrides)}
 
     def properties(self, event: PlanEvent, event_type: PlanEventType) -> list[EventProperty]:
-        """The event's typed JSON properties (F23), by field then path."""
+        """Return the event's typed JSON properties, ordered by field then path."""
         ctx = self.contexts.get(event.id)
         if ctx is None:
             return []
@@ -108,7 +108,7 @@ class ExportPlan:
         )
 
     def token_names(self) -> dict[str, str]:
-        """Every token -> the display name of the variable that won it."""
+        """Map each variable token to the display name of the variable that owns it."""
         names: dict[str, str] = {}
         for var in self.variables:
             for token in self.snapshot.variable_tokens.get(var.id, ()):

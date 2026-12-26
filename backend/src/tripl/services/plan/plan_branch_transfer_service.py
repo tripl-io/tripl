@@ -1,38 +1,13 @@
-"""Move or copy rows of one plan branch's diff onto another open branch.
+"""Move or copy selected diff entries from one working branch onto another.
 
-Analysts open one branch per tracker task; when review splits a task, the
-rows that belong to the new task move to its branch instead of being authored
-again. A MOVE applies the rows on the target and undoes them on the source; a
-COPY only applies them.
+Plans closure, ops and refusals on snapshots (``plan_branch_transfer_deps``),
+writes target changes via ``apply_update_plan`` with ``_TransferApplier``, and
+on moves reverts transferred entries on the source via ``apply_revert_entry``.
 
-Built from two writers that already exist, so the rules each learned hold
-here unchanged:
-
-* the target side is "Update from main"'s writer
-  (``plan_branch_update_apply.apply_update_plan``), fed the source's items
-  through ``_TransferApplier``, which resolves the source ids those items
-  carry and gives every created row the MAIN origin of the row it copies;
-* the source side of a move is the revert (``apply_revert_entry``), run row by
-  row exactly as "Undo" on each would run it.
-
-What to write is decided first, on snapshots
-(``plan_branch_transfer_deps``): the closure of what the selection needs,
-each row as an op, and every refusal at once. A refusal is never a question;
-the user changes the target and retries.
-
-Both branches must have been cut from the same main content: then the
-source's base is the target's too, and a field the source changed can be
-checked against the target by one base. Otherwise the call is refused with the
-branch to update named.
-
-One transaction, both branch rows held ``FOR NO KEY UPDATE`` in id order
-(``hold_branches_for_transfer``; the DEADLOCK AUDIT in ``plan_branch_locks``
-says why not ``FOR SHARE``). A dry run makes every write of the real call —
-the target's and, on a move, the source's reverts — and rolls them back, so a
-refusal the revert would raise shows in the preview, not first on confirm.
-A preview against a branch that does not exist yet (``target_branch_id``
-null) cuts a throwaway branch from main inside the same transaction and rolls
-it back with everything else.
+Requires both branches to share the same base content. Runs in one transaction
+holding both branch rows ``FOR NO KEY UPDATE`` in ascending id order
+(``hold_branches_for_transfer``). Dry runs execute all writes (cutting a
+temporary branch when ``target_branch_id`` is None) and roll back.
 """
 
 from __future__ import annotations
@@ -188,8 +163,8 @@ async def _refuse_base_mismatch(
 ) -> HTTPException:
     """The 409 for two branches cut from different main content, naming whom to update.
 
-    Only here is main read: which side is behind decides what helps. Updating
-    the target cannot help a source cut before main last moved.
+    Compares both bases with main, because which side is behind decides what helps:
+    updating the target cannot help a source cut before main last moved.
     """
     main = await build_plan_snapshot(session, project_id, branch_id=main_branch_id)
     source_behind = is_behind(base_source, main)
@@ -239,12 +214,10 @@ async def _cut_preview_branch(
     main_payload: dict[str, Any],
     user_id: uuid.UUID | None,
 ) -> uuid.UUID:
-    """A branch cut from main now, inside this transaction, for a preview to write on.
+    """Cut an uncommitted temporary branch from main for null-target dry-run previews.
 
-    What ``create_branch`` makes — base revision, branch row, deep copy — minus
-    its commit: the dry run rolls it back with every other write. The copy
-    gives every row main's origin, so the preview pairs rows exactly as a
-    branch created a moment later will.
+    Deep-copies main with origin ids, so the preview pairs rows as a newly created
+    branch would. Only flushes: the caller must roll the transaction back.
     """
     revision = PlanRevision(
         project_id=project_id,
@@ -312,16 +285,11 @@ async def _rename_pairs(
     base_payload: dict[str, Any],
     selected: Sequence[int],
 ) -> tuple[list[tuple[int, int]], list[dict[str, Any]]]:
-    """The rename pairs of the source's diff, by the revert's branch-only rule.
+    """Pair split rename entries on the source branch using branch-only revert identity.
 
-    Not ``PlanBranchDiff.renames``: that is the merge's pairing and consults
-    main, and a move undoes the rename on the source the way the revert does
-    (``_row_renamed_from``: by origin for an event, by ``source_name`` for
-    either). For each removal of a variable or event, the row it was renamed
-    into, read by its current name, must be exactly one addition of the same
-    type and parent. A row two removals claim, or one the diff shows as a
-    change or not at all, is ``ambiguous_rename`` — refused only when the
-    selection touches it.
+    Uses ``row_renamed_from`` (not ``PlanBranchDiff.renames``, which consults
+    main) so moves undo renames on source consistently with revert. Reports
+    ``ambiguous_rename`` only when the selection touches an ambiguous pair.
     """
     chosen = set(selected)
     claims: dict[uuid.UUID, tuple[Any, list[int]]] = {}

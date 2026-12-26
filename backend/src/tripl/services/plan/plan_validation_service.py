@@ -1,38 +1,12 @@
-"""Validate a batch of tracking calls against one branch of the plan (GH #261, F08).
+"""Validate a batch of tracking calls against a branch, revision or merged plan.
 
-The rules are ``core.plan_validation``; this module only loads the plan they
-read, and loads it once per request whatever the batch size:
+Loads the plan once per request via ``live_plan_payload`` +
+``pinned_plan_snapshot``, resolves up to 5000 items in a worker thread, then
+loads field values and variable overrides only for matched events. Read-only.
 
-1. ``live_plan_payload``: the branch's event types with their field
-   definitions, its events as plain columns (never the ORM rows with their eager
-   field/meta/tag collections) and its variables, spelled as a revision spells
-   them;
-2. ``pinned_plan_snapshot``: that payload as the ``PlanSnapshot`` the rules
-   read, each type with its governing naming rule (resolved the way the
-   event-type listing resolves it, through the main counterpart for a branch
-   copy).
-
-Then every item is resolved to an event, and ONLY for the events actually hit
-are the stored field values and per-event variable overrides loaded, in
-chunks. Read-only throughout: nothing is written and no lock is taken.
-
-The pure work (building the identity indexes, resolving and checking every
-item) is CPU-bound over up to 5000 items, so it runs in a worker thread and
-never blocks the event loop; only the queries stay on it.
-
-``?revision=`` validates against a stored plan revision, whose payload takes the
-live one's place: the event types, their fields and contracts,
-the events, their field values, the variables and their per-event overrides
-all come from the revision's payload, so the same calls get the same verdicts
-whatever the plan has become since. Two inputs are NOT in a revision and stay
-live: an event type's naming rule, which belongs to its scan config, and an
-installed extension's policy rules.
-
-``merge_with_main`` validates a branch against the branch merged into main as
-main is now (``plan_branch_merged_plan_service.merged_plan``), read through the
-same payload path as a revision. A branch is a copy of main from when it
-opened; checked as it stands it lacks what main gained since, and code using
-that reads as wrong on the branch while it is fine on main.
+``revision_id`` validates against a stored revision payload (naming rules from
+scan configs and extension policies remain live). ``merge_with_main`` validates
+against the branch projected onto current main via ``merged_plan``.
 """
 
 from __future__ import annotations
@@ -106,13 +80,11 @@ async def validate_plan(
     revision_id: uuid.UUID | None = None,
     merge_with_main: bool = False,
 ) -> PlanValidationResponse:
-    """One verdict per item, in order, against ``branch_id`` (``None`` = main).
+    """Return one verdict per item, in order, against ``branch_id`` (``None`` means main).
 
-    With ``revision_id``, against that stored revision of the plan instead;
-    ``branch_id`` must then be ``None`` (the route refuses the pair). With
-    ``merge_with_main``, against the branch merged into current main where
-    the branch has one, else against the branch as it stands; either way
-    ``plan.merged_with_main`` says which.
+    ``revision_id`` picks a stored revision instead. The caller must refuse it together
+    with ``branch_id`` or ``merge_with_main``: nothing here checks. ``merge_with_main``
+    merges the branch into current main, or uses it as it stands if no merge is available.
     """
     resolved_branch = await resolve_branch_id(session, project_id, branch_id)
     payload: dict[str, Any] | None = None
@@ -221,13 +193,11 @@ async def _add_policy_findings(
     verdicts: Sequence[list[Finding]],
     branch_snapshot: Mapping[str, Any] | None = None,
 ) -> None:
-    """Append the installed extensions' policy violations to each call's findings.
+    """Append extension ``policy_violation`` findings onto matching item verdicts.
 
-    A violation lands on the call its ``item_ref`` names, as a
-    ``policy_violation`` finding with the rule in ``rule``; one naming no call
-    of this batch is dropped. Nothing is asked when no extension is installed.
-    ``branch_snapshot``: the merged plan the calls were judged against, whose
-    events may carry main's ids rather than the branch's.
+    Drops violations whose ``item_ref`` matches no batch item. ``branch_snapshot`` is the
+    merged plan the calls were judged against, if any. Its events may carry main's ids,
+    so an extension must not look them up by ``branch_id``.
     """
     if not extensions.extensions():
         return
@@ -305,12 +275,11 @@ def _check_all(
 async def live_plan_payload(
     session: AsyncSession, *, project_id: uuid.UUID, branch_id: uuid.UUID
 ) -> dict[str, Any]:
-    """The branch as a revision spells it, minus what each event holds.
+    """Load a branch's types, events and variables in revision-payload shape.
 
-    ``pinned_plan_snapshot`` reads it as it reads a revision's payload. Field
-    values and overrides are left to ``load_event_contexts``: a full snapshot
-    would load them for every event of the catalog to check a handful, and a
-    payload names an override's event by type and name, which two events may share.
+    Events are plain columns: ``Event`` rows would eager-load the whole catalog's values
+    and tags. ``load_event_contexts`` reads field values and overrides by event id, since
+    a payload names an override's event by type and name, which two events may share.
     """
     type_rows = (
         await session.scalars(
@@ -363,14 +332,10 @@ def _variable_maps(
     dict[uuid.UUID, tuple[str, ...]],
     dict[str, tuple[str, Mapping[str, Any] | None]],
 ]:
-    """``(allowed, tokens, types)`` of ``PlanSnapshot``, from variables in name order.
+    """Build ``(allowed, tokens, types)`` maps from name-ordered variable rows.
 
-    A ``${token}`` in the plan may name a variable by its display name, its
-    source name or any binding. Same tokens, same order and the same
-    first-by-name-wins rule as the scan's ``VariableIndex``, so a token here
-    resolves to the variable the scan would have adopted for it. ``rows`` need
-    only ``id``, ``name``, ``source_name``, ``bindings``, ``allowed_values``,
-    ``variable_type`` and ``json_schema``.
+    Matches ``VariableIndex.tokens_of`` and its first-by-name-wins precedence
+    across display name, ``source_name`` and ``bindings``.
     """
     variable_allowed: dict[str, tuple[str, ...]] = {}
     variable_tokens: dict[uuid.UUID, tuple[str, ...]] = {}
@@ -427,14 +392,11 @@ async def pinned_plan_snapshot(
     project_id: uuid.UUID,
     payload: Mapping[str, Any],
 ) -> PlanSnapshot:
-    """The plan a payload describes: a revision's, a merged plan's or the live rows'.
+    """Build a ``PlanSnapshot`` from a revision, merged-plan or live payload.
 
-    The naming rule is the one thing taken from today: it is the scan config's,
-    not the plan's, and no revision stores it. It is looked up by the event
-    type's id, so a type deleted since has none, as a type no config names has.
-
-    Rows at one ``order`` go by name. Two events may share that too: the main
-    event decides then, so a branch lists its copies as main lists its own.
+    Resolves each event type's live scan naming rule by id (none if deleted).
+    Ties in ``order`` break by name, then ``origin_id`` or id so branch copies
+    sort in the same order as main.
     """
     raw_types = sorted(
         (

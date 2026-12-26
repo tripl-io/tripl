@@ -29,7 +29,7 @@ from tripl.services.plan.plan_branch_service import (
 from tripl.services.plan.plan_revision_service import build_plan_snapshot, plan_snapshot_hash
 from tripl.services.projects.project_branch_settings_service import read_branch_merge_policy
 
-# action -> (allowed source states, target state)
+# Map action to (allowed source states, target state).
 _TRANSITIONS: dict[str, tuple[set[str], str]] = {
     "submit": (
         {BranchStatus.draft.value, BranchStatus.changes_requested.value},
@@ -163,9 +163,10 @@ async def _announce_transition(
     action: str,
     actor_id: uuid.UUID,
 ) -> None:
-    """Review steps that reach people (#259): submit asks the reviewers; approve
-    tells the author, the reviewers and everyone watching the branch — the same
-    audience as ``branch_merged``. Other steps are quiet."""
+    """Notify on ``submit`` (reviewers) and ``approve`` (author, reviewers, watchers).
+
+    Other transitions send no notifications.
+    """
     if action not in ("submit", "approve"):
         return
     who = await notification_announce.actor_label(session, actor_id)

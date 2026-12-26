@@ -109,20 +109,15 @@ _CREATE_BRANCH_ATTEMPTS = 3
 
 
 async def _resolve_project(session: AsyncSession, slug: str) -> Project:
-    """Slug -> Project entity. Kept for ``plan_branch_conflicts`` and
-    ``plan_branch_merge_service``, which import it; every caller in THIS module
-    uses :func:`_resolve_project_id` instead."""
+    """Resolve a project slug to a ``Project`` row, for the other plan branch services.
+
+    Callers in this module need only the id and use :func:`_resolve_project_id`.
+    """
     return await resolve_project(session, slug)
 
 
 async def _resolve_project_id(session: AsyncSession, slug: str) -> uuid.UUID:
-    """Resolve a slug to a project id without materialising the Project entity.
-
-    Every branch endpoint only ever needed ``project.id``, but selecting the
-    entity used to drag the project's whole plan in with it, so
-    ``GET /branches`` cost 559 ms on the largest project against 84 ms on the
-    smallest. Selecting the single indexed column keeps it flat.
-    """
+    """Resolve a project slug to its id without loading the full ``Project`` ORM entity."""
     return await resolve_project_id(session, slug)
 
 
@@ -132,12 +127,9 @@ async def _load_for_branch(
     project_id: uuid.UUID,
     branch_id: uuid.UUID,
 ) -> list[Any]:
-    """SELECT all rows of ``model`` for ``(project_id, branch_id)`` as a list.
+    """Select all rows of ``model`` for ``(project_id, branch_id)``.
 
-    Compact form of the ``select(...).where(project_id, branch_id)`` pattern
-    used throughout deep-copy and merge. Joined-loaded selects (those that
-    need ``selectinload``) stay inline because they want options on the
-    statement that vary per call.
+    Queries that need per-call ``selectinload`` options stay inline.
     """
     rows = await session.execute(
         select(model).where(model.project_id == project_id, model.branch_id == branch_id)
@@ -187,29 +179,11 @@ async def _diff_counts_for_branches(
     main_branch_id: uuid.UUID,
     branches: list[PlanBranch],
 ) -> dict[uuid.UUID, tuple[int, bool]]:
-    """ahead/behind for every OPEN feature branch, off ONE main snapshot.
+    """Compute ``(ahead, behind_base)`` for open working branches using one main snapshot.
 
-    Two callers ask for these: ``tripl plan branches`` and the Branches tab,
-    whose row badges read them instead of firing one ``/branches/{id}/diff``
-    per row. ``ahead`` is the reviewable total of ``diff_branch``'s ``summary``
-    with each rename counted as ONE change, not its removal plus its addition,
-    as the Changes list shows it.
-
-    Per-row diffs are what this saves: a diff is two plan snapshots, a snapshot
-    is essentially the whole cost of the call (measured 507 ms main + 157 ms
-    branch of a 484 ms diff on a 1300-variable project), and every row rebuilt
-    main's snapshot again. Here main is built once and each counted branch
-    once — N+1 snapshots instead of 2N, in one HTTP call.
-
-    Only open branches are counted. A merge deletes only
-    main-side rows and closing deletes nothing, so a merged or closed branch
-    keeps its whole deep copy for good, and counting every non-main row cost one
-    snapshot per branch in the project's HISTORY. That crossed the CLI's 10 s
-    default timeout once a few dozen had piled up, for numbers that meant
-    nothing: a merged branch has landed, and its "behind base" only says main
-    moved on since. Those rows keep ``ahead`` / ``behind_base`` at ``None``, the
-    same "not computed" the main row carries. A reopened branch is a draft again
-    and is counted from then on.
+    Counts each rename pair as one change rather than separate add and remove
+    entries. Skips merged and closed branches (leaving their fields ``None``) so
+    snapshot cost scales with open branches rather than branch history.
     """
     feature_branches = [
         b
@@ -310,16 +284,8 @@ async def _to_detail(session: AsyncSession, branch: PlanBranch) -> PlanBranchDet
     reviewers = await _load_reviewers(session, branch.id)
     approvals = await _load_approvals(session, branch.id)
     base = _to_response(branch)
-    # Staleness has to travel with the approval, because it is the only thing
-    # the merge gate actually counts (plan_branch_merge_service.
-    # _load_fresh_approver_ids). While this flag did not exist the UI could do
-    # no better than count rows — so a branch whose single approval had gone
-    # stale showed a green "Approvals 1/1" and then failed to merge with
-    # current=0, and no screen in the product explained the contradiction.
-    #
-    # The snapshot build is the expensive part of this call, so it is skipped
-    # entirely when there is nothing to compare: an unapproved branch cannot
-    # have a stale approval.
+    # Compute approval staleness using the same hash check as the merge gate;
+    # skip building the snapshot when there are no approvals to score.
     current_hash: str | None = None
     editor_ids: set[uuid.UUID] = set()
     if approvals:
@@ -365,26 +331,11 @@ async def deep_copy_plan_to_branch(  # noqa: C901
     source_branch_id: uuid.UUID,
     target_branch_id: uuid.UUID,
 ) -> None:
-    """Copy every design-time entity from source branch into target branch.
+    """Deep-copy all design-time entities from ``source_branch_id`` to ``target_branch_id``.
 
-    New ids are minted up front, so almost no FK remap has to wait for the
-    database. The two exceptions each cost a flush. Photo comments go in after
-    their photos, because no ORM relationship orders that insert (see below).
-    ``superseded_by_event_id`` is remapped only once the copied events exist,
-    because the unit of work will not order two rows of one table by a raw FK
-    column.
-    Child tables (field_definitions, event_field_values, event_meta_values,
-    event_tags) inherit their branch from the parent and carry no branch_id.
-
-    Flushes but never commits, so it runs inside a caller-owned transaction —
-    ``create_branch`` below and the demo seeder's branches builder both reuse
-    it. There are two flushes: the photo-ordering one (only when the source has
-    photos), which writes every row queued so far, and the final one once every
-    row is queued. Either also writes whatever the caller left pending, which
-    the first SELECT here already does under autoflush, so a caller must not
-    hold unflushable objects across this call. The ``superseded_by_event_id``
-    remap set after the final flush stays pending until the caller's next flush
-    or commit.
+    Flushes but never commits. The flushes also write the caller's pending objects,
+    so those must be valid. ``superseded_by_event_id`` is set after the last flush
+    and stays pending until the caller flushes or commits.
     """
     event_types = (
         (
@@ -468,31 +419,15 @@ async def deep_copy_plan_to_branch(  # noqa: C901
         .scalars()
         .all()
     )
-    # Built in full BEFORE the loop, not filled in during it. Every other id map
-    # here can be built as it goes because it maps a DIFFERENT entity, already
-    # copied; this one maps events to events, and `superseded_by_event_id` can
-    # point forward — a successor is often authored before the event it
-    # replaces is retired. The photo-comment self-FK gets away with a one-pass
-    # map only because its SELECT is ordered by created_at, and this one is
-    # unordered. Filling as we went would silently NULL every forward pointer.
+    # Pre-allocate all event ids before looping because ``superseded_by_event_id``
+    # can reference an event later in this unordered result set.
     event_id_map: dict[uuid.UUID, uuid.UUID] = {ev.id: uuid.uuid4() for ev in events}
     new_event_by_old_id: dict[uuid.UUID, Event] = {}
     for ev in events:
         new_ev_id = event_id_map[ev.id]
-        # The same refusal the relation loop below makes, for the same class of
-        # row and for the same reason. ``event_service`` now scopes an event's
-        # type and its meta values to the branch the event is written on, but
-        # rows stored before those checks exist and no migration sweeps them
-        # — and all three lookups below were unqualified
-        # subscripts, i.e. a KeyError surfacing as a bare 500 on "create a
-        # branch", naming nothing. 409 for the same reason the relation guard
-        # gives: copying the event without its dangling child would make the new
-        # branch read as a deletion nobody made.
-        #
-        # A field value cannot dangle on its own — ``_validate_field_values``
-        # loads the definitions from the event's OWN type — so it dangles
-        # exactly when the type does. It is listed anyway, so the message names
-        # every id the operator has to deal with rather than the first one.
+        # Refuse events whose type, field or meta-field ids are missing from
+        # the copied plan with 409; silently dropping them would turn into
+        # unintended deletions in the new branch's diff.
         dangling = [
             str(ref)
             for ref, known in (
@@ -665,12 +600,8 @@ async def deep_copy_plan_to_branch(  # noqa: C901
                 )
             )
         if photo_id_map:
-            # EventPhotoComment.photo_id references EventPhoto, but the two
-            # models share no ORM relationship, so the unit of work — which
-            # orders inserts by relationship, not by raw FK columns — may emit a
-            # comment INSERT before its photo. Flush the queued photos first so
-            # the comments below satisfy the FK. It is immediate and
-            # non-deferrable on Postgres too, not only under the test PRAGMA.
+            # Flush photos before inserting comments: no ORM relationship orders
+            # the two tables, and the FK on ``photo_id`` is immediate.
             session.add_all(new_objs)
             await session.flush()
             new_objs = []
@@ -685,6 +616,8 @@ async def deep_copy_plan_to_branch(  # noqa: C901
                 .scalars()
                 .all()
             )
+            # Filled as the loop goes, so the query must list a parent before its
+            # replies. A reply read first silently becomes a top-level comment.
             comment_id_map: dict[uuid.UUID, uuid.UUID] = {}
             for c in comments:
                 # The query selects on photo_id, so an event-anchored comment
@@ -708,14 +641,8 @@ async def deep_copy_plan_to_branch(  # noqa: C901
 
     relations = await _load_for_branch(session, EventTypeRelation, project_id, source_branch_id)
     for rel in relations:
-        # ``relation_service.create_relation`` now refuses to write a relation
-        # whose ids are not all resolvable within the branch, but rows stored
-        # before that refusal exist and no migration sweeps them — and here they
-        # were an unqualified ``et_map[...]`` KeyError, i.e. a 500 on "create a
-        # branch" naming nothing. 409 rather than a silent skip:
-        # a copy that quietly drops a relation is a branch whose diff then reads
-        # as a deletion nobody made, and the merge would carry that deletion onto
-        # main.
+        # Refuse relations pointing outside the copied branch with 409; silently
+        # skipping them would appear as deletions in the branch diff and merge.
         missing = [
             str(ref)
             for ref, table in (
@@ -776,15 +703,10 @@ def _is_serialization_failure(exc: DBAPIError) -> bool:
 
 
 def _is_duplicate_branch_name(exc: IntegrityError) -> bool:
-    """Whether the insert lost a race for the branch name (23505 on its index).
+    """Return True if ``exc`` is a 23505 race on ``uq_plan_branch_project_name``.
 
-    The duplicate check above is a plain SELECT holding nothing, and the copy
-    that follows takes the better part of a second (main's snapshot alone
-    measured 507 ms on a 1300-variable project), so two requests naming the same
-    branch can both pass it and the loser meets ``uq_plan_branch_project_name``
-    at the flush. That is the very case the SELECT exists to answer, so it gets
-    the same 409 rather than escaping as a 500. Matched on the index name too,
-    so another unique violation from the copy is still a 500 the logs will show.
+    Matches the constraint name so concurrent branch-name races map to 409 while
+    unexpected unique violations during the deep copy still surface as 500.
     """
     orig = exc.orig
     codes = (getattr(orig, "sqlstate", None), getattr(orig, "pgcode", None))
@@ -815,44 +737,14 @@ async def create_branch(
     if dup is not None:
         raise HTTPException(status_code=409, detail="Branch with this name already exists")
 
-    # The merge base and the branch copy are two separate passes over main, and
-    # they must describe the SAME main. Under Postgres' default
-    # READ COMMITTED every SELECT sees whatever committed last, so a catalog scan
-    # or another editor committing to main between the two passes (seconds
-    # apart on a large plan) left the base short of rows the copy has. A
-    # scan-added event then read as the author's addition. A main edit made in
-    # the gap read as a branch edit, and as the three-way baseline it later
-    # reported a conflict nobody made. One REPEATABLE READ transaction gives the
-    # snapshot, the copy and each of the copy's own SELECTs one MVCC snapshot.
-    # Building the base from the copy would not have needed the database's help,
-    # but it would put BRANCH ids in the base, and a removed diff entry links to
-    # main only because its id comes from the base.
-    #
-    # What the one snapshot costs. Under REPEATABLE READ, Postgres aborts the
-    # transaction with a serialization failure (SQLSTATE 40001) when a row it
-    # must lock was changed by a transaction that committed after its snapshot.
-    # Every insert here checks its foreign keys by locking the parent row as the
-    # snapshot saw it, so a key update or a delete of a referenced projects or
-    # users row, committed after the snapshot, aborts the creation. The key
-    # update is the new failure: READ COMMITTED locks the newest version of the
-    # row and carries on. A delete fails there too, as a foreign-key violation.
-    # A project rename is a key update, because the slug is unique. Nothing in
-    # the app changes a user's email (the unique user column) or deletes a user
-    # today. The base revision's insert locks the project row, and a rename from
-    # then on waits for the copy, so the exposure is a rename committed between
-    # the snapshot and that insert, a sub-second window.
-    #
-    # Nothing handled that abort, so it was a 500. Now each attempt runs in a
-    # session of its own and a failed one is retried from a fresh snapshot,
-    # which already sees the rename. After ``_CREATE_BRANCH_ATTEMPTS`` the client
-    # gets a 409 asking it to retry. A session per attempt, rather than rolling
-    # back the request's: the rollback discards every row the failed attempt
-    # wrote, so nothing is inserted twice, but on the request's session it would
-    # also expire every object the caller holds there, the current user the
-    # router audits with included (the reindex after a merge sidesteps the same
-    # trap the same way). The request's transaction is committed first. It holds
-    # only reads plus a lazily created main branch, which a session on another
-    # connection could not see otherwise.
+    # Commit first: other connections cannot see a lazily created main branch
+    # until then, and the request's connection returns to the pool.
+    # Each attempt is one REPEATABLE READ transaction, so the base and the copy
+    # describe the same main. Its inserts lock the rows their foreign keys point
+    # at, so a project slug rename committed after the snapshot aborts it with
+    # SQLSTATE 40001. The retry takes a fresh snapshot.
+    # Each attempt has its own session, because a rollback on the request's
+    # session would expire the objects the caller holds.
     await session.commit()
     for _attempt in range(_CREATE_BRANCH_ATTEMPTS):
         async with AsyncSession(session.bind, expire_on_commit=False) as attempt_session:
@@ -899,7 +791,9 @@ async def _copy_main_into_new_branch(
     """
     await _begin_consistent_read(session)
 
-    # Capture the main snapshot as the merge base.
+    # Capture main's snapshot as the merge base. Do not build it from the copy:
+    # the base must hold main's ids, which pair its rows with main and link
+    # removed diff entries to main.
     base_payload = await build_plan_snapshot(session, project_id, branch_id=main_branch_id)
     base_revision = PlanRevision(
         project_id=project_id,
@@ -953,12 +847,9 @@ async def delete_branch(session: AsyncSession, slug: str, branch_id: uuid.UUID) 
     branch = await _get_branch(session, project_id, branch_id)
     if branch.kind == BranchKind.main.value:
         raise HTTPException(status_code=400, detail="The main branch cannot be deleted")
-    # PlanBranch maps no ``events`` relationship either, so deleting a branch
-    # takes every event on it through the database cascade with nothing in the
-    # ORM reporting it. This is the door the issue did not name, and the only one
-    # that reaches BRANCH-LOCAL events — which project-scoped rows really can
-    # reference, because the alert-rule filter picker lists events on the active
-    # branch. No survivor, so DROP.
+    # Query branch events and types explicitly before delete: DB cascades remove
+    # them without ORM events, and project-scoped rows (such as alert filters)
+    # may reference branch-local ids that must be cleaned up.
     doomed_event_ids = list(
         (await session.execute(select(Event.id).where(Event.branch_id == branch.id)))
         .scalars()
@@ -986,7 +877,7 @@ def _reject_main(branch: PlanBranch) -> None:
 
 
 async def _branch_url(session: AsyncSession, branch: PlanBranch) -> str:
-    """The branch page, org-qualified (F20 PR8)."""
+    """Return the org-qualified URL for ``branch``."""
     return await project_link(session, branch.project_id, f"/branches/{branch.id}")
 
 
@@ -1123,11 +1014,10 @@ async def create_comment(
 async def _announce_branch_comment(
     session: AsyncSession, slug: str, branch: PlanBranch, comment: PlanBranchComment
 ) -> None:
-    """Subscribe the commenter; @mentions first, then the branch's watchers (#259).
+    """Subscribe the commenter and notify @mentions first, then branch watchers.
 
-    Same two-pass shape as an event comment: whoever the mention reached is
-    excluded from the ``comment`` / ``reply`` pass, so one comment is one row.
-    Each step is best-effort in a savepoint: it never fails the comment.
+    Excludes mentioned users from the comment/reply pass so one comment creates
+    one notification per user. Each step runs best-effort in a savepoint.
     """
 
     async def subscribe_commenter() -> None:

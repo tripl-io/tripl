@@ -1,29 +1,14 @@
-"""Whole-identifier matching inside free SQL, for "possible" dependency edges.
+"""Whole-identifier matching in free SQL for ``possible`` dependency edges.
 
-A SQL metric's ``metric_sql``, a fact table's rowset ``sql``, its named row
-filters and an operand's ``filter_sql`` all name columns as plain text. There is
-no parse tree to ask, so the dependency graph can only say a column is
-*possibly* read when its name appears as an identifier. Such an edge is
-labelled ``possible`` and never blocks anything (GH #257).
+Scans unparsed SQL fragments (``metric_sql``, fact-table queries, row filters
+and ``filter_sql``). Unlike ``measure_validator._mask_quoted_spans``, this
+scanner keeps ``"..."`` and ```...``` identifier contents while skipping ``--``
+and ``/* */`` comments. ``#`` is not treated as a comment because JSON paths
+and ``#legacySQL`` headers use it.
 
-The read-only SQL checker in ``core.adapters.measure_validator`` does not
-tokenize: it masks the INSIDE of every quoted span (``_mask_quoted_spans``),
-double-quoted and backticked identifiers included, which is right for a safety
-gate and wrong here, where a quoted identifier is exactly what must still
-match. So this scanner uses the same quote characters but keeps identifier
-quotes: ``"x"`` and ```x``` are identifiers and kept, ``--`` and ``/* */``
-comments are skipped. (``#`` is not a comment here: it is MySQL-only and shows
-up inside JSON paths and ``#legacySQL`` headers.)
-
-Single-quoted text is a literal, not an identifier, but a JSON accessor names
-a column through one: ``JSON_VALUE(payload, '$.user_id')``,
-``payload->>'user_id'``, ``get_json_object(p, '$.a.user_id')``. So a literal
-also counts as a (still ``possible``) mention when, case-insensitively, it
-equals the name, equals ``'$.' + name`` or ends with ``'.' + name``.
-
-Matching is case-insensitive and whole-identifier: ``user_id`` does not match
-``user_id_hash``. A dotted chain (``payload.user.id``) yields every contiguous
-sub-chain, so a field named ``user.id`` or ``id`` both match.
+Matching is case-insensitive and whole-identifier across all contiguous dotted
+sub-chains. Single-quoted literals also match when equal to ``name``,
+``$.<name>`` or ending with ``.<name>`` to catch JSON path accessors.
 """
 
 from __future__ import annotations

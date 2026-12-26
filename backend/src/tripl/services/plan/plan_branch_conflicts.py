@@ -38,16 +38,11 @@ from tripl.services.plan.plan_revision_service import (
     compute_plan_diff_entries,
 )
 
-# --- 3-way merge engine ---------------------------------------------------
-#
-# base   = snapshot of main at branch open (stored as PlanBranch.base_revision)
-# ours   = current main snapshot
-# theirs = current branch snapshot
-#
-# A conflict is "same entity changed on both sides" (vs base), and each needs a
-# choice of side. The merge then applies theirs onto the main rows ``build_slots``
-# pairs them with, by id first and by name second: a matched row keeps its live
-# id, so attached runtime rows (metrics/photos/alerts) survive.
+# Three-way merge comparison. ``base`` is main when the branch opened or was last
+# updated from main (``PlanBranch.base_revision_id``). ``ours`` is current main
+# and ``theirs`` the current branch. Conflicting changes need a choice of side.
+# The merge then writes onto the main rows ``build_slots`` pairs, so they keep
+# their ids and their metrics, photos and alerts.
 
 
 def _entity_changed(
@@ -63,12 +58,11 @@ def _entity_changed(
 
 
 def merge_refusals(plan: ThreeWay) -> list[dict[str, Any]]:
-    """What the merge refuses whatever is chosen, one ``{entity_type, name}`` per entity.
+    """Entities the merge refuses regardless of choices, as ``{entity_type, name}`` dicts.
 
-    An ``identity_clash`` on a variable's NAME counts: the merge matches
-    variables by name, so main's row and the branch's would be written into
-    one. The other clashes are left to the uniqueness constraints. A conflict
-    row without a choice is refused too: ``ThreeWay.unresolved`` lists those.
+    Rows without a choice are in ``ThreeWay.unresolved``. Of the identity clashes
+    only two variables with one name count. The others are left out on purpose:
+    the database's uniqueness constraints reject those that remain.
     """
     found = plan.merge_only_overlaps + [
         blocker
@@ -170,12 +164,10 @@ def detect_field_conflicts(
     *,
     origins_complete: bool,
 ) -> list[dict[str, Any]]:
-    """Every field both main and the branch changed since the base, all six types.
+    """Return conflict rows for every field changed on both main and branch since base.
 
-    One row per ``(entity, field)``: ``{entity_type, name, parent, label, field,
-    base, ours, theirs, dependents}``. ``field`` is ``@presence`` where one side
-    deleted what the other changed, and an entity both sides added under one
-    key reports its differing fields with ``base=None``.
+    Uses ``@presence`` when one side deleted what the other changed, and
+    ``base=None`` when both sides added an entity under the same key.
     """
     return plan_three_way(base, main, branch, origins_complete=origins_complete).rows
 
@@ -370,15 +362,11 @@ async def save_resolutions(
     items: list[ResolutionCreate],
     user_id: uuid.UUID | None,
 ) -> list[ResolutionResponse]:
-    """Store many choices at once, all or none.
+    """Validate and upsert a batch of conflict choices atomically.
 
-    Every item is validated before anything is written, so one bad field name
-    saves nothing. A key named twice keeps its last choice, and one row per
-    key is returned. The batch costs a fixed number of queries whatever its
-    size: the plan snapshots are read once, for the main values the choices are
-    made against, one SELECT loads the stored rows the batch names, one flush writes
-    the inserts and updates, and one SELECT after the commit reads the rows
-    back with their timestamps.
+    Validates all items before writing. Duplicate keys keep the last choice and
+    return one row. Uses a fixed query count: one snapshot read for main value
+    hashes, one bulk load of existing rows, one flush and one post-commit read.
     """
     project = await _resolve_project(session, slug)
     branch = await _get_branch(session, project.id, branch_id)
