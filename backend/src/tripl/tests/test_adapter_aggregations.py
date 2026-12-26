@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import UTC, datetime
 
 import pytest
 
@@ -65,6 +65,7 @@ def _ch() -> tuple[ClickHouseAdapter, _CHClient]:
     adapter._client = client
     adapter._allowed_columns = set(_ALLOWED)
     adapter._json_path_discovery = "dynamic"
+    adapter._column_types = {"time": "DateTime"}
     return adapter, client
 
 
@@ -105,6 +106,7 @@ def _pg() -> tuple[PostgresAdapter, _PGConn]:
     adapter = object.__new__(PostgresAdapter)
     adapter._conn = conn
     adapter._allowed_columns = set(_ALLOWED)
+    adapter._column_types = {"time": "timestamptz"}
     return adapter, conn
 
 
@@ -309,7 +311,7 @@ def test_postgres_multi_aggregate_select_shape() -> None:
         time_to=_TO,
     )
     assert col_names == ["bucket", "c", "s", "d"]
-    assert rows == [(datetime(2026, 4, 1, 0, 0), 5, 100.0, 3)]
+    assert rows == [(datetime(2026, 4, 1, tzinfo=UTC), 5, 100.0, 3)]
     sql = conn.sql[0]
     # One scan, three aggregate columns aliased by their keys.
     assert 'count(*) AS "c"' in sql
@@ -384,7 +386,7 @@ def test_postgres_multi_aggregate_breakdown_select_shape() -> None:
         time_to=_TO,
     )
     assert col_names == ["bucket", "breakdown_value", "is_other", "c", "s"]
-    assert rows == [(datetime(2026, 4, 1, 0, 0), "click", 0, 7, 42.0)]
+    assert rows == [(datetime(2026, 4, 1, tzinfo=UTC), "click", 0, 7, 42.0)]
     sql = conn.sql[0]
     assert 'count(*) AS "c"' in sql
     assert 'sum("amount") AS "s"' in sql

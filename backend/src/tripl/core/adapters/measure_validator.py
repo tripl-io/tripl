@@ -4,6 +4,7 @@ import itertools
 import math
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import StrEnum
 
@@ -62,7 +63,7 @@ _MEASURE_REQUIRED: frozenset[MetricAggregation] = frozenset(
 # like ``for`` and ``share`` would reject ordinary SQL (``FROM sales_for_2026``)
 # and ordinary values. The barrier is the warehouse credential's own
 # privileges, which is the posture ClickHouse states for itself in
-# ``ClickHouseAdapter.get_schema_tables``; on PostgreSQL the adapter also pins
+# ``ClickHouseAdapter._schema_rows``; on PostgreSQL the adapter also pins
 # ``default_transaction_read_only=on`` (and its other session settings) before
 # every statement as defence in depth.
 _FORBIDDEN_SQL_KEYWORDS: tuple[str, ...] = (
@@ -391,278 +392,174 @@ _TIMESTAMP_TEXT_RE = re.compile(r"^\d{4}-\d{2}-\d{2}([ T].*)?$")
 _BQ_DATETIME_LITERAL_FMT = "%Y-%m-%d %H:%M:%S.%f"
 _BQ_DATE_LITERAL_FMT = "%Y-%m-%d"
 
-# `date_trunc(` followed by a STRING first argument. That is the ClickHouse/Postgres
-# spelling; GoogleSQL's DATE_TRUNC takes (date_expr, date_part) and answers this form
-# with "A valid date part name is required but found <column>" (verified on ZetaSQL).
-_DATE_TRUNC_STRING_FIRST_RE = re.compile(r"\bdate_trunc\s*\(\s*['\"]", re.IGNORECASE)
-_BACKTICK_RE = re.compile(r"`")
-
 
 def _fn_re(name: str) -> re.Pattern[str]:
     """A call to ``name(`` — matched case-insensitively (PG and BigQuery both fold)."""
     return re.compile(rf"\b{re.escape(name)}\s*\(", re.IGNORECASE)
 
 
-_CLICKHOUSE_BUCKET_HINT = (
-    "Use toStartOfInterval(<time column>, INTERVAL 1 DAY, 'UTC') for a ClickHouse source."
-)
-_POSTGRES_BUCKET_HINT = (
-    "Use date_bin(INTERVAL '1 day', <time column>, TIMESTAMPTZ '1970-01-01 00:00:00+00:00') "
-    "for a PostgreSQL source."
-)
+#: One rule: what it matches, and its message over the ``_LintEngine`` fields.
+_LintRule = tuple[re.Pattern[str], str]
+
+_BUCKET_HINT = "Use {bucket} for a {engine} source."
+
+
+def _foreign(name: str, owner: str, instead: str = _BUCKET_HINT) -> _LintRule:
+    """``name(...)`` belongs to the ``owner`` engine and does not resolve on this one."""
+    message = f"{name} is a {owner} function and does not exist on {{engine}}. {instead}"
+    return _fn_re(name), message
+
+
+_TO_START_OF_INTERVAL = _foreign("toStartOfInterval", "ClickHouse")
+_COUNT_IF = _foreign("countIf", "ClickHouse", "Use {count_if}.")
+_PARSE_BEST_EFFORT = _foreign("parseDateTime64BestEffort", "ClickHouse", "Use a typed {moment}.")
+_DATE_BIN = _foreign("date_bin", "PostgreSQL")
+_TIMESTAMP_TRUNC = _foreign("TIMESTAMP_TRUNC", "BigQuery")
+_TIMESTAMP_BUCKET = _foreign("TIMESTAMP_BUCKET", "BigQuery")
+_TIME_SLICE = _foreign("TIME_SLICE", "Snowflake")
 #: Greenplum (PostgreSQL 9.4 / 12) and Redshift (PostgreSQL 8.0) predate date_bin.
-_DATE_TRUNC_BUCKET_HINT = "Use date_trunc('day', <time column>) for a {engine} source."
-_BIGQUERY_BUCKET_HINT = "Use TIMESTAMP_TRUNC(<time column>, DAY, 'UTC') for a BigQuery source."
-_DATABRICKS_BUCKET_HINT = "Use date_trunc('DAY', <time column>) for a Databricks source."
-_SNOWFLAKE_BUCKET_HINT = (
-    "Use DATE_TRUNC('DAY', <time column>) or TIME_SLICE(<time column>, 1, 'DAY') "
-    "for a Snowflake source."
+_DATE_BIN_BEFORE_PG14: _LintRule = (
+    _fn_re("date_bin"),
+    f"date_bin was added in PostgreSQL 14 and does not exist on {{engine}}. {_BUCKET_HINT}",
+)
+_BACKTICK: _LintRule = (
+    re.compile(r"`"),
+    '{engine} does not accept back-quoted identifiers. Use double quotes: "my column".',
+)
+# `date_trunc(` followed by a STRING first argument. That is the ClickHouse/Postgres
+# spelling; GoogleSQL's DATE_TRUNC takes (date_expr, date_part) and answers this form
+# with "A valid date part name is required but found <column>" (verified on ZetaSQL).
+_DATE_TRUNC_STRING_FIRST: _LintRule = (
+    re.compile(r"\bdate_trunc\s*\(\s*['\"]", re.IGNORECASE),
+    "BigQuery (GoogleSQL) has no date_trunc('<part>', <timestamp>): its DATE_TRUNC "
+    f"takes (date_expr, date_part), not a leading string. {_BUCKET_HINT}",
+)
+#: ``count(*) FILTER (WHERE ...)``, which Redshift (PostgreSQL 8.0) never gained.
+_FILTER_CLAUSE: _LintRule = (
+    re.compile(r"\)\s*filter\s*\(\s*where\b", re.IGNORECASE),
+    "{engine} has no aggregate FILTER (WHERE ...) clause. Fold the condition "
+    "into the aggregate instead: {count_if}.",
 )
 
-_TRINO_BUCKET_HINT = "Use date_trunc('day', <time column>) for a {engine} source."
 
-#: ``count(*) FILTER (WHERE ...)``: an aggregate's FILTER clause, which Redshift
-#: (PostgreSQL 8.0) never gained.
-_FILTER_CLAUSE_RE = re.compile(r"\)\s*filter\s*\(\s*where\b", re.IGNORECASE)
+@dataclass(frozen=True)
+class _LintEngine:
+    """What one engine lacks, and how its messages spell what to write instead."""
 
+    engine: str
+    bucket: str
+    #: Every rule verified to fail on this engine, first match first.
+    lacks: tuple[_LintRule, ...]
+    count_if: str = ""
+    moment: str = ""
 
-def _postgres_family_rules(
-    engine: str, *, filter_clause: bool
-) -> tuple[tuple[re.Pattern[str], str], ...]:
-    """The rules for a PostgreSQL-protocol engine older than PostgreSQL 14."""
-    hint = _DATE_TRUNC_BUCKET_HINT.format(engine=engine)
-    count_if = (
-        "count(*) FILTER (WHERE <condition>)"
-        if filter_clause
-        else "count(CASE WHEN <condition> THEN 1 END)"
-    )
-    rules: list[tuple[re.Pattern[str], str]] = [
-        (
-            _fn_re("date_bin"),
-            f"date_bin was added in PostgreSQL 14 and does not exist on {engine}. {hint}",
-        ),
-        (
-            _fn_re("TIMESTAMP_TRUNC"),
-            f"TIMESTAMP_TRUNC is a BigQuery function and does not exist on {engine}. {hint}",
-        ),
-        (
-            _fn_re("toStartOfInterval"),
-            f"toStartOfInterval is a ClickHouse function and does not exist on {engine}. {hint}",
-        ),
-        (
-            _fn_re("countIf"),
-            f"countIf is a ClickHouse function and does not exist on {engine}. Use {count_if}.",
-        ),
-        (
-            _fn_re("parseDateTime64BestEffort"),
-            "parseDateTime64BestEffort is a ClickHouse function and does not exist on "
-            f"{engine}. Use a typed literal such as TIMESTAMPTZ '2026-01-01 00:00:00+00:00'.",
-        ),
-        (
-            _BACKTICK_RE,
-            f'{engine} does not accept back-quoted identifiers. Use double quotes: "my column".',
-        ),
-    ]
-    if not filter_clause:
-        rules.append(
-            (
-                _FILTER_CLAUSE_RE,
-                f"{engine} has no aggregate FILTER (WHERE ...) clause. Fold the condition "
-                "into the aggregate instead: count(CASE WHEN <condition> THEN 1 END).",
-            )
-        )
-    return tuple(rules)
+    def rules(self) -> tuple[_LintRule, ...]:
+        return tuple((pattern, message.format(**vars(self))) for pattern, message in self.lacks)
 
 
-def _trino_family_rules(engine: str) -> tuple[tuple[re.Pattern[str], str], ...]:
-    """The rules for Trino and for Athena, which runs Trino SQL (verified on Trino 483)."""
-    hint = _TRINO_BUCKET_HINT.format(engine=engine)
-    return (
-        (
-            _fn_re("toStartOfInterval"),
-            f"toStartOfInterval is a ClickHouse function and does not exist on {engine}. {hint}",
-        ),
-        (
-            _fn_re("date_bin"),
-            f"date_bin is a PostgreSQL function and does not exist on {engine}. {hint}",
-        ),
-        (
-            _fn_re("TIMESTAMP_TRUNC"),
-            f"TIMESTAMP_TRUNC is a BigQuery function and does not exist on {engine}. {hint}",
-        ),
-        (
-            _fn_re("TIMESTAMP_BUCKET"),
-            f"TIMESTAMP_BUCKET is a BigQuery function and does not exist on {engine}. {hint}",
-        ),
-        (
-            _fn_re("TIME_SLICE"),
-            f"TIME_SLICE is a Snowflake function and does not exist on {engine}. {hint}",
-        ),
-        (
-            _fn_re("countIf"),
-            f"countIf is a ClickHouse function and does not exist on {engine}. Use "
-            "count_if(<condition>).",
-        ),
-        (
-            _fn_re("parseDateTime64BestEffort"),
-            "parseDateTime64BestEffort is a ClickHouse function and does not exist on "
-            f"{engine}. Use a typed literal such as TIMESTAMP '2026-01-01 00:00:00 UTC'.",
-        ),
-        (
-            _BACKTICK_RE,
-            f'{engine} does not accept back-quoted identifiers. Use double quotes: "my column".',
-        ),
-    )
-
-
-#: Per-dialect "this cannot run here" rules, each verified against a live engine so a
-#: valid query is never flagged. Ordered most-specific first.
-_DIALECT_RULES: dict[SqlDialect, tuple[tuple[re.Pattern[str], str], ...]] = {
-    SqlDialect.bigquery: (
-        (
-            _DATE_TRUNC_STRING_FIRST_RE,
-            "BigQuery (GoogleSQL) has no date_trunc('<part>', <timestamp>): its DATE_TRUNC "
-            f"takes (date_expr, date_part), not a leading string. {_BIGQUERY_BUCKET_HINT}",
-        ),
-        (
-            _fn_re("toStartOfInterval"),
-            "toStartOfInterval is a ClickHouse function and does not exist on BigQuery. "
-            f"{_BIGQUERY_BUCKET_HINT}",
-        ),
-        (
-            _fn_re("date_bin"),
-            "date_bin is a PostgreSQL function and does not exist on BigQuery. "
-            f"{_BIGQUERY_BUCKET_HINT}",
-        ),
-        (
-            _fn_re("parseDateTime64BestEffort"),
-            "parseDateTime64BestEffort is a ClickHouse function and does not exist on "
-            "BigQuery. Use a typed literal such as TIMESTAMP '2026-01-01 00:00:00+00:00'.",
+#: Listed per engine, never inferred: PostgreSQL 14 has date_bin, countIf resolves on
+#: BigQuery, and a missing rule may only mean that nobody checked it on a live engine.
+_POSTGRES_BEFORE_14 = (
+    _DATE_BIN_BEFORE_PG14,
+    _TIMESTAMP_TRUNC,
+    _TO_START_OF_INTERVAL,
+    _COUNT_IF,
+    _PARSE_BEST_EFFORT,
+    _BACKTICK,
+)
+#: Verified on Trino 483; Athena runs Trino SQL.
+_TRINO = _LintEngine(
+    engine="Trino",
+    bucket="date_trunc('day', <time column>)",
+    count_if="count_if(<condition>)",
+    moment="literal such as TIMESTAMP '2026-01-01 00:00:00 UTC'",
+    lacks=(
+        _TO_START_OF_INTERVAL,
+        _DATE_BIN,
+        _TIMESTAMP_TRUNC,
+        _TIMESTAMP_BUCKET,
+        _TIME_SLICE,
+        _COUNT_IF,
+        _PARSE_BEST_EFFORT,
+        _BACKTICK,
+    ),
+)
+_LINT_ENGINES: dict[SqlDialect, _LintEngine] = {
+    SqlDialect.bigquery: _LintEngine(
+        engine="BigQuery",
+        bucket="TIMESTAMP_TRUNC(<time column>, DAY, 'UTC')",
+        moment="literal such as TIMESTAMP '2026-01-01 00:00:00+00:00'",
+        lacks=(_DATE_TRUNC_STRING_FIRST, _TO_START_OF_INTERVAL, _DATE_BIN, _PARSE_BEST_EFFORT),
+    ),
+    SqlDialect.databricks: _LintEngine(
+        engine="Databricks",
+        bucket="date_trunc('DAY', <time column>)",
+        count_if="count_if(<condition>)",
+        moment="literal such as TIMESTAMP '2026-01-01 00:00:00+00:00'",
+        lacks=(
+            _TO_START_OF_INTERVAL,
+            _DATE_BIN,
+            _TIMESTAMP_TRUNC,
+            _TIMESTAMP_BUCKET,
+            _COUNT_IF,
+            _PARSE_BEST_EFFORT,
         ),
     ),
-    SqlDialect.databricks: (
-        (
-            _fn_re("toStartOfInterval"),
-            "toStartOfInterval is a ClickHouse function and does not exist on Databricks. "
-            f"{_DATABRICKS_BUCKET_HINT}",
-        ),
-        (
-            _fn_re("date_bin"),
-            "date_bin is a PostgreSQL function and does not exist on Databricks. "
-            f"{_DATABRICKS_BUCKET_HINT}",
-        ),
-        (
-            _fn_re("TIMESTAMP_TRUNC"),
-            "TIMESTAMP_TRUNC is a BigQuery function and does not exist on Databricks. "
-            f"{_DATABRICKS_BUCKET_HINT}",
-        ),
-        (
-            _fn_re("TIMESTAMP_BUCKET"),
-            "TIMESTAMP_BUCKET is a BigQuery function and does not exist on Databricks. "
-            f"{_DATABRICKS_BUCKET_HINT}",
-        ),
-        (
-            _fn_re("countIf"),
-            "countIf is a ClickHouse function and does not exist on Databricks. Use "
-            "count_if(<condition>).",
-        ),
-        (
-            _fn_re("parseDateTime64BestEffort"),
-            "parseDateTime64BestEffort is a ClickHouse function and does not exist on "
-            "Databricks. Use a typed literal such as TIMESTAMP '2026-01-01 00:00:00+00:00'.",
+    SqlDialect.snowflake: _LintEngine(
+        engine="Snowflake",
+        bucket="DATE_TRUNC('DAY', <time column>) or TIME_SLICE(<time column>, 1, 'DAY')",
+        count_if="COUNT_IF(<condition>)",
+        moment="value such as '2026-01-01 00:00:00 +00:00'::TIMESTAMP_TZ",
+        lacks=(
+            _TO_START_OF_INTERVAL,
+            _DATE_BIN,
+            _TIMESTAMP_TRUNC,
+            _TIMESTAMP_BUCKET,
+            _COUNT_IF,
+            _PARSE_BEST_EFFORT,
+            _BACKTICK,
         ),
     ),
-    SqlDialect.snowflake: (
-        (
-            _fn_re("toStartOfInterval"),
-            "toStartOfInterval is a ClickHouse function and does not exist on Snowflake. "
-            f"{_SNOWFLAKE_BUCKET_HINT}",
-        ),
-        (
-            _fn_re("date_bin"),
-            "date_bin is a PostgreSQL function and does not exist on Snowflake. "
-            f"{_SNOWFLAKE_BUCKET_HINT}",
-        ),
-        (
-            _fn_re("TIMESTAMP_TRUNC"),
-            "TIMESTAMP_TRUNC is a BigQuery function and does not exist on Snowflake. "
-            f"{_SNOWFLAKE_BUCKET_HINT}",
-        ),
-        (
-            _fn_re("TIMESTAMP_BUCKET"),
-            "TIMESTAMP_BUCKET is a BigQuery function and does not exist on Snowflake. "
-            f"{_SNOWFLAKE_BUCKET_HINT}",
-        ),
-        (
-            _fn_re("countIf"),
-            "countIf is a ClickHouse function and does not exist on Snowflake. Use "
-            "COUNT_IF(<condition>).",
-        ),
-        (
-            _fn_re("parseDateTime64BestEffort"),
-            "parseDateTime64BestEffort is a ClickHouse function and does not exist on "
-            "Snowflake. Use a typed value such as "
-            "'2026-01-01 00:00:00 +00:00'::TIMESTAMP_TZ.",
-        ),
-        (
-            _BACKTICK_RE,
-            'Snowflake does not accept back-quoted identifiers. Use double quotes: "my column".',
+    SqlDialect.postgres: _LintEngine(
+        engine="PostgreSQL",
+        bucket="date_bin(INTERVAL '1 day', <time column>, TIMESTAMPTZ '1970-01-01 00:00:00+00:00')",
+        count_if="count(*) FILTER (WHERE <condition>)",
+        moment="literal such as TIMESTAMPTZ '2026-01-01 00:00:00+00:00'",
+        lacks=(
+            _TIMESTAMP_TRUNC,
+            _TIMESTAMP_BUCKET,
+            _TO_START_OF_INTERVAL,
+            _COUNT_IF,
+            _PARSE_BEST_EFFORT,
+            _BACKTICK,
         ),
     ),
-    SqlDialect.postgres: (
-        (
-            _fn_re("TIMESTAMP_TRUNC"),
-            "TIMESTAMP_TRUNC is a BigQuery function and does not exist on PostgreSQL. "
-            f"{_POSTGRES_BUCKET_HINT}",
-        ),
-        (
-            _fn_re("TIMESTAMP_BUCKET"),
-            "TIMESTAMP_BUCKET is a BigQuery function and does not exist on PostgreSQL. "
-            f"{_POSTGRES_BUCKET_HINT}",
-        ),
-        (
-            _fn_re("toStartOfInterval"),
-            "toStartOfInterval is a ClickHouse function and does not exist on PostgreSQL. "
-            f"{_POSTGRES_BUCKET_HINT}",
-        ),
-        (
-            _fn_re("countIf"),
-            "countIf is a ClickHouse function and does not exist on PostgreSQL. Use "
-            "count(*) FILTER (WHERE <condition>).",
-        ),
-        (
-            _fn_re("parseDateTime64BestEffort"),
-            "parseDateTime64BestEffort is a ClickHouse function and does not exist on "
-            "PostgreSQL. Use a typed literal such as TIMESTAMPTZ "
-            "'2026-01-01 00:00:00+00:00'.",
-        ),
-        (
-            _BACKTICK_RE,
-            'PostgreSQL does not accept back-quoted identifiers. Use double quotes: "my column".',
-        ),
+    SqlDialect.greenplum: _LintEngine(
+        engine="Greenplum",
+        bucket="date_trunc('day', <time column>)",
+        count_if="count(*) FILTER (WHERE <condition>)",
+        moment="literal such as TIMESTAMPTZ '2026-01-01 00:00:00+00:00'",
+        lacks=_POSTGRES_BEFORE_14,
     ),
-    SqlDialect.greenplum: _postgres_family_rules("Greenplum", filter_clause=True),
-    SqlDialect.redshift: _postgres_family_rules("Redshift", filter_clause=False),
-    SqlDialect.trino: _trino_family_rules("Trino"),
-    SqlDialect.athena: _trino_family_rules("Athena"),
-    SqlDialect.clickhouse: (
-        (
-            _fn_re("TIMESTAMP_TRUNC"),
-            "TIMESTAMP_TRUNC is a BigQuery function and does not exist on ClickHouse. "
-            f"{_CLICKHOUSE_BUCKET_HINT}",
-        ),
-        (
-            _fn_re("TIMESTAMP_BUCKET"),
-            "TIMESTAMP_BUCKET is a BigQuery function and does not exist on ClickHouse. "
-            f"{_CLICKHOUSE_BUCKET_HINT}",
-        ),
-        (
-            _fn_re("date_bin"),
-            "date_bin is a PostgreSQL function and does not exist on ClickHouse. "
-            f"{_CLICKHOUSE_BUCKET_HINT}",
-        ),
+    SqlDialect.redshift: _LintEngine(
+        engine="Redshift",
+        bucket="date_trunc('day', <time column>)",
+        count_if="count(CASE WHEN <condition> THEN 1 END)",
+        moment="literal such as TIMESTAMPTZ '2026-01-01 00:00:00+00:00'",
+        lacks=(*_POSTGRES_BEFORE_14, _FILTER_CLAUSE),
+    ),
+    SqlDialect.trino: _TRINO,
+    SqlDialect.athena: replace(_TRINO, engine="Athena"),
+    SqlDialect.clickhouse: _LintEngine(
+        engine="ClickHouse",
+        bucket="toStartOfInterval(<time column>, INTERVAL 1 DAY, 'UTC')",
+        lacks=(_TIMESTAMP_TRUNC, _TIMESTAMP_BUCKET, _DATE_BIN),
     ),
 }
+
+#: Per-dialect "this cannot run here" rules, each verified against a live engine so a
+#: valid query is never flagged. The first match is the message.
+_DIALECT_RULES = {dialect: engine.rules() for dialect, engine in _LINT_ENGINES.items()}
 
 
 def dialect_for_db_type(db_type: str) -> SqlDialect:
@@ -1222,8 +1119,7 @@ def parse_utc_timestamp(text: str) -> datetime | None:
 def quote_timestamp_literal(value: datetime, dialect: SqlDialect, *, kind: TimeKind) -> str:
     """Render a UTC instant as a literal comparable against a ``kind`` time column.
 
-    Mirrors each adapter's own window-bound rendering (ClickHouse ``_utc_literal``,
-    PostgreSQL ``_time_window_condition``, BigQuery ``_time_literal``) so a filter
+    Mirrors each adapter's own window-bound rendering (``_time_literal``) so a filter
     bound and a window bound cannot disagree about what instant they name.
 
     A bare ``'2026-01-01 00:00:00'`` string *parses* on all three engines, so this

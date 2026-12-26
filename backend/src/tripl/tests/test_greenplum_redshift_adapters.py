@@ -40,6 +40,8 @@ class _Info:
 
 
 class _Cursor:
+    description: list[object] = []
+
     def __init__(self, conn: _Conn) -> None:
         self._conn = conn
 
@@ -74,6 +76,7 @@ def _adapter(cls: type[PostgresAdapter]) -> tuple[Any, list[str]]:
     conn = _Conn()
     adapter._conn = conn
     adapter._allowed_columns = {"ts", "event_name", "amount", "doc"}
+    adapter._column_types = {"ts": "timestamptz"}
     adapter._type_names = {}
     return adapter, conn.sql
 

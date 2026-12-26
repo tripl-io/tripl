@@ -43,12 +43,6 @@ _WINDOWS = [
 ]
 
 
-def _condition(adapter: BaseAdapter, time_from: datetime, time_to: datetime) -> str:
-    if isinstance(adapter, PostgresAdapter):
-        return adapter._time_window_condition("d", time_from, time_to)
-    return adapter._time_condition("d", time_from, time_to)  # type: ignore[attr-defined]
-
-
 @pytest.mark.parametrize(("adapter_class", "type_name"), _DAY_TYPES)
 @pytest.mark.parametrize(("start", "end", "first", "after"), _WINDOWS)
 def test_a_date_column_reads_every_day_the_window_touches(
@@ -62,8 +56,8 @@ def test_a_date_column_reads_every_day_the_window_touches(
     adapter = adapter_class.primed({"d": type_name})
     adapter._allowed_columns = {"d"}
 
-    condition = _condition(
-        adapter,
+    condition = adapter._time_condition(  # type: ignore[attr-defined]
+        "d",
         datetime(2026, 12, *start, tzinfo=UTC),
         datetime(2026, 12, *end, tzinfo=UTC),
     )

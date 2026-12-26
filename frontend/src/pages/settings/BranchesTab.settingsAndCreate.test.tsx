@@ -469,6 +469,51 @@ describe('BranchesTab "Update from main" header', () => {
     expect(screen.getByRole('button', { name: /Merge to main/ })).toBeInTheDocument()
   })
 
+  it.each([
+    'event_type',
+    'field_definition',
+    'event',
+    'variable',
+    'meta_field',
+    'relation',
+  ] as const)('leaves the merge open to a %s conflict a choice settles', async (entity_type) => {
+    vi.mocked(planBranchesApi.list).mockResolvedValue({ items: [MAIN, FEATURE], total: 2 })
+    vi.mocked(planBranchesApi.listComments).mockResolvedValue([])
+    vi.mocked(planBranchesApi.getConflicts).mockResolvedValue({
+      entities: [
+        {
+          entity_type,
+          name: 'checkout',
+          parent: null,
+          label: 'checkout',
+          added_on_both: false,
+          fields: [
+            {
+              field: 'description',
+              base: 'a',
+              ours: 'b',
+              theirs: 'c',
+              choice: 'theirs',
+              dependents: 0,
+            },
+          ],
+        },
+      ],
+      unresolved_count: 0,
+      behind: true,
+      overlap_count: 1,
+      merge_blocked: false,
+      updatable: true,
+    })
+    behindDiff()
+
+    renderTab('feat-1')
+
+    expect(await screen.findByText(/also changed on main — resolve below/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Merge to main/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Update from main first/ })).not.toBeInTheDocument()
+  })
+
   it('leads the merge through the update when the merge would refuse', async () => {
     vi.mocked(planBranchesApi.list).mockResolvedValue({ items: [MAIN, FEATURE], total: 2 })
     vi.mocked(planBranchesApi.listComments).mockResolvedValue([])
@@ -485,7 +530,7 @@ describe('BranchesTab "Update from main" header', () => {
     renderTab('feat-1')
 
     expect(
-      await screen.findByText(/Main changed entities this branch also changes/),
+      await screen.findByText(/Some of main’s changes clash with this branch/),
     ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Update from main first/ })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Merge to main/ })).not.toBeInTheDocument()

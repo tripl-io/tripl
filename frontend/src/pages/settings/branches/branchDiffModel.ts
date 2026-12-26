@@ -445,7 +445,7 @@ export function isConflictRefusal(error: unknown): boolean {
 }
 
 export const MERGE_BLOCKED_BY_MAIN =
-  'Merge blocked: main changed the same entities. Update the branch from main, then merge.'
+  "Merge blocked: some of main's changes clash with this branch in a way no choice of side settles. Update the branch from main, then merge."
 
 /** Update from main cannot help a branch whose base predates complete
  * snapshots: there is no base to merge three ways against. */

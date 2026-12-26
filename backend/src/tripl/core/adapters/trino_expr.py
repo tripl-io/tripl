@@ -11,28 +11,28 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from tripl.core.adapters.dialect_sql_adapter import DialectSqlAdapter
-from tripl.core.adapters.errors import WarehouseCapabilityError
-from tripl.core.adapters.sql_common import json_path_parts
+from tripl.core.adapters.base import FieldContractExpectation
+from tripl.core.adapters.dialect_sql_adapter import (
+    DialectSqlAdapter,
+    LiteralBinder,
+    double_out_of_range,
+)
+from tripl.core.adapters.sql_common import epoch_grid, json_path_parts
 from tripl.core.adapters.trino_sql import (
-    LiteralParams,
     is_container_type,
     is_float_type,
     is_json_type,
     is_text_type,
     is_zoned_type,
     quote_ident,
+    quote_literal,
     utc_date_literal,
     utc_timestamp_literal,
     utc_timestamp_tz_literal,
 )
-from tripl.core.bucketing import EPOCH, WEEK_ORIGIN
-from tripl.core.intervals import IntervalUnit, get_interval
-from tripl.core.warehouse_types import ComplexKind, TimeKind, classify_complex, classify_time
+from tripl.core.intervals import IntervalUnit
+from tripl.core.warehouse_types import ComplexKind, TimeKind, classify_complex
 from tripl.json_paths import split_property_field
-
-# Intervals finer than a day cannot be expressed against a DATE column.
-_SUB_DAY_UNITS = (IntervalUnit.minute, IntervalUnit.hour)
 
 # ``date_trunc`` unit per interval unit, for the intervals whose count is 1.
 # Weeks are left out on purpose: they go through the epoch grid anchored at
@@ -56,12 +56,15 @@ class TrinoExpressions(DialectSqlAdapter):
     # Trino refuses an output alias in GROUP BY.
     _GROUP_BY_ORDINAL = True
 
+    _TIME_COLUMN_TYPES = "timestamp, timestamp with time zone or date"
+    _SUB_DAY_COLUMN_TYPES = "timestamp"
+
     # ------------------------------------------------------------------ #
     # values and identifiers
     # ------------------------------------------------------------------ #
 
-    def _new_params(self) -> LiteralParams:
-        return LiteralParams()
+    def _new_params(self) -> LiteralBinder:
+        return LiteralBinder(quote_literal)
 
     def _quote_ident(self, name: str) -> str:
         return quote_ident(name)
@@ -69,20 +72,6 @@ class TrinoExpressions(DialectSqlAdapter):
     # ------------------------------------------------------------------ #
     # columns and time
     # ------------------------------------------------------------------ #
-
-    def _time_kind(self, time_column: str) -> TimeKind:
-        type_name = self._column_types.get(time_column)
-        if type_name is None:
-            return TimeKind.timestamp
-        kind = classify_time(type_name)
-        if kind is TimeKind.unsupported:
-            msg = (
-                f"{self.engine_label}: time column {time_column!r} has type {type_name}, "
-                "which carries no date and cannot be used as a time column. Use a "
-                "timestamp, timestamp with time zone or date column."
-            )
-            raise WarehouseCapabilityError(msg)
-        return kind
 
     def _time_literal(self, time_column: str, value: datetime) -> str:
         """A UTC instant as a literal of the column's own type family.
@@ -128,27 +117,16 @@ class TrinoExpressions(DialectSqlAdapter):
         up to picoseconds in Trino — is never rounded through a ``double`` into
         the next bucket, and nothing reads the session zone.
         """
-        spec = get_interval(interval_code)
-        kind = self._time_kind(time_column)
-        if kind is TimeKind.date and spec.unit in _SUB_DAY_UNITS:
-            msg = (
-                f"{self.engine_label}: time column {time_column!r} is a DATE, which has "
-                f"no time-of-day, so it cannot be bucketed at {interval_code!r}. "
-                "Use the 1d or 1w interval, or a timestamp column."
-            )
-            raise WarehouseCapabilityError(msg)
+        spec = self._bucket_interval(time_column, interval_code)
         moment = self._utc_wall_clock(time_column)
         if spec.count == 1 and spec.unit in _TRUNC_UNIT:
             return f"CAST(date_trunc('{_TRUNC_UNIT[spec.unit]}', {moment}) AS timestamp(3))"
-        width = int(spec.delta.total_seconds())
-        origin = int((WEEK_ORIGIN if spec.unit is IntervalUnit.week else EPOCH).timestamp())
+        width, offset, restore = epoch_grid(interval_code)
         minute = f"CAST(date_trunc('minute', {moment}) AS timestamp(3))"
         seconds = f"date_diff('second', {_EPOCH_NAIVE}, {minute})"
-        shifted = f"{seconds} - {origin}" if origin else seconds
-        restore = f" + {origin}" if origin else ""
         return (
-            f"date_add('second', CAST(floor(CAST({shifted} AS double) / {width}) AS bigint) "
-            f"* {width}{restore}, {_EPOCH_NAIVE})"
+            f"date_add('second', CAST(floor(CAST({seconds}{offset} AS double) / {width}) "
+            f"AS bigint) * {width}{restore}, {_EPOCH_NAIVE})"
         )
 
     # ------------------------------------------------------------------ #
@@ -269,6 +247,6 @@ class TrinoExpressions(DialectSqlAdapter):
         # regexp_like FINDS the pattern anywhere, like re.search.
         return f"NOT regexp_like({value}, {pattern})"
 
-    def _try_double(self, value: str) -> str:
+    def _out_of_range(self, value: str, expectation: FieldContractExpectation) -> str:
         # NaN compares false both ways here, as in Python: no guard is needed.
-        return f"try_cast({value} AS double)"
+        return double_out_of_range(f"try_cast({value} AS double)", expectation)

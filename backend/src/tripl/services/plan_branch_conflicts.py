@@ -12,7 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.models.plan_branch import PlanBranch
 from tripl.models.plan_branch_merge_resolution import PlanBranchMergeResolution
-from tripl.models.plan_revision import PlanRevision
 from tripl.schemas.plan_branch import (
     BranchConflictsResponse,
     ConflictEntity,
@@ -20,7 +19,7 @@ from tripl.schemas.plan_branch import (
     ResolutionCreate,
     ResolutionResponse,
 )
-from tripl.services._plan_branch_sides import read_sides
+from tripl.services._plan_branch_sides import Sides, read_sides
 from tripl.services.plan_branch_service import (
     _get_branch,
     _reject_main,
@@ -30,10 +29,8 @@ from tripl.services.plan_branch_service import (
 from tripl.services.plan_entity_columns import CONFLICT_KEYS
 from tripl.services.plan_revision_service import (
     PLAN_SNAPSHOT_VERSION,
-    build_plan_snapshot,
     compute_plan_diff_entries,
     photos_without_comments,
-    with_snapshot_defaults,
 )
 
 if TYPE_CHECKING:
@@ -45,9 +42,10 @@ if TYPE_CHECKING:
 # ours   = current main snapshot
 # theirs = current branch snapshot
 #
-# A conflict is "same entity changed on both sides" (vs base). When clean, we
-# apply theirs onto main *by natural key* — matched event_types/events keep
-# their live ids, so attached runtime rows (metrics/photos/alerts) survive.
+# A conflict is "same entity changed on both sides" (vs base), and each needs a
+# choice of side. The merge then applies theirs onto main *by natural key* —
+# matched event_types/events keep their live ids, so attached runtime rows
+# (metrics/photos/alerts) survive.
 
 MAIN_WINS_FIELDS: frozenset[str] = frozenset({"order"})
 """Fields no one is asked about: where both sides changed one, main's stands.
@@ -145,27 +143,15 @@ def conflicting_fields(
     ]
 
 
-def _is_inline_choice(row: Mapping[str, Any]) -> bool:
-    """An event-type field both sides edited: the one overlap the merge applies a choice to."""
-    from tripl.services._plan_branch_three_way_model import PRESENCE_FIELD
-
-    return (
-        row["entity_type"] == "event_type"
-        and row["field"] != PRESENCE_FIELD
-        and not row.get("added_on_both")
-    )
-
-
-def _blocking_entities(plan: ThreeWay) -> list[dict[str, Any]]:
-    """What the merge refuses outright in ``plan``, one ``{entity_type, name}`` per entity.
+def merge_refusals(plan: ThreeWay) -> list[dict[str, Any]]:
+    """What the merge refuses whatever is chosen, one ``{entity_type, name}`` per entity.
 
     An ``identity_clash`` on a variable's NAME counts: the merge matches
     variables by name, so main's row and the branch's would be written into
-    one. The other clashes are left to the uniqueness constraints.
+    one. The other clashes are left to the uniqueness constraints. A conflict
+    row without a choice is refused too: ``ThreeWay.unresolved`` lists those.
     """
-    found = [row for row in plan.rows if not _is_inline_choice(row)]
-    found += plan.merge_only_overlaps
-    found += [
+    found = plan.merge_only_overlaps + [
         blocker
         for blocker in plan.blockers
         if blocker["kind"] == "ambiguous"
@@ -173,15 +159,6 @@ def _blocking_entities(plan: ThreeWay) -> list[dict[str, Any]]:
     ]
     keys = dict.fromkeys((item["entity_type"], item["name"]) for item in found)
     return [{"entity_type": entity_type, "name": name} for entity_type, name in keys]
-
-
-def _field_conflicts_event_type(
-    base: dict[str, Any], ours: dict[str, Any], theirs: dict[str, Any]
-) -> list[dict[str, Any]]:
-    """The overlaps an inline choice settles at merge: event-type metadata fields."""
-    # Event types pair by name alone, so the branch's origin ids do not matter.
-    rows = detect_field_conflicts(base, ours, theirs, origins_complete=True)
-    return [row for row in rows if _is_inline_choice(row)]
 
 
 async def _load_resolutions(
@@ -201,34 +178,73 @@ async def _load_resolutions(
     return {(r.entity_type, r.entity_name, r.field_name): r for r in rows}
 
 
-def main_value_hash(row: Mapping[str, Any]) -> str:
-    """Main's side of a conflict row, as a choice records the value it was made against.
+def main_value_hash(*rows: Mapping[str, Any]) -> str:
+    """Main's side of a choice's conflict rows, as the choice records what it was made against.
 
     A ``@presence`` row shows only that main holds the entity, so its content
     is hashed instead (``main_state``).
     """
-    value = json.dumps(
-        row.get("main_state", row["ours"]), sort_keys=True, separators=(",", ":"), default=str
-    )
-    return hashlib.sha256(value.encode()).hexdigest()
+    values = [
+        json.dumps(
+            row.get("main_state", row["ours"]), sort_keys=True, separators=(",", ":"), default=str
+        )
+        for row in rows
+    ]
+    return hashlib.sha256("\n".join(values).encode()).hexdigest()
+
+
+def main_value_hashes(rows: Sequence[Mapping[str, Any]]) -> dict[tuple[str, str, str], str]:
+    """``main_value_hash`` per choice key, over every row the key names.
+
+    Same-named entities share a key, and a choice settles all of their rows.
+    """
+    by_key: dict[tuple[str, str, str], list[Mapping[str, Any]]] = {}
+    for row in rows:
+        by_key.setdefault((row["entity_type"], row["name"], row["field"]), []).append(row)
+    return {key: main_value_hash(*found) for key, found in by_key.items()}
 
 
 async def load_current_choices(
     session: AsyncSession, branch_id: uuid.UUID, rows: Sequence[Mapping[str, Any]]
 ) -> dict[tuple[str, str, str], str]:
-    """The stored choice for each conflict row, unless main changed since it was made.
+    """The stored choice for each conflict key, unless main changed since it was made.
 
     A choice names a side, not a value: made against main's X, neither side of
     it answers for the Y main holds now, so the row reads as unresolved.
     """
     stored = await _load_resolutions(session, branch_id)
-    choices: dict[tuple[str, str, str], str] = {}
-    for row in rows:
-        key = (row["entity_type"], row["name"], row["field"])
-        resolution = stored.get(key)
-        if resolution is not None and resolution.main_value_hash == main_value_hash(row):
-            choices[key] = str(resolution.choice)
-    return choices
+    return {
+        key: str(stored[key].choice)
+        for key, main_hash in main_value_hashes(rows).items()
+        if key in stored and stored[key].main_value_hash == main_hash
+    }
+
+
+async def plan_with_choices(
+    session: AsyncSession, branch: PlanBranch, sides: Sides
+) -> tuple[ThreeWay, dict[tuple[str, str, str], str]]:
+    """The branch's three-way plan with its current choices applied, and those choices.
+
+    What the merge, its preview, the conflicts list and the update preview all
+    read, so they agree on what is still open.
+    """
+    # Local import: the three-way module imports this one.
+    from tripl.services._plan_branch_three_way import plan_three_way
+
+    assert sides.base is not None
+    plan = plan_three_way(
+        sides.base, sides.main, sides.branch, origins_complete=branch.origin_ids_complete
+    )
+    choices = await load_current_choices(session, branch.id, plan.rows)
+    if choices:
+        plan = plan_three_way(
+            sides.base,
+            sides.main,
+            sides.branch,
+            origins_complete=branch.origin_ids_complete,
+            resolutions=choices,
+        )
+    return plan, choices
 
 
 def detect_field_conflicts(
@@ -243,48 +259,12 @@ def detect_field_conflicts(
     One row per ``(entity, field)``: ``{entity_type, name, parent, label, field,
     base, ours, theirs, dependents}``. ``field`` is ``@presence`` where one side
     deleted what the other changed, and an entity both sides added under one
-    key reports its differing fields with ``base=None``. The identity each
-    entity is matched by is the merge's — see ``_plan_branch_three_way``, which
-    "Update from main" applies from, so what this lists is exactly what an
-    update asks the user to choose.
-
-    ``_field_conflicts_event_type`` is the slice of these an inline choice
-    settles at merge; ``merge_blocking_conflicts`` refuses on the rest.
+    key reports its differing fields with ``base=None``.
     """
     # Local import: the three-way module imports this one.
     from tripl.services._plan_branch_three_way import plan_three_way
 
     return plan_three_way(base, main, branch, origins_complete=origins_complete).rows
-
-
-def merge_blocked_by(
-    base: dict[str, Any],
-    main: dict[str, Any],
-    branch: dict[str, Any],
-    *,
-    origins_complete: bool,
-) -> bool:
-    """Whether ``merge_branch`` would refuse on a conflict no inline choice settles."""
-    return bool(merge_blocking_conflicts(base, main, branch, origins_complete=origins_complete))
-
-
-def merge_blocking_conflicts(
-    base: dict[str, Any],
-    main: dict[str, Any],
-    branch: dict[str, Any],
-    *,
-    origins_complete: bool,
-) -> list[dict[str, Any]]:
-    """The conflicts ``merge_branch`` refuses with 409 ``{conflicts: ...}``.
-
-    The merge's own gate, in one place for the merge, ``merge_blocked_by`` and
-    the merge preview: every overlap of the three-way plan that is not an
-    event-type field conflict, which the inline resolutions settle instead.
-    """
-    # Local import: the three-way module imports this one.
-    from tripl.services._plan_branch_three_way import plan_three_way
-
-    return _blocking_entities(plan_three_way(base, main, branch, origins_complete=origins_complete))
 
 
 def conflicts_response(
@@ -295,7 +275,11 @@ def conflicts_response(
     merge_blocked: bool,
     updatable: bool = True,
 ) -> BranchConflictsResponse:
-    """Conflict rows grouped per entity, each with the choice already made for it."""
+    """Conflict rows grouped per entity, each with the choice already made for it.
+
+    Same-named entities share a group and a choice, so a field can be listed
+    more than once: every row the choice would settle is shown.
+    """
     by_entity: dict[tuple[str, str], ConflictEntity] = {}
     unresolved = 0
     for row in rows:
@@ -311,9 +295,6 @@ def conflicts_response(
                 fields=[],
             )
             by_entity[entity_key] = entity
-        if any(existing.field == row["field"] for existing in entity.fields):
-            # Namesakes share one key, so one row stands for all of them.
-            continue
         choice = resolutions.get((row["entity_type"], row["name"], row["field"]))
         if choice is None:
             unresolved += 1
@@ -360,39 +341,24 @@ async def get_branch_conflicts(
     _reject_main(branch)
 
     main_branch_id = await ensure_main_branch_id(session, project.id)
-    base_payload: dict[str, Any] = {}
-    if branch.base_revision_id is not None:
-        base_rev = await session.get(PlanRevision, branch.base_revision_id)
-        if base_rev is not None:
-            base_payload = with_snapshot_defaults(base_rev.payload or {})
-    main_payload = await build_plan_snapshot(session, project.id, branch_id=main_branch_id)
-    branch_payload = await build_plan_snapshot(session, project.id, branch_id=branch.id)
-    if not base_payload:
+    sides = await read_sides(session, project.id, branch, main_branch_id)
+    if not sides.base:
         # A legacy branch with no base has no third side to compare against.
         return BranchConflictsResponse(entities=[], unresolved_count=0, updatable=False)
 
-    # Local import: the three-way module imports this one.
-    from tripl.services._plan_branch_three_way import plan_three_way
-
-    plan = plan_three_way(
-        base_payload,
-        main_payload,
-        branch_payload,
-        origins_complete=branch.origin_ids_complete,
-    )
+    plan, choices = await plan_with_choices(session, branch, sides)
     return conflicts_response(
         plan.rows,
-        await load_current_choices(session, branch.id, plan.rows),
+        choices,
         # Any change of main's the update would bring, cosmetic ones included
         # (a display name, an order): the preview's and the POST's own test,
         # so a merge blocked by such an overlap still offers the update.
-        behind=is_behind(base_payload, main_payload)
-        or any(any(counts.values()) for counts in plan.main_changes.values()),
-        merge_blocked=bool(_blocking_entities(plan)),
+        behind=is_behind(sides.base, sides.main) or plan.main_moved(),
+        merge_blocked=bool(merge_refusals(plan)),
         # A base older than complete merge baselines can never be updated.
         # Other blockers (``UpdateFromMainPreview.blockers``) are left to the
         # update dialog, which names them and what to do about each.
-        updatable=base_payload.get("snapshot_version") == PLAN_SNAPSHOT_VERSION,
+        updatable=sides.base.get("snapshot_version") == PLAN_SNAPSHOT_VERSION,
     )
 
 
@@ -419,7 +385,7 @@ async def _main_value_hashes(
     rows = detect_field_conflicts(
         sides.base, sides.main, sides.branch, origins_complete=branch.origin_ids_complete
     )
-    return {(row["entity_type"], row["name"], row["field"]): main_value_hash(row) for row in rows}
+    return main_value_hashes(rows)
 
 
 async def upsert_resolution(

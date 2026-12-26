@@ -496,7 +496,7 @@ describe('BranchesTab', () => {
     await confirmMerge()
 
     expect(
-      await screen.findByText(/main changed the same entities.*Update the branch from main/i),
+      await screen.findByText(/no choice of side settles.*Update the branch from main/i),
     ).toBeInTheDocument()
   })
 
@@ -579,7 +579,7 @@ describe('BranchesTab', () => {
     await confirmMerge()
 
     expect(
-      await screen.findByText(/main changed the same entities.*Update the branch from main/i),
+      await screen.findByText(/no choice of side settles.*Update the branch from main/i),
     ).toBeInTheDocument()
     expect(screen.queryByText('Raw backend prose.')).not.toBeInTheDocument()
   })

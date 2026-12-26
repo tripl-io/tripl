@@ -157,9 +157,7 @@ def test_hosted_bigquery_key_only_exchanges_tokens_with_google(
     monkeypatch.setattr(service_account.Credentials, "from_service_account_info", capture)
     key = {"type": "service_account", "token_uri": "http://169.254.169.254/token"}
     with pytest.raises(RuntimeError, match="stop"):
-        bigquery.BigQueryAdapter(
-            host="proj", port=443, database="ds", username="", password=json.dumps(key)
-        )
+        bigquery.BigQueryAdapter(host="proj", database="ds", password=json.dumps(key))
     assert seen[0]["token_uri"] == GOOGLE_TOKEN_URI
 
 

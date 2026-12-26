@@ -35,7 +35,8 @@ from datetime import datetime
 import pytest
 
 from tripl.core.adapters.base import AggregateSpec, ColumnInfo
-from tripl.core.adapters.bigquery import BigQueryAdapter, _decode_grouped_array
+from tripl.core.adapters.bigquery import BigQueryAdapter
+from tripl.core.adapters.sql_common import decode_json_list
 from tripl.core.analyzers.cardinality import analyze_cardinality
 from tripl.models.domain_enums import MetricAggregation
 from tripl.tests.conformance.bigquery_values import _string_literal
@@ -229,7 +230,7 @@ def test_nested_paths_are_still_grouped(method: str) -> None:
         # backticks. Dotted public names are returned separately by the adapter, so
         # path values stay positional under their safe internal alias in GoogleSQL.
         output_alias = alias if "." in name else name
-        assert f"AS `{output_alias}`" in sql, (
+        assert re.search(rf"AS `?{output_alias}\b`?", sql), (
             f"{method}: nested column {name!r} is not selected under {output_alias!r}"
         )
         if "." in name:
@@ -402,21 +403,21 @@ def test_breakdown_on_repeated_column_is_rejected(method: str) -> None:
         ("[1,2]", [1, 2]),
     ],
 )
-def test_decode_grouped_array(raw: object, expected: object) -> None:
-    assert _decode_grouped_array(raw) == expected
+def test_decode_json_list(raw: object, expected: object) -> None:
+    assert decode_json_list(raw, "BigQuery") == expected
 
 
-def test_decode_grouped_array_rejects_garbage() -> None:
+def test_decode_json_list_rejects_garbage() -> None:
     """A value that is not valid JSON is a bug, not something to pass through silently.
 
     Passing it through is precisely how the whole blob would end up read as one path.
     """
     with pytest.raises(ValueError, match="could not decode"):
-        _decode_grouped_array("not json")
+        decode_json_list("not json", "BigQuery")
 
 
 @pytest.mark.parametrize("raw", ['{"a":1}', '"a string"', "42", "true"])
-def test_decode_grouped_array_rejects_valid_json_that_is_not_a_list(raw: str) -> None:
+def test_decode_json_list_rejects_valid_json_that_is_not_a_list(raw: str) -> None:
     """Valid JSON is not enough — it has to decode to a LIST.
 
     ``json.loads`` will cheerfully hand back a dict, a bare string or a number. Any of
@@ -430,7 +431,7 @@ def test_decode_grouped_array_rejects_valid_json_that_is_not_a_list(raw: str) ->
     covered above.
     """
     with pytest.raises(ValueError, match="not a list"):
-        _decode_grouped_array(raw)
+        decode_json_list(raw, "BigQuery")
 
 
 def test_get_columns_records_repeated_mode() -> None:

@@ -16,8 +16,7 @@ from httpx import AsyncClient
 from tripl.models.event import Event
 from tripl.models.event_type import EventType
 from tripl.models.variable import Variable
-from tripl.services.plan_branch_conflicts import merge_blocking_conflicts
-from tripl.tests._branch_conflicts import _event, _sides
+from tripl.tests._branch_conflicts import _event, _refused, _sides
 from tripl.tests._branch_update import EVENT, _approve_and_merge, _edit, _ids, _one, _seed, _url
 from tripl.tests.conftest import TestSessionLocal
 
@@ -25,7 +24,7 @@ RENAMEABLE = [("event", "events", "track.{}"), ("variable", "variables", "{}")]
 
 
 def _blocking(base: dict, main: dict, branch: dict, **kwargs: Any) -> list[tuple[str, str]]:
-    rows = merge_blocking_conflicts(base, main, branch, **{"origins_complete": True, **kwargs})
+    rows = _refused(base, main, branch, **kwargs)
     return [(row["entity_type"], row["name"]) for row in rows]
 
 
@@ -174,7 +173,7 @@ async def test_a_row_main_renamed_survives_a_branch_that_deleted_it(
     merged = await _approve_and_merge(client, slug, branch_id)
 
     assert merged.status_code == 409, merged.text
-    assert len(merged.json()["detail"]["conflicts"]) == 1
+    assert len(merged.json()["detail"]["unresolved_field_conflicts"]) == 1
     assert (await _one(model, main_id, name="moved")).description == "main work"
 
 

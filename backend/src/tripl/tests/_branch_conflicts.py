@@ -5,6 +5,9 @@ from __future__ import annotations
 import copy
 from typing import Any
 
+from tripl.services._plan_branch_three_way import plan_three_way
+from tripl.services.plan_branch_conflicts import merge_refusals
+
 
 def _event(
     id_: str, name: str, *, et: str = "track", origin: str | None = None, **fields: Any
@@ -144,3 +147,17 @@ def _branch_of(base: dict[str, Any]) -> dict[str, Any]:
 def _sides() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     base = _payload()
     return base, copy.deepcopy(base), _branch_of(base)
+
+
+def _refused(
+    base: dict[str, Any],
+    main: dict[str, Any],
+    branch: dict[str, Any],
+    *,
+    origins_complete: bool = True,
+) -> list[dict[str, Any]]:
+    """Every entity that stops the merge while nothing is chosen."""
+    plan = plan_three_way(base, main, branch, origins_complete=origins_complete)
+    found = [*plan.unresolved, *merge_refusals(plan)]
+    keys = dict.fromkeys((row["entity_type"], row["name"]) for row in found)
+    return [{"entity_type": entity_type, "name": name} for entity_type, name in keys]

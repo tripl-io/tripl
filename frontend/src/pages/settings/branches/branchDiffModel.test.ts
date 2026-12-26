@@ -280,7 +280,7 @@ describe('describeBranchActionError', () => {
 describe('describeBranchActionError', () => {
   it('points a main-side refusal at Update from main, never at recreating the branch', () => {
     expect(describeBranchActionError(conflict({ conflicts: [{}] }))).toBe(
-      'Merge blocked: main changed the same entities. Update the branch from main, then merge.',
+      "Merge blocked: some of main's changes clash with this branch in a way no choice of side settles. Update the branch from main, then merge.",
     )
     // Field conflicts still say to resolve them below.
     expect(

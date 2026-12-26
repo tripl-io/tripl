@@ -4,23 +4,20 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Any, override
 
-from tripl.core.adapters.base import ColumnInfo, SchemaColumn, SchemaTable
+from tripl.core.adapters.base import ColumnInfo, FieldContractExpectation
 from tripl.core.adapters.databricks_sql import Params, json_text, quote_ident
 from tripl.core.adapters.databricks_types import declared_struct_paths, is_ntz_type
-from tripl.core.adapters.dialect_sql_adapter import DialectSqlAdapter, ValueBinder
-from tripl.core.adapters.errors import WarehouseCapabilityError
-from tripl.core.adapters.sql_common import (
-    SCHEMA_QUERY_TIMEOUT_SECONDS,
-    SCHEMA_ROW_LIMIT,
-    json_path_parts,
+from tripl.core.adapters.dialect_sql_adapter import (
+    DialectSqlAdapter,
+    ValueBinder,
+    double_out_of_range,
 )
-from tripl.core.bucketing import EPOCH, WEEK_ORIGIN, format_utc_literal, to_utc
-from tripl.core.intervals import IntervalUnit, get_interval
-from tripl.core.warehouse_types import ComplexKind, TimeKind, classify_complex, classify_time
+from tripl.core.adapters.errors import WarehouseCapabilityError
+from tripl.core.adapters.sql_common import epoch_grid, json_path_parts
+from tripl.core.bucketing import format_utc_literal, to_utc
+from tripl.core.intervals import IntervalUnit
+from tripl.core.warehouse_types import ComplexKind, TimeKind, classify_complex
 from tripl.json_paths import split_property_field
-
-# Intervals finer than a day cannot be expressed against a DATE column.
-_SUB_DAY_UNITS = (IntervalUnit.minute, IntervalUnit.hour)
 
 # ``date_trunc`` unit per interval unit, for the intervals whose count is 1.
 # Databricks truncates a WEEK to its Monday, which is the contract's week start.
@@ -92,6 +89,7 @@ class DatabricksAdapter(DialectSqlAdapter):
     engine_label = "Databricks"
 
     _ROW_NUMBER = "ROW_NUMBER"
+    _TIME_COLUMN_TYPES = "TIMESTAMP, TIMESTAMP_NTZ or DATE"
 
     # Class-level defaults, for the same reason BigQueryAdapter has them: the unit
     # tests build adapters with ``object.__new__`` and seed only what they use.
@@ -106,7 +104,6 @@ class DatabricksAdapter(DialectSqlAdapter):
     def __init__(
         self,
         host: str,
-        port: int,  # always 443: the warehouse is reached over HTTPS
         database: str,
         username: str = "",
         password: str = "",
@@ -116,9 +113,7 @@ class DatabricksAdapter(DialectSqlAdapter):
         schema: str | None = None,
         schema_allowlist: list[str] | None = None,
         timeout_seconds: int | None = None,
-        **kwargs: object,
     ) -> None:
-        del port, kwargs
         if not host:
             raise WarehouseCapabilityError("Databricks: host (the workspace hostname) is required")
         if not http_path:
@@ -258,35 +253,12 @@ class DatabricksAdapter(DialectSqlAdapter):
         default = self._schema.lower()
         return [default, *sorted({s.lower() for s in self._schema_allowlist} - {default})]
 
-    def get_schema_tables(self) -> list[SchemaTable]:
-        """Tables and columns of the default schema plus the allowlisted ones.
-
-        One statement over the catalog's ``information_schema.columns``, which
-        Unity Catalog already filters to what the credential may see, so a schema
-        it cannot read is simply absent rather than a failed browse. Tables in the
-        default schema keep their bare name; tables in another schema of the
-        catalog are ``schema.table``, the one-dot convention the editor expects.
-        """
+    def _schema_rows(self) -> list[tuple[object, ...]]:
         if not self._catalog:
             raise WarehouseCapabilityError("Databricks: no catalog configured")
-        params = Params()
         schemas = self._schemas_in_scope()
-        markers = ", ".join(params.bind(schema) for schema in schemas)
-        sql = (
-            "SELECT table_schema, table_name, column_name, data_type "
-            f"FROM {quote_ident(self._catalog)}.information_schema.columns "
-            f"WHERE table_schema IN ({markers}) "
-            f"ORDER BY table_schema, table_name, ordinal_position LIMIT {SCHEMA_ROW_LIMIT}"
-        )
-        _, rows = self._run(sql, params, timeout_cap=SCHEMA_QUERY_TIMEOUT_SECONDS)
-        columns_by_table: dict[str, list[SchemaColumn]] = {}
-        for table_schema, table_name, column_name, data_type in rows:
-            bare = str(table_name)
-            qualified = bare if str(table_schema) == schemas[0] else f"{table_schema}.{bare}"
-            columns_by_table.setdefault(qualified, []).append(
-                SchemaColumn(name=str(column_name), data_type=str(data_type))
-            )
-        return [SchemaTable(name=name, columns=cols) for name, cols in columns_by_table.items()]
+        relation = f"{quote_ident(self._catalog)}.information_schema.columns"
+        return self._information_schema_rows(relation, schemas, schemas[0])
 
     # ------------------------------------------------------------------ #
     # expressions
@@ -297,20 +269,6 @@ class DatabricksAdapter(DialectSqlAdapter):
 
     def _quote_ident(self, name: str) -> str:
         return quote_ident(name)
-
-    def _time_kind(self, time_column: str) -> TimeKind:
-        type_name = self._column_types.get(time_column)
-        if type_name is None:
-            return TimeKind.timestamp
-        kind = classify_time(type_name)
-        if kind is TimeKind.unsupported:
-            msg = (
-                f"Databricks: time column {time_column!r} has type {type_name}, which "
-                "carries no date and cannot be used as a time column. "
-                "Use a TIMESTAMP, TIMESTAMP_NTZ or DATE column."
-            )
-            raise WarehouseCapabilityError(msg)
-        return kind
 
     def _time_literal(self, time_column: str, value: datetime) -> str:
         """A UTC instant as a literal of the column's own type family.
@@ -335,22 +293,11 @@ class DatabricksAdapter(DialectSqlAdapter):
         (a WEEK truncates to Monday); any other count floors the Unix seconds onto
         a grid anchored at the epoch, or at ``WEEK_ORIGIN`` for weeks.
         """
-        spec = get_interval(interval_code)
-        kind = self._time_kind(time_column)
-        if kind is TimeKind.date and spec.unit in _SUB_DAY_UNITS:
-            msg = (
-                f"Databricks: time column {time_column!r} is a DATE, which has no "
-                f"time-of-day, so it cannot be bucketed at {interval_code!r}. "
-                "Use the 1d or 1w interval, or a TIMESTAMP column."
-            )
-            raise WarehouseCapabilityError(msg)
+        spec = self._bucket_interval(time_column, interval_code)
         moment = f"CAST({quote_ident(self._validate_column(time_column))} AS TIMESTAMP)"
         if spec.count == 1:
             return f"date_trunc('{_TRUNC_UNIT[spec.unit]}', {moment})"
-        width = int(spec.delta.total_seconds())
-        origin = int((WEEK_ORIGIN if spec.unit is IntervalUnit.week else EPOCH).timestamp())
-        offset = f" - {origin}" if origin else ""
-        restore = f" + {origin}" if origin else ""
+        width, offset, restore = epoch_grid(interval_code)
         return (
             f"timestamp_seconds(floor((unix_seconds({moment}){offset}) / {width}) * {width}"
             f"{restore})"
@@ -477,11 +424,8 @@ class DatabricksAdapter(DialectSqlAdapter):
         # RLIKE finds the pattern anywhere, like re.search.
         return f"NOT ({value} RLIKE {pattern})"
 
-    def _try_double(self, value: str) -> str:
-        # ANSI mode makes a bare CAST raise on a malformed value.
-        return f"try_cast({value} AS DOUBLE)"
-
-    def _nan_guard(self, number: str) -> str:
-        # Databricks sorts NaN above every number; Python compares it false both
-        # ways, so it is never compared at all.
-        return f"NOT isnan({number})"
+    def _out_of_range(self, value: str, expectation: FieldContractExpectation) -> str:
+        # ANSI mode makes a bare CAST raise on a malformed value, and Databricks
+        # sorts NaN above every number.
+        number = f"try_cast({value} AS DOUBLE)"
+        return double_out_of_range(number, expectation, guard=f"NOT isnan({number})")

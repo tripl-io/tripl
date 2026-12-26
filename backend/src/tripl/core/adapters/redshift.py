@@ -33,10 +33,9 @@ from datetime import datetime
 from typing import override
 
 from tripl.core.adapters.errors import WarehouseCapabilityError
-from tripl.core.adapters.measure_validator import build_aggregate_sql, coerce_aggregation
+from tripl.core.adapters.measure_validator import build_aggregate_sql
 from tripl.core.adapters.postgres import (
     PostgresAdapter,
-    _quote_ident,
     _validated_search_path,
     epoch_bucket_expression,
 )
@@ -114,7 +113,7 @@ class RedshiftAdapter(PostgresAdapter):
     @override
     def _bucket_expression(self, time_column: str, interval_code: str) -> str:
         return epoch_bucket_expression(
-            _quote_ident(self._validate_column(time_column)), interval_code
+            self._quote_ident(self._validate_column(time_column)), interval_code
         )
 
     @override
@@ -127,15 +126,12 @@ class RedshiftAdapter(PostgresAdapter):
 
     @override
     def _aggregate_where(
-        self, aggregation: MetricAggregation, measure_sql: str | None, condition: str
+        self, aggregation: MetricAggregation, measure_sql: str, condition: str
     ) -> str:
-        agg = coerce_aggregation(aggregation)
-        if agg is MetricAggregation.count:
-            return self._count_where(condition)
         if not measure_sql:
-            msg = f"Aggregation {agg.value!r} requires a measure column"
+            msg = f"Aggregation {aggregation.value!r} requires a measure column"
             raise ValueError(msg)
-        return build_aggregate_sql(agg, f"CASE WHEN {condition} THEN {measure_sql} END")
+        return build_aggregate_sql(aggregation, f"CASE WHEN {condition} THEN {measure_sql} END")
 
     @override
     def _byte_ordered(self, expression: str) -> str:

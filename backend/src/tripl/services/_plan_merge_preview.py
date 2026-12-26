@@ -8,9 +8,10 @@ This puts the pieces back together the way the merge would.
 Two sources of truth, and the parity test in
 ``tests/test_analyst_feedback_merge_preview.py`` pins this module to both:
 
-* **Whether it merges** is ``merge_blocking_conflicts``, the merge's own gate,
-  passed in as ``blocking``. Nothing here decides a conflict on its own; the
-  per-key ``conflicting_fields`` only says WHICH keys of a gated event clash.
+* **Whether it merges** is the merge's own gate (the plan's open conflict rows
+  and ``merge_refusals``), passed in as ``blocking``. Nothing here decides a
+  conflict on its own; the per-key ``conflicting_fields`` only says WHICH keys
+  of a gated event clash.
 * **What it merges to** re-states ``_apply_merge``'s apply rules for one
   event: rows paired by ``merge_slots`` with the merge's own arguments, each
   change key taken whole from the side that changed it (``main_keeps`` first,
@@ -466,7 +467,7 @@ def project_merged_event(  # noqa: C901, PLR0915
     """``target`` as main holds it after merging ``branch`` — see the module docstring.
 
     ``base`` must be a complete snapshot (``require_complete_base``) and
-    ``blocking`` the merge's own ``merge_blocking_conflicts`` for these sides.
+    ``blocking`` the entities the merge refuses for these sides.
     Raises ``EventNotFound`` and ``AmbiguousEvent``.
     """
     views, unplaced = _views(base, main, branch, origins_complete=origins_complete)

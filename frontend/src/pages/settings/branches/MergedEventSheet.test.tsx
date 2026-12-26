@@ -157,6 +157,7 @@ describe('MergedEventSheet', () => {
     expect(within(sheet).getByText('this branch')).toBeInTheDocument()
     expect(within(sheet).getByText('Main')).toBeInTheDocument()
     expect(within(sheet).getByText('Branch')).toBeInTheDocument()
+    expect(within(sheet).getByText(/cannot merge until you choose a side/)).toBeInTheDocument()
     const link = within(sheet).getByRole('link', { name: 'See the conflicts' })
     expect(link).toHaveAttribute('href', '#branch-conflicts')
     fireEvent.click(link)

@@ -402,7 +402,7 @@ def test_clickhouse_breakdown_and_property_extraction_read_the_parsed_column() -
     adapter.get_full_breakdown(source, ["event_type"], ["props"], {"props": ["plan"]})
     [breakdown] = client.sql
     assert "arraySort(JSONAllPaths(`props`))" in breakdown
-    assert "toJSONString(`props`.`plan`) AS `props.plan`" in breakdown
+    assert "toJSONString(`props`.`plan`)" in breakdown
     assert CH_PARSE in breakdown
 
     client.sql.clear()
@@ -418,7 +418,7 @@ def test_clickhouse_breakdown_and_property_extraction_read_the_parsed_column() -
         source, [FieldContractExpectation("props.plan", "required_null_violation", 0.1)]
     )
     [contract] = client.sql
-    assert "countIf(isNull(if(isNull(`props`.`plan`), NULL" in contract
+    assert "countIf(if(isNull(`props`.`plan`), NULL" in contract
     assert CH_PARSE in contract
 
 

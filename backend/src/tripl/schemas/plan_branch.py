@@ -257,6 +257,8 @@ class ConflictEntity(BaseModel):
     # though a None base alone can also be an empty base value) — a branch's
     # authored event whose twin a scan made on main, typically.
     added_on_both: bool = False
+    # Same-named entities share one entry and one choice, so a field can repeat:
+    # a row per entity it would settle.
     fields: list[ConflictField]
 
 
@@ -268,9 +270,8 @@ class BranchConflictsResponse(BaseModel):
     behind: bool = False
     # How many distinct entities both sides changed (the rows above).
     overlap_count: int = 0
-    # Whether ``POST /merge`` would refuse today on a conflict the inline
-    # event-type resolutions cannot settle. Such a branch is brought level with
-    # "Update from main", after which there is nothing left to refuse.
+    # Whether ``POST /merge`` would refuse even with a choice for every row.
+    # "Update from main" clears that where the update can combine the two sides.
     merge_blocked: bool = False
     # Whether "Update from main" can run on this branch at all: False for a
     # branch whose base predates complete merge baselines. What else would stop
@@ -529,8 +530,8 @@ class MergedEventPreview(BaseModel):
     # This event, its type, its fields or one of its properties is in the
     # merge's blocking list.
     blocked: bool = False
-    # The merge refuses for some reason: a hard conflict anywhere, or an
-    # event-type field conflict that has no saved choice yet.
+    # The merge refuses for some reason: a conflict anywhere with no current
+    # choice, or one no choice settles.
     branch_merge_blocked: bool = False
     other_blocking_count: int = 0
     notes: list[str] = Field(default_factory=list)

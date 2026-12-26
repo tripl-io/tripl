@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections import Counter
 from collections.abc import Sequence
 from typing import Any
 
@@ -29,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tripl.models.event_photo import EventPhoto
 from tripl.models.event_photo_comment import EventPhotoComment
 from tripl.services._plan_branch_merge_state import MergeContext, MergedEvents
+from tripl.services._plan_branch_three_way_model import Slot
 from tripl.services.event_photo_service import PHOTO_KIND_PHOTO
 from tripl.services.plan_revision_service import _snapshot_fingerprint
 
@@ -71,6 +73,47 @@ def _snapshot_photo_identity(photo: dict[str, Any]) -> tuple[object, ...]:
         photo.get("storage_backend"),
         photo.get("storage_key_fingerprint"),
     )
+
+
+def with_discussion_of(main: dict[str, Any], slots: Sequence[Slot]) -> dict[str, Any]:
+    """Main's snapshot as a branch's new base, each photo's comments as the old base had them.
+
+    ``slots`` are the events before the update. The branch never takes main's
+    side of a discussion, so a comment only main gained must not read as one
+    the branch deleted. Nor may the thread of a photo the branch had dropped:
+    the update adds it back without comments. With a copy of a repeated
+    attachment dropped, nothing says whose thread is left, so none is kept.
+    """
+    slot_of = {slot.main["id"]: slot for slot in slots if slot.main is not None}
+
+    def photos(event: dict[str, Any]) -> list[dict[str, Any]]:
+        slot = slot_of.get(event["id"])
+        old = slot.base if slot is not None else None
+        branch = slot.branch if slot is not None else None
+        held = Counter(map(_snapshot_photo_identity, (branch or {}).get("photos") or []))
+        known: dict[tuple[object, ...], list[dict[str, Any]]] = {}
+        for photo in (old or {}).get("photos") or []:
+            known.setdefault(_snapshot_photo_identity(photo), []).append(photo)
+        known = {key: rows for key, rows in known.items() if held[key] >= len(rows)}
+
+        def rebased(photo: dict[str, Any]) -> dict[str, Any]:
+            rows = known.get(_snapshot_photo_identity(photo), [])
+            same_slot = [row for row in rows if row.get("sort_order") == photo.get("sort_order")]
+            twin = next(iter(same_slot or rows), None)
+            if twin is None:
+                return {**photo, "comments": []}
+            rows.remove(twin)
+            return {**photo, "comments": twin.get("comments") or []}
+
+        return sorted(
+            map(rebased, event.get("photos") or []),
+            key=lambda item: json.dumps(item, sort_keys=True, separators=(",", ":")),
+        )
+
+    return {
+        **main,
+        "events": [{**event, "photos": photos(event)} for event in main.get("events", [])],
+    }
 
 
 def _three_way_count(*, base: int, ours: int, theirs: int) -> int:

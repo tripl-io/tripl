@@ -191,12 +191,9 @@ function FeatureBranchDetail({ slug, branch, diff, diffLoad, confirm }: FeatureB
   // refuses those, so offering it would be a dead end (the note says why).
   const canUpdateFromMain =
     canWrite && !landed && conflicts?.behind === true && conflicts.updatable !== false
-  // The merge refuses non-field conflicts outright; updating from main is
-  // what clears them, so the merge button leads there instead.
-  const mergeNeedsUpdate =
-    canUpdateFromMain &&
-    (conflicts?.merge_blocked === true ||
-      (conflicts?.entities ?? []).some((entity) => entity.entity_type !== 'event_type'))
+  // What no choice of side settles, only an update clears, so the merge button
+  // leads there. Conflicts with a choice to make stay with the merge.
+  const mergeNeedsUpdate = canUpdateFromMain && conflicts?.merge_blocked === true
   // A review of nothing wastes a reviewer's time. Only from a settled
   // diff: an unloaded one is not "empty".
   const emptyBranch = diffLoad.status === 'success' && counts.total === 0

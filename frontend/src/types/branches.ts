@@ -78,8 +78,8 @@ type ConflictsOverlapField = 'behind' | 'overlap_count' | 'merge_blocked' | 'upd
  * `behindNote` deliberately reads an answer without them as "cannot say" (and
  * never as "safe to merge"). `behind` is the list's `behind_base` test;
  * `overlap_count` the distinct entities changed both here and on main;
- * `merge_blocked` that the merge would refuse as things stand (Update from
- * main clears it); `updatable` false for a branch whose base predates
+ * `merge_blocked` that the merge would refuse even with a choice on every
+ * row; `updatable` false for a branch whose base predates
  * complete merge baselines.
  */
 export type PlanBranchConflicts = Omit<Schemas['BranchConflictsResponse'], ConflictsOverlapField> &
@@ -154,7 +154,7 @@ export type MergedProperty = Schemas['MergedProperty']
  * link names: the branch's, else main's, else the base's. `blocked` means
  * this event, its type, its fields or one of its properties blocks the merge;
  * `branch_merge_blocked` that the merge refuses for some reason, here or
- * elsewhere.
+ * elsewhere. A conflict with a current choice of side blocks neither.
  */
 export type MergedEventPreview = Schemas['MergedEventPreview']
 export type MergedEventOutcome = MergedEventPreview['outcome']

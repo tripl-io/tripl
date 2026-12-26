@@ -25,6 +25,8 @@ _CH_CATALOG_ROWS: list[tuple[object, ...]] = [
 
 
 class _CHResult:
+    column_names: list[str] = []
+
     def __init__(self, rows: list[tuple[object, ...]]) -> None:
         self.result_rows = rows
 
@@ -114,6 +116,8 @@ _PG_CATALOG_ROWS: list[tuple[object, ...]] = [
 
 
 class _PGCursor:
+    description: list[object] = []
+
     def __init__(self, parent: _PGConn) -> None:
         self._parent = parent
 

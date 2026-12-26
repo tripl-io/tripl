@@ -100,10 +100,8 @@ def _adapter(*, column_types: dict[str, str] | None = None) -> tuple[ClickHouseA
 def _nested_read(adapter: ClickHouseAdapter, method: str, json_columns: list[str]) -> None:
     """Invoke one of the three emitters that renders a nested column's shape.
 
-    Every one of them is a separate hand-written loop over ``json_columns`` in
-    the adapter, which is exactly why the tests below are parametrized over all
-    three: a partial fix that patches one loop and misses another is the likely
-    failure, and a single-method test would wave it through.
+    The tests below are parametrized over all three because the breakdown
+    statement renders the shapes in a loop of its own.
     """
     if method == "get_full_breakdown":
         adapter.get_full_breakdown(
@@ -329,22 +327,17 @@ def test_a_scalar_column_in_the_nested_list_is_named_not_guessed() -> None:
     assert client.sql == []
 
 
-def test_an_uninspected_adapter_keeps_the_pre_fix_json_behaviour() -> None:
-    """No type map at all must mean JSON, not ``AttributeError``.
+def test_an_uninspected_adapter_reads_the_types_before_it_groups() -> None:
+    """The nested SQL is type-directed, so a grouping statement never guesses a type.
 
-    This is the failure mode the sibling BigQuery adapter is exposed to: it declares
-    its type map in ``__init__``, and five call sites in this repo build a
-    ClickHouse adapter with ``object.__new__``. Two of them
-    (``tests/test_warehouse_bucketing.py``, ``tests/test_schema_introspection.py``)
-    set neither ``_column_types`` nor anything like it, so the default has to live
-    on the class. Deliberately NOT revert-sensitive — it is red for the most likely
-    *wrong* implementation of this fix, not for its absence.
+    A type the server did not report still reads as JSON, not ``AttributeError``.
     """
     adapter, client = _adapter()  # no column_types: nothing was ever introspected
 
     _nested_read(adapter, "get_full_breakdown", ["doc", "props"])
 
-    sql = client.sql[0]
+    described, sql = client.sql
+    assert described == f"DESCRIBE TABLE ({_BASE})"
     assert "arraySort(JSONAllPaths(`doc`))" in sql
     assert "arraySort(JSONAllPaths(`props`))" in sql
 

@@ -47,14 +47,10 @@ from tripl.services._dependency_edges import (
     VARIABLE_ON_EVENT,
     VARIABLE_OVERRIDE_ON_EVENT,
     Pair,
+    _edge,
     _event_edge,
-    _fact_table_edge,
     _field_edge,
-    _metric_edge,
     _relation_edges,
-    _scan_edge,
-    _type_edge,
-    _variable_edge,
     _variables_by_token,
 )
 from tripl.services._dependency_locate import (
@@ -145,14 +141,14 @@ async def _field_metric_edges(
                 or metric.denominator_event_id in event_ids
             )
             if reads_type and name in _metric_breakdown_names(metric):
-                edges.append(_metric_edge(scope, metric, METRIC_BREAKDOWN_COLUMN))
+                edges.append(_edge(scope, metric, METRIC_BREAKDOWN_COLUMN))
         elif kind == MetricKind.fact.value:
             if name in metric_used_columns(metric):
-                edges.append(_metric_edge(scope, metric, METRIC_SAME_NAME_COLUMN, "possible"))
+                edges.append(_edge(scope, metric, METRIC_SAME_NAME_COLUMN, "possible"))
             elif _metric_sql_mentions(metric, name):
-                edges.append(_metric_edge(scope, metric, METRIC_SQL_MENTIONS, "possible"))
+                edges.append(_edge(scope, metric, METRIC_SQL_MENTIONS, "possible"))
         elif _metric_sql_mentions(metric, name):
-            edges.append(_metric_edge(scope, metric, METRIC_SQL_MENTIONS, "possible"))
+            edges.append(_edge(scope, metric, METRIC_SQL_MENTIONS, "possible"))
     return edges
 
 
@@ -182,15 +178,17 @@ def _scan_column_edge(
     relation = _scan_column_relation(scan, name)
     if relation is not None:
         if scan.event_type_id in type_ids:
-            return _scan_edge(scope, scan, relation)
+            return _edge(scope, scan, relation)
         if scan.event_type_id is None:
-            return _scan_edge(scope, scan, relation, "possible")
+            return _edge(scope, scan, relation, "possible")
     if sql_mentions(scan.base_query, name):
-        return _scan_edge(scope, scan, SCAN_SQL_MENTIONS, "possible")
+        return _edge(scope, scan, SCAN_SQL_MENTIONS, "possible")
     return None
 
 
-async def field_deps(scope: Scope, field_def: FieldDefinition, event_type: EventType) -> Pair:
+async def field_deps(scope: Scope, field_def: FieldDefinition) -> Pair:
+    """Edges of a field ``locate_field`` returned: its ``event_type`` is loaded."""
+    event_type = field_def.event_type
     type_ids = await event_type_identity(scope, event_type)
     name = field_def.name
     branch_id = event_type.branch_id
@@ -237,8 +235,8 @@ async def field_deps(scope: Scope, field_def: FieldDefinition, event_type: Event
     )
     downstream: list[Edge] = [
         *await _relation_edges(scope, relations, RELATION_LINKS_FIELD),
-        *(_variable_edge(scope, v, VARIABLE_BOUND_TO_FIELD) for v in bound),
-        *(_variable_edge(scope, v, VARIABLE_BINDING_SAME_NAME, "possible") for v in same_name),
+        *(_edge(scope, v, VARIABLE_BOUND_TO_FIELD) for v in bound),
+        *(_edge(scope, v, VARIABLE_BINDING_SAME_NAME, "possible") for v in same_name),
         *(
             _event_edge(scope, event, EVENT_BREAKDOWN_COLUMN)
             for event in events
@@ -246,7 +244,7 @@ async def field_deps(scope: Scope, field_def: FieldDefinition, event_type: Event
         ),
         *await _field_metric_edges(scope, field_def, type_ids),
         *(
-            _fact_table_edge(scope, table, FACT_TABLE_SQL_MENTIONS, "possible")
+            _edge(scope, table, FACT_TABLE_SQL_MENTIONS, "possible")
             for table in await scope.fact_tables()
             if _fact_table_mentions(table, name)
         ),
@@ -263,9 +261,9 @@ async def field_deps(scope: Scope, field_def: FieldDefinition, event_type: Event
     ).all()
     tokens = {token for value in values if value for token in variable_tokens(value)}
     upstream = [
-        _type_edge(scope, event_type, FIELD_OF_TYPE),
+        _edge(scope, event_type, FIELD_OF_TYPE),
         *(
-            _variable_edge(scope, v, VARIABLE_IN_FIELD_VALUE)
+            _edge(scope, v, VARIABLE_IN_FIELD_VALUE)
             for v in await _variables_by_token(scope, branch_id, tokens)
         ),
     ]

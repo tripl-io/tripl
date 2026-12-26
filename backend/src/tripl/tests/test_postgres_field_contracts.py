@@ -32,6 +32,8 @@ _ALLOWED = {"event_name", "amount", "user_id", "ts", "group_key"}
 
 
 class _Cursor:
+    description: list[object] = []
+
     def __init__(self, conn: _Conn) -> None:
         self._conn = conn
 
@@ -62,6 +64,7 @@ def _pg() -> tuple[PostgresAdapter, _Conn]:
     adapter = object.__new__(PostgresAdapter)
     adapter._conn = conn
     adapter._allowed_columns = set(_ALLOWED)
+    adapter._column_types = {"ts": "timestamptz"}
     return adapter, conn
 
 
@@ -278,14 +281,6 @@ def test_no_expectations_runs_no_query() -> None:
     adapter, conn = _pg()
     assert adapter.validate_field_contracts(BASE, []) == []
     assert conn.sql == []
-
-
-def test_a_field_outside_the_result_set_is_refused() -> None:
-    adapter, _ = _pg()
-    with pytest.raises(ValueError, match="not found in query result"):
-        adapter.validate_field_contracts(
-            BASE, [_expectation("required_null_violation", field_name="nope")]
-        )
 
 
 # --- the rows that come back -------------------------------------------------

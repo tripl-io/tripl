@@ -10,7 +10,7 @@ except two things PostgreSQL 14 added, and this class replaces only those:
   (:func:`~tripl.core.adapters.postgres.epoch_bucket_expression`), the same grid
   ``floor_to_bucket`` draws.
 * ``'Infinity'::numeric``: the range contract no longer casts an infinity at all,
-  on any server of the family (see ``PostgresAdapter._contract_bad_condition``).
+  on any server of the family (see ``PostgresAdapter._out_of_range``).
 
 Greenplum 6's regex engine also lacks lookbehind, which needs nothing here: a
 pattern the server refuses is dropped per expectation by the regex probe every
@@ -26,7 +26,6 @@ from tripl.core.adapters.postgres import (
     _SYSTEM_SCHEMAS,
     PostgresAdapter,
     _format_server_version,
-    _quote_ident,
     epoch_bucket_expression,
 )
 
@@ -52,5 +51,5 @@ class GreenplumAdapter(PostgresAdapter):
     @override
     def _bucket_expression(self, time_column: str, interval_code: str) -> str:
         return epoch_bucket_expression(
-            _quote_ident(self._validate_column(time_column)), interval_code
+            self._quote_ident(self._validate_column(time_column)), interval_code
         )

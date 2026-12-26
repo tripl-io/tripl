@@ -1,9 +1,7 @@
 """The input of the plan export's pure builders (``plan_export_service``).
 
 ``ExportPlan`` is everything ``build_json_schemas`` and ``build_codegen_model``
-read, built once per request: from the live rows of one branch
-(``plan_export_service.load_export_plan``) or from a merged plan's snapshot
-(``_plan_export_merged.load_merged_export_plan``).
+read, built once per request by ``plan_export_service.load_export_plan``.
 """
 
 from __future__ import annotations

@@ -38,6 +38,7 @@ from tripl.services import (
     plan_branch_revert_service,
     plan_branch_service,
     plan_branch_transfer_service,
+    plan_branch_transition_service,
     plan_branch_update_service,
     release_target_service,
 )
@@ -106,7 +107,7 @@ async def transition_branch(
     branch_id: uuid.UUID,
     data: BranchTransitionRequest,
 ) -> PlanBranchDetailResponse:
-    detail = await plan_branch_service.transition_branch(
+    detail = await plan_branch_transition_service.transition_branch(
         session, slug, branch_id, data.action, user_id=current_user.id
     )
     await audit(

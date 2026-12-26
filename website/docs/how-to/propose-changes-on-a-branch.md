@@ -56,8 +56,8 @@ makes the changes live.
 
 A merge matches events by name, so an event's metrics, history and alerts stay
 attached to it. If `main` changed the same thing differently in the meantime, the
-merge reports a conflict, and **Update from main** on the branch lets you choose,
-change by change, which side to keep.
+merge reports a conflict, and the branch page lets you choose, change by change,
+which side to keep.
 
 When you authored an event on the branch and a scan meanwhile created the same
 event on `main`, every field of it is an overlap: your title and tags against

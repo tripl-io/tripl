@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import lazyload, selectinload
+from sqlalchemy.orm import contains_eager, lazyload, selectinload
 
 from tripl.models.alert_destination import AlertDestination
 from tripl.models.alert_rule import AlertRule
@@ -350,45 +350,29 @@ async def event_type_identity(scope: Scope, event_type: EventType) -> set[uuid.U
 # ── fields ──────────────────────────────────────────────────────────────────
 
 
-async def _field_named(
-    scope: Scope, branch_id: uuid.UUID, type_name: str, field_name: str
-) -> tuple[FieldDefinition, EventType] | None:
-    row = (
-        await scope.session.execute(
-            select(FieldDefinition, EventType)
-            .options(*TYPE_LOAD)
-            .join(EventType, FieldDefinition.event_type_id == EventType.id)
-            .where(
-                EventType.project_id == scope.project_id,
-                EventType.branch_id == branch_id,
-                EventType.name == type_name,
-                FieldDefinition.name == field_name,
+async def locate_field(scope: Scope, field_id: uuid.UUID) -> FieldDefinition | None:
+    """The field on the asked branch, with its ``event_type`` loaded."""
+    query = (
+        select(FieldDefinition)
+        .join(FieldDefinition.event_type)
+        .options(contains_eager(FieldDefinition.event_type).lazyload(EventType.field_definitions))
+        .where(EventType.project_id == scope.project_id)
+    )
+    field_def = await scope.session.scalar(query.where(FieldDefinition.id == field_id))
+    if field_def is None:
+        return None
+    event_type = field_def.event_type
+    if event_type.branch_id == scope.main_branch_id and not scope.on_main:
+        copy = await scope.session.scalar(
+            query.where(
+                EventType.branch_id == scope.branch_id,
+                EventType.name == event_type.name,
+                FieldDefinition.name == field_def.name,
             )
         )
-    ).first()
-    return None if row is None else (row[0], row[1])
-
-
-async def locate_field(
-    scope: Scope, field_id: uuid.UUID
-) -> tuple[FieldDefinition, EventType] | None:
-    """The field and its event type on the asked branch."""
-    row = (
-        await scope.session.execute(
-            select(FieldDefinition, EventType)
-            .options(*TYPE_LOAD)
-            .join(EventType, FieldDefinition.event_type_id == EventType.id)
-            .where(FieldDefinition.id == field_id, EventType.project_id == scope.project_id)
-        )
-    ).first()
-    if row is None:
-        return None
-    field_def, event_type = row[0], row[1]
-    if event_type.branch_id == scope.main_branch_id and not scope.on_main:
-        copy = await _field_named(scope, scope.branch_id, event_type.name, field_def.name)
         if copy is not None:
             return copy
-    return field_def, event_type
+    return field_def
 
 
 # ── variables and relations ─────────────────────────────────────────────────

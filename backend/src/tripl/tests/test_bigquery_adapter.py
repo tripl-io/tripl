@@ -3,7 +3,7 @@ BigQuery half of the data-source schema.
 
 Four defects, three modules:
 
-* ``_query_rows`` handed the ``_bucket`` cell through exactly as
+* the adapter handed the ``_bucket`` cell through exactly as
   ``google-cloud-bigquery`` decoded it, so a DATE time column produced a
   ``datetime.date`` bucket and a DATETIME one a naive ``datetime``. The consumers
   compare that bucket against an aware window bound and store it in a
@@ -45,7 +45,6 @@ from tripl.core.adapters.base import AggregateSpec, FieldContractExpectation
 from tripl.core.adapters.bigquery import (
     _MAX_SCHEMA_DATASETS,
     BigQueryAdapter,
-    _as_utc_bucket,
 )
 from tripl.core.adapters.errors import WarehouseCapabilityError
 from tripl.models.domain_enums import MetricAggregation
@@ -172,7 +171,7 @@ def test_a_datetime_bucket_keeps_its_time_of_day_and_gains_utc() -> None:
     """The DATETIME family: decoded by ``strptime``, so naive.
 
     The time-of-day assertion is the guard on the ``isinstance`` ORDER inside
-    ``_as_utc_bucket``: ``datetime`` is a subclass of ``date``, so testing ``date``
+    ``as_utc_bucket``: ``datetime`` is a subclass of ``date``, so testing ``date``
     first would rebuild this bucket from its date part and land it on midnight
     while still satisfying every "is it aware?" check.
     """
@@ -259,19 +258,6 @@ def test_every_bucketed_read_path_normalizes_column_zero() -> None:
     assert adapter.get_time_bucketed_breakdown_counts_multi(
         _BASE, "dt", "1h", ["event_name"], ["event_name"], [], None, _FROM, _TO
     )[2] == [(aware, "event_name", "click", 0, "click", 7)]
-
-
-def test_a_non_date_bucket_cell_is_left_alone() -> None:
-    """``_as_utc_bucket`` coerces dates and nothing else.
-
-    Several existing adapter tests drive these methods with an integer in column 0
-    (``tests/test_bigquery_nested_grouping.py`` uses ``tuple(range(offset))`` as the
-    lead), so "leave anything that is not a date untouched" is load-bearing for the
-    suite as well as for diagnosing a row layout that has shifted.
-    """
-    assert _as_utc_bucket(0) == 0
-    assert _as_utc_bucket(None) is None
-    assert _as_utc_bucket("2026-04-02") == "2026-04-02"
 
 
 def test_normalizing_an_empty_rowset_is_not_an_error() -> None:

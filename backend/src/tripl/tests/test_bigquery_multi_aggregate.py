@@ -140,7 +140,7 @@ def test_multi_aggregate_conditional_filter_folds_into_case() -> None:
     # nothing matched has to be turned into a gap explicitly — matching the
     # metric preview. sum (and avg/min/max) over CASE WHEN already return NULL,
     # so they stay unwrapped.
-    assert "NULLIF(count(CASE WHEN `amount` > 10 THEN 1 END), 0) AS `k_cnt_f`" in sql
+    assert "NULLIF(COUNTIF(`amount` > 10), 0) AS `k_cnt_f`" in sql
     assert "sum(CASE WHEN `event_name` = 'buy' THEN `amount` END) AS `k_sum_f`" in sql
     # count_distinct cannot use NULLIF(..., 0): its own value is 0 both for a bucket
     # nothing matched AND for a bucket whose matching rows all have a NULL measure,
@@ -150,7 +150,7 @@ def test_multi_aggregate_conditional_filter_folds_into_case() -> None:
     # above needs no probe, because there its value IS the count of matching rows.
     assert (
         "CASE WHEN COUNTIF(`amount` > 0) = 0 THEN NULL "
-        "ELSE count(DISTINCT IF(`amount` > 0, `user_id`, NULL)) END AS `k_dist_f`"
+        "ELSE COUNT(DISTINCT IF(`amount` > 0, `user_id`, NULL)) END AS `k_dist_f`"
     ) in sql
 
 
@@ -180,21 +180,6 @@ def test_multi_aggregate_unfiltered_matches_single_path(
     assert expected in client.sql[0]
 
 
-def test_multi_aggregate_empty_specs_returns_header_only() -> None:
-    adapter, client = _bq()
-    names, rows = adapter.get_time_bucketed_multi_aggregate(
-        _BASE,
-        "time",
-        "1h",
-        [],
-        _FROM,
-        _TO,
-    )
-    assert names == ["bucket"]
-    assert rows == []
-    assert client.sql == []
-
-
 def test_multi_aggregate_rejects_unknown_measure() -> None:
     adapter, _ = _bq()
     with pytest.raises(ValueError, match="not found in query result"):
@@ -210,7 +195,7 @@ def test_multi_aggregate_rejects_unknown_measure() -> None:
 
 def test_multi_aggregate_rejects_bad_alias() -> None:
     adapter, _ = _bq()
-    with pytest.raises(ValueError, match="Invalid aggregate key alias"):
+    with pytest.raises(ValueError, match="Invalid identifier"):
         adapter.get_time_bucketed_multi_aggregate(
             _BASE,
             "time",

@@ -18,7 +18,7 @@ import type {
   ResolutionChoice,
 } from '@/types'
 import { DiffValue } from '../DiffValue'
-import { planBranchConflictsKey } from '@/lib/queryKeys'
+import { planBranchConflictsKey, planBranchMergePreviewRootKey } from '@/lib/queryKeys'
 import { entityTypeTitle } from './branchDiffModel'
 import {
   type BulkScope,
@@ -158,9 +158,10 @@ export function ConflictList({
                 />
               ) : null}
               <div className="space-y-2">
-                {entity.fields.map((field) => (
+                {entity.fields.map((field, index) => (
                   <ConflictFieldRow
-                    key={field.field}
+                    // Same-named events are one entity here, so a field can repeat.
+                    key={`${field.field}:${index}`}
                     entity={entity}
                     field={field}
                     choice={choiceOf(entity, field)}
@@ -237,7 +238,7 @@ export function ConflictsPanel({ slug, branch }: { slug: string; branch: PlanBra
   // flight for the same field race to insert the same row, and the older
   // one's rollback could undo the newer pick.
   // A single pick's variables are one field, a batch's a list of them: both
-  // share the key prefix, so both hold their fields here and in onSettled.
+  // share the key prefix, so both hold their fields here and in refreshAfterLastSave.
   const savingFields = useMutationState({
     filters: { mutationKey: resolutionMutationKey, status: 'pending' },
     select: (mutation) => {
@@ -245,6 +246,15 @@ export function ConflictsPanel({ slug, branch }: { slug: string; branch: PlanBra
       return Array.isArray(vars) ? vars : vars ? [vars] : []
     },
   }).flat()
+  // One re-read once the last click settles, so an earlier re-read cannot
+  // land without a choice still in flight and flick it back. The choices also
+  // decide what "As merged" shows.
+  const refreshAfterLastSave = () => {
+    if (qc.isMutating({ mutationKey: resolutionMutationKey }) === 1) {
+      void qc.invalidateQueries({ queryKey: conflictsKey })
+      void qc.invalidateQueries({ queryKey: planBranchMergePreviewRootKey(slug, branch.id) })
+    }
+  }
   const resolutionMut = useMutation({
     mutationKey: resolutionMutationKey,
     // Rendered inline below, beside the choice that failed.
@@ -277,13 +287,7 @@ export function ConflictsPanel({ slug, branch }: { slug: string; branch: PlanBra
         qc.setQueryData(conflictsKey, withChoice(current, vars, context?.previous ?? null))
       }
     },
-    // One re-read once the last click settles, so an earlier re-read cannot
-    // land without a choice still in flight and flick it back.
-    onSettled: () => {
-      if (qc.isMutating({ mutationKey: resolutionMutationKey }) === 1) {
-        void qc.invalidateQueries({ queryKey: conflictsKey })
-      }
-    },
+    onSettled: refreshAfterLastSave,
   })
 
   // A "for all" action: one request for every pick, shown at the click and
@@ -317,11 +321,7 @@ export function ConflictsPanel({ slug, branch }: { slug: string; branch: PlanBra
       const current = qc.getQueryData<PlanBranchConflicts>(conflictsKey)
       if (current && context) qc.setQueryData(conflictsKey, withChoices(current, context.previous))
     },
-    onSettled: () => {
-      if (qc.isMutating({ mutationKey: resolutionMutationKey }) === 1) {
-        void qc.invalidateQueries({ queryKey: conflictsKey })
-      }
-    },
+    onSettled: refreshAfterLastSave,
   })
 
   if (!open) return null
@@ -366,9 +366,9 @@ export function ConflictsPanel({ slug, branch }: { slug: string; branch: PlanBra
         {refreshFailed}
         <p className="text-caption text-fg-tertiary">
           Main and this branch both changed these since the branch was opened. Pick the value to
-          keep for each, or for a whole entity at once; Update from main brings the rest of main
-          in with your choices. Catalog position is never asked about: where both moved an item,
-          main’s place stands.
+          keep for each, or for a whole entity at once. The merge lands your choices; Update from
+          main brings them into this branch first, with the rest of main. Catalog position is
+          never asked about: where both moved an item, main’s place stands.
         </p>
         <ConflictList
           entities={conflicts.entities}

@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from tripl.core.adapters import bigquery, clickhouse
+from tripl.core.adapters import bigquery, clickhouse, dialect_sql_adapter
 from tripl.core.adapters.clickhouse import ClickHouseAdapter
 
 _SQL_NAMES = {"sql", "path_sql", "sample_sql", "base_query"}
@@ -25,7 +25,11 @@ def _names_in(node: ast.AST) -> set[str]:
     return {child.id for child in ast.walk(node) if isinstance(child, ast.Name)}
 
 
-@pytest.mark.parametrize("module", [clickhouse, bigquery], ids=["clickhouse", "bigquery"])
+@pytest.mark.parametrize(
+    "module",
+    [clickhouse, bigquery, dialect_sql_adapter],
+    ids=["clickhouse", "bigquery", "dialect_sql_adapter"],
+)
 def test_no_info_or_warning_log_carries_a_statement(module: object) -> None:
     source = Path(module.__file__).read_text()  # type: ignore[attr-defined]
     offenders: list[int] = []
@@ -58,7 +62,7 @@ def test_clickhouse_preview_does_not_put_an_embedded_secret_in_info_logs(
 ) -> None:
     adapter = object.__new__(ClickHouseAdapter)
     adapter._client = _Client()  # type: ignore[assignment]
-    caplog.set_level(logging.INFO, logger="tripl.core.adapters.clickhouse")
+    caplog.set_level(logging.INFO, logger="tripl.core.adapters")
 
     adapter.get_preview_rows(
         "SELECT * FROM s3('https://b/x.parquet', 'AKIAEXAMPLE', 'SECRETKEY')", 5

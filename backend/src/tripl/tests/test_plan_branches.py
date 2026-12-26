@@ -1286,7 +1286,9 @@ async def test_parent_delete_conflicts_with_main_child_addition(client: AsyncCli
 
     merged = await _approve_and_merge(client, slug, branch_id)
     assert merged.status_code == 409
-    assert merged.json()["detail"]["conflicts"] == [{"entity_type": "event_type", "name": "track"}]
+    assert merged.json()["detail"]["unresolved_field_conflicts"] == [
+        {"entity_type": "event_type", "name": "track", "field": "@presence"}
+    ]
 
 
 @pytest.mark.asyncio
@@ -1342,8 +1344,9 @@ async def test_field_delete_conflicts_with_main_dependent_value(client: AsyncCli
 
     merged = await _approve_and_merge(client, slug, branch_id)
     assert merged.status_code == 409
-    assert {tuple(conflict.values()) for conflict in merged.json()["detail"]["conflicts"]} >= {
-        ("field_definition", "track.name")
+    unresolved = merged.json()["detail"]["unresolved_field_conflicts"]
+    assert {tuple(conflict.values()) for conflict in unresolved} >= {
+        ("field_definition", "track.name", "@presence")
     }
 
 
@@ -1413,8 +1416,9 @@ async def test_field_delete_conflicts_with_main_dependent_relation(client: Async
 
     merged = await _approve_and_merge(client, slug, branch_id)
     assert merged.status_code == 409
-    assert {tuple(conflict.values()) for conflict in merged.json()["detail"]["conflicts"]} >= {
-        ("field_definition", "track.name")
+    unresolved = merged.json()["detail"]["unresolved_field_conflicts"]
+    assert {tuple(conflict.values()) for conflict in unresolved} >= {
+        ("field_definition", "track.name", "@presence")
     }
 
 
@@ -1460,8 +1464,9 @@ async def test_meta_field_delete_conflicts_with_main_dependent_value(client: Asy
 
     merged = await _approve_and_merge(client, slug, branch_id)
     assert merged.status_code == 409
-    assert {tuple(conflict.values()) for conflict in merged.json()["detail"]["conflicts"]} >= {
-        ("meta_field", "team")
+    unresolved = merged.json()["detail"]["unresolved_field_conflicts"]
+    assert {tuple(conflict.values()) for conflict in unresolved} >= {
+        ("meta_field", "team", "@presence")
     }
 
 

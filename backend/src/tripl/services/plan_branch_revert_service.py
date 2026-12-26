@@ -32,10 +32,11 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Iterable
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import and_, delete, or_, select
+from sqlalchemy import Select, and_, delete, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -49,7 +50,6 @@ from tripl.models.event_type_relation import EventTypeRelation
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.meta_field_definition import MetaFieldDefinition
 from tripl.models.plan_branch import BranchKind, BranchStatus, PlanBranch
-from tripl.models.plan_revision import PlanRevision
 from tripl.models.project import Project
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import (
@@ -65,13 +65,13 @@ from tripl.services._event_reference_cleanup import (
     drop_dangling_event_type_references,
 )
 from tripl.services._plan_branch_locks import hold_branch_for_plan_write
+from tripl.services._plan_branch_sides import read_base
 from tripl.services.plan_entity_columns import (
     COLUMNS,
     columns_from_snapshot,
     required_key,
     value_from_snapshot,
 )
-from tripl.services.plan_revision_service import with_snapshot_defaults
 from tripl.services.project_lookup import resolve_project
 from tripl.services.variable_service import rewrite_variable_token_references
 
@@ -81,6 +81,40 @@ logger = logging.getLogger(__name__)
 def _relation_name(source_et: str, source_field: str, target_et: str, target_field: str) -> str:
     """The diff's name for a relation — mirrors compute_plan_diff_entries."""
     return f"{source_et}.{source_field} → {target_et}.{target_field}"
+
+
+# What reverting an event reads and rewrites, loaded up front.
+_EVENT_LOADS = (
+    selectinload(Event.field_values),
+    selectinload(Event.meta_values),
+    selectinload(Event.tags),
+)
+
+
+def _relation_query(project_id: uuid.UUID, branch_id: uuid.UUID) -> Select[EventTypeRelation]:
+    """The branch's relations, with what ``_name_of`` reads loaded."""
+    return (
+        select(EventTypeRelation)
+        .where(
+            EventTypeRelation.project_id == project_id,
+            EventTypeRelation.branch_id == branch_id,
+        )
+        .options(
+            selectinload(EventTypeRelation.source_event_type),
+            selectinload(EventTypeRelation.target_event_type),
+            selectinload(EventTypeRelation.source_field),
+            selectinload(EventTypeRelation.target_field),
+        )
+    )
+
+
+def _name_of(relation: EventTypeRelation) -> str:
+    return _relation_name(
+        relation.source_event_type.name,
+        relation.source_field.name,
+        relation.target_event_type.name,
+        relation.target_field.name,
+    )
 
 
 def _one(rows: list[Any], data: BranchRevertRequest) -> Any:
@@ -133,21 +167,12 @@ async def base_payload_for(session: AsyncSession, branch: PlanBranch) -> dict[st
     to — their diff is computed against current main, which is a moving target,
     so reverting against it could silently pull in main-side edits.
 
-    Upgraded through ``with_snapshot_defaults``, as ``compute_plan_diff_entries``
-    and the merge both upgrade it. A base taken before a key joined v2 has no
-    such key — an event's ``title`` before 2026-09-08 — and the diff reads that
-    absence as the default, so it shows a titled branch event as ``'' → 'Tap on
-    a model card'``. The revert has to put back the same ``''``. Reading the raw
-    payload put back ``None`` instead: a NOT NULL violation on ``events.title``
-    that the handler in ``revert_change`` reported as a name clash, on every
-    try.
+    ``read_base`` fills the defaults the diff fills. Restored raw, a key the
+    base predates would go back as ``None`` where the diff showed its default —
+    a NOT NULL violation on ``events.title``.
     """
-    revision = (
-        await session.get(PlanRevision, branch.base_revision_id)
-        if branch.base_revision_id is not None
-        else None
-    )
-    if revision is None:
+    base = await read_base(session, branch)
+    if base is None:
         raise HTTPException(
             status_code=409,
             detail=(
@@ -155,7 +180,7 @@ async def base_payload_for(session: AsyncSession, branch: PlanBranch) -> dict[st
                 "Recreate it from current main."
             ),
         )
-    return with_snapshot_defaults(revision.payload or {})
+    return base
 
 
 def find_diff_entry(diff: PlanBranchDiff, data: BranchRevertRequest) -> PlanDiffEntry:
@@ -311,39 +336,8 @@ async def _find_entity(
     if data.entity_id is not None and data.entity_type in ("event", "relation"):
         return await _entity_by_id(session, project_id, branch_id, data)
     if data.entity_type == "relation":
-        relations = (
-            (
-                await session.execute(
-                    select(EventTypeRelation)
-                    .where(
-                        EventTypeRelation.project_id == project_id,
-                        EventTypeRelation.branch_id == branch_id,
-                    )
-                    .options(
-                        selectinload(EventTypeRelation.source_event_type),
-                        selectinload(EventTypeRelation.target_event_type),
-                        selectinload(EventTypeRelation.source_field),
-                        selectinload(EventTypeRelation.target_field),
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-        return _one(
-            [
-                relation
-                for relation in relations
-                if _relation_name(
-                    relation.source_event_type.name,
-                    relation.source_field.name,
-                    relation.target_event_type.name,
-                    relation.target_field.name,
-                )
-                == data.name
-            ],
-            data,
-        )
+        relations = (await session.execute(_relation_query(project_id, branch_id))).scalars()
+        return _one([relation for relation in relations if _name_of(relation) == data.name], data)
 
     if data.entity_type == "event_type":
         query: Any = select(EventType).where(
@@ -372,11 +366,7 @@ async def _find_entity(
                 Event.name == data.name,
                 EventType.name == data.parent,
             )
-            .options(
-                selectinload(Event.field_values),
-                selectinload(Event.meta_values),
-                selectinload(Event.tags),
-            )
+            .options(*_EVENT_LOADS)
         )
     elif data.entity_type == "variable":
         query = select(Variable).where(
@@ -407,20 +397,7 @@ async def _entity_by_id(
         raise HTTPException(status_code=404, detail="Entity not found on this branch") from None
     query: Any
     if data.entity_type == "relation":
-        query = (
-            select(EventTypeRelation)
-            .where(
-                EventTypeRelation.id == entity_id,
-                EventTypeRelation.project_id == project_id,
-                EventTypeRelation.branch_id == branch_id,
-            )
-            .options(
-                selectinload(EventTypeRelation.source_event_type),
-                selectinload(EventTypeRelation.target_event_type),
-                selectinload(EventTypeRelation.source_field),
-                selectinload(EventTypeRelation.target_field),
-            )
-        )
+        query = _relation_query(project_id, branch_id).where(EventTypeRelation.id == entity_id)
     else:
         query = (
             select(Event)
@@ -429,11 +406,7 @@ async def _entity_by_id(
                 Event.project_id == project_id,
                 Event.branch_id == branch_id,
             )
-            .options(
-                selectinload(Event.field_values),
-                selectinload(Event.meta_values),
-                selectinload(Event.tags),
-            )
+            .options(*_EVENT_LOADS)
         )
     entity = (await session.execute(query)).scalar_one_or_none()
     if entity is None:
@@ -472,36 +445,16 @@ async def _origins_on_branch(
         return frozenset(str(origin) for row_id, origin in rows if row_id != exclude_id)
     if data.entity_type == "relation":
         relations = (
-            (
-                await session.execute(
-                    select(EventTypeRelation)
-                    .where(
-                        EventTypeRelation.project_id == project_id,
-                        EventTypeRelation.branch_id == branch_id,
-                        EventTypeRelation.origin_id.is_not(None),
-                    )
-                    .options(
-                        selectinload(EventTypeRelation.source_event_type),
-                        selectinload(EventTypeRelation.target_event_type),
-                        selectinload(EventTypeRelation.source_field),
-                        selectinload(EventTypeRelation.target_field),
-                    )
+            await session.execute(
+                _relation_query(project_id, branch_id).where(
+                    EventTypeRelation.origin_id.is_not(None)
                 )
             )
-            .scalars()
-            .all()
-        )
+        ).scalars()
         return frozenset(
             str(relation.origin_id)
             for relation in relations
-            if relation.id != exclude_id
-            and _relation_name(
-                relation.source_event_type.name,
-                relation.source_field.name,
-                relation.target_event_type.name,
-                relation.target_field.name,
-            )
-            == data.name
+            if relation.id != exclude_id and _name_of(relation) == data.name
         )
     return frozenset()
 
@@ -913,18 +866,24 @@ async def _row_renamed_from(
     return rows[0]
 
 
-async def _recreate_entity(
+async def recreate_from_snapshot(
     session: AsyncSession,
+    *,
     project_id: uuid.UUID,
     branch_id: uuid.UUID,
-    data: BranchRevertRequest,
-    base_item: dict[str, Any],
-    base_payload: dict[str, Any],
+    entity_type: str,
+    item: dict[str, Any],
+    payload: dict[str, Any],
+    parent: str | None = None,
 ) -> Any:
-    """Put back an entity the branch deleted, from its state in the base snapshot.
+    """Build snapshot ``item`` on the branch and return the new row.
 
-    Reached once ``_row_renamed_from`` has declined to call the removal a
-    rename, and it declines in two different shapes. Either it LOOKED and found
+    ``payload`` is the snapshot ``item`` comes from: the base for a revert,
+    main's or another branch's for an update or a transfer. ``parent`` is the
+    event type of a field definition, which its item does not name.
+
+    The revert gets here once ``_row_renamed_from`` has declined to call the
+    removal a rename, and it declines in two shapes. Either it LOOKED and found
     no branch row still carrying the base row's scan identity, in which case the
     insert below is a genuine rebuild rather than a duplicate of a renamed row;
     or the base row carried no ``source_name`` to look for, in
@@ -955,40 +914,40 @@ async def _recreate_entity(
     column default falls back to that default, which is also what the diff
     assumes for an older base.
     """
-    if data.entity_type == "event_type":
+    if entity_type == "event_type":
         event_type_row = EventType(
             id=uuid.uuid4(),
             project_id=project_id,
             branch_id=branch_id,
-            **columns_from_snapshot("event_type", base_item),
+            **columns_from_snapshot("event_type", item),
         )
         session.add(event_type_row)
         return event_type_row
 
-    if data.entity_type == "field_definition":
-        event_type = await _event_type_by_name(session, project_id, branch_id, str(data.parent))
+    if entity_type == "field_definition":
+        event_type = await _event_type_by_name(session, project_id, branch_id, str(parent))
         field_row = FieldDefinition(
             id=uuid.uuid4(),
             event_type_id=event_type.id,
-            **columns_from_snapshot("field_definition", base_item),
+            **columns_from_snapshot("field_definition", item),
         )
         session.add(field_row)
         return field_row
 
-    if data.entity_type == "event":
+    if entity_type == "event":
         event_type = await _event_type_by_name(
-            session, project_id, branch_id, required_key(base_item, "event_type_name")
+            session, project_id, branch_id, required_key(item, "event_type_name")
         )
         event = Event(
             id=uuid.uuid4(),
             project_id=project_id,
             branch_id=branch_id,
             event_type_id=event_type.id,
-            **columns_from_snapshot("event", base_item),
+            **columns_from_snapshot("event", item),
             # Linked back to the main row it stands for, so the diff and the
             # merge pair the rebuilt row with that row again rather than with
             # whichever namesake the key finds.
-            origin_id=_origin_of(base_item),
+            origin_id=_origin_of(item),
         )
         session.add(event)
         await session.flush()
@@ -997,44 +956,41 @@ async def _recreate_entity(
             project_id,
             branch_id,
             event,
-            base_item,
-            base_payload,
-            data,
+            item,
+            payload,
             by_hand="Recreate the event by hand instead.",
         )
         for field in ("field_values", "meta_values", "tags"):
-            await _restore_event_children(session, project_id, branch_id, event, base_item, field)
+            await _restore_event_children(session, project_id, branch_id, event, item, field)
         return event
 
-    if data.entity_type == "variable":
+    if entity_type == "variable":
         variable = Variable(
             id=uuid.uuid4(),
             project_id=project_id,
             branch_id=branch_id,
-            **columns_from_snapshot("variable", base_item),
+            **columns_from_snapshot("variable", item),
         )
         session.add(variable)
         await session.flush()
-        await _restore_variable_overrides(
-            session, project_id, branch_id, variable, base_item, base_payload
-        )
+        await _restore_variable_overrides(session, project_id, branch_id, variable, item, payload)
         return variable
 
-    if data.entity_type == "meta_field":
+    if entity_type == "meta_field":
         meta_row = MetaFieldDefinition(
             id=uuid.uuid4(),
             project_id=project_id,
             branch_id=branch_id,
-            **columns_from_snapshot("meta_field", base_item),
+            **columns_from_snapshot("meta_field", item),
         )
         session.add(meta_row)
         return meta_row
 
     source_et = await _event_type_by_name(
-        session, project_id, branch_id, required_key(base_item, "source_event_type_name")
+        session, project_id, branch_id, required_key(item, "source_event_type_name")
     )
     target_et = await _event_type_by_name(
-        session, project_id, branch_id, required_key(base_item, "target_event_type_name")
+        session, project_id, branch_id, required_key(item, "target_event_type_name")
     )
     fields = (
         (
@@ -1048,8 +1004,8 @@ async def _recreate_entity(
         .all()
     )
     field_by_key = {(fd.event_type_id, fd.name): fd for fd in fields}
-    source_field = field_by_key.get((source_et.id, required_key(base_item, "source_field_name")))
-    target_field = field_by_key.get((target_et.id, required_key(base_item, "target_field_name")))
+    source_field = field_by_key.get((source_et.id, required_key(item, "source_field_name")))
+    target_field = field_by_key.get((target_et.id, required_key(item, "target_field_name")))
     if source_field is None or target_field is None:
         raise HTTPException(
             status_code=409,
@@ -1065,37 +1021,37 @@ async def _recreate_entity(
         target_event_type_id=target_et.id,
         source_field_id=source_field.id,
         target_field_id=target_field.id,
-        **columns_from_snapshot("relation", base_item),
-        origin_id=_origin_of(base_item),
+        **columns_from_snapshot("relation", item),
+        origin_id=_origin_of(item),
     )
     session.add(relation)
     return relation
 
 
-async def _restore_field(
+async def _write_field(
     session: AsyncSession,
     project_id: uuid.UUID,
     branch_id: uuid.UUID,
+    entity_type: str,
     entity: Any,
-    base_item: dict[str, Any],
-    base_payload: dict[str, Any],
-    data: BranchRevertRequest,
+    item: dict[str, Any],
+    payload: dict[str, Any],
     field: str,
 ) -> None:
-    columns = COLUMNS[data.entity_type]
-    if data.entity_type == "variable" and field in ("variable_type", "json_schema"):
+    columns = COLUMNS[entity_type]
+    if entity_type == "variable" and field in ("variable_type", "json_schema"):
         # One type in two columns: writing either half writes both, since the
         # snapshot's pair agreed and a mixed pair need not. "Update from main"
         # reaches this through ``variable_type``, the key its three-way
         # comparison folds the schema into.
         for name in ("variable_type", "json_schema"):
-            setattr(entity, name, value_from_snapshot(columns[name], base_item))
+            setattr(entity, name, value_from_snapshot(columns[name], item))
         return
     if field in columns:
-        setattr(entity, field, value_from_snapshot(columns[field], base_item))
+        setattr(entity, field, value_from_snapshot(columns[field], item))
         return
 
-    if data.entity_type == "event":
+    if entity_type == "event":
         # No ``event_type_name`` arm, and none is missing. The diff keys events
         # by (event_type_name, name), so an event under another type is a
         # removal plus an addition and never a changed field. Nothing moves an
@@ -1107,25 +1063,45 @@ async def _restore_field(
                 project_id,
                 branch_id,
                 entity,
-                base_item,
-                base_payload,
-                data,
+                item,
+                payload,
                 by_hand="Set the successor by hand, then revert the rest.",
             )
             return
         if field in ("field_values", "meta_values", "tags"):
-            await _restore_event_children(session, project_id, branch_id, entity, base_item, field)
+            await _restore_event_children(session, project_id, branch_id, entity, item, field)
             return
 
-    if data.entity_type == "variable" and field == "event_value_overrides":
-        await _restore_variable_overrides(
-            session, project_id, branch_id, entity, base_item, base_payload
-        )
+    if entity_type == "variable" and field == "event_value_overrides":
+        await _restore_variable_overrides(session, project_id, branch_id, entity, item, payload)
         return
 
     # Photos are the known gap: their bytes live in object storage, so putting a
     # deleted one back is not a plan-snapshot write.
     raise HTTPException(status_code=400, detail=f"Reverting '{field}' is not supported")
+
+
+async def write_snapshot_fields(
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    entity_type: str,
+    entity: Any,
+    item: dict[str, Any],
+    payload: dict[str, Any],
+    fields: Iterable[str],
+) -> None:
+    """Write ``fields`` of snapshot ``item`` onto the branch row ``entity``.
+
+    ``payload`` is the snapshot ``item`` comes from, read for the lookups a
+    field needs (a successor's key, an override's event). Photos are refused:
+    their storage keys are redacted from a snapshot.
+    """
+    for field in fields:
+        await _write_field(
+            session, project_id, branch_id, entity_type, entity, item, payload, field
+        )
 
 
 async def apply_revert_entry(
@@ -1192,7 +1168,15 @@ async def apply_revert_entry(
                 )
             renamed.name = data.name
             return
-        await _recreate_entity(session, project_id, branch_id, data, base_item, base_payload)
+        await recreate_from_snapshot(
+            session,
+            project_id=project_id,
+            branch_id=branch_id,
+            entity_type=data.entity_type,
+            item=base_item,
+            payload=base_payload,
+            parent=data.parent,
+        )
         return
 
     if entry.kind == "added":
@@ -1225,10 +1209,16 @@ async def apply_revert_entry(
             session, project_id, branch_id, data, exclude_id=entity.id
         ),
     )
-    for field in fields:
-        await _restore_field(
-            session, project_id, branch_id, entity, base_item, base_payload, data, field
-        )
+    await write_snapshot_fields(
+        session,
+        project_id=project_id,
+        branch_id=branch_id,
+        entity_type=data.entity_type,
+        entity=entity,
+        item=base_item,
+        payload=base_payload,
+        fields=fields,
+    )
 
 
 async def revert_change(
@@ -1296,7 +1286,6 @@ async def _restore_successor(
     event: Event,
     base_item: dict[str, Any],
     base_payload: dict[str, Any],
-    data: BranchRevertRequest,
     *,
     by_hand: str,
 ) -> None:
@@ -1315,7 +1304,7 @@ async def _restore_successor(
     (review2#18).
     """
     dotted = base_item.get("superseded_by")
-    if dotted and _base_successor_count(base_payload, data, dotted) > 1:
+    if dotted and _base_successor_count(base_payload, base_item, dotted) > 1:
         raise HTTPException(
             status_code=409,
             detail=(
@@ -1330,7 +1319,7 @@ async def _restore_successor(
 
 
 def _base_successor_count(
-    base_payload: dict[str, Any], data: BranchRevertRequest, dotted: str
+    base_payload: dict[str, Any], base_item: dict[str, Any], dotted: str
 ) -> int:
     """How many events in the BASE snapshot spell *dotted*, the reverted one aside.
 
@@ -1357,11 +1346,12 @@ def _base_successor_count(
     refuses it). It is found by its own key, which ``_base_item`` has already
     proven unique in the base.
     """
+    own_key = (base_item.get("event_type_name"), base_item.get("name"))
     return sum(
         1
         for item in base_payload.get("events", [])
         if f"{item.get('event_type_name', '')}.{item.get('name', '')}" == dotted
-        and (item.get("event_type_name"), item.get("name")) != (data.parent, data.name)
+        and (item.get("event_type_name"), item.get("name")) != own_key
     )
 
 
@@ -1439,66 +1429,6 @@ async def _event_id_by_dotted_key(
             ),
         )
     return matches[0] if matches else None
-
-
-# --- snapshot writers shared with "Update from main" -------------------
-#
-# The revert writes ONE snapshot item's state onto a branch row: the base's.
-# "Update from main" writes main's items onto branch rows, and every rule the
-# revert learned applies unchanged — values and overrides by name, a successor
-# by natural key, a rebuilt event or relation linked to the main row it stands
-# for. These wrappers expose that machinery without the diff-entry addressing
-# the revert endpoint needs; they change nothing about how the revert behaves.
-
-
-def _request_for(entity_type: str, item: dict[str, Any], parent: str | None) -> BranchRevertRequest:
-    return BranchRevertRequest(
-        entity_type=entity_type,
-        name=str(item.get("name") or ""),
-        parent=parent,
-    )
-
-
-async def write_snapshot_fields(
-    session: AsyncSession,
-    *,
-    project_id: uuid.UUID,
-    branch_id: uuid.UUID,
-    entity_type: str,
-    entity: Any,
-    item: dict[str, Any],
-    payload: dict[str, Any],
-    fields: tuple[str, ...] | list[str],
-    parent: str | None = None,
-) -> None:
-    """Write ``fields`` of snapshot ``item`` onto the branch row ``entity``.
-
-    ``payload`` is the snapshot ``item`` comes from, read for the lookups the
-    revert reads its base for (a successor's key, an override's event). Photos
-    are not a snapshot write — their storage keys are redacted — so asking for
-    them is a programming error.
-    """
-    data = _request_for(entity_type, item, parent)
-    for field in fields:
-        if field == "photos":
-            raise ValueError("photos are copied row by row, not written from a snapshot")
-        await _restore_field(session, project_id, branch_id, entity, item, payload, data, field)
-
-
-async def recreate_from_snapshot(
-    session: AsyncSession,
-    *,
-    project_id: uuid.UUID,
-    branch_id: uuid.UUID,
-    entity_type: str,
-    item: dict[str, Any],
-    payload: dict[str, Any],
-    parent: str | None = None,
-) -> Any:
-    """Build snapshot ``item`` on the branch and return the new row."""
-    return await _recreate_entity(
-        session, project_id, branch_id, _request_for(entity_type, item, parent), item, payload
-    )
 
 
 async def row_renamed_from(

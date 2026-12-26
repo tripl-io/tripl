@@ -101,7 +101,6 @@ async def test_the_arms_run_in_order_each_handed_what_the_earlier_ones_left(
         main_branch_id,
         branch_id,
     )
-    assert ctx.resolutions == {}
     assert ctx.base_payload == {}
     assert ctx.branch_origins_complete is True
     assert ctx.branch_snapshot_payload is snapshot

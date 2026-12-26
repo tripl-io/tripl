@@ -4,10 +4,8 @@ A plan branch is a copy of main taken when it opened, so code generated from
 it as it stands lacks what main gained since. With ``merge_with_main`` the
 export reads the branch merged into main as main is now, the plan
 ``POST /plan/validate`` judges with the same parameter, and says what it did in
-``merged_with_main``. The merged plan exists only as a snapshot, so the columns
-the live export reads from rows (display names, descriptions, field order,
-the naming rule) are read from it, and the one it lacks (``created_at``, the
-tie-break between rows at one ``order``) is taken from main's rows.
+``merged_with_main``. The merged plan exists only as a snapshot, which one reader
+turns into an export the way it does the live rows.
 
 Every name here is synthetic.
 """
@@ -130,92 +128,72 @@ async def test_an_unchanged_branch_exports_exactly_what_main_does(client: AsyncC
 
 
 @pytest.mark.asyncio
-async def test_rows_tied_on_order_keep_mains_order(client: AsyncClient) -> None:
-    """``created_at`` is not in a snapshot: it is taken from main's rows.
+async def test_rows_tied_on_order_go_by_name_on_main_and_merged(client: AsyncClient) -> None:
+    """Names decide, not ages: a snapshot holds no ``created_at`` to list rows by.
 
-    Two event types at one ``order``, the later-named created first: main
-    lists them by creation, and so must the merged export, or its plan_hash
-    would differ from main's for the same content.
+    Rows are created in the reverse of their names' order, the branch adds a
+    type and an event of its own in the middle, and two events share a name.
     """
     s = await seed_validation_plan(client, "pxm-order")
     base = f"/api/v1/projects/{s.slug}/event-types"
     for name in ("zz_first", "aa_second"):
         created = await client.post(base, json={"name": name, "display_name": name})
         assert created.status_code == 201, created.text
-    _project_id, main_id = await _ids(s.slug)
-    async with TestSessionLocal() as session, session.begin():
-        for name, day in (("se", 1), ("zz_first", 2), ("aa_second", 3)):
-            row = await session.scalar(
-                select(EventType).where(EventType.branch_id == main_id, EventType.name == name)
-            )
-            assert row is not None
-            row.order = 0
-            row.created_at = datetime(2026, 1, day, tzinfo=UTC)
-        for day, event_id in enumerate(s.events.values(), start=1):
-            event = await session.get(Event, event_id)
-            assert event is not None
-            event.order = 0
-            # Ids, the next tie-break, would order them another way.
-            event.created_at = datetime(2026, 2, 4 - day, tzinfo=UTC)
-    branch_id = await _branch(client, s.slug)
-
-    main = await _export(client, s.slug, merged=False)
-    merged = await _export(client, s.slug, branch_id)
-    assert [et["name"] for et in main["event_types"]] == ["se", "zz_first", "aa_second"]
-    assert [et["name"] for et in merged["event_types"]] == ["se", "zz_first", "aa_second"]
-    assert _events(main) == list(reversed(s.events))
-    assert _events(merged) == _events(main)
-    assert merged["plan_hash"] == main["plan_hash"]
-
-
-@pytest.mark.asyncio
-async def test_rows_only_the_branch_holds_sort_after_mains_at_one_order(
-    client: AsyncClient,
-) -> None:
-    """A row main does not hold yet has no main ``created_at``: it goes after main's.
-
-    The branch's own type is named to sort first and its event is the newest
-    row, so neither a name nor its own ``created_at`` would place it last.
-    """
-    s = await seed_validation_plan(client, "pxm-new-rows")
-    base = f"/api/v1/projects/{s.slug}/event-types"
-    created = await client.post(base, json={"name": "zz_main", "display_name": "zz_main"})
-    assert created.status_code == 201, created.text
     project_id, main_id = await _ids(s.slug)
+    twins = [await _add_event(project_id, main_id, f"twin:{n}:x") for n in range(4)]
     async with TestSessionLocal() as session, session.begin():
-        for name, day in (("se", 1), ("zz_main", 2)):
+        for name, day in (("zz_first", 1), ("se", 2), ("aa_second", 3)):
             row = await session.scalar(
                 select(EventType).where(EventType.branch_id == main_id, EventType.name == name)
             )
             assert row is not None
             row.order = 0
             row.created_at = datetime(2026, 1, day, tzinfo=UTC)
-        for day, event_id in enumerate(s.events.values(), start=1):
+        for event_id in twins:
             event = await session.get(Event, event_id)
             assert event is not None
+            event.name = "twin"
+        events = await session.scalars(
+            select(Event).where(Event.branch_id == main_id).order_by(Event.name.desc())
+        )
+        for day, event in enumerate(events, start=1):
             event.order = 0
             event.created_at = datetime(2026, 2, day, tzinfo=UTC)
     branch_id = await _branch(client, s.slug)
+
+    main = await _export(client, s.slug, merged=False)
+    as_is = await _export(client, s.slug, branch_id, merged=False)
+    merged = await _export(client, s.slug, branch_id)
+    assert [et["name"] for et in main["event_types"]] == ["aa_second", "se", "zz_first"]
+    (se,) = [et for et in main["event_types"] if et["name"] == "se"]
+    names = [ev["name"] for ev in se["events"]]
+    assert names == sorted(names) and names.count("twin") == len(twins)
+    for other in (as_is, merged):
+        assert _events(other) == _events(main)
+        assert other["plan_hash"] == main["plan_hash"]
+
     added = await client.post(
-        base, params={"branch": str(branch_id)}, json={"name": "aa_branch", "display_name": "x"}
+        base, params={"branch": str(branch_id)}, json={"name": "mm_branch", "display_name": "x"}
     )
     assert added.status_code == 201, added.text
-    added_event = await _add_event(project_id, branch_id, "shop:cart:open")
+    added_event = await _add_event(project_id, branch_id, "mm:branch:x")
     async with TestSessionLocal() as session, session.begin():
-        row = await session.scalar(
-            select(EventType).where(EventType.branch_id == branch_id, EventType.name == "aa_branch")
-        )
+        for row in await session.scalars(select(EventType).where(EventType.branch_id == branch_id)):
+            row.order = 0
         event = await session.get(Event, added_event)
-        assert row is not None and event is not None
-        row.order = 0
+        assert event is not None
         event.order = 0
-        # Older than every main row: only "not on main yet" puts it last.
-        row.created_at = event.created_at = datetime(2025, 1, 1, tzinfo=UTC)
-
     merged = await _export(client, s.slug, branch_id)
     assert merged["merged_with_main"]["used"] is True
-    assert [et["name"] for et in merged["event_types"]] == ["se", "zz_main", "aa_branch"]
-    assert _events(merged) == [*s.events, "shop:cart:open"]
+    assert [et["name"] for et in merged["event_types"]] == [
+        "aa_second",
+        "mm_branch",
+        "se",
+        "zz_first",
+    ]
+    (se,) = [et for et in merged["event_types"] if et["name"] == "se"]
+    names = [ev["name"] for ev in se["events"]]
+    assert names == sorted(names) and "mm:branch:x" in names
 
 
 @pytest.mark.asyncio

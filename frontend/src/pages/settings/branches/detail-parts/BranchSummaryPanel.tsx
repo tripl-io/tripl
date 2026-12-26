@@ -333,7 +333,7 @@ export function BranchSummaryPanel({
               </a>
             ) : note.kind === 'blocked' ? (
               <span>
-                Main changed entities this branch also changes. Update from main to bring them in
+                Some of main’s changes clash with this branch. Update from main to bring them in
                 before merging.
               </span>
             ) : note.kind === 'legacy' ? (

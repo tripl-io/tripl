@@ -37,10 +37,8 @@ from tripl.services.plan_branch_conflicts import (
     conflicts_response,
     detect_field_conflicts,
     main_keeps,
-    merge_blocked_by,
-    merge_blocking_conflicts,
 )
-from tripl.tests._branch_conflicts import _event, _sides
+from tripl.tests._branch_conflicts import _event, _refused, _sides
 from tripl.tests._branch_update import (
     EVENT,
     _approve_and_merge,
@@ -113,8 +111,7 @@ def test_both_sides_reordering_is_no_conflict_and_main_wins(entity_type: str) ->
     rows = detect_field_conflicts(base, main, branch, origins_complete=True)
 
     assert [row for row in rows if row["field"] == "order"] == []
-    assert merge_blocked_by(base, main, branch, origins_complete=True) is False
-    assert merge_blocking_conflicts(base, main, branch, origins_complete=True) == []
+    assert _refused(base, main, branch) == []
     # "Update from main" copies main's position onto the branch.
     plan = plan_three_way(base, main, branch, origins_complete=True)
     assert plan.unresolved == []
@@ -210,7 +207,7 @@ def test_twins_differing_only_in_order_are_one_event_in_main_s_place() -> None:
     branch["events"].append(_event("b-ev-2", "signup", order=10))
 
     assert detect_field_conflicts(base, main, branch, origins_complete=True) == []
-    assert merge_blocked_by(base, main, branch, origins_complete=True) is False
+    assert _refused(base, main, branch) == []
     plan = plan_three_way(base, main, branch, origins_complete=True)
     assert _order_writes(plan, "event") == [20]
 
@@ -223,7 +220,7 @@ def test_a_one_sided_move_still_lands() -> None:
     # has nothing to refuse.
     plan = plan_three_way(base, main, branch, origins_complete=True)
     assert _order_writes(plan, "event") == []
-    assert merge_blocking_conflicts(base, main, branch, origins_complete=True) == []
+    assert _refused(base, main, branch) == []
 
     # Main only: the update brings main's, and it counts as main's change.
     base, main, branch = _sides()
@@ -242,7 +239,7 @@ def test_a_reorder_against_a_deletion_still_asks() -> None:
     rows = detect_field_conflicts(base, main, branch, origins_complete=True)
 
     assert [(row["name"], row["field"]) for row in rows] == [("track.purchase", PRESENCE_FIELD)]
-    assert merge_blocked_by(base, main, branch, origins_complete=True) is True
+    assert _refused(base, main, branch)
 
 
 # --- the merge and the update (database) ---------------------------------------

@@ -51,7 +51,6 @@ from tripl.core.adapters.postgres import _FINITE_NUMBER_RE, PostgresAdapter
 from tripl.core.adapters.snowflake import SnowflakeAdapter
 from tripl.core.adapters.snowflake_sql import Params as SnowflakeParams
 from tripl.core.adapters.trino import TrinoAdapter
-from tripl.core.adapters.trino_sql import LiteralParams
 from tripl.core.bucketing import stored_bucket
 from tripl.models.domain_enums import MetricAggregation as MA
 from tripl.models.fact_table import FactTable
@@ -401,13 +400,13 @@ def test_every_sql_engine_records_a_refused_regex() -> None:
     postgres = object.__new__(PostgresAdapter)
     postgres._allowed_columns = {"sku"}
     postgres._contract_regex_support = {expectation.regex: False}  # type: ignore[dict-item]
-    assert postgres._contract_bad_condition(expectation) is None
+    assert postgres._contract_bad_condition(expectation, postgres._new_params()) is None
     assert postgres.take_skipped_field_contracts() == [expectation]
 
     clickhouse = object.__new__(ClickHouseAdapter)
     clickhouse._allowed_columns = {"sku"}
     clickhouse._contract_regex_support = {expectation.regex: False}  # type: ignore[dict-item]
-    assert clickhouse._contract_aggregates(expectation) is None
+    assert clickhouse._contract_bad_condition(expectation, clickhouse._new_params()) is None
     assert clickhouse.take_skipped_field_contracts() == [expectation]
 
     bigquery = object.__new__(BigQueryAdapter)
@@ -416,7 +415,7 @@ def test_every_sql_engine_records_a_refused_regex() -> None:
     bigquery._struct_paths = {}
     bigquery._repeated_columns = set()
     bigquery._contract_regex_support = {expectation.regex: False}  # type: ignore[dict-item]
-    assert bigquery._contract_fragments(expectation, index=0) is None
+    assert bigquery._contract_bad_condition(expectation, bigquery._new_params()) is None
     assert bigquery.take_skipped_field_contracts() == [expectation]
 
     databricks = object.__new__(DatabricksAdapter)
@@ -438,7 +437,7 @@ def test_every_sql_engine_records_a_refused_regex() -> None:
     trino._allowed_columns = {"sku"}
     trino._column_types = {"sku": "varchar"}
     trino._contract_regex_support = {expectation.regex: False}  # type: ignore[dict-item]
-    assert trino._contract_bad_condition(expectation, LiteralParams()) is None
+    assert trino._contract_bad_condition(expectation, trino._new_params()) is None
     assert trino.take_skipped_field_contracts() == [expectation]
 
 
@@ -455,7 +454,7 @@ def test_bigquery_records_a_contract_on_a_repeated_column() -> None:
     adapter._struct_paths = {}
     adapter._repeated_columns = {"labels"}
 
-    assert adapter._contract_fragments(expectation, index=0) is None
+    assert adapter._contract_bad_condition(expectation, adapter._new_params()) is None
     assert adapter.take_skipped_field_contracts() == [expectation]
 
 
@@ -471,8 +470,8 @@ def test_a_non_finite_bound_is_a_skip_and_an_empty_enum_is_not() -> None:
     empty_enum = FieldContractExpectation(
         field_name="status", drift_type="enum_violation", threshold=0.0
     )
-    assert adapter._contract_bad_condition(non_finite) is None
-    assert adapter._contract_bad_condition(empty_enum) is None
+    assert adapter._contract_bad_condition(non_finite, adapter._new_params()) is None
+    assert adapter._contract_bad_condition(empty_enum, adapter._new_params()) is None
     assert adapter.take_skipped_field_contracts() == [non_finite]
 
 

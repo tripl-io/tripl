@@ -9,25 +9,30 @@ them back.
 
 from __future__ import annotations
 
+import contextlib
 import uuid
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.models.plan_branch import BranchStatus
-from tripl.schemas.plan_branch import MergedEventPreview
+from tripl.schemas.plan_branch import MergedEventPreview, MergedValue
 from tripl.services._plan_branch_sides import read_sides, require_complete_base
+from tripl.services._plan_branch_three_way_apply import apply_ops
+from tripl.services._plan_branch_three_way_model import PRESENCE_FIELD
 from tripl.services._plan_merge_preview import (
     AmbiguousEvent,
     EventNotFound,
     EventTarget,
+    MergedEventProjection,
     project_merged_event,
 )
 from tripl.services.plan_branch_conflicts import (
-    _field_conflicts_event_type,
     is_behind,
-    load_current_choices,
-    merge_blocking_conflicts,
+    merge_refusals,
+    plan_with_choices,
 )
 from tripl.services.plan_branch_service import (
     _get_branch,
@@ -37,6 +42,37 @@ from tripl.services.plan_branch_service import (
 )
 
 _LANDED = (BranchStatus.merged.value, BranchStatus.closed.value)
+
+
+def _entities(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    keys = dict.fromkeys((row["entity_type"], row["name"]) for row in rows)
+    return [{"entity_type": entity_type, "name": name} for entity_type, name in keys]
+
+
+def _with_main_moved(landed: MergedEventPreview, sides: MergedEventPreview) -> MergedEventPreview:
+    """``landed`` with the ``main_moved`` marks of ``sides``, matched by row key.
+
+    ``landed`` was projected with main as its base, which nothing on main has
+    moved off; only the projection over the real base knows what main changed.
+    """
+
+    def values(landed_rows: list[MergedValue], rows: list[MergedValue]) -> list[MergedValue]:
+        moved = {row.key for row in rows if row.main_moved}
+        return [row.model_copy(update={"main_moved": row.key in moved}) for row in landed_rows]
+
+    moved_properties = {prop.name for prop in sides.properties if prop.main_moved}
+    return landed.model_copy(
+        update={
+            "attributes": values(landed.attributes, sides.attributes),
+            "field_values": values(landed.field_values, sides.field_values),
+            "meta_values": values(landed.meta_values, sides.meta_values),
+            "tags": values(landed.tags, sides.tags),
+            "properties": [
+                prop.model_copy(update={"main_moved": prop.name in moved_properties})
+                for prop in landed.properties
+            ],
+        }
+    )
 
 
 async def merge_preview_event(
@@ -72,36 +108,55 @@ async def merge_preview_event(
     assert sides.base is not None
     base, main, branch_payload = sides.base, sides.main, sides.branch
 
-    blocking = merge_blocking_conflicts(
-        base, main, branch_payload, origins_complete=branch.origin_ids_complete
-    )
-    # The merge's second refusal: an event-type field conflict with no
-    # current choice. Not this event's (it changes no event attribute), but it still
-    # stops the whole merge.
-    field_conflicts = _field_conflicts_event_type(base, main, branch_payload)
-    unresolved = 0
-    if field_conflicts:
-        choices = await load_current_choices(session, branch.id, field_conflicts)
-        unresolved = sum(
-            1
-            for row in field_conflicts
-            if (row["entity_type"], row["name"], row["field"]) not in choices
-        )
+    plan, choices = await plan_with_choices(session, branch, sides)
+    # An event-type attribute changes nothing the event itself shows, so an
+    # open one stops the merge without being this event's conflict.
+    open_rows = [
+        row
+        for row in plan.unresolved
+        if row["entity_type"] != "event_type" or row["field"] == PRESENCE_FIELD
+    ]
+    blocking = _entities([*merge_refusals(plan), *open_rows])
+    elsewhere = len(plan.unresolved) - len(open_rows)
 
     target = (
         EventTarget(id=str(event_id))
         if event_id is not None
         else EventTarget(key=(event_type or "", event_name or ""))
     )
-    try:
-        projection = project_merged_event(
+
+    def merged_event(
+        base: dict[str, Any],
+        branch_side: dict[str, Any],
+        target: EventTarget,
+    ) -> MergedEventProjection:
+        return project_merged_event(
             base,
             main,
-            branch_payload,
+            branch_side,
             target=target,
             origins_complete=branch.origin_ids_complete,
             blocking=blocking,
         )
+
+    try:
+        projection = merged_event(base, branch_payload, target)
+        now = projection.preview
+        if choices and not now.blocked:
+            # The merge lands the choices on the branch first, and any of them
+            # can respell what this event refers to: read it off the branch as
+            # the merge leaves it, with main as its base, by the id a rename
+            # leaves alone. Gone from there, main's deletion was chosen.
+            landing = apply_ops(
+                branch_payload, main, plan.ops, origins_complete=branch.origin_ids_complete
+            )
+            with contextlib.suppress(EventNotFound):
+                landed = merged_event(main, landing, EventTarget(id=now.ref_id))
+                shown = _with_main_moved(landed.preview, now)
+                # An event the choices recreate is not on the branch yet.
+                projection = landed._replace(
+                    preview=shown.model_copy(update={"event_id": now.event_id})
+                )
     except EventNotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except AmbiguousEvent as exc:
@@ -112,7 +167,7 @@ async def merge_preview_event(
     return projection.preview.model_copy(
         update={
             "behind_base": is_behind(base, main),
-            "branch_merge_blocked": bool(blocking) or unresolved > 0,
-            "other_blocking_count": len(blocking) - len(projection.matched_blocking) + unresolved,
+            "branch_merge_blocked": bool(blocking) or elsewhere > 0,
+            "other_blocking_count": len(blocking) - len(projection.matched_blocking) + elsewhere,
         }
     )

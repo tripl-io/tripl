@@ -1,7 +1,7 @@
 """The SQL the warehouse adapters share, written once: the dialect base, the deadline, the helpers.
 
-Trino (and Athena), Snowflake and Databricks used to carry a copy each of
-every statement builder, and the copies had drifted: the Trino copy of the
+Trino (and Athena), Snowflake, Databricks, PostgreSQL and ClickHouse used to carry
+a copy each of every statement builder, and the copies had drifted: the Trino copy of the
 statement runner never cancelled anything, so the 30-second cap on a schema
 browse was not enforced. The statements now live once on ``DialectSqlAdapter``,
 the deadline once in ``deadline.StatementDeadline``, and the identifier
@@ -27,8 +27,11 @@ from tripl.core.adapters.bigquery import BigQueryAdapter
 from tripl.core.adapters.clickhouse import ClickHouseAdapter
 from tripl.core.adapters.databricks import DatabricksAdapter
 from tripl.core.adapters.deadline import StatementDeadline
+from tripl.core.adapters.demo_postgres import DemoPostgresAdapter
 from tripl.core.adapters.dialect_sql_adapter import DialectSqlAdapter
+from tripl.core.adapters.greenplum import GreenplumAdapter
 from tripl.core.adapters.postgres import PostgresAdapter
+from tripl.core.adapters.redshift import RedshiftAdapter
 from tripl.core.adapters.snowflake import SnowflakeAdapter
 from tripl.core.adapters.snowflake_expr import SnowflakeExpressions
 from tripl.core.adapters.sql_common import (
@@ -138,7 +141,9 @@ def test_trino_cancels_a_statement_at_a_cap_below_the_source_timeout() -> None:
 
 
 def test_the_trino_schema_browse_is_cut_off_at_its_cap(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("tripl.core.adapters.trino.SCHEMA_QUERY_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(
+        "tripl.core.adapters.dialect_sql_adapter.SCHEMA_QUERY_TIMEOUT_SECONDS", 0.05
+    )
     cursor = StatementCursor()
     adapter = _trino(cursor, timeout=300.0)
     with pytest.raises(TimeoutError, match="cap and was cancelled") as raised:
@@ -252,6 +257,7 @@ def test_a_failed_cancel_is_logged_not_raised(caplog: pytest.LogCaptureFixture) 
 
 #: Statements and plumbing written once on ``DialectSqlAdapter``.
 _SHARED_ON_DIALECT_BASE = (
+    "get_schema_tables",
     "get_preview_rows",
     "get_full_breakdown",
     "get_time_bucketed_counts",
@@ -267,6 +273,17 @@ _SHARED_ON_DIALECT_BASE = (
     "_cursor_under_deadline",
     "_timeout_error",
     "_decode_rows",
+    "_bucket_interval",
+    "_time_condition",
+    "_time_window_where_clause",
+    "_field_operand",
+    "_validate_breakdown_field",
+    "_nested_source",
+    "_breakdown_value_exprs",
+    "_spec_aggregate_sql",
+    "_contract_where_clause",
+    "_contract_bad_condition",
+    "_contract_aggregate_sql",
 )
 
 #: Written once on ``BaseAdapter`` for every adapter.
@@ -276,20 +293,35 @@ _SHARED_ON_BASE = (
 )
 
 _DIALECT_ENGINE_CLASSES = (
+    BigQueryAdapter,
+    ClickHouseAdapter,
     TrinoExpressions,
     TrinoAdapter,
     AthenaAdapter,
     SnowflakeExpressions,
     SnowflakeAdapter,
     DatabricksAdapter,
+    PostgresAdapter,
+    GreenplumAdapter,
+    RedshiftAdapter,
+    DemoPostgresAdapter,
 )
+
+#: PostgreSQL's connection probe also checks the server version, and closing the
+#: connection also removes the TLS files written for it. ClickHouse closes a client
+#: and its pool, and replaces parsed columns in place (``SELECT * REPLACE``), as BigQuery does.
+_OWN = {
+    PostgresAdapter: {"test_connection", "close"},
+    ClickHouseAdapter: {"json_string_source", "close"},
+    BigQueryAdapter: {"json_string_source", "close"},
+}
 
 
 @pytest.mark.parametrize("cls", _DIALECT_ENGINE_CLASSES, ids=lambda cls: cls.__name__)
 def test_no_engine_carries_its_own_copy_of_a_shared_statement(cls: type) -> None:
     assert issubclass(cls, DialectSqlAdapter)
-    copies = [name for name in (*_SHARED_ON_DIALECT_BASE, *_SHARED_ON_BASE) if name in vars(cls)]
-    assert copies == []
+    copies = {name for name in (*_SHARED_ON_DIALECT_BASE, *_SHARED_ON_BASE) if name in vars(cls)}
+    assert copies == _OWN.get(cls, set())
 
 
 @pytest.mark.parametrize(
@@ -307,6 +339,7 @@ def test_a_dialect_must_spell_every_hook() -> None:
 
     hooks = {
         "_run",
+        "_schema_rows",
         "_new_params",
         "_quote_ident",
         "_time_literal",
@@ -320,7 +353,7 @@ def test_a_dialect_must_spell_every_hook() -> None:
         "_cast_text",
         "_contract_text",
         "_regex_mismatch",
-        "_try_double",
+        "_out_of_range",
         "_probe_contract_regex",
     }
     assert hooks <= Partial.__abstractmethods__
@@ -329,6 +362,8 @@ def test_a_dialect_must_spell_every_hook() -> None:
 @pytest.mark.parametrize(
     ("cls", "label"),
     [
+        (BigQueryAdapter, "BigQuery"),
+        (ClickHouseAdapter, "ClickHouse"),
         (TrinoAdapter, "Trino"),
         (AthenaAdapter, "Athena"),
         (SnowflakeAdapter, "Snowflake"),
@@ -451,6 +486,8 @@ def test_array_values_decode_to_lists() -> None:
 
 
 class _ClickHouseResult:
+    column_names: list[str] = []
+
     def __init__(self) -> None:
         self.result_rows: list[tuple[object, ...]] = []
 
@@ -468,25 +505,18 @@ def _clickhouse() -> ClickHouseAdapter:
 
 def _bigquery() -> BigQueryAdapter:
     adapter = object.__new__(BigQueryAdapter)
-    adapter._query_rows = lambda sql, **kwargs: ([], [])
+    adapter._run = lambda sql, params=None, *, timeout_cap=None: ([], [])
     adapter._column_types = {"payload": "STRING"}
     return adapter
 
 
-@pytest.mark.parametrize(
-    ("build", "logger_name"),
-    [
-        (_clickhouse, "tripl.core.adapters.clickhouse"),
-        (_bigquery, "tripl.core.adapters.bigquery"),
-    ],
-    ids=["clickhouse", "bigquery"],
-)
+@pytest.mark.parametrize("build", [_clickhouse, _bigquery], ids=["clickhouse", "bigquery"])
 def test_breakdown_statements_reach_debug_only_and_truncated(
-    build: Callable[[], BaseAdapter], logger_name: str, caplog: pytest.LogCaptureFixture
+    build: Callable[[], BaseAdapter], caplog: pytest.LogCaptureFixture
 ) -> None:
     adapter = build()
     base_query = "SELECT payload FROM t WHERE secret = '" + "s" * 500 + "'"
-    with caplog.at_level(logging.DEBUG, logger=logger_name):
+    with caplog.at_level(logging.DEBUG, logger="tripl.core.adapters.dialect_sql_adapter"):
         adapter.get_full_breakdown(base_query, [], [])
     statements = [r for r in caplog.records if "breakdown query" in r.getMessage()]
     assert [r.levelno for r in statements] == [logging.DEBUG]

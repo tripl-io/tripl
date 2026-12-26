@@ -495,7 +495,7 @@ async def test_conflict_scan_pairs_namesakes_by_origin(client: AsyncClient) -> N
 
     resp = await _approve_and_merge(client, slug, branch_id)
     assert resp.status_code == 409, resp.text
-    assert "conflicts" in resp.json()["detail"]
+    assert resp.json()["detail"]["unresolved_field_conflicts"]
     assert (await _event(first)).description == "main's"  # type: ignore[union-attr]
 
 

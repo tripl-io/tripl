@@ -749,7 +749,6 @@ async def apply_update_plan(  # noqa: C901
                 item=item,
                 payload=main_payload,
                 fields=now,
-                parent=item.get("event_type_name") if op.entity_type == "event" else None,
             )
         if "photos" in fields:
             await applier.copy_photos(row.id, uuid.UUID(str(item["id"])))

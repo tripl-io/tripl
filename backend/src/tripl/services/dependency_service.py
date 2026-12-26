@@ -32,9 +32,9 @@ against the branch row's main twin too (``_dependency_locate``).
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
-from dataclasses import replace
-from typing import cast
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, replace
+from typing import Any, cast
 
 from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -56,7 +56,9 @@ from tripl.schemas.dependency import (
 from tripl.schemas.plan_revision import PlanDiffEntry
 from tripl.services._dependency_columns import field_deps, variable_deps
 from tripl.services._dependency_edges import (
+    Pair,
     alert_rule_deps,
+    display_name,
     event_deps,
     event_type_deps,
     fact_table_deps,
@@ -142,74 +144,37 @@ async def _scope(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _Resolver:
+    """How a kind's row is found on the asked branch, and its one-hop edges."""
+
+    locate: Callable[[Scope, uuid.UUID], Awaitable[Any]]
+    deps: Callable[[Scope, Any], Awaitable[Pair]]
+
+
+_RESOLVERS: dict[DependencyEntityKind, _Resolver] = {
+    "event": _Resolver(locate_event, event_deps),
+    "event_type": _Resolver(locate_event_type, event_type_deps),
+    "field": _Resolver(locate_field, field_deps),
+    "variable": _Resolver(locate_variable, variable_deps),
+    "metric": _Resolver(locate_metric, metric_deps),
+    "fact_table": _Resolver(locate_fact_table, fact_table_deps),
+    "alert_rule": _Resolver(locate_alert_rule, alert_rule_deps),
+    "relation": _Resolver(locate_relation, relation_deps),
+}
+
+
 async def _resolve_in(scope: Scope, entity: EntityRef) -> Dependencies:
     """One hop around ``entity``, located on ``scope``'s branch."""
-    upstream: list[Edge]
-    downstream: list[Edge]
-    name: str | None
-    match entity.kind:
-        case "event":
-            event = await locate_event(scope, entity.id)
-            if event is None:
-                return await _orphan(scope, entity)
-            name = event.name
-            upstream, downstream = await event_deps(scope, event)
-            located = EntityRef("event", event.id)
-        case "event_type":
-            event_type = await locate_event_type(scope, entity.id)
-            if event_type is None:
-                return await _orphan(scope, entity)
-            name = event_type.display_name or event_type.name
-            upstream, downstream = await event_type_deps(scope, event_type)
-            located = EntityRef("event_type", event_type.id)
-        case "field":
-            found = await locate_field(scope, entity.id)
-            if found is None:
-                return await _orphan(scope, entity)
-            field_def, owner = found
-            name = f"{owner.name}.{field_def.name}"
-            upstream, downstream = await field_deps(scope, field_def, owner)
-            located = EntityRef("field", field_def.id)
-        case "variable":
-            variable = await locate_variable(scope, entity.id)
-            if variable is None:
-                return await _orphan(scope, entity)
-            name = variable.name
-            upstream, downstream = await variable_deps(scope, variable)
-            located = EntityRef("variable", variable.id)
-        case "metric":
-            metric = await locate_metric(scope, entity.id)
-            if metric is None:
-                return await _orphan(scope, entity)
-            name = metric.display_name or metric.name
-            upstream, downstream = await metric_deps(scope, metric)
-            located = entity
-        case "fact_table":
-            table = await locate_fact_table(scope, entity.id)
-            if table is None:
-                return await _orphan(scope, entity)
-            name = table.display_name or table.name
-            upstream, downstream = await fact_table_deps(scope, table)
-            located = entity
-        case "alert_rule":
-            rule = await locate_alert_rule(scope, entity.id)
-            if rule is None:
-                return await _orphan(scope, entity)
-            name = rule.name
-            upstream, downstream = await alert_rule_deps(scope, rule)
-            located = entity
-        case "relation":
-            relation = await locate_relation(scope, entity.id)
-            if relation is None:
-                return await _orphan(scope, entity)
-            name = relation.relation_type
-            upstream, downstream = await relation_deps(scope, relation)
-            located = EntityRef("relation", relation.id)
-        case _:
-            return Dependencies(entity=entity, exists=False)
+    resolver = _RESOLVERS[entity.kind]
+    row = await resolver.locate(scope, entity.id)
+    if row is None:
+        return await _orphan(scope, entity)
+    upstream, downstream = await resolver.deps(scope, row)
+    located = EntityRef(entity.kind, row.id)
     return Dependencies(
         entity=located,
-        name=name,
+        name=display_name(row),
         exists=True,
         upstream=dedupe_edges(upstream, exclude=located),
         downstream=dedupe_edges(downstream, exclude=located),
@@ -435,22 +400,9 @@ async def _entry_entity(
     scope: Scope, kind: DependencyEntityKind, entry: PlanDiffEntry
 ) -> uuid.UUID | None:
     entity_id = _as_uuid(entry.entity_id)
-    if entity_id is not None and await _exists(scope, EntityRef(kind, entity_id)):
+    if entity_id is not None and await _RESOLVERS[kind].locate(scope, entity_id):
         return entity_id
     return await _by_name(scope, kind, entry.name, entry.parent)
-
-
-async def _exists(scope: Scope, entity: EntityRef) -> bool:
-    match entity.kind:
-        case "event":
-            return await locate_event(scope, entity.id) is not None
-        case "event_type":
-            return await locate_event_type(scope, entity.id) is not None
-        case "field":
-            return await locate_field(scope, entity.id) is not None
-        case "variable":
-            return await locate_variable(scope, entity.id) is not None
-    return False
 
 
 async def branch_impact_response(

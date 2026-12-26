@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { planBranchesApi } from '@/api/planBranches'
+import { planBranchMergePreviewKey } from '@/lib/queryKeys'
 import type {
   PlanBranchConflictEntity,
   PlanBranchConflicts,
@@ -143,6 +144,28 @@ describe('ConflictsPanel', () => {
     fireEvent.click(within(card('home')).getByRole('button', { name: 'Take main' }))
 
     await waitFor(() => expect(planBranchesApi.getConflicts).toHaveBeenCalledTimes(2))
+  })
+
+  it.each([
+    ['a single', () => within(card('legacy')).getAllByRole('button', { name: 'Take main' }).at(-1)!],
+    ['a batch', () => everyConflict().getByRole('button', { name: 'Take main for all' })],
+  ])('makes every "As merged" answer stale after %s choice', async (_name, button) => {
+    vi.mocked(planBranchesApi.getConflicts).mockResolvedValue(BULK)
+    vi.mocked(planBranchesApi.saveResolution).mockResolvedValue({} as PlanBranchMergeResolution)
+    vi.mocked(planBranchesApi.saveResolutions).mockResolvedValue({ resolutions: [] })
+    const { client } = renderPanel()
+    await screen.findByText('5 unresolved')
+    const previews = [
+      planBranchMergePreviewKey('acme', 'feat-1', { eventId: 'e-1' }),
+      planBranchMergePreviewKey('acme', 'feat-1', { eventType: 'screen_view', eventName: 'home' }),
+    ]
+    for (const key of previews) client.setQueryData(key, {})
+
+    fireEvent.click(button())
+
+    await waitFor(() => {
+      for (const key of previews) expect(client.getQueryState(key)?.isInvalidated).toBe(true)
+    })
   })
 })
 

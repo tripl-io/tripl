@@ -19,7 +19,8 @@ Two readings of an edge:
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
+from typing import Any
 
 from sqlalchemy import or_, select
 
@@ -41,7 +42,7 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
 from tripl.models.variable_value import VariableValue
-from tripl.schemas.dependency import DependencyCertainty
+from tripl.schemas.dependency import DependencyCertainty, DependencyEdgeKind
 from tripl.services._dependency_locate import (
     EVENT_LOAD,
     TYPE_LOAD,
@@ -58,6 +59,7 @@ from tripl.services.fact_table_dependents import metric_fact_table_ids, metrics_
 
 __all__ = [
     "alert_rule_deps",
+    "display_name",
     "event_deps",
     "event_type_deps",
     "fact_table_deps",
@@ -106,121 +108,79 @@ DETECTION_OVERRIDE_METRIC = "detection sensitivity override on metric"
 # ── edge builders ───────────────────────────────────────────────────────────
 
 
-def _event_edge(scope: Scope, event: Event, relation: str) -> Edge:
-    type_name = event.event_type.name if event.event_type is not None else None
-    return Edge(
-        kind="event",
-        id=event.id,
-        name=event.name,
-        relation=relation,
-        url_hint=url_for(
-            scope.slug, "event", event.id, org_slug=scope.org_slug, event_type_name=type_name
-        ),
-    )
+def _titled(row: Any) -> str:
+    return str(row.display_name or row.name)
 
 
-def _type_edge(scope: Scope, event_type: EventType, relation: str) -> Edge:
-    return Edge(
-        kind="event_type",
-        id=event_type.id,
-        name=event_type.display_name or event_type.name,
-        relation=relation,
-        url_hint=url_for(scope.slug, "event_type", event_type.id, org_slug=scope.org_slug),
-    )
+def _named(row: Any) -> str:
+    return str(row.name)
 
 
-def _field_edge(
+# The kind and the display name of every row an edge or a question can be about.
+# A field's name reads its ``event_type``, so that must be loaded; a caller
+# that holds the type's name apart passes ``name`` instead.
+_DESCRIBED: dict[type[Any], tuple[DependencyEdgeKind, Callable[[Any], str]]] = {
+    Event: ("event", _named),
+    EventType: ("event_type", _titled),
+    FieldDefinition: ("field", lambda row: f"{row.event_type.name}.{row.name}"),
+    Variable: ("variable", _named),
+    MetricDefinition: ("metric", _titled),
+    FactTable: ("fact_table", _titled),
+    AlertRule: ("alert_rule", _named),
+    EventTypeRelation: ("relation", lambda row: str(row.relation_type)),
+    ScanConfig: ("scan_config", _named),
+    AnomalyScopeOverride: (
+        "detection_override",
+        lambda row: str(row.scope_name or f"{row.scope_type} {row.scope_ref}"),
+    ),
+}
+
+
+def display_name(row: Any) -> str:
+    _kind, name_of = _DESCRIBED[type(row)]
+    return name_of(row)
+
+
+def _edge(
     scope: Scope,
-    field_def: FieldDefinition,
-    type_name: str,
+    row: Any,
     relation: str,
     certainty: DependencyCertainty = "direct",
+    *,
+    name: str | None = None,
+    event_type_name: str | None = None,
+    event_type_id: uuid.UUID | None = None,
 ) -> Edge:
+    kind, name_of = _DESCRIBED[type(row)]
     return Edge(
-        kind="field",
-        id=field_def.id,
-        name=f"{type_name}.{field_def.name}",
+        kind=kind,
+        id=row.id,
+        name=name_of(row) if name is None else name,
         relation=relation,
         certainty=certainty,
         url_hint=url_for(
             scope.slug,
-            "field",
-            field_def.id,
+            kind,
+            row.id,
             org_slug=scope.org_slug,
-            event_type_id=field_def.event_type_id,
+            event_type_name=event_type_name,
+            event_type_id=event_type_id,
         ),
     )
 
 
-def _variable_edge(
-    scope: Scope, variable: Variable, relation: str, certainty: DependencyCertainty = "direct"
-) -> Edge:
-    return Edge(
-        kind="variable",
-        id=variable.id,
-        name=variable.name,
-        relation=relation,
-        certainty=certainty,
-        url_hint=url_for(scope.slug, "variable", variable.id, org_slug=scope.org_slug),
-    )
+def _event_edge(scope: Scope, event: Event, relation: str) -> Edge:
+    type_name = event.event_type.name if event.event_type is not None else None
+    return _edge(scope, event, relation, event_type_name=type_name)
 
 
-def _metric_edge(
-    scope: Scope, metric: MetricDefinition, relation: str, certainty: DependencyCertainty = "direct"
-) -> Edge:
-    return Edge(
-        kind="metric",
-        id=metric.id,
-        name=metric.display_name or metric.name,
-        relation=relation,
-        certainty=certainty,
-        url_hint=url_for(scope.slug, "metric", metric.id, org_slug=scope.org_slug),
-    )
-
-
-def _fact_table_edge(
-    scope: Scope, table: FactTable, relation: str, certainty: DependencyCertainty = "direct"
-) -> Edge:
-    return Edge(
-        kind="fact_table",
-        id=table.id,
-        name=table.display_name or table.name,
-        relation=relation,
-        certainty=certainty,
-        url_hint=url_for(scope.slug, "fact_table", table.id, org_slug=scope.org_slug),
-    )
-
-
-def _alert_edge(scope: Scope, rule: AlertRule, relation: str) -> Edge:
-    return Edge(
-        kind="alert_rule",
-        id=rule.id,
-        name=rule.name,
-        relation=relation,
-        url_hint=url_for(scope.slug, "alert_rule", rule.id, org_slug=scope.org_slug),
-    )
-
-
-def _scan_edge(
-    scope: Scope, scan: ScanConfig, relation: str, certainty: DependencyCertainty = "direct"
-) -> Edge:
-    return Edge(
-        kind="scan_config",
-        id=scan.id,
-        name=scan.name,
-        relation=relation,
-        certainty=certainty,
-        url_hint=url_for(scope.slug, "scan_config", scan.id, org_slug=scope.org_slug),
-    )
-
-
-def _override_edge(scope: Scope, override: AnomalyScopeOverride, relation: str) -> Edge:
-    return Edge(
-        kind="detection_override",
-        id=override.id,
-        name=override.scope_name or f"{override.scope_type} {override.scope_ref}",
-        relation=relation,
-        url_hint=url_for(scope.slug, "detection_override", override.id, org_slug=scope.org_slug),
+def _field_edge(scope: Scope, field_def: FieldDefinition, type_name: str, relation: str) -> Edge:
+    return _edge(
+        scope,
+        field_def,
+        relation,
+        name=f"{type_name}.{field_def.name}",
+        event_type_id=field_def.event_type_id,
     )
 
 
@@ -258,15 +218,7 @@ async def _relation_edges(
         target_type = type_names.get(rel.target_event_type_id, "?")
         source = f"{source_type}.{field_names.get(rel.source_field_id, '?')}"
         target = f"{target_type}.{field_names.get(rel.target_field_id, '?')}"
-        edges.append(
-            Edge(
-                kind="relation",
-                id=rel.id,
-                name=f"{source} → {target}",
-                relation=relation,
-                url_hint=url_for(scope.slug, "relation", rel.id, org_slug=scope.org_slug),
-            )
-        )
+        edges.append(_edge(scope, rel, relation, name=f"{source} → {target}"))
     return edges
 
 
@@ -287,7 +239,7 @@ async def _alerts_naming(
     """
     wanted = {str(value) for value in ids}
     return [
-        _alert_edge(scope, rule, relation)
+        _edge(scope, rule, relation)
         for rule, flt in await scope.alert_filters()
         if _is_filter(flt, field_name) and wanted.intersection(str(v) for v in flt.values or [])
     ]
@@ -303,7 +255,7 @@ async def _overrides_on(
     """
     refs = {str(value) for value in ids}
     return [
-        _override_edge(scope, override, relation)
+        _edge(scope, override, relation)
         for override in await scope.detection_overrides()
         if enum_text(override.scope_type) == scope_type and override.scope_ref in refs
     ]
@@ -311,7 +263,7 @@ async def _overrides_on(
 
 async def _metrics_using_events(scope: Scope, ids: set[uuid.UUID]) -> list[Edge]:
     return [
-        _metric_edge(scope, metric, METRIC_USES_EVENT)
+        _edge(scope, metric, METRIC_USES_EVENT)
         for metric in await scope.metrics()
         if metric.numerator_event_id in ids or metric.denominator_event_id in ids
     ]
@@ -319,7 +271,7 @@ async def _metrics_using_events(scope: Scope, ids: set[uuid.UUID]) -> list[Edge]
 
 async def _metrics_using_types(scope: Scope, ids: set[uuid.UUID]) -> list[Edge]:
     return [
-        _metric_edge(scope, metric, METRIC_USES_EVENT_TYPE)
+        _edge(scope, metric, METRIC_USES_EVENT_TYPE)
         for metric in await scope.metrics()
         if metric.numerator_event_type_id in ids or metric.denominator_event_type_id in ids
     ]
@@ -331,7 +283,7 @@ async def _metrics_reading_table(scope: Scope, fact_table_id: uuid.UUID) -> list
     metrics = await metrics_depending_on(
         scope.session, project_id=scope.project_id, fact_table_id=fact_table_id
     )
-    return [_metric_edge(scope, metric, METRIC_READS_FACT_TABLE) for metric in metrics]
+    return [_edge(scope, metric, METRIC_READS_FACT_TABLE) for metric in metrics]
 
 
 async def orphan_deps(scope: Scope, kind: str, entity_id: uuid.UUID) -> Pair:
@@ -426,7 +378,7 @@ async def event_deps(scope: Scope, event: Event) -> Pair:
 
     upstream: list[Edge] = [*successor]
     if event.event_type is not None:
-        upstream.append(_type_edge(scope, event.event_type, EVENT_OF_TYPE))
+        upstream.append(_edge(scope, event.event_type, EVENT_OF_TYPE))
         breakdown = {c for c in event.metric_breakdown_columns or [] if isinstance(c, str)}
         if breakdown:
             fields = (
@@ -458,11 +410,11 @@ async def event_deps(scope: Scope, event: Event) -> Pair:
         )
     ).all()
     upstream.extend(
-        _variable_edge(scope, v, VARIABLE_IN_EVENT_VALUE)
+        _edge(scope, v, VARIABLE_IN_EVENT_VALUE)
         for v in await _variables_by_token(scope, event.branch_id, _tokens(field_values))
     )
     upstream.extend(
-        _variable_edge(scope, v, VARIABLE_IN_META_VALUE)
+        _edge(scope, v, VARIABLE_IN_META_VALUE)
         for v in await _variables_by_token(scope, event.branch_id, _tokens(meta_values))
     )
     observed = (
@@ -476,7 +428,7 @@ async def event_deps(scope: Scope, event: Event) -> Pair:
         .scalars()
         .all()
     )
-    upstream.extend(_variable_edge(scope, v, VARIABLE_ON_EVENT) for v in observed)
+    upstream.extend(_edge(scope, v, VARIABLE_ON_EVENT) for v in observed)
     overridden = (
         (
             await scope.session.execute(
@@ -491,7 +443,7 @@ async def event_deps(scope: Scope, event: Event) -> Pair:
         .scalars()
         .all()
     )
-    upstream.extend(_variable_edge(scope, v, VARIABLE_OVERRIDE_ON_EVENT) for v in overridden)
+    upstream.extend(_edge(scope, v, VARIABLE_OVERRIDE_ON_EVENT) for v in overridden)
     return upstream, downstream
 
 
@@ -530,7 +482,7 @@ async def event_type_deps(scope: Scope, event_type: EventType) -> Pair:
         *await _alerts_naming(scope, "event_type", ids, ALERT_ON_EVENT_TYPE),
         *await _relation_edges(scope, relations, RELATION_LINKS_TYPE),
         *(
-            _scan_edge(scope, scan, SCAN_BOUND_TO_TYPE)
+            _edge(scope, scan, SCAN_BOUND_TO_TYPE)
             for scan in await scope.scan_configs()
             if scan.event_type_id in ids
         ),
@@ -555,11 +507,11 @@ async def metric_deps(scope: Scope, metric: MetricDefinition) -> Pair:
     for type_id in _present(metric.numerator_event_type_id, metric.denominator_event_type_id):
         event_type = await locate_event_type(scope, type_id)
         if event_type is not None:
-            upstream.append(_type_edge(scope, event_type, METRIC_USES_EVENT_TYPE))
+            upstream.append(_edge(scope, event_type, METRIC_USES_EVENT_TYPE))
     for table_id in metric_fact_table_ids(metric):
         table = await locate_fact_table(scope, table_id)
         if table is not None:
-            upstream.append(_fact_table_edge(scope, table, METRIC_READS_FACT_TABLE))
+            upstream.append(_edge(scope, table, METRIC_READS_FACT_TABLE))
     downstream = [
         *await _alerts_naming(scope, "metric", {metric.id}, ALERT_ON_METRIC),
         *await _overrides_on(scope, "metric", {metric.id}, DETECTION_OVERRIDE_METRIC),
@@ -603,16 +555,16 @@ async def alert_rule_deps(scope: Scope, rule: AlertRule) -> Pair:
             for type_id in values:
                 event_type = await locate_event_type(scope, type_id)
                 if event_type is not None:
-                    upstream.append(_type_edge(scope, event_type, ALERT_ON_EVENT_TYPE))
+                    upstream.append(_edge(scope, event_type, ALERT_ON_EVENT_TYPE))
         elif _is_filter(flt, "metric"):
             for metric_id in values:
                 metric = await locate_metric(scope, metric_id)
                 if metric is not None:
-                    upstream.append(_metric_edge(scope, metric, ALERT_ON_METRIC))
+                    upstream.append(_edge(scope, metric, ALERT_ON_METRIC))
     if rule.scan_config_id is not None:
         scan = next((s for s in await scope.scan_configs() if s.id == rule.scan_config_id), None)
         if scan is not None:
-            upstream.append(_scan_edge(scope, scan, ALERT_ON_SCAN))
+            upstream.append(_edge(scope, scan, ALERT_ON_SCAN))
     return upstream, []
 
 
@@ -642,7 +594,7 @@ async def relation_deps(scope: Scope, relation: EventTypeRelation) -> Pair:
         .scalars()
         .all()
     )
-    upstream: list[Edge] = [_type_edge(scope, t, RELATION_LINKS_TYPE) for t in types.values()]
+    upstream: list[Edge] = [_edge(scope, t, RELATION_LINKS_TYPE) for t in types.values()]
     for f in fields:
         owner = types.get(f.event_type_id)
         upstream.append(_field_edge(scope, f, owner.name if owner else "?", RELATION_LINKS_FIELD))

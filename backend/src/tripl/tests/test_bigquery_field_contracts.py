@@ -41,17 +41,6 @@ _SCHEMA: list[bigquery.SchemaField] = [
     bigquery.SchemaField("labels", "STRING", mode="REPEATED"),
 ]
 
-#: The seven columns the contract query projects, in order.
-_VIOLATION_COLUMNS = [
-    "field_name",
-    "drift_type",
-    "bad_count",
-    "total_count",
-    "threshold",
-    "bad_rate",
-    "sample_value",
-]
-
 
 class _Row:
     def __init__(self, values: tuple[object, ...]) -> None:
@@ -59,11 +48,6 @@ class _Row:
 
     def values(self) -> tuple[object, ...]:
         return self._values
-
-
-class _Field:
-    def __init__(self, name: str) -> None:
-        self.name = name
 
 
 class _Result:
@@ -85,23 +69,23 @@ class _Job:
 
 
 class _Client:
-    """Answers the LIMIT 0 schema probe; hands the contract query canned violation rows."""
+    """Answers the LIMIT 0 schema probe; hands the contract query one canned row of counts."""
 
-    def __init__(self, violation_rows: list[tuple[object, ...]] | None = None) -> None:
+    def __init__(self, counted_rows: list[tuple[object, ...]] | None = None) -> None:
         self.sql: list[str] = []
-        self._violation_rows = violation_rows or []
+        self._counted_rows = counted_rows or []
 
     def query(self, sql: str) -> _Job:
         self.sql.append(sql)
         if sql.endswith("LIMIT 0"):
             return _Job([], list(_SCHEMA))
-        return _Job(self._violation_rows, [_Field(name) for name in _VIOLATION_COLUMNS])
+        return _Job(self._counted_rows, [])
 
 
 def _adapter(
-    violation_rows: list[tuple[object, ...]] | None = None,
+    counted_rows: list[tuple[object, ...]] | None = None,
 ) -> tuple[BigQueryAdapter, _Client]:
-    client = _Client(violation_rows)
+    client = _Client(counted_rows)
     adapter = object.__new__(BigQueryAdapter)
     adapter._client = client  # type: ignore[assignment]
     adapter._project = "proj"
@@ -167,13 +151,12 @@ def test_contracts_are_evaluated_warehouse_side_not_from_sampled_rows() -> None:
     sql = _contract_sql(client)
     assert "COUNTIF(" in sql
     assert "SELECT * FROM (SELECT * FROM events) AS _src" not in sql
-    # `limit` bounds the violation ROWS returned, never the rows scanned.
-    assert "LIMIT 50000" in sql
-    assert sql.index("LIMIT 50000") > sql.index("COUNTIF(")
+    # `limit` bounds the violations returned, never the rows scanned.
+    assert "LIMIT" not in sql
 
 
 def test_one_job_scans_the_source_once_for_every_expectation() -> None:
-    # ClickHouse UNION ALLs one aggregate subquery per expectation: one job, but N scans
+    # A UNION ALL of one subquery per expectation is one job, but N scans
     # of base_query. BigQuery bills by bytes scanned, so N scans is an N-times bill. All
     # the aggregates must therefore ride in a SINGLE pass over the source.
     expectations = [
@@ -354,28 +337,6 @@ def test_enum_options_are_quoted_not_interpolated() -> None:
     assert r"NOT IN ('click', 'o\'brien')" in sql
 
 
-def test_bad_rate_uses_safe_divide() -> None:
-    # GoogleSQL's `/` RAISES on a zero denominator ("zero divided error" — the emulator
-    # says so), and SQL makes no promise that the `total_count > 0` guard is evaluated
-    # first. ClickHouse gets away with a bare division because it yields nan there;
-    # BigQuery would fail the entire scan.
-    _violations, client = _validate(
-        [
-            FieldContractExpectation(
-                field_name="event_name", drift_type="required_null_violation", threshold=0.25
-            )
-        ]
-    )
-
-    sql = _contract_sql(client)
-    assert "SAFE_DIVIDE(_agg._bad_0, _agg._total_0)" in sql
-    assert "SAFE_DIVIDE(_c.bad_count, _c.total_count) > _c.threshold" in sql
-    assert "_bad_0 / _agg._total_0" not in sql
-    # Threshold filtering happens warehouse-side: a passing contract never crosses the wire.
-    assert "_c.total_count > 0 AND _c.bad_count > 0" in sql
-    assert "CAST(0.25 AS FLOAT64) AS threshold" in sql
-
-
 # --- window and grouped-event filter ------------------------------------------
 
 
@@ -533,13 +494,8 @@ def test_enum_on_a_repeated_column_is_refused_before_it_becomes_sql() -> None:
     sql = _contract_sql(client)
     assert "labels" not in sql
     assert sql.count("AS _bad_") == 1
-    # The survivor keeps its ORIGINAL position (``_bad_1``): a declined expectation
-    # contributes no columns, it does not renumber the ones beside it. Harmless on
-    # this engine — BigQuery names the field and drift type inside the STRUCT it
-    # emits, so nothing decodes by position — and asserting the index rather than
-    # just the COUNTIF is what would catch a "tidy" renumbering that moved the
-    # alias scheme away from the one PostgreSQL and ClickHouse decode positionally.
-    assert "COUNTIF(`event_name` IS NULL) AS _bad_1" in sql
+    # The counts are read by position, so the survivor moves up.
+    assert "COUNTIF(`event_name` IS NULL) AS _bad_0" in sql
 
 
 def test_required_null_on_a_repeated_column_still_works() -> None:
@@ -559,11 +515,8 @@ def test_required_null_on_a_repeated_column_still_works() -> None:
 # --- decoding the result ------------------------------------------------------
 
 
-def test_violation_rows_are_decoded_into_the_shared_contract() -> None:
-    rows: list[tuple[object, ...]] = [
-        ("event_name", "required_null_violation", 7, 100, 0.05, 0.07, "<NULL>"),
-        ("amount", "range_violation", 3, 90, 0.0, 0.03333333333333333, "-1"),
-    ]
+def test_counted_rows_are_decoded_into_the_shared_contract() -> None:
+    rows: list[tuple[object, ...]] = [(7, 100, "<NULL>", 3, 90, "-1")]
     violations, _client = _validate(
         [
             FieldContractExpectation(
@@ -605,25 +558,7 @@ def test_a_missing_sample_value_stays_none() -> None:
                 field_name="event_name", drift_type="required_null_violation", threshold=0.0
             )
         ],
-        rows=[("event_name", "required_null_violation", 1, 10, 0.0, 0.1, None)],
+        rows=[(1, 10, None)],
     )
 
     assert violations[0].sample_value is None
-
-
-def test_violations_come_back_in_expectation_order() -> None:
-    # UNNEST makes no promise about array order, so the query pins it with WITH OFFSET.
-    _violations, client = _validate(
-        [
-            FieldContractExpectation(
-                field_name="event_name", drift_type="required_null_violation", threshold=0.0
-            ),
-            FieldContractExpectation(
-                field_name="amount", drift_type="range_violation", threshold=0.0, min_value=0.0
-            ),
-        ]
-    )
-
-    sql = _contract_sql(client)
-    assert "WITH OFFSET AS _ord" in sql
-    assert "ORDER BY _ord" in sql

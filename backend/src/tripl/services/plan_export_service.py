@@ -1,12 +1,13 @@
 """Export one branch of the plan as JSON Schema or as a codegen model (GH #262, F09).
 
-The plan is loaded exactly the way ``POST /plan/validate`` loads it
-(``plan_validation_service.load_plan_snapshot``: event types with their
-governing naming rule and field definitions, events by identity, variables and
-their allowed values keyed by every token that names them), plus every
-non-archived event's stored field values and per-event variable overrides
-(``load_event_contexts``). A few presentation columns the snapshot does not
-carry (display names, descriptions, field order) come from one extra query each.
+The plan is read exactly the way ``POST /plan/validate`` reads it
+(``plan_validation_service.pinned_plan_snapshot``), plus every non-archived
+event's stored field values and per-event variable overrides. The payload it is
+read from is the branch's live rows or, with ``merge_with_main``, the branch
+merged into main as main is now, which exists only as a payload. Both hold the
+presentation columns the snapshot leaves out (display names, descriptions,
+field order), and rows at one ``order`` go by name in both, so an unchanged
+branch exports what main does, with the same ``plan_hash``.
 
 The shaping is pure (``build_json_schemas`` / ``build_codegen_model``) and runs
 in a worker thread. Read-only; nothing is written and no lock is taken.
@@ -55,12 +56,8 @@ from tripl.core.plan_validation import (
     PlanEventType,
     PlanField,
 )
-from tripl.models.event import Event
-from tripl.models.event_type import EventType
-from tripl.models.field_definition import FieldDefinition
 from tripl.models.plan_branch import BranchKind, PlanBranch
 from tripl.models.plan_revision import PlanRevision
-from tripl.models.variable import Variable
 from tripl.schemas.plan_export import (
     CodegenEvent,
     CodegenEventType,
@@ -72,14 +69,17 @@ from tripl.schemas.plan_export import (
     PlanExportJsonSchemaBundle,
 )
 from tripl.schemas.plan_validation import PlanMergedWithMain
-from tripl.services._plan_export_merged import load_merged_export_plan
 from tripl.services._plan_export_model import ExportPlan, FieldMeta, TypeMeta, VariableInfo
 from tripl.services.plan_branch_merged_plan_service import merged_plan
 from tripl.services.plan_branch_service import resolve_branch_id
 from tripl.services.plan_validation_service import (
+    live_plan_payload,
     load_event_contexts,
-    load_plan_snapshot,
     merged_report,
+    payload_dicts,
+    payload_uuid,
+    pinned_event_contexts,
+    pinned_plan_snapshot,
 )
 
 JSON_SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
@@ -482,7 +482,7 @@ async def export_plan(
     """The plan of ``branch_id`` (``None`` = main) in ``export_format``.
 
     With ``merge_with_main``, the branch merged into current main where it has
-    one (``_plan_export_merged``), else the branch as it stands; either way
+    one, else the branch as it stands; either way
     ``merged_with_main`` says which.
     """
     resolved = await resolve_branch_id(session, project_id, branch_id)
@@ -494,8 +494,11 @@ async def export_plan(
         merged = await merged_plan(session, project_id, resolved)
         report = merged_report(merged)
         if merged.payload is not None:
-            plan = await load_merged_export_plan(
-                session, project_id=project_id, payload=merged.payload
+            plan = await load_export_plan(
+                session,
+                project_id=project_id,
+                branch_id=resolved,
+                merged_payload=merged.payload,
             )
             # The merged plan stands on current main, not on the branch's base.
             revision = await _latest_revision(session, project_id)
@@ -547,82 +550,75 @@ async def _latest_revision(session: AsyncSession, project_id: uuid.UUID) -> uuid
     return revision_id
 
 
+def _text(value: Any) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def _order(raw: Mapping[str, Any]) -> int:
+    value = raw.get("order")
+    return value if isinstance(value, int) else 0
+
+
 async def load_export_plan(
-    session: AsyncSession, *, project_id: uuid.UUID, branch_id: uuid.UUID
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    merged_payload: Mapping[str, Any] | None = None,
 ) -> ExportPlan:
-    snapshot = await load_plan_snapshot(session, project_id=project_id, branch_id=branch_id)
+    """What the builders read: from ``merged_payload``, or from the branch's live rows."""
+    payload = (
+        merged_payload
+        if merged_payload is not None
+        else await live_plan_payload(session, project_id=project_id, branch_id=branch_id)
+    )
+    snapshot = await pinned_plan_snapshot(session, project_id=project_id, payload=payload)
     exported_ids = [ev.id for ev in snapshot.events if ev.status != STATUS_ARCHIVED]
-    contexts = await load_event_contexts(
-        session, exported_ids, variable_tokens=snapshot.variable_tokens
+    contexts = (
+        await load_event_contexts(session, exported_ids, variable_tokens=snapshot.variable_tokens)
+        if merged_payload is None
+        else pinned_event_contexts(
+            merged_payload, exported_ids, variable_tokens=snapshot.variable_tokens
+        )
     )
 
-    type_ids = [et.id for et in snapshot.types_by_name.values()]
-    field_meta: dict[uuid.UUID, dict[str, FieldMeta]] = {type_id: {} for type_id in type_ids}
-    if type_ids:
-        for row in (
-            await session.execute(
-                select(
-                    FieldDefinition.event_type_id,
-                    FieldDefinition.name,
-                    FieldDefinition.display_name,
-                    FieldDefinition.description,
-                    FieldDefinition.order,
-                ).where(FieldDefinition.event_type_id.in_(type_ids))
-            )
-        ).all():
-            field_meta.setdefault(row.event_type_id, {})[row.name] = FieldMeta(
-                display_name=row.display_name or "",
-                description=row.description or "",
-                order=row.order or 0,
-            )
-    type_meta = {
-        row.id: TypeMeta(
-            display_name=row.display_name or "",
-            description=row.description or "",
-            fields=field_meta.get(row.id, {}),
-        )
-        for row in (
-            await session.execute(
-                select(EventType.id, EventType.display_name, EventType.description).where(
-                    EventType.project_id == project_id, EventType.branch_id == branch_id
+    type_meta: dict[uuid.UUID, TypeMeta] = {}
+    for raw in payload_dicts(payload.get("event_types")):
+        type_id = payload_uuid(raw.get("id"))
+        if type_id is None:
+            continue
+        type_meta[type_id] = TypeMeta(
+            display_name=_text(raw.get("display_name")),
+            description=_text(raw.get("description")),
+            fields={
+                _text(fd.get("name")): FieldMeta(
+                    display_name=_text(fd.get("display_name")),
+                    description=_text(fd.get("description")),
+                    order=_order(fd),
                 )
-            )
-        ).all()
-    }
+                for fd in payload_dicts(raw.get("field_definitions"))
+            },
+        )
     event_descriptions = {
-        row.id: row.description or ""
-        for row in (
-            await session.execute(
-                select(Event.id, Event.description).where(
-                    Event.project_id == project_id,
-                    Event.branch_id == branch_id,
-                    Event.description != "",
-                )
-            )
-        ).all()
+        event_id: description
+        for raw in payload_dicts(payload.get("events"))
+        if (event_id := payload_uuid(raw.get("id"))) is not None
+        and (description := _text(raw.get("description")))
     }
-    variables = [
-        VariableInfo(
-            id=row.id,
-            name=row.name,
-            allowed_values=tuple(str(v) for v in row.allowed_values or []),
-            variable_type=str(row.variable_type),
-            json_schema=row.json_schema,
-        )
-        for row in (
-            await session.execute(
-                select(
-                    Variable.id,
-                    Variable.name,
-                    Variable.allowed_values,
-                    Variable.variable_type,
-                    Variable.json_schema,
-                )
-                .where(Variable.project_id == project_id, Variable.branch_id == branch_id)
-                .order_by(Variable.name, Variable.id)
+    variables = sorted(
+        (
+            VariableInfo(
+                id=variable_id,
+                name=_text(raw.get("name")),
+                allowed_values=tuple(str(v) for v in raw.get("allowed_values") or []),
+                variable_type=str(raw.get("variable_type") or "string"),
+                json_schema=raw.get("json_schema"),
             )
-        ).all()
-    ]
+            for raw in payload_dicts(payload.get("variables"))
+            if (variable_id := payload_uuid(raw.get("id"))) is not None
+        ),
+        key=lambda var: (var.name, var.id),
+    )
     return ExportPlan(
         snapshot=snapshot,
         contexts=contexts,

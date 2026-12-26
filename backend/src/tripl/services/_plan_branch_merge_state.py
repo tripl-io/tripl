@@ -56,8 +56,6 @@ class MergeContext:
     project_id: uuid.UUID
     main_branch_id: uuid.UUID
     branch_id: uuid.UUID
-    # (entity_type, name, field) -> "ours" | "theirs", for event-type metadata.
-    resolutions: dict[tuple[str, str, str], str]
     base_payload: dict[str, Any]
     branch_origins_complete: bool
     branch_snapshot_payload: dict[str, Any]

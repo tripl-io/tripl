@@ -54,7 +54,6 @@ def new_adapter(*, required_env: str) -> BigQueryAdapter:
     project, credentials_json, location = credentials(required_env=required_env)
     return BigQueryAdapter(
         host=project,
-        port=0,
         database="",
         password=credentials_json,
         location=location,

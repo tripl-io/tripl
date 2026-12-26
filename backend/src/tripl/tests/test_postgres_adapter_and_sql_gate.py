@@ -60,7 +60,7 @@ def _range_condition(**bounds: float) -> str:
         threshold=0.0,
         **bounds,  # type: ignore[arg-type]
     )
-    condition = adapter._contract_bad_condition(expectation)
+    condition = adapter._contract_bad_condition(expectation, adapter._new_params())
     assert condition is not None
     return condition
 

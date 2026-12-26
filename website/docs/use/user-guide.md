@@ -488,7 +488,9 @@ branch instead — the same idea as a pull request for code.
    Non-conflicting edits on either side merge automatically, including child
    state such as values, tags, photos/comments, overrides, and breakdown
    settings. If both sides changed the same state differently, merge reports a
-   conflict.
+   conflict until you choose a side for it in the Conflicts panel. A choice
+   counts while main still holds the value you chose against; when main changes
+   it again, the merge asks again. A new review round clears the choices.
 
 **Ships in.** Type the app version a branch is released in (for example `6.21.0`)
 in the **Ships in** field on the branch page. It stays editable after the merge.
@@ -581,8 +583,8 @@ changes. A side panel shows the event as `main` will hold it after the merge:
 what the branch changed, marked against `main` as it is now; what `main` changed
 since you cut the branch, kept and marked "changed on main since this branch";
 and its properties with their documented values. Anything both sides changed is
-a **Conflict** — the merge will refuse the whole branch until you run **Update
-from main** and choose. The panel's link (`?merged=…`) can be shared, and Back
+a **Conflict** — the merge will refuse the whole branch until you choose a side.
+Once you have, the panel shows the side you chose. The panel's link (`?merged=…`) can be shared, and Back
 closes it. See [Feature reference](feature-reference.md#tracking-plan-branches--merges)
 for the details.
 

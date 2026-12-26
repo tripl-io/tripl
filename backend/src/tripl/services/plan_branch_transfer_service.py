@@ -47,7 +47,6 @@ from sqlalchemy import or_, select
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tripl import cache
 from tripl.models.event_photo import EventPhoto
 from tripl.models.event_photo_comment import EventPhotoComment
 from tripl.models.plan_branch import BranchKind, BranchStatus, PlanBranch
@@ -85,6 +84,7 @@ from tripl.services.plan_branch_service import (
     deep_copy_plan_to_branch,
     ensure_main_branch_id,
 )
+from tripl.services.plan_branch_update_service import refresh_derived
 from tripl.services.plan_revision_service import (
     build_plan_snapshot,
     compute_plan_diff_entries,
@@ -550,22 +550,6 @@ async def _revert_on_source(
     return warnings
 
 
-# --- after the commit -------------------------------------------------------------
-
-
-async def _refresh_derived(
-    session: AsyncSession, slug: str, project_id: uuid.UUID, branch_ids: Iterable[uuid.UUID]
-) -> None:
-    for prefix in (cache.prefix_event_types(project_id), cache.prefix_meta_fields(project_id)):
-        await cache.delete_prefix(prefix)
-    from tripl.services.search_service import refresh_committed_branch
-
-    for branch_id in branch_ids:
-        await refresh_committed_branch(
-            session, project_id=project_id, branch_id=branch_id, slug=slug
-        )
-
-
 # --- the call ---------------------------------------------------------------------
 
 
@@ -769,7 +753,7 @@ async def transfer_changes(
         return TransferOutcome(result, source_name)
 
     assert data.target_branch_id is not None
-    await _refresh_derived(
+    await refresh_derived(
         session,
         slug,
         project_id,

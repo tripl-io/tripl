@@ -3,10 +3,9 @@ from __future__ import annotations
 import math
 from typing import Any, override
 
-from tripl.core.adapters.base import ColumnInfo, SchemaColumn, SchemaTable
+from tripl.core.adapters.base import ColumnInfo
 from tripl.core.adapters.dialect_sql_adapter import ValueBinder
 from tripl.core.adapters.errors import WarehouseCapabilityError
-from tripl.core.adapters.sql_common import SCHEMA_QUERY_TIMEOUT_SECONDS, SCHEMA_ROW_LIMIT
 from tripl.core.adapters.trino_expr import TrinoExpressions
 from tripl.core.adapters.trino_sql import quote_ident, quote_literal
 
@@ -83,9 +82,7 @@ class TrinoAdapter(TrinoExpressions):
         schema_allowlist: list[str] | None = None,
         timeout_seconds: int | None = None,
         address: str | None = None,
-        **kwargs: object,
     ) -> None:
-        del kwargs
         if not host:
             raise WarehouseCapabilityError("Trino: the coordinator host is required")
         if not database:
@@ -217,35 +214,10 @@ class TrinoAdapter(TrinoExpressions):
         ordered.extend(sorted({s for s in self._schema_allowlist if s != self._schema}))
         return [schema.lower() for schema in ordered]
 
-    def get_schema_tables(self) -> list[SchemaTable]:
-        """Tables and columns of the default schema plus the allowlisted ones.
-
-        One statement over the catalog's ``information_schema.columns``, which
-        the engine already filters to what the user may see. Without a default
-        schema or an allowlist every schema of the catalog is listed (under the
-        row cap). Tables in the default schema keep their bare name; others are
-        ``schema.table``.
-        """
+    def _schema_rows(self) -> list[tuple[object, ...]]:
+        """Without a default schema or an allowlist, every schema of the catalog is listed."""
         if not self._catalog:
             raise WarehouseCapabilityError(f"{self.engine_label}: no catalog configured")
-        schemas = self._schemas_in_scope()
-        if schemas:
-            scope = f"table_schema IN ({', '.join(quote_literal(s) for s in schemas)})"
-        else:
-            scope = "table_schema <> 'information_schema'"
-        sql = (
-            "SELECT table_schema, table_name, column_name, data_type "
-            f"FROM {quote_ident(self._catalog)}.information_schema.columns "
-            f"WHERE {scope} "
-            f"ORDER BY table_schema, table_name, ordinal_position LIMIT {SCHEMA_ROW_LIMIT}"
-        )
-        _, rows = self._run(sql, timeout_cap=SCHEMA_QUERY_TIMEOUT_SECONDS)
+        relation = f"{quote_ident(self._catalog)}.information_schema.columns"
         default_schema = (self._schema or "").lower()
-        columns_by_table: dict[str, list[SchemaColumn]] = {}
-        for table_schema, table_name, column_name, data_type in rows:
-            bare = str(table_name)
-            qualified = bare if str(table_schema) == default_schema else f"{table_schema}.{bare}"
-            columns_by_table.setdefault(qualified, []).append(
-                SchemaColumn(name=str(column_name), data_type=str(data_type))
-            )
-        return [SchemaTable(name=name, columns=cols) for name, cols in columns_by_table.items()]
+        return self._information_schema_rows(relation, self._schemas_in_scope(), default_schema)
