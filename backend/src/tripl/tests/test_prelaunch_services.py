@@ -19,7 +19,7 @@ from sqlalchemy import func, select
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.services import search_service
 from tripl.services._project_settings_rows import get_or_create_project_row
-from tripl.services.plan_branch_service import resolve_branch_id
+from tripl.services.plan_branch_lookup import resolve_branch_id
 from tripl.tests._anomaly_settings import drop_anomaly_settings
 from tripl.tests.conftest import TestSessionLocal
 

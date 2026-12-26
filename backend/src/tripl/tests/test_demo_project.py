@@ -42,7 +42,13 @@ from tripl.models.project import Project
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
 from tripl.models.variable import Variable
-from tripl.services import demo_service, demo_status, duplicate_service, plan_branch_service
+from tripl.services import (
+    demo_service,
+    demo_status,
+    duplicate_service,
+    plan_branch_lookup,
+    plan_branch_service,
+)
 from tripl.services.project_service import demo_data_source_name
 from tripl.tests._audit_feed import org_audit
 from tripl.tests._demo_plan import seed_demo_content
@@ -250,7 +256,7 @@ async def _assert_the_branch_carries_one_change(client: AsyncClient, slug: str) 
     async with TestSessionLocal() as session:
         project_id = await _project_id_for_slug(session, slug)
         branch = await _working_branch(session, project_id)
-        main_branch_id = await plan_branch_service.ensure_main_branch_id(session, project_id)
+        main_branch_id = await plan_branch_lookup.ensure_main_branch_id(session, project_id)
         main_count = await session.scalar(
             select(func.count(Event.id)).where(Event.branch_id == main_branch_id)
         )
@@ -400,7 +406,7 @@ async def _seed_fixture(session: AsyncSession, slug: str) -> uuid.UUID:
     )
     session.add(project)
     await session.flush()
-    branch_id = await plan_branch_service.ensure_main_branch_id(session, project.id)
+    branch_id = await plan_branch_lookup.ensure_main_branch_id(session, project.id)
     await session.commit()
     ctx = DemoContext(
         project_id=project.id, branch_id=branch_id, slug=slug, now=_FIXED_NOW, seed=DEMO_SEED
@@ -421,7 +427,7 @@ async def _branch_diff_shape(session: AsyncSession, slug: str, project_id: uuid.
 
 
 async def _created_ats(session: AsyncSession, project_id: uuid.UUID) -> dict[str, datetime]:
-    main = await plan_branch_service.ensure_main_branch_id(session, project_id)
+    main = await plan_branch_lookup.ensure_main_branch_id(session, project_id)
     rows = (
         await session.execute(
             select(Event.name, Event.created_at).where(
@@ -549,7 +555,7 @@ async def test_demo_scan_projects_only_low_cardinality_columns() -> None:
 async def test_the_duplicates_view_flags_the_rosters_near_duplicate() -> None:
     async with TestSessionLocal() as session:
         project_id = await _seed_fixture(session, "demo-duplicates")
-        main = await plan_branch_service.ensure_main_branch_id(session, project_id)
+        main = await plan_branch_lookup.ensure_main_branch_id(session, project_id)
         page = await duplicate_service.list_clusters(session, project_id, main)
     clusters = [{event.name for event in cluster.events} for cluster in page.items]
     for left, right in DUPLICATE_PAIRS:

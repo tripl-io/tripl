@@ -4,7 +4,9 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Any, override
 
+from tripl.core.adapters import databricks_sql
 from tripl.core.adapters.base import ColumnInfo, FieldContractExpectation
+from tripl.core.adapters.databricks_auth import ServicePrincipalCredentials
 from tripl.core.adapters.databricks_sql import Params, json_text, quote_ident
 from tripl.core.adapters.databricks_types import declared_struct_paths, is_ntz_type
 from tripl.core.adapters.dialect_sql_adapter import (
@@ -145,14 +147,10 @@ class DatabricksAdapter(DialectSqlAdapter):
     def _connect(
         self, host: str, http_path: str, username: str, password: str, auth_type: str
     ) -> Any:
-        from tripl.core.adapters.databricks_sql import import_driver
-
-        sql = import_driver()
+        sql = databricks_sql.import_driver()
         timeout = self._timeout_seconds
         credentials: dict[str, object]
         if auth_type == "oauth_m2m":
-            from tripl.core.adapters.databricks_auth import ServicePrincipalCredentials
-
             credentials = {
                 "credentials_provider": ServicePrincipalCredentials(
                     host, username, password, timeout=timeout or 60.0

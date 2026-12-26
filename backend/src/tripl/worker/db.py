@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import NullPool
 
 from tripl.config import settings
+from tripl.core.adapters import registry as adapter_registry
 from tripl.db_config import postgres_connect_args
 
 if TYPE_CHECKING:
@@ -19,9 +20,7 @@ if TYPE_CHECKING:
 
 def _build_adapter(ds: DataSource) -> BaseAdapter:
     """Canonical warehouse-adapter builder shared by the worker task modules."""
-    from tripl.core.adapters.registry import build_adapter
-
-    return build_adapter(ds)
+    return adapter_registry.build_adapter(ds)
 
 
 def run_in_worker_session[T](fn: Callable[[AsyncSession], Awaitable[T]]) -> T:

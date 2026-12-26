@@ -29,23 +29,22 @@ from tripl.services import (
     api_key_service,
     email_verification_service,
     main_plan_policy,
-    org_service,
+    org_resolution,
     project_access,
     project_permissions,
-    project_service,
 )
 from tripl.services._plan_branch_locks import (
     hold_branch_for_plan_write,
     hold_main_plan_for_write,
     locks_rows,
 )
-from tripl.services.auth_service import get_session_by_token
 from tripl.services.org_resolution import ORG_NOT_FOUND, resolve_request_org, suspended_error
 from tripl.services.project_lookup import (
     PROJECT_NOT_FOUND,
     project_slug_clause,
     resolve_project_id,
 )
+from tripl.services.session_lookup import get_session_by_token
 
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 
@@ -543,14 +542,14 @@ async def _require_project_permission(
 
 
 def can_mutate_project(
-    request: Request, user: User, scope: project_service.ProjectMutationScope
+    request: Request, user: User, scope: project_access.ProjectMutationScope
 ) -> bool:
     """Whether :func:`get_editor_user` would admit this caller on the project's routes.
 
     The non-raising form of the same checks, reused rather than restated, so
     ``ProjectResponse.can_mutate`` cannot drift from the gate it predicts: a
     ``read``-scope API key and a caller whose project role
-    (:class:`~tripl.services.project_service.ProjectMutationScope`) is not an
+    (:class:`~tripl.services.project_access.ProjectMutationScope`) is not an
     editing one are both ``False``. The project-bound key fence
     (``_enforce_project_scope``) is not repeated: a key that fails it never
     reaches a project's response at all. ``user`` is kept for the call sites;
@@ -776,7 +775,7 @@ _MANAGED_ORG_STATE_KEY = "managed_org"
 
 async def _resolve_path_org(
     request: Request, session: AsyncSession, user: User
-) -> org_service.ManagedOrg:
+) -> org_resolution.ManagedOrg:
     """The organization a ``/orgs/{org}/...`` path names, if the caller may see it.
 
     404 "Organization not found" for an unknown slug, a ``deleting``
@@ -790,20 +789,20 @@ async def _resolve_path_org(
     result.
     """
     cached = getattr(request.state, _MANAGED_ORG_STATE_KEY, None)
-    if isinstance(cached, org_service.ManagedOrg):
+    if isinstance(cached, org_resolution.ManagedOrg):
         return cached
     key_org_id = getattr(request.state, "api_key_org_id", None)
     try:
-        org = await org_service.resolve_managed_org(
+        org = await org_resolution.resolve_managed_org(
             session,
             slug=str(request.path_params.get("org", "")),
             user_id=user.id,
             key_org_id=key_org_id,
             platform_admin=bool(user.is_platform_admin) and key_org_id is None,
         )
-    except org_service.OrgNotFoundError:
+    except org_resolution.OrgNotFoundError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ORG_NOT_FOUND) from None
-    except org_service.OrgSuspendedError:
+    except org_resolution.OrgSuspendedError:
         raise suspended_error() from None
     ref = OrgRef(id=org.id, slug=org.slug, step_in_user_id=user.id if org.step_in else None)
     refuse_step_in_writes(request, ref)
@@ -862,10 +861,10 @@ async def get_org_owner_user(request: Request, session: SessionDep, user: Curren
     return user
 
 
-def get_managed_org(request: Request) -> org_service.ManagedOrg:
+def get_managed_org(request: Request) -> org_resolution.ManagedOrg:
     """What the route's path-org gate resolved; declare it AFTER that gate."""
     org = getattr(request.state, _MANAGED_ORG_STATE_KEY, None)
-    if not isinstance(org, org_service.ManagedOrg):  # pragma: no cover - wiring error
+    if not isinstance(org, org_resolution.ManagedOrg):  # pragma: no cover - wiring error
         raise RuntimeError("get_managed_org needs a path-org gate declared before it")
     return org
 
@@ -873,7 +872,7 @@ def get_managed_org(request: Request) -> org_service.ManagedOrg:
 PathOrgMemberUserDep = Annotated[User, Depends(get_path_org_member_user)]
 PathOrgAdminUserDep = Annotated[User, Depends(get_path_org_admin_user)]
 PathOrgOwnerUserDep = Annotated[User, Depends(get_path_org_owner_user)]
-ManagedOrgDep = Annotated[org_service.ManagedOrg, Depends(get_managed_org)]
+ManagedOrgDep = Annotated[org_resolution.ManagedOrg, Depends(get_managed_org)]
 
 WriteUserDep = Annotated[User, Depends(get_write_user)]
 EditorUserDep = Annotated[User, Depends(get_editor_user)]

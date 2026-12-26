@@ -27,7 +27,13 @@ from tripl.models.project_tracker_config import ProjectTrackerConfig
 from tripl.models.subscription import Subscription
 from tripl.models.user import User
 from tripl.schemas.plan_branch import PlanBranchDetailResponse
-from tripl.services import project_access, subscription_service
+from tripl.services import (
+    notification_service,
+    plan_change_feed_service,
+    project_access,
+    search_service,
+    subscription_service,
+)
 from tripl.services._branch_counterparts import main_counterparts
 from tripl.services._branch_event_threads import move_event_threads
 from tripl.services._plan_branch_landing import plan_merge
@@ -54,11 +60,11 @@ from tripl.services.plan_branch_conflicts import (
     merge_refusals,
     plan_with_choices,
 )
+from tripl.services.plan_branch_lookup import ensure_main_branch_id
 from tripl.services.plan_branch_service import (
     _reject_main,
     _resolve_project,
     _to_detail,
-    ensure_main_branch_id,
 )
 from tripl.services.plan_branch_update_service import rebase_onto_main
 from tripl.services.plan_entity_columns import CONFLICT_KEYS
@@ -890,8 +896,7 @@ async def merge_branch(
     # Refresh main's search index right away — the merge just rewrote main's
     # entities, and the next worker-side refresh (post-scan) or CRUD edit may be
     # far off. Best-effort: the merge is committed, so a search-index failure
-    # must never fail the merge response. Lazy import mirrors the ticket task
-    # above (avoids service-module import cycles).
+    # must never fail the merge response.
     #
     # In a session of its own. On the request's session a failed flush left it
     # waiting for a rollback (a failed statement leaves Postgres in an aborted
@@ -899,12 +904,10 @@ async def merge_branch(
     # and rolling back here instead would expire every object the caller holds
     # on that session, the current user the router audits with included.
     try:
-        from tripl.services.search_service import reindex_project_branch
-
         async with AsyncSession(session.bind, expire_on_commit=False) as reindex_session:
             # The branch's own rows changed too where choices landed on it.
             for changed_id in (main_branch_id, *([branch.id] if plan.rows else [])):
-                await reindex_project_branch(
+                await search_service.reindex_project_branch(
                     reindex_session, project_id=project.id, branch_id=changed_id, slug=slug
                 )
     except Exception:  # search staleness must never break a merge
@@ -951,8 +954,6 @@ async def _enqueue_plan_change_feed(
     session on the request's bind.
     """
     try:
-        from tripl.services import plan_change_feed_service
-
         await plan_change_feed_service.enqueue_merge_changelog(
             session.bind,
             project_id=project_id,
@@ -986,8 +987,6 @@ async def _announce_merge(
     actor, non-members and whoever muted the branch.
     """
     try:
-        from tripl.services import notification_service
-
         async with AsyncSession(session.bind, expire_on_commit=False) as notify_session:
             reviewers = set(
                 (

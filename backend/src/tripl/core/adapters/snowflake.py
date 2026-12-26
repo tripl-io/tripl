@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from tripl.core.adapters import snowflake_sql
 from tripl.core.adapters.base import ColumnInfo
 from tripl.core.adapters.dialect_sql_adapter import ValueBinder
 from tripl.core.adapters.errors import WarehouseCapabilityError
@@ -10,6 +11,7 @@ from tripl.core.adapters.snowflake_expr import SnowflakeExpressions
 from tripl.core.adapters.snowflake_sql import (
     Params,
     field_type_name,
+    load_private_key,
     object_name,
     type_name_of,
 )
@@ -126,9 +128,7 @@ class SnowflakeAdapter(SnowflakeExpressions):
         role: str | None,
         schema: str | None,
     ) -> Any:
-        from tripl.core.adapters.snowflake_sql import import_driver, load_private_key
-
-        connector = import_driver()
+        connector = snowflake_sql.import_driver()
         timeout = self._timeout_seconds
         # TIMEZONE pins the session to UTC: LTZ values, CONVERT_TIMEZONE and every
         # window literal are read in it. STATEMENT_TIMEOUT_IN_SECONDS makes the

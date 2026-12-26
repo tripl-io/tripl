@@ -680,7 +680,7 @@ or create a normal anomaly delivery.
    hash; edits make older approvals stale.
 2. Merge policy and event-type owner gates are checked before the three-way
    merge applies changes to `main`. `MAIN_WINS_FIELDS`
-   (`plan_branch_conflicts.py`, today only catalog `order`) are never a
+   (`_plan_branch_three_way_model.py`, today only catalog `order`) are never a
    conflict: where both sides changed one, main's value stands. The three-way
    plan behind the merge's gate, the conflicts list and "Update from main"
    (`_Planner._evaluate`) and the merge's own

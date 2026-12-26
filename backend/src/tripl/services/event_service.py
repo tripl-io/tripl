@@ -73,7 +73,7 @@ from tripl.services.event_comment_service import (
 from tripl.services.event_field_observation_service import attach_event_field_observations
 from tripl.services.lifecycle_service import attach_event_findings, attach_list_warnings
 from tripl.services.owner_membership import require_project_member_owners
-from tripl.services.plan_branch_service import ensure_main_branch_id, resolve_branch_id
+from tripl.services.plan_branch_lookup import ensure_main_branch_id, resolve_branch_id
 from tripl.services.project_lookup import resolve_project_id
 from tripl.services.property_events_service import property_event_ids
 from tripl.services.scan_config_lookup import (

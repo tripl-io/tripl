@@ -2,7 +2,6 @@ import math
 import uuid
 from collections import defaultdict
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from fastapi import HTTPException
@@ -43,8 +42,10 @@ from tripl.schemas.project import (
 from tripl.services import (
     alerting_service,
     demo_status,
-    plan_branch_service,
+    plan_branch_lookup,
     project_anomaly_settings_service,
+    project_template_service,
+    search_service,
     signal_triage_service,
 )
 from tripl.services._monitor_state_intervals import load_monitor_state_intervals
@@ -59,7 +60,13 @@ from tripl.services.metrics_insights_service import open_metric_signals
 from tripl.services.monitoring_utils import (
     summarize_monitor_states,
 )
+from tripl.services.project_access import (
+    ProjectMutationScope,
+    member_project_ids,
+    member_roles,
+)
 from tripl.services.project_lookup import project_slug_taken, resolve_project
+from tripl.services.project_member_service import grant_membership
 from tripl.services.signal_magnitude import is_significant_signal
 
 
@@ -600,10 +607,6 @@ async def list_projects(session: AsyncSession, user: User) -> list[ProjectRespon
     every user of the organization and a membership change needs no cache
     invalidation.
     """
-    # Imported here, not at module top: project_access reads project rows and
-    # must stay importable without pulling this module in first.
-    from tripl.services.project_access import member_project_ids
-
     organization_id = require_org_id()
     visible = await member_project_ids(session, user, organization_id)
     return _only_visible(await _list_org_projects(session, organization_id), visible)
@@ -671,30 +674,6 @@ async def _projects_list_ttl(session: AsyncSession, project_ids: list[uuid.UUID]
     return max(1, min(_PROJECTS_LIST_TTL_SECONDS, remaining))
 
 
-@dataclass(frozen=True)
-class ProjectMutationScope:
-    """The caller's standing in one project, as the mutation gate reads it.
-
-    ``role`` is the caller's project role from
-    :func:`tripl.services.project_access.member_role`: ``"owner"`` for an
-    owner/admin of the project's organization, the membership row's role for
-    anyone else, ``None`` for a non-member. Mutating a project's contents takes
-    an editing role, the same rule ``api.deps.require_project_mutation_access``
-    enforces on the routes; project-identity edits (rename, reset, delete) are
-    narrower and stay with project role ``owner`` and the project's creator
-    (``project_member_service.is_member_manager``).
-    """
-
-    project_id: uuid.UUID
-    is_demo: bool
-    role: str | None
-
-    def allows(self) -> bool:
-        from tripl.services.project_access import can_edit
-
-        return can_edit(self.role)
-
-
 async def with_can_mutate(
     session: AsyncSession,
     projects: Sequence[ProjectResponse],
@@ -713,10 +692,6 @@ async def with_can_mutate(
     ``list_projects``' cache read, never before its write: both fields belong to
     the caller, the cache to everyone.
     """
-    # Imported here, not at module top: project_access is imported by the
-    # request gates, and keeping this edge lazy keeps the import graph acyclic.
-    from tripl.services.project_access import member_roles
-
     roles = await member_roles(session, user, [project.id for project in projects])
     annotated: list[ProjectResponse] = []
     for project in projects:
@@ -797,9 +772,6 @@ async def create_project(
     a seeding failure rolls the whole project back. Main stays empty, so the
     main-scoped summary counters read 0 until the branch is merged.
     """
-    from tripl.services import project_template_service
-    from tripl.services.project_member_service import grant_membership
-
     template = (
         project_template_service.resolve_template(data.template_id)
         if data.template_id is not None
@@ -820,7 +792,7 @@ async def create_project(
     await session.flush()
     # Every project owns one main branch (the live plan); create it up front so
     # branch_id resolution on plan entities is a plain read thereafter.
-    main_branch_id = await plan_branch_service.ensure_main_branch_id(session, project.id)
+    main_branch_id = await plan_branch_lookup.ensure_main_branch_id(session, project.id)
     # Volume detection is on for a new project; same transaction as the project.
     # A demo does not come through here: its builder writes its own row.
     project_anomaly_settings_service.enable_for_new_project(session, project.id)
@@ -878,13 +850,11 @@ async def update_project(session: AsyncSession, slug: str, data: ProjectUpdate) 
     await cache.delete_prefix(cache.prefix_projects())
     if slug_changed:
         await _invalidate_project_caches(project.id)
-        from tripl.services.search_service import reindex_project_branch
-
         branch_ids = (
             await session.scalars(select(PlanBranch.id).where(PlanBranch.project_id == project.id))
         ).all()
         for branch_id in branch_ids:
-            await reindex_project_branch(
+            await search_service.reindex_project_branch(
                 session, project_id=project.id, branch_id=branch_id, slug=project.slug
             )
     return await _serialize_project(session, project)

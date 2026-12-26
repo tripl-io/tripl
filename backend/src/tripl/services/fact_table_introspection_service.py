@@ -37,6 +37,7 @@ from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tripl.core.adapters import registry as adapter_registry
 from tripl.core.adapters.base import BaseAdapter, ColumnInfo
 from tripl.core.adapters.errors import WarehouseCapabilityError
 from tripl.core.adapters.measure_validator import validate_select_sql_safety
@@ -253,10 +254,8 @@ def _run_introspection(data_source: DataSource, sql: str) -> list[ColumnInfo]:
     reads the projection's declared types by itself, which is also why a query
     matching no rows still previews correctly.
     """
-    from tripl.core.adapters.registry import build_adapter
-
     try:
-        adapter = build_adapter(data_source)
+        adapter = adapter_registry.build_adapter(data_source)
     except WarehouseCapabilityError as exc:
         raise FactTableIntrospectionError(str(exc)) from exc
     except Exception as exc:

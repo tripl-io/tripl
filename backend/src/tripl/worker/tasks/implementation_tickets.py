@@ -35,6 +35,7 @@ from tripl.models.project_tracker_config import ProjectTrackerConfig
 from tripl.outbound import http, trackers
 from tripl.outbound.trackers import LINEAR_COMPLETED_STATE_TYPE
 from tripl.services.active_org_scope import in_active_org
+from tripl.services.implementation_ticket_service import add_ticket_comment_async
 from tripl.services.org_tracker_defaults_service import (
     NO_DEFAULTS,
     OrgTrackerDefaults,
@@ -519,10 +520,6 @@ async def _comment_seen_in_data(
     back: the comment is best effort and never raises for a tracker failure
     (``implementation_ticket_service.add_ticket_comment_async``).
     """
-    # Imported here: the service module sits on the request path and imports
-    # this module lazily in turn.
-    from tripl.services.implementation_ticket_service import add_ticket_comment_async
-
     try:
         ticket_uuid = uuid.UUID(str(ticket_id))
     except ValueError:

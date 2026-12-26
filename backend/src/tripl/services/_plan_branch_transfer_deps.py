@@ -32,9 +32,14 @@ from typing import Any, Literal
 
 from tripl.core.variable_retirement import referenced_tokens
 from tripl.schemas.plan_revision import PlanDiffEntry
-from tripl.services._plan_branch_three_way_model import Op, entity_key, fields_of
+from tripl.services._plan_branch_three_way_model import (
+    Op,
+    _flatten_fields,
+    comparable_field,
+    entity_key,
+    fields_of,
+)
 from tripl.services._plan_diff_housekeeping import _tokens_of
-from tripl.services.plan_branch_conflicts import _flatten_fields, comparable_field
 
 UnitKind = Literal["added", "changed", "removed", "renamed"]
 Mode = Literal["move", "copy"]

@@ -23,6 +23,8 @@ import psycopg
 
 from tripl.config import settings
 from tripl.core.adapters.base import BaseAdapter
+from tripl.core.adapters.demo_memory import DemoMemoryAdapter
+from tripl.core.adapters.demo_postgres import DemoPostgresAdapter
 from tripl.core.demo_warehouse import connection, status
 
 logger = logging.getLogger(__name__)
@@ -30,8 +32,6 @@ logger = logging.getLogger(__name__)
 
 def build_postgres_adapter(timeout_seconds: int | None = None) -> BaseAdapter:
     """The PostgreSQL engine as the reader role. Raises when it cannot connect."""
-    from tripl.core.adapters.demo_postgres import DemoPostgresAdapter
-
     reader = connection.reader_connection()
     if reader is None:
         msg = "The demo warehouse has no reader password (set SECRET_KEY)"
@@ -48,8 +48,6 @@ def build_postgres_adapter(timeout_seconds: int | None = None) -> BaseAdapter:
 
 
 def build_memory_adapter(now: datetime | None = None) -> BaseAdapter:
-    from tripl.core.adapters.demo_memory import DemoMemoryAdapter
-
     return DemoMemoryAdapter(now=now)
 
 

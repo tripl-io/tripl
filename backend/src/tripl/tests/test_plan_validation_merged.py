@@ -599,14 +599,14 @@ async def test_the_three_sides_are_read_in_a_session_of_their_own(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Where the database has a consistent-read level, the sides use their own session."""
-    from tripl.services import plan_branch_merged_plan_service, plan_branch_service
+    from tripl.services import plan_branch_lookup, plan_branch_merged_plan_service
 
     s = await seed_validation_plan(client, "pvm-reader")
     branch_id = await _branch(client, s.slug)
     project_id, main_id = await _ids(s.slug)
     await _add_event(project_id, main_id, "shop:cart:open")
     levels = {"sqlite": "SERIALIZABLE"}
-    monkeypatch.setattr(plan_branch_service, "_CONSISTENT_READ_ISOLATION", levels)
+    monkeypatch.setattr(plan_branch_lookup, "_CONSISTENT_READ_ISOLATION", levels)
     monkeypatch.setattr(plan_branch_merged_plan_service, "_CONSISTENT_READ_ISOLATION", levels)
     opened: list[Any] = []
     real = plan_branch_merged_plan_service._begin_consistent_read
@@ -632,13 +632,13 @@ async def test_the_reader_does_not_hold_a_second_connection(
     with enough checks running at once, leave the pool held by requests that
     all wait.
     """
-    from tripl.services import plan_branch_merged_plan_service, plan_branch_service
+    from tripl.services import plan_branch_lookup, plan_branch_merged_plan_service
 
     s = await seed_validation_plan(client, "pvm-pool")
     branch_id = await _branch(client, s.slug)
     project_id, _main_id = await _ids(s.slug)
     levels = {"sqlite": "SERIALIZABLE"}
-    monkeypatch.setattr(plan_branch_service, "_CONSISTENT_READ_ISOLATION", levels)
+    monkeypatch.setattr(plan_branch_lookup, "_CONSISTENT_READ_ISOLATION", levels)
     monkeypatch.setattr(plan_branch_merged_plan_service, "_CONSISTENT_READ_ISOLATION", levels)
     real = plan_branch_merged_plan_service._begin_consistent_read
     async with TestSessionLocal() as session:
@@ -668,12 +668,12 @@ async def test_a_branch_closed_before_the_consistent_read_is_checked_as_it_stand
     look at the branch and the reader's snapshot would otherwise pair the old
     row's status, base and origin flags with the newer branch rows.
     """
-    from tripl.services import plan_branch_merged_plan_service, plan_branch_service
+    from tripl.services import plan_branch_lookup, plan_branch_merged_plan_service
 
     s = await seed_validation_plan(client, "pvm-race")
     branch_id = await _branch(client, s.slug)
     levels = {"sqlite": "SERIALIZABLE"}
-    monkeypatch.setattr(plan_branch_service, "_CONSISTENT_READ_ISOLATION", levels)
+    monkeypatch.setattr(plan_branch_lookup, "_CONSISTENT_READ_ISOLATION", levels)
     monkeypatch.setattr(plan_branch_merged_plan_service, "_CONSISTENT_READ_ISOLATION", levels)
     real = plan_branch_merged_plan_service._begin_consistent_read
 

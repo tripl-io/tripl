@@ -19,11 +19,11 @@ from tripl.jobs.db import _get_sync_session
 from tripl.models.project import Project
 from tripl.models.search_document import SearchDocument
 from tripl.services import app_settings_service
-from tripl.services._search_documents import (
-    DOCUMENT_BUILDER_VERSION,
+from tripl.services._search_document_base import (
     EMBED_TEXT_MAX_CHARS,
     embed_text_for,
 )
+from tripl.services._search_documents import DOCUMENT_BUILDER_VERSION
 from tripl.services.active_org_scope import project_in_active_org
 from tripl.services.app_settings_service import AiConfig
 from tripl.services.embedding_service import can_embed, embed_texts, embedding_provenance
@@ -34,9 +34,9 @@ from tripl.worker.search_reindex import reindex_branch_from_worker
 
 logger = logging.getLogger(__name__)
 
-# Backwards-compatible alias; the recipe (and its rationale) lives next to the
-# document builders in ``_search_documents`` so the demo fixture pipeline
-# embeds byte-identical text.
+# Backwards-compatible alias; the recipe (and its rationale) lives in
+# ``_search_document_base`` so the demo fixture pipeline embeds byte-identical
+# text.
 _EMBED_TEXT_MAX_CHARS = EMBED_TEXT_MAX_CHARS
 
 # Delay before retrying a batch whose embedding request failed outright.

@@ -410,6 +410,8 @@ def _sweep_stalled_history_fills(session: Session, *, now: datetime) -> None:
     last sign of life; a re-queued task that finds the fill alive after all
     leaves it to its holder (the fill lock).
     """
+    # Package-init cycle: demo_provision -> demo.pipeline -> metrics/__init__.py
+    # imports this module.
     from tripl.worker.tasks.demo_provision import fill_demo_history
 
     filling = session.execute(

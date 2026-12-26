@@ -42,8 +42,9 @@ from tripl.schemas.scan_config import (
     check_scalar_columns_unreserved,
 )
 from tripl.services import demo_status
+from tripl.services._alerting_destinations import disable_rules_bound_to_scan
 from tripl.services._job_start import start_job
-from tripl.services.plan_branch_service import resolve_branch_id
+from tripl.services.plan_branch_lookup import resolve_branch_id
 from tripl.services.project_lookup import resolve_project_id
 from tripl.services.search_service import reindex_main_branch
 
@@ -494,8 +495,6 @@ async def get_dry_run_job(
 
 async def delete_scan_config(session: AsyncSession, slug: str, scan_id: uuid.UUID) -> str:
     """Returns the deleted row's name, for the audit trail."""
-    from tripl.services._alerting_destinations import disable_rules_bound_to_scan
-
     config = await get_scan_config(session, slug, scan_id)
     project_id = config.project_id
     await disable_rules_bound_to_scan(session, scan_id)

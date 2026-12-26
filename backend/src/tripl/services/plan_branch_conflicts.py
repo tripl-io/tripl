@@ -4,7 +4,7 @@ import hashlib
 import json
 import uuid
 from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -20,21 +20,23 @@ from tripl.schemas.plan_branch import (
     ResolutionResponse,
 )
 from tripl.services._plan_branch_sides import Sides, read_sides
+from tripl.services._plan_branch_three_way import plan_three_way
+from tripl.services._plan_branch_three_way_model import (
+    PRESENCE_FIELD,
+    ThreeWay,
+    comparable_field,
+)
+from tripl.services.plan_branch_lookup import ensure_main_branch_id
 from tripl.services.plan_branch_service import (
     _get_branch,
     _reject_main,
     _resolve_project,
-    ensure_main_branch_id,
 )
 from tripl.services.plan_entity_columns import CONFLICT_KEYS
 from tripl.services.plan_revision_service import (
     PLAN_SNAPSHOT_VERSION,
     compute_plan_diff_entries,
-    photos_without_comments,
 )
-
-if TYPE_CHECKING:
-    from tripl.services._plan_branch_three_way_model import ThreeWay
 
 # --- 3-way merge engine ---------------------------------------------------
 #
@@ -47,68 +49,6 @@ if TYPE_CHECKING:
 # pairs them with, by id first and by name second: a matched row keeps its live
 # id, so attached runtime rows (metrics/photos/alerts) survive.
 
-MAIN_WINS_FIELDS: frozenset[str] = frozenset({"order"})
-"""Fields no one is asked about: where both sides changed one, main's stands.
-
-``order`` is catalog position — cosmetic, and left out of the plan diff for
-that reason. A move made on one side only still lands either way. It stays in
-``CONFLICT_KEYS`` all the same: "Update from main" writes main's reorders
-onto the branch only for fields it compares, a main-only reorder is still what
-makes a branch behind, and an event-type reorder on the branch still asks its
-owner. Every place that would otherwise turn a both-sides change of one of
-these into a conflict — the three-way plan, which the merge's gate reads too,
-and the merge's apply — reads this set, so the conflicts list, the update and the merge agree.
-"""
-
-
-def main_keeps(field: str, base_item: Mapping[str, Any] | None, main_value: Any) -> bool:
-    """Whether the merge keeps main's ``field`` where the branch changed it too.
-
-    ``base_item`` is the entity as the base had it, ``None`` where both sides
-    added it. Only ``MAIN_WINS_FIELDS`` are kept, and only where main moved
-    the value off the base as well: a move made on the branch alone lands.
-    """
-    if field not in MAIN_WINS_FIELDS:
-        return False
-    return base_item is None or main_value != base_item.get(field)
-
-
-def _decided_keys(change_keys: tuple[str, ...] | list[str]) -> list[str]:
-    """The change keys a both-sides edit can conflict on: all but main-wins."""
-    return [key for key in change_keys if key not in MAIN_WINS_FIELDS]
-
-
-def _flatten_fields(payload: dict[str, Any]) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
-    for et in payload.get("event_types", []):
-        for fd in et.get("field_definitions", []):
-            out.append({**fd, "_et": et["name"]})
-    return out
-
-
-def comparable_field(item: dict[str, Any], field: str) -> Any:
-    """The part of a snapshot field that counts as a change to the plan.
-
-    ``build_plan_snapshot`` nests each photo's comments inside the ``photos``
-    subtree, so a comment used to read as "this event changed". That is not what
-    a comment is — it is discussion hanging off the design, and it describes no
-    part of the tracking plan. The consequence was worse than a noisy diff: a
-    comment on main made the event conflict with the branch, an event conflict
-    is not resolvable inline, and the branch became unmergeable while the
-    conflicts endpoint reported nothing to resolve. Compare the
-    attachments; leave the conversation out of it — including the ORDER the
-    conversation gave them in the snapshot, which ``photos_without_comments``
-    re-sorts away.
-    """
-    value = item.get(field)
-    if field == "variable_type":
-        # A variable's type is ``variable_type`` refined by ``json_schema``:
-        # one value in two columns (see ``PLAN_ENTITY_FIELDS``).
-        return {"variable_type": value, "json_schema": item.get("json_schema")}
-    if field != "photos" or not isinstance(value, list):
-        return value
-    return photos_without_comments(value)
-
 
 def _entity_changed(
     base_item: dict[str, Any] | None,
@@ -120,27 +60,6 @@ def _entity_changed(
     if base_item is None or new_item is None:
         return False
     return any(comparable_field(base_item, f) != comparable_field(new_item, f) for f in fields)
-
-
-def conflicting_fields(
-    base_item: dict[str, Any],
-    ours_item: dict[str, Any],
-    theirs_item: dict[str, Any],
-    change_keys: tuple[str, ...] | list[str],
-) -> list[str]:
-    """The keys both sides moved off the base to two different values.
-
-    For a row all three sides hold, key by key, so a caller can say WHICH keys
-    of an entity clash (the merge preview does). ``MAIN_WINS_FIELDS`` never
-    clash: main's value stands.
-    """
-    return [
-        field
-        for field in _decided_keys(change_keys)
-        if comparable_field(ours_item, field) != comparable_field(base_item, field)
-        and comparable_field(theirs_item, field) != comparable_field(base_item, field)
-        and comparable_field(ours_item, field) != comparable_field(theirs_item, field)
-    ]
 
 
 def merge_refusals(plan: ThreeWay) -> list[dict[str, Any]]:
@@ -228,9 +147,6 @@ async def plan_with_choices(
     What the merge, its preview, the conflicts list and the update preview all
     read, so they agree on what is still open.
     """
-    # Local import: the three-way module imports this one.
-    from tripl.services._plan_branch_three_way import plan_three_way
-
     assert sides.base is not None
     plan = plan_three_way(
         sides.base, sides.main, sides.branch, origins_complete=branch.origin_ids_complete
@@ -261,9 +177,6 @@ def detect_field_conflicts(
     deleted what the other changed, and an entity both sides added under one
     key reports its differing fields with ``base=None``.
     """
-    # Local import: the three-way module imports this one.
-    from tripl.services._plan_branch_three_way import plan_three_way
-
     return plan_three_way(base, main, branch, origins_complete=origins_complete).rows
 
 
@@ -364,8 +277,6 @@ async def get_branch_conflicts(
 
 def validate_resolution(data: ResolutionCreate) -> None:
     """Refuse a resolution naming a field no conflict row can carry (422)."""
-    from tripl.services._plan_branch_three_way_model import PRESENCE_FIELD
-
     allowed = {PRESENCE_FIELD, "name", *CONFLICT_KEYS[data.entity_type]}
     if data.field_name not in allowed:
         raise HTTPException(

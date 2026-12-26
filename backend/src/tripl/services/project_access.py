@@ -68,6 +68,7 @@ clause — so any service can import it at module level.
 
 import uuid
 from collections.abc import Collection, Iterable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -121,6 +122,28 @@ def is_org_admin_role(role: str | None) -> bool:
 def can_edit(role: str | None) -> bool:
     """Whether a project role (as :func:`member_role` answers it) may write."""
     return role in EDITING_ROLES
+
+
+@dataclass(frozen=True)
+class ProjectMutationScope:
+    """The caller's standing in one project, as the mutation gate reads it.
+
+    ``role`` is the caller's project role from
+    :func:`tripl.services.project_access.member_role`: ``"owner"`` for an
+    owner/admin of the project's organization, the membership row's role for
+    anyone else, ``None`` for a non-member. Mutating a project's contents takes
+    an editing role, the same rule ``api.deps.require_project_mutation_access``
+    enforces on the routes; project-identity edits (rename, reset, delete) are
+    narrower and stay with project role ``owner`` and the project's creator
+    (``project_member_service.is_member_manager``).
+    """
+
+    project_id: uuid.UUID
+    is_demo: bool
+    role: str | None
+
+    def allows(self) -> bool:
+        return can_edit(self.role)
 
 
 async def org_role_of(

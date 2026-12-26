@@ -39,7 +39,9 @@ one is what it is for.
 
 from __future__ import annotations
 
+import re
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from fastapi import HTTPException, status
@@ -48,7 +50,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl import tenancy
 from tripl.context import OrgRef
-from tripl.models.domain_enums import OrganizationStatus
+from tripl.models.domain_enums import OrganizationRole, OrganizationStatus
 from tripl.models.organization import (
     DEFAULT_ORG_ID,
     DEFAULT_ORG_SLUG,
@@ -57,7 +59,10 @@ from tripl.models.organization import (
 )
 from tripl.models.platform_step_in import PlatformStepIn
 from tripl.models.user import User
+from tripl.schemas.organization import ORG_SLUG_PATTERN
 from tripl.services.step_in_expiry import close_expired_step_ins
+
+_ORG_SLUG = re.compile(ORG_SLUG_PATTERN)
 
 ORG_NOT_FOUND = "Organization not found"
 ORG_REQUIRED = "Organization required"
@@ -246,3 +251,105 @@ async def resolve_request_org(
         return step_in
 
     return await policy.orgless_org(session, user)
+
+
+class OrgNotFoundError(LookupError):
+    """The organization does not exist, is being deleted, or is not the caller's."""
+
+
+class OrgSuspendedError(Exception):
+    """The organization is suspended; its members are refused (403)."""
+
+
+@dataclass(frozen=True)
+class ManagedOrg:
+    """The organization a ``/orgs/{org}/...`` request manages, with the caller's role."""
+
+    id: uuid.UUID
+    slug: str
+    name: str
+    role: OrganizationRole
+    status: str
+    created_at: datetime
+    #: The project role a member gets on a project they hold no row in.
+    default_project_role: str
+    #: The caller reads it through a platform admin's read-only step-in (F20
+    #: PR14), not a membership; ``role`` is then ``member``.
+    step_in: bool = False
+
+    @classmethod
+    def of(cls, org: Organization, role: str, *, step_in: bool = False) -> ManagedOrg:
+        return cls(
+            id=org.id,
+            slug=org.slug,
+            name=org.name,
+            role=OrganizationRole(str(role)),
+            status=str(org.status),
+            created_at=org.created_at,
+            default_project_role=str(org.default_project_role),
+            step_in=step_in,
+        )
+
+
+async def org_role(session: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID) -> str | None:
+    """``user_id``'s current role in ``org_id``; ``None`` for a non-member.
+
+    It takes no lock. An owner-set mutation calls it after
+    ``auth_service.acquire_owner_set_xact_lock``, so the answer cannot change
+    before the transaction commits.
+    """
+    role: str | None = await session.scalar(
+        select(OrganizationMember.role).where(
+            OrganizationMember.organization_id == org_id,
+            OrganizationMember.user_id == user_id,
+        )
+    )
+    return None if role is None else str(role)
+
+
+async def resolve_managed_org(
+    session: AsyncSession,
+    *,
+    slug: str,
+    user_id: uuid.UUID,
+    key_org_id: uuid.UUID | None,
+    platform_admin: bool = False,
+) -> ManagedOrg:
+    """The organization ``slug`` if the caller may see it.
+
+    A member of it, through a browser session or an API key of that same
+    organization. Everything else — an unknown slug, a ``deleting``
+    organization, a non-member, a key of another organization — raises the one
+    :class:`OrgNotFoundError`. Unlike the project routes' org resolution, the
+    default organization gets no exception for non-members here: managing an
+    organization takes a membership of it.
+
+    A member of a ``suspended`` organization gets :class:`OrgSuspendedError`.
+    A platform admin's browser session (``platform_admin`` and no key) with a
+    live step-in to it reads it as a ``member`` (``step_in=True``), suspended
+    or not; the route layer refuses every write under a step-in.
+    """
+    if not _ORG_SLUG.fullmatch(slug):
+        # A NUL or any other byte no slug can hold never reaches a query.
+        raise OrgNotFoundError(slug)
+    org: Organization | None = await session.scalar(
+        select(Organization).where(Organization.slug == slug, ORG_IS_VISIBLE)
+    )
+    if org is None or (key_org_id is not None and key_org_id != org.id):
+        raise OrgNotFoundError(slug)
+    role = await org_role(session, org.id, user_id)
+    step_in = False
+    if role is None:
+        if key_org_id is not None or not platform_admin:
+            raise OrgNotFoundError(slug)
+        if await active_step_in_id(session, user_id, org.id) is None:
+            # An expired step-in nobody ended is recorded the first time it is seen.
+            admin = await session.get(User, user_id)
+            if admin is not None:
+                await close_expired_step_ins(session, admin, org_id=org.id)
+            raise OrgNotFoundError(slug)
+        role = OrganizationRole.member.value
+        step_in = True
+    elif str(org.status) == OrganizationStatus.suspended.value:
+        raise OrgSuspendedError(slug)
+    return ManagedOrg.of(org, role, step_in=step_in)

@@ -63,7 +63,7 @@ from tripl.services._open_signals import (
 )
 from tripl.services.health_score import EventHealthFacts, grade_for, score_event
 from tripl.services.health_weights import HealthComponentKey
-from tripl.services.plan_branch_service import ensure_main_branch_id
+from tripl.services.plan_branch_lookup import ensure_main_branch_id
 from tripl.services.project_lookup import resolve_project_id
 from tripl.services.scan_config_service import project_settling_delay
 from tripl.services.source_freshness import compute_freshness

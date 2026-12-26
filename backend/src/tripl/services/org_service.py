@@ -3,12 +3,14 @@
 The HTTP layer is ``api/v1/orgs.py``; this module holds the rules and raises
 named errors (``domain_errors.DomainError`` where a route answers with one):
 
-* :class:`OrgNotFoundError` — no such ``active`` organization, or the caller
-  cannot see it (not a member, or an API key of another organization). One
-  error for all of them, so the answer is no oracle for which slugs exist.
-* :class:`OrgSuspendedError` — a member (or a key) of a ``suspended``
-  organization (F20 PR14); raised only after the membership check, so a
-  stranger still gets :class:`OrgNotFoundError`.
+* :class:`~tripl.services.org_resolution.OrgNotFoundError` — no such ``active``
+  organization, or the caller cannot see it (not a member, or an API key of
+  another organization). One error for all of them, so the answer is no oracle
+  for which slugs exist.
+* :class:`~tripl.services.org_resolution.OrgSuspendedError` — a member (or a
+  key) of a ``suspended`` organization (F20 PR14); raised only after the
+  membership check, so a stranger still gets
+  :class:`~tripl.services.org_resolution.OrgNotFoundError`.
 * :class:`OrgSlugTakenError` — create with a slug another organization holds.
 * :class:`user_service.LastOwnerError` / :class:`user_service.OwnerManagementError`
   — the owner-set invariants, shared with ``PATCH /users/{id}``.
@@ -18,7 +20,6 @@ Deleting an organization lives in :mod:`tripl.services.org_deletion_service`.
 
 from __future__ import annotations
 
-import re
 import uuid
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -35,7 +36,7 @@ from tripl.models.platform_step_in import PlatformStepIn
 from tripl.models.project import Project
 from tripl.models.project_member import ProjectMember
 from tripl.models.user import User
-from tripl.schemas.organization import ORG_SLUG_PATTERN, OrgResponse
+from tripl.schemas.organization import OrgResponse
 from tripl.services import (
     auth_service,
     docs_folders,
@@ -45,18 +46,12 @@ from tripl.services import (
     user_service,
 )
 from tripl.services.domain_errors import DomainError
-from tripl.services.org_resolution import ORG_IS_VISIBLE, active_step_in_id
+from tripl.services.org_resolution import (
+    ORG_IS_VISIBLE,
+    ManagedOrg,
+    org_role,
+)
 from tripl.services.step_in_expiry import close_expired_step_ins
-
-_ORG_SLUG = re.compile(ORG_SLUG_PATTERN)
-
-
-class OrgNotFoundError(LookupError):
-    """The organization does not exist, is being deleted, or is not the caller's."""
-
-
-class OrgSuspendedError(Exception):
-    """The organization is suspended; its members are refused (403)."""
 
 
 class OrgSlugTakenError(DomainError):
@@ -89,36 +84,6 @@ class RemovedMember:
     extension_counts: dict[str, int] = field(default_factory=dict)
 
 
-@dataclass(frozen=True)
-class ManagedOrg:
-    """The organization a ``/orgs/{org}/...`` request manages, with the caller's role."""
-
-    id: uuid.UUID
-    slug: str
-    name: str
-    role: OrganizationRole
-    status: str
-    created_at: datetime
-    #: The project role a member gets on a project they hold no row in.
-    default_project_role: str
-    #: The caller reads it through a platform admin's read-only step-in (F20
-    #: PR14), not a membership; ``role`` is then ``member``.
-    step_in: bool = False
-
-    @classmethod
-    def of(cls, org: Organization, role: str, *, step_in: bool = False) -> ManagedOrg:
-        return cls(
-            id=org.id,
-            slug=org.slug,
-            name=org.name,
-            role=OrganizationRole(str(role)),
-            status=str(org.status),
-            created_at=org.created_at,
-            default_project_role=str(org.default_project_role),
-            step_in=step_in,
-        )
-
-
 def org_response(org: ManagedOrg) -> OrgResponse:
     return OrgResponse(
         id=org.id,
@@ -131,54 +96,6 @@ def org_response(org: ManagedOrg) -> OrgResponse:
         created_at=org.created_at,
         step_in=org.step_in,
     )
-
-
-async def resolve_managed_org(
-    session: AsyncSession,
-    *,
-    slug: str,
-    user_id: uuid.UUID,
-    key_org_id: uuid.UUID | None,
-    platform_admin: bool = False,
-) -> ManagedOrg:
-    """The organization ``slug`` if the caller may see it.
-
-    A member of it, through a browser session or an API key of that same
-    organization. Everything else — an unknown slug, a ``deleting``
-    organization, a non-member, a key of another organization — raises the one
-    :class:`OrgNotFoundError`. Unlike the project routes' org resolution, the
-    default organization gets no exception for non-members here: managing an
-    organization takes a membership of it.
-
-    A member of a ``suspended`` organization gets :class:`OrgSuspendedError`.
-    A platform admin's browser session (``platform_admin`` and no key) with a
-    live step-in to it reads it as a ``member`` (``step_in=True``), suspended
-    or not; the route layer refuses every write under a step-in.
-    """
-    if not _ORG_SLUG.fullmatch(slug):
-        # A NUL or any other byte no slug can hold never reaches a query.
-        raise OrgNotFoundError(slug)
-    org: Organization | None = await session.scalar(
-        select(Organization).where(Organization.slug == slug, ORG_IS_VISIBLE)
-    )
-    if org is None or (key_org_id is not None and key_org_id != org.id):
-        raise OrgNotFoundError(slug)
-    role = await user_service.org_role(session, org.id, user_id)
-    step_in = False
-    if role is None:
-        if key_org_id is not None or not platform_admin:
-            raise OrgNotFoundError(slug)
-        if await active_step_in_id(session, user_id, org.id) is None:
-            # An expired step-in nobody ended is recorded the first time it is seen.
-            admin = await session.get(User, user_id)
-            if admin is not None:
-                await close_expired_step_ins(session, admin, org_id=org.id)
-            raise OrgNotFoundError(slug)
-        role = OrganizationRole.member.value
-        step_in = True
-    elif str(org.status) == OrganizationStatus.suspended.value:
-        raise OrgSuspendedError(slug)
-    return ManagedOrg.of(org, role, step_in=step_in)
 
 
 async def list_my_orgs(
@@ -312,7 +229,7 @@ async def remove_member(
     :class:`user_service.LastOwnerError`. Does NOT commit.
     """
     await auth_service.acquire_owner_set_xact_lock(session, org_id)
-    actor_role = await user_service.org_role(session, org_id, actor_id)
+    actor_role = await org_role(session, org_id, actor_id)
     if actor_role not in (OrganizationRole.owner.value, OrganizationRole.admin.value):
         raise user_service.OwnerManagementError
     return await _remove_member_locked(session, org_id, user_id, actor_role=actor_role)

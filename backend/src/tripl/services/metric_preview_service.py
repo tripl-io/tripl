@@ -48,6 +48,7 @@ from fastapi import HTTPException
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tripl.core.adapters import registry as adapter_registry
 from tripl.core.adapters.errors import WarehouseCapabilityError
 from tripl.core.adapters.measure_validator import (
     SqlDialect,
@@ -110,6 +111,12 @@ from tripl.schemas.metric_definition import (
 )
 from tripl.services.data_source_scope import load_project_data_source
 from tripl.services.fact_table_service import get_fact_table
+from tripl.services.metric_definition_service import (
+    _fact_collection_group,
+    _verify_composition_refs,
+    effective_manual_window,
+    get_metric_definition,
+)
 from tripl.services.project_lookup import resolve_project_id
 from tripl.services.warehouse_failure import (
     FailureKind,
@@ -185,10 +192,8 @@ def _connect(ds: DataSource) -> BaseAdapter:
     about the connection, never about the SQL, so none of it is echoed. A
     ``WarehouseCapabilityError`` is tripl's own sentence and passes through.
     """
-    from tripl.core.adapters.registry import build_adapter
-
     try:
-        return build_adapter(ds)
+        return adapter_registry.build_adapter(ds)
     except WarehouseCapabilityError:
         raise
     except Exception as exc:
@@ -832,8 +837,6 @@ async def _preview_event_composition_series(
     warehouse except the distinct-user denominator of ``per_distinct_user``,
     which is the collector's own query over the same bounded window.
     """
-    from tripl.services.metric_definition_service import _verify_composition_refs
-
     # The save path's own 422 for an event or event type outside the project:
     # without it a preview would read another project's counts by id.
     await _verify_composition_refs(session, project_id, data)
@@ -953,12 +956,6 @@ async def get_saved_fact_metric_sql(
     point, exactly as the batch does (``effective_manual_window``) — then invokes
     the exact adapter SQL builders used by collection, down to the row LIMIT.
     """
-    from tripl.services.metric_definition_service import (
-        _fact_collection_group,
-        effective_manual_window,
-        get_metric_definition,
-    )
-
     metric = await get_metric_definition(session, slug, metric_id)
     kind = metric.kind if isinstance(metric.kind, MetricKind) else MetricKind(metric.kind)
     if kind is not MetricKind.fact:

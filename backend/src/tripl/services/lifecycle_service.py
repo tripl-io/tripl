@@ -34,7 +34,7 @@ from tripl.services.lifecycle_rules import (
     lookback_start,
     prorated_window_volume,
 )
-from tripl.services.plan_branch_service import resolve_branch_id
+from tripl.services.plan_branch_lookup import resolve_branch_id
 from tripl.services.project_lookup import resolve_project_id
 
 _RelatedEvent = aliased(Event)

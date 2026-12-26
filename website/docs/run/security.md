@@ -407,7 +407,9 @@ An instance that cannot send email still needs a way back into an account.
 Two routes mint the emailed reset's own token (keyed hash stored, one hour,
 single use, replacing any earlier link of the account) and mail nothing; the
 link is redeemed by the ordinary `POST /api/v1/auth/password-reset/confirm`
-above. The rules live in `services/password_reset_links.py`.
+above. The rules live in `services/password_reset_links.py` and
+`services/_password_reset_vouch.py` (who may vouch for an account, checked again
+when the link is redeemed).
 
 - `POST /api/v1/orgs/{org}/members/{user_id}/password-reset-link`, for an owner
   or admin of that organization, from a browser session only, and refused on a

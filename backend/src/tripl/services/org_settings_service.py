@@ -54,6 +54,7 @@ from tripl.core.google_service_account import (
 )
 from tripl.jobs.catalog import REINDEX_ORG_SEARCH_DOCUMENTS
 from tripl.jobs.queue import enqueue_now
+from tripl.models.organization import Organization
 from tripl.services import app_settings_service, embedding_service, org_storage_csp
 from tripl.services._app_settings_fields import (
     AI_CHAT_FIELDS,
@@ -72,6 +73,7 @@ from tripl.services._org_settings_merge import (
     split_list,
 )
 from tripl.services.app_settings_service import ResolvedSettings
+from tripl.services.photo_storage_service import policy_for_org
 
 logger = logging.getLogger(__name__)
 
@@ -569,9 +571,6 @@ async def write_org_changes(
 
 async def note_storage_for_csp(session: AsyncSession, org_id: uuid.UUID) -> None:
     """Tell this process's CSP whether the organization's photos now come from GCS."""
-    from tripl.models.organization import Organization
-    from tripl.services.photo_storage_service import policy_for_org
-
     slug = await session.scalar(select(Organization.slug).where(Organization.id == org_id))
     policy = await policy_for_org(session, org_id)
     backend = policy.storage.backend if policy.storage.owner_org_id is not None else ""

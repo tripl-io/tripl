@@ -2174,8 +2174,8 @@ class _PreviewStubAdapter:
 def _patch_preview_adapter(
     monkeypatch: pytest.MonkeyPatch, adapter: _PreviewStubAdapter
 ) -> list[uuid.UUID]:
-    """Patch ``registry.build_adapter`` (the service imports it lazily) to
-    return the stub; returns the list of data-source ids it was built for."""
+    """Patch ``registry.build_adapter`` (the service calls it through the
+    module) to return the stub; returns the list of data-source ids it was built for."""
     built: list[uuid.UUID] = []
 
     def _build(ds: object) -> _PreviewStubAdapter:

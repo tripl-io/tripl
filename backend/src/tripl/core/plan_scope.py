@@ -7,7 +7,7 @@ names (e.g. the seeded demo branch). Any by-name lookup that ignores
 
 Lives in ``core`` so the event generator, which may not import the worker, uses
 the same lookup the worker tasks do. The request path's async
-``plan_branch_service.ensure_main_branch_id`` is a different function: it also
+``plan_branch_lookup.ensure_main_branch_id`` is a different function: it also
 creates the branch when it is missing.
 """
 

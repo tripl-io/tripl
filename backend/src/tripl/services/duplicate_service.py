@@ -61,6 +61,7 @@ from tripl.models.event_field_value import EventFieldValue
 from tripl.models.event_metric import EventMetric
 from tripl.models.event_type import EventType
 from tripl.models.field_definition import FieldDefinition
+from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.models.search_document import SearchDocument
 from tripl.schemas.duplicates import (
@@ -77,7 +78,15 @@ from tripl.schemas.duplicates import (
     NamingConventionOut,
 )
 from tripl.services import app_settings_service
+from tripl.services._search_document_base import embed_text_for
+from tripl.services.demo.search_embeddings import load_demo_embedding_fixture
+from tripl.services.embedding_service import embed_texts, embedding_provenance
+from tripl.services.event_service import apply_scan_name_format
 from tripl.services.lifecycle_rules import lookback_start, window_volume
+from tripl.services.scan_config_lookup import (
+    governing_name_format,
+    load_governing_scan_configs_by_type,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -166,11 +175,6 @@ async def _catalog(
 async def _name_formats(
     session: AsyncSession, project_id: uuid.UUID, event_type_ids: Sequence[uuid.UUID]
 ) -> dict[uuid.UUID, str]:
-    from tripl.services.scan_config_lookup import (
-        governing_name_format,
-        load_governing_scan_configs_by_type,
-    )
-
     if not event_type_ids:
         return {}
     by_type = await load_governing_scan_configs_by_type(
@@ -278,10 +282,6 @@ async def _event_vectors(
 
 async def _stored_vector_model(session: AsyncSession, project_id: uuid.UUID) -> str | None:
     """Which embedding space the event vectors to compare live in, if any."""
-    from tripl.models.project import Project
-    from tripl.services.demo.search_embeddings import load_demo_embedding_fixture
-    from tripl.services.embedding_service import embedding_provenance
-
     ai_config = await app_settings_service.get_embedding_config_for_project(session, project_id)
     if ai_config.search_embeddings_enabled:
         return embedding_provenance(ai_config)
@@ -299,8 +299,6 @@ async def _embed_candidates(
     In the project's organization's vector space (F20 PR10), so they compare
     with that organization's stored event vectors and nobody else's.
     """
-    from tripl.services.embedding_service import embed_texts, embedding_provenance
-
     ai_config = await app_settings_service.get_embedding_config_for_project(session, project_id)
     if not ai_config.search_embeddings_enabled or not texts:
         return [], None
@@ -328,8 +326,6 @@ async def _render_ruled_names(
     formats: Mapping[uuid.UUID, str],
 ) -> list[str]:
     """Each candidate's name; a blank name under a rule is rendered from its values."""
-    from tripl.services.event_service import apply_scan_name_format
-
     names = [c.name.strip() for c in candidates]
     need = {
         c.event_type_id
@@ -462,8 +458,6 @@ async def check_candidates(
     stored: dict[uuid.UUID, list[float]] = {}
     needs_semantic = any(hits for hits in lexical_hits)
     if needs_semantic and len(candidates) <= MAX_EMBEDDED_CANDIDATES:
-        from tripl.services._search_documents import embed_text_for
-
         texts = [
             embed_text_for(
                 title=name,

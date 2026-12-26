@@ -16,7 +16,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.schemas.plan_revision import PlanRevisionCreate
-from tripl.services import plan_branch_service, plan_revision_service
+from tripl.services import plan_branch_lookup, plan_revision_service
 from tripl.tests._pg_app import _PgApp
 from tripl.tests._pg_app import pg_app as pg_app
 from tripl.tests._plan_branches import _seed_plan
@@ -31,7 +31,7 @@ async def test_the_snapshot_reads_in_a_consistent_read_session_of_its_own(
     await _seed_plan(client, slug)
     # SQLite accepts SERIALIZABLE, which stands in for PostgreSQL's level.
     monkeypatch.setattr(
-        plan_branch_service,
+        plan_branch_lookup,
         "_CONSISTENT_READ_ISOLATION",
         {engine.sync_engine.dialect.name: "SERIALIZABLE"},
     )

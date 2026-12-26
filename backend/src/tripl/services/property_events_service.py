@@ -27,7 +27,7 @@ from tripl.schemas.property_events import (
     PropertyEventsBulkResult,
     PropertyEventsBulkUpsert,
 )
-from tripl.services.plan_branch_service import resolve_branch_id
+from tripl.services.plan_branch_lookup import resolve_branch_id
 from tripl.services.project_lookup import resolve_project_id
 
 

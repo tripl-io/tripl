@@ -25,6 +25,7 @@ from __future__ import annotations
 
 from typing import Any, override
 
+from tripl.core.adapters import athena_sql
 from tripl.core.adapters.errors import WarehouseCapabilityError
 from tripl.core.adapters.trino import TrinoAdapter
 
@@ -82,9 +83,7 @@ class AthenaAdapter(TrinoAdapter):
     def _connect_athena(self, access_key_id: str, secret_access_key: str) -> Any:
         from botocore.config import Config
 
-        from tripl.core.adapters.athena_sql import import_driver
-
-        pyathena = import_driver()
+        pyathena = athena_sql.import_driver()
         timeout = self._timeout_seconds
         config = Config(
             connect_timeout=30,

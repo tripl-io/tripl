@@ -59,13 +59,13 @@ from tripl.services.plan_branch_conflicts import (
     plan_with_choices,
     upsert_resolution,
 )
+from tripl.services.plan_branch_lookup import ensure_main_branch_id
 from tripl.services.plan_branch_service import (
     _DIFF_COUNTED_STATUSES,
     _get_branch,
     _reject_main,
     _resolve_project,
     _to_detail,
-    ensure_main_branch_id,
 )
 from tripl.services.plan_revision_service import plan_snapshot_hash
 from tripl.services.search_service import refresh_committed_branch

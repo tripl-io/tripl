@@ -17,7 +17,7 @@ from tripl.schemas.fact_table import (
 )
 from tripl.schemas.pagination import Offset
 from tripl.schemas.text_filters import FreeTextFilter
-from tripl.services import fact_table_service
+from tripl.services import fact_table_introspection_service, fact_table_service
 from tripl.services.project_lookup import resolve_project_id
 
 router = APIRouter(prefix="/projects/{slug}/fact-tables", tags=["fact-tables"])
@@ -71,13 +71,6 @@ async def preview_fact_table(
     Reads the query's columns and identifier candidates; no rows are returned
     and nothing is persisted. The run is recorded in the audit log.
     """
-    # Imported lazily: the introspection service is a sibling slice and may land
-    # after this router. A function-local import keeps the app importable even
-    # before that module exists on disk.
-    from tripl.services.fact_table_introspection_service import (
-        introspect_fact_table,
-    )
-
     project_id = await resolve_project_id(session, slug)
     # Audited, unlike most read-shaped routes, because this one and the metrics
     # catalog's previews are the only places an editor's own SQL reaches a
@@ -96,7 +89,7 @@ async def preview_fact_table(
         "fact_table.preview",
         payload={"data_source_id": str(payload.data_source_id), "sql": payload.sql},
     )
-    result = await introspect_fact_table(
+    result = await fact_table_introspection_service.introspect_fact_table(
         session,
         project_id=project_id,
         data_source_id=payload.data_source_id,

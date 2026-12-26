@@ -28,7 +28,7 @@ from tripl.services import (
     demo_service,
     demo_status,
     invitation_service,
-    plan_branch_service,
+    plan_branch_lookup,
     project_service,
 )
 from tripl.worker.demo import history, pipeline
@@ -84,7 +84,7 @@ async def finish_demo_provision(session: AsyncSession, project_id: uuid.UUID) ->
     created_by = shell.created_by_user_id
     organization_id = shell.organization_id
     name = shell.name
-    branch_id = await plan_branch_service.ensure_main_branch_id(session, project_id)
+    branch_id = await plan_branch_lookup.ensure_main_branch_id(session, project_id)
     now = _demo_clock()
     org_slug = await session.scalar(
         select(Organization.slug).where(Organization.id == organization_id)

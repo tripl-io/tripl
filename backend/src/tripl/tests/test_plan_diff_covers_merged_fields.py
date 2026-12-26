@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from httpx import AsyncClient
 
-from tripl.services.plan_branch_conflicts import MAIN_WINS_FIELDS
+from tripl.services._plan_branch_three_way_model import MAIN_WINS_FIELDS
 from tripl.services.plan_entity_columns import (
     COLUMNS,
     CONFLICT_KEYS,

@@ -70,8 +70,8 @@ from tripl.schemas.plan_export import (
 )
 from tripl.schemas.plan_validation import PlanMergedWithMain
 from tripl.services._plan_export_model import ExportPlan, FieldMeta, TypeMeta, VariableInfo
+from tripl.services.plan_branch_lookup import resolve_branch_id
 from tripl.services.plan_branch_merged_plan_service import merged_plan
-from tripl.services.plan_branch_service import resolve_branch_id
 from tripl.services.plan_validation_service import (
     live_plan_payload,
     load_event_contexts,

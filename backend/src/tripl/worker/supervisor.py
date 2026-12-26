@@ -52,7 +52,7 @@ from tripl.jobs.catalog import SEND_PLAN_CHANGE_DELIVERY
 from tripl.jobs.db import dispose_engine
 from tripl.jobs.queue import enqueue_in_tx_sync
 from tripl.jobs.schedules import ScheduleEntry
-from tripl.models.plan_change_delivery import PlanChangeDelivery
+from tripl.models.plan_change_delivery import CLAIM_LEASE_MINUTES, PlanChangeDelivery
 from tripl.models.worker_queue import (
     JOB_STATUS_CANCELLED,
     JOB_STATUS_FAILED,
@@ -500,8 +500,6 @@ def reconcile_plan_change_deliveries(session: Session, *, now: datetime) -> int:
     The dedup key leaves a row alone while its job is queued, running or
     waiting out a retry.
     """
-    from tripl.worker.tasks.plan_change_feed import CLAIM_LEASE_MINUTES
-
     age_cutoff = now - PLAN_CHANGE_RECONCILE_AGE
     lease_cutoff = now - timedelta(minutes=CLAIM_LEASE_MINUTES)
     delivery_ids = list(

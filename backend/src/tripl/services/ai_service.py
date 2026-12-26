@@ -16,7 +16,7 @@ from tripl.models.field_definition import FieldDefinition
 from tripl.models.user import User
 from tripl.schemas.ai import AiAskResponse, AiAskSource, AiDescribeResponse, AiFieldSuggestion
 from tripl.services import app_settings_service, llm_service, search_service
-from tripl.services.plan_branch_service import resolve_branch_id
+from tripl.services.plan_branch_lookup import resolve_branch_id
 from tripl.services.project_lookup import resolve_project_id
 
 logger = logging.getLogger(__name__)

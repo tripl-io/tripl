@@ -27,7 +27,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 
 from tripl.models.event import Event
 from tripl.models.event_type import EventType
-from tripl.services.plan_branch_service import ensure_main_branch_id
+from tripl.services.plan_branch_lookup import ensure_main_branch_id
 
 
 def has_live_origin(main_branch_id: uuid.UUID) -> ColumnElement[bool]:

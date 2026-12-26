@@ -13,7 +13,7 @@ from tripl.models.fact_table import FactTable
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.project import Project
 from tripl.models.variable_value import VariableValue
-from tripl.services.plan_branch_service import ensure_main_branch_id
+from tripl.services.plan_branch_lookup import ensure_main_branch_id
 from tripl.tests.conftest import TestSessionLocal
 
 

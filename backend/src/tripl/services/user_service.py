@@ -30,6 +30,7 @@ from tripl.models.user import User
 from tripl.schemas.auth import UserListItem
 from tripl.services import auth_service, invitation_service
 from tripl.services.domain_errors import DomainError
+from tripl.services.org_resolution import org_role
 from tripl.services.project_access import ORG_ROLE_RANK
 
 # The roster routes (``GET /users`` and ``GET /orgs/{org}/members``) answer a
@@ -171,19 +172,3 @@ async def update_org_role(
         await extensions.on_owner_demoted(session, org_id, user_id)
     await session.flush()
     return _item(target, new_role), old_role, dropped
-
-
-async def org_role(session: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID) -> str | None:
-    """``user_id``'s current role in ``org_id``; ``None`` for a non-member.
-
-    It takes no lock. An owner-set mutation calls it after
-    ``auth_service.acquire_owner_set_xact_lock``, so the answer cannot change
-    before the transaction commits.
-    """
-    role: str | None = await session.scalar(
-        select(OrganizationMember.role).where(
-            OrganizationMember.organization_id == org_id,
-            OrganizationMember.user_id == user_id,
-        )
-    )
-    return None if role is None else str(role)
