@@ -30,10 +30,11 @@ from tripl.schemas.app_settings import (
     SettingsTestResponse,
     TelemetryStatusResponse,
 )
-from tripl.services import (
-    _settings_probe,
+from tripl.services.orgs import org_settings_service
+from tripl.services.settings import (
+    app_settings_payload,
     app_settings_service,
-    org_settings_service,
+    settings_probe,
     telemetry_service,
 )
 
@@ -65,7 +66,7 @@ async def patch_platform_settings(
         organization_id=None,
     )
     return ServiceSettingsResponse.model_validate(
-        await app_settings_service.service_settings_payload(session, overrides)
+        await app_settings_payload.service_settings_payload(session, overrides)
     )
 
 
@@ -77,7 +78,7 @@ async def test_platform_ai_settings(
 ) -> SettingsTestResponse:
     """Probe the operator's AI provider (what organizations inherit)."""
     config = await app_settings_service.get_ai_config(session, org_id=None)
-    return await _settings_probe.probe_ai(config, payload.prompt)
+    return await settings_probe.probe_ai(config, payload.prompt)
 
 
 @router.post("/email/test", response_model=SettingsTestResponse)
@@ -88,7 +89,7 @@ async def test_platform_email_settings(
 ) -> SettingsTestResponse:
     """Send one probe through the operator's relay: the one account mail uses."""
     config = await app_settings_service.get_operator_email_config(session)
-    return await _settings_probe.probe_email(config, payload.recipient or current_user.email)
+    return await settings_probe.probe_email(config, payload.recipient or current_user.email)
 
 
 @router.get("/telemetry", response_model=TelemetryStatusResponse)

@@ -1,6 +1,6 @@
 """One in-app notification for one user (#259).
 
-Written by ``services.notification_service.notify`` only. ``read_at`` is the
+Written by ``services.notifications.notification_service.notify`` only. ``read_at`` is the
 bell's unread state; ``emailed_at`` is stamped by whichever email path sent it
 (instant or a daily/weekly digest), so each row is emailed at most once.
 

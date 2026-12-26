@@ -22,8 +22,8 @@ from tripl.config import settings
 from tripl.models.domain_enums import DemoHistoryStatus
 from tripl.models.project import Project
 from tripl.models.scan_job import ScanJob
-from tripl.services import demo_status
-from tripl.services.demo_status import (
+from tripl.services.demo import demo_status
+from tripl.services.demo.demo_status import (
     HISTORY_FILL_MAX_REQUEUES,
     HISTORY_FILL_STALL,
     stalled_fill_action,

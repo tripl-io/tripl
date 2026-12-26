@@ -22,7 +22,7 @@ from tripl.api.deps import SessionDep, get_owner_user
 from tripl.schemas.audit import AuditActionCatalog, AuditEntryDetailResponse, AuditListResponse
 from tripl.schemas.pagination import Offset
 from tripl.schemas.text_filters import FreeTextFilter
-from tripl.services import audit_actions, audit_service
+from tripl.services.audit import audit_actions, audit_service
 
 router = APIRouter(
     prefix="/projects/{slug}/audit", tags=["audit"], dependencies=[Depends(get_owner_user)]

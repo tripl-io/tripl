@@ -24,7 +24,7 @@ from sqlalchemy import select
 
 from tripl.models.event_type import EventType
 from tripl.models.variable import Variable
-from tripl.services.project_lookup import resolve_project
+from tripl.services.projects.project_lookup import resolve_project
 from tripl.tests._sql_capture import captured_sql
 from tripl.tests.conftest import TestSessionLocal
 

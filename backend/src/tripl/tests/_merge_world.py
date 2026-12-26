@@ -40,8 +40,8 @@ from tripl.models.subscription import Subscription
 from tripl.models.user import User
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
-from tripl.services.plan_entity_columns import COLUMNS, serialize
-from tripl.services.variable_service import rewrite_variable_token_references
+from tripl.services.events.variable_service import rewrite_variable_token_references
+from tripl.services.plan.plan_entity_columns import COLUMNS, serialize
 from tripl.tests._branch_update import _ids, _url
 from tripl.tests.conftest import TestSessionLocal
 

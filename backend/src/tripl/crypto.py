@@ -2,7 +2,7 @@
 
 Centralizes the ``encrypt_value`` / ``decrypt_value`` pair used by every
 service that stores third-party credentials (data sources, alert destinations,
-tracker tokens, settings overrides; :mod:`tripl.services.stored_secrets` lists
+tracker tokens, settings overrides; :mod:`tripl.services.settings.stored_secrets` lists
 every stored one).
 
 The work is done by the active :class:`SecretCipher`: the first installed

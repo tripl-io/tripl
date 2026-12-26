@@ -63,13 +63,12 @@ from tripl.schemas.app_settings import (
     SettingsTestResponse,
 )
 from tripl.schemas.event_photo import PhotoLimitsResponse
-from tripl.services import (
-    _settings_probe,
-    app_settings_service,
+from tripl.services.orgs import (
     org_settings_service,
     org_tracker_defaults_service,
     photo_storage_service,
 )
+from tripl.services.settings import app_settings_service, settings_probe
 
 router = APIRouter(prefix="/orgs/{org}/settings", tags=["organizations"])
 
@@ -162,7 +161,7 @@ async def test_org_ai_settings(
 ) -> SettingsTestResponse:
     """Probe the AI provider THIS organization would use, with its saved values."""
     config = await app_settings_service.get_ai_config(session, org_id=org.id)
-    return await _settings_probe.probe_ai(config, payload.prompt)
+    return await settings_probe.probe_ai(config, payload.prompt)
 
 
 @router.post("/email/test", response_model=SettingsTestResponse)
@@ -174,7 +173,7 @@ async def test_org_email_settings(
 ) -> SettingsTestResponse:
     """Send one probe through THIS organization's relay; always 200."""
     config = await app_settings_service.get_email_config(session, org_id=org.id)
-    return await _settings_probe.probe_email(config, payload.recipient or current_user.email)
+    return await settings_probe.probe_email(config, payload.recipient or current_user.email)
 
 
 async def _tracker_payload(session: SessionDep, org: ManagedOrgDep) -> OrgTrackerDefaultsResponse:

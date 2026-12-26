@@ -21,13 +21,11 @@ from typing import Any
 import pytest
 
 from tripl.core import safe_http
-from tripl.services import (
-    _settings_probe,
-    embedding_service,
-    llm_service,
-    org_settings_service,
-)
-from tripl.services.app_settings_service import AiConfig
+from tripl.services.ai import llm_service
+from tripl.services.orgs import org_settings_service
+from tripl.services.search import embedding_service
+from tripl.services.settings import settings_probe
+from tripl.services.settings.app_settings_ai import AiConfig
 
 ORG_AI_URL = "https://llm.acme.example.com/v1"
 ORG_EMBED_URL = "https://embed.acme.example.com/v1"
@@ -170,7 +168,7 @@ async def test_the_ai_probe_names_a_saved_plain_http_endpoint(
     monkeypatch.setattr(safe_http, "send_pinned", pinned)
     config = _config(ai_base_url="http://llm.acme.example.com/v1")
 
-    result = await _settings_probe.probe_ai(config, "ping")
+    result = await settings_probe.probe_ai(config, "ping")
 
     assert result.ok is False
     assert result.message == "The organization's AI base URL must be an https URL."

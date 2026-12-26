@@ -15,7 +15,7 @@ from tripl.core.analyzers.anomaly_detector import SCOPE_EVENT
 from tripl.models.domain_enums import AnomalyDryRunStatus
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.planned_event import PlannedEvent
-from tripl.services.planned_event_service import planned_event_for, retag_planned_anomalies
+from tripl.services.signals.planned_event_service import planned_event_for, retag_planned_anomalies
 from tripl.tests._anomaly_dry_run_support import (
     EVAL_END,
     EVAL_START,

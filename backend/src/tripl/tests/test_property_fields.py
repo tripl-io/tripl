@@ -36,7 +36,7 @@ from tripl.models.event_type import EventType
 from tripl.models.scan_config import ScanConfig
 from tripl.models.schema_drift import SchemaDrift
 from tripl.schemas.scan_config import ScanConfigCreate, ScanConfigUpdate
-from tripl.services.event_health_service import _property_contract_expectations
+from tripl.services.events.event_health_service import _property_contract_expectations
 from tripl.tests._memory_rows import RowsAdapter
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks.metrics import schema_drift as metrics_schema_drift

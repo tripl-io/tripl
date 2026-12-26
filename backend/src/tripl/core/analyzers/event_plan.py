@@ -191,7 +191,7 @@ def name_format_base_columns(event_name_format: str | None) -> set[str]:
     top-level column, and the base of a real dotted column names none either.
 
     Lives beside ``event_name_format_columns`` because both consumers already
-    import from here — ``services.scan_config_lookup`` (which guards field
+    import from here — ``services.scans.scan_config_lookup`` (which guards field
     deletion) and ``worker.utils.reserved_columns`` (which guards reservation).
     Putting it in ``services`` would make the sync worker import an async-session
     module for one pure string helper.

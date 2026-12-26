@@ -10,7 +10,7 @@ reaches the same places a value drift does:
 * the message: ``Missing required property ${plan}: on 40% of rows, required
   on 95%`` under the "Property drift" label, named ``<event>.<property>``;
 * the bell: watchers of the event hear once per drift;
-* the shared open counts (``_open_signals``): the project summary's
+* the shared open counts (``open_signals``): the project summary's
   ``open_property_drift_count`` and the health score's drifts component.
 """
 
@@ -54,7 +54,7 @@ from tripl.models.subscription import Subscription
 from tripl.models.user import User
 from tripl.models.variable import Variable
 from tripl.services.alerting.candidates import load_property_drift_candidates
-from tripl.services.health_score import EventHealthFacts, score_event
+from tripl.services.events.health_score import EventHealthFacts, score_event
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks import alerts as alerts_task
 from tripl.worker.tasks import notification_producers

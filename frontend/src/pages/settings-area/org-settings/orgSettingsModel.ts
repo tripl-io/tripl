@@ -12,7 +12,7 @@ import { formatNumber } from '@/lib/format'
  * PR9-PR11): the draft,
  * what a save sends, and the rules the backend applies that the page has to
  * say out loud (credential groups, operator ceilings, the fallback policy).
- * Mirrors backend/src/tripl/services/_org_settings_merge.py.
+ * Mirrors backend/src/tripl/services/orgs/org_settings_merge.py.
  */
 
 export type OrgSection = 'limits' | 'email' | 'ai' | 'search' | 'storage'

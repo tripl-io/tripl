@@ -31,8 +31,8 @@ from tripl.models.plan_revision import PlanRevision
 from tripl.models.user import User
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
-from tripl.services import plan_branch_update_service
-from tripl.services.plan_revision_service import build_plan_snapshot
+from tripl.services.plan import plan_branch_update_service
+from tripl.services.plan.plan_revision_service import build_plan_snapshot
 from tripl.tests._branch_update import (
     EVENT,
     _approve_and_merge,
@@ -182,7 +182,7 @@ async def test_search_rebuild_goes_to_the_worker_unless_the_broker_refuses(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch, broker_up: bool
 ) -> None:
     """Rebuilt inline, the branch's search index was two thirds of the update."""
-    from tripl.services import search_service
+    from tripl.services.search import search_service
 
     slug = f"ufm-reindex-{str(broker_up).lower()}"
     branch_id = await _seed(client, slug)

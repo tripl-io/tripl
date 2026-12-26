@@ -14,9 +14,9 @@ from unittest.mock import AsyncMock
 import pytest
 
 from tripl.schemas.plan_branch import MergedEventPreview
-from tripl.services import plan_branch_merge_preview_service as service
-from tripl.services._plan_branch_sides import Sides
-from tripl.services._plan_branch_three_way import plan_three_way
+from tripl.services.plan import plan_branch_merge_preview_service as service
+from tripl.services.plan.plan_branch_sides import Sides
+from tripl.services.plan.plan_branch_three_way import plan_three_way
 from tripl.tests._branch_conflicts import _sides
 
 Snapshot = dict[str, Any]

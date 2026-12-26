@@ -18,9 +18,9 @@ from tripl.models.metric_definition import MetricDefinition
 from tripl.models.scan_config import ScanConfig
 from tripl.models.variable import Variable
 from tripl.schemas.dependency import DependencyEdgeKind, DependencyEntityKind
-from tripl.services import dependency_service
-from tripl.services._dependency_edges import _DESCRIBED, _edge, display_name
-from tripl.services._dependency_locate import Scope
+from tripl.services.plan import dependency_service
+from tripl.services.plan.dependency_edges import _DESCRIBED, _edge, display_name
+from tripl.services.plan.dependency_locate import Scope
 
 _ID = uuid.uuid4()
 _TYPE = EventType(id=uuid.uuid4(), name="se", display_name="Structured")

@@ -22,8 +22,8 @@ One fill of a project runs at a time: a slice holds the project's fill lock
 (:func:`fill_lock_key`), and a task that finds it taken leaves the fill to its
 holder. Any error marks the fill ``failed``; a worker that dies outright leaves
 it ``filling``, and the stall sweep (``check_metrics_due``) re-queues it, or
-fails it after :data:`tripl.services.demo_status.HISTORY_FILL_MAX_REQUEUES`
-tries (:func:`tripl.services.demo_status.stalled_fill_action`).
+fails it after :data:`tripl.services.demo.demo_status.HISTORY_FILL_MAX_REQUEUES`
+tries (:func:`tripl.services.demo.demo_status.stalled_fill_action`).
 """
 
 from __future__ import annotations
@@ -48,7 +48,8 @@ from tripl.models.event import Event
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.organization import Organization
 from tripl.models.project import Project
-from tripl.services import demo_status, plan_branch_lookup
+from tripl.services.demo import demo_status
+from tripl.services.plan import plan_branch_lookup
 from tripl.worker.demo import pipeline
 from tripl.worker.demo.context import DemoContext
 
@@ -137,7 +138,7 @@ async def enqueue_demo_history_fill(
 ) -> None:
     """Hand the history fill to the worker. A module attribute, so tests can run it inline.
 
-    ``session`` is unused here, as in :func:`tripl.services.demo_service.enqueue_demo_seed`.
+    ``session`` is unused here, as in :func:`tripl.services.demo.demo_service.enqueue_demo_seed`.
     """
     del session
     await enqueue_now(FILL_DEMO_HISTORY, str(project_id), request_id)

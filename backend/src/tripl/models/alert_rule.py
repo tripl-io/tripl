@@ -197,7 +197,7 @@ class AlertRule(UUIDMixin, TimestampMixin, Base):
     # emailing the owners of a muted rule's event types. The rule's
     # open/close state is updated before the dispatch check, deliberately, so a
     # mute does not leave the monitor stuck "firing" on a stale scope. The
-    # API-side predicate is ``_alerting_monitors.is_rule_muted``.
+    # API-side predicate is ``alerting_monitors.is_rule_muted``.
     muted_until: Mapped[datetime | None] = mapped_column(nullable=True)
 
     destination: Mapped[AlertDestination] = relationship(back_populates="rules")

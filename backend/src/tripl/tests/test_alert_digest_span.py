@@ -39,7 +39,7 @@ from tripl.models.alert_pending_item import AlertPendingItem
 from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
-from tripl.services import alerting_rendering as ar
+from tripl.services.alerting import alerting_rendering as ar
 from tripl.tests._alert_digests import (
     _ALWAYS_DUE,
     _BUCKET,

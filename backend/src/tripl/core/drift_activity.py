@@ -15,7 +15,7 @@ Two separate rules, applied separately on purpose:
   so a drift that clears on its own simply ages out. The replay and the digest
   bound rows by their own window instead, so they take only the active clauses.
 
-The alert-scope readiness probe (``services._alerting_scope_readiness``) takes
+The alert-scope readiness probe (``services.alerting.alerting_scope_readiness``) takes
 the statuses and the retention but not the snooze expiry: it asks whether a
 scope can ever fire, not whether it fires now.
 

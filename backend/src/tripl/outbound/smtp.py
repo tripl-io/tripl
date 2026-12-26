@@ -34,9 +34,9 @@ class EmailConfig:
     #: a sender the organization picked, so the configured sender is used.
     from_override_allowed: bool = True
     #: Whether ``smtp_host`` is an organization's own host that passed the
-    #: private-address guard (``app_settings_service.email_config_for``). Such a relay is connected
-    #: to through ``outbound.safe_smtp``: the name is resolved and vetted again
-    #: right before the connection, which goes to the vetted address.
+    #: private-address guard (``app_settings_email.email_config_for``). Such a
+    #: relay is connected to through ``outbound.safe_smtp``: the name is resolved
+    #: and vetted again right before the connection, which goes to the vetted address.
     smtp_host_guarded: bool = False
 
 

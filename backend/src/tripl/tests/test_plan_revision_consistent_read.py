@@ -16,7 +16,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.schemas.plan_revision import PlanRevisionCreate
-from tripl.services import plan_branch_lookup, plan_revision_service
+from tripl.services.plan import plan_branch_lookup, plan_revision_service
 from tripl.tests._pg_app import _PgApp
 from tripl.tests._pg_app import pg_app as pg_app
 from tripl.tests._plan_branches import _seed_plan

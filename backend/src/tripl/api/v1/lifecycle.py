@@ -10,7 +10,7 @@ from fastapi import APIRouter
 
 from tripl.api.deps import BranchIdDep, SessionDep
 from tripl.schemas.lifecycle import EventMigrationResponse, LifecycleFindingListResponse
-from tripl.services import lifecycle_service
+from tripl.services.events import lifecycle_service
 
 router = APIRouter(prefix="/projects/{slug}", tags=["lifecycle"])
 

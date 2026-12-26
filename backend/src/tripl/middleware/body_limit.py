@@ -10,7 +10,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from tripl import extensions
 from tripl.config import settings
 from tripl.middleware.app_path import app_path
-from tripl.services import event_photo_service
+from tripl.services.events import event_photo_service
 
 _PHOTO_UPLOAD = re.compile(r"^/api/v1/projects/[^/]+/events/[^/]+/photos/?$")
 _MIB = 1024 * 1024

@@ -30,7 +30,7 @@ THE INVARIANT
 -------------
 Every token ``w`` contributes ``{stem(w), surface(w)}`` on BOTH sides — see
 ``search_service.TEXT_VECTOR_EXPRESSION`` (document) and
-``_search_query.TEXT_QUERY_EXPRESSION`` (query). Two forms A and B therefore
+``search_query.TEXT_QUERY_EXPRESSION`` (query). Two forms A and B therefore
 meet iff those sets intersect. They already met when ``stem(A) == stem(B)``,
 which is what a7c3e1b9d5f2 bought. What was missing, and what the surface-form leg adds,
 is ``surface(A) == stem(B)``: Snowball over-stems the shortest form of a word
@@ -126,8 +126,8 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tripl.services._search_query import TEXT_QUERY_EXPRESSION
-from tripl.services.search_service import TEXT_VECTOR_EXPRESSION
+from tripl.services.search.search_query import TEXT_QUERY_EXPRESSION
+from tripl.services.search.search_service import TEXT_VECTOR_EXPRESSION
 
 #: One document holding exactly one word form, matched against a query holding
 #: exactly one other form, using the SHIPPED expressions on both sides.

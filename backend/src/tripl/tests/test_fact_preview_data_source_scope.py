@@ -8,7 +8,7 @@ import pytest
 from httpx import AsyncClient
 
 from tripl.models.data_source import DataSource
-from tripl.services import metric_preview_service
+from tripl.services.metrics import metric_preview_service
 from tripl.tests._fact_table_api import (
     _bind_data_source,
     _create_data_source,

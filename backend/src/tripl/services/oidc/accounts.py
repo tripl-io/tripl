@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tripl import tenancy
 from tripl.models.email_verification_token import EmailVerificationToken
 from tripl.models.user import User
-from tripl.services import auth_service
+from tripl.services.accounts import auth_service
 from tripl.services.oidc.flow import unusable_password_hash
 
 

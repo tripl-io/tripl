@@ -18,7 +18,7 @@ from tripl.models.event_metric import EventMetric
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_job import ScanJob, ScanJobStatus
-from tripl.services.source_freshness import load_settling_delay
+from tripl.services.scans.source_freshness import load_settling_delay
 from tripl.tests._fake_warehouse import FakeWarehouse
 from tripl.tests._metrics_world import _create_scan_config
 from tripl.tests._metrics_world import source_never_late as source_never_late

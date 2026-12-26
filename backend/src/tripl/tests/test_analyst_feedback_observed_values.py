@@ -32,8 +32,8 @@ from tripl.models.event_field_value import EventFieldValue
 from tripl.models.event_type import EventType
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.project import Project
-from tripl.services.event_field_observation_service import observed_values_payload
-from tripl.services.plan_revision_service import build_plan_snapshot
+from tripl.services.events.event_field_observation_service import observed_values_payload
+from tripl.services.plan.plan_revision_service import build_plan_snapshot
 from tripl.tests.conftest import TestSessionLocal
 
 # --- the pure half ---------------------------------------------------------

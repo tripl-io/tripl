@@ -37,7 +37,6 @@ from tripl.models.alert_rule_state import AlertRuleState
 from tripl.models.domain_enums import AnomalyDirection
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.scan_config import ScanConfig
-from tripl.services import app_settings_service
 from tripl.services.alerting.candidates import (
     build_alert_scope_names,
     build_event_type_by_event_id,
@@ -45,6 +44,7 @@ from tripl.services.alerting.candidates import (
 )
 from tripl.services.alerting.guards import SILENCING_INBOX_STATUSES
 from tripl.services.alerting.send_queue import queue_pagerduty_resolves
+from tripl.services.settings import app_settings_service
 from tripl.worker.tasks.metrics.alert_payload import (
     _build_attribution_lines,
     _build_delivery_snapshot,
@@ -146,7 +146,7 @@ def _scope_partition_id(scope_type: str, *, config_id: uuid.UUID) -> uuid.UUID |
     of them left the other two paging on the next collection, and the Inbox
     listed up to N rows for a single incident.
 
-    ``services/_alerting_deliveries`` asks the same question of the
+    ``services/alerting/alerting_deliveries`` asks the same question of the
     false-positive ratchet and answers it the same way.
 
     ``lifecycle`` (GH #258) is project-global for the same reason: a finding
@@ -390,7 +390,7 @@ def _touch_correlation_state(
     DO NOTHING rather than DO UPDATE, because the row already there is the
     OPERATOR's: ``status``, ``muted_until``, ``note``, ``acted_at``,
     ``acted_by`` and ``false_positive_count`` are what an inbox action wrote
-    (``_alerting_deliveries._apply_inbox_action_to_state``), and a collection has
+    (``alerting_deliveries._apply_inbox_action_to_state``), and a collection has
     no business restating any of them. Only ``last_seen_at`` moves, and it moves
     in PYTHON after the re-read rather than in a SET clause: the two backends
     have no shared spelling of a maximum. PostgreSQL has ``GREATEST``, SQLite has
@@ -533,7 +533,7 @@ def _claim_rule_state(
     earlier load could not.
 
     Returns ``(None, False)`` when the holder we lost to is gone by the time of
-    the re-read — ``_alerting_destinations.clear_rule_states`` wipes a rule's
+    the re-read — ``alerting_destinations.clear_rule_states`` wipes a rule's
     states when its destination or the rule itself is disabled. There is nothing
     to converge on and nothing worth inserting for a rule that is going away, so
     the caller skips the scope for this collection.
@@ -750,7 +750,7 @@ def dispatch_candidates_for_rule(
             0,
         )
     # Held for the next digest window. When the destination goes back to
-    # "Immediately", ``_alerting_destinations.update_destination`` splits these
+    # "Immediately", ``alerting_destinations.update_destination`` splits these
     # rows by this gate: a scope with a NULL ``last_notified_at`` is re-sent by
     # the next collection, so its row is discarded; the others would not be, so
     # theirs stay for the flusher to drain.
@@ -1100,7 +1100,7 @@ def _create_delivery(
         # the smallest.
         # The one deliberate exception is the raw ${percent_delta}
         # template variable, whose documented contract is a bare
-        # number; see ``services.alerting_rendering.item_template_variables``.
+        # number; see ``services.alerting.alerting_rendering.item_template_variables``.
         #
         # ZERO is the placeholder condition, not "not positive". A
         # signed catalog metric has a real baseline at -100 and a real
@@ -1125,9 +1125,9 @@ def _create_delivery(
         # ``tripl.models.*``, so every backend surface can and does route
         # through it: this writer, the audit snapshot
         # (``alert_payload._build_delivery_snapshot``), the message and
-        # digest renderers in ``services.alerting_rendering``,
-        # ``services._alerting_deliveries``, ``schemas/alerting``'s response
-        # validators, ``services.alerting_service.simulate_rule`` and the
+        # digest renderers in ``services.alerting.alerting_rendering``,
+        # ``services.alerting.alerting_deliveries``, ``schemas/alerting``'s response
+        # validators, ``services.alerting.alerting_service.simulate_rule`` and the
         # demo builder. Only the frontend restates it, in
         # ``lib/percentDelta.hasBaseline``, because it cannot import Python;
         # both sides are pinned against the same grid of baselines
@@ -1312,7 +1312,7 @@ def _bucket_steps(
 
     The scan's interval, except for a catalog metric that collects on its own
     (a daily ``fact`` metric alerting through an hourly scan) — the same rule
-    ``services.alerting_rendering.resolve_bucket_intervals`` applies when it
+    ``services.alerting.alerting_rendering.resolve_bucket_intervals`` applies when it
     labels the line. Returned under the key ``""`` for every non-metric scope. One batched
     query, only when a metric scope is in the batch.
     """

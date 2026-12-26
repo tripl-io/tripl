@@ -43,7 +43,7 @@ from tripl.alert_templates import (
 )
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.domain_enums import MetricScopeType
-from tripl.services.alerting_rendering import build_item_template_context
+from tripl.services.alerting.alerting_rendering import build_item_template_context
 from tripl.worker.tasks.alerts_messages import (
     telegram_message_length,
 )

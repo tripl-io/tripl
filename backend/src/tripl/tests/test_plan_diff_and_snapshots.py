@@ -32,8 +32,8 @@ from tripl.models.field_definition import FieldDefinition
 from tripl.models.project import Project
 from tripl.models.variable import Variable
 from tripl.schemas.plan_revision import PlanDiffEntry
-from tripl.services._plan_diff_housekeeping import RETIRED_SCAN_VARIABLE, mark_housekeeping
-from tripl.services.plan_revision_service import (
+from tripl.services.plan.plan_diff_housekeeping import RETIRED_SCAN_VARIABLE, mark_housekeeping
+from tripl.services.plan.plan_revision_service import (
     build_plan_snapshot,
     compute_plan_diff_entries,
     plan_snapshot_hash,

@@ -249,7 +249,7 @@ export function entryRevertPrompt(
  * The variables a merge really deletes from main: the ones the branch removed,
  * minus the ones it merely renamed.
  *
- * A rename is paired away by `_plan_branch_renames.pair_renames`, which renames
+ * A rename is paired away by `plan_branch_renames.pair_renames`, which renames
  * main's row in place instead of replacing it — so the id survives, and the
  * observed values, per-event overrides and drift history hanging off that id
  * survive with it. Warning about those would scare a reviewer out of a merge
@@ -506,7 +506,7 @@ export function describeBranchActionError(error: unknown): string {
 }
 
 /** The reasons the backend stamps on `PlanDiffEntry.housekeeping`
- * (`services/_plan_diff_housekeeping.py`), and how each reads as a count:
+ * (`services/plan/plan_diff_housekeeping.py`), and how each reads as a count:
  * "7 unused scan variables retired". */
 /** One housekeeping reason as a row says it, singular (the server's text otherwise). */
 export function housekeepingReason(reason: string): string {

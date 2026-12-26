@@ -7,8 +7,8 @@ import re
 
 import pytest
 
-from tripl.services import docs_translate_text as text
-from tripl.services.docs_translate_text import TranslationError
+from tripl.services.docs import docs_translate_text as text
+from tripl.services.docs.docs_translate_text import TranslationError
 
 NOTE = """---
 title: Checkout funnel

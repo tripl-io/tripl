@@ -38,7 +38,7 @@ from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.outbound import pagerduty
-from tripl.services.demo_service import create_demo_project
+from tripl.services.demo.demo_service import create_demo_project
 from tripl.tests._alert_digests import _fire_anomaly, _seed
 from tripl.tests._pagerduty_teams import (
     QUEUED_RESOLVES,

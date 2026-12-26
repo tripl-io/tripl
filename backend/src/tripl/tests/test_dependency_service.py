@@ -21,10 +21,10 @@ from tripl.models.event_type import EventType
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.scan_config import ScanConfig
-from tripl.services import dependency_service
-from tripl.services._dependency_model import Edge, impact_summary
-from tripl.services._dependency_sql import sql_mentions
-from tripl.services.dependency_service import EntityRef
+from tripl.services.plan import dependency_service
+from tripl.services.plan.dependency_model import Edge, impact_summary
+from tripl.services.plan.dependency_service import EntityRef
+from tripl.services.plan.dependency_sql import sql_mentions
 from tripl.tests._plan_dependencies import Seeded, _post, seed_dependency_plan
 from tripl.tests.conftest import TestSessionLocal
 

@@ -16,7 +16,7 @@ from fastapi import HTTPException
 
 from tripl.schemas.plan_branch import BranchTransferEntryRef, BranchTransferRequest, PlanBranchDiff
 from tripl.schemas.plan_revision import PlanDiffEntry
-from tripl.services._plan_branch_transfer_deps import (
+from tripl.services.plan.plan_branch_transfer_deps import (
     Sides,
     Unit,
     build_units,
@@ -25,8 +25,8 @@ from tripl.services._plan_branch_transfer_deps import (
     revert_order,
     transfer_closure,
 )
-from tripl.services.plan_branch_transfer_service import _selected_indices
-from tripl.services.plan_revision_service import compute_plan_diff_entries
+from tripl.services.plan.plan_branch_transfer_service import _selected_indices
+from tripl.services.plan.plan_revision_service import compute_plan_diff_entries
 from tripl.tests._branch_transfer import _copy, _et, _ev, _fd, _mf, _names, _pick, _plan, _var
 
 

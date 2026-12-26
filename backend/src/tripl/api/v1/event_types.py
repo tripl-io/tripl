@@ -11,7 +11,7 @@ from tripl.schemas.schema_drift import (
     SchemaDriftListResponse,
     SchemaDriftResponse,
 )
-from tripl.services import event_type_service, schema_drift_service
+from tripl.services.events import event_type_service, schema_drift_service
 
 router = APIRouter(prefix="/projects/{slug}/event-types", tags=["event-types"])
 

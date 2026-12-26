@@ -13,7 +13,8 @@ from tripl.schemas.ai import (
     AiDescribeResponse,
     AiStatusResponse,
 )
-from tripl.services import ai_service, app_settings_service, llm_service
+from tripl.services.ai import ai_service, llm_service
+from tripl.services.settings import app_settings_service
 
 router = APIRouter(prefix="/projects/{slug}/ai", tags=["ai"])
 

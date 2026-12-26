@@ -52,8 +52,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.config import settings
 from tripl.models.search_document import SearchDocument
-from tripl.services._search_document_base import embed_text_for
-from tripl.services.demo_status import DEMO_RECIPE_VERSION
+from tripl.services.demo.demo_status import DEMO_RECIPE_VERSION
+from tripl.services.search.search_document_base import embed_text_for
 
 logger = logging.getLogger(__name__)
 

@@ -11,7 +11,7 @@ from fastapi import APIRouter, Query
 
 from tripl.api.deps import CurrentUserDep, SessionDep
 from tripl.schemas.branch_review import MAX_BRANCH_REVIEWS_PAGE, BranchReviewQueue
-from tripl.services import branch_review_queue
+from tripl.services.plan import branch_review_queue
 
 router = APIRouter(tags=["plan-branches"])
 

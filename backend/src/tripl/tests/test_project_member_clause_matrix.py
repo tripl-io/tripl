@@ -25,7 +25,7 @@ from tripl.models.organization import Organization, OrganizationMember
 from tripl.models.project import Project
 from tripl.models.project_member import ProjectMember
 from tripl.models.user import User
-from tripl.services import project_access
+from tripl.services.projects import project_access
 from tripl.tests._pg_url import _engine_or_skip
 
 ORG_ROLES = (None, *(role.value for role in OrganizationRole))

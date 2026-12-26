@@ -37,7 +37,7 @@ from tripl.schemas.invitation import (
     InvitationResponse,
 )
 from tripl.schemas.pagination import Offset
-from tripl.services import (
+from tripl.services.accounts import (
     invitation_email,
     invitation_project,
     invitation_service,

@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from httpx import AsyncClient
 
-from tripl.services import search_service
+from tripl.services.search import search_service
 from tripl.tests.conftest import TestSessionLocal
 
 

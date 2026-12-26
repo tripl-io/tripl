@@ -14,8 +14,8 @@ from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import AnomalyDryRunStatus
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
-from tripl.services.anomaly_settings_dry_run_service import overrides_fingerprint
-from tripl.services.project_anomaly_settings_service import DRY_RUN_KNOBS
+from tripl.services.signals.anomaly_settings_dry_run_service import overrides_fingerprint
+from tripl.services.signals.project_anomaly_settings_service import DRY_RUN_KNOBS
 from tripl.tests.conftest import TestSessionLocal
 
 SETTINGS = {

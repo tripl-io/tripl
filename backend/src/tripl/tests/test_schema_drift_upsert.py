@@ -34,7 +34,7 @@ from tripl.models.field_definition import FieldDefinition
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.models.schema_drift import SchemaDrift
-from tripl.services.schema_drift_service import _logical_type_from_observed
+from tripl.services.events.schema_drift_service import _logical_type_from_observed
 from tripl.worker.tasks.metrics import schema_drift as metrics_schema_drift
 
 _OBSERVED_TYPE_WIDTH = cast(Any, SchemaDrift.__table__.c.observed_type.type).length

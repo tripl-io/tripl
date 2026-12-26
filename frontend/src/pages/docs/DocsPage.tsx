@@ -63,7 +63,7 @@ export default function DocsPage() {
   const navigate = useNavigate()
   const canEdit = useCanWriteProject()
   // An organization owner or admin (useIsOwner covers both since F20 PR4): the
-  // only writers of organization notes (services/docs_access.py).
+  // only writers of organization notes (services/docs/docs_access.py).
   const isOrgAdmin = useIsOwner()
   const canEditScope = (s: DocScope | null) => canEdit && (s === 'project' || (s === 'organization' && isOrgAdmin))
   const tree = useDocTree(slug)

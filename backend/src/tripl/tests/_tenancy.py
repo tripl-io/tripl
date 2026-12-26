@@ -22,7 +22,7 @@ from tripl import tenancy
 from tripl.config import DEPLOYMENT_HOSTED, settings
 from tripl.context import OrgRef
 from tripl.models.user import User
-from tripl.services import org_resolution
+from tripl.services.orgs import org_resolution
 
 
 class MultiOrgForTests(tenancy.TenancyPolicy):

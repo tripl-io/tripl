@@ -16,7 +16,7 @@ from tripl.models.alert_rule import AlertRule
 from tripl.models.base import UtcDateTime
 from tripl.models.domain_enums import AnomalyDirection, MetricScopeType
 from tripl.schemas.alerting import AlertDestinationCreate, SimulatedRuleFiring
-from tripl.services import _alerting_deliveries, _alerting_test_send
+from tripl.services.alerting import alerting_deliveries, alerting_test_send
 
 
 @pytest.mark.parametrize(
@@ -94,12 +94,12 @@ async def test_retry_disabled_destination_returns_conflict_before_writing(
         commit=AsyncMock(),
     )
     monkeypatch.setattr(
-        _alerting_deliveries,
+        alerting_deliveries,
         "_get_project",
         AsyncMock(return_value=SimpleNamespace(id=project_id)),
     )
     with pytest.raises(HTTPException) as raised:
-        await _alerting_deliveries.retry_delivery(
+        await alerting_deliveries.retry_delivery(
             session,
             "project",
             uuid.uuid4(),  # type: ignore[arg-type]
@@ -112,9 +112,9 @@ async def test_retry_disabled_destination_returns_conflict_before_writing(
 async def test_test_send_uses_canonical_egress_guard(monkeypatch: pytest.MonkeyPatch) -> None:
     project = SimpleNamespace(id=uuid.uuid4(), is_demo=True)
     destination = SimpleNamespace(id=uuid.uuid4(), name="Slack example", type="slack")
-    monkeypatch.setattr(_alerting_test_send, "_get_project", AsyncMock(return_value=project))
+    monkeypatch.setattr(alerting_test_send, "_get_project", AsyncMock(return_value=project))
     monkeypatch.setattr(
-        _alerting_test_send,
+        alerting_test_send,
         "get_destination",
         AsyncMock(return_value=destination),
     )
@@ -122,8 +122,8 @@ async def test_test_send_uses_canonical_egress_guard(monkeypatch: pytest.MonkeyP
     def refuse(_destination: object, _project: object) -> None:
         raise ValueError("policy says no egress")
 
-    monkeypatch.setattr(_alerting_test_send, "assert_egress_allowed", refuse)
-    outcome = await _alerting_test_send.send_destination_test(
+    monkeypatch.setattr(alerting_test_send, "assert_egress_allowed", refuse)
+    outcome = await alerting_test_send.send_destination_test(
         SimpleNamespace(),
         "demo",
         destination.id,  # type: ignore[arg-type]

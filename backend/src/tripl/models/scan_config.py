@@ -150,7 +150,7 @@ class ScanConfig(UUIDMixin, TimestampMixin, Base):
     # scheduled collection — the newest event time observed, at bucket
     # resolution — and never moves backwards. ``last_collection_at`` is when
     # that collection finished reading the warehouse. Freshness itself is
-    # computed from these two (``services.source_freshness``), never stored.
+    # computed from these two (``services.scans.source_freshness``), never stored.
     last_event_at: Mapped[datetime | None] = mapped_column(nullable=True)
     last_collection_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
@@ -167,7 +167,7 @@ class ScanConfig(UUIDMixin, TimestampMixin, Base):
     # so EVERY ScanConfig ENTITY load hydrated that config's entire scan
     # history — JSON ``result_summary`` and ``error_message`` included — for
     # callers that only wanted ``name`` or ``interval``: the alert inbox's
-    # ``_alerting_deliveries._INBOX_GROUP_SELECT`` (every inbox
+    # ``alerting_deliveries._INBOX_GROUP_SELECT`` (every inbox
     # read), ``alert_flush``, the metrics scheduler's tick over every
     # scheduled config, the Scans tab, the metrics/insights services and the
     # search indexer.

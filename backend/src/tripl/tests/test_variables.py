@@ -18,9 +18,9 @@ from tripl.models.variable import Variable
 from tripl.models.variable_value import VariableValue
 from tripl.models.variable_value_drift import VariableValueDrift
 from tripl.schemas.variable import SUMMARY_VALUE_LIMIT
-from tripl.services import variable_retirement_service, variable_service
 from tripl.services.alerting.candidates import load_variable_value_drift_candidates
-from tripl.services.variable_value_service import attach_variable_summaries
+from tripl.services.events import variable_retirement_service, variable_service
+from tripl.services.events.variable_value_service import attach_variable_summaries
 from tripl.tests.conftest import TestSessionLocal, engine
 from tripl.worker.tasks.metrics.signals import live_candidate_rows
 

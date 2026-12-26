@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import uuid
 
-from tripl.services._dependency_model import Edge, impact_summary
+from tripl.services.plan.dependency_model import Edge, impact_summary
 
 
 def _edge(kind: str) -> Edge:

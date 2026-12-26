@@ -6,7 +6,7 @@ and the page cut, so they never appear, never take a slot, and never show in
 internal caller that names no viewer.
 """
 
-from tripl.services import search_service
+from tripl.services.search import search_service
 from tripl.tests._docs_sharing_helpers import (
     BASE,
     SLUG,

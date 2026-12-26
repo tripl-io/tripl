@@ -26,7 +26,7 @@ from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.scan_config import ScanConfig
 from tripl.models.schema_drift import SchemaDrift
 from tripl.models.signal_triage import SignalTriage
-from tripl.services._open_signals import open_signal_counts_by_event
+from tripl.services.signals.open_signals import open_signal_counts_by_event
 from tripl.tests._anomaly_settings import drop_anomaly_settings, set_anomaly_settings
 from tripl.tests._members import add_member_by_slug
 from tripl.tests.conftest import TestSessionLocal

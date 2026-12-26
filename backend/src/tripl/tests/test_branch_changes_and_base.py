@@ -15,7 +15,7 @@ from tripl import cache
 from tripl.models.event import Event
 from tripl.models.plan_branch import PlanBranch
 from tripl.models.variable import Variable
-from tripl.services import plan_branch_update_service
+from tripl.services.plan import plan_branch_update_service
 from tripl.tests._branch_update import EVENT, _edit, _ids, _seed
 from tripl.tests.conftest import TestSessionLocal
 
@@ -83,7 +83,7 @@ async def test_the_badge_counts_the_changes_the_diff_lists(
 
 def test_only_read_base_loads_a_branch_base() -> None:
     """A base read past ``read_base`` misses the defaults the merge relies on."""
-    root = Path(plan_branch_update_service.__file__).resolve().parents[1]
+    root = Path(plan_branch_update_service.__file__).resolve().parents[2]
     loads = re.compile(r"PlanRevision,\s*\w*branch\w*\.base_revision_id")
     readers = {
         path.relative_to(root).as_posix()
@@ -91,7 +91,7 @@ def test_only_read_base_loads_a_branch_base() -> None:
         for path in (root / package).rglob("*.py")
         if loads.search(path.read_text(encoding="utf-8"))
     }
-    assert readers == {"services/_plan_branch_sides.py"}
+    assert readers == {"services/plan/plan_branch_sides.py"}
 
 
 @pytest.mark.asyncio

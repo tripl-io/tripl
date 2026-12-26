@@ -6,8 +6,8 @@ import pytest
 from pydantic import ValidationError
 
 from tripl.config import Settings, settings
-from tripl.services.app_settings_service import env_ai_config
-from tripl.services.embedding_service import embedding_provenance, sanitize_embedding
+from tripl.services.search.embedding_service import embedding_provenance, sanitize_embedding
+from tripl.services.settings.app_settings_ai import env_ai_config
 
 
 def test_vector_width_must_match_postgres_column() -> None:

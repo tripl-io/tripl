@@ -42,8 +42,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tripl import database, realtime
 from tripl.api.deps import CurrentUserDep, SessionDep
-from tripl.services import auth_service, project_access
-from tripl.services.project_lookup import resolve_project_id
+from tripl.services.accounts import auth_service
+from tripl.services.projects import project_access
+from tripl.services.projects.project_lookup import resolve_project_id
 
 logger = logging.getLogger(__name__)
 

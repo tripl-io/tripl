@@ -32,7 +32,7 @@ from tripl.schemas.notification import (
     SubscriptionState,
     UnreadCountResponse,
 )
-from tripl.services import notification_service, subscription_service
+from tripl.services.notifications import notification_service, subscription_service
 
 router = APIRouter(tags=["notifications"])
 

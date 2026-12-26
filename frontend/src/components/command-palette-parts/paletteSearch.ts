@@ -76,7 +76,7 @@ declare const paletteValueBrand: unique symbol
  * one string are BOTH announced as `aria-selected`. Two rows do collide once the
  * keyword stuffing is gone: the static Event types row is label=display_name,
  * hint=name, and the server's own event_type document is title=display_name,
- * subtitle=name (backend/src/tripl/services/_search_documents.py:339-343) — the
+ * subtitle=name (backend/src/tripl/services/search/search_documents.py:339-343) — the
  * same two strings in the same order. Searching for an event type you can also
  * see in the static list is not an exotic case, it is the common one.
  *

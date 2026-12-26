@@ -2,7 +2,7 @@
 
 A group belongs to exactly one organization and its members are users who are
 members of that organization. The database cannot express "a member of the
-group's organization" as a foreign key, so :mod:`tripl.services.org_group_service`
+group's organization" as a foreign key, so :mod:`tripl.services.orgs.org_group_service`
 enforces it on every add, and ``org_service.remove_member`` drops the user's
 group memberships with their organization membership.
 

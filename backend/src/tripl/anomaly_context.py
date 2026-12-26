@@ -18,7 +18,7 @@ from tripl.models.domain_enums import MetricBreakdownAnomalyKind, MetricScopeTyp
 from tripl.models.event_metric import EventMetric
 from tripl.models.metric_breakdown_anomaly import MetricBreakdownAnomaly
 from tripl.models.scan_config import ScanConfig
-from tripl.services.source_freshness import interval_delta
+from tripl.services.scans.source_freshness import interval_delta
 
 SCOPE_PROJECT_TOTAL = MetricScopeType.project_total.value
 SCOPE_EVENT_TYPE = MetricScopeType.event_type.value

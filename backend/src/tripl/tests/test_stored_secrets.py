@@ -1,4 +1,4 @@
-"""The catalog of stored secrets, and re-encrypting every one (``services.stored_secrets``).
+"""The catalog of stored secrets, and re-encrypting them (``services.settings.stored_secrets``).
 
 The catalog is what a key rotation walks, so a secret missing from it would stay
 under a retired key and become unreadable: the guards here fail when a new
@@ -30,7 +30,7 @@ from tripl.models.organization import DEFAULT_ORG_ID
 from tripl.models.photo_storage_config import PhotoStorageConfig
 from tripl.models.project import Project
 from tripl.models.project_tracker_config import ProjectTrackerConfig
-from tripl.services.stored_secrets import (
+from tripl.services.settings.stored_secrets import (
     CORE_SLOTS,
     ColumnSecret,
     JsonSecret,
@@ -89,7 +89,7 @@ def test_every_encrypted_column_is_in_the_catalog() -> None:
         for column in table.columns
         if column.name.endswith("_encrypted")
     }
-    assert found - listed == set(), "add these to tripl.services.stored_secrets"
+    assert found - listed == set(), "add these to tripl.services.settings.stored_secrets"
 
 
 def test_every_slot_names_a_real_column() -> None:
@@ -107,15 +107,17 @@ def test_every_slot_names_a_real_column() -> None:
 # cover it. A module new to this list is a new stored secret: catalog it, then
 # add it here (or, like instance_login, say why it is not stored).
 _ENCRYPTING_MODULES: dict[str, str] = {
-    "services/_alerting_destinations.py": "alert_destinations.*_encrypted",
-    "services/datasource_service.py": "data_sources.password_encrypted, extra_params",
-    "services/project_tracker_config_service.py": "project_tracker_configs.api_token_encrypted",
-    "services/org_tracker_defaults_service.py": "app_settings.value[tracker_defaults]",
-    "services/app_settings_service.py": "app_settings.value[settings]",
-    "services/_app_settings_core.py": "app_settings.value[settings]",
-    "services/photo_storage_service.py": "photo_storage_configs.value[credentials_json]",
+    "services/alerting/alerting_destinations.py": "alert_destinations.*_encrypted",
+    "services/scans/datasource_service.py": "data_sources.password_encrypted, extra_params",
+    "services/projects/project_tracker_config_service.py": (
+        "project_tracker_configs.api_token_encrypted"
+    ),
+    "services/orgs/org_tracker_defaults_service.py": "app_settings.value[tracker_defaults]",
+    "services/settings/app_settings_service.py": "app_settings.value[settings]",
+    "services/settings/app_settings_core.py": "app_settings.value[settings]",
+    "services/orgs/photo_storage_service.py": "photo_storage_configs.value[credentials_json]",
     # The sign-in state cookie: short-lived, never stored.
-    "services/instance_login.py": "not stored",
+    "services/accounts/instance_login.py": "not stored",
 }
 
 

@@ -3,7 +3,7 @@
 import pytest
 from httpx import AsyncClient
 
-from tripl.services.docs_links import extract_links
+from tripl.services.docs.docs_links import extract_links
 from tripl.tests._docs_helpers import create_project, put_doc
 
 LABELS = [

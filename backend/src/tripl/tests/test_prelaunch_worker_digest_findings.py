@@ -36,7 +36,7 @@ from tripl.models.event_type import EventType
 from tripl.models.lifecycle_finding import LifecycleFinding, LifecycleFindingKind
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
-from tripl.services import health_weights
+from tripl.services.events import health_weights
 from tripl.tests._sunset_findings import open_sunset_finding
 from tripl.worker.tasks import lifecycle as lifecycle_tasks
 from tripl.worker.tasks.alerts_messages import (

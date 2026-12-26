@@ -16,11 +16,11 @@ from tripl.tests._sqlite import add_parents_first
 from tripl.tests._tenancy import use_public_demo
 from tripl.models.alert_delivery import AlertDelivery
 from tripl.models.alert_delivery_item import AlertDeliveryItem
-from tripl.services import llm_service
-from tripl.services.app_settings_service import env_ai_config
-from tripl.services.ai_service import _parse_describe_response, _strip_markdown_fences
+from tripl.services.ai import llm_service
+from tripl.services.settings.app_settings_ai import env_ai_config
+from tripl.services.ai.ai_service import _parse_describe_response, _strip_markdown_fences
 from tripl.tests._render_requests import render_request
-from tripl.services.alerting_rendering import ItemFacts
+from tripl.services.alerting.alerting_rendering import ItemFacts
 from tripl.worker.tasks.alerts_messages import _append_ai_explanation
 from tripl.worker.tasks import alerts as alerts_task
 
@@ -266,7 +266,7 @@ async def test_describe_event_returns_suggestion(
         )
 
     _enable_env_ai(monkeypatch)
-    monkeypatch.setattr("tripl.services.llm_service.complete", fake_complete)
+    monkeypatch.setattr("tripl.services.ai.llm_service.complete", fake_complete)
 
     resp = await client.post(
         "/api/v1/projects/ai-describe/ai/describe-event",
@@ -305,7 +305,7 @@ async def test_describe_event_type_returns_suggestion(
     et_id, _ = await _setup_event(client, "ai-describe-et")
     _enable_env_ai(monkeypatch)
     monkeypatch.setattr(
-        "tripl.services.llm_service.complete",
+        "tripl.services.ai.llm_service.complete",
         lambda *a, **k: json.dumps({"description": "Page view family.", "field_suggestions": []}),
     )
     resp = await client.post(
@@ -325,7 +325,7 @@ async def test_ask_returns_answer_with_sources(
     await client.post("/api/v1/projects/ai-ask/search/reindex")
     _enable_env_ai(monkeypatch)
     monkeypatch.setattr(
-        "tripl.services.llm_service.complete",
+        "tripl.services.ai.llm_service.complete",
         lambda *a, **k: "Home Page View fires on home render [1].",
     )
     resp = await client.post(
@@ -345,7 +345,7 @@ async def test_ask_degrades_gracefully_when_llm_returns_none(
 ):
     await _setup_event(client, "ai-ask-degrade")
     _enable_env_ai(monkeypatch)
-    monkeypatch.setattr("tripl.services.llm_service.complete", lambda *a, **k: None)
+    monkeypatch.setattr("tripl.services.ai.llm_service.complete", lambda *a, **k: None)
     resp = await client.post(
         "/api/v1/projects/ai-ask-degrade/ai/ask",
         json={"question": "what events exist?"},
@@ -396,8 +396,8 @@ def test_build_ai_explanation_includes_item_context(monkeypatch: pytest.MonkeyPa
         captured["user_prompt"] = user_prompt
         return "The drop is isolated to the home screen."
 
-    monkeypatch.setattr("tripl.services.llm_service.is_enabled", lambda *_a, **_k: True)
-    monkeypatch.setattr("tripl.services.llm_service.complete", fake_complete)
+    monkeypatch.setattr("tripl.services.ai.llm_service.is_enabled", lambda *_a, **_k: True)
+    monkeypatch.setattr("tripl.services.ai.llm_service.complete", fake_complete)
 
     result = alerts_task._build_ai_explanation(
         render_request(
@@ -418,8 +418,8 @@ def _capture_prompt(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
         captured["user_prompt"] = user_prompt
         return "explained"
 
-    monkeypatch.setattr("tripl.services.llm_service.is_enabled", lambda *_a, **_k: True)
-    monkeypatch.setattr("tripl.services.llm_service.complete", fake_complete)
+    monkeypatch.setattr("tripl.services.ai.llm_service.is_enabled", lambda *_a, **_k: True)
+    monkeypatch.setattr("tripl.services.ai.llm_service.complete", fake_complete)
     return captured
 
 
@@ -521,12 +521,12 @@ def test_build_ai_explanation_does_not_tell_the_model_nothing_changed(
 
 def test_build_ai_explanation_swallows_llm_errors(monkeypatch: pytest.MonkeyPatch):
     delivery = _delivery_with_item()
-    monkeypatch.setattr("tripl.services.llm_service.is_enabled", lambda *_a, **_k: True)
+    monkeypatch.setattr("tripl.services.ai.llm_service.is_enabled", lambda *_a, **_k: True)
 
     def boom(*args: object, **kwargs: object) -> str:
         raise RuntimeError("provider down")
 
-    monkeypatch.setattr("tripl.services.llm_service.complete", boom)
+    monkeypatch.setattr("tripl.services.ai.llm_service.complete", boom)
     result = alerts_task._build_ai_explanation(render_request(delivery))
     assert result is None
 
@@ -673,8 +673,8 @@ def test_build_ai_explanation_tells_the_model_what_it_already_said(
         captured["user_prompt"] = user_prompt
         return "Still falling, now 90% below expected."
 
-    monkeypatch.setattr("tripl.services.llm_service.is_enabled", lambda *_a, **_k: True)
-    monkeypatch.setattr("tripl.services.llm_service.complete", fake_complete)
+    monkeypatch.setattr("tripl.services.ai.llm_service.is_enabled", lambda *_a, **_k: True)
+    monkeypatch.setattr("tripl.services.ai.llm_service.complete", fake_complete)
     monkeypatch.setattr(
         alerts_messages,
         "_recent_alert_history",
@@ -698,8 +698,8 @@ def test_build_ai_explanation_without_a_session_is_unchanged(monkeypatch: pytest
         captured["user_prompt"] = user_prompt
         return "First time."
 
-    monkeypatch.setattr("tripl.services.llm_service.is_enabled", lambda *_a, **_k: True)
-    monkeypatch.setattr("tripl.services.llm_service.complete", fake_complete)
+    monkeypatch.setattr("tripl.services.ai.llm_service.is_enabled", lambda *_a, **_k: True)
+    monkeypatch.setattr("tripl.services.ai.llm_service.complete", fake_complete)
 
     assert alerts_task._build_ai_explanation(render_request(delivery)) == "First time."
     assert "Previously sent" not in captured["user_prompt"]

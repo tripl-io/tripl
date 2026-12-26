@@ -22,7 +22,7 @@ from tripl.models import Base
 from tripl.models.anomaly_settings_dry_run_job import AnomalySettingsDryRunJob
 from tripl.models.domain_enums import AnomalyDryRunStatus
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
-from tripl.services.project_anomaly_settings_service import DRY_RUN_KNOBS
+from tripl.services.signals.project_anomaly_settings_service import DRY_RUN_KNOBS
 from tripl.tests._scoring_series import _EVAL_END, _EVAL_START, _Fixture, _seed
 from tripl.tests._sqlite import enable_sqlite_foreign_keys
 from tripl.worker.tasks.metrics import dry_run

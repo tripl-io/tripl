@@ -29,7 +29,7 @@ def test_alembic_chain_starts_at_the_baseline_and_has_one_head() -> None:
 
 
 def test_reported_head_matches_the_migration_graph() -> None:
-    from tripl.services import migration_status_service
+    from tripl.services.settings import migration_status_service
 
     migration_status_service.head_revision.cache_clear()
     try:

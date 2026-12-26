@@ -21,7 +21,7 @@ from tripl.middleware.body_limit import BodyLimitMiddleware
 from tripl.middleware.security_headers import build_security_headers
 from tripl.models.audit_log import AuditLog
 from tripl.observability.metrics import settings_read_failures_total
-from tripl.services import app_settings_service
+from tripl.services.settings import app_settings_service
 from tripl.tests.conftest import TestSessionLocal
 
 

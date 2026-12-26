@@ -35,12 +35,8 @@ from tripl.schemas.scan_job import (
     ScanJobResponse,
     ScanPreviewJobResponse,
 )
-from tripl.services import (
-    metrics_service,
-    scan_activity_service,
-    scan_config_service,
-    scan_service,
-)
+from tripl.services.metrics import metrics_service
+from tripl.services.scans import scan_activity_service, scan_config_service, scan_service
 
 # Handlers return ORM models; FastAPI serializes them through each route's
 # ``response_model=...Response`` (the OpenAPI contract). The return annotations

@@ -20,10 +20,10 @@ from tripl.schemas.planned_event import (
     PlannedWindowSuggestionResponse,
 )
 from tripl.schemas.text_filters import FreeTextFilter
-from tripl.services import planned_event_service
-from tripl.services.annotation_scope_names import resolve_scope_names
-from tripl.services.planned_window_suggestions import suggest_recurring_windows
-from tripl.services.project_lookup import resolve_project_id
+from tripl.services.projects.project_lookup import resolve_project_id
+from tripl.services.signals import planned_event_service
+from tripl.services.signals.annotation_scope_names import resolve_scope_names
+from tripl.services.signals.planned_window_suggestions import suggest_recurring_windows
 
 router = APIRouter(
     prefix="/projects/{slug}/planned-events",

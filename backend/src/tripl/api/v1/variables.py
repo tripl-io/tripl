@@ -37,8 +37,8 @@ from tripl.schemas.variable_value_drift import (
     VariableValueDriftListResponse,
     VariableValueDriftResponse,
 )
-from tripl.services import (
-    audit_service,
+from tripl.services.audit import audit_service
+from tripl.services.events import (
     property_drift_service,
     property_events_service,
     variable_service,

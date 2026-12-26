@@ -24,9 +24,10 @@ import pytest
 from tripl.config import SMTP_SECURITY_IMPLICIT_TLS, SMTP_SECURITY_STARTTLS
 from tripl.core import safe_http
 from tripl.outbound import safe_smtp, smtp
-from tripl.outbound.smtp import SMTP_TIMEOUT_SECONDS
-from tripl.services import _email_test_send, _settings_probe
-from tripl.services.app_settings_service import EmailConfig, email_config_for, resolve_settings
+from tripl.outbound.smtp import SMTP_TIMEOUT_SECONDS, EmailConfig
+from tripl.services.settings import email_test_send, settings_probe
+from tripl.services.settings.app_settings_email import email_config_for
+from tripl.services.settings.app_settings_sources import resolve_settings
 from tripl.tests._tenancy import use_multi_tenant
 
 VETTED = "93.184.216.34"
@@ -274,11 +275,11 @@ async def test_the_probe_of_a_guarded_relay_hides_what_the_far_end_said(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        _email_test_send, "send_test_email", _failing_send(smtplib.SMTPConnectError(554, BANNER))
+        email_test_send, "send_test_email", _failing_send(smtplib.SMTPConnectError(554, BANNER))
     )
-    response = await _settings_probe.probe_email(_config(guarded=True), "a@example.com")
+    response = await settings_probe.probe_email(_config(guarded=True), "a@example.com")
     assert response.ok is False
-    assert response.message == _settings_probe.GUARDED_SMTP_FAILURE
+    assert response.message == settings_probe.GUARDED_SMTP_FAILURE
     assert "Postfix" not in response.message
 
 
@@ -297,9 +298,9 @@ async def test_the_probe_of_a_guarded_relay_hides_what_the_far_end_said(
 async def test_the_probe_of_a_guarded_relay_does_not_tell_refused_from_timed_out(
     monkeypatch: pytest.MonkeyPatch, exc: Exception
 ) -> None:
-    monkeypatch.setattr(_email_test_send, "send_test_email", _failing_send(exc))
-    response = await _settings_probe.probe_email(_config(guarded=True), "a@example.com")
-    assert response.message == _settings_probe.GUARDED_SMTP_FAILURE
+    monkeypatch.setattr(email_test_send, "send_test_email", _failing_send(exc))
+    response = await settings_probe.probe_email(_config(guarded=True), "a@example.com")
+    assert response.message == settings_probe.GUARDED_SMTP_FAILURE
 
 
 @pytest.mark.asyncio
@@ -307,11 +308,11 @@ async def test_the_probe_of_a_guarded_relay_still_names_our_own_validation_error
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        _email_test_send,
+        email_test_send,
         "send_test_email",
         _failing_send(ValueError("No SMTP host is configured, so nothing can be sent.")),
     )
-    response = await _settings_probe.probe_email(_config(guarded=True), "a@example.com")
+    response = await settings_probe.probe_email(_config(guarded=True), "a@example.com")
     assert response.message == "No SMTP host is configured, so nothing can be sent."
 
 
@@ -320,8 +321,8 @@ async def test_the_probe_of_the_operators_relay_keeps_the_servers_words(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        _email_test_send, "send_test_email", _failing_send(smtplib.SMTPConnectError(554, BANNER))
+        email_test_send, "send_test_email", _failing_send(smtplib.SMTPConnectError(554, BANNER))
     )
-    response = await _settings_probe.probe_email(_config(guarded=False), "a@example.com")
+    response = await settings_probe.probe_email(_config(guarded=False), "a@example.com")
     assert response.ok is False
     assert "Postfix" in response.message

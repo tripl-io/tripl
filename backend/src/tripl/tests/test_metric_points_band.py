@@ -14,7 +14,7 @@ These exercise the pure helpers directly (no DB), mirroring the style of
 from datetime import datetime
 from types import SimpleNamespace
 
-from tripl.services.metrics_service import (
+from tripl.services.metrics.metrics_service import (
     _build_metric_points,
     _served_detector_kind,
     _served_stddev,

@@ -8,15 +8,15 @@ import pytest
 
 from tripl.models.doc_file import DocFile
 from tripl.models.project import Project
-from tripl.services import _docs_store
-from tripl.services.docs_paths import DocScope
+from tripl.services.docs import docs_store
+from tripl.services.docs.docs_paths import DocScope
 
 _BROKEN = "---\ntitle: [unclosed\n---\nbody"
 
 
 def _doc(scope: DocScope, content: str = "body") -> DocFile:
     project = Project(id=uuid.uuid4(), organization_id=uuid.uuid4(), name="P", slug="p")
-    doc = _docs_store.new_doc(project, scope, "guides/setup.md")
+    doc = docs_store.new_doc(project, scope, "guides/setup.md")
     doc.content, doc.title, doc.description = content, "Stored title", "Stored description"
     doc.tags, doc.audience = ["a"], "agent"
     return doc
@@ -38,7 +38,7 @@ def test_a_note_knows_its_scope_and_location(scope: DocScope, location: str) -> 
 @pytest.mark.parametrize("original", ["original", _BROKEN])
 def test_a_stored_text_is_always_readable(original: str, translation: str | None) -> None:
     text = original if translation is None else translation
-    parsed = _docs_store.safe_parse(_doc("project", original), translation)
+    parsed = docs_store.safe_parse(_doc("project", original), translation)
     assert parsed.body == text
     if text == _BROKEN:
         assert (parsed.title, parsed.description) == ("Stored title", "Stored description")

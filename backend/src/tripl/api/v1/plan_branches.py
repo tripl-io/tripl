@@ -31,7 +31,7 @@ from tripl.schemas.plan_branch import (
 )
 from tripl.schemas.release import BranchTargetVersionResponse, BranchTargetVersionUpdate
 from tripl.schemas.text_filters import FreeTextFilter
-from tripl.services import (
+from tripl.services.plan import (
     plan_branch_conflicts,
     plan_branch_merge_preview_service,
     plan_branch_merge_service,

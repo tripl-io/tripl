@@ -15,7 +15,7 @@ import type { DataSource } from '@/types'
  * exists so project surfaces can leave those out (backend
  * schemas/data_source.py). Without the filter the New scan, New metric and New
  * fact table pickers offered another project's warehouse, which the server then
- * refused on save (services/data_source_scope.py), and "no data sources" checks
+ * refused on save (services/scans/data_source_scope.py), and "no data sources" checks
  * counted it. Same rule as the Overview's Source-health rail.
  *
  * Outside the app shell there is no active project, and the list is unfiltered.

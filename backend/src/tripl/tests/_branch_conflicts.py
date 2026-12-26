@@ -5,8 +5,8 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from tripl.services._plan_branch_three_way import plan_three_way
-from tripl.services.plan_branch_conflicts import merge_refusals
+from tripl.services.plan.plan_branch_conflicts import merge_refusals
+from tripl.services.plan.plan_branch_three_way import plan_three_way
 
 
 def _event(

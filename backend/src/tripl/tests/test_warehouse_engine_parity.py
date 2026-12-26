@@ -854,7 +854,7 @@ def _breakdown_multi_aggregate(adapter: BaseAdapter, sql: list[str]) -> str:
 
 
 def _disclosed_multi_aggregate(adapter: BaseAdapter, sql: list[str]) -> str:
-    # The statement the user is SHOWN (services/metric_preview_service.py, via
+    # The statement the user is SHOWN (services/metrics/metric_preview_service.py, via
     # core/adapters/multi_aggregate_sql.py). It executes nothing, so it is read
     # from the return value rather than from the capture list.
     _col_names, statement = adapter.build_time_bucketed_multi_aggregate_sql(

@@ -50,7 +50,7 @@ MAX_INTERVAL_SECONDS = 3600.0
 WATCH_JOBS_LIMIT = 10
 
 # The newest failed deliveries, with no date floor. A floor on `date_from` would
-# filter AlertDelivery.created_at (services/_alerting_deliveries.py), so a
+# filter AlertDelivery.created_at (services/alerting/alerting_deliveries.py), so a
 # delivery created before the floor that FAILS during the run would be invisible.
 WATCH_DELIVERIES_LIMIT = 20
 

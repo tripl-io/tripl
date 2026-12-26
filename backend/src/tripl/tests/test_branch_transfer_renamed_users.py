@@ -22,8 +22,8 @@ from tripl.models.field_definition import FieldDefinition
 from tripl.models.meta_field_definition import MetaFieldDefinition
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
-from tripl.services._plan_branch_transfer_deps import Sides, Unit, build_units, transfer_closure
-from tripl.services.plan_revision_service import compute_plan_diff_entries
+from tripl.services.plan.plan_branch_transfer_deps import Sides, Unit, build_units, transfer_closure
+from tripl.services.plan.plan_revision_service import compute_plan_diff_entries
 from tripl.tests._branch_transfer import (
     _add_event,
     _add_field,

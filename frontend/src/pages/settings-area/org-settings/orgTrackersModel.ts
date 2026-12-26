@@ -5,7 +5,7 @@ import { urlOriginChanged } from '@/lib/urlOrigin'
  * The pure half of Organization › Trackers (F20 PR12): the Jira and Linear
  * defaults every project of the organization falls back to for the fields its
  * own tracker config leaves empty. Mirrors
- * backend/src/tripl/services/org_tracker_defaults_service.py.
+ * backend/src/tripl/services/orgs/org_tracker_defaults_service.py.
  *
  * A field is keyed `<tracker>.<field>` (`jira.base_url`), as the response's
  * `sources` are. In the draft a string is the new value and `null` clears the

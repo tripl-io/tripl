@@ -12,10 +12,10 @@ entry point in the ``tripl.extensions`` group whose object is an
   may refuse a request by raising :class:`GateRefused`;
 * **project access** — :meth:`Extension.project_grants` adds project roles
   (``editor`` or ``viewer``, never ``owner``) as SQL rows that
-  ``tripl.services.project_access`` merges with the membership rows, fenced to
+  ``tripl.services.projects.project_access`` merges with the membership rows, fenced to
   members of the project's own organization; and
   :meth:`Extension.project_permission_check` may refuse one write permission
-  (``tripl.services.project_permissions``) to a project editor, never grant one;
+  (``tripl.services.projects.project_permissions``) to a project editor, never grant one;
 * **lifecycle** — a member leaving an organization, an owner stepping down, a
   removed member invited back, an organization being deleted, an organization
   group changing membership;
@@ -29,7 +29,7 @@ entry point in the ``tripl.extensions`` group whose object is an
   ``check`` runs when the API and the worker start and refuses startup when it
   raises), and :meth:`Extension.stored_secret_slots` names the encrypted values
   the extension's own tables hold, so re-encrypting every stored secret
-  (``tripl.services.stored_secrets``) reaches them too;
+  (``tripl.services.settings.stored_secrets``) reaches them too;
 * **plan policies** — :meth:`Extension.plan_policy_violations` may add rules
   of its own to ``POST /plan/validate``, to a branch merge and to writes to
   the main plan (``tripl.core.plan_policy``).
@@ -72,7 +72,7 @@ if TYPE_CHECKING:
     from tripl.models.domain_enums import OrganizationRole
     from tripl.models.project import Project
     from tripl.models.user import User
-    from tripl.services.stored_secrets import SecretSlot
+    from tripl.services.settings.stored_secrets import SecretSlot
     from tripl.tenancy import TenancyPolicy
 
 logger = logging.getLogger(__name__)
@@ -171,7 +171,7 @@ class Extension:
         A SELECT of exactly four columns, in this order: the granting
         organization's id, the project id, the user id and the role
         (``"editor"`` or ``"viewer"``). The core reads it as a subquery in
-        every project-access answer (``tripl.services.project_access``) and
+        every project-access answer (``tripl.services.projects.project_access``) and
         keeps a row only when its organization is the project's own and the
         user is a member of that organization. Any other role (``"owner"``
         included) counts for nothing: a grant never makes anyone an owner, and
@@ -196,7 +196,7 @@ class Extension:
         refused before). ``False`` refuses the write with 403; ``True`` and
         ``None`` leave the decision to the core, so this hook can only take a
         permission away. ``permission`` is one of
-        ``tripl.services.project_permissions.PERMISSIONS``.
+        ``tripl.services.projects.project_permissions.PERMISSIONS``.
         """
         return None
 
@@ -271,7 +271,7 @@ class Extension:
         return None
 
     def stored_secret_slots(self) -> Sequence[SecretSlot]:
-        """Encrypted values in the extension's own tables (``tripl.services.stored_secrets``)."""
+        """Encrypted values in the extension's own tables (``services.settings.stored_secrets``)."""
         return ()
 
     # -- plan policies ---------------------------------------------------

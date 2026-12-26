@@ -1032,7 +1032,7 @@ async def test_inbox_says_where_its_window_really_starts_when_the_cap_shortens_i
     cap" are the two the limit+1 probe exists to tell apart: fetching only the
     cap makes them identical and the honest case would report truncation too.
     """
-    from tripl.services import _alerting_deliveries
+    from tripl.services.alerting import alerting_deliveries
 
     project_resp = await client.post(
         "/api/v1/projects",
@@ -1062,7 +1062,7 @@ async def test_inbox_says_where_its_window_really_starts_when_the_cap_shortens_i
             ],
         )
 
-    monkeypatch.setattr(_alerting_deliveries, "INBOX_MAX_SOURCE_ITEMS", 2)
+    monkeypatch.setattr(alerting_deliveries, "INBOX_MAX_SOURCE_ITEMS", 2)
     truncated = await client.get("/api/v1/projects/capped-window/alert-inbox")
     assert truncated.status_code == 200
     body = truncated.json()
@@ -1079,7 +1079,7 @@ async def test_inbox_says_where_its_window_really_starts_when_the_cap_shortens_i
 
     # Exactly at the cap is NOT truncation: nothing was dropped, so the page is
     # entitled to go on saying "last 30 days".
-    monkeypatch.setattr(_alerting_deliveries, "INBOX_MAX_SOURCE_ITEMS", 3)
+    monkeypatch.setattr(alerting_deliveries, "INBOX_MAX_SOURCE_ITEMS", 3)
     exact = await client.get("/api/v1/projects/capped-window/alert-inbox")
     assert exact.status_code == 200
     assert exact.json()["total"] == 3

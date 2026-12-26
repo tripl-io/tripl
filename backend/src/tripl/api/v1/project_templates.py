@@ -9,7 +9,7 @@ from fastapi import APIRouter
 
 from tripl.api.deps import CurrentUserDep
 from tripl.schemas.project_template import ProjectTemplateSummary
-from tripl.services import project_template_service
+from tripl.services.projects import project_template_service
 
 router = APIRouter(prefix="/project-templates", tags=["project-templates"])
 

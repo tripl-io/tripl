@@ -19,12 +19,8 @@ import tripl.worker.app  # noqa: F401
 from tripl.core.adapters.errors import WarehouseCapabilityError
 from tripl.core.adapters.registry import adapter_class, build_adapter
 from tripl.models.data_source import DataSource
-from tripl.services import (
-    datasource_schema_service,
-    datasource_service,
-    fact_table_introspection_service,
-    metric_preview_service,
-)
+from tripl.services.metrics import fact_table_introspection_service, metric_preview_service
+from tripl.services.scans import datasource_schema_service, datasource_service
 from tripl.worker.db import _build_adapter
 from tripl.worker.tasks._errors import user_facing_error
 

@@ -15,7 +15,7 @@ from httpx import AsyncClient
 
 from tripl.models.domain_enums import SignalVerdict
 from tripl.models.signal_triage import SignalTriage
-from tripl.services import signal_triage_service
+from tripl.services.signals import signal_triage_service
 from tripl.tests._signal_triage import _BUCKET, _project_id, _seed
 from tripl.tests.conftest import TestSessionLocal
 

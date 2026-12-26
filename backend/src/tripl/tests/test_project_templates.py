@@ -19,9 +19,9 @@ from tripl.schemas.field_definition import FieldDefinitionCreate
 from tripl.schemas.plan_branch import PlanBranchCreate
 from tripl.schemas.project import ProjectCreate
 from tripl.schemas.variable import VariableCreate
-from tripl.services import project_template_service
 from tripl.services.project_templates import TEMPLATES, get_template, list_templates
 from tripl.services.project_templates.model import ProjectTemplate
+from tripl.services.projects import project_template_service
 
 _IDS = [t.id for t in TEMPLATES]
 _SNAKE_CASE = re.compile(r"[a-z][a-z0-9_]*")

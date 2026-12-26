@@ -19,7 +19,7 @@ from tripl.models.metric_breakdown_anomaly import MetricBreakdownAnomaly
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob, ScanJobStatus
-from tripl.services.source_freshness import DEFAULT_SETTLING, load_settling_delay
+from tripl.services.scans.source_freshness import DEFAULT_SETTLING, load_settling_delay
 from tripl.tests._catalog_seed import add_event
 from tripl.tests._fake_warehouse import FakeWarehouse
 from tripl.tests._metrics_world import _ANOMALY_BASE, _create_scan_config, _seed_anomaly_scan_state

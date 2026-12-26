@@ -24,7 +24,7 @@ from tripl.schemas.data_source_schema import (
     DataSourceSchemaResponse,
     TableSchema,
 )
-from tripl.services import datasource_schema_service, datasource_service
+from tripl.services.scans import datasource_schema_service, datasource_service
 from tripl.tests.conftest import TestSessionLocal
 
 

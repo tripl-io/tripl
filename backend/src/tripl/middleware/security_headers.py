@@ -15,7 +15,7 @@ from tripl.config import settings
 from tripl.context import current_org
 from tripl.middleware.app_path import app_path
 from tripl.middleware.org_context import ORG_SCOPE_STATE_KEY
-from tripl.services import org_storage_csp
+from tripl.services.orgs import org_storage_csp
 
 #: Where GCS signed and public photo URLs point.
 GCS_IMAGE_ORIGIN = "https://storage.googleapis.com"

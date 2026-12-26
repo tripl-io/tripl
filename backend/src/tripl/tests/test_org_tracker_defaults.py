@@ -32,8 +32,8 @@ from tripl.models.organization import Organization
 from tripl.models.plan_branch import PlanBranch
 from tripl.models.project import Project
 from tripl.models.project_tracker_config import ProjectTrackerConfig
-from tripl.services import org_tracker_defaults_service as defaults_service
-from tripl.services.org_tracker_defaults_service import (
+from tripl.services.orgs import org_tracker_defaults_service as defaults_service
+from tripl.services.orgs.org_tracker_defaults_service import (
     NO_DEFAULTS,
     OrgTrackerDefaults,
     effective_jira,

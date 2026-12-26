@@ -10,7 +10,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 
 from tripl.models.event import Event
-from tripl.services.plan_branch_conflicts import (
+from tripl.services.plan.plan_branch_conflicts import (
     conflicts_response,
     detect_field_conflicts,
     main_value_hash,

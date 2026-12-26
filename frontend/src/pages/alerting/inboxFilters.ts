@@ -6,7 +6,7 @@ import { dayBoundaryIso, toDateKey } from '@/lib/datetime'
  * How far back the inbox reads, in days.
  *
  * The server's half is `INBOX_LOOKBACK_DAYS` in
- * backend/src/tripl/services/_alerting_deliveries.py. Spelled once here because
+ * backend/src/tripl/services/alerting/alerting_deliveries.py. Spelled once here because
  * three things now depend on it and they must not drift: the coverage sentence
  * at the head of the list, the `min` on the day pickers, and the sentence under
  * them saying what a date filter can and cannot reach.

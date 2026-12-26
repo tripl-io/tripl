@@ -27,7 +27,7 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob
 from tripl.models.user import User
 from tripl.schemas.metric_definition import MetricDefinitionConfigUpdate
-from tripl.services.metric_definition_service import _definition_values_changed
+from tripl.services.metrics.metric_definition_service import _definition_values_changed
 from tripl.tests._members import add_member_by_slug, persisted_member_user
 from tripl.tests.conftest import TestSessionLocal
 
@@ -745,8 +745,6 @@ def _recorded_actions() -> tuple[set[str], set[str]]:
     unscoped: set[str] = set()
     for root in _API_AND_SERVICES:
         for path in root.rglob("*.py"):
-            if "demo" in path.parts:
-                continue  # the demo seeder writes rows, it records no requests
             source = path.read_text(encoding="utf-8")
             for match in re.finditer(
                 r'action="([a-z_]+\.[a-z_.]+)"|\baudit\(\s*"([a-z_]+\.[a-z_.]+)"', source
@@ -764,11 +762,13 @@ def _recorded_actions() -> tuple[set[str], set[str]]:
                 )
                 (scoped if has_project else unscoped).add(recorded or audited)
     assert len(scoped) > 80
+    # Recorded only by ``services/demo/demo_service.py``: the walk reads that package too.
+    assert "project.reset" in scoped
     return scoped, unscoped
 
 
 async def test_audit_actions_route_serves_every_recorded_action(client: AsyncClient) -> None:
-    from tripl.services import audit_actions
+    from tripl.services.audit import audit_actions
 
     await client.post("/api/v1/projects", json={"name": "Actions", "slug": "actions"})
     resp = await client.get("/api/v1/projects/actions/audit/actions")

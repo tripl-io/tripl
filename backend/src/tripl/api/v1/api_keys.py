@@ -29,9 +29,10 @@ from tripl.schemas.api_key import (
     ApiKeyCreateResponse,
     ApiKeyResponse,
 )
-from tripl.services import api_key_service, project_lookup
-from tripl.services.project_access import member_role
-from tripl.services.project_lookup import PROJECT_NOT_FOUND
+from tripl.services.accounts import api_key_service
+from tripl.services.projects import project_lookup
+from tripl.services.projects.project_access import member_role
+from tripl.services.projects.project_lookup import PROJECT_NOT_FOUND
 
 router = APIRouter(prefix="/me/api-keys", tags=["api-keys"])
 

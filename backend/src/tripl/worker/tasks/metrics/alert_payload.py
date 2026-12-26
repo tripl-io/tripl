@@ -23,7 +23,7 @@ from tripl.core.analyzers.anomaly_detector import (
 from tripl.models.alert_destination import AlertDestination
 from tripl.models.alert_rule import AlertRule
 from tripl.models.scan_config import ScanConfig
-from tripl.services.attribution_text import (
+from tripl.services.alerting.attribution_text import (
     format_attribution_line,
     load_attributions_for_scopes,
 )

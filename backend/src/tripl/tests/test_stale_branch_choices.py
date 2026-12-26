@@ -12,9 +12,9 @@ from httpx import AsyncClient
 
 from tripl.models.event_type import EventType
 from tripl.models.variable import Variable
-from tripl.services._plan_branch_three_way_model import PRESENCE_FIELD
-from tripl.services.plan_branch_conflicts import detect_field_conflicts, main_value_hash
-from tripl.services.plan_branch_merged_plan_service import merged_plan
+from tripl.services.plan.plan_branch_conflicts import detect_field_conflicts, main_value_hash
+from tripl.services.plan.plan_branch_merged_plan_service import merged_plan
+from tripl.services.plan.plan_branch_three_way_model import PRESENCE_FIELD
 from tripl.tests._branch_conflicts import _event, _field, _sides
 from tripl.tests._branch_update import EVENT, _edit, _ids, _one, _seed, _url
 from tripl.tests.conftest import TestSessionLocal

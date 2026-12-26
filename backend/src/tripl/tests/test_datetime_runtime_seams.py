@@ -13,7 +13,7 @@ from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_breakdown_anomaly import MetricBreakdownAnomaly
 from tripl.models.metric_value import MetricValue
 from tripl.models.metric_value_breakdown import MetricValueBreakdown
-from tripl.services import migration_status_service
+from tripl.services.settings import migration_status_service
 
 
 @pytest.mark.parametrize(

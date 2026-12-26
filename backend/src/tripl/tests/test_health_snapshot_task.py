@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from tripl.models.event import Event, EventStatus
 from tripl.models.project import Project
 from tripl.models.project_health_snapshot import ProjectHealthSnapshot
-from tripl.services.health_weights import SNAPSHOT_RETENTION_DAYS
+from tripl.services.events.health_weights import SNAPSHOT_RETENTION_DAYS
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks.alerts_health_digest import _health_digest_lines
 from tripl.worker.tasks.alerts_messages import _build_plan_digest_message

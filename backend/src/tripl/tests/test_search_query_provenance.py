@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from tripl.schemas.search import SearchResult
-from tripl.services import _search_query as query_module
+from tripl.services.search import search_query as query_module
 
 
 @pytest.mark.asyncio

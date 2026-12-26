@@ -22,10 +22,10 @@ from tripl.models.field_definition import FieldDefinition
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
 from tripl.models.variable_value import VariableValue
-from tripl.services._plan_branch_three_way_model import Op
-from tripl.services._plan_branch_transfer_apply import _TransferApplier
-from tripl.services._plan_branch_update_apply import _Applier, apply_update_plan
-from tripl.services.plan_revision_service import build_plan_snapshot
+from tripl.services.plan.plan_branch_three_way_model import Op
+from tripl.services.plan.plan_branch_transfer_apply import _TransferApplier
+from tripl.services.plan.plan_branch_update_apply import _Applier, apply_update_plan
+from tripl.services.plan.plan_revision_service import build_plan_snapshot
 from tripl.tests._branch_transfer import _branch
 from tripl.tests._branch_update import MainHook, _ids, _seed
 from tripl.tests.conftest import TestSessionLocal, engine

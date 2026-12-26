@@ -1,6 +1,6 @@
 """``apply_ops`` against the real "Update from main", on the same branches.
 
-``_plan_branch_three_way_apply.apply_ops`` plays a three-way plan onto the
+``plan_branch_three_way_apply.apply_ops`` plays a three-way plan onto the
 branch's SNAPSHOT; ``apply_update_plan`` writes the same plan onto its rows.
 Each scenario builds a branch and moves main on, computes the snapshot
 ``apply_ops`` predicts with every overlap kept as the branch's, then runs the
@@ -26,12 +26,12 @@ from tripl.models.meta_field_definition import MetaFieldDefinition
 from tripl.models.plan_branch import PlanBranch
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
-from tripl.services._plan_branch_landing import plan_merge
-from tripl.services._plan_branch_sides import read_sides
-from tripl.services._plan_branch_three_way import plan_three_way
-from tripl.services._plan_branch_three_way_apply import apply_ops
-from tripl.services._plan_branch_three_way_model import Op
-from tripl.services.plan_revision_service import build_plan_snapshot
+from tripl.services.plan.plan_branch_landing import plan_merge
+from tripl.services.plan.plan_branch_sides import read_sides
+from tripl.services.plan.plan_branch_three_way import plan_three_way
+from tripl.services.plan.plan_branch_three_way_apply import apply_ops
+from tripl.services.plan.plan_branch_three_way_model import Op
+from tripl.services.plan.plan_revision_service import build_plan_snapshot
 from tripl.tests._branch_update import (
     EVENT,
     _approve_and_merge,

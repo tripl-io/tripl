@@ -15,7 +15,7 @@ from httpx import AsyncClient
 from tripl.models.alert_delivery import AlertDeliveryStatus
 from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.domain_enums import AnomalyDirection, MetricScopeType
-from tripl.services._alerting_deliveries import InboxFilters
+from tripl.services.alerting.alerting_deliveries import InboxFilters
 from tripl.tests._alert_world import (
     _build_rule,
     _inbox_item,

@@ -8,11 +8,12 @@ from pathlib import Path
 import pytest
 from httpx import AsyncClient
 
+import tripl
 from tripl.models.audit_log import AuditLog
 from tripl.models.data_source import DataSource
 from tripl.models.scan_config import ScanConfig
 from tripl.models.shadow_event_candidate import SHADOW_STATUS_NEW, ShadowEventCandidate
-from tripl.services import audit_service
+from tripl.services.audit import audit_service
 from tripl.tests._audit_feed import org_audit
 from tripl.tests._members import add_member_by_slug
 from tripl.tests.conftest import TestSessionLocal
@@ -1071,7 +1072,7 @@ def test_the_scan_pipeline_cannot_write_audit_rows() -> None:
     ``AsyncSession`` and files the single ``project.create`` row for the person who
     asked for the demo. Its builders and every task stay covered.
     """
-    package = Path(audit_service.__file__).parent.parent
+    package = Path(tripl.__file__).resolve().parent
     offenders: list[str] = []
 
     for root in (package / "worker", package / "core" / "analyzers"):

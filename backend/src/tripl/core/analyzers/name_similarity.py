@@ -1,7 +1,7 @@
 """Name similarity and naming-convention lint for event names (GH #265, F12).
 
 Pure: no database, no network, no LLM. Everything here works on plain strings
-so the request path (``services.duplicate_service``) and the sync scan dry run
+so the request path (``services.events.duplicate_service``) and the sync scan dry run
 (``worker.tasks.scan_dry_run``) share one definition of "these two names are
 the same event" and "this name breaks the project's convention".
 

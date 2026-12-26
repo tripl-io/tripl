@@ -14,7 +14,7 @@ from tripl.models.plan_branch import BranchKind, PlanBranch
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.models.variable import Variable
-from tripl.services import release_scorecard_service
+from tripl.services.metrics import release_scorecard_service
 from tripl.tests._plan_branches import _create_branch
 from tripl.tests._project_ids import project_id_by_slug
 from tripl.tests.conftest import TestSessionLocal

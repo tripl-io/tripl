@@ -17,8 +17,8 @@ from sqlalchemy import func, select, update
 from tripl.models.audit_log import AuditLog
 from tripl.models.chart_annotation import ChartAnnotation
 from tripl.models.domain_enums import ChartAnnotationSource
-from tripl.services.chart_annotation_service import find_duplicate_annotation
-from tripl.services.project_lookup import resolve_project_id
+from tripl.services.projects.project_lookup import resolve_project_id
+from tripl.services.signals.chart_annotation_service import find_duplicate_annotation
 from tripl.tests.conftest import TestSessionLocal
 
 

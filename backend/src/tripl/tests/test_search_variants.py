@@ -14,7 +14,7 @@ import pytest
 from httpx import AsyncClient
 
 from tripl.schemas.search import SearchResult
-from tripl.services.search_service import group_event_variants
+from tripl.services.search.search_service import group_event_variants
 from tripl.tests._search_seed import _event, _seed, _types
 
 

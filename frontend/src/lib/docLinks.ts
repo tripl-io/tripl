@@ -3,7 +3,7 @@ import { currentOrgSlug, projectPath } from '@/lib/activeOrg'
 
 /**
  * `[[kind:target|label]]` links in docs notes (F22, F24), mirrored from the
- * backend's `services/docs_links.py`:
+ * backend's `services/docs/docs_links.py`:
  *
  *   by name  [[event:NAME]]  [[event-type:NAME]]  [[field:NAME]]  [[field:EVENT_TYPE/NAME]]
  *            [[variable:NAME]]  [[metric:NAME]]  [[branch:NAME]]  [[scan:NAME]]  [[data-source:NAME]]

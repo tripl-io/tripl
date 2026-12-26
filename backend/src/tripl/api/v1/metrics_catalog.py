@@ -32,8 +32,8 @@ from tripl.schemas.metric_series import (
 )
 from tripl.schemas.pagination import Offset
 from tripl.schemas.text_filters import FreeTextFilter
-from tripl.services import (
-    audit_service,
+from tripl.services.audit import audit_service
+from tripl.services.metrics import (
     metric_definition_service,
     metric_preview_service,
     metric_series_service,

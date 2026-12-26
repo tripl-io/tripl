@@ -31,7 +31,11 @@ from tripl.models.project import Project
 from tripl.models.project_member import ProjectMember
 from tripl.models.user import User
 from tripl.models.user_notification_prefs import UserNotificationPrefs
-from tripl.services import alert_owner_routing, app_settings_service, notification_service
+from tripl.outbound.smtp import EmailConfig
+from tripl.services.alerting import alert_owner_routing
+from tripl.services.notifications import notification_service
+from tripl.services.settings import app_settings_service
+from tripl.services.settings.app_settings_runtime import RuntimeConfig
 from tripl.worker.tasks import notification_email
 
 BASE_URL = "https://tripl.example.com"
@@ -224,7 +228,7 @@ def outbox(monkeypatch: pytest.MonkeyPatch, sync_session_factory: sessionmaker[S
     monkeypatch.setattr(
         app_settings_service,
         "get_email_config_sync",
-        lambda *_a, **_k: app_settings_service.EmailConfig(
+        lambda *_a, **_k: EmailConfig(
             smtp_host="relay.example.com",
             smtp_port=587,
             smtp_username="",
@@ -236,7 +240,7 @@ def outbox(monkeypatch: pytest.MonkeyPatch, sync_session_factory: sessionmaker[S
     monkeypatch.setattr(
         app_settings_service,
         "get_runtime_config_sync",
-        lambda *_a, **_k: app_settings_service.RuntimeConfig(
+        lambda *_a, **_k: RuntimeConfig(
             app_base_url=BASE_URL, scan_row_limit_default=1000, metrics_row_limit_default=1000
         ),
     )

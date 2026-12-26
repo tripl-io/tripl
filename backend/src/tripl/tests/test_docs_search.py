@@ -2,7 +2,7 @@
 
 from httpx import AsyncClient
 
-from tripl.services._search_documents import DOCUMENT_BUILDER_VERSION
+from tripl.services.search.search_documents import DOCUMENT_BUILDER_VERSION
 from tripl.tests._docs_helpers import create_project, put_doc
 
 NOTE = (

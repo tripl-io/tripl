@@ -5,7 +5,7 @@ from typing import Any
 
 from httpx import AsyncClient
 
-from tripl.services.plan_revision_service import (
+from tripl.services.plan.plan_revision_service import (
     PLAN_SNAPSHOT_VERSION,
 )
 

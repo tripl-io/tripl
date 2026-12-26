@@ -10,7 +10,7 @@ from tripl.core.bucketing import floor_to_bucket
 from tripl.core.intervals import get_interval
 from tripl.models.domain_enums import ScanInterval
 from tripl.models.scan_config import ScanConfig
-from tripl.services import metric_preview_service
+from tripl.services.metrics import metric_preview_service
 from tripl.tests.conftest import TestSessionLocal
 
 

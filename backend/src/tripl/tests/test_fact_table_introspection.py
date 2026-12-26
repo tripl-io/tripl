@@ -19,14 +19,14 @@ from tripl.core.adapters.base import ColumnInfo
 from tripl.models.data_source import DataSource
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
-from tripl.services.data_source_scope import DATA_SOURCE_NOT_AVAILABLE
-from tripl.services.fact_table_introspection_service import (
+from tripl.services.metrics.fact_table_introspection_service import (
     FactTableColumn,
     FactTableIntrospectionError,
     bucket_warehouse_type,
     introspect_fact_table,
     is_identifier_column,
 )
+from tripl.services.scans.data_source_scope import DATA_SOURCE_NOT_AVAILABLE
 from tripl.tests.conftest import TestSessionLocal
 
 # --------------------------------------------------------------------------- #

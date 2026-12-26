@@ -25,9 +25,9 @@ from tripl.config import settings
 from tripl.jobs.catalog import SNAPSHOT_PROJECT_HEALTH
 from tripl.models.project import Project
 from tripl.models.project_health_snapshot import ProjectHealthSnapshot
-from tripl.services import event_health_service
-from tripl.services.active_org_scope import project_in_active_org
-from tripl.services.health_weights import SNAPSHOT_RETENTION_DAYS
+from tripl.services.events import event_health_service
+from tripl.services.events.health_weights import SNAPSHOT_RETENTION_DAYS
+from tripl.services.orgs.active_org_scope import project_in_active_org
 from tripl.worker.db import run_in_worker_session
 from tripl.worker.registry import worker_task
 

@@ -7,7 +7,7 @@ from tripl.schemas.project_branch_settings import (
     ProjectBranchSettingsResponse,
     ProjectBranchSettingsUpdate,
 )
-from tripl.services import project_branch_settings_service
+from tripl.services.projects import project_branch_settings_service
 
 router = APIRouter(
     prefix="/projects/{slug}/branch-settings",

@@ -170,17 +170,17 @@ Top level:
 
 Backend entrypoints:
 - [backend/src/tripl/main.py](backend/src/tripl/main.py): FastAPI app, middleware stack, lifespan, and `/health`.
-- [backend/src/tripl/extensions.py](backend/src/tripl/extensions.py): extension hooks (routers, access gates, project access, lifecycle, audit, demos, tenancy, stored secrets, plan policies, worker). Community bundles no extension: every Enterprise feature ([Editions](website/docs/editions.md)) lives in the private Enterprise package, which uses these hooks and also imports Community modules directly; `backend/src/tripl/tests/test_extension_api_surface.py` pins the names it relies on. Community still writes every audit row (`services/audit_service.py`) and serves a project's audit history from `api/v1/project_audit.py` ([extension points](website/docs/develop/extension-points.md)).
+- [backend/src/tripl/extensions.py](backend/src/tripl/extensions.py): extension hooks (routers, access gates, project access, lifecycle, audit, demos, tenancy, stored secrets, plan policies, worker). Community bundles no extension: every Enterprise feature ([Editions](website/docs/editions.md)) lives in the private Enterprise package, which uses these hooks and also imports Community modules directly; `backend/src/tripl/tests/test_extension_api_surface.py` pins the names it relies on. Community still writes every audit row (`services/audit/audit_service.py`) and serves a project's audit history from `api/v1/project_audit.py` ([extension points](website/docs/develop/extension-points.md)).
 - [backend/src/tripl/api/v1/router.py](backend/src/tripl/api/v1/router.py): all API router registration.
 - [backend/src/tripl/worker/app.py](backend/src/tripl/worker/app.py): worker registry loader and periodic schedules (PostgreSQL-backed queue & supervisor in `worker/supervisor.py`).
 
 Backend layers:
 - `backend/src/tripl/models`: SQLAlchemy models.
 - `backend/src/tripl/schemas`: Pydantic request/response models.
-- `backend/src/tripl/services`: business logic used by routers.
+- `backend/src/tripl/services`: business logic used by routers, one package per domain (`plan`, `events`, `scans`, `metrics`, `signals`, `alerting`, `docs`, `search`, `projects`, `project_templates`, `orgs`, `accounts`, `oidc`, `settings`, `notifications`, `ai`, `audit`, `demo`). A new module goes into its domain's package, not into `services/` itself.
 - `backend/src/tripl/api/v1`: thin HTTP layer.
 - `backend/src/tripl/middleware`: request-id, security headers, rate limiting.
-- `backend/src/tripl/crypto.py`: at-rest encryption of stored secrets (one source of truth for all callers): Fernet under `ENCRYPTION_KEY`, or an extension's cipher (`Extension.secret_cipher`). Every stored secret is listed in `services/stored_secrets.py`; a new `*_encrypted` column or `encrypt_value` caller must be added there.
+- `backend/src/tripl/crypto.py`: at-rest encryption of stored secrets (one source of truth for all callers): Fernet under `ENCRYPTION_KEY`, or an extension's cipher (`Extension.secret_cipher`). Every stored secret is listed in `services/settings/stored_secrets.py`; a new `*_encrypted` column or `encrypt_value` caller must be added there.
 - `backend/src/tripl/logging_config.py`: log handler/formatter wiring.
 - `backend/src/tripl/jobs`: the job queue (`queue.py`), one `TaskSpec` per task (`catalog.py`), schedule types and the sync session factory. Below `services`; callers enqueue a spec, never a task function.
 - `backend/src/tripl/worker/tasks`: async task entrypoints.
@@ -236,7 +236,7 @@ CLI layers (`cli/src/tripl_cli`):
 Core planning entities:
 - `OrganizationGroup`, `OrganizationGroupMember` (`models/organization_group.py`):
   named sets of an org's members, `/api/v1/orgs/{org}/groups`. Membership in the
-  org is enforced in `services/org_group_service.py`; `org_service.remove_member`
+  org is enforced in `services/orgs/org_group_service.py`; `org_service.remove_member`
   drops the user's groups. Consumers (sharing, owners, alert routing) resolve
   groups with `org_group_service.group_member_ids`; SCIM (Enterprise) maps a group to the admin role through `on_group_change`.
 - `Organization`, `OrganizationMember`: the tenant above projects, with
@@ -247,12 +247,12 @@ Core planning entities:
   instance role, `users.role`, is dropped), and `app_settings` reads must filter `organization_id IS NULL` (operator scope).
   Org context: every authenticated request acts in one organization,
   bound in `context.py` by `api/deps.py` (`get_current_user` /
-  `_resolve_api_key_user` via `services/org_resolution.py`) BEFORE any slug is
+  `_resolve_api_key_user` via `services/orgs/org_resolution.py`) BEFORE any slug is
   resolved. Order: API key's org (a differing path org is 404); else the path
   org from `/api/v1/orgs/{org}/...` (membership required, else 404); else
   `self_hosted` -> default org, `hosted` -> the user's only org or 400
   "Organization required". `/api/v1/auth/*` resolves none. Resolve projects by
-  slug ONLY through `services/project_lookup.py` (`resolve_project`,
+  slug ONLY through `services/projects/project_lookup.py` (`resolve_project`,
   `resolve_project_id`, `project_slug_clause` inside a join); they raise
   `OrgContextMissing` when no org is bound, and `tests/test_project_slug_guard.py`
   fails on any other `Project.slug` comparison. Workers resolve by id; scripts
@@ -265,7 +265,7 @@ Core planning entities:
   Non-members get 404 on every `/projects/{slug}/...` route and never see the
   project in a list or feed; owners and admins of the project's organization
   need no row (they are project role `owner`). Rules live in
-  `services/project_access.py`; the gate is `require_project_membership` in
+  `services/projects/project_access.py`; the gate is `require_project_membership` in
   `api/deps.py`, mounted in `api/v1/router.py`'s `protected_dependencies`.
 - `EventType`: schema bucket like page view or click.
 - `FieldDefinition`: typed field under an event type.
@@ -376,7 +376,7 @@ Useful endpoint groups:
   revisions snapshot/list/diff.
 - Reconciliation: shadow/dead events and coverage.
 - Health score (main plan only, fixed weights in
-  `services/health_weights.py`):
+  `services/events/health_weights.py`):
   - `GET /projects/{slug}/health?trend_days=30` (project score, worst five, trend)
   - `GET /projects/{slug}/health/events?ids=...` (batch, 1..150 ids)
   - `GET /projects/{slug}/health/event-types`
@@ -494,8 +494,8 @@ Current message formats exposed in frontend/backend types:
 
 If the task is about who can see or edit a project (membership, 404 for
 non-members, `my_role` / `can_mutate`):
-- `backend/src/tripl/services/project_access.py`
-- `backend/src/tripl/services/project_member_service.py`
+- `backend/src/tripl/services/projects/project_access.py`
+- `backend/src/tripl/services/projects/project_member_service.py`
 - `backend/src/tripl/api/v1/project_members.py`
 - `backend/src/tripl/api/deps.py` (`require_project_membership`,
   `require_project_mutation_access`)
@@ -507,7 +507,7 @@ non-members, `my_role` / `can_mutate`):
 
 If the task is about event catalog CRUD:
 - `backend/src/tripl/api/v1/events.py`
-- `backend/src/tripl/services/event_service.py`
+- `backend/src/tripl/services/events/event_service.py`
 - `backend/src/tripl/schemas/event.py`
 - `frontend/src/pages/EventsPage.tsx`
 - `frontend/src/api/events.ts`
@@ -516,7 +516,7 @@ If the task is about event catalog CRUD:
 If the task is about event types, fields, relations, meta fields, or variables:
 - matching files in `backend/src/tripl/api/v1`
 - matching service and schema files
-- `backend/src/tripl/services/variable_value_drift_service.py`
+- `backend/src/tripl/services/events/variable_value_drift_service.py`
 - `backend/src/tripl/core/analyzers/_event_generator_variables.py`
 - `frontend/src/pages/ProjectSettingsPage.tsx`
 - `frontend/src/pages/settings/VariablesTab.tsx`
@@ -526,8 +526,8 @@ If the task is about event types, fields, relations, meta fields, or variables:
 If the task is about data sources or scans:
 - `backend/src/tripl/api/v1/data_sources.py`
 - `backend/src/tripl/api/v1/scans.py`
-- `backend/src/tripl/services/datasource_service.py`
-- `backend/src/tripl/services/scan_service.py`
+- `backend/src/tripl/services/scans/datasource_service.py`
+- `backend/src/tripl/services/scans/scan_service.py`
 - `backend/src/tripl/worker/tasks/scan.py`
 - `backend/src/tripl/worker/tasks/scan_dry_run.py`
 - `backend/src/tripl/core/adapters/clickhouse.py`
@@ -541,9 +541,9 @@ If the task is about metrics or anomaly detection:
 - `backend/src/tripl/api/v1/metrics.py`
 - `backend/src/tripl/api/v1/metrics_catalog.py`
 - `backend/src/tripl/api/v1/fact_tables.py`
-- `backend/src/tripl/services/metrics_service.py`
-- `backend/src/tripl/services/metric_definition_service.py`
-- `backend/src/tripl/services/metric_series_service.py`
+- `backend/src/tripl/services/metrics/metrics_service.py`
+- `backend/src/tripl/services/metrics/metric_definition_service.py`
+- `backend/src/tripl/services/metrics/metric_series_service.py`
 - `backend/src/tripl/core/metrics/` and `backend/src/tripl/core/collection_schedule.py`
 - `backend/src/tripl/worker/tasks/metrics/`
 - `backend/src/tripl/core/analyzers/anomaly_detector.py`
@@ -556,7 +556,7 @@ If the task is about metrics or anomaly detection:
 - `backend/src/tripl/tests/test_project_anomaly_settings.py`
 - detector dry run (Preview impact on the Detection settings tab; scores the saved and a
   draft set of knobs once, as of now, writes nothing to detection tables, sends nothing):
-  `backend/src/tripl/services/anomaly_settings_dry_run_service.py`,
+  `backend/src/tripl/services/signals/anomaly_settings_dry_run_service.py`,
   `backend/src/tripl/worker/tasks/metrics/dry_run.py` and `dry_run_scopes.py`,
   `backend/src/tripl/models/anomaly_settings_dry_run_job.py`,
   `backend/src/tripl/schemas/anomaly_settings_dry_run.py`, the `test_anomaly_dry_run_*.py` tests,
@@ -569,7 +569,7 @@ If the task is about metrics or anomaly detection:
 
 If the task is about alerting:
 - `backend/src/tripl/api/v1/alerting.py`
-- `backend/src/tripl/services/alerting_service.py`
+- `backend/src/tripl/services/alerting/`
 - `backend/src/tripl/schemas/alerting.py`
 - `backend/src/tripl/worker/tasks/alerts*.py`
 - `backend/src/tripl/worker/tasks/alerts_*.py`
@@ -583,7 +583,7 @@ If the task is about alerting:
 
 If the task is about branches, revisions, or implementation tracking:
 - `backend/src/tripl/api/v1/plan_branches.py`
-- `backend/src/tripl/services/plan_branch_*.py`
+- `backend/src/tripl/services/plan/plan_branch_*.py`
 - `backend/src/tripl/api/v1/project_tracker_config.py`
 - `backend/src/tripl/worker/tasks/implementation_tickets.py`
 - `frontend/src/pages/settings/BranchesTab.tsx`
@@ -591,9 +591,9 @@ If the task is about branches, revisions, or implementation tracking:
 
 If the task is about search or AI:
 - `backend/src/tripl/api/v1/search.py`, `backend/src/tripl/api/v1/ai.py`
-- `backend/src/tripl/services/search_service.py` (public surface + index writes),
-  `backend/src/tripl/services/_search_documents.py` (document building),
-  `backend/src/tripl/services/_search_query.py` (all ranking SQL and scoring)
+- `backend/src/tripl/services/search/search_service.py` (public surface + index writes),
+  `backend/src/tripl/services/search/search_documents.py` (document building),
+  `backend/src/tripl/services/search/search_query.py` (all ranking SQL and scoring)
 - `backend/src/tripl/worker/tasks/search.py`,
   `backend/src/tripl/worker/search_reindex.py` (sync-worker bridge)
 - `frontend/src/components/command-palette.tsx`

@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tripl.models.project import Project
-from tripl.services.project_links import project_org_slugs_sync, project_url
+from tripl.services.projects.project_links import project_org_slugs_sync, project_url
 
 # Query parameter naming the ONE item inside a delivery that a given message
 # line was printed for. A query param rather than a fragment because that is the

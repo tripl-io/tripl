@@ -1,6 +1,6 @@
 /**
  * Where a stored secret is sent, for the edit forms that must ask for it again
- * when that changes. Mirrors backend `services/secret_origin.py`: the API
+ * when that changes. Mirrors backend `services/settings/secret_origin.py`: the API
  * refuses to keep a write-only secret (a Jira token, a webhook's secret header,
  * a warehouse password) for an endpoint whose origin moved, so the form asks
  * before it sends instead of surfacing that refusal.

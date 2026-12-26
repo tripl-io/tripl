@@ -25,13 +25,13 @@ from sqlalchemy import select
 from tripl.models.audit_log import AuditLog
 from tripl.models.event_metric import EventMetric
 from tripl.models.scan_job import ScanJob
-from tripl.services import datasource_service
-from tripl.services.metric_preview_service import (
+from tripl.services.metrics.metric_preview_service import (
     FACT_SERIES_PREVIEW_MAX_SPAN,
     FACT_SERIES_PREVIEW_MIN_BUCKETS,
     PREVIEW_WINDOW_BUCKETS,
     fact_series_preview_window,
 )
+from tripl.services.scans import datasource_service
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks.metrics.chunk_processing import (
     _SHADOW_SAMPLE_CHARS_MAX,

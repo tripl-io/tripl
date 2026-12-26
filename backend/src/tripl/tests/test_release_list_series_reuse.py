@@ -7,7 +7,7 @@ import pytest
 from httpx import AsyncClient
 
 from tripl.models.scan_config import ScanConfig
-from tripl.services import release_scan_view, release_scorecard_service
+from tripl.services.metrics import release_scan_view, release_scorecard_service
 from tripl.tests._plan_branches import _seed_plan
 from tripl.tests._project_ids import project_id_by_slug
 from tripl.tests._release_scorecard import HOURS, seed_branch, seed_events, seed_scan

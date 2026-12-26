@@ -63,7 +63,7 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.schema_drift import SchemaDrift
 from tripl.models.variable import Variable
 from tripl.models.variable_value_drift import VariableValueDrift
-from tripl.services.alerting_rendering import (
+from tripl.services.alerting.alerting_rendering import (
     SCOPE_SCHEMA_DRIFT,
     format_distribution_drift_sample,
 )
@@ -170,7 +170,7 @@ def load_distribution_drift_candidates(
 ) -> list[DistributionDriftAlertCandidate]:
     """Significant band only: every scored bucket is stored, the quiet ones too.
 
-    ``services/_alerting_scope_readiness.load_scope_readiness`` mirrors the band
+    ``services/alerting/alerting_scope_readiness.load_scope_readiness`` mirrors the band
     clause: a row this query can never select must not count as readiness.
     """
     return [

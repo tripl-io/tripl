@@ -8,8 +8,8 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.exc import IntegrityError
 
-from tripl.services import _docs_store as store
-from tripl.services import docs_bundle, docs_bundle_translations, docs_folders
+from tripl.services.docs import docs_bundle, docs_bundle_translations, docs_folders
+from tripl.services.docs import docs_store as store
 from tripl.tests._docs_helpers import create_project, get_doc, put_doc
 
 

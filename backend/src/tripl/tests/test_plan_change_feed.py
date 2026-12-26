@@ -20,7 +20,7 @@ from tripl.models.alert_destination import AlertDestination
 from tripl.models.plan_change_delivery import PlanChangeDelivery
 from tripl.models.plan_revision import PlanRevision
 from tripl.models.project import Project
-from tripl.services.plan_change_feed_service import enqueue_merge_changelog
+from tripl.services.plan.plan_change_feed_service import enqueue_merge_changelog
 from tripl.tests._queued_jobs import api_queued
 from tripl.tests._sqlite import add_parents_first
 from tripl.tests.conftest import TestSessionLocal, engine

@@ -1,7 +1,7 @@
 """Dependency graph and impact analysis (GH #257, F04).
 
 Read-only shapes: nothing here is persisted and nothing here refuses a change.
-The one blocking check stays ``services.fact_table_dependents`` (409 on a
+The one blocking check stays ``services.metrics.fact_table_dependents`` (409 on a
 fact-table edit that would strand a metric); these answers only WARN.
 """
 

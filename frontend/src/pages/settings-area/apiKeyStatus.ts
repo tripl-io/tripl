@@ -11,7 +11,7 @@ import type { ApiKey } from '@/types'
  * A key that can no longer authenticate — revoked, or past its expiry.
  *
  * The expiry comparison is inclusive to match the backend, which rejects a
- * token once `expires_at <= now` (services/api_key_service.py:125). A strict
+ * token once `expires_at <= now` (services/accounts/api_key_service.py:125). A strict
  * `<` here would report a key as active for the instant the backend already
  * refuses it.
  */

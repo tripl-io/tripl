@@ -29,8 +29,8 @@ from tripl.models.project_member import ProjectMember
 from tripl.models.scan_config import ScanConfig
 from tripl.models.subscription import Subscription
 from tripl.models.variable import Variable
-from tripl.services import project_template_service
 from tripl.services.project_templates import TEMPLATES, get_template
+from tripl.services.projects import project_template_service
 from tripl.tests.conftest import TestSessionLocal
 
 PASSWORD = "Password123!"

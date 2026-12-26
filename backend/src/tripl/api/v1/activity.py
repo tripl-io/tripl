@@ -4,8 +4,8 @@ from fastapi import APIRouter, Query
 
 from tripl.api.deps import CurrentUserDep, SessionDep
 from tripl.schemas.activity import ActivityItemResponse
-from tripl.services import activity_service
-from tripl.services.project_access import member_project_ids
+from tripl.services.audit import activity_service
+from tripl.services.projects.project_access import member_project_ids
 
 router = APIRouter(tags=["activity"])
 

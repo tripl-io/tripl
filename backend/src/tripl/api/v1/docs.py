@@ -4,7 +4,7 @@ Every route is under ``/projects/{slug}/docs`` and mounted behind the project
 membership gate, so any member (viewers and read-scope keys included) reads, and
 a non-member gets 404. ``?scope=project|organization`` picks the project's own
 notes or its organization's. Writes carry ``WriteCaller`` (the editor gate); the services add the
-organization rules for organization notes (``services.docs_access``).
+organization rules for organization notes (``services.docs.docs_access``).
 
 Every read also honours each note's visibility (F24, GH #308): a note the caller
 cannot see is absent from the tree, search, back-links and exports, and a direct
@@ -63,7 +63,7 @@ from tripl.schemas.docs import (
     DocWriteResponse,
 )
 from tripl.schemas.text_filters import FreeTextFilter
-from tripl.services import (
+from tripl.services.docs import (
     docs_bundle,
     docs_revisions,
     docs_search,
@@ -71,9 +71,9 @@ from tripl.services import (
     docs_sharing,
     docs_translations,
 )
-from tripl.services.docs_access import DocCaller
-from tripl.services.docs_link_suggestions import MAX_SUGGESTIONS
-from tripl.services.docs_paths import MAX_ZIP_UPLOAD_BYTES, DocScope
+from tripl.services.docs.docs_access import DocCaller
+from tripl.services.docs.docs_link_suggestions import MAX_SUGGESTIONS
+from tripl.services.docs.docs_paths import MAX_ZIP_UPLOAD_BYTES, DocScope
 
 router = APIRouter(prefix="/projects/{slug}/docs", tags=["docs"])
 

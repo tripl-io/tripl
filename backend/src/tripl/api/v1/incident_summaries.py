@@ -6,7 +6,7 @@ from fastapi import APIRouter
 
 from tripl.api.deps import EditorUserDep, SessionDep, WriteUserDep
 from tripl.schemas.incident_summary import IncidentSummaryResponse
-from tripl.services import incident_summary_service
+from tripl.services.signals import incident_summary_service
 
 router = APIRouter(prefix="/projects/{slug}", tags=["alerting"])
 

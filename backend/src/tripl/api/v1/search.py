@@ -6,7 +6,7 @@ from fastapi import APIRouter, Query
 
 from tripl.api.deps import BranchIdDep, CurrentUserDep, EditorUserDep, SessionDep
 from tripl.schemas.search import SearchEntityType, SearchReindexResponse, SearchResponse
-from tripl.services import search_service
+from tripl.services.search import search_service
 
 router = APIRouter(prefix="/projects/{slug}/search", tags=["search"])
 

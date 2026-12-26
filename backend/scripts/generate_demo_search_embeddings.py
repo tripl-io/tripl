@@ -39,9 +39,7 @@ from tripl.models.organization import (
     default_organization_values,
 )
 from tripl.models.plan_branch import PlanBranch
-from tripl.services._search_document_base import embed_text_for
-from tripl.services._search_documents import build_documents
-from tripl.services.app_settings_service import env_ai_config
+from tripl.services.demo.demo_status import DEMO_RECIPE_VERSION
 from tripl.services.demo.search_embeddings import (
     DEFAULT_FIXTURE_PATH,
     embed_text_key,
@@ -49,9 +47,11 @@ from tripl.services.demo.search_embeddings import (
     identity_sidecar_path,
     normalize_demo_query,
 )
-from tripl.services.demo_status import DEMO_RECIPE_VERSION
-from tripl.services.embedding_service import embed_texts
-from tripl.services.search_service import sanitize_embedding
+from tripl.services.search.embedding_service import embed_texts
+from tripl.services.search.search_document_base import embed_text_for
+from tripl.services.search.search_documents import build_documents
+from tripl.services.search.search_service import sanitize_embedding
+from tripl.services.settings.app_settings_service import env_ai_config
 
 # Curated demo queries whose vectors ship in the fixture. Keep in sync with
 # anything the product surfaces as suggested demo searches: the coached chapter
@@ -151,7 +151,7 @@ async def _collect_demo_embed_texts(session: AsyncSession) -> CollectedTexts:
     either state's text has its own vector rather than the other's.
     """
     from tripl.core.demo_warehouse import calendar, rows
-    from tripl.services import demo_service
+    from tripl.services.demo import demo_service
     from tripl.worker.demo import history as demo_history
     from tripl.worker.demo import provision as demo_provision
 

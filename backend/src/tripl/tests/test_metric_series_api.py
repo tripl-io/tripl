@@ -16,7 +16,7 @@ from tripl.models.event_metric_breakdown import EventMetricBreakdown
 from tripl.models.event_type import EventType
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.scan_config import ScanConfig
-from tripl.services.metric_definition_service import _SPARK_POINTS
+from tripl.services.metrics.metric_definition_service import _SPARK_POINTS
 from tripl.tests._metric_series import (
     B0,
     B1,

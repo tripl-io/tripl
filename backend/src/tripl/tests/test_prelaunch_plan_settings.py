@@ -20,7 +20,8 @@ from pathlib import Path
 
 import pytest
 
-from tripl.services import _dependency_edges, audit_actions
+from tripl.services.audit import audit_actions
+from tripl.services.plan import dependency_edges
 
 _FIXTURE = (
     Path(__file__).resolve().parents[4]
@@ -29,7 +30,7 @@ _FIXTURE = (
 
 _REGENERATE = (
     'cd backend && uv run python -c "import json; '
-    "from tripl.services.audit_actions import action_catalog; "
+    "from tripl.services.audit.audit_actions import action_catalog; "
     "print(json.dumps(action_catalog().model_dump(mode='json'), indent=2))\" "
     "> ../frontend/src/pages/settings/auditActionCatalog.fixture.json"
 )
@@ -63,7 +64,7 @@ def _edge_sentences() -> dict[str, str]:
     """Every sentence an edge can carry: the module's upper-case string constants."""
     return {
         name: value
-        for name, value in vars(_dependency_edges).items()
+        for name, value in vars(dependency_edges).items()
         if name.isupper() and isinstance(value, str)
     }
 

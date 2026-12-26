@@ -47,10 +47,10 @@ from tripl.models.alert_rule_state import AlertRuleState
 from tripl.models.data_source import DataSource, DBType
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
-from tripl.services.active_org_scope import project_in_active_org
 from tripl.services.alerting.candidates import build_alert_scope_names
 from tripl.services.alerting.send_queue import queue_delivery
-from tripl.services.source_freshness import STATUS_OVERDUE
+from tripl.services.orgs.active_org_scope import project_in_active_org
+from tripl.services.scans.source_freshness import STATUS_OVERDUE
 from tripl.worker.registry import worker_task
 from tripl.worker.tasks._demo_pause import is_demo_paused
 from tripl.worker.tasks.metrics.alert_payload import _load_enabled_alert_destinations

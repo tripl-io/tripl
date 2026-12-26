@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tripl.models.project_health_snapshot import ProjectHealthSnapshot
-from tripl.services.health_weights import SNAPSHOT_FRESH_DAYS, TREND_DELTA_DAYS
+from tripl.services.events.health_weights import SNAPSHOT_FRESH_DAYS, TREND_DELTA_DAYS
 
 
 def _delta_text(current: int, previous: int | None) -> str:

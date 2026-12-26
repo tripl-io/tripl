@@ -1,4 +1,4 @@
-"""Make a docs translation with the organization's AI model (``services.docs_translations``).
+"""Make a docs translation with the organization's AI model (``services.docs.docs_translations``).
 
 The request path wrote a ``pending`` row and queued this task with its id. The
 task reads the note as it is NOW, so the text matches the revision it records
@@ -19,11 +19,12 @@ from tripl.jobs.db import _get_sync_session
 from tripl.models.doc_file import DocFile
 from tripl.models.doc_translation import DocTranslation
 from tripl.models.project import Project
-from tripl.services import app_settings_service, llm_service
-from tripl.services._docs_translation_rows import apply_text, mark_failed
-from tripl.services.docs_paths import content_bytes
-from tripl.services.docs_translate_text import TranslationError, translate_content
-from tripl.services.docs_translations import AI_OFF, MAX_TRANSLATION_BYTES, model_complete
+from tripl.services.ai import llm_service
+from tripl.services.docs.docs_paths import content_bytes
+from tripl.services.docs.docs_translate_text import TranslationError, translate_content
+from tripl.services.docs.docs_translation_rows import apply_text, mark_failed
+from tripl.services.docs.docs_translations import AI_OFF, MAX_TRANSLATION_BYTES, model_complete
+from tripl.services.settings import app_settings_service
 from tripl.worker.registry import worker_task
 
 logger = logging.getLogger(__name__)

@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from tripl.services.release_scorecard_model import (
+from tripl.services.metrics.release_scorecard_model import (
     MISSING_GRACE,
     ReleaseState,
     event_verdict,

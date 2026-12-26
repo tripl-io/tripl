@@ -20,7 +20,7 @@ from sqlalchemy import select
 from tripl.config import Settings, settings
 from tripl.models.audit_log import AuditLog
 from tripl.models.user import User
-from tripl.services import instance_login
+from tripl.services.accounts import instance_login
 from tripl.services.oidc import idp_http
 from tripl.services.oidc.id_tokens import IdTokenClaims
 from tripl.tests.conftest import TestSessionLocal

@@ -14,7 +14,7 @@ from sqlalchemy import select
 
 from tripl.models.event import Event
 from tripl.models.event_photo_comment import EventPhotoComment
-from tripl.services.plan_revision_service import build_plan_snapshot
+from tripl.services.plan.plan_revision_service import build_plan_snapshot
 from tripl.tests.conftest import TestSessionLocal
 
 

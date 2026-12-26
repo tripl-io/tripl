@@ -17,7 +17,7 @@ class _FieldContract(BaseModel):
     # section of `core/adapters/base.py`, where such a bound is declared inert on
     # all four engines. This is the belt, not the fix — branch copy
     # (`plan_branch_service`), branch revert (`plan_branch_revert_service`) and
-    # branch merge (`_plan_branch_update_apply.apply_update_plan`) all write this
+    # branch merge (`plan_branch_update_apply.apply_update_plan`) all write this
     # column straight onto the ORM model without passing through this schema, and
     # rows predating the rule exist.
     contract_min_value: float | None = Field(None, allow_inf_nan=False)

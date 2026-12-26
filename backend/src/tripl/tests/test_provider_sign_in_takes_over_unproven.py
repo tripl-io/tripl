@@ -27,11 +27,7 @@ from tripl.models.api_key import ApiKey
 from tripl.models.organization import DEFAULT_ORG_ID
 from tripl.models.user import User
 from tripl.models.user_session import UserSession
-from tripl.services import (
-    auth_service,
-    email_verification_service,
-    instance_login,
-)
+from tripl.services.accounts import auth_service, email_verification_service, instance_login
 from tripl.services.oidc import idp_http
 from tripl.services.oidc.id_tokens import IdTokenClaims
 from tripl.tests._tenancy import use_multi_tenant

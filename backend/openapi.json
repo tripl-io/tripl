@@ -2580,7 +2580,7 @@
         "type": "object"
       },
       "AlertInboxBulkActionResponse": {
-        "description": "The rebuilt cards for every incident the batch touched.\n\nDELIBERATELY NOT the house 204 that ``/bulk-update`` and ``/bulk-delete``\nreturn on events, variables and metrics. Those routes mutate rows the caller\nis about to re-fetch anyway; this one replaces cards the operator is LOOKING\nAT, and its single-incident sibling ``AlertInboxActionResponse`` already\nanswers with the rebuilt group for exactly that reason. A 204 would force the\nclient to re-list the whole inbox to redraw N rows it had just changed, and\nwould throw away ``overrides_written``, which that sibling documents as\nnullable and ALWAYS SENT. ``DeadEventArchiveResponse``\n(services/reconciliation_service.py) is the standing precedent in this repo\nfor a bulk route answering with a body instead of 204.",
+        "description": "The rebuilt cards for every incident the batch touched.\n\nDELIBERATELY NOT the house 204 that ``/bulk-update`` and ``/bulk-delete``\nreturn on events, variables and metrics. Those routes mutate rows the caller\nis about to re-fetch anyway; this one replaces cards the operator is LOOKING\nAT, and its single-incident sibling ``AlertInboxActionResponse`` already\nanswers with the rebuilt group for exactly that reason. A 204 would force the\nclient to re-list the whole inbox to redraw N rows it had just changed, and\nwould throw away ``overrides_written``, which that sibling documents as\nnullable and ALWAYS SENT. ``DeadEventArchiveResponse``\n(services/events/reconciliation_service.py) is the standing precedent in this repo\nfor a bulk route answering with a body instead of 204.",
         "properties": {
           "batch_id": {
             "format": "uuid",
@@ -24072,7 +24072,7 @@
         "type": "string"
       },
       "OrganizationStatus": {
-        "description": "Lifecycle of an organization row (``organizations.status``, F20 PR6).\n\n``deleting`` is set the moment an owner asks to delete the organization; a\nworker job then purges it. From that moment every read of it answers 404\n(``services.org_resolution``), so nothing new lands in an organization that\nis on its way out.\n\n``suspended`` is set by a platform admin from the platform console (F20\nPR14). The organization stays listed for its members, with its status, but\nevery org-scoped request of theirs answers 403 \"This organization is\nsuspended\", and the scheduled worker jobs skip its projects\n(``services.active_org_scope``). Unsuspending restores it untouched.",
+        "description": "Lifecycle of an organization row (``organizations.status``, F20 PR6).\n\n``deleting`` is set the moment an owner asks to delete the organization; a\nworker job then purges it. From that moment every read of it answers 404\n(``services.orgs.org_resolution``), so nothing new lands in an organization that\nis on its way out.\n\n``suspended`` is set by a platform admin from the platform console (F20\nPR14). The organization stays listed for its members, with its status, but\nevery org-scoped request of theirs answers 403 \"This organization is\nsuspended\", and the scheduled worker jobs skip its projects\n(``services.orgs.active_org_scope``). Unsuspending restores it untouched.",
         "enum": [
           "active",
           "deleting",
@@ -27358,7 +27358,7 @@
         "type": "object"
       },
       "ProjectMemberRole": {
-        "description": "A user's role inside one project (``project_members.role``).\n\nThere is no per-project ``owner``: an owner or admin of the project's\norganization (:class:`OrganizationRole`) sees and manages every project of\nthat organization without a membership row, as project role ``owner``. For\neveryone else the row is authoritative (``services.project_access``), and\na member without a row gets the organization's ``default_project_role``.\n\n``none`` is \"no access\": as a row it opts one organization member out of\none project (the project is a 404 for them, whatever the organization\ndefault); as ``organizations.default_project_role`` it means members see\nonly the projects they hold a row in.",
+        "description": "A user's role inside one project (``project_members.role``).\n\nThere is no per-project ``owner``: an owner or admin of the project's\norganization (:class:`OrganizationRole`) sees and manages every project of\nthat organization without a membership row, as project role ``owner``. For\neveryone else the row is authoritative (``services.projects.project_access``), and\na member without a row gets the organization's ``default_project_role``.\n\n``none`` is \"no access\": as a row it opts one organization member out of\none project (the project is a 404 for them, whatever the organization\ndefault); as ``organizations.default_project_role`` it means members see\nonly the projects they hold a row in.",
         "enum": [
           "none",
           "editor",
@@ -42884,7 +42884,7 @@
     },
     "/api/v1/projects/{slug}/alert-destinations/{destination_id}/test": {
       "post": {
-        "description": "Send one fixed test message through this destination's real channel.\n\nEditor-only: it puts a message in somebody's Slack/Telegram/inbox and, for a\ntracker destination, opens a ticket. Always 200 \u2014 a channel refusal is the\nanswer the caller asked for, not a server fault (see\n``AlertDestinationTestResponse``).\n\nRecorded in the audit log rather than as an AlertDelivery, so the Delivery\nlog keeps meaning \"an alert fired\"; see ``services/_alerting_test_send``.",
+        "description": "Send one fixed test message through this destination's real channel.\n\nEditor-only: it puts a message in somebody's Slack/Telegram/inbox and, for a\ntracker destination, opens a ticket. Always 200 \u2014 a channel refusal is the\nanswer the caller asked for, not a server fault (see\n``AlertDestinationTestResponse``).\n\nRecorded in the audit log rather than as an AlertDelivery, so the Delivery\nlog keeps meaning \"an alert fired\"; see ``services/alerting/alerting_test_send``.",
         "operationId": "test_alert_destination_api_v1_projects__slug__alert_destinations__destination_id__test_post",
         "parameters": [
           {

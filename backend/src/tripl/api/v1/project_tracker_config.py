@@ -6,7 +6,7 @@ from tripl.schemas.project_tracker_config import (
     ProjectTrackerConfigResponse,
     ProjectTrackerConfigUpdate,
 )
-from tripl.services import project_tracker_config_service
+from tripl.services.projects import project_tracker_config_service
 
 router = APIRouter(
     prefix="/projects/{slug}/tracker-config",

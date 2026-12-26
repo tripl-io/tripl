@@ -32,8 +32,9 @@ from typing import TextIO
 from sqlalchemy.orm import Session
 
 from tripl.auth_utils import normalize_email
-from tripl.services import app_settings_service, password_reset_links
-from tripl.services import platform_admins as console
+from tripl.services.accounts import password_reset_links
+from tripl.services.accounts import platform_admins as console
+from tripl.services.settings import app_settings_service
 
 EXIT_OK = 0
 EXIT_UNKNOWN_USER = 1

@@ -8,7 +8,7 @@ named it, and an unbound config with no ``event_type_column`` discovers nothing
 from the data, so it went on listing and running and collecting zero events.
 Both doors that can delete an event type now refuse first — the CRUD delete
 (``event_type_service.delete_event_type``) and a branch merge that removed the
-type (``_plan_branch_merge_apply.refuse_merge``) — through the one predicate in
+type (``plan_branch_merge_apply.refuse_merge``) — through the one predicate in
 ``scan_config_lookup.scan_configs_binding_event_types``. The 409 they share is
 ``event_type_binding_conflict_detail``, which has a singular and a plural
 wording; both are exercised here.

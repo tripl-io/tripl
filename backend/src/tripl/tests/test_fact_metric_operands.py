@@ -5,12 +5,12 @@ import uuid
 import pytest
 
 from tripl.models.metric_definition import MetricDefinition
-from tripl.services.fact_table_dependents import (
+from tripl.services.metrics.fact_table_dependents import (
     metric_fact_table_ids,
     metric_named_filters,
     metric_operands,
 )
-from tripl.services.metric_definition_service import _persisted_fact_table_id
+from tripl.services.metrics.metric_definition_service import _persisted_fact_table_id
 
 A, B = uuid.uuid4(), uuid.uuid4()
 

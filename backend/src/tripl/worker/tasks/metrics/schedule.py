@@ -47,8 +47,8 @@ from tripl.models.metric_value import MetricValue
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob, ScanJobStatus
-from tripl.services import demo_status
-from tripl.services.active_org_scope import in_active_org, project_in_active_org
+from tripl.services.demo import demo_status
+from tripl.services.orgs.active_org_scope import in_active_org, project_in_active_org
 from tripl.worker.registry import worker_task
 from tripl.worker.tasks._demo_pause import is_demo_paused
 from tripl.worker.tasks.metrics._helpers import (

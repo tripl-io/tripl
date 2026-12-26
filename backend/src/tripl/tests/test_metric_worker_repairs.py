@@ -45,7 +45,7 @@ from tripl.models.metric_value_breakdown import MetricValueBreakdown
 from tripl.models.plan_branch import BranchKind, BranchStatus, PlanBranch
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
-from tripl.services import metrics_service
+from tripl.services.metrics import metrics_service
 from tripl.tests._fake_warehouse import FakeWarehouse
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks._errors import user_facing_error

@@ -17,7 +17,7 @@ alert family (``load_open_findings`` below is its seam), the daily sunset alert
 and the weekly digest's overdue counter (``alerts_messages._sunset_overdue_scope``)
 all read those rows, so every surface agrees with the last run.
 
-"Window" follows ``services.lifecycle_rules``: a bucket counts when it OVERLAPS
+"Window" follows ``services.events.lifecycle_rules``: a bucket counts when it OVERLAPS
 the window, so a daily scan's midnight bucket does not fall out of "the last 24
 hours" at 06:00 and flap the finding.
 """
@@ -41,13 +41,13 @@ from tripl.models.event_metric import EventMetric
 from tripl.models.lifecycle_finding import LifecycleFinding, LifecycleFindingKind
 from tripl.models.plan_branch import BranchKind, PlanBranch
 from tripl.models.scan_config import ScanConfig
-from tripl.services.active_org_scope import in_active_org
-from tripl.services.lifecycle_rules import (
+from tripl.services.events.lifecycle_rules import (
     SUCCESSOR_SILENCE_WINDOW,
     SUNSET_VOLUME_WINDOW,
     lookback_start,
     window_volume,
 )
+from tripl.services.orgs.active_org_scope import in_active_org
 from tripl.worker.registry import worker_task
 from tripl.worker.tasks.notification_producers import produce_notifications
 

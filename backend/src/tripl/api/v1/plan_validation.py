@@ -21,8 +21,8 @@ from fastapi import APIRouter, HTTPException, Query
 
 from tripl.api.deps import BranchIdDep, MergeWithMainDep, SessionDep
 from tripl.schemas.plan_validation import PlanValidationRequest, PlanValidationResponse
-from tripl.services import plan_validation_service
-from tripl.services.project_lookup import resolve_project_id
+from tripl.services.plan import plan_validation_service
+from tripl.services.projects.project_lookup import resolve_project_id
 
 router = APIRouter(prefix="/projects/{slug}", tags=["plan-validation"])
 

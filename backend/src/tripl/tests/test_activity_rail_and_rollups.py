@@ -30,7 +30,7 @@ from tripl.models.shadow_event_candidate import SHADOW_STATUS_NEW, ShadowEventCa
 from tripl.schemas.alerting import AlertInboxActionRequest, AlertInboxBulkActionRequest
 from tripl.schemas.schema_drift import SchemaDriftActionRequest
 from tripl.schemas.variable_value_drift import VariableValueDriftActionRequest
-from tripl.services.monitoring_utils import summarize_monitor_states
+from tripl.services.signals.monitoring_utils import summarize_monitor_states
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks.metrics import collect as metrics_collect
 

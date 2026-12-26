@@ -19,11 +19,11 @@ from tripl.schemas.project_anomaly_settings import (
     ProjectAnomalySettingsResponse,
     ProjectAnomalySettingsUpdate,
 )
-from tripl.services import (
+from tripl.services.signals import (
     anomaly_settings_dry_run_service,
     project_anomaly_settings_service,
 )
-from tripl.services.holiday_calendar import supported_countries
+from tripl.services.signals.holiday_calendar import supported_countries
 
 router = APIRouter(
     prefix="/projects/{slug}/anomaly-settings",

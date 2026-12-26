@@ -34,15 +34,15 @@ from tripl.models.implementation_ticket import ImplementationTicket
 from tripl.models.project_tracker_config import ProjectTrackerConfig
 from tripl.outbound import http, trackers
 from tripl.outbound.trackers import LINEAR_COMPLETED_STATE_TYPE
-from tripl.services.active_org_scope import in_active_org
-from tripl.services.implementation_ticket_service import add_ticket_comment_async
-from tripl.services.org_tracker_defaults_service import (
+from tripl.services.orgs.active_org_scope import in_active_org
+from tripl.services.orgs.org_tracker_defaults_service import (
     NO_DEFAULTS,
     OrgTrackerDefaults,
     defaults_for_project,
     resolve_jira_config,
     resolve_linear_config,
 )
+from tripl.services.plan.implementation_ticket_service import add_ticket_comment_async
 from tripl.worker.db import run_in_worker_session
 from tripl.worker.registry import worker_task
 

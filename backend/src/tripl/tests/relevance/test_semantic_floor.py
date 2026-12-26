@@ -28,8 +28,8 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tripl.services import _search_query
-from tripl.services._search_query import (
+from tripl.services.search import search_query
+from tripl.services.search.search_query import (
     _SEMANTIC_MIN_COSINE,
     finalize_results,
     merge_results,
@@ -174,7 +174,7 @@ async def test_removing_the_floor_brings_the_non_match_back(
     """
     await _stamp_embeddings(relevance_session, seeded_corpus)
 
-    monkeypatch.setattr(_search_query, "_SEMANTIC_MIN_COSINE", 0.0)
+    monkeypatch.setattr(search_query, "_SEMANTIC_MIN_COSINE", 0.0)
     hits = await _semantic_hits(relevance_session, seeded_corpus)
 
     assert set(hits) == {_STRONG_MATCH, _WEAK_MATCH, _NON_MATCH}, (

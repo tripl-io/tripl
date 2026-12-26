@@ -33,7 +33,7 @@ import pytest
 from httpx import AsyncClient, Response
 
 from tripl.models.metric_definition import MetricDefinition
-from tripl.services.fact_table_dependents import (
+from tripl.services.metrics.fact_table_dependents import (
     metric_named_filters,
     metric_used_columns,
     metrics_needing_column,

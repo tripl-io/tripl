@@ -17,7 +17,7 @@ from tripl.models.metric_baseline import MetricBaseline
 from tripl.models.notification import Notification
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.signal_triage import SignalTriage
-from tripl.services import planned_event_service
+from tripl.services.signals import planned_event_service
 from tripl.tests._anomaly_dry_run_support import (
     EVAL_START,
     run_new_job,

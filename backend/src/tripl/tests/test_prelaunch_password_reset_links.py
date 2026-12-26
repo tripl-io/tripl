@@ -31,7 +31,7 @@ from tripl.models.audit_log import AuditLog
 from tripl.models.organization import DEFAULT_ORG_ID
 from tripl.models.password_reset_token import PasswordResetToken
 from tripl.models.user import User
-from tripl.services import password_reset_links
+from tripl.services.accounts import password_reset_links
 from tripl.tests._password_resets import NEW_PASSWORD, _confirm, _login, _mint, _set_role, _token
 from tripl.tests._people import People
 from tripl.tests._platform_world import API, PASSWORD, new_client

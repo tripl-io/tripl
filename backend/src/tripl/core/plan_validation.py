@@ -4,7 +4,7 @@
 captured payloads, and asks the plan one question per call: is this an event
 the plan knows, and do its values fit? Everything that answers that question
 without a database lives here, so each rule is unit-testable on plain data and
-the service (``services.plan_validation_service``) only loads the plan and
+the service (``services.plan.plan_validation_service``) only loads the plan and
 hands it over.
 
 Two ideas carry the module:

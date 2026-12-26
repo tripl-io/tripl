@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from httpx import AsyncClient
 
-from tripl.services.search_service import CANDIDATE_WINDOW
+from tripl.services.search.search_service import CANDIDATE_WINDOW
 from tripl.tests._docs_helpers import create_project, put_doc
 
 _LIMIT = 2

@@ -135,7 +135,7 @@ export function buildNavGroups(slug: string, summary: ProjectSummary | undefined
   const openSignals = summary?.monitoring_signal_count ?? 0
   const openIncidents = summary?.open_incident_count ?? 0
   // Open property drift (F23): the shared count the health score also reads
-  // (`_open_signals.open_property_drift_counts`). Optional: an older server
+  // (`open_signals.open_property_drift_counts`). Optional: an older server
   // or a cached summary omits it.
   const openPropertyDrifts = summary?.open_property_drift_count ?? 0
 

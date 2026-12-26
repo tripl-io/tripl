@@ -11,7 +11,7 @@ The reads are what a project member sees: the run history, every run as a
 summary, the repositories and check directories it can be filtered by, and
 "used in code" for one event, the calls that send it in the current run of
 each repository and check directory. The rules live in
-:mod:`tripl.services.check_run_service`.
+:mod:`tripl.services.plan.check_run_service`.
 
 ``/check-run-settings`` holds the project's link template, which turns each
 place "used in code" lists into a link to its file; an editor sets it.
@@ -38,8 +38,8 @@ from tripl.schemas.check_run import (
 )
 from tripl.schemas.pagination import Offset
 from tripl.schemas.text_filters import FreeTextFilter
-from tripl.services import check_run_service
-from tripl.services.project_lookup import resolve_project_id
+from tripl.services.plan import check_run_service
+from tripl.services.projects.project_lookup import resolve_project_id
 
 router = APIRouter(prefix="/projects/{slug}", tags=["check-runs"])
 

@@ -15,7 +15,7 @@ from sqlalchemy.orm import ORMExecuteState, Session
 from tripl.models.data_source import DataSource
 from tripl.models.scan_config import ScanConfig
 from tripl.schemas.scan_config import ScanMetricsReplayRequest
-from tripl.services import scan_service
+from tripl.services.scans import scan_service
 from tripl.tests.conftest import TestSessionLocal
 
 _SLUG = "trigger-lock"

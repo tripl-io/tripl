@@ -3,7 +3,7 @@
 * one question, two answers. The ``sql``-metric doors decided
   which data source a project may use by OWNERSHIP; the fact-table doors demanded
   a ``ScanConfig`` in the project. Both are now the ownership rule in
-  ``services/data_source_scope``, which WIDENS the fact-table doors: a
+  ``services/scans/data_source_scope``, which WIDENS the fact-table doors: a
   workspace-global warehouse nobody scans is shared, and reachable from every
   project. That is a deliberate decision, and the tests below say so out loud.
 * the same misconfiguration answered 400 on the fact-table
@@ -25,8 +25,9 @@ from httpx import AsyncClient
 from tripl.core.adapters.base import ColumnInfo
 from tripl.models.data_source import DataSource
 from tripl.models.scan_config import ScanConfig
-from tripl.services import data_source_scope, fact_table_introspection_service
-from tripl.services.data_source_scope import DATA_SOURCE_NOT_AVAILABLE
+from tripl.services.metrics import fact_table_introspection_service
+from tripl.services.scans import data_source_scope
+from tripl.services.scans.data_source_scope import DATA_SOURCE_NOT_AVAILABLE
 from tripl.tests.conftest import TestSessionLocal
 
 

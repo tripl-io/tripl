@@ -18,7 +18,7 @@ from tripl.models.event import Event
 from tripl.models.event_photo import EventPhoto
 from tripl.models.event_photo_comment import EventPhotoComment
 from tripl.models.project import Project
-from tripl.services._plan_branch_renames import pair_renames
+from tripl.services.plan.plan_branch_renames import pair_renames
 from tripl.storage.photo_storage import reset_photo_storage
 from tripl.tests._branch_events import _ask, _branch_track_id, _create_event
 from tripl.tests._catalog_seed import add_event
@@ -362,7 +362,7 @@ def test_orphan_sweep_refuses_when_no_row_references_the_backend(
     import os
     import time
 
-    from tripl.services import photo_storage_service
+    from tripl.services.orgs import photo_storage_service
     from tripl.storage import photo_storage
     from tripl.worker.tasks import maintenance
 

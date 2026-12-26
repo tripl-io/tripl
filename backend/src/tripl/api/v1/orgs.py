@@ -57,13 +57,9 @@ from tripl.schemas.organization import (
     OrgUpdate,
 )
 from tripl.schemas.pagination import Offset
-from tripl.services import (
-    org_deletion_service,
-    org_service,
-    password_reset_links,
-    user_service,
-)
-from tripl.services.org_resolution import ORG_NOT_FOUND, suspended_error
+from tripl.services.accounts import password_reset_links, user_service
+from tripl.services.orgs import org_deletion_service, org_service
+from tripl.services.orgs.org_resolution import ORG_NOT_FOUND, suspended_error
 
 router = APIRouter(prefix="/orgs", tags=["organizations"])
 

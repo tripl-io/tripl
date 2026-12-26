@@ -29,7 +29,7 @@ from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
-from tripl.services.alert_owner_routing import OWNER_EMAIL_REASON, build_owner_email
+from tripl.services.alerting.alert_owner_routing import OWNER_EMAIL_REASON, build_owner_email
 from tripl.tests._alert_messages import _assert_strict_markdownv2
 from tripl.tests._render_requests import render_request
 from tripl.worker.tasks import alert_digest_send

@@ -16,7 +16,7 @@ from tripl.models.meta_field_definition import MetaFieldDefinition
 from tripl.models.plan_branch import BranchKind, PlanBranch
 from tripl.models.project import Project
 from tripl.models.variable import Variable
-from tripl.services.variable_service import rewrite_variable_token_references
+from tripl.services.events.variable_service import rewrite_variable_token_references
 from tripl.tests.conftest import TestSessionLocal
 
 EVENT = "purchase:success"

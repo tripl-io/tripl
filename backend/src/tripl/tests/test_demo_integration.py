@@ -16,7 +16,7 @@ from sqlalchemy import select
 from tripl.models.data_source import DataSource
 from tripl.models.event_type import EventType
 from tripl.models.project import Project
-from tripl.services import demo_service
+from tripl.services.demo import demo_service
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.demo import provision as demo_provision
 

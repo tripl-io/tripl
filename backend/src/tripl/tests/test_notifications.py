@@ -16,8 +16,8 @@ from tripl.main import app
 from tripl.models.notification import Notification
 from tripl.models.project import Project
 from tripl.models.subscription import Subscription
-from tripl.services import notification_service
-from tripl.services.mentions import excerpt, mentioned_user_ids
+from tripl.services.notifications import notification_service
+from tripl.services.notifications.mentions import excerpt, mentioned_user_ids
 from tripl.tests._members import add_member_by_slug, remove_member_by_slug
 from tripl.tests.conftest import TestSessionLocal
 

@@ -59,14 +59,14 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob, ScanJobStatus
 from tripl.models.variable import Variable
 from tripl.models.variable_value import VariableValue
-from tripl.services import app_settings_service
 from tripl.services.alerting.send_queue import queue_delivery
-from tripl.services.shadow_identity import resolve_held_candidates
-from tripl.services.source_freshness import (
+from tripl.services.events.shadow_identity import resolve_held_candidates
+from tripl.services.scans.source_freshness import (
     compute_config_freshness,
     is_holding,
     load_settling_delay,
 )
+from tripl.services.settings import app_settings_service
 from tripl.worker.registry import worker_task
 from tripl.worker.search_reindex import reindex_main_branch_from_worker
 from tripl.worker.tasks._errors import user_facing_error

@@ -15,7 +15,7 @@ from sqlalchemy import event, insert, select
 from sqlalchemy.orm import ORMExecuteState, Session
 
 from tripl.models.alert_correlation_state import AlertCorrelationState
-from tripl.services import _alerting_deliveries as deliveries
+from tripl.services.alerting import alerting_deliveries as deliveries
 from tripl.tests._signal_verdicts import _route_total_to_incident, _seed
 from tripl.tests.conftest import TestSessionLocal
 

@@ -28,15 +28,15 @@ from tripl.schemas.project import (
     VariableRetirementCounts,
     VariableRetirementRequest,
 )
-from tripl.services import (
-    demo_service,
-    detection_reset_service,
+from tripl.services.demo import demo_service
+from tripl.services.events import variable_retirement_service
+from tripl.services.projects import (
     project_lookup,
     project_member_service,
     project_service,
     project_template_service,
-    variable_retirement_service,
 )
+from tripl.services.signals import detection_reset_service
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 

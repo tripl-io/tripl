@@ -56,7 +56,7 @@ _auth_utils.SCRYPT_MAXMEM = _auth_utils._scrypt_maxmem(
     _auth_utils.SCRYPT_N, _auth_utils.SCRYPT_R, _auth_utils.SCRYPT_P
 )
 
-import tripl.services.app_settings_service as _app_settings  # noqa: E402
+import tripl.services.settings.app_settings_service as _app_settings  # noqa: E402
 from tripl.database import get_session  # noqa: E402
 
 # ``tripl.main`` applies persisted service overrides at import, reading
@@ -425,7 +425,7 @@ def _seed_demos_inline(monkeypatch: pytest.MonkeyPatch) -> None:
     days of history the first build covers it all and no fill is queued; a test
     that sets the full history gets the filled demo back.
     """
-    from tripl.services import demo_service
+    from tripl.services.demo import demo_service
     from tripl.worker.demo import history as demo_history
     from tripl.worker.demo import provision as demo_provision
 

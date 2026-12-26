@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from tripl.config import settings
-from tripl.services import app_settings_service
+from tripl.services.settings import app_settings_service
 
 
 @pytest.fixture

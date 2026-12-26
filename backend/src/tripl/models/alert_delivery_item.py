@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 # suite never saw it.
 #
 # Widening the three columns was the alternative and was rejected for the
-# reason ``services/audit_service.py`` already records for this same bug one
+# reason ``services/audit/audit_service.py`` already records for this same bug one
 # table over: a migration whose downgrade has to truncate live
 # rows, for a display-only field. Display-only is checkable here — nothing keys
 # on the label. ``dispatch._correlation_group_id`` hashes the scope's PARTITION
@@ -71,7 +71,7 @@ class AlertDeliveryItem(UUIDMixin, Base):
     __table_args__ = (
         Index("ix_alert_delivery_item_delivery", "delivery_id"),
         # The alerting inbox and every per-incident view filter on the
-        # correlation group; _alerting_deliveries.list_deliveries has no other
+        # correlation group; alerting_deliveries.list_deliveries has no other
         # predicate to fall back on. The table has no retention, so an
         # unindexed scan here grows for the life of the deployment.
         Index("ix_alert_delivery_item_correlation_group", "correlation_group_id"),
@@ -126,7 +126,7 @@ class AlertDeliveryItem(UUIDMixin, Base):
     # Two consequences a reader keeps guessing wrong:
     #
     # * It is set on EVERY item, not only on co-fired ones. The inbox lists an
-    #   item only if it has one (``_alerting_deliveries._INBOX_GROUP_SELECT``
+    #   item only if it has one (``alerting_deliveries._INBOX_GROUP_SELECT``
     #   filters ``is_not(None)``), so while a group meant "2+ peers" a solitary
     #   alert never reached the inbox and could not be acknowledged, muted or
     #   resolved at all — and solitary is the common case.
@@ -138,7 +138,7 @@ class AlertDeliveryItem(UUIDMixin, Base):
     #   together, and a group outlives the hour that opened it.
     #
     # Nullable only for history. Older rows carry none,
-    # and ``_alerting_deliveries.list_deliveries(ungrouped=True)`` exists to
+    # and ``alerting_deliveries.list_deliveries(ungrouped=True)`` exists to
     # give them a section of their own rather than drop them silently. Nothing
     # writes NULL today: the buffered twin ``AlertPendingItem`` declares the
     # same column NOT NULL, and ``alert_flush`` copies it straight across onto

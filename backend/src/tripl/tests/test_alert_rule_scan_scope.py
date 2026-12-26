@@ -124,7 +124,7 @@ async def test_deleting_a_scan_disables_the_rules_bound_to_it(client: AsyncClien
     other one. The rule is therefore kept, unbound AND disabled: visible in the
     UI, inert until someone re-aims it.
     """
-    from tripl.services.scan_service import delete_scan_config
+    from tripl.services.scans.scan_service import delete_scan_config
 
     project_resp = await client.post(
         "/api/v1/projects",
@@ -186,7 +186,7 @@ async def test_deleting_a_data_source_disables_the_rules_bound_to_its_scans(
     noisiest scan would come back re-aimed at every other scan the moment its
     source was removed — paging on exactly what the operator was silencing.
     """
-    from tripl.services.datasource_service import delete_data_source
+    from tripl.services.scans.datasource_service import delete_data_source
 
     project_resp = await client.post(
         "/api/v1/projects",
@@ -328,7 +328,7 @@ async def test_monitor_detail_names_the_scan_a_rule_is_narrowed_to(client: Async
     project's answer, and re-pointing it at the named scan on this response only
     would give one field name two meanings across two responses.
     """
-    from tripl.services.scan_service import delete_scan_config
+    from tripl.services.scans.scan_service import delete_scan_config
 
     project_resp = await client.post(
         "/api/v1/projects",

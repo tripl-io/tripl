@@ -33,7 +33,8 @@ from tripl.models.project import Project
 from tripl.models.project_member import ProjectMember
 from tripl.models.scan_config import ScanConfig
 from tripl.models.user import User
-from tripl.services import app_settings_service
+from tripl.outbound.smtp import EmailConfig
+from tripl.services.settings import app_settings_service
 from tripl.tests._alert_digests import slack_post
 from tripl.tests._members import persisted_member_user
 from tripl.tests.conftest import TestSessionLocal
@@ -42,8 +43,8 @@ from tripl.worker.tasks import alert_owner_notify, alerts
 BUCKET = datetime(2026, 9, 27, 9, tzinfo=UTC)
 
 
-def _email_config(host: str = "relay.example.com") -> app_settings_service.EmailConfig:
-    return app_settings_service.EmailConfig(
+def _email_config(host: str = "relay.example.com") -> EmailConfig:
+    return EmailConfig(
         smtp_host=host,
         smtp_port=587,
         smtp_username="",
@@ -413,9 +414,7 @@ def api_mail(
 ) -> list[dict[str, object]]:
     sent: list[dict[str, object]] = []
 
-    async def config(
-        _session: object, *, org_id: uuid.UUID | None
-    ) -> app_settings_service.EmailConfig:
+    async def config(_session: object, *, org_id: uuid.UUID | None) -> EmailConfig:
         mail_org_ids.append(org_id)
         return _email_config()
 

@@ -102,7 +102,7 @@ export interface SearchResult {
    * different searches: a query that matched nothing well comes back low on
    * every item instead of being 1.0 by construction. See
    * `schemas/search.py SearchResult.confidence` and
-   * `_search_query.finalize_results` for how it is derived.
+   * `search_query.finalize_results` for how it is derived.
    */
   confidence: number
   highlights: string[]

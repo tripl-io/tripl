@@ -15,10 +15,10 @@ from tripl.models.event import Event
 from tripl.models.event_type import EventType
 from tripl.models.field_definition import FieldDefinition
 from tripl.models.variable import Variable
-from tripl.services import plan_branch_merge_preview_service, plan_branch_merge_service
-from tripl.services._plan_branch_three_way_model import Op
-from tripl.services._plan_branch_update_apply import apply_update_plan
-from tripl.services.plan_revision_service import build_plan_snapshot
+from tripl.services.plan import plan_branch_merge_preview_service, plan_branch_merge_service
+from tripl.services.plan.plan_branch_three_way_model import Op
+from tripl.services.plan.plan_branch_update_apply import apply_update_plan
+from tripl.services.plan.plan_revision_service import build_plan_snapshot
 from tripl.tests._branch_update import EVENT, _approve_and_merge, _edit, _ids, _one, _seed
 from tripl.tests._merge_world import (
     Side,

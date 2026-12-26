@@ -45,15 +45,15 @@ from tripl.schemas.invitation import (
     InvitationAcceptResponse,
     InvitationPreview,
 )
-from tripl.services import (
+from tripl.services.accounts import (
     account_mail,
-    audit_service,
     auth_service,
     email_verification_service,
     instance_login,
     invitation_project,
     invitation_service,
 )
+from tripl.services.audit import audit_service
 
 logger = logging.getLogger(__name__)
 

@@ -35,7 +35,8 @@ from tripl.models.organization import DEFAULT_ORG_ID, Organization
 from tripl.models.project import Project
 from tripl.models.user import User
 from tripl.schemas.project import RESERVED_PROJECT_SLUGS, ProjectCreate
-from tripl.services import demo_service, project_service
+from tripl.services.demo import demo_service
+from tripl.services.projects import project_service
 from tripl.tests._members import add_org_member
 from tripl.tests.conftest import TestSessionLocal
 

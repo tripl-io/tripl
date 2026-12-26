@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from tripl.models import Base
 from tripl.models.plan_revision import PlanRevision
 from tripl.models.project import Project
-from tripl.services.plan_revision_service import (
+from tripl.services.plan.plan_revision_service import (
     _UNATTRIBUTABLE_CHANGE_WARNING,
     compute_plan_diff_entries,
     list_revisions,

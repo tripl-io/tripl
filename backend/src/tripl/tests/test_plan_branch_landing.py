@@ -7,8 +7,12 @@ from typing import Any
 
 import pytest
 
-from tripl.services._plan_branch_landing import merged_status, plan_merge, takes_deleted_identity
-from tripl.services._plan_branch_three_way_model import Op
+from tripl.services.plan.plan_branch_landing import (
+    merged_status,
+    plan_merge,
+    takes_deleted_identity,
+)
+from tripl.services.plan.plan_branch_three_way_model import Op
 from tripl.tests._branch_conflicts import _event, _sides
 
 

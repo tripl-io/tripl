@@ -23,7 +23,7 @@ from tripl.models.organization import (
 )
 from tripl.models.project import Project
 from tripl.models.user import User
-from tripl.services import app_settings_service
+from tripl.services.settings import app_settings_core, app_settings_service
 from tripl.tests.conftest import TestSessionLocal
 
 
@@ -117,16 +117,16 @@ async def test_settings_reads_ignore_organization_rows() -> None:
     # Only an organization's row exists: the operator scope is still empty.
     await _put_setting(DEFAULT_ORG_ID, {"scan_row_limit_default": 7})
     async with TestSessionLocal() as session:
-        assert await app_settings_service.get_service_overrides(session) == {}
+        assert await app_settings_core.get_service_overrides(session) == {}
 
     await _put_setting(None, {"scan_row_limit_default": 123})
     async with TestSessionLocal() as session:
-        assert await app_settings_service.get_service_overrides(session) == {
+        assert await app_settings_core.get_service_overrides(session) == {
             "scan_row_limit_default": 123
         }
         limits = await app_settings_service.get_row_limit_defaults(session)
         assert limits.scan_row_limit_default == 123
-        sync_view = await session.run_sync(app_settings_service.get_service_overrides_sync)
+        sync_view = await session.run_sync(app_settings_core.get_service_overrides_sync)
         assert sync_view == {"scan_row_limit_default": 123}
 
 

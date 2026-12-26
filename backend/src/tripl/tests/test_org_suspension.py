@@ -8,7 +8,7 @@
 * a member's open event stream ends on suspension (a step-in's does not), and
   a deletion request that races a suspension loses (403, still suspended);
 * a hosted legacy path binds the user's single ACTIVE organization;
-* the scheduled jobs skip its projects (``services.active_org_scope``), and a
+* the scheduled jobs skip its projects (``services.orgs.active_org_scope``), and a
   deleting organization's too.
 """
 
@@ -30,9 +30,10 @@ from tripl.models.platform_step_in import PlatformStepIn
 from tripl.models.project import Project
 from tripl.models.project_health_snapshot import ProjectHealthSnapshot
 from tripl.models.user import User
-from tripl.services import org_deletion_service, project_access
-from tripl.services.active_org_scope import in_active_org, project_in_active_org
-from tripl.services.org_resolution import ORG_REQUIRED, ORG_SUSPENDED, resolve_request_org
+from tripl.services.orgs import org_deletion_service
+from tripl.services.orgs.active_org_scope import in_active_org, project_in_active_org
+from tripl.services.orgs.org_resolution import ORG_REQUIRED, ORG_SUSPENDED, resolve_request_org
+from tripl.services.projects import project_access
 from tripl.tests._platform_world import (
     API,
     GLOBEX,

@@ -26,8 +26,8 @@ from tripl.models.event_type import EventType
 from tripl.models.event_type_owner import EventTypeOwner
 from tripl.models.event_type_relation import EventTypeRelation
 from tripl.models.project import Project
-from tripl.services import plan_branch_lookup
-from tripl.services.demo_status import DEMO_RECIPE_VERSION
+from tripl.services.demo.demo_status import DEMO_RECIPE_VERSION
+from tripl.services.plan import plan_branch_lookup
 from tripl.tests._demo_plan import seed_demo_content
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.demo import noise, pipeline

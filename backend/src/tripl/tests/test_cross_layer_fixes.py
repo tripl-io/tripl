@@ -44,7 +44,7 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.worker_queue import WorkerJob
 from tripl.schemas.alerting import AlertDestinationCreate, AlertDestinationUpdate
 from tripl.schemas.app_settings import EmailSettingsUpdate
-from tripl.services import alerting_service
+from tripl.services.alerting import alerting_deliveries
 from tripl.tests._sqlite import add_parents_first, enable_sqlite_foreign_keys
 from tripl.worker.tasks.alerts import _claim_delivery
 from tripl.worker.tasks.maintenance import STRANDED_DELIVERY_MINUTES
@@ -153,7 +153,7 @@ async def test_retry_hands_the_send_task_a_row_it_can_claim(
 
     The final assertion is the real one and it runs the real claim rather than
     re-deriving the rule: delete ``delivery.claimed_at = None`` from
-    ``services/_alerting_deliveries.retry_delivery`` and ``_claim_delivery``
+    ``services/alerting/alerting_deliveries.retry_delivery`` and ``_claim_delivery``
     returns False here, with the two assertions above it still passing — which
     is precisely why this is worth a test. It is the same assertion, on the same
     line of reasoning, that ``test_alert_delivery_requeue`` makes for the reaper's failed arm;
@@ -186,7 +186,7 @@ async def test_retry_hands_the_send_task_a_row_it_can_claim(
 
     try:
         async with session_local() as session:
-            retried = await alerting_service.retry_delivery(session, slug, delivery_id)
+            retried = await alerting_deliveries.retry_delivery(session, slug, delivery_id)
 
         assert retried.status == AlertDeliveryStatus.pending
     finally:

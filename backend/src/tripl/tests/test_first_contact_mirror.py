@@ -2,7 +2,7 @@
 
 The invitee reads the email, then the invite page, and often first the text a
 colleague pasted from the invite dialog. The backend copy lives in
-``services/invitation_email.py``, the frontend one in
+``services/accounts/invitation_email.py``, the frontend one in
 ``frontend/src/lib/firstContact.ts``. If they drift, the person who never chose
 tripl gets two different answers to "what is this for me".
 """
@@ -12,8 +12,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, cast
 
-from tripl.services import invitation_email
-from tripl.services.invitation_email import INVITED_FACTS, NOTHING_TO_SET_UP, WHAT_TRIPL_IS
+from tripl.services.accounts import invitation_email
+from tripl.services.accounts.invitation_email import INVITED_FACTS, NOTHING_TO_SET_UP, WHAT_TRIPL_IS
 
 _FIRST_CONTACT_TS = Path(__file__).resolve().parents[4] / "frontend/src/lib/firstContact.ts"
 

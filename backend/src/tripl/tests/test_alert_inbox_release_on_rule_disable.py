@@ -23,7 +23,7 @@ from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_rule import AlertRule
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.scan_config import ScanConfig
-from tripl.services._alerting_destinations import clear_rule_states
+from tripl.services.alerting.alerting_destinations import clear_rule_states
 from tripl.tests._alert_digests import _BUCKET, _fire_anomaly, _seed
 from tripl.tests._sqlite import enable_sqlite_foreign_keys
 from tripl.worker.tasks.metrics import dispatch as metrics_dispatch

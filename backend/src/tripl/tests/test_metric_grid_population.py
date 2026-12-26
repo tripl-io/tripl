@@ -33,7 +33,7 @@ from tripl.models.metric_definition import MetricDefinition
 from tripl.models.metric_value import MetricValue
 from tripl.models.metric_value_breakdown import MetricValueBreakdown
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
-from tripl.services import metric_series_service
+from tripl.services.metrics import metric_series_service
 from tripl.tests._event_metrics import _seed_event_metrics_at
 from tripl.tests._metric_series import (
     B0,

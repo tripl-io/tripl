@@ -12,7 +12,7 @@ real foreign key, so deleting a user or a group deletes its shares. Sharing
 never grants project or organization access: a note is only ever read through a
 project route that already admitted the caller as a member, and group
 memberships are dropped with the organization membership. The rules themselves
-live in ``services.docs_access``.
+live in ``services.docs.docs_access``.
 """
 
 from __future__ import annotations

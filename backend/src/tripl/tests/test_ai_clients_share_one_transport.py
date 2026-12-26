@@ -16,8 +16,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 
 from tripl.config import settings
-from tripl.services import embedding_service, llm_service
-from tripl.services.app_settings_service import AiConfig, env_ai_config
+from tripl.services.ai import llm_service
+from tripl.services.search import embedding_service
+from tripl.services.settings.app_settings_ai import AiConfig, env_ai_config
 
 
 @dataclass

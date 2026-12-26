@@ -4,7 +4,7 @@ import type { SourceFreshness, SourceFreshnessItem, SourceFreshnessStatus } from
 
 /**
  * Source freshness, as the UI reads it (F16, #269). The status itself is
- * computed server-side (`services/source_freshness.py`); this file only words
+ * computed server-side (`services/scans/source_freshness.py`); this file only words
  * it, so every chip and notice says one thing about one delay.
  */
 

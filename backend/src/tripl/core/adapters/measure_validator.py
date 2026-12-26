@@ -1197,8 +1197,8 @@ def lint_dialect_sql(sql: str, dialect: SqlDialect) -> str | None:
     query that cannot run on the warehouse you picked" into a sentence the user can
     act on, instead of a driver stack trace.
 
-    It runs in two places: ``services/metric_preview_service`` (the metric
-    preview) and the metric save path in ``services/metric_definition_service``,
+    It runs in two places: ``services/metrics/metric_preview_service`` (the metric
+    preview) and the metric save path in ``services/metrics/metric_definition_service``,
     which refuses a new or changed ``sql`` SELECT / fact ``filter_sql`` with this
     message. The worker's collection does not call it, so a
     metric stored before the save check existed can still fail in a worker.

@@ -36,7 +36,8 @@ from tripl.models.invitation import Invitation
 from tripl.models.organization import Organization, OrganizationMember
 from tripl.models.project import Project
 from tripl.models.project_member import ProjectMember
-from tripl.services import org_deletion_service, org_service, user_service
+from tripl.services.accounts import user_service
+from tripl.services.orgs import org_deletion_service, org_service
 from tripl.tests._members import add_org_member
 from tripl.tests._people import People
 from tripl.tests._platform_world import API, PASSWORD, new_client

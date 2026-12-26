@@ -22,7 +22,7 @@ from tripl.config import settings
 from tripl.core import safe_http
 from tripl.extensions import Extension, override_extensions
 from tripl.models.app_setting import AppSetting
-from tripl.services import telemetry_service
+from tripl.services.settings import telemetry_service
 from tripl.tests._platform_world import build_world
 from tripl.tests._tenancy import use_public_demo
 from tripl.tests.conftest import TestSessionLocal

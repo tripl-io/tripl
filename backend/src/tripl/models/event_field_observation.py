@@ -27,7 +27,7 @@ class EventFieldObservation(UUIDMixin, TimestampMixin, Base):
 
     Written only by ``core.analyzers._event_field_observations``, and only for
     MAIN-branch events: scans see main alone. A branch copy reads its main
-    twin's row (``services.event_field_observation_service``) instead of holding
+    twin's row (``services.events.event_field_observation_service``) instead of holding
     one, so nothing here is deep-copied, snapshotted, diffed or merged — it is
     scan-observed data, excluded from the plan the way ``VariableValue`` is.
 

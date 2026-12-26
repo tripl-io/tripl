@@ -12,11 +12,12 @@ from sqlalchemy import select
 from tripl import crypto
 from tripl.config import settings
 from tripl.models.app_setting import AI_SETTINGS_KEY, SERVICE_SETTINGS_KEY, AppSetting
-from tripl.services import (
-    _app_settings_fields,
-    _app_settings_sources,
+from tripl.services.search import embedding_service
+from tripl.services.settings import (
+    app_settings_core,
+    app_settings_fields,
     app_settings_service,
-    embedding_service,
+    app_settings_sources,
     migration_status_service,
 )
 from tripl.tests.conftest import TestSessionLocal
@@ -158,7 +159,7 @@ def test_apply_startup_service_overrides_mutates_settings(
             setattr(settings, field, value)
         # Process-lifetime state: a successful apply records what
         # the environment held before it, and pytest shares one process.
-        app_settings_service._ENV_BEFORE_STARTUP_APPLY.clear()
+        app_settings_core._ENV_BEFORE_STARTUP_APPLY.clear()
 
 
 def test_apply_startup_service_overrides_is_noop_on_db_error(
@@ -212,13 +213,13 @@ def test_saving_an_override_that_would_prevent_boot_is_rejected(
     monkeypatch.setattr(settings, "session_cookie_secure", True)
 
     with pytest.raises(HTTPException) as excinfo:
-        app_settings_service._reject_startup_breaking_overrides({"session_cookie_secure": False})
+        app_settings_core._reject_startup_breaking_overrides({"session_cookie_secure": False})
 
     assert excinfo.value.status_code == 422
     assert "stop the app from starting" in str(excinfo.value.detail)
 
     # A harmless override still passes.
-    app_settings_service._reject_startup_breaking_overrides({"hsts_enabled": True})
+    app_settings_core._reject_startup_breaking_overrides({"hsts_enabled": True})
 
 
 def test_saving_is_not_blocked_by_problems_the_environment_already_has(
@@ -233,7 +234,7 @@ def test_saving_is_not_blocked_by_problems_the_environment_already_has(
     monkeypatch.setattr(settings, "debug", False)
     monkeypatch.setattr(settings, "secret_key", "")
 
-    app_settings_service._reject_startup_breaking_overrides({"hsts_enabled": True})
+    app_settings_core._reject_startup_breaking_overrides({"hsts_enabled": True})
 
 
 def test_registration_mode_is_resolved_live_not_at_startup() -> None:
@@ -242,10 +243,10 @@ def test_registration_mode_is_resolved_live_not_at_startup() -> None:
     Every other security override is pinned onto ``settings`` at process start;
     ``registration_mode`` is deliberately excluded and read per request instead.
     """
-    assert "registration_mode" in _app_settings_fields.SECURITY_FIELDS
-    assert "registration_mode" not in app_settings_service.STARTUP_APPLIED_FIELDS
+    assert "registration_mode" in app_settings_fields.SECURITY_FIELDS
+    assert "registration_mode" not in app_settings_fields.STARTUP_APPLIED_FIELDS
     # The rest of the security section is still startup-applied.
-    assert "hsts_enabled" in app_settings_service.STARTUP_APPLIED_FIELDS
+    assert "hsts_enabled" in app_settings_fields.STARTUP_APPLIED_FIELDS
 
 
 @pytest.mark.asyncio
@@ -306,7 +307,7 @@ async def test_clearing_a_startup_applied_override_stops_crediting_the_environme
     # The restart. main.py runs this at module scope, in the process that then
     # serves /api/v1/platform/settings.
     async with TestSessionLocal() as session:
-        overrides = await app_settings_service.get_service_overrides(session)
+        overrides = await app_settings_core.get_service_overrides(session)
     monkeypatch.setattr(
         app_settings_service, "get_service_overrides_sync", lambda _session: overrides
     )
@@ -330,7 +331,7 @@ async def test_clearing_a_startup_applied_override_stops_crediting_the_environme
         assert cleared.json()["security"]["hsts_enabled"] is False
         assert cleared.json()["sources"]["security.hsts_enabled"] == "default"
     finally:
-        app_settings_service._ENV_BEFORE_STARTUP_APPLY.clear()
+        app_settings_core._ENV_BEFORE_STARTUP_APPLY.clear()
 
 
 @pytest.mark.asyncio
@@ -344,7 +345,7 @@ async def test_setting_source_distinguishes_a_delivered_value_from_the_code_defa
     was badged "env", so the badge said the same thing either way and the only
     sound check was diffing values against a copy of the source by hand.
     """
-    default_model = _app_settings_sources._code_default("search_embedding_model")
+    default_model = app_settings_sources._code_default("search_embedding_model")
     monkeypatch.setattr(settings, "search_embedding_model", default_model)
 
     resting = await client.get("/api/v1/platform/settings")
@@ -393,7 +394,7 @@ async def test_ai_settings_report_the_embeddings_endpoint_and_agree_with_the_cal
     monkeypatch.setattr(
         settings,
         "search_embedding_base_url",
-        _app_settings_sources._code_default("search_embedding_base_url"),
+        app_settings_sources._code_default("search_embedding_base_url"),
     )
     at_default = await client.get("/api/v1/platform/settings")
     assert at_default.json()["sources"]["ai.search_embedding_base_url"] == "default"
@@ -422,7 +423,7 @@ async def test_the_embeddings_endpoint_cannot_be_repointed_at_runtime(
     assert resp.status_code == 200, resp.text
     assert resp.json()["ai"]["search_embedding_base_url"] == "https://api.openai.com/v1"
     assert embedding_service.embeddings_url() == "https://api.openai.com/v1/embeddings"
-    assert "search_embedding_base_url" not in app_settings_service.EDITABLE_FIELDS
+    assert "search_embedding_base_url" not in app_settings_fields.EDITABLE_FIELDS
 
     async with TestSessionLocal() as session:
         row = await session.scalar(select(AppSetting).where(AppSetting.key == SERVICE_SETTINGS_KEY))
@@ -511,7 +512,7 @@ def secrets_key(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 async def _operator_stored() -> dict[str, object]:
     async with TestSessionLocal() as session:
-        return await app_settings_service.get_service_overrides(session)
+        return await app_settings_core.get_service_overrides(session)
 
 
 @pytest.mark.parametrize(

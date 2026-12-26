@@ -463,7 +463,7 @@ describe('isKeyInactive', () => {
 
   it('counts a key as inactive at the exact expiry instant, matching the backend', () => {
     // The backend rejects a token once expires_at <= now
-    // (backend/src/tripl/services/api_key_service.py:125). A strict `<` here
+    // (backend/src/tripl/services/accounts/api_key_service.py:125). A strict `<` here
     // labelled the key active for that instant.
     const expiring = { revoked_at: null, expires_at: '2026-06-01T12:00:00Z' }
     expect(isKeyInactive(expiring, at('2026-06-01T12:00:00Z'))).toBe(true)

@@ -23,12 +23,12 @@ from tripl.models.alert_destination import AlertDestination
 from tripl.models.data_source import DataSource
 from tripl.models.organization import DEFAULT_ORG_ID
 from tripl.models.project_tracker_config import ProjectTrackerConfig
-from tripl.services.datasource_service import _credential_origin
-from tripl.services.org_tracker_defaults_service import (
+from tripl.services.orgs.org_tracker_defaults_service import (
     get_org_tracker_defaults,
     update_org_tracker_defaults,
 )
-from tripl.services.secret_origin import secret_would_move, url_origin
+from tripl.services.scans.datasource_service import _credential_origin
+from tripl.services.settings.secret_origin import secret_would_move, url_origin
 from tripl.tests.conftest import TestSessionLocal
 
 # --------------------------------------------------------------------------- #

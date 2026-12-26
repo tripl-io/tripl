@@ -42,7 +42,7 @@ from tripl.core.analyzers.anomaly_detector import (
     detect_anomalies,
 )
 from tripl.models.metric_baseline import MetricBaseline
-from tripl.services.metrics_service import _build_metric_points
+from tripl.services.metrics.metrics_service import _build_metric_points
 from tripl.tests._baseline_series import _point_at, _seed_route_scope, _seed_scope
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks.metrics import detect as metrics_detect

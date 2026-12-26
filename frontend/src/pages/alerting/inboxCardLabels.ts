@@ -8,7 +8,7 @@ import type { AlertInboxGroup } from '@/types'
 
 /**
  * The most scope names one card carries: the server cuts `scope_names` here
- * (`INBOX_SCOPE_NAME_LIMIT`, backend services/_alerting_deliveries.py). A full
+ * (`INBOX_SCOPE_NAME_LIMIT`, backend services/alerting/alerting_deliveries.py). A full
  * list can therefore stand for more scopes than it holds, and the card says
  * "8+" rather than a count it does not have.
  */

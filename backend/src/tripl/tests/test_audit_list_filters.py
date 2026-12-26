@@ -12,7 +12,7 @@ import pytest
 from tripl.models.audit_log import AuditLog
 from tripl.models.organization import DEFAULT_ORG_ID
 from tripl.models.user import User
-from tripl.services import audit_service
+from tripl.services.audit import audit_service
 from tripl.tests.conftest import TestSessionLocal
 
 MATCHING_USER = uuid.UUID(int=1)

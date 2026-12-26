@@ -17,7 +17,7 @@ from tripl.models.organization import Organization
 from tripl.models.project import Project
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
-from tripl.services import _plan_csv_parse
+from tripl.services.plan import plan_csv_parse
 from tripl.tests._members import add_member_by_slug
 from tripl.tests.conftest import TestSessionLocal
 
@@ -237,13 +237,13 @@ async def test_size_row_and_header_limits_refuse_the_file(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     await _project(client, "csv-limits")
-    monkeypatch.setattr(_plan_csv_parse, "MAX_CSV_BYTES", 200)
+    monkeypatch.setattr(plan_csv_parse, "MAX_CSV_BYTES", 200)
     big = HEADER + "\n" + "\n".join(f"event_{i},Screen,,,,," for i in range(20))
     resp = await client.post(_url("csv-limits", preview=True), json={"csv": big})
     assert resp.status_code == 413, resp.text
 
-    monkeypatch.setattr(_plan_csv_parse, "MAX_CSV_BYTES", 2 * 1024 * 1024)
-    monkeypatch.setattr(_plan_csv_parse, "MAX_CSV_ROWS", 3)
+    monkeypatch.setattr(plan_csv_parse, "MAX_CSV_BYTES", 2 * 1024 * 1024)
+    monkeypatch.setattr(plan_csv_parse, "MAX_CSV_ROWS", 3)
     many = HEADER + "\n" + "\n".join(f"event_{i},Screen,,,,," for i in range(4))
     resp = await client.post(_url("csv-limits", preview=True), json={"csv": many})
     assert resp.status_code == 422, resp.text
@@ -278,7 +278,7 @@ def test_a_row_with_a_multiline_cell_is_reported_at_its_first_line() -> None:
         'a_event,Screen,"line one\nline two\nline three",bogus\n'
         "b_event,Screen,,bogus\n"
     )
-    parsed = _plan_csv_parse.parse_plan_csv(csv_text)
+    parsed = plan_csv_parse.parse_plan_csv(csv_text)
     assert sorted({problem.line for problem in parsed.problems}) == [2, 5]
 
 

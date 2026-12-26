@@ -36,8 +36,8 @@ from tripl.models.shadow_event_candidate import (
 )
 from tripl.models.user import User
 from tripl.schemas.alerting import AlertDestinationCreate
-from tripl.services import datasource_service
-from tripl.services.event_photo_service import ensure_comment_deletable
+from tripl.services.events.event_photo_service import ensure_comment_deletable
+from tripl.services.scans import datasource_service
 from tripl.tests._members import add_member_by_slug
 from tripl.tests.conftest import TestSessionLocal
 

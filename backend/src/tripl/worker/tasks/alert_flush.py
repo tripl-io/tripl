@@ -30,7 +30,7 @@ more thing, because a scope can also be delivered by the IMMEDIATE path: where
 the NULL regardless of cooldown, so that scope would arrive from both paths at
 once. Clearing a destination's cadence therefore SPLITS its buffer, in the
 transaction that clears the column
-(``services._alerting_destinations.update_destination``): a row whose scope
+(``services.alerting.alerting_destinations.update_destination``): a row whose scope
 carries that NULL is discarded there and the immediate path delivers it, while a
 row whose scope a digest has already STAMPED is left for the drain arm below —
 for that one the gate needs a strictly newer bucket AND an elapsed cooldown, so
@@ -78,13 +78,13 @@ from tripl.models.alert_pending_item import AlertPendingItem
 from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
-from tripl.services.active_org_scope import in_active_org
 from tripl.services.alerting.candidates import build_event_type_by_event_id
 from tripl.services.alerting.send_queue import (
     COMBINABLE_CHANNELS,
     queue_delivery,
     queue_digest,
 )
+from tripl.services.orgs.active_org_scope import in_active_org
 from tripl.worker.registry import worker_task
 from tripl.worker.tasks.metrics.dispatch import (
     _create_delivery,
@@ -237,7 +237,7 @@ def _build_digest(
     #
     # It KEYS nothing, and identity for these rows is the NULL itself: the
     # handle ``dispatch._correlation_group_id`` hashes goes through
-    # ``_PROJECT_GLOBAL_PARTITION``, and ``_alerting_deliveries`` normalises this
+    # ``_PROJECT_GLOBAL_PARTITION``, and ``alerting_deliveries`` normalises this
     # attributed config back to NULL before keying a false-positive override.
     # This is attribution of a message that really was sent, the same
     # distinction ``AlertPendingItem.scan_config_id`` draws.
@@ -464,7 +464,7 @@ def flush_due_alert_digests() -> dict[str, int]:
         #
         # This arm is not the handoff. Switching a destination back to
         # "Immediately" SPLITS its buffer in the transaction that clears the
-        # column (``services._alerting_destinations.update_destination``): a row
+        # column (``services.alerting.alerting_destinations.update_destination``): a row
         # whose scope has never been notified is discarded there, because the
         # IMMEDIATE path fires on that NULL ``AlertRuleState.last_notified_at``
         # regardless of cooldown and would otherwise deliver the same scope this

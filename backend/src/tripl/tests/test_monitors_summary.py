@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 from httpx import AsyncClient
 
-from tripl.services.monitoring_utils import (
+from tripl.services.signals.monitoring_utils import (
     RECENT_SIGNAL_WINDOW,
     classify_signal_state,
     recent_signal_window_from_hours,
@@ -169,7 +169,7 @@ class TestFreshnessHorizon:
         ``signals.py`` used to keep its own copy of the constant, the interval
         table, the two predicates and the classifier, on the stated grounds that
         the worker must not import the request-path services layer. That reason
-        was false (see ``test_monitoring_utils_is_a_pure_leaf`` below) and the
+        was false (the worker sits above services and may import them) and the
         copies drifted twice inside one PR — one fix widened only the
         display copy's freshness horizon, another only its recent branch —
         each time making the UI show a signal open while the alerting path acted
@@ -180,7 +180,7 @@ class TestFreshnessHorizon:
         written. Identity is the property that cannot be re-broken by copying:
         re-introducing a local definition fails here immediately.
         """
-        from tripl.services import monitoring_utils
+        from tripl.services.signals import monitoring_utils
         from tripl.worker.tasks.metrics import _helpers as worker_helpers
         from tripl.worker.tasks.metrics import signals as worker_signals
 
@@ -198,42 +198,6 @@ class TestFreshnessHorizon:
         # The worker's re-export of the 24h window went the same way once its
         # last reader did; the worker reads ``monitoring_utils`` directly.
         assert not hasattr(worker_helpers, "RECENT_SIGNAL_WINDOW")
-
-    def test_monitoring_utils_is_a_pure_leaf(self) -> None:
-        """The precondition that makes the import above legal, enforced not asserted.
-
-        ``signals.py`` justified its copies with "the worker must not import the
-        async request-path services layer". ``monitoring_utils`` imports no
-        ``tripl`` module at all — no models, no SQLAlchemy, no FastAPI — so
-        importing it from the worker costs an empty ``services/__init__.py`` and
-        nothing else, and the worker already imports ``tripl.services`` in a
-        dozen other task modules.
-
-        Read with ``ast`` rather than by importing: this must fail on
-        the line that WOULD create the coupling, not only once something at
-        import time happens to be slow or circular.
-        """
-        import ast
-        from pathlib import Path
-
-        from tripl.services import monitoring_utils
-
-        assert monitoring_utils.__file__ is not None
-        source = Path(monitoring_utils.__file__).read_text(encoding="utf-8")
-        imported: set[str] = set()
-        for node in ast.walk(ast.parse(source)):
-            if isinstance(node, ast.Import):
-                imported.update(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom):
-                # A relative import inside services/ is a services import.
-                imported.add(node.module or "tripl.services")
-
-        offenders = sorted(
-            name for name in imported if name == "tripl" or name.startswith("tripl.")
-        )
-        assert offenders == [], (
-            f"monitoring_utils must stay importable from the worker; it now pulls in {offenders}"
-        )
 
     def test_the_alert_paths_extra_argument_is_inert_for_the_display_path(self) -> None:
         """``emission_lag`` is what the worker's copy carried that the page's did not.

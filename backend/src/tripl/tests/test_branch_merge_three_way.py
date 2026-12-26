@@ -17,10 +17,10 @@ from tripl import cache
 from tripl.models.event import Event
 from tripl.models.event_photo import EventPhoto
 from tripl.models.event_photo_comment import EventPhotoComment
-from tripl.services import search_service
-from tripl.services._plan_branch_merge_photos import _split_identity_rows, _three_way_count
-from tripl.services._plan_branch_three_way_model import comparable_field
-from tripl.services.plan_branch_merge_service import _touched_event_names
+from tripl.services.plan.plan_branch_merge_photos import _split_identity_rows, _three_way_count
+from tripl.services.plan.plan_branch_merge_service import _touched_event_names
+from tripl.services.plan.plan_branch_three_way_model import comparable_field
+from tripl.services.search import search_service
 from tripl.tests._plan_branches import (
     _approve_and_merge,
     _attach_main_figma,

@@ -21,7 +21,7 @@ from tripl.extensions import Extension, override_extensions
 from tripl.models.plan_branch import PlanBranch
 from tripl.models.plan_branch_approval import PlanBranchApproval
 from tripl.models.user import User
-from tripl.services.plan_revision_service import build_plan_snapshot, plan_snapshot_hash
+from tripl.services.plan.plan_revision_service import build_plan_snapshot, plan_snapshot_hash
 from tripl.tests._members import add_member_by_slug
 from tripl.tests.conftest import TestSessionLocal
 

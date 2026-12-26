@@ -4,7 +4,7 @@ from datetime import datetime
 from pydantic import BaseModel, Field, field_validator
 
 from tripl.schemas.integers import INT32_MAX
-from tripl.services.holiday_calendar import is_supported_country
+from tripl.services.signals.holiday_calendar import is_supported_country
 
 
 class AnomalySettingsDraft(BaseModel):
@@ -69,7 +69,7 @@ def settling_window_conflict(
     the allowance reaches the window, the newest anomaly the detector may emit is
     born older than the window on every grid the window governs (any interval
     with ``3 x interval <= window``, where the freshness floor in
-    ``services.monitoring_utils._freshness_horizon`` does not bind), so the
+    ``services.signals.monitoring_utils._freshness_horizon`` does not bind), so the
     Anomalies page, the sidebar badge and the Overview stat all read zero — while
     alerting, which classifies against the settled head, keeps delivering. That
     silent disagreement is the thing being refused.

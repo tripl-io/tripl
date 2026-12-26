@@ -31,12 +31,8 @@ from tripl.schemas.event import (
 from tripl.schemas.pagination import Offset
 from tripl.schemas.text_filters import FreeTextFilter
 from tripl.schemas.variable import EventPropertyResponse
-from tripl.services import (
-    audit_service,
-    event_service,
-    event_warehouse_sql_service,
-    variable_service,
-)
+from tripl.services.audit import audit_service
+from tripl.services.events import event_service, event_warehouse_sql_service, variable_service
 
 router = APIRouter(prefix="/projects/{slug}/events", tags=["events"])
 # For the two routes that only permute ``Event.order`` and are deliberately not

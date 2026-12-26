@@ -56,8 +56,8 @@ from tripl.schemas.relation import RelationCreate
 from tripl.schemas.scan_config import ScanConfigCreate, ScanConfigUpdate, ScanDryRunRequest
 from tripl.schemas.schema_drift import SchemaDriftActionRequest
 from tripl.schemas.variable_value_drift import VariableValueDriftActionRequest
-from tripl.services import alerting_service
-from tripl.services.alerting_rendering import render_firing_item
+from tripl.services.alerting import alerting_monitors
+from tripl.services.alerting.alerting_rendering import render_firing_item
 from tripl.tests._anomaly_settings import drop_anomaly_settings, set_anomaly_settings
 from tripl.tests.conftest import TestSessionLocal
 
@@ -959,7 +959,7 @@ async def test_mute_monitor_reads_a_naive_argument_as_utc(client: AsyncClient) -
 
     ``mute_monitor`` is a service function that happens to have one caller
     today; ``MonitorMuteRequest`` protects that caller and nothing else. Remove
-    the ``tzinfo is None`` coercion inside ``_alerting_monitors.mute_monitor``
+    the ``tzinfo is None`` coercion inside ``alerting_monitors.mute_monitor``
     and both halves below raise TypeError instead of muting and refusing.
     """
     await _make_project(client, "batch4-mute-svc", "Mute Service")
@@ -968,7 +968,7 @@ async def test_mute_monitor_reads_a_naive_argument_as_utc(client: AsyncClient) -
 
     future = (datetime.now(UTC) + timedelta(hours=3)).replace(tzinfo=None)
     async with TestSessionLocal() as session:
-        detail = await alerting_service.mute_monitor(
+        detail = await alerting_monitors.mute_monitor(
             session, "batch4-mute-svc", uuid.UUID(rule_id), future
         )
     assert detail.muted is True
@@ -989,7 +989,7 @@ async def test_mute_monitor_reads_a_naive_argument_as_utc(client: AsyncClient) -
     past = (datetime.now(UTC) - timedelta(hours=3)).replace(tzinfo=None)
     async with TestSessionLocal() as session:
         with pytest.raises(HTTPException) as rejected:
-            await alerting_service.mute_monitor(
+            await alerting_monitors.mute_monitor(
                 session, "batch4-mute-svc", uuid.UUID(rule_id), past
             )
     assert rejected.value.status_code == 422

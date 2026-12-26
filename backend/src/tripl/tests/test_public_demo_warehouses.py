@@ -21,7 +21,7 @@ from tripl.core.adapters import registry
 from tripl.core.adapters.errors import WarehouseCapabilityError
 from tripl.core.google_service_account import GOOGLE_TOKEN_URI
 from tripl.models.data_source import DataSource
-from tripl.services.datasource_service import _run_adapter_test
+from tripl.services.scans.datasource_service import _run_adapter_test
 from tripl.tests._tenancy import use_public_demo
 
 

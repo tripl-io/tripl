@@ -377,7 +377,7 @@ class EventResponse(BaseModel):
     # that is a date nothing was seen on. Null until the first
     # collection finds it, and on list responses, which do not compute it.
     first_seen_at: datetime | None = None
-    # A branch copy's twin on main (``_branch_counterparts.main_counterparts``),
+    # A branch copy's twin on main (``branch_counterparts.main_counterparts``),
     # so a branch page can link to the same event on main. Null on a
     # main row, on a branch event main has no counterpart of, and — like
     # ``first_seen_at`` — on every response but the single-event read.

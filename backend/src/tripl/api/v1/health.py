@@ -18,7 +18,7 @@ from tripl.schemas.health import (
     EventTypeHealthListResponse,
     ProjectHealthResponse,
 )
-from tripl.services import event_health_service
+from tripl.services.events import event_health_service
 
 router = APIRouter(prefix="/projects/{slug}", tags=["health"])
 

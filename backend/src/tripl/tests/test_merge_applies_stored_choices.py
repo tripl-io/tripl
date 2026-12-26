@@ -24,11 +24,11 @@ from tripl.models.meta_field_definition import MetaFieldDefinition
 from tripl.models.plan_branch import PlanBranch
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
-from tripl.services._plan_branch_three_way import plan_three_way
-from tripl.services._plan_branch_three_way_model import PRESENCE_FIELD
-from tripl.services.plan_branch_conflicts import merge_refusals
-from tripl.services.plan_branch_merged_plan_service import merged_plan
-from tripl.services.plan_revision_service import build_plan_snapshot
+from tripl.services.plan.plan_branch_conflicts import merge_refusals
+from tripl.services.plan.plan_branch_merged_plan_service import merged_plan
+from tripl.services.plan.plan_branch_three_way import plan_three_way
+from tripl.services.plan.plan_branch_three_way_model import PRESENCE_FIELD
+from tripl.services.plan.plan_revision_service import build_plan_snapshot
 from tripl.tests._branch_conflicts import _sides
 from tripl.tests._branch_update import (
     EVENT,

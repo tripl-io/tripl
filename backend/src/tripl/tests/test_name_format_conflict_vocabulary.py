@@ -40,7 +40,7 @@ from pathlib import Path
 import pytest
 
 from tripl.models.scan_config import ScanConfig
-from tripl.services.scan_config_lookup import name_format_conflict_detail
+from tripl.services.scans.scan_config_lookup import name_format_conflict_detail
 
 _FRONTEND_GUARD = Path(__file__).resolve().parents[4] / "frontend/src/scan-docs-agreement.test.ts"
 

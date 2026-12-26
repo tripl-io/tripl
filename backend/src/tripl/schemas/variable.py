@@ -13,7 +13,7 @@ from tripl.schemas.not_null_update import reject_explicit_nulls
 BINDING_PATTERN = re.compile(r"\A[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)*\Z")
 
 # The two list-row caps, declared where the contract is rather than where it is
-# applied, and imported from here by ``services.variable_value_service`` so the
+# applied, and imported from here by ``services.events.variable_value_service`` so the
 # number the response promises cannot drift from the number the accumulator
 # enforces. They reach the wire as ``maxItems``, and a row that overflowed one
 # now fails response validation instead of shipping: the value cap held only

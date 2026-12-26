@@ -23,7 +23,7 @@ from tripl.models.field_definition import FieldDefinition
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_anomaly_attribution import MetricAnomalyAttribution
 from tripl.models.user import User
-from tripl.services import llm_service
+from tripl.services.ai import llm_service
 from tripl.tests.conftest import TestSessionLocal
 
 # Recent and hour-aligned.

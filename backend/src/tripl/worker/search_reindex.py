@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from tripl.core.plan_scope import main_branch_id
 from tripl.models.project import Project
-from tripl.services.search_service import reindex_project_branch
+from tripl.services.search.search_service import reindex_project_branch
 from tripl.worker.db import run_in_worker_session
 
 logger = logging.getLogger(__name__)

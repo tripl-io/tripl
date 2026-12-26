@@ -19,7 +19,7 @@ from tripl.models.metric_value_breakdown import MetricValueBreakdown
 from tripl.models.scan_config import ScanConfig
 from tripl.models.user import User
 from tripl.models.worker_queue import WorkerJob
-from tripl.services import metric_definition_service
+from tripl.services.metrics import metric_definition_service
 from tripl.tests._members import persisted_member_user
 from tripl.tests._queued_jobs import api_queued
 from tripl.tests._rejections import rejection

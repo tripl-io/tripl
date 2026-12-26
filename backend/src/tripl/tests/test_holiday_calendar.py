@@ -9,7 +9,7 @@ from sqlalchemy import select
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.planned_event import PlannedEvent
 from tripl.models.project import Project
-from tripl.services.holiday_calendar import sync_project_holidays
+from tripl.services.signals.holiday_calendar import sync_project_holidays
 from tripl.tests._signal_projects import _anomaly, _make_project_with_scan
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks import holiday_calendar as holiday_task

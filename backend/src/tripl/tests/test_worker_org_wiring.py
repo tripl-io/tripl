@@ -57,7 +57,8 @@ from tripl.models.project_member import ProjectMember
 from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob
 from tripl.models.user import User
-from tripl.services import alert_owner_notify_service, alert_owner_routing, incident_summary_service
+from tripl.services.alerting import alert_owner_notify_service, alert_owner_routing
+from tripl.services.signals import incident_summary_service
 from tripl.tests._incident_summary_seed import GOOD_REPLY, FakeLlm, registered_user, seed_incident
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks import alert_owner_notify, alerts_digest

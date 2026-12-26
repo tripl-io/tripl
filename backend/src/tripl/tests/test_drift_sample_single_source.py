@@ -6,7 +6,7 @@ import uuid
 from datetime import UTC, datetime
 
 from tripl.models.distribution_drift import DistributionDrift, mover_float
-from tripl.services import alerting_rendering
+from tripl.services.alerting import alerting_rendering
 
 
 def _drift(top_movers: list[dict[str, object]] | None) -> DistributionDrift:

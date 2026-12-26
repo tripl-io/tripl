@@ -106,7 +106,7 @@ class SearchResult(BaseModel):
     # Surfaced in the UI as a percentage / colored badge, so it has to mean the
     # same thing across two different searches: a query that matched nothing
     # well comes back low instead of being 1.0 by construction.
-    # ``_search_query.finalize_results`` computes it; see that docstring for the
+    # ``search_query.finalize_results`` computes it; see that docstring for the
     # two certainties it is the maximum of (the absolute score ladder, and — for
     # a result the semantic leg produced — that leg's cosine similarity).
     confidence: float = 0.0

@@ -31,8 +31,8 @@ from tripl.config import (
 )
 from tripl.models.organization import DEFAULT_ORG_ID
 from tripl.outbound import smtp
+from tripl.outbound.smtp import EmailConfig
 from tripl.schemas.app_settings import SmtpSecurity
-from tripl.services.app_settings_service import EmailConfig
 
 
 def _fake_smtplib() -> tuple[Any, list[str]]:
@@ -226,7 +226,7 @@ def test_a_display_name_sender_is_accepted_because_real_delivery_accepts_it() ->
     Its callers share this one helper, which checks only the address part:
     the alert send path (worker/tasks/alerts.py), the plain send of the digests and
     the destination test (outbound/plain.py), the owner emails, the email
-    test send (services/_email_test_send.py) and the settings schema that saves
+    test send (services/settings/email_test_send.py) and the settings schema that saves
     the value (schemas/app_settings.py).
 
     The original string comes back, display name intact — normalising it away
@@ -260,7 +260,8 @@ def test_the_alert_destination_test_send_accepts_a_display_name_sender(
     would stay green if someone put ``validate_email_address`` back here.
     """
     from tripl.outbound.plain import ChannelTarget
-    from tripl.services import _alerting_test_send, app_settings_service
+    from tripl.services.alerting import alerting_test_send
+    from tripl.services.settings import app_settings_service
 
     sent: dict[str, object] = {}
     monkeypatch.setattr(
@@ -284,9 +285,9 @@ def test_the_alert_destination_test_send_accepts_a_display_name_sender(
         email_from_address="Tripl Alerts <no-reply@example.com>",
     )
 
-    _alerting_test_send._send_blocking(
+    alerting_test_send._send_blocking(
         target,
-        _alerting_test_send._test_message(project_name="Shop", destination_name="Ops"),
+        alerting_test_send._test_message(project_name="Shop", destination_name="Ops"),
         DEFAULT_ORG_ID,
     )
 

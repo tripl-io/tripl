@@ -33,8 +33,8 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.schemas.search import SearchResult
-from tripl.services import search_service
-from tripl.services._search_query import _PARTIAL_CONFIDENCE_CEILING
+from tripl.services.search import search_service
+from tripl.services.search.search_query import _PARTIAL_CONFIDENCE_CEILING
 from tripl.tests.relevance.cases import (
     CASES,
     EVENT_PURCHASE,

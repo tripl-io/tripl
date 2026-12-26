@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from tripl.services import instance_login
+from tripl.services.accounts import instance_login
 from tripl.services.oidc import id_tokens, idp_http
 from tripl.services.oidc.flow import authorization_url
 from tripl.services.oidc.id_tokens import IdTokenClaims

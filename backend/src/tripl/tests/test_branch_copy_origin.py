@@ -32,8 +32,8 @@ from tripl.models.field_definition import FieldDefinition
 from tripl.models.plan_branch import BranchKind, PlanBranch
 from tripl.models.project import Project
 from tripl.models.variable_event_value_override import VariableEventValueOverride
-from tripl.services._origin_pairing import pair_rows
-from tripl.services.plan_revision_service import build_plan_snapshot, plan_snapshot_hash
+from tripl.services.plan.origin_pairing import pair_rows
+from tripl.services.plan.plan_revision_service import build_plan_snapshot, plan_snapshot_hash
 from tripl.tests._plan_branches import _approve_and_merge, _create_branch, _seed_plan
 from tripl.tests.conftest import TestSessionLocal
 

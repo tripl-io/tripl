@@ -11,7 +11,7 @@ from httpx import AsyncClient
 from tripl.models.variable import Variable
 from tripl.models.variable_value_drift import VariableValueDrift
 from tripl.schemas.variable import MAX_ALLOWED_VALUES
-from tripl.services._allowed_values import merge_allowed_values
+from tripl.services.events.allowed_values import merge_allowed_values
 from tripl.tests._event_seed import _seed
 from tripl.tests.conftest import TestSessionLocal
 

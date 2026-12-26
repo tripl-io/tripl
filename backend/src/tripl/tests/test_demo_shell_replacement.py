@@ -21,7 +21,7 @@ from tripl.models.plan_branch import PlanBranch
 from tripl.models.project import Project
 from tripl.models.project_member import ProjectMember
 from tripl.models.user import User
-from tripl.services import demo_service
+from tripl.services.demo import demo_service
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.demo import provision as demo_provision
 

@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from tripl.alerting_matching import simulate_rule_firings
 from tripl.models.alert_rule import AlertRule
 from tripl.models.metric_anomaly import MetricAnomaly
-from tripl.services.monitoring_utils import classify_signal_state, latest_bucket_by_scan
+from tripl.services.signals.monitoring_utils import classify_signal_state, latest_bucket_by_scan
 from tripl.worker.tasks.metrics.dispatch import _bucket_is_newer, _latest_bucket
 
 

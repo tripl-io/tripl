@@ -19,7 +19,7 @@ from tripl.core.analyzers.version_activation import (
     resolve_share_min,
 )
 from tripl.semver import APP_VERSION_OTHER_LABEL, order_versions
-from tripl.services.metrics_service import _build_app_version_series
+from tripl.services.metrics.metrics_service import _build_app_version_series
 
 DAYS = [datetime(2026, 1, d) for d in range(1, 6)]  # 5 daily buckets
 

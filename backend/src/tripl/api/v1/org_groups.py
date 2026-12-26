@@ -39,7 +39,7 @@ from tripl.schemas.organization_group import (
     OrgGroupResponse,
     OrgGroupUpdate,
 )
-from tripl.services import org_group_service
+from tripl.services.orgs import org_group_service
 
 router = APIRouter(prefix="/orgs/{org}/groups", tags=["organizations"])
 

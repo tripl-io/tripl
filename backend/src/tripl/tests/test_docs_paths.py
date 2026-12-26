@@ -2,7 +2,7 @@
 
 import pytest
 
-from tripl.services.docs_paths import (
+from tripl.services.docs.docs_paths import (
     MAX_PATH_CHARS,
     MAX_PATH_SEGMENTS,
     DocPathError,

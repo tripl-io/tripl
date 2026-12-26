@@ -19,7 +19,7 @@ from sqlalchemy import text
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from tripl.config import settings
-from tripl.services.app_settings_service import apply_startup_service_overrides
+from tripl.services.settings.app_settings_service import apply_startup_service_overrides
 
 # Apply persisted Security/Storage/Observability overrides onto `settings` before
 # anything reads them: the middleware stack, auth rate limiters, logging config
@@ -46,7 +46,7 @@ from tripl.middleware.org_path_rewrite import OrgPathRewriteMiddleware  # noqa: 
 from tripl.middleware.request_id import request_id_from_scope  # noqa: E402
 from tripl.middleware.security_headers import build_security_headers  # noqa: E402
 from tripl.observability.metrics import render_metrics  # noqa: E402
-from tripl.services import telemetry_service  # noqa: E402
+from tripl.services.settings import telemetry_service  # noqa: E402
 
 # Configure logging now (after overrides are applied) so every log line — including
 # those emitted while building the app and importing routers, before the async

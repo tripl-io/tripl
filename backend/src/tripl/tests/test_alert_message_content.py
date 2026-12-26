@@ -74,8 +74,8 @@ from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
-from tripl.services import app_settings_service
-from tripl.services.alerting_rendering import build_items_text, render_firings_message
+from tripl.services.alerting.alerting_rendering import build_items_text, render_firings_message
+from tripl.services.settings import app_settings_service
 from tripl.tests._alert_digests import slack_post
 from tripl.tests._alert_messages import (
     _BUCKET,

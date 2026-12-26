@@ -50,7 +50,7 @@ def assert_egress_allowed(destination: AlertDestination, project: Project | None
     it is a backstop, because both tasks already exclude demo projects in their
     SELECT. The one destination send genuinely outside it is the
     **Test** button, which calls this predicate from
-    ``services/_alerting_test_send.send_destination_test``.
+    ``services/alerting/alerting_test_send.send_destination_test``.
 
     The send tasks run it BEFORE rendering, so a refusal costs no AI round-trip;
     the digest sender runs it after building its message and says why there.
@@ -102,7 +102,7 @@ def assert_destination_enabled(destination: AlertDestination) -> None:
     The **Test** button is deliberately NOT subject to this. It is a separate
     endpoint that writes no delivery, and checking credentials before switching
     a destination back on is the commonest reason to press it
-    (``services/_alerting_test_send.py``); disabled stops alerts, not answers.
+    (``services/alerting/alerting_test_send.py``); disabled stops alerts, not answers.
     """
     if not destination.enabled:
         raise SendRefusedError(
@@ -140,7 +140,7 @@ def assert_destination_still_enabled(destination: AlertDestination) -> None:
     ``delivery_mode`` for a demo sink, or ``external_issue_key`` for a ticket,
     never reaches the row. Hence ``no_autoflush`` around the read, and
     ``set_committed_value`` to land the answer on the instance without marking
-    it dirty (the idiom ``services/_branch_counterparts.py`` uses for the same
+    it dirty (the idiom ``services/plan/branch_counterparts.py`` uses for the same
     reason: a read that must not become a write).
 
     A destination with no session — one a caller built or detached itself —

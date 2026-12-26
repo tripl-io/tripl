@@ -38,7 +38,7 @@ from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
-from tripl.services import alerting_rendering as ar
+from tripl.services.alerting import alerting_rendering as ar
 from tripl.tests._render_requests import render_request
 from tripl.worker.tasks import alerts_messages as am
 

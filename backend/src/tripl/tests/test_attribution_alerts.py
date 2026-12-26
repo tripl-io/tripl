@@ -33,9 +33,9 @@ from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_anomaly_attribution import MetricAnomalyAttribution
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
-from tripl.services import attribution_text
-from tripl.services.alerting_rendering import ItemFacts, build_item_template_context
-from tripl.services.attribution_text import format_attribution_line
+from tripl.services.alerting import attribution_text
+from tripl.services.alerting.alerting_rendering import ItemFacts, build_item_template_context
+from tripl.services.alerting.attribution_text import format_attribution_line
 from tripl.tests._render_requests import render_request
 from tripl.worker.tasks import alerts_messages
 from tripl.worker.tasks.metrics import alert_payload
@@ -307,7 +307,7 @@ def test_the_ai_prompt_receives_the_attribution(monkeypatch: pytest.MonkeyPatch)
         captured["user_prompt"] = user_prompt
         return "explained"
 
-    monkeypatch.setattr("tripl.services.llm_service.complete", fake_complete)
+    monkeypatch.setattr("tripl.services.ai.llm_service.complete", fake_complete)
     delivery = AlertDelivery(
         project_id=uuid.uuid4(),
         scan_config_id=uuid.uuid4(),

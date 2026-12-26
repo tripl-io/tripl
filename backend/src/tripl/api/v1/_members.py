@@ -17,7 +17,7 @@ from tripl.api.audit import Audit
 from tripl.models.domain_enums import OrganizationRole
 from tripl.models.user import User
 from tripl.schemas.auth import UserListItem
-from tripl.services import user_service
+from tripl.services.accounts import user_service
 
 
 async def change_member_role(

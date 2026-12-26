@@ -27,7 +27,8 @@ from tripl.models.audit_log import AuditLog
 from tripl.models.chart_annotation import ChartAnnotation
 from tripl.models.domain_enums import SignalTriageAction
 from tripl.models.signal_triage import SignalTriage
-from tripl.services import project_service, signal_triage_service, signal_verdict_service
+from tripl.services.projects import project_service
+from tripl.services.signals import signal_triage_service, signal_verdict_service
 from tripl.tests._signal_triage import _BUCKET, _project_id, _seed
 from tripl.tests.conftest import TestSessionLocal
 

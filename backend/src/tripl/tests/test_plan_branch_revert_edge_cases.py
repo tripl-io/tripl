@@ -31,7 +31,7 @@ from tripl.models.event import Event
 from tripl.models.event_type import EventType
 from tripl.models.plan_branch import BranchStatus, PlanBranch
 from tripl.models.plan_revision import PlanRevision
-from tripl.services.plan_revision_service import PLAN_SNAPSHOT_VERSION
+from tripl.services.plan.plan_revision_service import PLAN_SNAPSHOT_VERSION
 from tripl.tests._plan_branches import _create_branch, _seed_plan
 from tripl.tests.conftest import TestSessionLocal
 

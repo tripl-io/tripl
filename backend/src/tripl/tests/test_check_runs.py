@@ -24,7 +24,7 @@ from tripl.models.check_run import CheckRun, CheckRunCall
 from tripl.models.project import Project
 from tripl.models.project_member import ProjectMember
 from tripl.models.user import User
-from tripl.services import project_permissions
+from tripl.services.projects import project_permissions
 from tripl.tests._check_runs import _bearer, _issue_key
 from tripl.tests._members import add_member_by_slug
 from tripl.tests.conftest import TestSessionLocal

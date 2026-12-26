@@ -26,8 +26,8 @@ from tripl.models.plan_branch_merge_resolution import PlanBranchMergeResolution
 from tripl.models.plan_revision import PlanRevision
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
-from tripl.services import plan_validation_service
-from tripl.services.plan_revision_service import build_plan_snapshot
+from tripl.services.plan import plan_validation_service
+from tripl.services.plan.plan_revision_service import build_plan_snapshot
 from tripl.tests._plan_validation import (
     Seeded,
     _add_event,
@@ -599,7 +599,7 @@ async def test_the_three_sides_are_read_in_a_session_of_their_own(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Where the database has a consistent-read level, the sides use their own session."""
-    from tripl.services import plan_branch_lookup, plan_branch_merged_plan_service
+    from tripl.services.plan import plan_branch_lookup, plan_branch_merged_plan_service
 
     s = await seed_validation_plan(client, "pvm-reader")
     branch_id = await _branch(client, s.slug)
@@ -632,7 +632,7 @@ async def test_the_reader_does_not_hold_a_second_connection(
     with enough checks running at once, leave the pool held by requests that
     all wait.
     """
-    from tripl.services import plan_branch_lookup, plan_branch_merged_plan_service
+    from tripl.services.plan import plan_branch_lookup, plan_branch_merged_plan_service
 
     s = await seed_validation_plan(client, "pvm-pool")
     branch_id = await _branch(client, s.slug)
@@ -668,7 +668,7 @@ async def test_a_branch_closed_before_the_consistent_read_is_checked_as_it_stand
     look at the branch and the reader's snapshot would otherwise pair the old
     row's status, base and origin flags with the newer branch rows.
     """
-    from tripl.services import plan_branch_lookup, plan_branch_merged_plan_service
+    from tripl.services.plan import plan_branch_lookup, plan_branch_merged_plan_service
 
     s = await seed_validation_plan(client, "pvm-race")
     branch_id = await _branch(client, s.slug)

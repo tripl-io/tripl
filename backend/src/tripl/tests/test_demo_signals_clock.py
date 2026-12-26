@@ -115,7 +115,7 @@ async def test_a_demo_files_alerts_when_dispatch_crosses_the_24h_boundary(
 
     _Now.instant = BUILT_AT
     import tripl.core.adapters.demo_memory
-    import tripl.services.monitoring_utils
+    import tripl.services.signals.monitoring_utils
     import tripl.worker.tasks.lifecycle
     import tripl.worker.tasks.metrics.dispatch
     import tripl.worker.tasks.metrics.signals

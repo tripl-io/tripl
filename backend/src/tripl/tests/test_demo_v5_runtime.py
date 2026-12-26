@@ -55,7 +55,7 @@ from tripl.models.shadow_event_candidate import (
     SHADOW_STATUS_NEW,
     ShadowEventCandidate,
 )
-from tripl.services.shadow_identity import resolve_held_candidates
+from tripl.services.events.shadow_identity import resolve_held_candidates
 from tripl.tests._queued_jobs import take_worker_queued
 from tripl.tests.conftest import TestSessionLocal
 from tripl.worker.tasks import alerts as alerts_task

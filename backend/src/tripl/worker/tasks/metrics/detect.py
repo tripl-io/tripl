@@ -54,13 +54,13 @@ from tripl.models.metric_value import MetricValue
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
 from tripl.observability.metrics import anomalies_detected_total
-from tripl.services.anomaly_attribution_service import has_breakdown_columns
-from tripl.services.planned_event_service import retag_planned_anomalies
-from tripl.services.source_freshness import (
+from tripl.services.scans.source_freshness import (
     compute_freshness,
     is_holding,
     load_settling_delay,
 )
+from tripl.services.signals.anomaly_attribution_service import has_breakdown_columns
+from tripl.services.signals.planned_event_service import retag_planned_anomalies
 from tripl.worker.tasks.metrics.coverage import covered_buckets_from_scan_jobs
 
 # Fractional (ratio/average/sql) catalog metrics drop the count-shaped

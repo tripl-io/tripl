@@ -12,7 +12,7 @@ from httpx import ASGITransport, AsyncClient
 
 from tripl.config import REGISTRATION_DISABLED, settings
 from tripl.main import app
-from tripl.services import invitation_service
+from tripl.services.accounts import invitation_service
 
 PASSWORD = "Password123!"
 

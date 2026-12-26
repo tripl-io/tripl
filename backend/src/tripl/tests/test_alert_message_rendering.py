@@ -31,7 +31,7 @@ from tripl.models.event_type import EventType
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.schemas.alerting import AlertDeliveryItemResponse, SimulatedRuleFiring
-from tripl.services.alerting_rendering import build_items_text, render_firing_item
+from tripl.services.alerting.alerting_rendering import build_items_text, render_firing_item
 from tripl.tests._render_requests import render_request
 from tripl.worker.tasks.alerts_messages import (
     TELEGRAM_MESSAGE_MAX_CHARS,

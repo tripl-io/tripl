@@ -60,8 +60,8 @@ from tripl.schemas.fact_table import (
     FactTableRowFilter,
     FactTableUpdate,
 )
-from tripl.services import metric_preview_service
-from tripl.services.fact_table_dependents import (
+from tripl.services.metrics import metric_preview_service
+from tripl.services.metrics.fact_table_dependents import (
     fact_table_conflict_detail,
     metric_named_filters,
 )

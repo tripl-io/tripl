@@ -44,8 +44,9 @@ from tripl.models.alert_delivery_item import AlertDeliveryItem
 from tripl.models.alert_destination import AlertDestination, AlertDestinationType
 from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
+from tripl.outbound.smtp import EmailConfig
 from tripl.schemas.app_settings import EmailSettingsUpdate
-from tripl.services import app_settings_service
+from tripl.services.settings import app_settings_service
 from tripl.tests._alert_digests import _add_rule, _digest_member, _run_digest, _seed, slack_post
 from tripl.tests._alert_world import _retry_from_inbox, _seed_telegram_length_case, _telegram_units
 from tripl.worker.tasks import alerts
@@ -1153,9 +1154,9 @@ def test_a_digest_member_another_worker_owns_is_dropped_from_the_batch(
 _DISPLAY_NAME_FROM = "Tripl Alerts <no-reply@example.com>"
 
 
-def _email_config(from_address: str) -> app_settings_service.EmailConfig:
+def _email_config(from_address: str) -> EmailConfig:
     """The SMTP settings of an instance whose global Default From is ``from_address``."""
-    return app_settings_service.EmailConfig(
+    return EmailConfig(
         smtp_host="relay.example.com",
         smtp_port=587,
         smtp_username="",

@@ -20,7 +20,7 @@ from sqlalchemy import update
 from tripl.models.event import Event
 from tripl.models.event_type_owner import EventTypeOwner
 from tripl.models.user import User
-from tripl.services.health_score import EventHealthFacts, score_event
+from tripl.services.events.health_score import EventHealthFacts, score_event
 from tripl.tests.conftest import TestSessionLocal
 
 _NOW = datetime(2026, 10, 9, 12, 0, tzinfo=UTC)

@@ -35,8 +35,8 @@ from tripl.models.plan_branch_comment import PlanBranchComment
 from tripl.models.plan_branch_reviewer import PlanBranchReviewer
 from tripl.models.plan_revision import PlanRevision, PlanRevisionKind
 from tripl.models.subscription import Subscription, SubscriptionEntityType, SubscriptionReason
-from tripl.services.plan_branch_service import deep_copy_plan_to_branch
-from tripl.services.plan_revision_service import build_plan_snapshot, plan_snapshot_hash
+from tripl.services.plan.plan_branch_service import deep_copy_plan_to_branch
+from tripl.services.plan.plan_revision_service import build_plan_snapshot, plan_snapshot_hash
 from tripl.worker.demo.constants import CHANGED_EVENT_NAME
 from tripl.worker.demo.context import DemoContext
 
