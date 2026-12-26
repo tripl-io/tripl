@@ -1,17 +1,12 @@
 """Worker task definition for metrics collection.
 
-``collect_metrics`` orchestrates the phases that live in sibling modules:
+``collect_metrics`` runs the phases in sibling modules: ``catalog_sync`` (Phase 1,
+event catalog sync) and ``chunk_processing`` (Phase 2, warehouse query and upserts
+per chunk). ``schedule.check_metrics_due`` dispatches it. The task name comes from
+``COLLECT_METRICS`` in ``tripl.jobs.catalog``: keep it stable, queued jobs carry it.
 
-* ``catalog_sync``      — Phase 1: event catalog sync via the scan pipeline
-* ``chunk_processing``  — Phase 2: per-chunk warehouse query + UPSERTs
-* ``schedule``          — the ``check_metrics_due`` dispatcher task
-
-The task name is kept identical via the explicit ``name=`` string so existing
-queued jobs and schedules are unaffected.
-
-``execute_collect_metrics`` hands one ``_CollectionRun`` from phase to phase:
-prepare the window, sync the catalog, collect the chunks, detect and dispatch,
-summarise.
+``execute_collect_metrics`` passes one ``_CollectionRun`` through preparation,
+catalog sync, chunk collection, detection/dispatch, and summary.
 """
 
 from __future__ import annotations
@@ -135,43 +130,16 @@ SCHEDULED_BACKFILL_BUCKETS = 30
 # keep delivering rows for a bucket after it closes (see
 # ``source_freshness.DEFAULT_SETTLING``), so the newest stored bucket is
 # re-collected rather than trusted. Two buckets back from the exclusive progress
-# end is exactly the historical ``last_bucket - delta``.
+# end covers the newest collected bucket and the one before it.
 SCHEDULED_RESUME_OVERLAP_BUCKETS = 2
 
 
 def _last_collected_window_to(session: Session, scan_config_id: uuid.UUID) -> datetime | None:
-    """Exclusive end of the source grid the newest COMPLETED collection covered.
+    """Return ``result_summary["time_to"]`` of the newest completed collection job.
 
-    The catalog-metric path stores this as a column
-    (``MetricDefinition.last_collection_window_to``); a scan config has no such
-    column, so the same fact is read back from the window the finished job
-    recorded in ``result_summary["time_to"]`` — which a scheduled collection sets
-    to ``floor(now)``, the grid boundary it collected up to.
-
-    It is the grid boundary *that job* collected up to, which is not necessarily
-    a boundary of the config's grid TODAY: a weekly row written before the week
-    origin moved to Monday carries a Saturday, and an interval edited from ``1d``
-    to ``1w`` leaves daily boundaries behind. Nothing rewrites those rows. Read
-    this as progress, never as a window bound — ``_resolve_collection_window``
-    floors it onto the current grid before using it as one.
-
-    Without it, a collection that COMPLETES but writes no ``EventMetric`` row (a
-    fresh config whose warehouse window is still empty, or a stream that has gone
-    silent) leaves ``max(EventMetric.bucket)`` untouched and is due again on the
-    very next 300 s tick — the same unbounded loop the failure backoff fixes,
-    minus the failures that would trigger it.
-
-    Only ``metrics_collection`` jobs count. A replay carries its own explicit
-    historical window and must not be read as progress on the live grid; a demo
-    runtime tick and a catalog scan never collected metrics at all. Manual
-    collections DO count and should: they resolve the same window and cover the
-    same grid, unlike the failure streak, which is about blame rather than
-    coverage. A row with no parseable ``time_to`` (written before the stamp
-    existed) simply does not count, which can only make a config look due
-    earlier — the safe direction.
-
-    Lives here rather than in ``schedule`` because the collection worker reads it
-    too, and ``schedule`` already imports this module (the reverse would cycle).
+    Counts manual and scheduled ``metrics_collection`` jobs only (never replays
+    or scans) so empty windows advance progress instead of re-dispatching every
+    tick. May sit off the current interval grid; floor before using as a bound.
     """
     summaries = session.execute(
         select(ScanJob.result_summary)
@@ -196,14 +164,11 @@ def _last_collected_window_to(session: Session, scan_config_id: uuid.UUID) -> da
 
 
 def main_plan_event_types_by_name(session: Session, project_id: uuid.UUID) -> dict[str, EventType]:
-    """Event types of the MAIN plan, keyed by name, for grouped collection.
+    """Return main-branch ``EventType``s keyed by name for grouped collection.
 
-    Volume belongs to the main plan. A working branch deep-copies event types
-    under the same names, so an unscoped lookup lets the branch copy win the
-    dict: the main-branch series then stops at the last write and the detector
-    reads it as "dropped to zero", while any bucket holding rows from both
-    branches double-counts. Same hazard and same remedy as catalog_sync.py,
-    which branch-scopes its own event-type lookup for exactly this reason.
+    Branch-scoping is required because working branches deep-copy event types
+    under the same names; an unscoped dict lets branch copies shadow main series
+    or double-count buckets.
     """
     plan_branch = main_branch_id(session, project_id)
     rows = (
@@ -303,17 +268,11 @@ def _resolve_collection_window(
     manual_time_from: str | None,
     manual_time_to: str | None,
 ) -> tuple[datetime, datetime, bool]:
-    """The ``(time_from, time_to, is_replay)`` one collection reads.
+    """Resolve tz-aware UTC ``(time_from, time_to, is_replay)`` for one collection.
 
-    Both returned bounds are TZ-AWARE UTC — the one convention every bucket
-    comparison in this subsystem uses (see ``metrics.coverage`` and
-    ``metrics.detect``). This is the boundary that mints them, and the three
-    sources it mints them from do NOT agree on their own: ``datetime.now(UTC)``
-    is aware, ``collection_progress_to`` forces aware, and a bucket read back
-    from ``event_metrics`` is aware on PostgreSQL but naive on a backend without
-    timezone support. Stamping here is what keeps ``min(progress_to, time_to)``
-    below — and every consumer of the window, up to ``covered_buckets`` and the
-    detector's evaluation bounds — from comparing the two kinds.
+    Normalizes every source to aware UTC (stored buckets are aware on PostgreSQL
+    and naive on SQLite) so comparisons with ``covered_buckets`` and evaluation
+    bounds stay homogeneous.
     """
     if (manual_time_from is None) != (manual_time_to is None):
         msg = "Both time_from and time_to are required for metrics replay"
@@ -330,12 +289,8 @@ def _resolve_collection_window(
         effective_from = to_utc(floor_to_interval(requested_from, delta))
         effective_to = to_utc(ceil_to_interval(requested_to, delta))
         if effective_to > time_to:
-            # ``CollectionError``, not ``ValueError``: this is the one refusal in here
-            # a user can actually provoke (the Replay dialog's own defaults used
-            # to land on it), and a bare ValueError is sanitised down to "Scan
-            # failed due to an internal error." on the run report. The API
-            # refuses the same window before creating a job; this stays as the
-            # worker's own guard for a window that was legal at submit time.
+            # Raise CollectionError so this user-facing refusal survives
+            # user_facing_error on the run report (worker guard beside the API check).
             msg = (
                 f"the replay end {requested_to:%Y-%m-%d %H:%M} UTC falls inside the current "
                 f"{config.interval} interval, which is still filling. Choose an end at or "
@@ -356,13 +311,9 @@ def _resolve_collection_window(
             EventMetric.scan_config_id == config.id,
         )
     ).scalar()
-    # Resume from where collection actually GOT TO, which is the later of the
-    # newest stored bucket and the window a completed run recorded — the same
-    # ``collection_progress_to`` contract the dispatcher's due-ness check and the
-    # catalog-metric collector already read. Reading stored buckets alone let a
-    # source that had gone silent (query succeeds, returns nothing, stores
-    # nothing) widen its window by one interval per tick without bound, while
-    # due-ness — which does read the watermark — kept re-dispatching it.
+    # Resume from ``collection_progress_to`` (later of newest stored bucket and
+    # last completed job watermark), matching the dispatcher and catalog-metric
+    # collector, so silent sources do not widen their window without bound.
     progress_to = collection_progress_to(
         last_bucket=last_bucket,
         watermark=_last_collected_window_to(session, config.id),
@@ -371,22 +322,11 @@ def _resolve_collection_window(
     if progress_to is None:
         time_from = time_to - delta * SCHEDULED_BACKFILL_BUCKETS
     else:
-        # ``min`` so a future-dated bucket (clock skew on the source) cannot push
-        # the start past the end and invert the window.
-        #
-        # ``floor_to_interval`` because neither input is guaranteed to sit on
-        # THIS config's grid, and every bound handed to the warehouse must:
-        # ``floor_to_interval(bound, delta) == bound`` is the invariant the
-        # helper's own docstring states and ``generation`` relies on. Two ways it
-        # is broken without the floor. A watermark recorded before the weekly
-        # origin moved to Monday is a Saturday, and wins the ``max`` whenever
-        # collection is LAGGING (``watermark > last_bucket + delta``). A config
-        # edited from ``1d`` to ``1w`` keeps its daily buckets, so ``last_bucket
-        # + delta`` is any weekday. Either start makes the warehouse's own
-        # ``GROUP BY`` return a leading bucket keyed BELOW ``time_from`` — one
-        # the window's delete does not reach but the upsert still overwrites,
-        # replacing a complete bucket's count with the tail of it. Flooring can
-        # only move the start earlier, so no data is ever skipped.
+        # Clamp with ``min`` so source clock skew cannot invert the window.
+        # Floor onto the current grid: watermarks from older origins or edited
+        # intervals can sit off-grid, causing GROUP BY to emit a leading bucket
+        # below ``time_from`` that misses the delete pass and overwrites a full
+        # bucket with a partial tail. Flooring only moves the start earlier.
         resume_from = to_utc(floor_to_interval(min(progress_to, time_to), delta))
         time_from = resume_from - delta * SCHEDULED_RESUME_OVERLAP_BUCKETS
     return time_from, time_to, False
@@ -413,12 +353,10 @@ def _recompute_attributions(
     evaluation_start: datetime,
     evaluation_end: datetime,
 ) -> int:
-    """Best-effort attribution pass (F02, #255) in its own SAVEPOINT.
+    """Best-effort attribution pass in its own SAVEPOINT.
 
-    The split explains an anomaly; it must never fail the collection that found
-    it. ANY failure — a database error, bad arithmetic, a shape nobody foresaw —
-    is logged and rolled back to the savepoint, the anomalies stay, and their
-    signals read ``not_computed`` until the next run.
+    Any failure logs and rolls back only the attributions so anomalies stay
+    intact (reading ``not_computed`` until the next run).
     """
     try:
         with session.begin_nested():
@@ -441,31 +379,13 @@ def _widen_for_held_buckets(
     time_from: datetime,
     time_to: datetime,
 ) -> datetime:
-    """Reach a scheduled run back over the buckets a late source left empty (#269).
+    """Widen a scheduled run's start over buckets a late or overdue source left empty.
 
-    Read BEFORE ``record_collection_freshness`` stamps this run: it is the
-    config's previous ``last_event_at`` and the freshness those previous facts
-    give at the start of this run that decide it.
-
-    While a source is late every run collects its usual resume window
-    (``SCHEDULED_RESUME_OVERLAP_BUCKETS`` behind the progress end), finds the
-    newest buckets empty, and the detector HOLDS the drops they read as. The
-    collection watermark still advances, so once the delayed rows land the next
-    run would resume two buckets back and never re-read the older buckets of
-    the delay: they stay empty (or zero-filled from job coverage) in Postgres,
-    and the first run that no longer holds — the recovery run — would score
-    every one of them inside the trailing re-evaluation window as a drop. The
-    hold would only have postponed the false alarms it exists to prevent.
-
-    So while the previous status is holding (late or overdue) the window starts
-    at the first bucket after the previous newest event, ``floor(last_event_at)
-    + interval``: every bucket that may have been empty during the delay is
-    re-collected before detection scores it (``anomaly_evaluation_start`` is
-    ``min``-ed with this start, so it is scored in the same run). The widening is
-    never earlier than ``SCHEDULED_BACKFILL_BUCKETS`` before the end — the same
-    cap a first run reaches back to — so a source dark for weeks costs one
-    bounded read, and never narrows the window the resolver chose. Only a
-    scheduled run widens; a replay states its own window.
+    The progress watermark advances while the source is late, so without this the
+    first run after recovery scores the unread buckets as drops. Starts at
+    ``floor(last_event_at) + delta``, at most ``SCHEDULED_BACKFILL_BUCKETS`` before
+    ``time_to``, and never narrows the window. Call it before
+    ``record_collection_freshness``, which overwrites the ``last_event_at`` read here.
     """
     previous_event_at = config.last_event_at
     if previous_event_at is None:
@@ -490,11 +410,10 @@ def collect_metrics(
     time_from: str | None = None,
     time_to: str | None = None,
 ) -> dict[str, object]:
-    """Collect time-bucketed event counts from ClickHouse and store in event_metrics.
+    """Collect time-bucketed event counts from the warehouse into ``event_metrics``.
 
-    Phase 1: sync events using the exact same pipeline as the manual scan
-             (analyze_cardinality + generate_events).
-    Phase 2: query time-bucketed counts, match rows to events, UPSERT metrics.
+    Phase 1 syncs events via the scan pipeline; Phase 2 queries time-bucketed
+    counts, matches rows to events, and upserts metrics.
     """
     session = _get_sync_session()
     try:
@@ -588,12 +507,11 @@ def _heartbeat_replay_progress(
 
 
 def _refuse_closed_job(job: ScanJob) -> dict[str, object] | None:
-    """The result of a task whose job reached a terminal state while it was queued.
+    """Skip a task whose job reached a terminal state while queued.
 
-    Cancelled, reaped as stale, or completed and re-claimed: running it again
-    would redo the window and flip a recorded verdict back to completed. A
-    ``running`` job is not terminal: dispatch creates jobs as ``pending``, so it
-    is this very job re-claimed after a lost lease.
+    Prevents redoing cancelled, reaped, or completed jobs; ``running`` is not
+    terminal because dispatch creates ``pending`` jobs (so ``running`` is a
+    re-claim after a lost lease).
     """
     if job.status not in TERMINAL_SCAN_JOB_STATUSES:
         return None
@@ -643,7 +561,7 @@ def _prepare_run(
     logger.info(f"Found {len(columns)} columns in base query")
 
     # The project's organization's row-limit defaults, clamped to the
-    # operator's ceiling (F20 PR9).
+    # operator's ceiling.
     runtime_config = app_settings_service.get_runtime_config_sync(
         session, org_id=app_settings_service.project_org_id_sync(session, config.project_id)
     )
@@ -786,16 +704,11 @@ def _sync_run_catalog(run: _CollectionRun) -> None:
 
 
 def _sweep_unused_variables(run: _CollectionRun) -> None:
-    """Retire the variables this run's catalog sync left unreferenced, and reindex.
+    """Retire variables left unreferenced by catalog sync and reindex the main branch.
 
-    Never on a replay, which has no fresh view of what the rows carry. After the
-    commit and before the reindex, so the reindex sees the retired set and a
-    later failure cannot roll the deletions back.
-
-    Without a declared lookback the scalar-derived variables are left alone: a
-    column judged over a few hours flips to low cardinality and loses its token
-    on every event at once, which only a window the operator chose may cause. A
-    JSON-derived variable merely follows its own key, so any window may judge it.
+    Skipped on replay. Runs after commit so reindex sees retirements and later
+    failures cannot roll them back. Without a declared ``scan_lookback_hours``,
+    scalar-derived variables are left alone to avoid narrow-window flips.
     """
     if run.is_replay:
         return
@@ -1047,11 +960,9 @@ def _detect_and_dispatch(
     )
     if evaluation_from is not None:
         evaluation_start = min(evaluation_start, to_utc(evaluation_from))
-    # Source freshness (#269): record what this run saw, then judge it. While
-    # the source is late new drop-direction volume anomalies are HELD: a delayed
-    # load reads as a drop on every scope, and a later run re-scores those
-    # buckets once the data lands. A replay never holds: the live lateness says
-    # nothing about the window the operator chose.
+    # Record source freshness and judge it. While the source is late, hold new
+    # drop-direction volume anomalies so a delayed load does not alert across
+    # every scope; replays never hold because live lateness does not apply.
     collected_at = datetime.now(UTC)
     freshness_judged_at = (
         collected_at
@@ -1120,12 +1031,10 @@ def _detect_and_dispatch(
 
 
 def _count_unfilled_variable_contexts(session: Session, project_id: uuid.UUID) -> int:
-    """Contexts of the main plan still without an observed value.
+    """Count non-excluded main-plan ``VariableValue`` contexts with ``observed_count == 0``.
 
-    A convergence gauge for the sampler: it falls run over run, and flat while
-    the ring is non-empty means a stall. Excluded variables are left out, since
-    the sampler never fills them. Wider than the candidate ring otherwise (plain
-    columns and sibling configs included), so it is not expected to reach zero.
+    Convergence gauge for the sampler (wider than the candidate ring because it
+    includes plain columns and sibling configs).
     """
     return session.execute(
         select(sa_func.count())
@@ -1244,11 +1153,10 @@ def _summarise(run: _CollectionRun, outcome: _DetectionOutcome) -> dict[str, obj
 
 
 def _close_job(run: _CollectionRun, summary: dict[str, object]) -> None:
-    """Record the summary, and the completion unless someone else closed the job.
+    """Store ``result_summary`` and mark the job ``completed`` unless closed already.
 
-    The stale reaper or a user's cancel after the last chunk wins: re-opening the
-    row as ``completed`` would zero the dispatcher's failure streak and report a
-    success the replacement run owns.
+    Preserves a stale-reaper failure or late user cancel: reopening the row as
+    ``completed`` would reset the dispatcher's failure streak.
     """
     job = run.job
     job.result_summary = summary
@@ -1299,9 +1207,8 @@ def _announce(run: _CollectionRun, outcome: _DetectionOutcome) -> None:
                 {"scan_config_id": str(config.id)},
             )
 
-    # Last and best-effort (#259, F23): the anomalies are settled, and a failure
-    # here can neither hold back a delivery nor fail the collection. Nobody is
-    # notified about the history a replay re-scores.
+    # Last and best-effort: anomalies are settled, and a failure here cannot
+    # hold back deliveries or fail collection. Skipped for replays.
     if run.is_replay:
         return
     for topic in ("signals", "property_drifts"):
@@ -1349,23 +1256,13 @@ def execute_collect_metrics(
     skip_detection: bool = False,
     evaluation_from: datetime | None = None,
 ) -> dict[str, object]:
-    """The body of :func:`collect_metrics`, on a session the caller owns (and closes).
+    """Body of :func:`collect_metrics`, on a session the caller owns; commits per chunk.
 
-    Split out so demo provisioning replays the demo's history through the real
-    collection on the session it seeds with; the task wraps it with the
-    worker's own session. Commits per chunk, as the task always has.
-
-    ``enqueue_delivery`` receives each alert delivery's id in place of
-    ``queue_delivery``: provisioning collects them and enqueues them once the
-    demo is ready, rather than mid-seed.
-
-    The last two are for that provisioning too, which collects a whole history
-    in several jobs and scores it once; the task passes neither. With
-    ``skip_detection`` the run stores its window (metrics, breakdowns,
-    distribution drift, release regressions) but leaves anomaly detection,
-    attribution, release markers and alert dispatch to a later run. ``evaluation_from`` reaches
-    the anomaly evaluation window back to that instant, so the one run that
-    scores re-scores the history the others only stored.
+    Demo provisioning calls it directly. ``enqueue_delivery`` replaces
+    ``queue_delivery``: the caller must queue the ids it receives, or no alert is
+    sent. ``skip_detection`` stores the window but leaves anomalies, attribution,
+    release markers and alerts to a later run. ``evaluation_from`` moves that later
+    run's scoring start back over the history the earlier runs only stored.
     """
     adapter: BaseAdapter | None = None
     config: ScanConfig | None = None

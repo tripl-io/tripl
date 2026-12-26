@@ -1,4 +1,4 @@
-"""Pure helpers of the detector settings dry run (tripl-1m41).
+"""Pure helpers of the detector settings dry run.
 
 Nothing here touches a session: the signal shape, the diff of two scorings of
 one scope, scope ordering, the summary arithmetic and the JSON rows. The task in

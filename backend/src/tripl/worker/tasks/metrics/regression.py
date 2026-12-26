@@ -1,18 +1,13 @@
-"""Release-regression recalculation.
+"""Recalculate ``ReleaseRegression`` and ``ReleaseComparability`` rows for a scan.
 
-Loads the per-version series stored in ``EventMetricBreakdown`` for a scan's
-``app_version_column``, runs the pure release-regression model, and replaces the
-scan's ``ReleaseRegression`` rows. Inert (and clears any stale rows) when the
-scan has no version column configured.
-
-The pass is anchored on the newest STORED bucket, not on the caller's collection
-window, so a one-off replay of a past window refreshes the current release's
-verdict instead of replacing it with whichever release was newest back then.
-
-"The current release" is the newest active one, with one labelled exception:
-while it ramps with nothing found, the rows and verdict describe its
-predecessor's comparison (``handed_over`` on the verdict, which still names the
-newest release in ``latest_active_version``).
+Loads the ``app_version_column`` breakdown series from ``EventMetricBreakdown``
+and replaces the scan's rows; clears stale rows and exits when unconfigured.
+Anchors on the newest stored bucket rather than the collection window so
+historical replays refresh the current release verdict instead of overwriting it
+with an older release. While the newest active release is young, still ramping
+and clean, a comparable predecessor comparison that has findings is stored instead,
+with ``handed_over`` set and ``latest_active_version`` naming the newest release
+(``detect_release_regressions_by_scope`` owns that rule).
 """
 
 from __future__ import annotations
@@ -66,22 +61,11 @@ def _build_regression_settings(session: Session, config: ScanConfig) -> Regressi
 
 
 def _recalculate_release_regressions(session: Session, config: ScanConfig) -> int:
-    """Recompute the scan's release-regression verdict for its CURRENT release.
+    """Recompute release regressions anchored on the scan's newest stored version bucket.
 
-    Takes no window on purpose. The anchor is the newest bucket this scan has
-    STORED for its version column, never the window the caller happened to
-    collect: a one-off replay states an arbitrary past window (the window
-    resolver refuses only a window reaching into the current incomplete
-    interval), and anchoring on it made the analyzer judge whichever
-    release was newest *inside that window* — then persisted that verdict over
-    the live one, which ``candidates.load_release_regression_candidates`` reads as
-    "current" one call later and turns into alerts attributed to a months-old
-    release. Replay's own chunk deletes are window-bounded, so
-    ``max(bucket)`` for the scan is still the true latest even mid-replay.
-
-    A replay that backfills buckets INSIDE the live comparison window must still
-    refresh the current verdict, which is why this is anchored rather than
-    skipped on the replay path.
+    Takes no window parameter so past-window replays cannot overwrite the live
+    verdict read by ``candidates.load_release_regression_candidates``, while
+    replays inside the live comparison window still refresh it.
     """
     # Regressions describe the current latest release (or, labelled, the one it
     # is handing over from), so we always recompute from scratch. Clearing first
@@ -186,23 +170,11 @@ def _recalculate_release_regressions(session: Session, config: ScanConfig) -> in
         return len(results)
 
     def _persist_verdict(report: ReleaseRegressionReport, *, scope_type: str) -> None:
-        """Record the verdict, comparable or not.
+        """Persist the comparability verdict on every pass, comparable or not.
 
-        Written on every pass, not only the suppressed ones: a reader can only
-        tell "this release is fine" from "this release cannot be judged yet" if
-        the affirmative is also on the record. Without a row the API cannot
-        distinguish either from "detection has never run for this scan".
-
-        The per-scope rows deliberately carry the same verdict and the same
-        ``emerging_share``: comparability is a property of the release, and the
-        share stored is the value that decided it, not the score this partition
-        happened to contribute.
-
-        A handed-over report is stored as what it is: the predecessor's pair in
-        ``version``/``previous_version``, the newest release in
-        ``latest_active_version`` and ``handed_over`` set, which also records
-        the newest release's own verdict (a hand-over only follows a comparable
-        pass that found nothing).
+        Writing affirmative rows distinguishes clean, non-comparable, and never-run.
+        Per-scope rows share the release-level verdict and ``emerging_share``;
+        hand-overs store the predecessor pair plus ``latest_active_version``.
         """
         session.add(
             ReleaseComparability(
@@ -222,11 +194,9 @@ def _recalculate_release_regressions(session: Session, config: ScanConfig) -> in
             )
         )
 
-    # Both partitions go into one call, which holds them to a single
-    # comparability verdict. Event types are a coarsening of
-    # events, so the two are estimates of the same population question on the
-    # same release; judging each on its own let one persist composition-
-    # normalized rows that the other had already ruled untrustworthy.
+    # Pass both partitions together so they share one comparability verdict:
+    # event types coarsen events, so separate calls can let one persist rows
+    # the other withholds.
     reports = detect_release_regressions_by_scope(
         release_total_by_bucket=release_total_by_bucket,
         all_traffic_by_bucket=all_traffic_by_bucket,
@@ -238,14 +208,9 @@ def _recalculate_release_regressions(session: Session, config: ScanConfig) -> in
     detected = 0
     for scope_type, report in reports.items():
         if not report.comparable:
-            # Not a clean bill of health: either the release's population is not
-            # yet comparable to the baseline's — so the composition-normalized
-            # findings are withheld — or no comparison happened at all. Say so,
-            # rather than writing nothing and leaving zero rows to be read as
-            # "no regressions". ``report.results`` still holds any
-            # silent-event rows, which no population difference explains — those
-            # are persisted. The share logged is the release-level one both
-            # scopes were judged on, so the two lines agree by construction.
+            # Log withheld comparisons so zero rows are not misread as clean.
+            # ``report.results`` still persists silent-event rows, and both
+            # scopes log the shared release-level ``emerging_share``.
             logger.info(
                 "release regression comparison withheld: scan=%s scope=%s reason=%s %s vs %s "
                 "emerging_share=%.3f (bound %.3f); keeping %d missing-event row(s)",

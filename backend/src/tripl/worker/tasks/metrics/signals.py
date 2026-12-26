@@ -1,22 +1,9 @@
-"""Signal-state and "latest active anomalies" helpers.
+"""Signal-state and active-anomaly helpers for ``collect_metrics`` and dispatch.
 
-The pieces collect_metrics consults to decide which anomaly rows are still
-visible (i.e. show up as monitoring signals on the UI) live here.
-
-The classification RULE itself does not. It lives in
-``tripl.services.signals.monitoring_utils`` and is imported, because the same rule has to
-answer for the Anomalies page and for alert dispatch, and while it was two
-hand-maintained copies it drifted twice inside one PR — one fix widened
-only the display copy's freshness horizon, another only its recent branch
-— each time making the UI render a signal open while this path acted as though
-it were closed. This file used to justify the copies with "the worker must not
-import the async request-path services layer"; no such rule exists: the worker
-already imports ``tripl.services`` from a dozen sibling task modules, and
-``monitoring_utils`` itself needs only ``tripl.core``.
-
-What stays local is what is session- and model-bound and therefore cannot live
-in ``monitoring_utils``: ``_scan_config_freshness_inputs`` and ``_emission_lag``, which
-resolve this path's INPUTS to that shared rule.
+Signal classification itself lives in ``tripl.services.signals.monitoring_utils``
+so the Anomalies UI and worker stay in sync. This module keeps the session- and
+model-bound input loaders (``_scan_config_freshness_inputs``, ``_emission_lag``)
+and candidate queries.
 """
 
 from __future__ import annotations
@@ -80,15 +67,11 @@ def _scan_config_freshness_inputs(
     session: Session,
     scan_config_id: uuid.UUID,
 ) -> tuple[timedelta | None, timedelta | None]:
-    """The scan's interval and the project's configured open-signal window.
+    """Return ``(interval, recent_window)`` for a scan config in one query.
 
-    Both are needed together: the latest-scan horizon is
-    ``max(window, 3 × interval)``, so resolving the window without the interval
-    would drop the floor that keeps a long-interval (daily/weekly) scan's signal
-    open. ``None`` for either leaves ``classify_signal_state`` on its default.
-    One query per scan, never per signal. Only the display path resolves this —
-    non-demo alert candidates stay on the fixed 24h window (see
-    ``_get_latest_active_anomalies``).
+    Both are needed because the horizon is ``max(window, 3 * interval)``; ``None``
+    leaves ``classify_signal_state`` on its default. Display path only: non-demo
+    alert candidates use the fixed 24h window.
     """
     row = session.execute(
         select(ScanConfig.interval, ProjectAnomalySettings.recent_signal_window_hours)
@@ -108,13 +91,10 @@ def _scan_config_freshness_inputs(
 
 
 def _alert_recent_window(session: Session, project_id: uuid.UUID) -> timedelta | None:
-    """Open-signal window for alert dispatch; widens past 24h for demo projects only.
+    """Return the alert open-signal window; widens past 24h for demo projects only.
 
-    Real projects stay on the fixed 24-hour ``RECENT_SIGNAL_WINDOW`` so a
-    presentation override cannot silently close or widen alert state. Demo
-    projects configure a wider window (48h) so a build or history fill that
-    crosses 14:00 UTC still delivers alerts for the previous day's incident.
-    Never narrows below ``RECENT_SIGNAL_WINDOW``.
+    Real projects stay on ``RECENT_SIGNAL_WINDOW`` (24h) so display overrides
+    cannot alter alert state. Demo projects may widen past 24h (never narrow).
     """
     row = session.execute(
         select(Project.is_demo, ProjectAnomalySettings.recent_signal_window_hours)
@@ -133,25 +113,11 @@ def _alert_recent_window(session: Session, project_id: uuid.UUID) -> timedelta |
 
 
 def _emission_lag(interval: timedelta | None, settling_delay: timedelta) -> timedelta:
-    """How far behind the metric head the newest EMITTABLE anomaly can sit.
+    """Return how far behind the metric head the newest emittable anomaly sits.
 
-    ``detect_anomalies`` withholds the newest ``settling_buckets`` of the series
-    from emission (``anomaly_detector._emission_end``, wired at
-    ``tasks.py`` via ``load_settling_delay``), so a scope that is still
-    emitting into the freshest bucket carries its newest possible anomaly exactly
-    ``settling_buckets × interval`` behind that bucket. Comparing an anomaly
-    against the RAW metric head therefore asks for something the detector is
-    forbidden to produce: on the default 120-minute allowance and an hourly grid
-    that is two buckets, and the only scopes that could ever satisfy it were ones
-    that had gone SILENT, whose metric head stops advancing while the zero-filled
-    series keeps producing drops past it. That is visible in production: all 16
-    event-scope alert items ever delivered carry actual_count 0.0 (x15) or 1.0,
-    and 233 open signals were all state "recent", none "latest_scan".
-
-    Grid arithmetic, which reproduces ``_emission_end`` exactly for the
-    zero-filled count series every event scope runs on. A sparse fractional
-    series (``fill_gaps=False``) holds its emission head further back than the
-    grid says, so there this is a lower bound.
+    Mirrors ``anomaly_detector._emission_end`` (``settling_buckets * interval``)
+    for zero-filled count series so active scopes are not judged against withheld
+    head buckets. Acts as a lower bound for sparse ``fill_gaps=False`` series.
     """
     if interval is None:
         return timedelta(0)
@@ -162,17 +128,11 @@ def _latest_anomaly_per_scope(
     *criteria: ColumnElement[bool],
     join_event: bool = False,
 ) -> Select[MetricAnomaly]:
-    """The newest ``MetricAnomaly`` per ``(scope_type, scope_ref)`` among ``criteria``.
+    """Select the newest ``MetricAnomaly`` per ``(scope_type, scope_ref)`` in SQL.
 
-    Picked in SQL with ``ROW_NUMBER() OVER (PARTITION BY scope_type, scope_ref
-    ORDER BY bucket DESC)``: every caller only ever wanted each scope's latest
-    row, and loading every stored row to keep one per scope in Python grew with
-    the table — the metric-scope rows are never aged out at all.
-    ``join_event`` outer-joins ``Event`` so ``criteria`` may filter on it.
-
-    Rows a planned event expected (``planned_event_id`` set, F18) are never
-    candidates: every alert path reads its anomalies through here, so a planned
-    spike neither fires nor keeps a rule state open.
+    Uses ``ROW_NUMBER()`` to avoid loading full history into Python, and excludes
+    planned-event rows (``planned_event_id`` set) so expected spikes never alert
+    or hold rule state open. ``join_event`` outer-joins ``Event`` for filtering.
     """
     ranked = select(
         MetricAnomaly.id.label("anomaly_id"),
@@ -198,12 +158,10 @@ def _get_latest_metric_buckets(
     scan_config_id: uuid.UUID,
     scopes: Collection[tuple[str, str]],
 ) -> dict[tuple[str, str], datetime]:
-    """Newest stored bucket of each given ``(scope_type, scope_ref)`` of one scan.
+    """Return the newest stored bucket per ``(scope_type, scope_ref)`` for one scan.
 
-    One index descent per scope instead of an aggregate over the scan's whole
-    stored history. There is no time floor: a scope silent for months must keep
-    answering with its old head, or its running outage would classify as closed.
-    A scope with no stored bucket has no entry.
+    Uses per-scope index descents with no time floor so months-silent scopes keep
+    their head and running outages stay open. Scopes with no bucket are omitted.
     """
     latest_metrics: dict[tuple[str, str], datetime] = {}
     if (SCOPE_PROJECT_TOTAL, str(scan_config_id)) in scopes:
@@ -271,39 +229,13 @@ def _get_visible_signal_scope_keys(
     session: Session,
     scan_config_id: uuid.UUID,
 ) -> set[tuple[str, str]]:
-    """Open signals of ONE scan config, as the run summary's delta counts them.
+    """Return open signal keys for one scan config, used for run summary deltas.
 
-    ``tasks.collect_metrics`` takes this set before and after a run and reports
-    the difference as ``signals_added`` / ``signals_removed``. That answers "what
-    did THIS RUN change", which is deliberately a different question from "what
-    is open in the project" — the one the Anomalies page answers. Two
-    consequences, stated here so the next reader does not re-file them:
-
-    * catalog-``metric`` signals are project-global (NULL ``scan_config_id``) and
-      are never counted. A run belongs to one scan config, so folding a
-      project-wide metric signal in would re-report the same signal on every
-      scan's card in the project;
-    * an outage announced in an EARLIER run stays open on the Anomalies page
-      indefinitely — ``monitoring_utils._outage_is_still_running`` re-checks the
-      anchor against the series rather than ageing it out — while it leaves this
-      set once its bucket passes the freshness horizon. It is not new in this run
-      either way, so ``signals_added`` is unaffected; only ``signals_removed``
-      can name a scope the page still lists.
-
-      This is now the ONE place the two signal paths deliberately answer
-      differently: ``_get_latest_active_anomalies`` runs the re-check, because
-      closing an alert on a running outage is wrong, and this set does not,
-      because a run summary reporting "0 signals removed" for a run that removed
-      nothing is right. Passing the re-check's arguments here would make
-      ``signals_removed`` stop naming a scope whose signal the page still lists,
-      which is the opposite of what this docstring promises above. Pinned by
-      ``test_an_aged_ongoing_outage_leaves_the_run_delta_but_not_alerting``
-      so the next person to "unify" the two has to read this paragraph first.
-
-    Within its own scan's event scopes it classifies by exactly the page's rule,
-    interval floor included — literally the same function, since it calls
-    ``monitoring_utils.classify_signal_state`` with the same arguments the API
-    passes rather than a copy that has to be kept in step.
+    Excludes project-global ``metric`` signals (NULL ``scan_config_id``): every
+    scan's run would report them again. Omits the outage re-check on purpose, unlike
+    ``_get_latest_active_anomalies`` and the UI: a long outage leaves this set at the
+    freshness horizon, so ``signals_removed`` may count a scope the Anomalies page
+    still lists.
     """
     latest_anomalies: dict[tuple[str, str], MetricAnomaly] = {}
     for anomaly in session.execute(
@@ -400,41 +332,12 @@ def _get_latest_active_anomalies(
     # ANY scope of this config has stored — the same quantity
     # ``monitoring_utils.latest_bucket_by_scan`` computes for the display path.
     scan_latest_bucket = _scan_latest_bucket(session, config.id)
-    # Non-demo projects stay on the fixed 24h window so a presentation setting
-    # cannot close alert state and re-trigger alerts past cooldown; demos may
-    # widen past 24h (never narrow) via ``_alert_recent_window``.
-    #
-    # The outage re-check IS honoured, and used not to be. These scopes are
-    # exactly the population it is defined for — count-shaped and scan-backed —
-    # and an outage is announced once, at onset, and never re-emitted, so ageing
-    # that single row out closed the alert state of an incident that was still
-    # running. The Anomalies page, the badge, the list and the drilldown all kept
-    # rendering it open (they have run this re-check now), so at
-    # ``max(24h, 3 x interval)`` into a live outage the monitor read healthy while
-    # the page read down, and ``_release_incident_decisions`` cleared the operator's
-    # inbox acknowledgement mid-incident.
-    #
-    # In STEADY STATE this sends strictly fewer messages, not more: a collapsed
-    # outage anchor's bucket never advances, so the still-active branch
-    # (``dispatch``: ``anomaly.bucket > last_anomaly_bucket``) cannot re-fire, and
-    # staying open REMOVES the reactivation branch that a spurious close would
-    # otherwise have opened. There is one ONE-OFF exception, on the first
-    # dispatch run after this ships: a scope whose state had ALREADY wrongly
-    # closed re-enters as a candidate, takes the reactivation branch, and — if its
-    # ``last_notified_at`` is older than the rule's ``cooldown_minutes`` (default
-    # 1440) — sends once. That is one message per scope that is genuinely still
-    # down and whose monitor had gone quiet on it, and it does not repeat.
-    #
-    # The cap still holds: once the scan itself stops collecting,
-    # ``scan_latest_bucket`` goes stale, ``_outage_is_still_running`` returns
-    # False and the state closes exactly as before. So does the
-    # zero-baseline cap: an anchor whose ``expected_count`` is 0 describes a
-    # scope that was never expected to emit, so there is no outage to hold open
-    # and it ages out like any other row. This path must pass the
-    # expectation for the same reason it passes the other two — the display
-    # surfaces run the identical predicate, and an alert candidacy set derived
-    # from a different rule than the page is exactly the drift this module has
-    # already had to fix twice.
+    # Non-demo projects stay on the fixed 24h window; demos may widen via
+    # ``_alert_recent_window``. Pass actual/expected counts and
+    # ``scan_latest_bucket`` so the outage re-check keeps ongoing count-scope
+    # outages open past ``max(24h, 3 * interval)`` (matching the UI and
+    # preserving inbox acknowledgements). Closes automatically if the scan stops
+    # collecting or if ``expected_count == 0``.
     return {
         key: anomaly
         for key, anomaly in latest_anomalies.items()
@@ -458,34 +361,11 @@ def _get_active_metric_anomaly_candidates(
     *,
     confirmation_only: set[uuid.UUID] | None = None,
 ) -> dict[tuple[str, str], MetricAnomaly]:
-    """Latest active ``metric``-scope anomaly per MONITORED catalog metric.
+    """Return the latest active ``metric``-scope anomaly per monitored catalog metric.
 
-    Monitored is ``active`` AND ``anomaly_detection_enabled``
-    (``tripl.metric_monitoring``) — the same predicate detection scores on. This
-    pass used to require only the flag, which made it WIDER than its own
-    producer: an archived metric stops collecting but keeps its stored anomalies,
-    so its frozen last anomaly stayed on the settled head and remained a live
-    alert candidate — able to newly fire a Telegram/Slack message about a metric
-    the user had just archived — until the wall-clock horizon closed it up to
-    three weeks later on a weekly grid.
-
-    Catalog metric anomalies are project-global (NULL ``scan_config_id``), so —
-    unlike event scopes — they are not picked up by the config-partitioned
-    ``_get_latest_active_anomalies``. We load them here keyed by their metric
-    definition, classify against the settled head of the latest stored value
-    bucket, and keep only the ones whose newest anomaly is on the latest scan
-    (an open signal).
-
-    Each metric is measured on its OWN grid, so the settled head is computed per
-    metric: the same 120-minute allowance withholds two buckets of an hourly
-    metric and a whole bucket of a daily one.
-
-    That grid is the METRIC's, never the caller's. This pass runs once per scan
-    config while the anomalies it judges are project-global and share ONE
-    ``AlertRuleState`` row, so substituting ``config.interval`` for an
-    interval-less ``event_composition`` metric made the same metric a candidate
-    under one scan and not under another — the two dispatch runs then opened and
-    closed the same alert state in turn.
+    Filters via ``monitored_metric_criteria`` (excluding archived metrics) and
+    classifies each project-global metric on its own ``metric_grids`` interval
+    and settled head so multi-scan dispatches agree on shared ``AlertRuleState``.
     """
     metric_grids_by_ref = {
         str(metric_id): grid
@@ -527,13 +407,9 @@ def _get_active_metric_anomaly_candidates(
         scope_ref: scan_interval_to_timedelta(grid.interval)
         for scope_ref, grid in metric_grids_by_ref.items()
     }
-    # See _get_latest_active_anomalies: non-demo alert candidates stay on the
-    # fixed 24h window; demos may widen past 24h via ``_alert_recent_window``.
-    #
-    # No outage re-check here, unlike _get_latest_active_anomalies: a catalog
-    # metric has no scan to prove its collector is alive, and a fractional
-    # series' 0.0 is a value rather than silence, so passing the two arguments
-    # would pin a ratio metric's legitimate zero open forever and alert on it.
+    # Non-demo candidates stay on fixed 24h; demos may widen via
+    # ``_alert_recent_window``. Omit the outage re-check: catalog metrics lack a
+    # scan liveness probe, and 0.0 on fractional metrics is a value, not silence.
     return {
         (SCOPE_METRIC, scope_ref): anomaly
         for scope_ref, anomaly in latest_anomalies.items()
@@ -549,13 +425,11 @@ def _get_active_metric_anomaly_candidates(
 
 
 def live_candidate_rows(session: Session, config: ScanConfig) -> LiveRows:
-    """Which drift and regression rows ``config``'s dispatch may alert on now.
+    """Return live drift and regression row bounds for ``config``'s dispatch.
 
-    Distribution drift is judged on one bucket: without that every bucket ever
-    collected would re-enter the candidates on each dispatch. It is the newest
-    SETTLED one, not the newest collected: the head the warehouse is still filling
-    has a partial mix that can read "significant" and page on data the next run
-    corrects. Held back exactly as the volume detector holds its head.
+    Distribution drift checks only the newest settled bucket (held back by
+    ``_emission_lag`` like volume detection) so partial head buckets do not alert
+    and older buckets do not re-enter dispatch.
     """
     newest = select(sa_func.max(DistributionDrift.bucket)).where(
         DistributionDrift.scan_config_id == config.id
@@ -579,11 +453,8 @@ def _hours(delta: timedelta) -> float:
     return round(delta.total_seconds() / 3600, 1)
 
 
-# Freshness status -> the ``alert_drift_type`` value an alert item stores. The
-# enum carries prefixed members rather than the bare statuses so the shared
-# ``drift_type`` column stays unambiguous next to the drift families; writing
-# the raw ``"late"`` / ``"overdue"`` failed the Postgres enum on INSERT and took
-# the whole collection transaction with it (a known trap).
+# Map freshness statuses to prefixed ``AlertDriftType`` enum members. Writing
+# bare status strings violates the Postgres enum on delivery inserts.
 FRESHNESS_DRIFT_TYPES: dict[str, str] = {
     STATUS_LATE: AlertDriftType.source_late.value,
     STATUS_OVERDUE: AlertDriftType.source_overdue.value,
@@ -597,39 +468,12 @@ def _get_source_freshness_candidates(
     *,
     statuses: frozenset[str] = HOLDING_STATUSES,
 ) -> dict[tuple[str, str], DriftAlertCandidate]:
-    """One ``source_freshness`` candidate when this scan config is late or overdue.
+    """Build at most one ``source_freshness`` candidate when ``config`` is late or overdue.
 
-    Freshness is computed, never stored (``services.scans.source_freshness``), so this
-    reads the scan's ``last_event_at`` / ``last_collection_at`` and asks the one
-    pure helper for the verdict. At most ONE candidate per scan config, keyed
-    ``(source_freshness, <config id>)``: that is what makes one delay produce
-    one alert. The dispatch loop's AlertRuleState for this key stays active for
-    as long as the delay lasts, and ``bucket`` is the stale timestamp itself —
-    it does not advance while nothing new arrives, so the "newer bucket AND
-    cooldown elapsed" gate never re-sends the same delay. A trickle of late
-    data that moves ``last_event_at`` forward while the scan is still late may
-    re-send once the rule's cooldown has elapsed, which is the cooldown doing
-    its job. When the data catches up the candidate disappears, the state
-    closes, and the next delay is a new incident.
-
-    The shared drift columns carry the context: scan name -> ``drift_field``,
-    status -> ``drift_type`` (``source_late`` / ``source_overdue``, see
-    ``FRESHNESS_DRIFT_TYPES``), the rendered "newest event 7h ago (expected
-    within 3h)" clause -> ``sample_value``. ``actual_count`` / ``expected_count``
-    are the lag and the allowed lag in HOURS, so the generic item line reads
-    "actual=7, expected=3" and the digest counts the delay as a drop.
-
-    ``statuses`` narrows which verdicts produce a candidate. The per-run
-    dispatch keeps the default (both): right after a successful collection the
-    scan cannot be overdue, so in practice it emits ``late`` only. The periodic
-    sweep (``freshness_sweep.sweep_overdue_sources``) asks for ``overdue`` only,
-    since a scan that stopped running has no per-run dispatch to report it.
-    Both land on the same ``(source_freshness, <config id>)`` state key, so the
-    two paths never double one delay.
-
-    No in-UI replay twin: freshness has no history to replay (nothing records
-    what the lag WAS at a past instant), so ``simulate_rule`` never sees this
-    scope. See ``services.alerting.alerting_service.simulate_rule``.
+    Per-run dispatch accepts both statuses, ``freshness_sweep`` only ``overdue``;
+    both use the key ``(source_freshness, <config id>)`` and so share one rule state.
+    ``bucket`` is the stale timestamp, not ``now``: the send gate re-sends when the
+    bucket advances. ``simulate_rule`` skips this scope: past freshness is not stored.
     """
     reference = to_utc(now) if now is not None else datetime.now(UTC)
     settling = load_settling_delay(session, config.project_id)

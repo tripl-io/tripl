@@ -54,12 +54,10 @@ def _get_active_scan_job(session: Session, scan_config_id: uuid.UUID) -> ScanJob
 
 
 def _get_active_scan_jobs(session: Session, scan_config_id: uuid.UUID) -> list[ScanJob]:
-    """Return ALL pending/running jobs for a scan config, oldest first.
+    """Return all pending/running jobs for a scan config, oldest first.
 
-    The dispatcher must examine every active job, not just the newest: a stuck
-    old ``running`` job could otherwise be permanently shadowed by newer pending
-    rows and never reaped (the staleness check would only ever look at the fresh
-    one). Oldest-first ordering surfaces the genuinely stale job for reaping.
+    Do not limit this to one row: the dispatcher must check every active job, or a
+    stuck ``running`` job hides behind a newer ``pending`` one and is never reaped.
     """
     return list(
         session.execute(

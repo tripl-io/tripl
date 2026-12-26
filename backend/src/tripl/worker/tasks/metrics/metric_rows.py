@@ -45,18 +45,11 @@ type ScopeColumn = Literal["event_id", "event_type_id"]
 
 
 class _EventNameMemo:
-    """``event_plan.name_row`` over one statement's rows, each name built once.
+    """Memoize ``event_plan.name_row`` across a statement's rows by dimension cells.
 
-    A time-bucketed statement repeats every combination of its dimension
-    columns once per bucket (and per breakdown value), and the name is a
-    function of those columns alone: the leading fields a caller strips and the
-    trailing count never reach it. So the name is looked up by the row without
-    its count, plus the event type's column metadata.
-
-    A cell keys by its type and its text, not by its value: equal values are not
-    always the same name (``1`` and ``True``, ``Decimal("1.0")`` and
-    ``Decimal("1.00")`` compare equal and print differently), and every cell,
-    a list or a JSON object included, has a hashable text.
+    Keys on ``id(col_meta)`` plus each cell's type and text, without the count, which never
+    affects the name. Raw values would merge equal cells that print differently (``1`` and
+    ``True``, ``Decimal("1.0")`` and ``Decimal("1.00")``) and fail on lists and dicts.
     """
 
     def __init__(
@@ -106,13 +99,11 @@ def _is_supported_metric_breakdown_column(
     regular_cols: list[str],
     json_cols: Sequence[str] = (),
 ) -> bool:
-    """Whether ``column`` can be collected as a breakdown of this scan's rows.
+    """Return whether ``column`` can be collected as a breakdown of this scan's rows.
 
-    A scalar column must be one of the scan's regular columns. A property entry
-    (``<json_column>.<path>``, F23 #306) must name a path of one of its nested
-    columns, whose value the adapter extracts per row; an entry that breaks the
-    path grammar (only a row written before the save-time check could hold one)
-    is unsupported rather than an error.
+    Scalars must be in ``regular_cols`` (excluding event type and time columns);
+    property entries (``<json_column>.<path>``) must target ``json_cols`` and
+    match the path grammar (invalid legacy entries return ``False``).
     """
     if column in (config.event_type_column, config.time_column):
         return False
@@ -132,24 +123,11 @@ def _is_supported_configured_breakdown_column(
     regular_cols: list[str],
     json_cols: Sequence[str] = (),
 ) -> bool:
-    """The test for a column a USER listed in ``metric_breakdown_columns``.
+    """Validate a user-configured ``metric_breakdown_columns`` entry.
 
-    One exclusion on top of the base test: ``app_version_column``. Versions are
-    already collected on their own path (``_collect_app_version_breakdown_rows``)
-    into the same table with the same row shape, so collecting them here as well
-    writes the SAME (scope, bucket, column, value, is_other) key twice inside one
-    multi-row ON CONFLICT DO UPDATE — a cardinality violation on Postgres — and
-    adds a generic ``('app_version', 'Other', True)`` row the version path never
-    writes and never deletes, which then double-counts in the version series.
-
-    ``platform_column`` is deliberately NOT excluded. It is added scan-wide below
-    and deduped through ``scan_breakdown_column_set``, so an event listing it
-    takes the scan-wide branch and can only ever produce one key — and the demo
-    project ships an event that lists it.
-
-    The base test stays as it is: ``_collect_app_version_breakdown_rows`` guards
-    itself with it, so tightening that one instead would silently delete every
-    app-version series.
+    Excludes ``app_version_column`` (collected separately; duplicating it causes
+    Postgres ``ON CONFLICT`` collisions and spurious ``Other`` rows). Allows
+    ``platform_column``; keep the base test unchanged for app-version collection.
     """
     return (
         _is_supported_metric_breakdown_column(
@@ -178,12 +156,10 @@ def _is_supported_distribution_drift_field(
 
 
 def _within_property_cap(field: str, selected: Collection[str]) -> bool:
-    """Whether one more field keeps a query within ``MAX_PROPERTY_FIELDS`` properties.
+    """Return whether adding ``field`` stays within ``MAX_PROPERTY_FIELDS`` JSON properties.
 
-    The save schema holds each list to the cap; this holds the collection
-    query to it too, because the breakdown query unions the scan's list with
-    every event's, and each property parses the JSON document per row. A
-    scalar column, or a property already selected, is always within it.
+    Enforces the cap across the union of scan- and event-level lists because
+    each property parses JSON per row. Scalars and already-selected fields pass.
     """
     if not is_property_field(field) or field in selected:
         return True
@@ -245,36 +221,11 @@ def _upsert_shadow_event_candidates(
     rows: list[dict[str, object]],
     accumulate_names: Collection[str] = frozenset(),
 ) -> None:
-    """Insert-or-refresh shadow candidates.
+    """Upsert shadow candidates, keeping user resolutions and newer windows intact.
 
-    On conflict only the observation columns move: ``last_seen_at`` never
-    rewinds and ``first_seen_at`` only moves back: a window older than the
-    stored ones (the demo's history fill walks newest first, and any replay of
-    older history) holds an earlier first sighting, which an insert-only
-    column would lose. ``status`` and the resolution columns are user-owned and
-    left untouched so an accepted or dismissed candidate is not resurrected by
-    the collector.
-
-    ``observed_count`` and ``sample_properties`` are the newest window's: an
-    incoming window replaces them only when it reaches at least as late as the
-    stored one (``last_seen_at``), so an older window refreshes nothing but
-    ``first_seen_at``. The newest-first history fill ends on its OLDEST window,
-    and the inbox, ordered by ``observed_count``, would otherwise rank names by
-    a month-old day instead of the latest one.
-
-    ``event_type_id`` moves only while the candidate is still ``new``, and only
-    with a window at least as new: it is the type Accept pre-fills, and once a
-    human has resolved the candidate it is the type that resolution was made
-    under — a later window in which another type carries more of the name must
-    not rewrite the record of it.
-
-    A name in ``accumulate_names`` was already written by an earlier chunk of
-    the SAME collection run, so its count is added to rather than replaced: one
-    run's window is the unit ``observed_count`` describes, and a chunked replay
-    would otherwise report only its last chunk. The same newer-window guard
-    applies: a run's chunks walk forward, so a chunk of the run that wrote the
-    row is never older than it, while a chunk of an older window must not add
-    onto a newer window's count its first chunk already left in place.
+    ``first_seen_at`` moves back only, ``last_seen_at`` forward, and ``status`` stays untouched.
+    Windows at or past ``last_seen_at`` update ``sample_properties``, ``event_type_id`` (only
+    while ``new``), and ``observed_count`` (adding for ``accumulate_names`` across chunks).
     """
     batches = (
         ([row for row in rows if row["event_name"] not in accumulate_names], False),
@@ -331,14 +282,10 @@ def _delete_distribution_drifts_rows(
     scan_config_id: uuid.UUID,
     keys: Sequence[tuple[uuid.UUID | None, datetime, str]],
 ) -> int:
-    """Delete the produced drift rows for a replayed chunk.
+    """Delete produced drift rows for a replayed chunk.
 
-    ``event_type_id`` is NULL on the scan-wide row the producer emits for every
-    (field, bucket). A row-value ``IN`` whose component is NULL compares as
-    unknown rather than true, so those keys matched nothing and every replay of
-    an already-collected window appended another duplicate scan-wide row. The
-    scan-wide keys therefore need an explicit ``IS NULL`` predicate instead of
-    being folded into the tuple.
+    Splits NULL ``event_type_id`` (scan-wide) keys out with explicit ``IS NULL``
+    because tuple ``IN`` comparisons containing NULL evaluate to unknown.
     """
     scoped_keys = [key for key in keys if key[0] is not None]
     scan_wide_keys = [
@@ -601,15 +548,10 @@ def _collect_app_version_breakdown_rows(
     et_by_name: dict[str, EventType],
     event_names: _EventNameMemo | None = None,
 ) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
-    """Derive app-version breakdowns from the primary bucketed metric rows.
+    """Derive app-version breakdowns from primary ``get_time_bucketed_counts`` rows.
 
-    ``get_time_bucketed_counts`` already groups by every regular column,
-    including ``app_version_column`` when configured. A separate warehouse
-    GROUPING SETS query for one version dimension would therefore rescan the
-    same source rows at the same granularity.
-
-    ``event_names`` is the memo the caller named those same rows with, so each
-    name is built once for both passes.
+    Primary rows already group by every regular column (including
+    ``app_version_column``), avoiding a second warehouse scan. Reuses ``event_names``.
     """
     version_column = config.app_version_column
     if not version_column:
@@ -701,16 +643,11 @@ def _build_app_version_breakdown_rows(
     event_counts: dict[tuple[uuid.UUID, uuid.UUID, datetime, str], int],
     type_counts: dict[tuple[uuid.UUID, uuid.UUID, datetime, str], int],
 ) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
-    """Persist one ``is_other=False`` breakdown row per (scope, bucket, version).
+    """Persist one ``is_other=False`` breakdown row per ``(scope, bucket, version)``.
 
-    Every distinct version is stored verbatim — no "Other" rollup here. SemVer
-    latest-N retention and the "Other" rollup are applied at READ time
-    (``metrics_service.get_app_version_series``) over the full requested window.
-    Collapsing per chunk at write time made a version flip between its own
-    series and "Other" across chunk boundaries (e.g. a transient newer release
-    bumping a high-volume older one out of the kept set), producing
-    chunk-size-dependent timelines — most visible on replay (many sub-windows)
-    versus regular collection (a single small window).
+    Stores every distinct version verbatim; SemVer latest-N retention and
+    "Other" rollup happen at read time (``metrics_service.get_app_version_series``)
+    so timelines do not depend on chunk boundaries.
     """
     event_rows: list[dict[str, object]] = [
         {
@@ -813,13 +750,9 @@ def _collect_distribution_drift_rows(
     window_from = to_utc(time_from)
     window_to = to_utc(time_to)
 
-    # Pre-grouped by scope and then by bucket, NOT flat. The analysis below needs
-    # one bucket's values and its handful of predecessors at a time; against a
-    # flat dict that is a full rescan per (scope, bucket) pair, and the fetch is
-    # bounded only by metrics_row_limit (100k rows, two scopes each), so a chunk
-    # spent minutes of pure-Python dict iteration inside one worker task.
-    # ``grouped[scope].keys()`` is exactly the set of buckets
-    # the scope has data for, so no parallel bucket index is needed.
+    # Pre-group by ``(event_type_id, field_name)`` then ``bucket`` so baseline
+    # lookups walk only predecessor keys instead of rescanning a flat dict up
+    # to ``metrics_row_limit`` rows.
     grouped: dict[tuple[uuid.UUID | None, str], dict[datetime, dict[str, int]]] = {}
     et_col_idx = group_column_index(config, reg_index)
 
@@ -879,17 +812,11 @@ def _collect_distribution_drift_rows(
 
             baseline_from = bucket - interval_delta * baseline_window_buckets
             baseline_counts: dict[str, int] = {}
-            # ``min_history_buckets`` counts DISTINCT populated buckets, not rows
-            # and not values: one dense bucket must not satisfy a seven-bucket
-            # history requirement. Every key of ``by_bucket`` holds at least one
-            # value, so counting the keys walked is the same number the old set
-            # of seen buckets carried.
+            # Count distinct populated buckets (not rows or values) against
+            # ``min_history_buckets``.
             baseline_bucket_count = 0
-            # ``ordered_buckets`` ascends, so the predecessors of ``bucket`` are
-            # exactly ``ordered_buckets[:index]`` — the old condition was
-            # ``baseline_from <= row_bucket < bucket``, half-open on both ends.
-            # Walking them backwards lets the window end the scan instead of the
-            # dict ending it.
+            # Walk ``ordered_buckets[:index]`` backwards over half-open
+            # ``[baseline_from, bucket)`` and stop once below ``baseline_from``.
             for prior_bucket in reversed(ordered_buckets[:index]):
                 if prior_bucket < baseline_from:
                     break
@@ -927,19 +854,11 @@ def _collect_distribution_drift_rows(
 
 
 def _drop_non_finite_values(rows: list[dict[str, object]], *, kind: str) -> list[dict[str, object]]:
-    """Drop rows whose ``value`` is NaN or ±infinity, logging the count.
+    """Drop rows whose ``value`` is NaN or ±infinity and log the count.
 
-    A user SELECT can hand back either — ``0.0/0.0``, ``log(0)``, an overflowing
-    ``sum`` — and ``float()`` accepts both. Postgres stores them in a ``double
-    precision`` column verbatim; SQLite rewrites NaN to NULL and keeps inf. Once
-    stored they poison every consumer downstream: a mean, a stddev, an anomaly
-    band and a JSON response all go NaN, and the anomaly detector's thresholds
-    stop comparing true.
-
-    DROPPED rather than clamped or zeroed. The surrounding window-delete has
-    already cleared the bucket, so it reads as ABSENT — the same outcome as a
-    divide-by-zero bucket, which is honest: the warehouse did not answer with a
-    number. Writing 0 would draw a dive that never happened.
+    Dropped (not zeroed) after the window delete so non-finite warehouse results
+    leave the bucket absent instead of poisoning downstream stats or drawing a
+    false drop.
     """
     finite = [row for row in rows if _is_finite_value(row.get("value"))]
     dropped = len(rows) - len(finite)
@@ -949,14 +868,10 @@ def _drop_non_finite_values(rows: list[dict[str, object]], *, kind: str) -> list
 
 
 def _is_finite_value(value: object) -> bool:
-    """Whether this row survives the non-finite filter — NOT "is a valid float".
+    """Return ``False`` only for NaN or ±infinity numbers.
 
-    False for exactly one thing: a number that is NaN or ±infinity. A ``str``,
-    a ``None`` or a ``bool`` is passed through as True even though the Float
-    column cannot carry it, because rejecting it here would swallow a type
-    error the DB reports precisely (see the body comment). Naming this
-    "is a real number the Float column can carry" would invert that at the call
-    site, which reads ``if _is_finite_value(row.get("value"))``.
+    Passes non-numeric values (``str``, ``None``, ``bool``) through as ``True``
+    so the DB raises the real type error instead of silently dropping the row.
     """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         # Not a number at all: leave it to the DB, which owns that error.
@@ -969,16 +884,11 @@ def _upsert_metric_values_rows(
     *,
     rows: list[dict[str, object]],
 ) -> int:
-    """Insert-or-refresh MetricValue rows keyed by (definition, config, bucket).
+    """Upsert ``MetricValue`` rows on ``(definition, config, bucket)``, updating ``value``.
 
-    On conflict only ``value`` moves, so re-collecting a window overwrites stale
-    values without creating duplicates. Non-finite values are dropped first —
-    see :func:`_drop_non_finite_values`.
-
-    Returns how many rows were actually written, which is ``len(rows)`` MINUS
-    whatever that filter removed. Callers accumulate this instead of the length
-    of the list they passed in: a collection whose warehouse answered one bucket
-    with ``0.0/0.0`` would otherwise report a value it did not store.
+    Drops non-finite rows first (:func:`_drop_non_finite_values`) and returns
+    the count actually written. Splits NULL ``scan_config_id`` catalog rows onto
+    their partial unique index.
     """
     rows = _drop_non_finite_values(rows, kind="metric value")
     # Catalog rows carry a NULL scan_config_id, which a UNIQUE constraint treats
@@ -1006,14 +916,10 @@ def _upsert_metric_value_breakdown_rows(
     *,
     rows: list[dict[str, object]],
 ) -> int:
-    """Insert-or-refresh catalog (NULL ``scan_config_id``) MetricValueBreakdown rows.
+    """Upsert catalog (NULL ``scan_config_id``) ``MetricValueBreakdown`` rows.
 
-    Keyed by (definition, bucket, breakdown_column, breakdown_value, is_other); on
-    conflict only ``value`` moves. Non-finite values are dropped first — see
-    :func:`_drop_non_finite_values`.
-
-    Returns the number of rows actually written, for the same reason as
-    :func:`_upsert_metric_values_rows`.
+    Updates ``value`` on conflict on the partial unique index, drops non-finite
+    rows first (:func:`_drop_non_finite_values`), and returns rows written.
     """
     rows = _drop_non_finite_values(rows, kind="metric breakdown")
     upsert(

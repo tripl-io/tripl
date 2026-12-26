@@ -58,29 +58,21 @@ _SNAPSHOT_JOB_SCAN_LIMIT = 5
 
 
 def _field_template(values: list[str]) -> str | None:
-    """Return an existing variable template for high-cardinality replay fields.
+    """Return the single variable template in ``values`` for high-cardinality replay fields.
 
-    Replay does not run cardinality analysis, but generated events persist the
-    template values that analysis produced earlier. Reusing those templates lets
-    no-format scans still match rows such as ``user_id=123`` to catalog events
-    named with ``user_id=${user_id}``.
+    Reuses templates persisted by earlier cardinality analysis so no-format scans
+    match literal rows to templated catalog events without re-analyzing cardinality.
     """
     templates = sorted({value for value in values if _VARIABLE_TEMPLATE_PATTERN.search(value)})
     return templates[0] if len(templates) == 1 else None
 
 
 def _warehouse_token_candidates(token: str, variable_index: VariableIndex) -> list[str]:
-    """Strings that might name where ``${token}``'s value lives, best first.
+    """Return candidate warehouse paths for ``${token}``, most authoritative first.
 
-    The token itself leads: a field value still carrying a raw ``${column.path}``
-    needs no lookup at all, and that population is the one replay has always been
-    able to sample. Everything after it comes from the variable the token
-    resolves to — ``source_name``, then bindings, then the display name — because
-    a token is a LABEL, not an address. Since the scan began shortening
-    scan-created names (``property.Aalter`` -> ``aalter``, identity kept on
-    ``source_name``), the two answers differ for almost every variable, and
-    reading the label as an address is why a shortened variable could never be
-    sampled.
+    Starts with ``token`` itself, then falls back to the resolved variable's
+    ``source_name``, bindings, and display name because shortened variable names
+    differ from their warehouse paths.
     """
     variable = variable_index.resolve(token)
     if variable is None:
@@ -89,29 +81,17 @@ def _warehouse_token_candidates(token: str, variable_index: VariableIndex) -> li
     return [token, *(other for other in source_tokens if other != token)]
 
 
-# How many JSON paths replay is willing to let one column carry. Each path
-# becomes its own extract expression in the bucketed-counts SELECT and its own
-# cell in every row that comes back, so the map's width is a warehouse cost paid
-# once per row of the whole replay window.
-#
-# The augmentation below used to be bounded by accident: only a field value
-# still holding a raw ``${column.path}`` could contribute, and after names were
-# shortened almost none did. Resolving tokens through the variable index removes
-# that accident — on the project this was measured against, a single JSON column
-# backs over a thousand derived variables — so the bound has to be stated
-# instead of assumed. Paths the scan config asked for are counted but never
-# dropped: the cap only ever refuses a NEW path.
+# Cap replay JSON paths per column: each path adds a SELECT extract and row cell
+# across the replay window. Paths configured on the scan count toward the limit
+# but are never dropped; only newly augmented paths are refused.
 _MAX_REPLAY_JSON_PATHS_PER_COLUMN = 200
 
 
 class _ReplayJsonPathMap:
-    """The one gate a JSON path passes through on its way into replay's map.
+    """Validate, deduplicate, and cap JSON paths added to replay's query map.
 
-    Validation lives here rather than at the call site because these strings are
-    interpolated into the adapter's JSON-path expression and the candidates now
-    reaching it include ``bindings`` — user-editable text — not just tokens the
-    scan itself wrote. Dedup and the per-column cap sit in the same place for the
-    same reason: one object to reason about what the map can end up containing.
+    Validation is required here because resolved ``bindings`` include
+    user-editable text that is interpolated into adapter JSON-path expressions.
     """
 
     def __init__(self, base: dict[str, list[str]], *, json_columns: list[str]) -> None:
@@ -151,13 +131,11 @@ def _augment_json_value_paths_for_replay_tokens(
     replay_events: list[Event],
     variable_index: VariableIndex,
 ) -> dict[str, list[str]]:
-    """Greedy replay mode: include JSON paths referenced by ${token} tokens.
+    """Add JSON paths referenced by ``${token}`` templates to replay's path map.
 
-    This lets replay collect concrete values for JSON-bound variables even if the
-    scan config's json_value_paths does not list those paths explicitly. Each
-    token is resolved to its variable's warehouse home first (see
-    ``_warehouse_token_candidates``); only the first candidate that lands is
-    admitted, so a variable widens the query by one path, not by one per binding.
+    Resolves each token via ``_warehouse_token_candidates`` and admits only the
+    first valid path per variable so replay samples JSON-bound variables without
+    widening the query once per binding.
     """
     if not json_columns or not replay_events:
         return json_value_path_map
@@ -168,18 +146,17 @@ def _augment_json_value_paths_for_replay_tokens(
             for token in _VARIABLE_NAME_PATTERN.findall(field_value.value):
                 variable = variable_index.resolve(token)
                 if variable is not None and is_object_property(variable):
-                    # An object property (F23.4e): extracting it would make a
-                    # whole object a grouping key of every replay row. Its
-                    # values come from the sampler's whole objects instead.
+                    # Skip object properties: extracting one would make a whole
+                    # object a grouping key per replay row. Their values come
+                    # from the sampler's whole objects instead.
                     continue
                 for candidate in _warehouse_token_candidates(token, variable_index):
                     if path_map.admit(candidate):
                         break
 
     for column in sorted(path_map.capped_columns):
-        # The operator-facing half of the cap: without this, a project past it
-        # sees the same "no observed values" symptom this ticket started from,
-        # with nothing in the log to distinguish it from a resolution failure.
+        # Log when the cap is hit so missing sample values are distinguishable
+        # from resolution failures.
         logger.warning(
             "Replay JSON path cap reached for column %r (%s paths); "
             "variables beyond it collect no sample values this run",
@@ -206,16 +183,10 @@ def _build_variable_lookup(
     project_id: uuid.UUID,
     branch_id: uuid.UUID | None,
 ) -> VariableIndex:
-    """Everything replay may have to resolve a ``${token}`` back to.
+    """Build the replay ``VariableIndex`` (called by ``catalog_sync``).
 
-    Delegating to ``build_variable_index`` instead of keeping a name-keyed dict
-    is strictly wider in the one direction that matters: the scan writes a
-    shortened display name and keeps the raw path on ``source_name``/
-    ``bindings``, so a name-only lookup could only answer for the tokens the
-    scan has stopped writing. The index also adopts a hand-authored
-    ``${variant}`` through the binding its author attached to it, which the dict
-    never could. Kept as a named step of the replay path — ``catalog_sync``
-    calls it — even though the body is now one delegation.
+    Resolves tokens across shortened display names, ``source_name``, and
+    user-authored ``bindings``.
     """
     return build_variable_index(session, project_id=project_id, branch_id=branch_id)
 
@@ -227,28 +198,11 @@ def _row_value_for_variable(
     reg_index: dict[str, int],
     json_value_index: dict[str, int],
 ) -> tuple[str, str] | None:
-    """Locate this variable's value in one warehouse row: (source token, value).
+    """Locate ``(source_token, value)`` for ``variable`` in ``data_row``.
 
-    Walks the variable's source tokens most-authoritative first and takes the
-    first that ADDRESSES a cell in this row — ``source_name``, then a binding,
-    then the display name. Addressing, not "has a value", is the test for a
-    regular column: an existing column that is NULL in this row is a real
-    observation (recorded as ``""``, as it always was), and treating it as a miss
-    would let a stale binding answer for a column that is present and empty. A
-    JSON extract does not get that benefit because a null extract and an absent
-    path are indistinguishable at this point, so it falls through to the next
-    candidate.
-
-    A binding therefore only ever answers when ``source_name`` cannot, which is
-    what makes a binding that points at a different column safe: it is a
-    fallback address, not a competing one.
-
-    A JSON extract arrives as JSON text (``'"search"'`` — Postgres casts the
-    extract with ``::text``, ClickHouse wraps it in ``toJSONString``), so it is
-    rendered through ``format_json_path_value``, the same rendering the breakdown
-    rows and the replay JSON sampler give the very same cell. Kept as raw text,
-    the one value landed in a context twice: ``search`` from the sampler and
-    ``"search"`` from this walk.
+    A regular column that is present ends the walk even when NULL (stored as ``""``): a stale
+    binding must not answer for it. A NULL JSON extract falls through: it looks like an absent path.
+    Others are formatted as in the JSON sampler, so that one value is not stored twice.
     """
     for token in VariableIndex.source_tokens_of(variable):
         reg_idx = reg_index.get(token)
@@ -284,19 +238,9 @@ def _accumulate_replay_variable_samples(
             # Two questions, two lookups: the index answers which variable this
             # token MEANS, the row walk answers where that variable LIVES.
             variable = variable_index.resolve(token)
-            # Excluding a variable FREEZES its observed values; it no longer
-            # deletes them (``variable_service.update_variable`` sets the flag
-            # and purges nothing). So the rows this sampler would reach are the
-            # ones the popover badges "Excluded" and presents as a finished
-            # reading — a low context there still promises "All values" — and
-            # what these entries feed, ``_merge_replay_variable_samples``, grows
-            # exactly that: it unions new values in and raises
-            # ``observed_count``. Sampling an excluded variable would
-            # therefore keep enlarging a surface the UI calls frozen, after the
-            # operator asked scanning to stop. The scan path asks the same flag
-            # in ``record_variable_contexts`` and the JSON-path sampler asks it
-            # in ``_unfilled_json_path_candidates``; replay is the third door
-            # and was the one left open.
+            # Excluded variables freeze observed values without purging them;
+            # skip sampling here (matching ``record_variable_contexts`` and
+            # ``_unfilled_json_path_candidates``) so replay does not grow them.
             if variable is None or variable.excluded_from_scans:
                 continue
 
@@ -405,12 +349,10 @@ def _sampled_values_for_variable(
     variable: Variable,
     values_by_token: dict[str, list[str]],
 ) -> tuple[str, list[str]] | None:
-    """First of this variable's source tokens the sampler found values for.
+    """Return ``(source_token, values)`` for the first token in ``values_by_token``.
 
-    The ``json_path_samples`` twin of ``_row_value_for_variable``: same
-    most-authoritative-first walk, a different table to look in. Kept separate
-    rather than generalized — folding two lookups this small into one shape
-    would hide which of them the caller is actually asking about.
+    Walks ``VariableIndex.source_tokens_of`` in priority order (the JSON-sampler
+    counterpart to ``_row_value_for_variable``).
     """
     for token in VariableIndex.source_tokens_of(variable):
         values = values_by_token.get(token)
@@ -426,13 +368,10 @@ def _accumulate_replay_json_samples_from_events(
     json_path_samples: dict[str, dict[str, list[object]]],
     variable_index: VariableIndex,
 ) -> None:
-    """Sample from paths the warehouse volunteered, without a second query.
+    """Attribute ``get_json_path_samples`` results to variables without re-querying.
 
-    The cheaper of the two replay sampling routes: ``get_json_path_samples``
-    already walked the JSON columns, so this only has to attribute what came
-    back. It is keyed by warehouse address for the same reason
-    ``_accumulate_replay_variable_samples`` is, and was broken for the same
-    reason — a shortened token never matched a ``column.path`` key.
+    Resolves each ``${token}`` via ``variable_index`` to its ``column.path``
+    warehouse address so shortened variable names match sampled paths.
     """
     if not json_path_samples:
         return
@@ -489,13 +428,9 @@ def _accumulate_replay_json_samples_from_events(
 class ReplayGenerationResult(GenerationResult):
     """The live catalog of one event type, plus other ways to name its rows.
 
-    A column's cardinality verdict changes between scans, so one catalog can
-    hold events named under several ``col_meta`` versions. ``col_meta`` is tried
-    first, then each fallback, and the first name the catalog knows wins.
-
-    ``produced_by_scan`` is False for an event type of a grouped replay that the
-    scan has no record of producing. Its rows still match, but its events must
-    not shape what the replay queries or samples: they may belong to other scans.
+    ``col_meta`` is tried first, then each fallback in order: the first name the catalog knows wins.
+    ``produced_by_scan`` is False for a grouped type this scan is not known to produce. Its rows
+    match, but its events may belong to other scans and must not shape replay queries or samples.
     """
 
     fallback_col_meta: list[dict[str, dict[str, object]]] = field(default_factory=list)
@@ -534,18 +469,12 @@ def _load_generation_snapshot(
     config: ScanConfig,
 ) -> dict[str, object]:
     """The newest manual scan's snapshot, or ``{}`` when no scan recorded one."""
-    # Only ``run_scan`` writes ``generation_snapshot``; collections, replays and
-    # event-group applies complete jobs on the same config without it, so the
-    # filter is on the key and not on the newest completed job.
-    #
-    # ``.as_string()`` is load-bearing and must not be "simplified" to bare
-    # indexed access: ``result_summary`` is ``sa.JSON``, not JSONB, so ``has_key``
-    # is unavailable, and ``result_summary["generation_snapshot"]`` compiles to
-    # ``JSON_QUOTE(JSON_EXTRACT(...))`` on SQLite — where ``json_quote(NULL)`` is
-    # the TEXT ``'null'``, so the predicate is true for every row and the whole
-    # filter a no-op under the test database. ``.as_string()`` gives ``->>`` on
-    # Postgres and bare ``JSON_EXTRACT`` on SQLite; both are SQL NULL when the key
-    # is absent. ``nullslast()`` because Postgres orders DESC NULLS FIRST.
+    # Filter on ``generation_snapshot`` because only ``run_scan`` writes it.
+    # Keep ``.as_string()``: ``result_summary`` is ``sa.JSON`` (not JSONB), and
+    # bare subscript compiles to ``JSON_QUOTE(JSON_EXTRACT(...))`` on SQLite
+    # where ``json_quote(NULL)`` is ``'null'`` (always non-null). ``.as_string()``
+    # emits ``->>`` on Postgres and ``JSON_EXTRACT`` on SQLite; ``nullslast()``
+    # avoids Postgres ``DESC NULLS FIRST``.
     summaries = (
         session.execute(
             select(ScanJob.result_summary)
@@ -691,14 +620,9 @@ def _load_existing_generation_results(
     """
     snapshot = _load_generation_snapshot(session, config=config)
     if scan_group_column(config) is not None:
-        # Branch-scoped, like catalog_sync's own lookup. A working branch
-        # deep-copies event types under the SAME names, so an unscoped query
-        # feeding a name-keyed dict lets the branch copy win: the main-plan
-        # series then stops at the last write and the detector reads it as
-        # "dropped to zero", while a bucket holding rows from both branches
-        # double-counts. Documented at length on
-        # ``tasks.main_plan_event_types_by_name``; the replay path was the one
-        # place still missing it.
+        # Scope to the main branch (matching ``tasks.main_plan_event_types_by_name``):
+        # working branches deep-copy event types under identical names, so an
+        # unscoped dict lets branch copies shadow main series or double-count.
         plan_branch = main_branch_id(session, config.project_id)
         event_types = (
             session.execute(

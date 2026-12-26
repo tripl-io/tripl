@@ -63,48 +63,25 @@ from tripl.services.signals.anomaly_attribution_service import has_breakdown_col
 from tripl.services.signals.planned_event_service import retag_planned_anomalies
 from tripl.worker.tasks.metrics.coverage import covered_buckets_from_scan_jobs
 
-# Fractional (ratio/average/sql) catalog metrics drop the count-shaped
-# ``min_expected_count`` gate so sub-unit ratio movements survive.
-# We keep a tiny POSITIVE floor rather than a blanket 0 so a genuinely
-# empty/flatlined-at-zero fractional series can't manufacture multi-sigma
-# anomalies from pure noise — the detector widens the stddev floor, this
-# preserves the volume guard.
-#
-# On a series that actually carries negative values the detector reads this as a
-# floor on |expected| (``anomaly_detector._clears_volume_gate``): a ratio
-# flatlined at 0 is still gated, while a level sitting at -100 is scored exactly
-# like one at +100 instead of being rejected for its sign.
+# Tiny positive floor on ``|expected|`` (``anomaly_detector._clears_volume_gate``)
+# for fractional (ratio/average/sql) catalog metrics: drops the count-shaped
+# volume gate so sub-unit and signed levels score normally while keeping
+# flatlined-at-zero series gated.
 _FRACTIONAL_MIN_EXPECTED_COUNT = 1e-6
-# Anomaly re-evaluation always sweeps at least this many trailing buckets, even
-# on an incremental run that only collected the newest one or two. A backfilled
-# or re-collected bucket inside this window then gets its flag cleared/updated on
-# the next run instead of being frozen at whatever the first pass decided.
-# Replays over a wider explicit window keep that wider window.
-#
-# The count is in buckets OF THE SERIES BEING SCORED, which is why it lives here
-# rather than in the scan orchestrator: catalog metrics carry their own grid.
-# Multiplying it by the scan config's 1h delta gave a 1d metric a 30-HOUR
-# window — one candidate bucket, which the settling allowance then withheld, so
-# the metric could never emit. A 1d series with a 25-day collapse scored 264
-# anomalies on its own grid and 0 on the 1h scan grid.
+# Minimum trailing buckets re-evaluated per run so re-collected buckets refresh
+# their flags (wider explicit replay windows stay wider). Measured in buckets of
+# the series being scored: each catalog metric uses its own interval grid.
 ANOMALY_TRAILING_REEVAL_BUCKETS = 30
 # Default ingestion-settling allowance for the recalculation entrypoints: none.
 # The scan orchestrator owns the policy and passes its own allowance (see
 # ``source_freshness.load_settling_delay``); callers that hand in an explicit,
-# already-settled window (replays, tests, conformance harnesses) get the
-# historical behavior of scoring every bucket they asked for.
+# already-settled window (replays, tests, conformance harnesses) get every
+# bucket they asked for scored.
 NO_INGESTION_SETTLING = timedelta(0)
-# ``ScanJob.created_at`` is only an approximation of the window the job went on
-# to record: a job that sat queued stamps a created_at earlier than the window it
-# eventually wrote. One day of slack absorbs that, so a coverage horizon can be
-# used as a ``created_at`` floor without dropping a job whose window reaches back
-# past it. BOTH callers of ``covered_buckets_from_scan_jobs`` apply it — the
-# running scan's horizon in ``coverage_history_start`` and the per-metric horizon
-# in ``_metric_covered_buckets`` — because a job dropped from either read costs
-# the same thing: every genuinely-zero bucket it covered is EXCLUDED from the
-# series rather than zero-filled. It lives up here with the other module
-# constants because the per-metric caller is defined well above the horizon
-# helper.
+# Every caller of ``covered_buckets_from_scan_jobs`` must subtract this slack from
+# the ``history_from`` it passes: that function filters on ``ScanJob.created_at``,
+# and a queued job can be created earlier than the window it records. Without the
+# slack such a job is dropped and its zero buckets leave the baseline.
 COVERAGE_HORIZON_SLACK = timedelta(days=1)
 # Namespace of the per-project anomaly lock, so its keys cannot collide with the
 # catalog writers' lock, which uses the same two-key form.
@@ -114,31 +91,12 @@ _ANOMALY_LOCK_NAMESPACE = 0x74726C61
 _SERIES_BATCH = 50
 
 
-# ── the subsystem's ONE bucket convention ────────────────────────────────────
-# Every bucket compared, hashed or set-tested inside detection is TZ-AWARE UTC.
-# It is a real decision, not an accident of the first value that arrived:
-#
-#  * ``core.bucketing`` already declares it for the whole pipeline ("a naive
-#    datetime is ASSUMED to be UTC"), and
-#    ``core.metrics.composition.normalize_series`` already enforces it at the
-#    other junction where two series meet;
-#  * PostgreSQL — what production runs on — hands back aware values from every
-#    ``timestamptz`` bucket column, so aware is the majority convention already;
-#  * the alternative (strip to naive) would have to UNDO a correct annotation on
-#    the production backend and would still leave ``datetime.now(UTC)`` and every
-#    parsed ``result_summary`` bound to convert at each use.
-#
-# Naive values still ENTER, from two places and two only: a bucket column read on
-# a backend without timezone support (SQLite, in tests), and a window handed in by
-# a caller. Both are stamped at the boundary — the loaders below, the entrypoints
-# below that, and ``coverage.covered_buckets_from_scan_jobs`` — so nothing
-# downstream converts. In particular ``anomaly_detector.expand_series`` tests
-# ``bucket not in covered_buckets``: a set lookup CANNOT normalize, a mismatch
-# there raises nothing, and the silent result is that coverage under-reports and
-# genuinely-zero buckets are dropped from the baseline instead of zero-filled.
-#
-# A new producer conforms by calling ``to_utc`` where its value enters, never at
-# the comparison.
+# Bucket convention: every bucket compared, hashed, or set-tested here is
+# tz-aware UTC (matching ``core.bucketing`` and PostgreSQL ``timestamptz``).
+# Naive datetimes from SQLite columns or callers must be normalized via
+# ``to_utc`` at boundaries (loaders, entrypoints, ``covered_buckets_from_scan_jobs``):
+# ``expand_series`` checks ``bucket not in covered_buckets``, where naive/aware
+# mismatches silently under-report coverage and drop zero buckets from baselines.
 def _canonical_window(
     evaluation_start: datetime, evaluation_end: datetime
 ) -> tuple[datetime, datetime]:
@@ -196,10 +154,8 @@ def _get_project_anomaly_settings(
 
 
 # Per-scope sensitivity written by the false-positive ratchet, keyed the way an
-# anomaly keys itself. Loaded ONCE per recalculation and applied per scope — a
-# per-scope override nobody reads would be worse than the project-wide ratchet
-# it replaced, since the operator would be told the scope was tuned and nothing
-# would change.
+# anomaly keys itself. Loaded once per recalculation. Every volume and catalog
+# metric scoring pass must apply it: the operator is told the scope was tuned.
 ScopeOverrides = dict[tuple[str, str], tuple[float, int]]
 
 
@@ -209,13 +165,10 @@ def _load_scope_overrides(
     project_id: uuid.UUID,
     scan_config_id: uuid.UUID | None,
 ) -> ScopeOverrides:
-    """Overrides that can apply to this config's recalculation.
+    """Load per-scope overrides for ``scan_config_id`` plus project-global NULL rows.
 
-    Both this config's rows AND the project's NULL-config rows: ``metric`` scopes
-    are project-global (their ``MetricAnomaly`` rows carry a NULL scan_config_id)
-    yet are recomputed from inside a scan's run. The two sets cannot collide —
-    ``metric`` is the only scope type stored with a NULL config. A ``None``
-    ``scan_config_id`` reads the project-global rows alone.
+    ``None`` reads project-global (``metric``) rows only; the two sets cannot
+    collide because only ``metric`` scopes store a NULL config.
     """
     rows = session.execute(
         select(AnomalyScopeOverride).where(
@@ -314,14 +267,11 @@ def _load_scope_points(
 
 @dataclass(frozen=True)
 class ScopeScore:
-    """One scope scored under given settings, before anything is written.
+    """One scope's detection result before persistence.
 
-    ``settings`` are the scope's effective settings (any per-scope override and,
-    for a fractional metric, its volume floor applied). ``evaluation_start`` is
-    the window start the scope was scored from: the caller's for a volume scope,
-    widened onto the metric's own grid for a catalog metric. ``result`` is the
-    detector's answer, before the write step's drop hold. ``history_from`` is the
-    oldest bucket the series was read from.
+    ``settings`` include overrides and the fractional floor; ``result`` precedes the drop
+    hold. Catalog metrics widen ``evaluation_start`` on their own grid: the write step must
+    rewrite from it, not from the caller's start, or stale flags stay.
     """
 
     settings: AnomalyDetectionSettings
@@ -348,18 +298,11 @@ def score_volume_scope(
     max_count: float | None = None,
     points: list[SeriesPoint] | None = None,
 ) -> ScopeScore:
-    """Score one volume scope (project total, event type or event). Reads only.
+    """Score one volume scope (project total, event type, or event) without writing.
 
-    Resolves the scope's settings from ``settings`` and ``overrides``, loads its
-    points from ``history_from`` (see :func:`volume_history_from`) and runs the
-    detector over ``[evaluation_start, evaluation_end)``. ``max_count`` is the
-    scope's stored MAX(count) from :func:`_scope_max_counts`; when it shows the
-    series is provably silent under the resolved settings, nothing is loaded and
-    the result is empty, which the write step still uses to clear the window.
-    ``points`` is the scope's series when the caller already read it in a batch.
-
-    Never writes, flushes or alerts: the window rewrite, the drop hold and the
-    detection counter belong to :func:`_replace_scope_anomalies`.
+    Applies ``overrides``, skips loading when ``max_count`` satisfies
+    ``is_provably_silent`` (returning an empty result so the write step still
+    clears the window), and reuses pre-batched ``points`` when supplied.
     """
     scope_settings = _scope_settings(settings, overrides, scope_type, scope_ref)
     if max_count is not None and is_provably_silent(max_count, scope_settings.min_expected_count):
@@ -396,7 +339,7 @@ def score_volume_scope(
     )
 
 
-# Direction of the anomalies a late source withholds (#269).
+# Direction of the anomalies a late source withholds.
 _HELD_DIRECTION = "drop"
 
 
@@ -407,20 +350,11 @@ def _apply_drop_hold(
     hold_drops: bool,
     held: list[int] | None,
 ) -> tuple[list[DetectedAnomaly], ColumnElement[bool] | None]:
-    """Withhold drop-direction anomalies while the scan's source is late (#269).
+    """Withhold ``drop`` anomalies while the scan's source is late or overdue.
 
-    A late warehouse load reads as a volume drop on every scope. While the
-    source is late or overdue the detector still scores the whole series, but
-    no NEW drop is written: the drops found are counted into ``held`` and
-    dropped from the insert, and the window's replace spares drop rows already
-    stored (they were written while the data was on time, so they stand).
-    Spikes are unaffected. Nothing is lost — the next run after the data lands
-    re-collects every bucket since the previous newest event
-    (``tasks._widen_for_held_buckets``), so the buckets that were empty during
-    the delay are scored against the late rows, not as drops.
-
-    Returns the anomalies to write and an extra delete filter (``None`` when
-    nothing is held).
+    Counts withheld drops into ``held``, omits them from inserts, and returns an
+    extra delete filter sparing existing drop rows (spikes stay unaffected).
+    Delayed buckets are re-collected on recovery via ``tasks._widen_for_held_buckets``.
     """
     if not hold_drops:
         return anomalies, None
@@ -467,13 +401,9 @@ def _replace_scope_anomalies(
         MetricAnomaly.scope_type == scope_type,
         MetricAnomaly.scope_ref == scope_ref,
     ]
-    # Ranges the detector declined to score rather than found clean.
-    # An outage is announced ONCE, at the first flagged bucket at or after its
-    # anchor, and every later pass whose window starts past that anchor emits
-    # nothing for the run — while the announced row may still sit inside this
-    # window. Clearing it here would destroy the outage's only row, and no later
-    # pass would ever write another: the event would vanish from the page, the
-    # badge, the bell and the drilldown, and its alert state would close.
+    # Preserve existing rows inside ``suppressed_ranges``: an outage is emitted
+    # once at onset and later passes decline to re-score it, so deleting those
+    # buckets would erase its only row and close its alert state.
     for suppressed in suppressed_ranges:
         delete_filters.append(
             sa_not(
@@ -510,10 +440,8 @@ def _replace_scope_anomalies(
                 "stddev": anomaly.stddev,
                 "z_score": anomaly.z_score,
                 "direction": anomaly.direction,
-                # C3 columns: the floored stddev actually used in the z
-                # denominator and which detector path produced the row, sourced
-                # from the DetectedAnomaly (C1) so the chart band and marker
-                # provenance stay consistent with what was flagged.
+                # Store floored stddev used in z and detector kind so chart
+                # bands and provenance match what was flagged.
                 "effective_stddev": anomaly.effective_stddev,
                 "detector_kind": anomaly.kind,
                 "notification_timing": (timings or {}).get(anomaly.bucket, IMMEDIATE),
@@ -521,19 +449,10 @@ def _replace_scope_anomalies(
         )
         anomalies_detected_total.labels(scope=scope_type, direction=anomaly.direction).inc()
 
-    # Idempotent insert: a concurrent collect_metrics run over the same window
-    # (e.g. a manual replay overlapping a scheduled collection) deletes and
-    # re-inserts the same (scope, bucket) rows; a plain INSERT trips the unique
-    # index and fails the whole job. Upsert is safe.
-    #
-    # The conflict target depends on scan_config_id. Event scopes set it, so the
-    # composite ``uq_metric_anomaly_scope_bucket`` (which includes it) dedupes
-    # them. ``metric`` scopes carry a NULL scan_config_id; SQL treats NULLs as
-    # DISTINCT, so that composite constraint NEVER fires for them — two
-    # ``(NULL, 'metric', ref, bucket)`` rows from concurrent runs would both
-    # insert. We instead target the partial unique index
-    # ``uq_metric_anomaly_metric_scope`` (scope_type, scope_ref, bucket) WHERE
-    # scan_config_id IS NULL, which excludes the NULL column and so does conflict.
+    # Upsert for idempotency when concurrent runs overlap on the same window.
+    # Branch on ``scan_config_id is None``: SQL treats NULLs as distinct, so
+    # ``metric`` scopes bypass ``uq_metric_anomaly_scope_bucket`` and must
+    # target partial index ``uq_metric_anomaly_metric_scope`` via ``index_where``.
     null_scope = scan_config_id is None
     upsert(
         session,
@@ -572,12 +491,10 @@ def _replace_scope_baselines(
     evaluation_end: datetime,
     baselines: Sequence[BaselinePoint],
 ) -> None:
-    """Rewrite one scope's per-bucket baselines over the evaluation window.
+    """Rewrite one scope's per-bucket baselines over ``[evaluation_start, evaluation_end)``.
 
-    Unlike the anomaly rows there is no suppressed range to spare: the detector
-    re-scores every bucket of the window it can, so what it did not return now
-    it has no band for. Upserted for the same reason the anomaly rows are — a
-    manual replay can overlap a scheduled collection over the same window.
+    No suppressed-range carve-out (the detector returns bands for every scored
+    bucket); upserted because overlapping runs can rewrite the same window.
     """
     delete_window(
         session,
@@ -762,8 +679,8 @@ def _replace_scope_breakdown_anomalies(
                 "stddev": anomaly.stddev,
                 "z_score": anomaly.z_score,
                 "direction": anomaly.direction,
-                # C3 columns sourced from the DetectedAnomaly (C1); see
-                # _replace_scope_anomalies.
+                # Floored stddev and detector kind from DetectedAnomaly; see
+                # ``_replace_scope_anomalies``.
                 "effective_stddev": anomaly.effective_stddev,
                 "detector_kind": anomaly.kind,
             }
@@ -809,15 +726,10 @@ def _scope_max_counts(
     history_from: datetime,
     time_to: datetime,
 ) -> dict[uuid.UUID, float]:
-    """MAX(count) per scope over the detection history window, in one query.
+    """Return ``MAX(count)`` per scope over ``[history_from, time_to)`` in one query.
 
-    The prefilter for the silent-series early exit: a scope whose
-    max count satisfies ``is_provably_silent`` against ``min_expected_count``
-    cannot emit, so the caller skips loading its ~500-row history and the
-    detector entirely. The filters mirror ``_load_scope_points`` exactly:
-    event-type rows are the ``event_id IS NULL`` rollups, event rows are keyed
-    by ``event_id``. Zero-fill only ever adds zeros, so this stored-row MAX is
-    an upper bound on the max the detector itself would see.
+    Mirrors ``_load_scope_points`` filters to prefilter ``is_provably_silent``
+    scopes without loading full histories; zero-fill only adds zeros.
     """
     metric_column = (
         EventMetric.event_type_id if scope_type == SCOPE_EVENT_TYPE else EventMetric.event_id
@@ -848,17 +760,11 @@ def _breakdown_scope_max_counts(
     history_from: datetime,
     time_to: datetime,
 ) -> dict[_BreakdownKey, float]:
-    """MAX(count) per breakdown series over the detection history window, in one query.
+    """Return ``MAX(count)`` per event or event-type breakdown series in one query.
 
-    The breakdown twin of ``_scope_max_counts``. ``detect_anomalies``
-    already early-exits on a provably-silent count series, but only AFTER the
-    caller has loaded that series' ~500-bucket history, on a project that may
-    have hundreds of silent ones. Event and event-type breakdown series carry exactly one
-    stored row per bucket (``uq_event_metric_breakdown_config_event_bucket_value``
-    / ``..._type_bucket_value``), so this stored-row MAX is precisely the max the
-    detector sees once the grid is zero-filled — the skip is exact, not a
-    heuristic. ``project_total`` is excluded on purpose: its series SUMS across
-    event types, so no per-row MAX bounds it.
+    Exact prefilter for ``is_provably_silent`` (one row per bucket per unique
+    constraint, so stored MAX matches zero-filled max). Excludes ``project_total``,
+    which sums across event types and has no per-row MAX bound.
     """
     id_column = (
         EventMetricBreakdown.event_type_id
@@ -994,12 +900,10 @@ def _collect_breakdown_scope_keys(
     breakdown_column: str | None = None,
     unscored_column: str | None = None,
 ) -> set[tuple[uuid.UUID | None, uuid.UUID | None, str, str, bool]]:
-    """Every breakdown scope with history or a stored anomaly in the window.
+    """Return distinct breakdown scope keys with history or anomalies in the window.
 
-    DISTINCT in SQL and narrowed in SQL (``breakdown_column`` keeps only that
-    column, ``app_version_column`` and ``unscored_column`` drop theirs), so a
-    scan with a few thousand events no longer materialises one row per stored
-    BUCKET — up to 534 per key — just to build a set.
+    Applies ``DISTINCT`` and column filters (``breakdown_column``,
+    ``app_version_column``, ``unscored_column``) in SQL to avoid loading buckets.
     """
     metric_id_column = (
         EventMetricBreakdown.event_type_id
@@ -1138,14 +1042,10 @@ def _stored_scope_ids(scope_type: str, scope_ref: str) -> tuple[uuid.UUID | None
 
 
 def _metric_grid_population(grid: MetricGrid | None) -> ColumnExpressionArgument[bool]:
-    """The ``MetricValue`` rows that ARE this metric's series.
+    """Return the SQL predicate selecting ``MetricValue`` rows in this metric's series.
 
-    What :func:`_load_metric_value_points` sums, what
-    :func:`_metric_source_config_ids` reads coverage back for, and what the
-    series read plots. The rule lives in
-    :func:`tripl.metric_grid.grid_population_filter`, shared with the read path.
-    A ``None`` grid (the metric row vanished mid-run) takes the
-    IS NULL branch and matches nothing, which is the safe answer.
+    Delegates to :func:`tripl.metric_grid.grid_population_filter` (shared with
+    series reads); a ``None`` grid matches nothing.
     """
     return grid_population_filter(
         MetricValue.scan_config_id,
@@ -1162,17 +1062,10 @@ def _load_metric_value_points(
     time_to: datetime,
     grid: MetricGrid | None = None,
 ) -> list[SeriesPoint]:
-    """Load a catalog metric's stored value series as ``SeriesPoint``s.
+    """Load a catalog metric's value series summed per bucket as float ``SeriesPoint``s.
 
-    Values are summed per bucket over the metric's grid population — see
-    :func:`_metric_grid_population` for which configs that is and why — and kept
-    as floats, because the detector is scale-aware, so sub-unit ratio/average
-    movements survive instead of rounding toward 0.
-
-    ``grid`` is optional only to save the resolving query for the detection loop,
-    which has already resolved it; omitting it resolves the same grid here rather
-    than widening the population, so no caller can accidentally score a series
-    the series read would not draw.
+    Sums over :func:`_metric_grid_population` and keeps floats so sub-unit ratios
+    survive. Resolves ``grid`` when omitted so callers match series reads.
     """
     if grid is None:
         grid = _metric_grid_by_id(session, metric_definition_id)
@@ -1198,19 +1091,11 @@ def _metric_grid_by_id(session: Session, metric_definition_id: uuid.UUID) -> Met
 
 
 def _resolve_metric_grid(session: Session, metric: MetricDefinition) -> MetricGrid | None:
-    """Grid of a metric — the shared rule in :mod:`tripl.metric_grid`.
+    """Resolve a metric's grid via :mod:`tripl.metric_grid`.
 
-    ``sql`` / ``fact`` carry their own ``interval``;
-    ``event_composition`` leaves it NULL and inherits the grid of the
-    most-recent value's ``scan_config_id``.
-
-    The whole entry is returned rather than just the interval because the
-    interval SELECTS the series (:func:`_metric_grid_population`) and
-    :func:`_metric_covered_buckets` also has to know whether the RUNNING scan's
-    grid is one of the metric's grids, which is an (interval, config) pair. The
-    config id alone does NOT decide whose coverage describes the series: that is
-    the union over every source config the values were summed from, read
-    separately.
+    ``sql``/``fact`` own ``interval``; ``event_composition`` inherits from its
+    newest value's ``scan_config_id``. Returns the full ``MetricGrid`` so callers
+    know both the population interval and whether the running scan's grid matches.
     """
     return _metric_grid_by_id(session, metric.id)
 
@@ -1223,12 +1108,10 @@ def _metric_source_config_ids(
     history_from: datetime,
     time_to: datetime,
 ) -> list[uuid.UUID]:
-    """Every scan config that contributed a value to the series being scored.
+    """Return sorted ``scan_config_id``s contributing to the metric series in this window.
 
-    The population :func:`_load_metric_value_points` SUMS over — the same
-    ``grid``, the same predicate, the same window and the same metric, so the two
-    cannot describe different things. Ordered so the coverage union below is
-    byte-stable run to run.
+    Uses the same ``_metric_grid_population(grid)`` predicate as
+    :func:`_load_metric_value_points` so coverage and values describe one population.
     """
     rows = session.execute(
         select(MetricValue.scan_config_id)
@@ -1244,7 +1127,7 @@ def _metric_source_config_ids(
     return sorted(row for row in rows if row is not None)
 
 
-# (source config, delta, history_from) -> covered buckets, see _metric_covered_buckets.
+# Map (source config, delta, history_from) to covered buckets; see _metric_covered_buckets.
 CoverageMemo = dict[tuple[uuid.UUID, timedelta, datetime], set[datetime]]
 
 
@@ -1260,49 +1143,11 @@ def _metric_covered_buckets(
     scan_covered_buckets: set[datetime] | None,
     memo: CoverageMemo,
 ) -> set[datetime] | None:
-    """Scan-job coverage for ONE catalog metric, on THAT metric's own grid.
+    """Return scan-job coverage for one catalog metric on its own grid.
 
-    Only a count-shaped series ever consults it (``expand_series`` runs behind
-    ``fill_gaps``), and the right answer depends on where the values came from:
-
-    * ``fact`` / ``sql`` metrics collect on their own ``interval``, on their own
-      schedule, and store ``scan_config_id = NULL``. No scan job ever recorded a
-      window for them, so no scan's coverage describes them at all; ``None``
-      keeps the documented unconditional zero-fill.
-    * an ``event_composition`` metric gets the UNION of ITS GRID POPULATION's
-      configs' coverage, each re-enumerated on the metric's own delta. The source
-      reading THIS scan on THIS scan's grid contributes the running scan's set
-      verbatim: it is already on the right delta, and it uniquely carries the
-      window this run just wrote. Every other source is read from its own
-      completed jobs and stored buckets.
-
-    The union — rather than the newest value's single ``scan_config_id`` — is
-    what keeps coverage describing the SAME population the series is summed
-    from. ``_load_metric_value_points`` sums across every config on the metric's
-    grid interval (:func:`_metric_grid_population`), because one event type can
-    legitimately be collected by two live scans (``EventMetric`` is keyed on
-    (scan_config_id, event_id, bucket) and ``_collect_event_composition`` writes
-    one ``MetricValue`` row per source grid). Masking that summed series with ONE
-    source's coverage drops every bucket only the other source contributed —
-    ``expand_series`` EXCLUDES an uncovered bucket rather than zero-filling it,
-    even when a real value is sitting there — and which source that was is an
-    arbitrary ``ORDER BY bucket DESC`` tie-break between two equally-current
-    configs (:func:`tripl.metric_grid.metric_grid_stmt`), so the truncation could
-    also flap between runs. A union has no tie to break.
-
-    ``grid`` bounds the union to the same configs the values came from, so a
-    RETIRED grid on another interval — whose rows are no longer part of the
-    series — cannot vouch for buckets of it either.
-
-    ``None`` still means "no coverage gating, zero-fill unconditionally", and a
-    source whose set is unknown forces it: the running scan contributing a
-    ``None`` set would otherwise let the other sources' coverage silently
-    exclude buckets nobody vouched against.
-
-    ``memo`` keys on (source config, delta, history_from): the set read from
-    the scan jobs depends on how far back the history reaches, and that differs
-    between settings (baseline window, minimum history) and per metric (an
-    interval edit clamps it). Two metrics share a set only when all three match.
+    ``None`` (zero-fill all): ``fact``/``sql``, no source scan, or no set for the running
+    scan. Otherwise the union over every source scan the series sums. The running scan's
+    own grid must use ``scan_covered_buckets``: only it has the window this run just wrote.
     """
     if metric.kind != MetricKind.event_composition:
         return None
@@ -1361,17 +1206,11 @@ def _purge_project_metric_anomalies(
     session: Session,
     config: ScanConfig,
 ) -> None:
-    """Delete EVERY ``metric``-scope anomaly for THIS project's metrics.
+    """Delete all ``metric``-scope anomalies for ``config.project_id``.
 
-    Scoped to the project's metric ids so it never touches another project's
-    metric-scope rows (which share the global ``scan_config_id IS NULL`` space).
-
-    The whole-history wipe belongs to the MASTER switch and nothing else: with
-    ``anomaly_detection_enabled`` off the same branch already drops every
-    config-scoped row this scan owns, so "stop detecting for this project" takes
-    the recorded markers with it. Unticking ONE scope box is a different act and
-    must not reuse this function — that is :func:`_purge_disabled_metric_scope`,
-    which clears only the window an enabled pass would have rewritten.
+    Scoped to project metric IDs in the shared NULL-config space. Used only when
+    master ``anomaly_detection_enabled`` is off; unticking ``detect_metrics``
+    calls :func:`_purge_disabled_metric_scope`.
     """
     scope_refs = _project_metric_scope_refs(session, config.project_id)
     if not scope_refs:
@@ -1391,35 +1230,11 @@ def _purge_disabled_metric_scope(
     evaluation_start: datetime,
     evaluation_end: datetime,
 ) -> None:
-    """Clear the window a disabled ``metric`` scope would have rewritten.
+    """Clear only the window an enabled pass would rewrite when ``detect_metrics`` is off.
 
-    The invariant every scope in :func:`_recalculate_metric_anomalies` obeys:
-    switching a scope OFF deletes precisely the window the enabled pass would
-    have replaced and nothing older, so anomalies outside it stay on the chart
-    as history — the promise the per-metric ``anomaly_detection_enabled`` toggle
-    already makes. The three event scopes spell that as
-    ``[evaluation_start, evaluation_end)`` because they are scored on the SCAN's
-    grid.
-
-    A catalog metric is not. It is scored from ``min(evaluation_start,
-    evaluation_end - delta * ANOMALY_TRAILING_REEVAL_BUCKETS)`` on its OWN grid
-    (see :func:`_recalculate_project_metric_anomalies`), so the scan window is
-    the wrong bound: a daily metric's in-window rows sit far behind a 1h
-    config's 30-hour sweep and bounding by that sweep would strand them as
-    markers no later run re-evaluates. Take the enabled side's per-grid start
-    instead, one DELETE per distinct start — the interval vocabulary is small,
-    so a project with hundreds of metrics still issues a handful of statements.
-
-    Grids resolve in ONE query rather than per metric, and the POPULATION is the
-    enabled side's population — ``monitored_metric_criteria()`` on top of the
-    project, exactly as :func:`_recalculate_project_metric_anomalies` selects,
-    plus the same skip for a metric with no resolvable grid. A metric that has
-    left monitoring (archived, or its own **Anomaly detection** switch off) is
-    never scored by the enabled pass and never rewritten by it, so this must not
-    delete its rows either; ``tripl.metric_monitoring`` states that promise, and
-    without the predicate one untick of the project-level **Metrics** box would
-    erase up to ``ANOMALY_TRAILING_REEVAL_BUCKETS`` grid intervals of history no
-    later run can re-derive.
+    Scopes to ``monitored_metric_criteria()`` (preserving archived and
+    per-metric-disabled rows) and groups DELETEs by each metric's own grid start
+    ``min(evaluation_start, evaluation_end - delta * ANOMALY_TRAILING_REEVAL_BUCKETS)``.
     """
     grids = metric_grids(
         session.execute(
@@ -1467,28 +1282,19 @@ def score_catalog_metric(
     settling_delay: timedelta,
     coverage_memo: CoverageMemo,
 ) -> ScopeScore | None:
-    """Score one catalog metric on its own grid. Reads only.
+    """Score one catalog metric on its own grid without writing; ``None`` if no grid.
 
-    ``None`` when the metric has no resolvable grid and is not scored at all.
-    Otherwise the window is widened onto the metric's grid (see
-    ``ANOMALY_TRAILING_REEVAL_BUCKETS``), the history is read from there, and
-    the result's ``evaluation_start`` is that widened start, which is the window
-    the write step must rewrite. ``evaluation_start``, ``evaluation_end`` and
-    ``scan_covered_buckets`` must already be aware UTC (see
-    :func:`_canonical_window`). ``coverage_memo`` is an in-memory cache shared
-    across the metrics of one pass (:func:`_metric_covered_buckets`). ``config``
-    is the running scan, ``None`` when no scan is running.
-
-    Never writes, flushes or alerts.
+    Applies overrides before swapping fractional metrics to
+    ``_FRACTIONAL_MIN_EXPECTED_COUNT``, widens ``evaluation_start`` on the metric's
+    grid (``ANOMALY_TRAILING_REEVAL_BUCKETS``), and expects aware-UTC inputs.
     """
     if grid is None or grid.interval is None:
         return None
     interval_spec = get_interval(grid.interval)
     count_shaped = is_count_shaped(metric)
-    # The scope override lands FIRST, so a fractional metric still drops the
-    # count gate afterwards: ratcheting a ratio's min_expected_count would
-    # re-introduce exactly the volume gate that was removed for it. Its
-    # sigma ratchet still applies.
+    # Apply the scope override first, then the fractional floor: a ratcheted
+    # ``min_expected_count`` would otherwise put a volume gate on a ratio. The
+    # override's sigma still applies.
     scoped = _scope_settings(settings, overrides, SCOPE_METRIC, str(metric.id))
     metric_settings = (
         scoped
@@ -1583,41 +1389,11 @@ def _recalculate_project_metric_anomalies(
     hold_drops: bool = False,
     held: list[int] | None = None,
 ) -> int:
-    """Detect anomalies over the project's MONITORED catalog metric series.
+    """Detect and replace ``metric``-scope anomalies for all monitored project metrics.
 
-    Monitored is ``active`` AND ``anomaly_detection_enabled``
-    (``tripl.metric_monitoring``) — the same predicate every consumer now applies,
-    so alert candidacy and the four display surfaces work on exactly the
-    population this pass scores.
-
-    Metric anomalies are project-global: stored with ``scope_type='metric'``,
-    ``scope_ref=str(metric_definition_id)`` and a NULL ``scan_config_id``.
-    Count-shaped metrics keep the standard zero-fill + ``min_expected_count``
-    behavior; fractional metrics (ratios/averages/sql) drop the zero-fill and
-    swap the volume gate for a floor on |expected|, so sparse, sub-unit and
-    signed series neither produce false anomalies nor get rejected for sitting
-    below zero.
-
-    ``evaluation_start`` arrives on the SCAN CONFIG's grid; each metric widens it
-    onto its own grid (see ``ANOMALY_TRAILING_REEVAL_BUCKETS``). Widening only —
-    a replay hands in a window wider than any metric's trailing sweep and keeps
-    it, so a replayed range is still re-scored end to end.
-
-    ``scan_covered_buckets`` is the RUNNING scan's coverage, enumerated on the
-    RUNNING scan's grid from that config's own jobs and stored buckets. It is
-    contributed only for a metric one of whose source grids IS that grid; every
-    other source is read on the metric's own grid and horizon, and the metric
-    gets the UNION (:func:`_metric_covered_buckets`), because the same set
-    applied to a different grid silently decimates the series it is scored from
-    and a single source's set does not describe a series summed over several.
-
-    A metric's drops are held while ANY scan it is summed from is late, because
-    every scan's run rescores it. ``hold_drops`` is the RUNNING scan's verdict;
-    the other sources are judged here on their stored freshness facts.
-
-    Both the window and ``scan_covered_buckets`` are stamped onto the aware-UTC
-    comparison convention on entry; this pass is reachable directly, not only
-    through :func:`_recalculate_metric_anomalies`.
+    Rows are project-global (``scan_config_id=None``). Every scan's run rescores a metric,
+    so its drops are held while any of its source scans is late. ``hold_drops`` is only the
+    running scan's verdict; the others are judged here from their stored freshness.
     """
     evaluation_start, evaluation_end = _canonical_window(evaluation_start, evaluation_end)
     scan_covered_buckets = _canonical_covered(scan_covered_buckets)
@@ -1701,14 +1477,9 @@ def recalculate_collected_metric_anomalies(
 ) -> int:
     """Re-score one ``fact`` or ``sql`` metric after its own collection.
 
-    These metrics collect on their own schedule, so a project may have no scan
-    to score them. An ``event_composition`` metric always has a source scan and
-    is left to that scan's pass: it is not collected while its events are
-    silent, so its own collection would never see the drop.
-
-    The window ends at the newest bucket that is both collected and settled.
-    Buckets after it are not rewritten, so a signal a scan already stored there
-    survives. Flushes; the caller commits.
+    Leaves ``event_composition`` to its source scan's pass: it is not collected while its
+    events are silent, so scoring here would miss the drop. Ends at the newest collected and
+    settled bucket, so later scan-stored signals survive. Flushes; the caller commits.
     """
     metric = session.get(MetricDefinition, metric_definition_id)
     if metric is None or metric.kind == MetricKind.event_composition:
@@ -1811,31 +1582,11 @@ def coverage_history_start(
     evaluation_start: datetime,
     evaluation_end: datetime,
 ) -> datetime:
-    """Oldest bucket this run can consult THIS scan's coverage set for.
+    """Return the aware-UTC ``history_from`` floor bounding ``covered_buckets_from_scan_jobs``.
 
-    ``covered_buckets_from_scan_jobs`` reads a config's completed-job windows and
-    its stored buckets; unbounded, that is the config's entire lifetime on every
-    scheduled collection. This is the floor that makes the read a constant
-    instead, derived from the detector rather than from a fixed number of days so
-    the two cannot drift apart.
-
-    The invariant: this scan's set is consulted only ON THIS SCAN'S GRID. The
-    project-total / event-type / event passes and the breakdown + parity passes
-    all load from ``evaluation_start - delta * required_history_buckets`` on
-    ``config.interval``; a catalog metric inherits the set only when its resolved
-    grid IS this scan's grid (same source config, same interval code), in which
-    case its own widened window works out to the same depth, and
-    ``_metric_covered_buckets`` resolves coverage separately — on that metric's
-    grid and horizon — for every other metric. So a coarser catalog metric
-    cannot outrun this bound.
-
-    Reading SHALLOWER than this would be silent: ``expand_series`` EXCLUDES an
-    uncovered bucket rather than zero-filling it, so a genuinely-zero bucket
-    below the horizon would quietly leave every baseline. Hence the derivation,
-    and hence ``COVERAGE_HORIZON_SLACK`` on top of it.
-
-    Returned on the aware-UTC comparison convention, because it is fed straight
-    back in as ``covered_buckets_from_scan_jobs(history_from=...)``.
+    Derived from trailing re-eval widening, ``required_history_buckets``, and
+    ``COVERAGE_HORIZON_SLACK`` on this scan's grid (shallower bounds drop zero
+    buckets from baselines). Metrics on other grids resolve their own horizon.
     """
     evaluation_start, evaluation_end = _canonical_window(evaluation_start, evaluation_end)
     if not config.interval:
@@ -1866,14 +1617,10 @@ def coverage_history_start(
 
 
 def _current_grid_history_from(config: ScanConfig, history_from: datetime) -> datetime:
-    """Start a scan's volume history no earlier than its current interval grid.
+    """Clamp volume history start to ``floor(interval_changed_at, interval)``.
 
-    Editing the interval purges no stored ``EventMetric`` row and the rows carry
-    no interval, so without this the old grid's buckets were read as the new
-    grid's: after 1h -> 1d the baseline was one-hour counts and every full-day
-    bucket scored a spike for weeks; after 1d -> 1h each daily count sat among
-    zero-filled hours. Floored to the new grid, so the first bucket the new
-    interval rewrote (the window resumes from a grid boundary) is kept.
+    Editing the interval leaves old ``EventMetric`` rows in place without an
+    interval tag; clamping prevents pre-edit buckets from corrupting baselines.
     """
     if config.interval_changed_at is None or not config.interval:
         return history_from
@@ -1905,15 +1652,10 @@ def _metric_current_grid_history_from(
     history_from: datetime,
     time_to: datetime,
 ) -> datetime:
-    """:func:`_current_grid_history_from` for a catalog metric fed by scans.
+    """Clamp an ``event_composition`` metric's history to its sources' latest interval change.
 
-    An ``event_composition`` metric stores its values under each source scan's
-    id, and :func:`_metric_grid_population` picks the source configs by their
-    CURRENT interval, so the values a source wrote on its old grid before an
-    interval edit stayed in the summed series. The history starts at the latest
-    edit among the configs that contributed to it, floored to the metric's grid:
-    before that instant the sum mixes two grids. ``sql`` / ``fact`` metrics own
-    their interval and are left alone.
+    Prevents pre-edit buckets from mixing into summed series picked by current
+    interval; leaves ``sql``/``fact`` metrics unchanged.
     """
     if grid.scan_config_id is None or grid.interval is None:
         return history_from
@@ -1961,11 +1703,8 @@ def _recalculate_metric_anomalies(
 ) -> int:
     """Re-score this scan's volume scopes, then the project's catalog metrics.
 
-    ``catalog_metrics=False`` stops after the volume scopes (project total,
-    event types, events) and leaves the ``metric`` scopes alone, including their
-    purge when detection is off. The demo runtime tick re-scores the volume
-    scopes every hour with it and leaves the project-global metric rows to the
-    scheduled collection.
+    ``catalog_metrics=False`` leaves ``metric`` scopes (including off-toggle
+    purges) untouched for demo runtime ticks.
     """
     # Entry boundary: a replay, a conformance harness or a test may hand in a
     # naive window and a hand-built naive coverage set. Stamp both once here.
@@ -2130,8 +1869,8 @@ def _recalculate_metric_anomalies(
         )
 
     session.flush()
-    # Rows just written inside a planned event's window are tagged before the
-    # dispatch pass reads them, so a planned spike never reaches an alert (F18).
+    # Tag rows inside planned event windows before dispatch reads them so
+    # planned spikes never trigger alerts.
     retag_planned_anomalies(session, config.project_id)
     return anomalies_detected
 
@@ -2228,13 +1967,9 @@ def _recalculate_platform_parity_anomalies(
                 points = _platform_ratio_points(
                     series.get(key, []), totals.get(scope_ref, []), covered_buckets
                 )
-                # A parity ratio that is zero in most buckets is a platform-EXCLUSIVE
-                # event, not a platform imbalance. Scoring it flagged every bucket
-                # where the other platform emitted even once: the ratio path runs at
-                # min_expected_count=0 by design, so no volume gate stops it, and a
-                # near-zero baseline made the deviation look enormous.
-                # Require a real two-platform history before the
-                # comparison means anything.
+                # Skip platform-exclusive events: parity runs at
+                # min_expected_count=0, so occasional emissions on another
+                # platform would otherwise flag against a near-zero baseline.
                 if sum(1 for point in points if point.count) < _PARITY_MIN_NONZERO_BUCKETS:
                     continue
                 detected += _replace_scope_breakdown_anomalies(
@@ -2319,7 +2054,7 @@ def _recalculate_metric_breakdown_anomalies(
     settling_buckets = settling_buckets_for(interval_spec.delta, settling_delay)
     app_version_column = config.app_version_column
     if app_version_column:
-        # Clear markers produced before app-version series became observational.
+        # App-version series are not scored for volume: clear any volume markers.
         # Keep parity rows (platform-only) and the raw breakdown metrics used by
         # adoption charts and the dedicated release-regression detector.
         session.execute(

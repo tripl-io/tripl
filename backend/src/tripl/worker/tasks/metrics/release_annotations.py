@@ -1,26 +1,14 @@
-"""Automatic "Release <version>" chart annotations.
+"""Create automatic "Release <version>" chart annotations on version activation.
 
-After a scan stores its per-version series, every app version that was absent
-at the start of the loaded slice and then ACTIVATED inside it
-(:mod:`tripl.core.analyzers.version_activation`'s gate) gets one project-wide chart
-annotation at its activation bucket, with ``source = release``. Inert when the
-scan has no ``app_version_column``.
-
-Loads the same slice the release-regression pass does — anchored on the newest
-STORED bucket, ``2 * window_days`` deep — and the same volume rows: event-level
-counts, with "Other" in the traffic denominator but never a version of its own.
-
-Idempotent by construction: the label is the de-dup key, held permanently by
-the partial unique index ``uq_chart_annotation_release_label``, and the insert is
-``ON CONFLICT DO NOTHING`` against it. So a re-run, a replay, or a second scan of
-the same project seeing the same rollout adds nothing. A release marker a person
-deletes comes back on the next scan while its activation is still inside the
-loaded slice, as any re-derived row would.
-
-Best-effort: each insert runs in its own SAVEPOINT, and a failure there is
-logged and rolled back to it — one bad row cannot drop the other markers, nor
-fail the collection that produced the data. A version whose label would exceed
-the 200-character label column is skipped with a warning.
+Loads event-level counts over ``2 * window_days`` before the newest stored
+bucket ("Other" and blank versions count in traffic only) and inserts one
+project-wide annotation (``source = release``) per version that has no traffic at the
+start of that slice and activates inside it; one already live there is never marked
+(see ``releases_to_annotate``). Inert without ``app_version_column``.
+Idempotent via ``ON CONFLICT DO NOTHING`` on ``uq_chart_annotation_release_label``
+(deleted markers return while inside lookback). Each insert runs in its own
+SAVEPOINT so one failure cannot drop others or fail collection; labels over 200
+chars are skipped.
 """
 
 from __future__ import annotations

@@ -30,7 +30,7 @@ from tripl.services.alerting.attribution_text import (
 
 logger = logging.getLogger(__name__)
 
-# The scopes the metrics worker stores an attribution for (GH #255).
+# The scopes the metrics worker stores an attribution for.
 _ATTRIBUTION_SCOPES = frozenset({SCOPE_PROJECT_TOTAL, SCOPE_EVENT_TYPE, SCOPE_EVENT})
 
 
@@ -39,14 +39,11 @@ def _build_attribution_lines(
     config: ScanConfig,
     anomalies: list[AlertMatchCandidate],
 ) -> dict[tuple[str, str], str]:
-    """``(scope_type, scope_ref)`` -> the stored attribution one-liner.
+    """Map ``(scope_type, scope_ref)`` to its stored attribution one-liner.
 
-    Frozen into ``payload_snapshot`` so the audit record says what the alert
-    said. Keyed by scope rather than by candidate id because the digest flush
-    rebuilds its candidates from the pending buffer; the metric_anomalies
-    unique key ``(scan_config_id, scope_type, scope_ref, bucket)`` is what every
-    path still carries. Best-effort: a failed read freezes no line, and never
-    costs the delivery.
+    Frozen into ``payload_snapshot`` for auditability. Keyed by scope (not
+    candidate id) because digest flushes rebuild candidates from the pending
+    buffer. Best-effort: read failures omit lines without failing delivery.
     """
     candidates = [
         anomaly
@@ -111,23 +108,8 @@ def _build_delivery_snapshot(
     for anomaly in anomalies:
         expected = anomaly.expected_count
         absolute_delta = abs(anomaly.actual_count - expected)
-        # NOT rounded. Gate and output must read the same number, and the number
-        # they must both read is the true one.
-        #
-        # This blob used to round while gating the percent on the unrounded
-        # value, so 0 < expected < 0.5 emitted ``expected_count: 0`` beside a
-        # non-null percent — the pair alerting.md calls impossible. Rounding the
-        # GATE instead fixed that pair and broke a worse one: a real fractional
-        # baseline (0.2 is ordinary for a ratio-shaped catalog metric — see
-        # ``test_a_fractional_baseline_below_one_keeps_its_full_percent``, where
-        # it is a 350% move) became ``expected_count: 0, percent_delta: null``
-        # here while the typed ``items[]`` and the webhook kept 0.2 and the real
-        # percentage. One delivery, three machine-readable encodings, two
-        # answers. Dropping the rounding is what makes all three agree.
-        #
-        # Nothing on screen regresses: the audit row renders the TYPED items, and
-        # the only thing the UI reads from this blob is ``items.length``
-        # (AlertDeliveryRow.tsx). The rounding served no reader.
+        # Keep ``expected_count`` unrounded so the percent gate, snapshot,
+        # typed ``items[]``, and webhook all agree on fractional baselines.
         items.append(
             {
                 "scope_type": anomaly.scope_type,
@@ -137,23 +119,10 @@ def _build_delivery_snapshot(
                 "actual_count": anomaly.actual_count,
                 "expected_count": expected,
                 "absolute_delta": absolute_delta,
-                # ``null`` rather than the stored 0.0 placeholder when there was
-                # no baseline: this blob is read as JSON (the Inbox, the audit
-                # API, anything reading ``AlertDelivery.payload_snapshot``), and
-                # a number there is indistinguishable from "no change".
-                # Rows written before that change still carry
-                # 0.0 — a frozen record is not rewritten — so a consumer reading
-                # historical deliveries disambiguates on ``expected_count == 0``.
-                #
-                # The RATIO comes from ``alert_templates.percent_delta_of`` —
-                # the same definition ``dispatch._create_delivery`` stores and
-                # the simulator replays — rather than a local copy. A local copy
-                # is what let this line keep an ``expected > 0`` divisor after
-                # the outer encoding had already moved to ``!= 0``
-                #: a signed catalog metric at a baseline of
-                # -3 moving to -9 got ``percent_delta: 0.0`` frozen into the
-                # snapshot while the typed ``items[]`` beside it rendered the
-                # true 200.0%, so one delivery disagreed with itself.
+                # Emit ``null`` when ``expected_count == 0`` (older frozen
+                # snapshots may carry 0.0; readers disambiguate on expected 0).
+                # Compute via ``alert_templates.percent_delta_of`` so signed
+                # baselines match ``dispatch._create_delivery`` and simulation.
                 "percent_delta": percent_delta_or_none(
                     percent_delta_of(anomaly.actual_count, expected),
                     expected,
