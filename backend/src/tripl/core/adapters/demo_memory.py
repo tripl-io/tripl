@@ -1,33 +1,14 @@
-"""The demo warehouse's in-memory engine.
+"""In-memory engine for the demo warehouse (:mod:`tripl.core.demo_warehouse`).
 
-Serves the demo warehouse model (:mod:`tripl.core.demo_warehouse`) through the
-adapter contract with no database: the rows the writer would put in PostgreSQL
-are generated on demand, an hour at a time (cached per process), and
-aggregated in Python by :class:`~tripl.core.adapters.memory_sql.InMemorySqlAdapter`'s
-machinery. It is what a ``demo`` source runs on when the PostgreSQL warehouse
-is not provisioned or not reachable, and what the SQLite test suite runs on.
-
-It answers like :class:`~tripl.core.adapters.demo_postgres.DemoPostgresAdapter`
-does over the same rows, and it is held to that, not only by intent:
-
-* the tables, column names and type names are the warehouse's
-  (:mod:`tripl.core.demo_warehouse.schema`), as psycopg reports them;
-* a JSON column groups by its sorted top-level keys (a list) and a value path
-  by the value's JSON text, as ``PostgresAdapter`` extracts them; a property
-  breakdown (``properties.source``) reads the unquoted scalar, as ``#>>`` does;
-* ``amount`` is a ``Decimal``, as ``numeric`` arrives through psycopg;
-* the demo's distinct-sessions sql metric is recognized in its PostgreSQL
-  spelling (:data:`~tripl.core.demo_warehouse.schema.ACTIVE_SESSIONS_SQL`).
-
-Rows exist through the end of the current five-minute slice
-(:func:`~tripl.core.demo_warehouse.rows.available_through`), which is what the
-writer has materialized when it is on schedule.
-
-Bounded on purpose. A query reads at most :data:`MAX_EVENTS_WINDOW` of
-``events`` (about 220k rows): a collection is chunked by its scan config's
-``replay_chunk_interval``, and the one statement that spans a whole replay, the
-top-N ranking, is counted as a stream instead of a list. A query with no time
-window reads the last :data:`DEFAULT_WINDOW`.
+Generates rows an hour at a time (cached per process) when the PostgreSQL demo
+warehouse is unavailable or in SQLite tests. Answers must match
+:class:`~tripl.core.adapters.demo_postgres.DemoPostgresAdapter`: psycopg type names,
+sorted top-level JSON keys, JSON text for value paths, unquoted scalars for
+properties, ``Decimal`` amounts and the PostgreSQL ``ACTIVE_SESSIONS_SQL``.
+Rows end at ``rows.available_through``. A window over :data:`MAX_EVENTS_WINDOW`
+(``orders``: :data:`MAX_ORDERS_WINDOW`) is refused, not truncated. Without a window,
+a scan reads the last :data:`DEFAULT_WINDOW`. ``_iter_scan`` has no limit: it
+streams the top-N ranking, which may span a whole replay.
 """
 
 from __future__ import annotations
@@ -134,18 +115,11 @@ type _HourRows = tuple[dict[str, object], ...] | list[dict[str, object]]
 
 
 class _Groups:
-    """Row counts by ``(bucket, *lead, *rest)``, ordered as ``InMemorySqlAdapter`` orders them.
+    """Row counts by ``(bucket, *lead, *rest)``, ordered as ``InMemorySqlAdapter`` does.
 
-    ``rest`` is a row's dimension columns and JSON key part, the long tail of
-    every grouping key; ``lead`` is what a statement puts before it (a
-    breakdown value). Groups are held per distinct ``rest``, so its sort form
-    (``_bval`` of each cell) is computed once rather than once per group, and
-    each group carries the order it first appeared in: ties of the sort key
-    then fall in insertion order, as the stable sort over the base
-    engine's insertion-ordered groups leaves them. ``seq`` is that order: the
-    ``(hour, row position)`` of a group's first row, in the scan's row order.
-    One counter set per ``slots`` (the breakdowns of a multi-breakdown
-    statement).
+    ``lead`` is the breakdown value, if any; each breakdown has its own slot, sorted
+    alone. ``rest`` (dimensions and JSON key part) is ranked by ``_bval`` once. ``seq``,
+    the ``(hour, row position)`` of a group's first row, breaks ties as a stable sort does.
     """
 
     __slots__ = ("_ranks", "_rests", "_slots")
@@ -400,16 +374,9 @@ class DemoMemoryAdapter(InMemorySqlAdapter):
         return "" if value is _MISSING or value is None else _scalar_text(value)
 
     # -- time-bucketed counts ----------------------------------------------------
-    #
-    # The statements every collection chunk issues — the counts, and the
-    # breakdowns (platform, app version, the drift fields) — read the same hours
-    # grouped by the same columns. Each hour is grouped once, per distinct row
-    # tail (``rest``: the dimension columns and the JSON key part), and every
-    # statement over it counts those groups: a plain count adds a group's size,
-    # a breakdown reads only its column off the group's rows. Same rows, keys and
-    # order as ``InMemorySqlAdapter``'s row-by-row implementations, which stay the
-    # path for what this does not cover: a top-N limit, a window on another
-    # column.
+    # Cache per-hour groupings by dimension/JSON tail so repeated count and
+    # breakdown queries over the same chunk share work. Top-N limits and
+    # non-time-column windows fall back to ``InMemorySqlAdapter``.
 
     #: Grouped hours kept per adapter: a chunk's day, read by each statement.
     _GROUPED_HOURS_KEPT = 30
@@ -455,10 +422,11 @@ class DemoMemoryAdapter(InMemorySqlAdapter):
         reg: list[str],
         layout: JsonLayout,
     ) -> Iterator[tuple[int, datetime, _HourRows, dict[_Key, list[int]]]] | None:
-        """Each hour of the window with its rows grouped by tail: ``rest -> positions``.
+        """Yield each hour with rows grouped by tail ``rest`` to row positions.
 
-        An hour read whole is grouped once per adapter and column set (the
-        statements of a chunk share it); an hour the window cuts, every time.
+        Only an hour that arrives as a tuple is cached: ``rows.hours_between`` yields
+        one for a whole hour. An hour cut by the window or filtered by a ``WHERE``
+        arrives as a list and must not be cached as the whole hour.
         """
         hours = self._hourly_scan(base_query, table, time_column, time_from, time_to)
         if hours is None:

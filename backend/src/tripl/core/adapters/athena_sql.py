@@ -31,12 +31,10 @@ class AthenaEndpoint:
 
 
 def resolve_endpoint(host: str) -> AthenaEndpoint:
-    """The region and API hostname for what the ``host`` field holds.
+    """Resolve ``host`` to an AWS region and its regional Athena hostname.
 
-    Accepts a region code (``eu-west-1``) or the regional endpoint
-    (``athena.eu-west-1.amazonaws.com``), nothing else: boto3 is only ever
-    pointed at the region's own AWS endpoint, so no host field can steer the
-    signed requests (and the access key's signature) anywhere else.
+    Accepts only a region code or ``athena.<region>.amazonaws.com[.cn]`` so
+    signed boto3 requests cannot be steered to another host.
     """
     name = host.strip().lower().rstrip(".")
     for prefix in ("https://", "http://"):

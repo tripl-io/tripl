@@ -1,23 +1,13 @@
-"""The demo warehouse's clock: incidents, releases and promos on GLOBAL UTC time.
+"""Global UTC schedule for demo warehouse incidents, releases, promos, and bursts.
 
-Every demo project reads the same warehouse, so nothing here depends on when a
-demo was created. Instead the calendar is dense enough that a demo opened at any
-instant finds something to look at:
+Shared by every demo project regardless of creation time:
+* Daily incident at 13:00 UTC (2-3 h), rotating through :data:`INCIDENT_KINDS`.
+* Weekly promo every Tuesday 10:00-12:00 UTC on ``Paywall View`` (expected spike).
+* Release every 14 days (logistic rollout after 5-day beta), each with one
+  regression and alternating iOS JSON property type drift.
+* Periodic unplanned-event bursts and recurring distribution mix shifts.
 
-* one detectable **incident every day**, starting 13:00 UTC and lasting 2-3 hours,
-  rotating through five kinds (:data:`INCIDENT_KINDS`) and several targets, so
-  the last 24 hours always hold an anomalous bucket (``test_demo_warehouse_model``
-  checks this for every hour of a long span);
-* a **weekly promo**: every Tuesday 10:00-12:00 UTC the paywall gets a burst of
-  traffic from the "promo Tuesday" email. A team plans it, so it is the demo's
-  example of an expected spike;
-* a **release train**: a new app version every 14 days, adopted along a logistic
-  curve over ~5 days after a 5-day beta. Each release ships one regression (an
-  event that goes missing, or drops by more than half, in that version), and
-  every other release sends one JSON property with the wrong type on iOS;
-* **unplanned events**: names no plan documents, fired in short bursts.
-
-Pure functions of time. No I/O and no wall clock: callers pass instants.
+Pure functions of UTC time with no I/O or wall clock.
 """
 
 from __future__ import annotations
@@ -88,20 +78,11 @@ def _adoption(index: int, at: datetime) -> float:
 
 
 def version_shares(at: datetime) -> tuple[tuple[str, float], ...]:
-    """The app versions in use at ``at`` and their shares (summing to 1).
+    """Return active ``(version, share)`` pairs at ``at`` summing to 1.
 
-    The newest release, the previous one (everyone yet to update, the late
-    updaters among them), the laggards' version two behind, and, during the
-    beta period, the next release at a tester's share.
-
-    No version comes back: each holds at least :data:`LATE_SHARE` from its
-    release until, two releases on, its laggards move up. Before the late
-    updaters, the version two behind had all but emptied by the time the next
-    release handed it the laggards, and it re-crossed the activation share
-    then, a week or more after anyone last used it. Read from a slice whose
-    first hours held none of its rows, that crossing is a release shipping
-    inside the slice, and the version got a second chart marker
-    (``releases_to_annotate``).
+    The previous version never falls below :data:`LATE_SHARE`. Otherwise it would
+    cross the activation share again on becoming the laggards' version, and
+    ``releases_to_annotate`` could mark it a second time.
     """
     newest = release_index(at)
     adopted_newest = _adoption(newest, at)
@@ -168,24 +149,11 @@ def releases_between(t0: datetime, t1: datetime) -> list[tuple[str, datetime]]:
 
 INCIDENT_START = timedelta(hours=13)
 
-#: The rotation, one per day: (kind, scope, targets, duration hours, multiplier,
-#: platform the change concentrates on).
-#:
-#: Magnitudes are sized for the detector as much as for the story. Its phase
-#: baseline re-levels each expectation to the mean of the trailing day, so an
-#: incident's extra (or missing) rows lift (or sink) the expectation of every
-#: hour of the next day by ``(multiplier - 1) x hours / 24``. On a high-volume
-#: event that reads as a day of false drops after a spike. Each incident is
-#: therefore strong for its hours (z well above 5) yet small over a day: the
-#: big spikes go to mid-volume events, and the home screen's web campaign
-#: stays near +8 % of the day.
-#:
-#: No incident touches :data:`PROMO_EVENT`. The trend-shift check compares the
-#: trend with the same hour a week earlier, so a drop on a promo Tuesday dents
-#: the trend the next Tuesday is compared with: that week's trend reads as a
-#: shift up, and its one trend row swallows the send's own spike rows. The send
-#: then has no anomaly to mark *expected*, and the promo's run of weekly
-#: verdicts, which the planned-window suggestion needs, breaks.
+#: Daily incident rotation: (kind, scope, targets, hours, multiplier, platform).
+#: Magnitudes stay strong per hour (z > 5) but modest over 24 hours so trailing
+#: baseline re-leveling does not trigger false drops the next day. Never target
+#: :data:`PROMO_EVENT`: a drop on one Tuesday distorts next Tuesday's trend
+#: comparison and swallows the weekly promo's expected-spike anomalies.
 _INCIDENT_KINDS: tuple[tuple[str, str, tuple[str, ...], int, float, str | None], ...] = (
     # A traffic burst (a feature on the store front page), mostly on iOS.
     ("spike", "event", ("Search Performed", "Meal Planner View", "Recipe Saved"), 2, 3.0, "ios"),
@@ -200,10 +168,8 @@ _INCIDENT_KINDS: tuple[tuple[str, str, tuple[str, ...], int, float, str | None],
     ),
     # A backend outage: errors multiply.
     ("error_burst", "event", ("API Error",), 2, 5.0, None),
-    # A degraded backend: a whole event type falls to 25 %. Its third hour is
-    # judged against a trailing day its first two already lowered, and the
-    # smallest type (meal_plan) at 35 % read about z -2.9 there: a demo built
-    # that hour alerted on an incident its scoring pass never flagged.
+    # Degraded backend: 25 % keeps hour 3 anomalous even for small types after
+    # hours 1-2 lower the trailing-day baseline.
     ("type_dip", "event_type", ("search", "meal_plan", "content"), 3, 0.25, None),
     # A web campaign: the home screen gets four times its web traffic.
     ("platform_shift", "event", ("Home Screen View",), 3, 4.0, "web"),
@@ -308,13 +274,11 @@ def promo_windows(t0: datetime, t1: datetime) -> list[tuple[datetime, datetime]]
 
 @dataclass(frozen=True)
 class MixShift:
-    """A recurring change in the MIX of one column, holding volume steady.
+    """Recurring column-distribution shift at steady total volume.
 
-    For ``days`` days of every ``cycle_days``-day cycle (from ``offset_days``),
-    the rows of ``event_types`` take ``shifted`` as their ``column`` mix, after a
-    ``ramp_hours`` ramp in and out. The step is abrupt next to any baseline a
-    drift check compares against (hours or days), so PSI flags it at the start
-    and again at the end of every plateau.
+    Runs for ``days`` of each ``cycle_days`` cycle from ``offset_days``,
+    ramping in and out over ``ramp_hours``. Keep the ramp short next to the drift
+    check's baseline (hours or days), or PSI stops flagging the start and end.
     """
 
     name: str

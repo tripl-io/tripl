@@ -31,47 +31,18 @@ def _schema_key(name: str) -> str:
 
 
 class SnowflakeAdapter(SnowflakeExpressions):
-    """Snowflake adapter.
+    """Snowflake adapter over :class:`SnowflakeExpressions` and :class:`DialectSqlAdapter`.
 
-    Connection: ``host`` is the account identifier (or its
-    ``*.snowflakecomputing.com`` hostname), ``database_name`` the database,
-    ``username`` the user. The warehouse, role, default schema and schema
-    allowlist are connection settings. The secret is the source's encrypted
-    ``password``: the user's password, or the PEM private key of a key-pair user.
+    Uses ``host`` as account id/hostname, ``database`` as database, ``username``
+    as user, and ``password`` as password or PEM key. Binds values as ``:N``
+    positional parameters; only ``AggregateSpec.filter_sql`` is injected raw.
+    Pins session ``TIMEZONE`` to UTC.
 
-    The statements are :class:`~tripl.core.adapters.dialect_sql_adapter.DialectSqlAdapter`'s,
-    spelled in Snowflake SQL (``snowflake_expr``):
-      - toStartOfInterval → ``DATE_TRUNC`` of the UTC wall clock for 15m-less
-                            1h/1d, and epoch arithmetic
-                            (``TO_TIMESTAMP_NTZ(FLOOR(DATE_PART(EPOCH_SECOND, t) / w) * w)``)
-                            for 15m/6h and weeks (anchored at a Monday), so the
-                            session's WEEK_START cannot move a bucket
-      - JSONAllPaths      → the sorted TOP-LEVEL keys of a VARIANT/OBJECT
-                            document (``OBJECT_KEYS``)
-      - GROUPING SETS     → native syntax
-      - LIMIT n BY col    → ROW_NUMBER() OVER (PARTITION BY ...) wrapper
-      - countIf / anyIf   → ``COUNT_IF`` / ``MIN(IFF(...))``
-      - toFloat64OrNull   → ``TRY_TO_DOUBLE``
-
-    Every value that comes from data or from an analyst is a bound positional
-    parameter (``:1``, the connection's ``numeric`` paramstyle), never text in
-    the statement. Identifiers are double-quoted and match exactly, the case
-    ``get_columns`` read included. ``AggregateSpec.filter_sql`` is the one
-    exception, as on every engine: a validated boolean fragment injected as-is.
-
-    **Declared divergences.**
-
-    * Scan-time JSON shapes are top-level keys only, the trade PostgreSQL and
-      Databricks make. Nested paths are discovered for the path picker from
-      sampled rows (``BaseAdapter.get_json_path_samples``), and any nested path
-      can be extracted.
-    * Contract regexes are POSIX extended regular expressions with Perl's
-      ``\\d``/``\\w``/``\\s`` classes, run as an unanchored find
-      (``REGEXP_INSTR``, like ``re.search``). There is no lookaround and no
-      backreference; a refused pattern is probed and dropped like on every
-      engine.
-    * A MAP or structured OBJECT column holds no discoverable paths; only
-      VARIANT and semi-structured OBJECT documents are path-expanded.
+    Declared divergences:
+    * Scan JSON shapes use top-level keys (``OBJECT_KEYS``); nested discovery
+      uses ``BaseAdapter.get_json_path_samples``.
+    * Regex contracts use POSIX ERE + ``\\d``/``\\w``/``\\s`` via ``REGEXP_INSTR``.
+    * Only ``VARIANT`` and semi-structured ``OBJECT`` columns expand paths.
     """
 
     # Class-level defaults, for the same reason BigQueryAdapter has them: the unit
@@ -185,13 +156,10 @@ class SnowflakeAdapter(SnowflakeExpressions):
     def _run(
         self, sql: str, params: ValueBinder | None = None, *, timeout_cap: float | None = None
     ) -> tuple[list[str], list[tuple[object, ...]]]:
-        """Execute one statement under the deadline; every statement goes through here.
+        """Execute one statement under per-statement ``STATEMENT_TIMEOUT_IN_SECONDS``.
 
-        The statement carries its own ``STATEMENT_TIMEOUT_IN_SECONDS``, the
-        deadline with any per-call cap, so the warehouse cancels it then (the
-        5.x driver has no per-call ``timeout``). A cancelled statement
-        surfaces as a ``TimeoutError`` with a message the operator can act on,
-        never as the driver's text.
+        Applies any ``timeout_cap`` via ``_statement_params`` and turns
+        Snowflake cancel errors (``_CANCELLED_ERRNOS``) into ``TimeoutError``.
         """
         deadline = self._query_deadline(timeout_cap)
         values = params.values if isinstance(params, Params) and params.values else None
@@ -221,12 +189,10 @@ class SnowflakeAdapter(SnowflakeExpressions):
     # ------------------------------------------------------------------ #
 
     def get_columns(self, base_query: str) -> list[ColumnInfo]:
-        """Columns and types from the driver's describe-only call: nothing is executed.
+        """Return columns and types via ``cursor.describe`` without running the query.
 
-        ``cursor.describe`` asks Snowflake to compile the statement and return
-        its result metadata without running it, so no warehouse time is spent
-        and nothing is scanned, however large the base query's tables are. The
-        session's ``STATEMENT_TIMEOUT_IN_SECONDS`` is its deadline.
+        Compiles metadata only (no warehouse scan), bounded by the session's
+        ``STATEMENT_TIMEOUT_IN_SECONDS``.
         """
         deadline = self._query_deadline()
         cursor = self._conn.cursor()

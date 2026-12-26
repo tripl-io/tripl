@@ -1,28 +1,15 @@
-"""Where the demo warehouse is, and who may connect to it.
+"""Connection settings and credentials for the demo PostgreSQL warehouse.
 
-The warehouse is a separate database on the PostgreSQL server tripl already
-uses: ``<main database>_demo`` (``tripl_demo`` in compose), written by tripl's
-own role and read through :func:`reader_role` (``<warehouse database>_reader``,
-``tripl_demo_reader`` in compose), a login role that can read the two warehouse
-tables and nothing else. Roles are cluster-wide, so the name follows the
-database: two instances sharing one PostgreSQL server (staging and production,
-say) each manage their own reader instead of overwriting one password.
+Targets ``<main database>_demo`` on tripl's PostgreSQL server (overridden by
+``DEMO_WAREHOUSE_URL``) with a per-database cluster role ``<db>_reader`` so
+instances sharing one server do not overwrite each other's password.
 
-Every connection parameter comes from settings, never from a data source row:
-a ``demo`` source's host, port and credential columns are ignored, so nothing a
-user can edit reaches a connection that skips the private-address guard.
-
-* ``DEMO_WAREHOUSE_URL`` overrides the writer's DSN (a database provisioned by
-  hand, e.g. on managed PostgreSQL); by default it is ``SYNC_DATABASE_URL`` with
-  the database name swapped.
-* ``DEMO_WAREHOUSE_READER_PASSWORD`` is the password of a reader role
-  provisioned by hand; by default it is derived from ``SECRET_KEY`` (HMAC, so
-  it is stable, never stored, and changes with the key: ``migrate`` re-applies
-  it on every run).
-
-A public demo needs the override to name a server of its own
-(:func:`withheld_from_public_demo`): there, strangers' SQL runs on the
-warehouse, and PostgreSQL bounds a statement's time but not its memory.
+All parameters come from settings. Never read them from a ``DataSource`` row:
+these connections skip the private-address guard, so a user who edits the row
+could reach internal hosts. The reader password is
+``DEMO_WAREHOUSE_READER_PASSWORD`` or HMAC-SHA256 of ``SECRET_KEY``.
+Public demos require a separate server in ``DEMO_WAREHOUSE_URL``
+(:func:`withheld_from_public_demo`).
 """
 
 from __future__ import annotations
@@ -124,18 +111,11 @@ def on_tripl_server() -> bool:
 
 
 def withheld_from_public_demo() -> bool:
-    """Whether a public demo must leave the warehouse alone (in-memory engine only).
+    """Return True when a public demo must stay on the in-memory engine.
 
-    A public demo runs its visitors' SQL as the reader. ``statement_timeout``,
-    ``work_mem`` and ``temp_file_limit`` bound a statement's time, sorts and
-    spills, but nothing in PostgreSQL bounds the memory of an aggregate's state
-    or of a long value, so one statement can take a gigabyte a column; on the
-    server tripl's own database lives on, the kernel's OOM killer would then
-    restart that database too. ``auto`` therefore neither provisions, writes nor
-    reads a warehouse on tripl's server for a public demo: it needs
-    ``DEMO_WAREHOUSE_URL`` on a server of its own, whose memory limit contains
-    the damage. ``DEMO_WAREHOUSE_MODE=postgres`` overrides this (the operator's
-    explicit choice).
+    PostgreSQL does not bound per-query aggregate or value memory, so visitor
+    SQL on tripl's own server could OOM-kill the main database. In ``auto``
+    mode, public demos need a separate ``DEMO_WAREHOUSE_URL`` server.
     """
     return settings.demo_warehouse_mode == "auto" and tenancy.public_demo() and on_tripl_server()
 
@@ -189,13 +169,10 @@ def reader_is_managed() -> bool:
 
 
 def scram_verifier(password: str, *, salt: bytes | None = None) -> str:
-    """A SCRAM-SHA-256 verifier of ``password``, as ``pg_authid`` stores it.
+    """Build a ``pg_authid`` SCRAM-SHA-256 verifier for ``password``.
 
-    ``ALTER ROLE ... PASSWORD`` with a verifier instead of the password keeps
-    the plaintext out of the server's statement log (``log_statement=ddl``) and
-    out of ``pg_stat_activity``: PostgreSQL recognises the format and stores it
-    as given. The password is ASCII (a hex digest, or what an operator set), so
-    SASLprep leaves it unchanged.
+    Passing a verifier to ``ALTER ROLE ... PASSWORD`` keeps plaintext out of
+    statement logs and ``pg_stat_activity``. Assumes ASCII passwords.
     """
     salt = salt if salt is not None else secrets.token_bytes(16)
     salted = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, SCRAM_ITERATIONS)

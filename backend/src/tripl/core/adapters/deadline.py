@@ -23,20 +23,13 @@ _RECHECK_SECONDS = 0.25
 
 
 class StatementDeadline:
-    """Cancel ``cursor``'s statement once ``seconds`` pass, until :meth:`disarm`.
+    """Cancel ``cursor``'s statement after ``seconds`` unless :meth:`disarm` is called.
 
-    ``fired`` turns true when the deadline passes. That is how the caller tells
-    the cancel's error apart from any other: every driver this guards reports a
-    cancelled statement by raising (Trino's ``USER_CANCELED``, pyathena's
-    ``CANCELLED`` state, the Databricks connector's cancelled operation), so an
-    error raised once ``fired`` is set is the deadline's.
-
-    With ``wait_for_query_id``, a deadline that passes before the cursor has a
-    query id keeps looking until one appears, and cancels then. Trino and Athena
-    need it: until the first response names the query, the Trino client's
-    ``cancel`` does nothing and pyathena's has nothing to stop, so a deadline
-    that simply fired would be lost and the statement would run on — billed, on
-    Athena — up to the server's own limit.
+    ``fired`` turns true at the deadline, before the cancel is sent, so callers can
+    report the driver's cancel error as a timeout. Trino and Athena need
+    ``wait_for_query_id``: a cancel sent before the query id exists stops nothing,
+    and the statement would run on. The timer then looks again every
+    ``_RECHECK_SECONDS`` until the id appears.
     """
 
     def __init__(

@@ -79,14 +79,10 @@ _SSL_MODES = ("disable", "allow", "prefer", "require", "verify-ca", "verify-full
 #: Modes that check the server certificate against a CA, and so need one.
 _SSL_VERIFYING_MODES = frozenset({"verify-ca", "verify-full"})
 
-#: Default when the data source does not pin a mode. A remote host gets ``require``,
-#: not libpq's ``prefer``: ``prefer`` negotiates TLS if the server offers it and
-#: silently falls back to PLAINTEXT if it doesn't, so it guarantees nothing and a
-#: stripped connection is indistinguishable from a healthy one. ``require`` fails
-#: loudly instead; an operator whose server genuinely has no TLS can still ask for
-#: ``prefer``/``disable`` explicitly, which is a decision on the record rather than
-#: a default nobody chose. localhost keeps ``prefer`` — dev and docker Postgres
-#: usually have no certificate at all, and the traffic never leaves the machine.
+#: Default TLS mode when unpinned. Remote hosts default to ``require`` rather
+#: than libpq's ``prefer`` (which silently falls back to plaintext); operators
+#: wanting plaintext must opt in explicitly. Localhost keeps ``prefer`` because
+#: local dev servers typically lack certificates.
 _DEFAULT_REMOTE_SSLMODE = "require"
 _DEFAULT_LOCAL_SSLMODE = "prefer"
 
@@ -128,13 +124,11 @@ def _tls_pem_material(
     sslcert: str | None,
     sslkey: str | None,
 ) -> dict[str, str]:
-    """Validate the TLS inputs and return the PEMs to materialize, by libpq name.
+    """Validate TLS inputs and return PEM strings to materialize by libpq name.
 
-    Rejects the combinations libpq would either ignore or die on much later:
-    certificate material handed to a connection that will never negotiate TLS, a
-    verifying mode with no CA to verify against, and half of a client-certificate
-    pair. All three are "inapplicable parameters", and silently accepting any of
-    them means the connection is not what the configuration says it is.
+    Rejects certificate material with ``sslmode=disable``, verifying modes
+    without ``sslrootcert``, and half of an ``sslcert``/``sslkey`` pair so
+    inapplicable options fail loudly instead of being ignored.
     """
     pems = {"sslrootcert": sslrootcert, "sslcert": sslcert, "sslkey": sslkey}
     provided = {name: pem for name, pem in pems.items() if pem}
@@ -160,13 +154,10 @@ def _tls_pem_material(
 
 
 def _materialize_tls_files(pems: dict[str, str]) -> _TlsFiles:
-    """Write PEM content to a private 0600 temp file per entry, for libpq to read.
+    """Write each PEM entry to a 0600 temp file inside a 0700 directory for libpq.
 
-    The directory is created 0700 and the files 0600 *explicitly* (``os.open``'s
-    mode is masked by the process umask, so it is not on its own a guarantee).
-    Callers own the cleanup: :meth:`PostgresAdapter.close` removes the directory,
-    and a failed connect removes it too, so a private key never outlives the
-    connection it was created for.
+    Sets permissions explicitly via ``os.chmod`` so the process umask cannot
+    weaken them. Callers must clean up on close and on failed connect.
     """
     if not pems:
         return _TlsFiles(None, {})
@@ -187,24 +178,17 @@ def _materialize_tls_files(pems: dict[str, str]) -> _TlsFiles:
     return _TlsFiles(directory, paths)
 
 
-#: A schema name in a ``search_path``. Deliberately the same shape as
-#: ``core.adapters.settings._SEARCH_PATH_RE``, which validates the value on the way IN:
-#: a legal Postgres identifier may contain ``$`` after the first character, and the
-#: two layers must accept exactly the same set or a config the API took would be
-#: rejected at connect time. A leading ``$`` is still out, so ``$user`` cannot slip
-#: through either. ``\Z`` rather than ``$``, which also matches before a trailing
-#: newline.
+#: Single schema identifier for ``search_path``. Must match
+#: ``core.adapters.settings._SEARCH_PATH_RE``: allows ``$`` after the first
+#: character, rejects ``$user``, and uses ``\Z`` to disallow trailing newlines.
 _SEARCH_PATH_PART_RE = re.compile(r"\A[a-zA-Z_][a-zA-Z0-9_$]*\Z")
 
 
 def _validated_search_path(search_path: str) -> str:
-    """Check a ``search_path`` is a plain identifier list before it is interpolated.
+    """Validate ``search_path`` as a comma-separated list of bare identifiers.
 
-    ``search_path`` is a list of *identifiers*, not a literal, so it cannot be bound
-    as a parameter and has to be interpolated into the libpq startup options — which
-    makes it an injection vector unless it is checked. Only bare identifiers are
-    allowed (no quoting, no ``$user``, no whitespace), which is also what keeps the
-    space-separated ``options`` string unambiguous.
+    Interpolated into libpq startup ``options`` (cannot be bound), so rejecting
+    quoting, ``$user``, and whitespace prevents SQL injection and option splitting.
     """
     parts = [part.strip() for part in search_path.split(",")]
     if not parts or any(not part for part in parts):
@@ -245,21 +229,11 @@ class RefusingServerCursor(psycopg.ServerCursor[Any]):
 def rearming_cursor(
     pins: str, check: Callable[[str], None] | None = None
 ) -> type[psycopg.Cursor[Any]]:
-    """A cursor class that sends ``pins``, then the statement, on every ``execute``.
+    """Return a cursor class that re-applies ``pins`` before every ``execute``.
 
-    A statement can change its own session's settings without a ``SET``:
-    ``SELECT set_config('statement_timeout', '0', false)`` is a plain query.
-    Settings pinned once on connect would then hold only until the first such
-    statement, and every statement after it on this connection (ours included,
-    whose string literals rely on ``standard_conforming_strings``) would run
-    without them. Sent before every statement, a setting changed inside one
-    statement cannot outlive it.
-
-    ``check``, when given, sees the statement text first and raises to refuse
-    it. The pins and the check happen in ``execute`` only, so every other way
-    psycopg sends a statement (``executemany``, ``stream``, ``copy``) raises
-    instead: a method added to an adapter later that used one would otherwise
-    skip both without anything noticing.
+    A plain ``SELECT set_config(...)`` can alter session settings mid-connection,
+    so re-sending ``pins`` keeps changes from outliving one statement. Refuses
+    ``executemany``, ``stream``, and ``copy`` so no path bypasses ``pins`` or ``check``.
     """
 
     class RearmingCursor(psycopg.Cursor[Any]):
@@ -301,40 +275,12 @@ def rearming_cursor(
 
 # --- field contracts ---------------------------------------------------------
 
-#: A decimal or scientific-notation number of BOUNDED magnitude, and nothing else.
-#: Guards the ``::numeric`` cast in the range-contract SQL: Postgres RAISES on a bad
-#: cast rather than yielding NULL the way ClickHouse's ``toFloat64OrNull`` does, and
-#: one malformed value in one row would abort the whole contract query. The CASE only
-#: casts what already matched, so a malformed value falls out as NULL — i.e. as BAD.
-#:
-#: The bounds on the digit runs are the other half of the guard, not tidiness.
-#: Syntax alone is not enough: ``1e999999999`` is a perfectly well-formed number
-#: that no Postgres numeric type can hold, so an unbounded pattern still let the
-#: cast raise. ``numeric`` holds at most 131072 digits before and 16383 after the
-#: decimal point. POSIX ARE bounds (``{m,n}``) only accept counts from 0 to 255, so
-#: a wider run is spelled as consecutive runs of at most 255 each.
-#:
-#: The widths are those of the float8 domain the OTHER engines parse in, which is
-#: what this guard is standing in for: a double prints with at
-#: most 309 integer digits (``1.8e308``) and at most 1074 fractional places (the
-#: smallest subnormal, ``5e-324``, written out in full). So the integer run takes
-#: up to 510 digits and the fractional run up to 1275. A single 255-digit cap,
-#: as this used to be, turned a 256-digit number — which Python's ``float`` and
-#: ClickHouse's ``toFloat64OrNull`` both parse — into BAD on PostgreSQL alone.
-#: With the four-digit exponent that caps
-#: what reaches the cast at 10^10509 with at most 11274 fractional places, inside
-#: both ``numeric`` limits.
-#:
-#: Residual, by design: a literal with more digits than that, or a five-digit
-#: exponent, matches no arm of the CASE, stays NULL and is reported BAD by the
-#: ``COALESCE(NOT (...), TRUE)`` below. That is the verdict the guard already gives
-#: ``'twelve'``, and it never raises — which is the property that matters here.
-#:
-#: Spelled as up to N exact 255-digit blocks and then one ``{m,255}`` tail rather
-#: than as N adjacent ``{0,255}`` runs: the adjacent form is ambiguous about where
-#: one run ends, which costs PostgreSQL's DFA nothing but sends a backtracking
-#: engine (Python's ``re``, which the tests match it with) exponential on a long
-#: non-matching input.
+#: Guards ``::numeric`` in range contracts so malformed or huge values yield
+#: NULL (BAD) instead of raising. Caps integer runs at 510 digits, fraction runs
+#: at 1275 digits, and exponents at 4 digits (covering all float64 values inside
+#: PostgreSQL's ``numeric`` limits). Built from fixed 255-digit blocks plus one
+#: tail because POSIX ARE caps ``{m,n}`` at 255 and adjacent variable blocks
+#: backtrack exponentially in Python tests.
 _INTEGER_DIGITS = "([0-9]{255})?[0-9]{1,255}"
 _FRACTION_DIGITS = "([0-9]{255}){0,4}[0-9]{0,255}"
 _LEADING_FRACTION_DIGITS = "([0-9]{255}){0,4}[0-9]{1,255}"
@@ -343,25 +289,19 @@ _FINITE_NUMBER_RE = (
     r"([eE][+-]?[0-9]{1,4})?$"
 )
 
-#: The non-finite spellings ``float()`` and ``toFloat64OrNull`` both accept, matched
-#: case-insensitively (``~*``). They are handled apart from the cast because
-#: PostgreSQL orders NaN as GREATER THAN every other number (this is true of
-#: ``numeric`` exactly as it was of ``double precision``), while Python and
-#: ClickHouse make every NaN comparison false — so a NaN routed through the cast
-#: would report as "above max" on Postgres and as "in range" everywhere else.
-#: Keeping NaN out of the comparison entirely is what makes the three agree.
+#: Case-insensitive spellings of non-finite floats. Handled outside ``::numeric``
+#: because PostgreSQL sorts NaN above every number, whereas Python and ClickHouse
+#: evaluate every NaN comparison as false.
 _POSITIVE_INF_RE = r"^[+]?inf(inity)?$"
 _NEGATIVE_INF_RE = r"^[-]inf(inity)?$"
 _NAN_RE = r"^[+-]?nan$"
 
 
 def _jsonb_object(value_sql: str) -> str:
-    """Coerce a json/jsonb expression to a jsonb *object*, or an empty object.
+    """Cast a json/jsonb expression to a jsonb object, or ``{}`` for NULL/non-objects.
 
-    ``json`` has to be cast to ``jsonb`` before any of the jsonb operators work,
-    and a SQL NULL, a JSON scalar or a JSON array at the root has no keys to walk
-    — all three collapse to ``{}`` so the path walk yields no rows instead of
-    erroring or returning NULL.
+    Collapsing NULL, scalars, and arrays to ``{}`` ensures path walks yield no
+    rows instead of raising or returning NULL.
     """
     return (
         f"CASE WHEN jsonb_typeof({value_sql}::jsonb) = 'object' "
@@ -370,9 +310,9 @@ def _jsonb_object(value_sql: str) -> str:
 
 
 #: Recursive descent over a jsonb document, emitting one row per *leaf*: a dotted
-#: path and the jsonb value at it. Objects are the only thing recursed into, so an
-#: array or a JSON ``null`` is a leaf at its own path (never indexed or dropped),
-#: which is what ClickHouse's ``JSONAllPaths`` reports for the same document.
+#: path and the jsonb value at it. Only objects are recursed into, so an array or a
+#: JSON ``null`` is a leaf at its own path. ClickHouse differs on ``null``:
+#: ``JSONAllPaths`` never reports a key whose only value is null.
 #: The caller supplies the seed relation as ``{seed}`` (any relation with a single
 #: jsonb-object column ``_doc``).
 _JSON_LEAF_WALK = (
@@ -387,17 +327,11 @@ _JSON_LEAF_WALK = (
 
 
 def epoch_bucket_expression(time_sql: str, interval_code: str) -> str:
-    """``floor_to_bucket`` in epoch arithmetic, for servers without ``date_bin``.
+    """Implement ``floor_to_bucket`` via epoch arithmetic for servers without ``date_bin``.
 
-    The same grid ``date_bin`` draws: whole multiples of the interval measured from
-    ``EPOCH``, or from ``WEEK_ORIGIN`` for a week. ``date_part('epoch', ...)`` reads
-    a ``timestamp`` column's wall clock as UTC — the session timezone, which every
-    adapter of this family pins — so naive and aware columns land on the same grid.
-    The offset is floored, not truncated, so an instant before the origin falls into
-    the bucket that starts before it, as ``floor_to_bucket`` says.
-
-    Every interval is a whole number of seconds (``IntervalUnit`` stops at a week),
-    which is what lets the bucket be an integer count of seconds after the origin.
+    Bins from ``EPOCH`` (or ``WEEK_ORIGIN`` for weeks) using ``floor`` so times
+    before the origin align properly. Relies on the pinned UTC session timezone
+    so naive and aware columns share one grid.
     """
     spec = get_interval(interval_code)
     origin = bucket_origin(interval_code)
@@ -411,54 +345,20 @@ def epoch_bucket_expression(time_sql: str, interval_code: str) -> str:
 
 
 class PostgresAdapter(DialectSqlAdapter):
-    """Postgres-backed warehouse adapter mirroring the ClickHouse semantics.
+    """PostgreSQL warehouse adapter (requires PostgreSQL 14+ for ``date_bin``).
 
-    Maps ClickHouse-specific features to standard SQL:
-      - toStartOfInterval → date_bin (PostgreSQL >= 14; see test_connection)
-      - JSONAllPaths      → a recursive jsonb_each walk (_JSON_LEAF_WALK) that
-                            enumerates full nested leaf paths ("user.address.city"),
-                            not just the top-level keys jsonb_object_keys returns
-      - GROUPING SETS     → same syntax (Postgres supports it natively)
-      - multiIf           → CASE WHEN / THEN
-      - LIMIT n BY col    → ROW_NUMBER() OVER (PARTITION BY ...) wrapper
-      - countIf/anyIf     → count(*) / min(...) FILTER (WHERE ...)
-      - toFloat64OrNull   → a regex-guarded ::double precision cast (Postgres RAISES
-                            on a bad cast where ClickHouse returns NULL)
+    Pins UTC session timezone and uses explicit-offset ``TIMESTAMPTZ`` bounds.
+    Scan shape grouping uses top-level keys (``jsonb_object_keys``); nested
+    leaf discovery uses ``_JSON_LEAF_WALK``. Range contracts cast via a
+    regex-guarded ``::numeric`` check.
 
-    Everything is UTC: the session timezone is pinned on connect and every window
-    bound is an explicit-offset TIMESTAMPTZ literal, so neither a non-UTC server
-    nor a non-UTC role can shift a window or a bucket. See
-    :mod:`tripl.core.bucketing` for the contract.
-
-    **Known dialect divergence — regex contracts.** ``regex_violation`` compiles the
-    stored pattern with Postgres's ``~`` operator, which is POSIX ARE, while the
-    Python fallback uses ``re.search`` and ClickHouse uses RE2. All three are
-    unanchored partial matches, and all three agree on ordinary patterns (literals,
-    character classes, anchors, ``|``, quantifiers, ``\\d``/``\\w``/``\\s``). They do
-    NOT agree on everything, and we do not pretend otherwise:
-
-    * ``\\b`` is a word boundary in Python; in POSIX ARE it is a BACKSPACE character
-      (the word-boundary escape is ``\\y``). A ``\\b``-anchored pattern therefore
-      matches nothing here and flags every row as bad.
-    * ``$`` in Python also matches just before a trailing newline; in POSIX ARE it
-      only matches at the very end of the string.
-    * Python-style named groups (``(?P<name>...)``, ``(?<name>...)``) are not valid
-      ARE. A pattern this server will not compile no longer reaches a statement at
-      all: ``_probe_contract_regex`` offers it to the server first and the
-      expectation is dropped if it is refused, which is the shared rule stated in
-      the field contract section of ``BaseAdapter``. Before that, a rejected
-      pattern failed the whole contract statement — every other expectation with
-      it, and the collection around it — so this bullet used to end "a rejected
-      pattern is not a per-expectation problem". It is one now.
-    * Lookaround (``(?=``, ``(?!``, ``(?<=``, ``(?<!``) and backreferences are valid
-      here — Postgres has had lookbehind constraints since 9.6 and this adapter
-      requires 14+ — and valid in Python, but RE2 rejects all of them, so ClickHouse
-      ``match()`` and BigQuery ``REGEXP_CONTAINS`` are the ones that refuse such a
-      pattern, and refuse it through the same per-expectation probe. The
-      divergences do not all point the same way; this one is the other engines'.
-
-    A contract that sticks to portable regex syntax gets identical answers from all
-    three warehouses; that is what the conformance gate pins.
+    Regex contracts use POSIX ARE (``~``), which differs from the other engines:
+    * ``\\b`` is a backspace, not a word boundary (``\\y``). The pattern compiles, so
+      it is not skipped, but it matches no ordinary text and every row is bad.
+    * ``$`` matches only at the end. Python also matches before a trailing newline.
+    * Python named groups (``(?P<name>...)``) are rejected by ARE and skipped
+      per expectation via ``_probe_contract_regex`` (see ``BaseAdapter``).
+    * Lookaround and backreferences work here and in Python, but RE2 rejects them.
     """
 
     #: Set only when TLS material had to be written to disk. A class-level default
@@ -522,46 +422,15 @@ class PostgresAdapter(DialectSqlAdapter):
             )
             raise ValueError(msg)
 
-        # connect_timeout bounds the TCP/handshake; statement_timeout (set
-        # server-side via libpq options) caps every query so a runaway
-        # base_query is cancelled by Postgres long before the task's hard time limit
-        # SIGKILLs the child. statement_timeout is in milliseconds.
+        # Pinned on connect and sent again before every statement.
+        # timezone: a column without an offset is compared and bucketed in the
+        # session timezone, so a non-UTC session would shift windows and buckets.
+        # standard_conforming_strings: doubling the quote is a safe escape only
+        # when this is on. Otherwise a backslash can close a literal early.
+        # default_transaction_read_only: defence in depth only, since SQL can turn
+        # it off. The write barrier is the database role.
+        # statement_timeout: the server cancels runaway queries.
         connect_timeout = timeout_seconds if timeout_seconds and timeout_seconds > 0 else None
-        # timezone=UTC pins the *session*, not just our literals: an offset-less
-        # timestamp column is compared and binned in the session timezone, so a
-        # server or role whose TimeZone is, say, Europe/Berlin would otherwise
-        # shift every window bound and every bucket edge by its UTC offset. Set
-        # through the same libpq `options` channel as statement_timeout so there
-        # is exactly one mechanism, applied before the first query runs.
-        #
-        # standard_conforming_strings=on pins what our own literals MEAN.
-        # `_quote_string` escapes a value by doubling the quote and doing nothing
-        # else, which is sound only while a backslash is an ordinary character;
-        # under the legacy `off` a `\'` escapes the quote instead, so a warehouse
-        # value ending in a backslash closes the string early. The values that
-        # reach `_quote_string` include end-user event data (the top-N breakdown
-        # values), the connection is autocommit, and psycopg sends these
-        # parameterless statements over the simple query protocol, which runs
-        # every statement in the string — so a literal that closes early is
-        # statement injection that commits. The GUC has defaulted to on since
-        # PostgreSQL 9.1, but a role or a database can still be ALTERed to off for
-        # legacy compatibility, and no server-side default may be allowed to
-        # change the meaning of SQL we generated.
-        #
-        # default_transaction_read_only=on is defence in depth and is deliberately
-        # NOT described as the write barrier. With autocommit each statement is its
-        # own implicit transaction, so the GUC applies to every one of them, and it
-        # covers things no keyword blocklist can name — writes through a function
-        # the user's base_query calls, sequence advancement, large-object writes.
-        # It is USERSET, so SQL that can run `SET default_transaction_read_only =
-        # off` undoes it: the actual barrier is the warehouse credential's own
-        # privileges, which is the posture ClickHouse states for itself in
-        # `ClickHouseAdapter._schema_rows`. Nothing of ours is affected — every
-        # statement this adapter issues is a SELECT and none of them writes a temp table.
-        #
-        # A SELECT can change a setting too (`set_config(...)`), so every pin is
-        # also sent again before every statement (`rearming_cursor`): one changed
-        # inside a statement cannot outlive it.
         session_settings = self._session_settings(connect_timeout, search_path)
         options = (
             " ".join(f"-c {name}={value}" for name, value in session_settings)
@@ -660,13 +529,11 @@ class PostgresAdapter(DialectSqlAdapter):
             self._remove_tls_files()
 
     def test_connection(self) -> bool:
-        """Probe the server and refuse one too old to bucket time correctly.
+        """Probe the server and reject versions below ``min_server_version``.
 
-        Every time-bucketed query goes through ``date_bin``, which only exists on
-        PostgreSQL 14+. Without this check an older server fails much later, deep
-        inside a scan or a metric collection, as an opaque "function date_bin(...)
-        does not exist". The version comes from the libpq handshake, so the guard
-        costs no extra round trip.
+        Reads ``server_version`` from the libpq handshake (no extra round trip)
+        so unsupported servers fail upfront instead of later on missing SQL
+        functions such as ``date_bin``.
         """
         server_version = self._conn.info.server_version
         if server_version < self.min_server_version:
@@ -697,30 +564,12 @@ class PostgresAdapter(DialectSqlAdapter):
             return names, [tuple(row) for row in cur.fetchall()]
 
     def _type_name(self, oid: int) -> str:
-        """Report a result column's Postgres type, distinguishing arrays.
+        """Resolve a Postgres type OID, appending ``[]`` for array OIDs.
 
-        psycopg's type registry is keyed by BOTH a type's own oid and its array
-        oid, and both lookups return the same ``TypeInfo`` — the ELEMENT's. So
-        ``types.get(1007).name`` is ``'int4'``, not ``'int4[]'``, and reporting
-        that name verbatim told every downstream classifier that an ``int4[]``
-        column was a plain ``int4`` and a ``jsonb[]`` column was ``jsonb``. The
-        jsonb case is the one that bites: the JSON path walk emits
-        ``"items"::jsonb``, which Postgres refuses for a ``jsonb[]``, so the whole
-        scan fails rather than treating the column as an opaque scalar.
-
-        ``oid == info.array_oid`` is the discriminator. A lookup that found a
-        ``TypeInfo`` matched either its element oid or its array oid, so equality
-        with ``array_oid`` means "this is the array". Types with no array type
-        report ``array_oid`` 0, and 0 is not a real oid, so that case cannot
-        misfire. The cache stays keyed by oid — element and array are separate
-        keys and cache independently.
-
-        Preferred over ``SELECT format_type(oid, NULL)``: that renames every
-        SCALAR too (``int4`` -> ``integer``, ``timestamptz`` -> ``timestamp with
-        time zone``), which would churn stored ``observed_type`` values and
-        ``FactTableColumn.native_type`` for columns that were never broken, and
-        it costs a round trip per unseen oid. This costs nothing and moves only
-        the names that were wrong.
+        psycopg returns the element's ``TypeInfo`` for an array OID too, so without
+        the ``array_oid`` check ``jsonb[]`` would be read as ``jsonb``. Do not use
+        ``format_type()``: it renames scalars (``int4`` to ``integer``), changing the
+        stored ``observed_type`` and ``native_type`` of unchanged columns.
         """
         cached = self._type_names.get(oid)
         if cached is not None:
@@ -773,12 +622,10 @@ class PostgresAdapter(DialectSqlAdapter):
     def _bucket_expression(self, time_column: str, interval_code: str) -> str:
         """Dialect seam: translate an interval code into PostgreSQL bucket SQL.
 
-        Must agree with ``tripl.core.bucketing.floor_to_bucket``. ``date_bin``
-        measures from whatever origin it is handed, so the origin is what encodes
-        the contract: sub-week intervals bin from the epoch, and a week bins from
-        ``WEEK_ORIGIN`` (the first Monday) rather than from the epoch itself, which
-        was a Thursday. The origin literal carries an explicit ``+00:00`` offset so
-        a session running in a non-UTC ``TimeZone`` cannot slide the grid.
+        Must match ``tripl.core.bucketing.floor_to_bucket``. Uses ``EPOCH`` for
+        sub-week intervals and ``WEEK_ORIGIN`` (Monday) for weeks, with explicit
+        ``+00:00`` origins so non-UTC sessions cannot shift the grid. A column without
+        an offset still needs the pinned UTC session (see ``__init__``).
         """
         spec = get_interval(interval_code)
         col = self._quote_ident(self._validate_column(time_column))
@@ -802,14 +649,11 @@ class PostgresAdapter(DialectSqlAdapter):
         return f"COALESCE({self._cast_text(quoted)}, '')"
 
     def _property_value_expression(self, column: str, path: str) -> str:
-        """One property (a JSON path of a json/jsonb column) as nullable text.
+        """Extract one JSON path of a ``json``/``jsonb`` column as nullable text.
 
-        ``#>>`` with a ``text[]`` path: the scalar unquoted, a nested value as
-        JSON text, and SQL NULL for an absent path or a JSON null — so a
-        property behaves like a nullable scalar column in breakdowns and
-        contracts (F23, #306). ``#>>`` is defined for both ``json`` and
-        ``jsonb``, so no cast is needed. Every segment is held to
-        ``json_path_parts``'s grammar and quoted with ``_quote_string``.
+        Uses ``#>>`` (works on both ``json`` and ``jsonb``) returning unquoted
+        scalars, JSON text for nested values, and SQL NULL for missing paths or
+        JSON null.
         """
         quoted = self._quote_ident(self._validate_column(column))
         path_array = ", ".join(self._quote_string(part) for part in json_path_parts(path))
@@ -866,42 +710,11 @@ class PostgresAdapter(DialectSqlAdapter):
         return f"TIMESTAMPTZ '{format_utc_literal(value)}'"
 
     def _json_paths_expression(self, column: str) -> str:
-        """Sorted text[] of the document's TOP-LEVEL keys, for one row.
+        """Return sorted ``text[]`` of top-level keys for one row's JSON document.
 
-        This is the *scan* path: it is evaluated once per row across the whole
-        window, so its per-row cost is multiplied by every row scanned.
-
-        It deliberately does NOT enumerate nested leaf paths, unlike
-        :meth:`get_json_path_samples` below. ClickHouse's ``JSONAllPaths`` returns
-        full nested paths essentially for free — it is a columnar metadata read —
-        but PostgreSQL has no such primitive, and the recursive ``jsonb_each`` walk
-        that produces the same answer costs **~44 microseconds per row**, measured on
-        PostgreSQL 18 over a 30k-row fixture with a 4-level document::
-
-            scalar columns only ...     16 ms   (the floor)
-            top-level keys (this) ..    245 ms
-            nested leaf paths .....    1744 ms  (7x this, 108x the floor)
-
-        ``EXPLAIN`` shows both why and that it is irreducible: the recursive CTE runs
-        with ``loops=30000`` — once per row — and rewriting it as a LATERAL join
-        (1847 ms) or as an unrolled depth-limited expansion (2976 ms) is no better.
-        The walk *alone*, with no grouping at all, already costs 1320 ms. On a 10M-row
-        window that is minutes of CPU spent purely on parsing paths.
-
-        So nested paths live where they are both needed and affordable:
-        ``get_json_path_samples``, which is bounded by ``sample_row_limit`` (~44 ms)
-        and is what the UI uses to show which paths exist and let the user pick one.
-        Scan-time grouping only has to tell document *shapes* apart, which top-level
-        keys already do.
-
-        The consequence — a coarser "distinct shapes" count on PostgreSQL than on
-        ClickHouse — is a real divergence, and is documented as one in the capability
-        matrix with these numbers rather than passed off as parity.
-
-        Semantics are unchanged from the nested form except for depth. In particular a
-        **SQL NULL** column, or a JSON scalar/array at the *root*, has no keys and
-        still yields ``ARRAY[]::text[]`` — an empty array, never NULL, so it groups as
-        a value like any other.
+        Uses top-level keys instead of recursive ``jsonb_each`` (too expensive per
+        row across full scan windows; nested discovery lives in
+        ``get_json_path_samples``). NULL, scalars, and arrays yield ``ARRAY[]::text[]``.
         """
         c = self._quote_ident(self._validate_column(column))
         return (
@@ -925,23 +738,11 @@ class PostgresAdapter(DialectSqlAdapter):
         sample_row_limit: int = 1000,
         include_objects: bool = False,
     ) -> dict[str, dict[str, list[object]]]:
-        """Discover nested JSON paths (and samples) warehouse-side, not row-side.
+        """Discover nested JSON paths and JSON-text samples server-side.
 
-        Replaces BaseAdapter's fallback, which pulled whole rows back and flattened
-        them in Python. One query per JSON column walks the document server-side,
-        so the UI sees path candidates from a much wider row sample at a fraction of
-        the transfer. The walk is bounded by ``sample_row_limit`` source rows
-        (recursion aside, a GROUP BY would otherwise scan the whole source), by
-        ``path_limit`` distinct paths and by ``sample_limit`` values per path.
-
-        Samples come back as JSON text (``"foo"``, ``42``, ``{"a":1}``), matching
-        ClickHouse's ``toJSONString`` output, which the shared
-        ``decode_json_path_value`` helper parses. Paths whose keys the extraction
-        expression cannot address are skipped visibly (logged), not silently
-        emitted and then broken at scan time.
-
-        ``include_objects`` keeps the walk's non-empty object nodes too, each
-        one row's whole object at its own path (see ``BaseAdapter``).
+        Bounded by ``sample_row_limit``, ``path_limit``, and ``sample_limit``.
+        Unaddressable paths are logged and skipped. ``include_objects`` keeps
+        non-empty object nodes (see ``BaseAdapter``).
         """
         if not json_columns or path_limit <= 0 or sample_limit <= 0 or sample_row_limit <= 0:
             return {column: {} for column in json_columns}
@@ -999,23 +800,11 @@ class PostgresAdapter(DialectSqlAdapter):
 
     @override
     def _probe_contract_regex(self, pattern: str) -> None:
-        """Have PostgreSQL compile the pattern as a POSIX ARE, over no rows.
+        """Compile ``pattern`` as POSIX ARE with a table-less query.
 
-        ``'' ~ pattern`` reads no table and still has to build the regex, so a
-        pattern ARE rejects raises here, where it costs one expectation, instead
-        of from inside the contract statement, where it takes every contract in
-        the scan with it.
-
-        Safe to run mid-scan only because the connection is autocommit (see
-        ``__init__``): each statement is its own transaction, so a rejected
-        pattern leaves nothing aborted behind it. Inside an open transaction this
-        probe would poison every statement that followed — the cure would be
-        worse than the disease.
-
-        The pattern is quoted with the same helper the contract statement uses,
-        so what is offered to the engine is exactly what would be compiled;
-        ``standard_conforming_strings`` is pinned on the session, which is what
-        makes doubling the quote and nothing else sufficient for both.
+        Safe mid-scan only because the connection runs in autocommit mode (a
+        refused pattern cannot abort a surrounding transaction). Quotes with
+        ``_quote_string`` under pinned ``standard_conforming_strings=on``.
         """
         self._run(f"SELECT '' ~ {self._quote_string(pattern)}")
 

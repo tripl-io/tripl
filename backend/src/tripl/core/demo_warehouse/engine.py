@@ -1,17 +1,13 @@
-"""Which engine a ``demo`` data source runs on, and building it.
+"""Demo warehouse engine selection and adapter factory.
 
-``DEMO_WAREHOUSE_MODE``:
+``DEMO_WAREHOUSE_MODE`` controls which engine serves ``demo`` sources:
+* ``auto`` (default): PostgreSQL when ready (:func:`~.status.warehouse_status`),
+  else in-memory; reader connect failures fall back and cache for one minute.
+* ``postgres``: always PostgreSQL (connect errors fail the scan).
+* ``memory``: always in-memory.
 
-* ``auto`` (default): the PostgreSQL warehouse when it is ready
-  (:func:`~.status.warehouse_status`), else the in-memory engine. A reader
-  connection that fails falls back to memory and is remembered for a minute,
-  so a down warehouse costs one connect attempt a minute, not one per scan;
-* ``postgres``: always the warehouse; a failure is the scan's error;
-* ``memory``: always the in-memory engine (tests, or no warehouse wanted).
-
-Falling back is safe because both engines serve the same rows: the model is
-deterministic on the global clock, so a demo that switches engines between
-two scans reads the same history either way.
+Switching engines between scans is safe because both serve identical deterministic
+rows from the global UTC clock.
 """
 
 from __future__ import annotations

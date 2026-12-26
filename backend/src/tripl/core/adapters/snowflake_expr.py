@@ -81,13 +81,10 @@ class SnowflakeExpressions(DialectSqlAdapter):
     # ------------------------------------------------------------------ #
 
     def _time_literal(self, time_column: str, value: datetime) -> str:
-        """A UTC instant as a literal of the column's own type family.
+        """Render a UTC instant as a literal matching ``time_column``'s type family.
 
-        ``TIMESTAMP_NTZ`` is a zone-less wall clock and gets the UTC wall clock;
-        ``TIMESTAMP_LTZ`` / ``TIMESTAMP_TZ`` (and a column of unknown type) get a
-        ``TIMESTAMP_TZ`` at ``+00:00``, which names the same instant whatever zone
-        the stored values carry; a DATE column compares against the bound's UTC
-        day.
+        Uses ``DATE`` for date columns, ``TIMESTAMP_NTZ`` for NTZ wall clocks,
+        and ``TIMESTAMP_TZ`` at ``+00:00`` for zoned or unknown column types.
         """
         kind = self._time_kind(time_column)
         if kind is TimeKind.date:
@@ -112,12 +109,11 @@ class SnowflakeExpressions(DialectSqlAdapter):
         return quoted
 
     def _bucket_expression(self, time_column: str, interval_code: str) -> str:
-        """Translate an interval code into Snowflake SQL; agrees with ``floor_to_bucket``.
+        """Translate an interval code into Snowflake bucket SQL matching ``floor_to_bucket``.
 
-        A count of 1 below a week truncates the UTC wall clock; any other width
-        (15m, 6h, and every week) floors the epoch seconds onto a grid anchored at
-        the epoch, or at ``WEEK_ORIGIN`` (a Monday) for weeks, so no session
-        parameter (WEEK_START, TIMEZONE) can move a bucket edge.
+        Count-1 sub-week intervals use ``DATE_TRUNC`` on the UTC wall clock;
+        other widths and weeks floor epoch seconds against epoch or
+        ``WEEK_ORIGIN`` so ``WEEK_START`` and ``TIMEZONE`` cannot shift buckets.
         """
         spec = self._bucket_interval(time_column, interval_code)
         moment = self._utc_wall_clock(time_column)
@@ -146,12 +142,9 @@ class SnowflakeExpressions(DialectSqlAdapter):
             raise ValueError(msg)
 
     def _path_value(self, column: str, path: str) -> str:
-        """The VARIANT at ``path`` of a document column; SQL NULL when absent.
+        """Extract ``path`` from a document column as ``VARIANT`` (SQL NULL if absent).
 
-        Bracketed keys match a key exactly, case included, the way a JSON key is
-        matched on every other engine (``col:key`` notation folds nothing either,
-        but brackets need no quoting rules). Every segment holds to the
-        identifier grammar before it is spelled.
+        Uses bracketed exact-case keys with segments validated by ``json_path_parts``.
         """
         parts = json_path_parts(path)
         col = self._validate_column(column)

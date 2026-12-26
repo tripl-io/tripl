@@ -1,47 +1,14 @@
-"""The statements every SQL engine shares.
+"""Shared SQL statements parameterized by per-dialect hooks.
 
-The engines answer every adapter question with the same statements; only the
-spelling differs. The statements are written once here, over a small set of
-dialect hooks, and each engine keeps only what is its own: the connection and
-the statement runner, catalog introspection, and the expressions that spell its
-time, JSON and text handling.
+Each SQL adapter subclasses :class:`DialectSqlAdapter` and implements the
+abstract connection, introspection, time, JSON, quoting, and contract hooks,
+overriding class flags (``_GROUP_BY_ALL``, ``_GROUP_BY_ORDINAL``,
+``_NESTED_INLINE``, function names) only where its dialect differs.
 
-**The hooks.** Abstract, so an engine cannot leave one out: the statement runner
-(``_run``), the schema browser's rows (``_schema_rows``), the value binder
-(``_new_params``), identifier quoting, the time window literal and the bucket, a
-column or field as text, the JSON path expressions, a string column parsed as
-JSON, a grouped value as text, the field contract's text, regex and range tests,
-and the regex probe.
-
-Defaults an engine overrides only where it differs:
-
-* ``_COUNT``, ``_COUNT_IF``, ``_IF``, ``_MIN`` and ``_ROW_NUMBER`` — how the
-  dialect spells those functions. SQL does not care about their case.
-* ``_count_where``, ``_aggregate_where`` and ``_contract_sample`` — an aggregate
-  over only the rows matching a condition.
-* ``_case`` and ``_top_values_per_column`` — a conditional value, and the first
-  rows of each group.
-* ``_time_kind``, ``_TIME_COLUMN_TYPES`` and ``_SUB_DAY_COLUMN_TYPES`` — which column
-  types carry a time, and how the refusal of any other names them.
-* ``_GROUP_BY_ALL`` — let the engine derive the grouping keys.
-* ``_GROUP_BY_ORDINAL`` — group the leading bucket and breakdown columns by
-  position rather than by output alias (Trino refuses an alias in GROUP BY).
-* ``_NESTED_INLINE`` — group by the nested expressions themselves rather than by
-  columns of a subquery.
-* ``_regular_column_sql`` and ``_array_decoder`` — an array column where the
-  engine cannot group by one, and how its cells read back.
-* ``_output_alias`` — the name a dotted JSON value column goes by in the statement.
-* ``_byte_ordered`` — sort text by byte, for an engine whose text sort follows a
-  collation.
-* ``_key_list_decoder`` — how a grouped key-list cell reads back.
-* ``_is_timeout`` and ``_cancel_waits_for_query_id`` — how the deadline
-  recognises and cancels a statement (:meth:`_cursor_under_deadline`).
-
-Every value that comes from data or from an analyst goes through the statement's
-binder (:class:`ValueBinder`): a bound parameter on Snowflake and Databricks, a
-quoted literal (:class:`LiteralBinder`) elsewhere. ``AggregateSpec.filter_sql``
-is the one exception, as on every engine: a validated boolean fragment injected
-as-is.
+Every data or analyst value goes through :class:`ValueBinder` (bound parameters
+on Snowflake and Databricks, :class:`LiteralBinder` elsewhere).
+``AggregateSpec.filter_sql`` is the only exception: a pre-validated boolean
+fragment injected as-is.
 """
 
 from __future__ import annotations
@@ -137,14 +104,11 @@ def double_out_of_range(
 
 
 class DialectSqlAdapter(BaseAdapter):
-    """Every statement the SQL engines share, over dialect hooks.
+    """The statements the SQL engines share, over per-dialect hooks.
 
-    Semantics mirror the other SQL adapters:
-      - buckets           → the engine's ``_bucket_expression``
-      - document shape    → the TOP-LEVEL keys, sorted (every path on ClickHouse)
-      - GROUPING SETS     → native syntax, over the columns of a subquery
-      - top N per column  → ``row_number() OVER (PARTITION BY ...)`` wrapper
-      - contract counts   → ``count_if`` / ``min(IF(...))``, as each dialect spells them
+    The breakdown, top-N, aggregate and field-contract statements are written
+    here once. A subclass supplies the expressions its dialect spells
+    differently, the connection and the catalog introspection.
     """
 
     #: Error prefix and product name in messages and logs.
@@ -407,15 +371,11 @@ class DialectSqlAdapter(BaseAdapter):
 
     @contextmanager
     def _cursor_under_deadline(self, deadline: float | None) -> Iterator[Any]:
-        """A cursor whose statement is cancelled from a timer once ``deadline`` passes.
+        """Yield a cursor whose statement is cancelled once ``deadline`` passes.
 
-        Every error raised inside the block after the deadline fired, or that
-        the engine reports as its own timeout, becomes :meth:`_timeout_error`.
-        So does a block that ends WITHOUT an error after the deadline fired: a
-        driver need not report a cancel that lands between two pages, and the
-        rows read by then would pass for the whole result. The timer is
-        disarmed and the cursor closed however the block ends, a worker's soft
-        time limit or a shutdown included, so no timer fires on a closed cursor.
+        A later error or the engine's own timeout becomes :meth:`_timeout_error`.
+        So does a late end without an error: a driver may not report a cancel
+        between two pages, and partial rows would pass for the whole result.
         """
         cursor = self._conn.cursor()
         guard = StatementDeadline(
@@ -523,13 +483,11 @@ class DialectSqlAdapter(BaseAdapter):
 
     @override
     def json_string_source(self, base_query: str, columns: list[str]) -> str:
-        """Parse string columns as the dialect's JSON type in a wrapper over ``base_query``.
+        """Wrap ``base_query`` so string ``columns`` are parsed via ``_json_object_or_null``.
 
-        ``_json_object_or_null`` answers NULL for text that is not JSON instead
-        of failing the statement, and for a document that is not an object, so
-        either reads as a row that carries none of the keys. Every other column
-        is projected unchanged, in order, from the column list ``get_columns``
-        just read.
+        Text that is not a JSON object becomes NULL instead of failing the
+        statement. ClickHouse overrides this method and yields ``{}`` there. Other
+        columns are projected unchanged, in the order ``get_columns`` read them.
         """
         if not self.supports_json_string_columns:
             return super().json_string_source(base_query, columns)
@@ -606,13 +564,11 @@ class DialectSqlAdapter(BaseAdapter):
         json_cols: list[str],
         json_value_paths: dict[str, list[str]],
     ) -> tuple[str, dict[str, str], list[str]]:
-        """The FROM source, each nested name's groupable SQL, and the value names.
+        """Return ``(from_sql, sql_by_name, json_value_names)`` for nested columns.
 
-        Every nested expression is computed once in a subquery, and the outer
-        statement groups by its plain columns, which keeps a lambda or a path
-        expression out of the GROUP BY entirely. With no nested columns, or on
-        an engine that groups by the expressions (``_NESTED_INLINE``), the source
-        is the bare ``(base_query) AS _src`` and the WHERE clause follows it.
+        Precomputes nested expressions in a subquery so outer ``GROUP BY`` uses
+        plain aliases, except when ``_NESTED_INLINE`` is set or no nested
+        columns exist.
         """
         source = f"({base_query}) AS _src{where_clause}"
         prepared: list[str] = []
@@ -806,13 +762,11 @@ class DialectSqlAdapter(BaseAdapter):
         return self._fold(params, raw_expr, top_values)
 
     def _spec_aggregate_sql(self, spec: AggregateSpec) -> str:
-        """One (optionally conditional) aggregate, under the NULL-means-gap rule.
+        """Render one plain or conditional aggregate under the NULL-means-gap contract.
 
-        ``count`` is ``NULLIF`` of the matching rows and 0; ``count_distinct`` is
-        gated on their number being 0, because a distinct count is 0 both for no
-        matching rows and for matching rows whose measure is NULL;
-        ``sum``/``avg``/``min``/``max`` are NULL over zero matching rows on their
-        own. See :class:`BaseAdapter`.
+        ``count`` and ``count_distinct`` are made NULL here when no row matches.
+        For the others ``_aggregate_where`` must return that NULL itself, or a
+        value is stored where :class:`BaseAdapter` requires a gap.
         """
         measure_sql: str | None = None
         if spec.column is not None:
@@ -1095,12 +1049,10 @@ class DialectSqlAdapter(BaseAdapter):
     def _contract_bad_condition(
         self, expectation: FieldContractExpectation, params: ValueBinder
     ) -> str | None:
-        """The predicate that makes one row BAD, or ``None`` when the contract is inert.
+        """Return the bad-row predicate for ``expectation``, or ``None`` if inert.
 
-        ``required_null`` counts NULLs, every other drift type skips them, and a
-        range value that does not parse as a number is BAD. Which contracts are
-        inert is ``field_contract_is_inert``'s to say; see the field contract
-        section of :class:`BaseAdapter`.
+        ``required_null_violation`` counts NULLs; other drift types skip NULLs
+        and treat unparseable range values as bad. See :class:`BaseAdapter`.
         """
         if self._field_contract_is_inert(expectation):
             return None
@@ -1153,13 +1105,11 @@ class DialectSqlAdapter(BaseAdapter):
         group_value: str | None = None,
         limit: int = 50000,
     ) -> list[FieldContractViolation]:
-        """Count every contract warehouse-side over the FULL window, in one scan.
+        """Evaluate all field contracts warehouse-side in chunked single-scan queries.
 
-        The aggregates of up to
-        ``FIELD_CONTRACT_EXPECTATIONS_PER_QUERY`` expectations ride side by side
-        over a single ``FROM (base_query)``, only the counts come back, and
-        ``field_contract_verdict`` decides. ``limit`` bounds the violations
-        returned, never the rows counted.
+        Packs up to ``FIELD_CONTRACT_EXPECTATIONS_PER_QUERY`` expectations per
+        scan and delegates verdicts to ``field_contract_verdict``. ``limit``
+        caps returned violations, not evaluated rows.
         """
         if not expectations:
             return []

@@ -38,54 +38,20 @@ _EMPTY_KEYS = "CAST(array() AS ARRAY<STRING>)"
 
 
 class DatabricksAdapter(DialectSqlAdapter):
-    """Databricks SQL warehouse (Unity Catalog) adapter.
+    """Databricks SQL warehouse (Unity Catalog) adapter over :class:`DialectSqlAdapter`.
 
-    Connection: ``host`` is the workspace's server hostname, ``database_name``
-    the default catalog, and the HTTP path, default schema and schema allowlist
-    are connection settings. The credential (a personal access token, or a
-    service principal's OAuth secret) is the source's encrypted ``password``.
+    Uses ``host`` as workspace hostname, ``database`` as default catalog, and
+    ``password`` as PAT or OAuth secret. Binds values as ``:p0`` parameters;
+    only validated ``AggregateSpec.filter_sql`` is injected raw. Pins UTC.
 
-    The statements are :class:`~tripl.core.adapters.dialect_sql_adapter.DialectSqlAdapter`'s,
-    spelled in Databricks SQL:
-      - toStartOfInterval → ``date_trunc`` for the 1h/1d/1w intervals (Databricks
-                            truncates a week to its Monday) and epoch arithmetic
-                            (``timestamp_seconds(floor(unix_seconds(t) / w) * w)``)
-                            for 15m/6h, both over the column cast to TIMESTAMP in
-                            a session pinned to UTC
-      - JSONAllPaths      → the sorted TOP-LEVEL keys of a VARIANT document
-                            (``json_object_keys``) or of a MAP (``map_keys``), and
-                            the declared field schema of a STRUCT
-      - GROUPING SETS     → native syntax
-      - LIMIT n BY col    → ROW_NUMBER() OVER (PARTITION BY ...) wrapper
-      - countIf / anyIf   → ``count_if`` / ``min(IF(...))``
-      - toFloat64OrNull   → ``try_cast(... AS DOUBLE)`` (ANSI mode makes a bare
-                            CAST raise on a malformed value)
-
-    Every value that comes from data or from an analyst — a top-N breakdown
-    value, a grouped event-type value, an enum option, a contract regex — is a
-    bound named parameter (``:p0``), never text in the statement. Identifiers go
-    through :func:`~tripl.core.adapters.databricks_sql.quote_ident`, and JSON
-    path segments are held to the identifier grammar before they are spelled.
-    ``AggregateSpec.filter_sql`` is the one exception, as on every engine: a
-    validated boolean fragment injected as-is.
-
-    **Declared divergences.**
-
-    * Scan-time JSON shapes are top-level keys only, the same trade PostgreSQL
-      makes: there is no per-row nested-path primitive to group by. Nested paths
-      are still discovered for the path picker, from sampled rows
-      (``BaseAdapter.get_json_path_samples``), and any nested path can be
-      extracted.
-    * Contract regexes are Java regular expressions (``RLIKE``, an unanchored
-      find, like ``re.search``). Java accepts lookaround and backreferences, and
-      refuses Python's ``(?P<name>...)`` named group; a refused pattern is probed
-      and dropped like on every engine.
-    * Range contracts parse with ``try_cast(... AS DOUBLE)``, which follows
-      Java's number grammar: it also reads ``1d`` / ``1f`` suffixes and hex
-      floats that Python's ``float`` refuses. NaN is kept out of the comparison
-      explicitly, because Databricks orders NaN above every number.
-    * Fields of an ``ARRAY<STRUCT<...>>`` are listed but cannot be addressed, and
-      a MAP has one level of keys.
+    Declared divergences:
+    * Scan JSON shapes are the top-level keys of a VARIANT or MAP, and all
+      declared leaf paths of a STRUCT. ``BaseAdapter.get_json_path_samples``
+      discovers nested VARIANT paths.
+    * Regex contracts use Java ``RLIKE`` (rejects Python ``(?P<name>...)``).
+    * Range contracts use ``try_cast(... AS DOUBLE)`` (accepts Java float
+      suffixes/hex) and guard NaN explicitly (Databricks sorts NaN high).
+    * ``ARRAY<STRUCT<...>>`` fields are unaddressable; MAPs have one key level.
     """
 
     engine_label = "Databricks"
@@ -158,11 +124,9 @@ class DatabricksAdapter(DialectSqlAdapter):
             }
         else:
             credentials = {"access_token": password}
-        # TIMEZONE pins the session to UTC (window literals, date_trunc and the
-        # TIMESTAMP_NTZ -> TIMESTAMP cast are all read in it), and STATEMENT_TIMEOUT
-        # makes the warehouse itself cancel a runaway statement — the server-side
-        # half of the deadline, which holds even if this worker is killed before
-        # its own cancel (``_run``) fires.
+        # TIMEZONE pins the session to UTC (window literals, date_trunc, and
+        # TIMESTAMP_NTZ to TIMESTAMP casts run in it), and STATEMENT_TIMEOUT
+        # cancels runaway statements server-side even if this worker dies first.
         session: dict[str, str] = {"TIMEZONE": "UTC"}
         if timeout is not None:
             session["STATEMENT_TIMEOUT"] = str(int(timeout))
@@ -197,13 +161,11 @@ class DatabricksAdapter(DialectSqlAdapter):
     def _run(
         self, sql: str, params: ValueBinder | None = None, *, timeout_cap: float | None = None
     ) -> tuple[list[str], list[tuple[object, ...]]]:
-        """Execute one statement under the deadline; every statement goes through here.
+        """Execute one statement under the deadline.
 
-        The deadline is enforced client-side by cancelling the statement from a
-        timer thread (the driver's ``cancel`` is documented to be called from
-        another thread), on top of the session's ``STATEMENT_TIMEOUT``. A
-        cancelled statement surfaces as a ``TimeoutError`` with a message the
-        operator can act on, never as the driver's text.
+        When it expires, a timer thread cancels the cursor and the call raises
+        ``TimeoutError``. Earlier driver errors pass through unchanged. Only the timer
+        enforces ``timeout_cap``: ``STATEMENT_TIMEOUT`` is the source's full timeout.
         """
         values = params.values if isinstance(params, Params) and params.values else None
         with self._cursor_under_deadline(self._query_deadline(timeout_cap)) as cursor:
@@ -284,12 +246,11 @@ class DatabricksAdapter(DialectSqlAdapter):
         return f"TIMESTAMP '{format_utc_literal(moment)}'"
 
     def _bucket_expression(self, time_column: str, interval_code: str) -> str:
-        """Translate an interval code into Databricks SQL; agrees with ``floor_to_bucket``.
+        """Translate an interval code into Databricks bucket SQL matching ``floor_to_bucket``.
 
-        The column is cast to TIMESTAMP first, so a TIMESTAMP_NTZ wall clock and a
-        DATE bucket in the same UTC session as a TIMESTAMP. A count of 1 truncates
-        (a WEEK truncates to Monday); any other count floors the Unix seconds onto
-        a grid anchored at the epoch, or at ``WEEK_ORIGIN`` for weeks.
+        Casts to ``TIMESTAMP`` first so ``TIMESTAMP_NTZ`` and ``DATE`` share the
+        UTC session. Count 1 uses ``date_trunc`` (Monday weeks); other counts
+        floor Unix seconds onto the epoch or ``WEEK_ORIGIN`` grid.
         """
         spec = self._bucket_interval(time_column, interval_code)
         moment = f"CAST({quote_ident(self._validate_column(time_column))} AS TIMESTAMP)"

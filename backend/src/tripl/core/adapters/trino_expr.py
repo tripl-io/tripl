@@ -74,13 +74,10 @@ class TrinoExpressions(DialectSqlAdapter):
     # ------------------------------------------------------------------ #
 
     def _time_literal(self, time_column: str, value: datetime) -> str:
-        """A UTC instant as a literal of the column's own type family.
+        """Render a UTC instant as a literal matching ``time_column``'s type family.
 
-        A zone-less ``timestamp`` gets the UTC wall clock (the session zone is
-        UTC, and this compares without any cast); ``timestamp with time zone``
-        and a column of unknown type get an explicit ``UTC`` literal, which names
-        the same instant whatever zone the stored values carry; a DATE column
-        compares against the bound's UTC day.
+        Uses ``DATE`` for dates, naive UTC ``TIMESTAMP`` for zone-less columns,
+        and explicit ``UTC`` ``TIMESTAMP`` for zoned or unknown column types.
         """
         if self._time_kind(time_column) is TimeKind.date:
             return utc_date_literal(value)
@@ -90,12 +87,10 @@ class TrinoExpressions(DialectSqlAdapter):
         return utc_timestamp_tz_literal(value)
 
     def _utc_wall_clock(self, time_column: str) -> str:
-        """The column as a value whose calendar fields are its UTC wall clock.
+        """Convert ``time_column`` to a UTC wall-clock expression.
 
-        A zoned value is moved to UTC first: ``date_trunc`` on a ``timestamp
-        with time zone`` truncates in the value's OWN zone, so a day would start
-        at the stored zone's midnight rather than UTC's. A zone-less value
-        already is a UTC wall clock, and a DATE is its own midnight.
+        Zoned values shift via ``AT TIME ZONE 'UTC'`` because ``date_trunc``
+        truncates in the value's own zone; DATE casts to ``timestamp(3)``.
         """
         quoted = quote_ident(self._validate_column(time_column))
         type_name = self._column_types.get(time_column, "")
@@ -106,16 +101,11 @@ class TrinoExpressions(DialectSqlAdapter):
         return quoted
 
     def _bucket_expression(self, time_column: str, interval_code: str) -> str:
-        """Translate an interval code into Trino SQL; agrees with ``floor_to_bucket``.
+        """Translate an interval code into Trino ``timestamp(3)`` UTC bucket SQL.
 
-        Every bucket is a zone-less ``timestamp(3)`` holding the UTC wall clock
-        (milliseconds, so pyathena's text parser reads it back too).
-        1h and 1d truncate it; 15m, 6h and every week floor the whole seconds
-        since the epoch onto a grid anchored at the epoch, or at ``WEEK_ORIGIN``
-        (a Monday) for weeks. The value is truncated to its minute FIRST and
-        counted in integer seconds (``date_diff``), so a timestamp's fraction —
-        up to picoseconds in Trino — is never rounded through a ``double`` into
-        the next bucket, and nothing reads the session zone.
+        Buckets equal ``floor_to_bucket``; pyathena's text parser reads this precision.
+        Widths other than 1h and 1d truncate to the minute and count whole seconds: a
+        fraction passed through a ``double`` can round into the next bucket.
         """
         spec = self._bucket_interval(time_column, interval_code)
         moment = self._utc_wall_clock(time_column)
@@ -138,14 +128,10 @@ class TrinoExpressions(DialectSqlAdapter):
         return "'$" + "".join(f'["{part}"]' for part in json_path_parts(path)) + "'"
 
     def _document(self, column: str) -> str:
-        """A nested column as the ``json`` value every path expression reads.
+        """Return a ``json`` or ``map`` column as a ``json`` expression for path queries.
 
-        A ``json`` column is one already. A ``map`` is cast to one, the JSON
-        object of its entries (the cast ``_text`` renders it with), so its keys
-        are properties the way a ClickHouse ``Map`` or a Databricks ``map<>``
-        are: the scan's split (``core.warehouse_types.classify_complex``) routes
-        every map column here, and refusing it would fail the whole scan.
-        ``row`` and ``array`` columns are values, never documents.
+        Casts ``map`` columns to ``json`` because ``classify_complex`` routes
+        maps here. Refuses ``row``, ``array``, and scalar columns.
         """
         col = self._validate_column(column)
         quoted = quote_ident(col)
@@ -201,12 +187,11 @@ class TrinoExpressions(DialectSqlAdapter):
     # ------------------------------------------------------------------ #
 
     def _text(self, column: str) -> str:
-        """A column's value as varchar, rendered the way the other engines render it.
+        """Render a column as ``varchar`` consistently with other engines.
 
-        ``CAST(double AS varchar)`` is scientific (``1.5E0``), so a float goes
-        through ``format('%s', ...)`` (``1.5``); a json value through
-        ``json_format``; an array, map or row through its JSON text, since none
-        of them casts to varchar at all.
+        Uses ``format('%s', ...)`` for floats (avoiding ``1.5E0``),
+        ``json_format`` for ``json``, and ``json_format(CAST(... AS json))`` for
+        arrays, maps, and rows (which cannot cast to ``varchar``).
         """
         quoted = quote_ident(self._validate_column(column))
         type_name = self._column_types.get(column, "")

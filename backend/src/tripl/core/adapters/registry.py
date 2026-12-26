@@ -48,12 +48,10 @@ def _effective_timeout_seconds(ds: DataSource) -> int:
 
 
 def _stored_settings(ds: DataSource) -> dict[str, Any]:
-    """The raw connection settings stored for this source, minus the secret.
+    """Return stored connection settings minus ``sslkey_encrypted``.
 
-    Each factory below validates this against its own settings model, so a
-    setting that does not belong to the warehouse fails the adapter build loudly
-    (surfacing as a connection error) instead of being silently ignored — which
-    is exactly what PostgreSQL's stored ``extra_params`` used to do.
+    Each factory validates this dict against its warehouse settings model so
+    unknown or inapplicable options fail loudly instead of being ignored.
     """
     raw = dict(ds.extra_params) if isinstance(ds.extra_params, dict) else {}
     raw.pop(SSLKEY_STORAGE_KEY, None)  # storage-only key; not part of the model
@@ -71,12 +69,10 @@ def _stored_sslkey(ds: DataSource) -> str | None:
 
 
 def register_adapter(db_type: str, factory: AdapterFactory, class_path: str | None = None) -> None:
-    """Register how a ``db_type`` source connects, and which adapter class it builds.
+    """Register a ``db_type`` factory and optional lazy ``"module.Class"`` path.
 
-    ``class_path`` is that class as ``"module.Class"`` under ``tripl.core.adapters``
-    (see :func:`adapter_class`). It is named rather than imported, the way each
-    factory imports its class only when it runs: an adapter module imports its
-    warehouse driver, and registering every type must load none of them.
+    Keeping ``class_path`` as a string avoids importing warehouse drivers at
+    registration time (see :func:`adapter_class`).
     """
     _REGISTRY[db_type] = factory
     if class_path is not None:
@@ -122,17 +118,11 @@ def adapter_class(db_type: str) -> type[BaseAdapter]:
 
 
 def vetted_address(ds: DataSource) -> str | None:
-    """The address to connect to, after the host is checked; None when unchecked.
+    """Resolve and vet ``ds.host`` when ``Settings.public_hosts_only`` is enabled.
 
-    When outbound hosts must be public (``Settings.public_hosts_only``: set, or
-    a hosted instance) the host an organization typed must be public: a
-    warehouse connection is outbound traffic like a webhook, and a private one
-    would let a tenant read the instance's own database or cache (or a
-    cloud metadata endpoint) through scans. The name is resolved here, every
-    address it gives is vetted, and the driver connects to the vetted one, so a
-    short-TTL name cannot answer publicly for the check and privately for the
-    connection. Without that setting an operator may point at an internal
-    warehouse on purpose.
+    Returns the vetted public IP to dial directly (preventing DNS rebinding
+    against internal services or metadata endpoints), or ``None`` when private
+    hosts are allowed.
     """
     return _public_or_refuse(ds.host, ds.port)
 
@@ -199,11 +189,9 @@ def _build_libpq(ds: DataSource, password: str) -> BaseAdapter:
         username=ds.username,
         password=password,
         timeout_seconds=_effective_timeout_seconds(ds),
-        # Pass None through when the source pins no mode: the default is *host-aware*
-        # (remote -> `require`, localhost -> `prefer`), and only the adapter knows the
-        # host. Substituting a static default here made PostgresAdapter's `require`
-        # branch unreachable, so every remote warehouse silently fell back to `prefer`
-        # — which negotiates TLS if offered and quietly accepts PLAINTEXT if not.
+        # Pass None through: only the adapter picks the default by host, ``require`` for
+        # a remote one and ``prefer`` for localhost. A static ``prefer`` here would let
+        # a remote warehouse fall back to plaintext.
         sslmode=settings.sslmode,
         sslrootcert=settings.sslrootcert,
         sslcert=settings.sslcert,
@@ -222,8 +210,7 @@ def _build_bigquery(ds: DataSource, password: str) -> BaseAdapter:
         database=ds.database_name,
         password=password,
         location=settings.location,
-        # BigQuery used to get no deadline at all: a stuck job could hold a worker
-        # until the task hard time limit. It now shares the data source's budget.
+        # Share the data source's timeout budget so a stuck job does not pin a worker.
         timeout_seconds=_effective_timeout_seconds(ds),
         # Cost guard — a query whose dry-run estimate exceeds this is refused by
         # BigQuery before it runs.
@@ -239,12 +226,9 @@ def _build_databricks(ds: DataSource, password: str) -> BaseAdapter:
     from tripl.core.adapters.databricks_auth import check_workspace_host
 
     settings = DatabricksSettings.model_validate(_stored_settings(ds))
-    # The outbound rule, in two halves. The address check is the one every
-    # warehouse gets, but its answer cannot be handed to the driver: the
-    # connector opens its own urllib3 pools from the hostname, with no hook for
-    # an address to dial while keeping the TLS name, so it resolves the name
-    # again. The domain check is what makes that second lookup trustworthy — see
-    # ``check_workspace_host``.
+    # The outbound rule. The connector resolves the hostname again itself, so under
+    # ``public_hosts_only`` the name must be on a Databricks domain, which a tenant
+    # cannot rebind, and the address check refuses one that resolves privately.
     check_workspace_host(ds.host)
     vetted_address(ds)
 
@@ -266,12 +250,10 @@ def _build_snowflake(ds: DataSource, password: str) -> BaseAdapter:
     from tripl.core.adapters.snowflake_sql import resolve_host
 
     settings = SnowflakeSettings.model_validate(_stored_settings(ds))
-    # The outbound rule. ``resolve_host`` turns whatever the host field holds into
-    # a ``*.snowflakecomputing.com`` name, so the driver can only ever reach a name
-    # Snowflake's DNS answers for (the half Databricks gets from
-    # ``check_workspace_host``); the address check then refuses one that resolves
-    # privately, which is what a PrivateLink account does. Like the Databricks
-    # driver, the connector opens its own connection pools from the hostname.
+    # The outbound rule. The connector resolves the hostname again itself, so
+    # ``resolve_host`` allows only Snowflake's own domains, which a tenant cannot
+    # rebind. Under ``public_hosts_only`` the address check also refuses a name that
+    # resolves privately, as a PrivateLink account does.
     target = resolve_host(ds.host)
     _public_or_refuse(target.hostname, 443)
 
@@ -294,11 +276,9 @@ def _build_trino(ds: DataSource, password: str) -> BaseAdapter:
     from tripl.core.adapters.trino import TrinoAdapter
 
     settings = TrinoSettings.model_validate(_stored_settings(ds))
-    # The outbound rule. A coordinator can live on any domain, so there is no
-    # domain check to lean on (as Snowflake and Databricks do); instead the
-    # vetted address is pinned: ``TrinoAdapter`` sends every request, every
-    # result page included, to that address, keeps the configured name for TLS,
-    # and refuses any other host, so a rebinding name cannot redirect it.
+    # The outbound rule. A coordinator can live on any domain, so no domain check
+    # applies. A vetted address is pinned instead: every request and result page dials
+    # it, ``ds.host`` is kept for TLS, and any other host is refused.
     return TrinoAdapter(
         host=ds.host,
         port=ds.port,
@@ -347,12 +327,10 @@ def _refuse_synthetic(ds: DataSource, password: str) -> BaseAdapter:
 
 
 def _build_demo(ds: DataSource, password: str) -> BaseAdapter:
-    # The demo warehouse: every connection parameter comes from settings, never
-    # from this row (its host/port/credentials are ignored), so nothing a user
-    # can edit reaches a connection the private-address guard does not vet. The
-    # engine is the PostgreSQL warehouse when it is ready, else the in-memory
-    # engine over the same rows. The class named below is the PostgreSQL one:
-    # it is what compiles a disclosed statement (multi_aggregate_sql).
+    # Take connection parameters from settings, never from this row: no address check
+    # runs here, so a host a user can edit would bypass ``vetted_address``.
+    # The engine is PostgreSQL when ready, else in-memory. The registered class is
+    # DemoPostgresAdapter because ``multi_aggregate_sql`` compiles with it.
     from tripl.core.demo_warehouse.engine import build_demo_adapter
 
     return build_demo_adapter(timeout_seconds=_effective_timeout_seconds(ds))

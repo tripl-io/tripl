@@ -1,17 +1,10 @@
-"""Databricks SQL (Spark) type strings, parsed far enough to address nested fields.
+"""Minimal Spark DDL type parser for Databricks ``DESCRIBE QUERY`` output.
 
-``DESCRIBE QUERY`` reports each column's full type as Spark DDL text —
-``struct<user:struct<id:bigint>,tags:array<string>>``, ``map<string,string>``,
-``variant``, ``decimal(10,2)`` — which is the only place a STRUCT's declared
-fields are visible: the driver's cursor description says just ``struct``.
-
-The parser understands exactly what the adapter needs: the container kind
-(struct / array / map / scalar), a struct's field names in declaration order
-(backquoted names included, with ````` `` ````` as the escaped backtick), and
-enough nesting to walk to the leaves. Field modifiers Spark may print after a
-field's type (``NOT NULL``, ``COMMENT '...'``) are skipped. Anything it does
-not recognize is a scalar, which is the safe reading: a scalar is never
-path-expanded.
+The driver's cursor description reports struct columns only as ``struct``;
+``DESCRIBE QUERY`` prints full types like ``struct<user:struct<id:bigint>>``.
+Parses container kinds, struct field names (including back-quoted names with
+````` `` ````` escapes), and nesting while skipping ``NOT NULL`` / ``COMMENT``
+modifiers. Unrecognized types fall back to scalars so they are never expanded.
 """
 
 from __future__ import annotations
@@ -178,10 +171,10 @@ def _walk(spark_type: SparkType, prefix: str, *, blocked: bool, out: dict[str, b
 
 
 def declared_struct_paths(type_name: str) -> dict[str, bool]:
-    """The dotted leaf paths a STRUCT type declares, path -> addressable.
+    """Return a sorted mapping of declared STRUCT leaf paths to addressability.
 
-    The same shape ``bigquery._declared_struct_paths`` returns: a leaf under an
-    ARRAY of structs is listed but cannot be addressed with dotted field access.
+    Matches ``bigquery._declared_struct_paths``: leaves under an ARRAY of
+    structs are listed as ``False`` because dotted access cannot reach them.
     """
     parsed = parse_spark_type(type_name)
     if parsed.kind != "struct":

@@ -47,14 +47,10 @@ def compile_time_bucketed_multi_aggregate_sql(
     column_types: Mapping[str, str],
     limit: int = 100000,
 ) -> tuple[list[str], str]:
-    """Compile the exact primary batch statement without opening a connection.
+    """Compile the primary batch SQL using stored ``column_types`` without connecting.
 
-    The primed adapter knows the stored columns and their types the way
-    ``get_columns`` leaves them: identifiers go through the same allowlist
-    guard as during collection, and an engine whose bucket or window literal
-    follows the time column's declared type reads it from there. The warehouse
-    is never introspected or queried; FactTable columns are refreshed by its
-    Check flow.
+    Primes the concrete adapter class so identifier allowlists and type-directed
+    bucketing/literals match collection without querying the warehouse.
     """
     adapter = _sql_adapter_class(db_type).primed(column_types)
     return adapter.build_time_bucketed_multi_aggregate_sql(

@@ -1,22 +1,13 @@
-"""The query engine for a warehouse whose rows are Python dicts.
+"""In-memory query engine for warehouses backed by Python row dicts.
 
-:class:`InMemorySqlAdapter` implements the adapter contract over the rows and
-columns its subclass supplies (``_rows_for_table``, ``_columns_for_table``):
-the demo warehouse's in-memory engine
-(:class:`~tripl.core.adapters.demo_memory.DemoMemoryAdapter`) is the one source.
+:class:`InMemorySqlAdapter` implements :class:`BaseAdapter` over subclass-supplied
+rows (used by :class:`~tripl.core.adapters.demo_memory.DemoMemoryAdapter`).
 
-Aggregation follows the STRUCTURED parameters (window, columns, aggregation,
-``AggregateSpec`` list, ``values_limit``). Three things are read out of
-``base_query``: the table (a query that mentions ``orders`` reads orders, any
-other reads events), a bare projected column list, and the ``WHERE``
-predicates. The predicates matter because the fact metric preview delivers
-a row filter by WRAPPING the source, ``SELECT * FROM (<source>) AS _filtered
-WHERE <combined>``, while collection sends ``AggregateSpec.filter_sql``:
-both must give the same number.
-
-Anything the engine cannot evaluate faithfully raises
-:class:`~tripl.core.adapters.errors.WarehouseCapabilityError`; it never answers a
-different question. It opens no socket and has no query timer.
+Reads only the table name (``orders`` vs ``events``), bare column projection, and
+``WHERE`` predicates from ``base_query`` so wrapped fact previews and
+``AggregateSpec.filter_sql`` give the same numbers. Raises
+:class:`~tripl.core.adapters.errors.WarehouseCapabilityError` on unsupported SQL
+instead of approximating. Opens no sockets and has no query timer.
 """
 
 from __future__ import annotations
@@ -89,13 +80,11 @@ _WHERE_KEYWORD = "where"
 
 
 def _string_literal_end(text: str, start: int) -> int:
-    """Index just past the single-quoted literal that begins at ``text[start]``.
+    """Return the index just past the single-quoted literal starting at ``start``.
 
-    Both escape conventions are honoured: ``\\'`` (what
-    ``quote_sql_string_literal`` emits for ClickHouse / BigQuery) and ``''``
-    (PostgreSQL, and what a hand-written free-text filter may carry). Accepting
-    both means ``'a''b'`` and ``'a\\'b'`` denote the same value here, which is the
-    intended trade for reading user text of unknown provenance.
+    Accepts both ``\\'`` (ClickHouse/BigQuery) and ``''`` (PostgreSQL) escapes,
+    because the dialect of a free-text filter is not known here. A backslash is
+    therefore always an escape, even in PostgreSQL text where it is data.
     """
     index = start + 1
     length = len(text)
@@ -190,13 +179,10 @@ def _filter_identifier(raw: str) -> str:
 
 
 def _split_comparison(atom: str) -> tuple[str, str, str]:
-    """Split one filter atom into ``(left, operator, right)``.
+    """Split a comparison atom into ``(left, operator, right)``.
 
-    The search runs over the literal mask, so an operator character inside a
-    value is invisible and the first operator at quote depth zero wins. A
-    parenthesis outside a literal means the atom is not a plain column/literal
-    comparison — a subquery, or the ``parseDateTime64BestEffort(...)`` a
-    timestamp condition compiles to — and is refused here rather than guessed at.
+    Scans over masked string literals so embedded operators are ignored. Rejects
+    any unquoted parentheses (subqueries or function calls) as unsupported.
     """
     masked = _mask_string_literals(atom)
     if "(" in masked or ")" in masked:
@@ -265,13 +251,11 @@ def _matching_paren(masked: str, open_index: int) -> int | None:
 
 
 def _single_source_span(masked: str) -> tuple[int, int] | None:
-    """The ``[start, end)`` span of the ONE inner statement ``masked`` reads from.
+    """Return ``(start, end)`` of the inner query when ``masked`` is a single wrapper.
 
-    Two shapes, both of which really reach this adapter: ``SELECT * FROM
-    (<inner>) AS alias [WHERE …]`` (the fact preview wrapper, and every
-    ``_src`` wrapper) and ``WITH name AS (<inner>) SELECT * FROM name [WHERE …]``
-    (a CTE-backed fact table). ``None`` for anything else, including a CTE list
-    of more than one entry.
+    Recognizes ``SELECT ... FROM (<inner>) [AS alias]`` and a single-CTE
+    ``WITH name AS (<inner>) SELECT ... FROM name``, with or without a trailing
+    clause such as ``WHERE``. Anything else (a join, a second CTE) gives ``None``.
     """
     lowered = masked.lower()
     derived = _DERIVED_SOURCE_RE.match(lowered)
@@ -296,16 +280,11 @@ def _single_source_span(masked: str) -> tuple[int, int] | None:
 
 
 def _where_predicates(base_query: str) -> list[str]:
-    """Every ``WHERE`` predicate that narrows the rows ``base_query`` reads.
+    """Collect all ``WHERE`` predicates narrowing ``base_query`` recursively.
 
-    The outer statement's own top-level predicate, ANDed (by the caller) with
-    the predicates of the single inner statement it reads from, recursively: the
-    fact metric preview wraps the fact table's stored SQL, which puts the fact
-    table's OWN ``WHERE`` at paren depth 1.
-
-    A ``WHERE`` at depth >= 1 outside that one recognised inner statement (a
-    subquery in the projection, a join, a CTE list) is REFUSED: the rows without
-    it would answer a different question silently.
+    Unwraps single derived-source or single-CTE wrappers so fact-preview outer
+    filters combine with inner table filters. Refuses ``WHERE`` inside any other
+    nested subquery instead of silently dropping it.
     """
     masked = _mask_string_literals(base_query)
     span = _single_source_span(masked)
@@ -401,12 +380,11 @@ def _bval(value: object) -> str:
 
 
 class JsonLayout(NamedTuple):
-    """The JSON part of a grouping key, laid out as the SQL adapters return it.
+    """JSON portion of a grouping key matching the SQL adapters' row layout.
 
-    ``columns`` are the JSON columns grouped by document shape, ``value_names``
-    the ``<column>.<path>`` values grouped by, and ``values`` a row's key part
-    for both, in that order. This warehouse has no JSON column, so it uses
-    :data:`_NO_JSON`; an engine over a dataset that has one supplies its own.
+    ``columns`` are grouped by document shape, ``value_names`` are ``<column>.<path>``.
+    ``values`` returns one entry per ``columns``, then one per ``value_names``:
+    callers pair them by position. Without JSON columns, use :data:`_NO_JSON`.
     """
 
     columns: list[str]
@@ -718,13 +696,11 @@ class InMemorySqlAdapter(BaseAdapter):
         return frozenset(name for name, _ in self._columns_for_table(table))
 
     def _validate_table_column(self, table: str, name: str) -> str:
-        """Hold a STRUCTURED column parameter to the table's columns.
+        """Validate a structured column argument against ``table``'s columns.
 
-        Raises ``ValueError``, the contract for a parameter the
-        CALLER supplied positionally (a time / measure / breakdown column). A name
-        parsed out of free-text SQL goes through ``_filter_column`` instead and
-        raises the capability error, because there the adapter is declining to
-        read something, not rejecting an argument.
+        Raises ``ValueError`` for caller-supplied column arguments; free-text
+        filter columns go through ``_filter_column`` and raise
+        ``WarehouseCapabilityError`` instead.
         """
         if not IDENTIFIER_RE.match(name):
             msg = f"Invalid column name: {name!r}"
@@ -866,15 +842,10 @@ class InMemorySqlAdapter(BaseAdapter):
     def _top_values(
         self, windowed: Iterable[dict[str, object]], breakdown: str, values_limit: int | None
     ) -> set[str] | None:
-        """Top ``values_limit - 1`` breakdown values by row count, or ``None``.
+        """Return top ``values_limit - 1`` breakdown values by count, or ``None``.
 
-        ``None`` (no limit) means every value is kept and folds to ``is_other=0``.
-        The tie-break in ``(-count, value)`` below is the BaseAdapter top-N
-        contract: the three SQL adapters rank on
-        the same key pair — count descending, then the value ascending — in
-        their top-values pre-query, so the demo warehouse and a real one keep
-        the same values when counts tie. Python compares ``str`` by code point,
-        which is what each engine's value sort resolves to.
+        Ranks by ``(-count, value)`` in code-point order, matching the
+        :class:`BaseAdapter` top-N contract across all SQL adapters.
         """
         if values_limit is None:
             return None
@@ -935,14 +906,9 @@ class InMemorySqlAdapter(BaseAdapter):
                 row for row in members if self._row_matches_filter(table, row, spec.filter_sql)
             ]
             if not matching:
-                # The row-presence gate every adapter owes (the conditional-aggregate
-                # contract on BaseAdapter), spelled here as the question the SQL
-                # engines have to ask with a second aggregate — ClickHouse
-                # ``countIf(cond)``, PostgreSQL ``count(*) FILTER (WHERE cond)``,
-                # BigQuery ``COUNTIF(cond)``: a bucket with rows but none matching
-                # reads as absent (NULL). Below it, a matching set whose measure is
-                # NULL throughout still aggregates — to 0 for a distinct count — and
-                # that 0 is a data point rather than a gap.
+                # Conditional-aggregate presence gate (see BaseAdapter): no
+                # matching rows yields NULL (a gap), whereas matched rows with
+                # all-NULL measures still aggregate (e.g. 0 for count_distinct).
                 return None
             return self._aggregate(matching, spec.aggregation, measure)
         return self._aggregate(members, spec.aggregation, measure)
@@ -966,12 +932,10 @@ class InMemorySqlAdapter(BaseAdapter):
             raise WarehouseCapabilityError(msg)
 
     def _row_matches_filter(self, table: str, row: dict[str, object], filter_sql: str) -> bool:
-        """Evaluate a simple WHERE fragment against one row of ``table``.
+        """Evaluate a simple ``WHERE`` fragment against one row of ``table``.
 
-        Comparisons of a column against a quoted-string or numeric literal,
-        combined with ``AND`` / ``OR`` and grouping parentheses. Any other
-        parenthesis (a subquery, a function call) survives into an atom and is
-        refused.
+        Supports column/literal comparisons with ``AND``/``OR`` and grouping
+        parentheses; subqueries and function calls raise ``WarehouseCapabilityError``.
         """
         return self._eval_filter(table, row, filter_sql.strip())
 
@@ -986,12 +950,10 @@ class InMemorySqlAdapter(BaseAdapter):
         return self._atom_matches(table, row, expression)
 
     def _strip_wrapping_parens(self, expression: str) -> str:
-        """Strip balanced parentheses that enclose the WHOLE expression.
+        """Repeatedly strip balanced parentheses that enclose the entire expression.
 
-        Only a paren pair whose opening bracket at index 0 closes at the final
-        index is removed (repeatedly). ``(a) AND (b)`` is left untouched because
-        its first ``(`` closes mid-string, so only true grouping wrappers like
-        ``((status = 'x'))`` collapse.
+        Leaves expressions like ``(a) AND (b)`` intact because the opening ``(``
+        closes before the end of the string.
         """
         while len(expression) >= 2 and expression[0] == "(" and expression[-1] == ")":
             masked = _mask_string_literals(expression)
@@ -1071,9 +1033,8 @@ class InMemorySqlAdapter(BaseAdapter):
         try:
             actual_number = float(value)  # type: ignore[arg-type]
         except (TypeError, ValueError) as exc:
-            # A numeric literal compared against a text column. Refusing names the
-            # column; letting float() raise reached the user as "Scan failed due
-            # to an internal error." with nothing in it to act on.
+            # A numeric literal compared against a text column. Refuse and name the
+            # column: a bare float() error reaches the user as a generic internal error.
             msg = f"Cannot compare column {column!r} to the numeric literal {literal!r}"
             raise WarehouseCapabilityError(msg) from exc
         if operator == "=":
