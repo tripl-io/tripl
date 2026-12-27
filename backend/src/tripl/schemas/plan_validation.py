@@ -1,11 +1,8 @@
-"""Request and response of ``POST /projects/{slug}/plan/validate`` (GH #261, F08).
+"""Request and response schemas for ``POST /projects/{slug}/plan/validate``.
 
-One validator for every caller: ``tripl check`` (static scan and captured
-payloads), CI, and later the QA stream. The body is a batch of calls; the
-answer is one verdict per call, in order, plus totals. Nothing is persisted.
-
-A field value of ``null`` means "set at runtime, unknown when the code was
-scanned". It is never an error.
+Validates a batch of tracking calls against a plan without persisting anything,
+returning one verdict per call in order plus summary totals. A field value of
+``null`` means the value is only known at runtime and is never an error.
 """
 
 import uuid
@@ -95,13 +92,11 @@ PlanMergeUnavailable = Literal[
 
 
 class PlanMergeConflict(BaseModel):
-    """A field the branch and main both changed since the branch opened.
+    """A field changed on both the branch and main since the branch opened.
 
-    The merged plan holds one side's value (``taken``): the branch's, unless a
-    choice stored on the branch (``stored_choice``, the one "Update from main"
-    and the merge read) picked main's, or the field is an event's status that
-    the merge keeps as main's (it never lands an archive or a status ranked
-    below main's). Settle it before the branch merges.
+    ``taken`` indicates which side the merged preview used: ``branch`` by
+    default, ``main`` when a stored choice picked main or merge preserves
+    main's event status, or ``both`` on an identity clash.
     """
 
     entity_type: Literal[
@@ -128,40 +123,31 @@ class PlanMergeConflict(BaseModel):
 
 
 class PlanMergedWithMain(BaseModel):
-    """What ``?merge_with_main=true`` did; absent from an older server's answer.
+    """Status of ``?merge_with_main=true`` validation or export.
 
-    ``used``: the calls were judged against the branch merged into current
-    main — what the branch changed from the branch, the rest from main. When
-    false, against the branch as it stands, and ``unavailable`` says why:
-    ``main`` (the plan checked is main), ``branch_ended`` (merged or closed),
-    ``no_base`` / ``incomplete_base`` (no base to read main's changes from), or
-    ``update_blocked`` (main changed a row the branch holds more than once
-    under one name). ``behind_main``: main changed since the branch opened (or
-    since its last "Update from main"); ``None`` where unknown.
+    When ``used`` is false, the plan was read as it stands and ``unavailable`` says
+    why: ``main`` (it is main), ``branch_ended`` (merged or closed), ``no_base`` or
+    ``incomplete_base`` (no usable base to compare with main), ``update_blocked``
+    (main changed or refers to a row whose name several branch rows share).
+    ``behind_main``: main changed since the branch's base; ``None`` if unknown.
     """
 
     used: bool
     unavailable: PlanMergeUnavailable | None = None
     message: str | None = None
     behind_main: bool | None = None
-    # Hash of main's plan the merge read (``plan_snapshot_hash``): batches of
-    # one run that name different hashes were judged against different mains.
+    # Hash of main's plan read for the merge; differing hashes across batches
+    # mean main changed mid-run.
     main_hash: str | None = None
     conflicts: list[PlanMergeConflict] = Field(default_factory=list)
 
 
 class PlanValidationPlan(BaseModel):
-    """Which plan answered: a stored revision (``?revision=``), or the live one.
+    """Plan metadata identifying which plan produced the validation results.
 
-    ``revision``, ``plan_hash`` and ``created_at`` are ``None`` for the live
-    plan of main or of a branch, merged with main or not: its verdicts follow
-    every edit. With a revision, ``plan_hash`` is the hash of that revision's
-    content (the one plan branches compare for approval), so two runs that
-    name the same hash were judged by the same plan.
-
-    ``merged_with_main`` is set whenever ``?merge_with_main=true`` was asked
-    (``None`` otherwise), so a caller tells "not merged, and why" from an
-    older server that ignored the parameter.
+    ``revision``, ``plan_hash``, and ``created_at`` are ``None`` for a live
+    plan and populated when validating against a stored ``?revision=``.
+    ``merged_with_main`` is populated only when ``?merge_with_main=true``.
     """
 
     revision: uuid.UUID | None = None

@@ -12,15 +12,11 @@ from tripl.models.base import Base, UUIDMixin
 
 
 class ProjectHealthSnapshot(UUIDMixin, Base):
-    """One day of a project's plan health (F15, #268).
+    """Daily UTC snapshot of project plan health, upserted on ``(project_id, day)``.
 
-    Written once a day by ``worker.tasks.health.snapshot_project_health`` (an
-    upsert on ``(project_id, day)``, UTC date) and read by the Overview trend
-    and the weekly digest. Rows older than ``SNAPSHOT_RETENTION_DAYS`` are
-    deleted by the same task.
-
-    ``component_averages`` is ``{key: {"value": float | None, "applies_count": int}}``;
-    ``worst_events`` is ``[{"event_id", "name", "score", "top_issue"}]``.
+    ``worker.tasks.health`` writes rows and prunes past ``SNAPSHOT_RETENTION_DAYS``.
+    ``component_averages``: ``{key: {"value": float | None, "applies_count": int}}``.
+    ``worst_events``: ``[{"event_id", "name", "score", "top_issue"}]``.
     """
 
     __tablename__ = "project_health_snapshots"

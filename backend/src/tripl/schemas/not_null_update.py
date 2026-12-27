@@ -1,33 +1,22 @@
-"""Refuse an explicit ``null`` on a PATCH field that maps to a NOT NULL column.
+"""Reject explicit ``null`` on PATCH fields mapped to NOT NULL columns.
 
-Every partial-update schema in this package spells its fields ``X | None =
-None`` so that ``model_dump(exclude_unset=True)`` can tell "not sent" from
-"sent". That ``| None`` is a wire convention, not a statement about the column:
-a client that sends ``{"status": null}`` gets past validation, the service
-``setattr``s ``None`` onto a NOT NULL column, and the commit raises
-``IntegrityError``, which the unhandled-exception handler renders as a blank 500.
-An unset field never reaches a validator at all, so rejecting
-``None`` at the boundary costs the honest client nothing and turns the 500 into
-a 422 that names the field.
+Partial-update schemas annotate fields ``X | None = None`` so
+``model_dump(exclude_unset=True)`` distinguishes omitted fields from provided
+ones. Without this guard, an explicit ``null`` passes validation and causes a
+DB ``IntegrityError`` (HTTP 500) instead of a 422 naming the field.
 
-Only fields whose column is genuinely NOT NULL belong in a caller's frozenset —
-``owner_id`` is nullable on purpose (an explicit null unassigns the owner) and
-must stay out of it.
+Include only fields backed by genuinely NOT NULL columns. Omit nullable columns
+(such as ``owner_id``) where an explicit ``null`` clears the value.
 """
 
 from collections.abc import Collection, Mapping
 
 
 def reject_explicit_nulls(data: object, not_null_fields: Collection[str]) -> object:
-    """Raise if ``data`` carries an explicit ``None`` for a NOT NULL field.
+    """Reject mappings containing explicit ``None`` for any field in ``not_null_fields``.
 
-    Written as a ``mode="before"`` model validator rather than one
-    ``field_validator`` per field because the check is about the column, not the
-    value: the field's own type is irrelevant, and a per-field version would need
-    one narrowing wrapper per annotation. ``data`` is whatever was handed to the
-    model — a mapping for a JSON request body, anything at all for a direct
-    ``model_validate`` — so a non-mapping is passed through untouched for
-    pydantic to reject in its own words.
+    Used as a ``mode="before"`` model validator so one check covers all column
+    types. Non-mapping inputs pass through unchanged for Pydantic to reject.
     """
     if not isinstance(data, Mapping):
         return data

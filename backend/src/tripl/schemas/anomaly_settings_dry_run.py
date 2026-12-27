@@ -1,10 +1,9 @@
-"""Request and response shapes of the detector settings dry run (tripl-1m41).
+"""Request and response shapes for detector settings dry runs.
 
-``POST .../anomaly-settings/dry-runs`` scores the last 1, 2 or 4 weeks once under
-the saved settings and once under a draft, and the job it returns is polled until
-it reaches a final status. The draft is validated like a real save and never
-saved. The counts are "what the Anomalies page would show for this period, as of
-now": not a count of alerts that were or would have been sent.
+``POST .../anomaly-settings/dry-runs`` scores the last 1, 2, or 4 weeks under
+saved and draft settings and returns a pollable job. The draft is validated
+like a save without persisting, and counts reflect Anomalies page signals
+rather than alert deliveries.
 """
 
 from __future__ import annotations

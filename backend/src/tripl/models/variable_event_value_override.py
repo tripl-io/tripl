@@ -16,15 +16,11 @@ if TYPE_CHECKING:
 
 
 class VariableEventValueOverride(UUIDMixin, TimestampMixin, Base):
-    """One variable as a property of one event (F23, #306).
+    """Per-event property entry linking a variable to an event (user-owned).
 
-    The row IS the event's property list entry: a variable with a row here is a
-    property the event carries, ``required`` says whether every occurrence must
-    carry it, and ``values`` optionally documents the allowed values for this
-    event. A ``values`` list REPLACES (does not extend) the variable's global
-    ``allowed_values`` for that event; NULL means no override — the global list
-    applies. Rows from before F23 are all overrides, so their ``values`` is a
-    list. User-owned: the scan pipeline never writes these rows.
+    ``required`` marks whether every occurrence must carry the property. A
+    non-null ``values`` list replaces (does not extend) the variable's global
+    ``allowed_values`` for this event; NULL inherits the global list.
     """
 
     __tablename__ = "variable_event_value_overrides"
@@ -57,7 +53,7 @@ class VariableEventValueOverride(UUIDMixin, TimestampMixin, Base):
 def copy_override_values(values: list[str] | None) -> list[str] | None:
     """A fresh copy of an entry's ``values``, keeping NULL ("no override") NULL.
 
-    Every copy of a row goes through here: ``list(values or [])`` turned "no
-    override" into "no values allowed".
+    Every copy of a row goes through here: ``list(values or [])`` would turn
+    "no override" into "no values allowed".
     """
     return None if values is None else list(values)

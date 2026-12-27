@@ -1,9 +1,9 @@
-"""A user's notification delivery preferences (#259). No row means the defaults.
+"""Per-user notification delivery preferences (absent row uses defaults).
 
-Email is the only external channel in v1. ``email_mode`` decides how the
-non-mention notifications reach the inbox: ``off``, ``instant`` (one email per
-notification), or a ``daily`` / ``weekly`` digest of what is still unread.
-``mentions_email`` sends every @mention on its own, whatever ``email_mode`` is.
+``mentions_email`` emails @mentions and project-add notices at once, whatever
+``email_mode`` is. When it is off they are never emailed. ``email_mode`` covers
+every other kind: ``off``, ``instant``, or a ``daily`` or ``weekly`` digest of
+what is still unread.
 """
 
 from __future__ import annotations

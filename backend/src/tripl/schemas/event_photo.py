@@ -38,12 +38,9 @@ class EventPhotoResponse(BaseModel):
 
 
 class PhotoLimitsResponse(BaseModel):
-    """What the upload endpoint will take, for the browser to say so up front.
+    """Effective attachment upload limits for the current organization.
 
-    ``photo_max_size_mb`` is an owner setting; every signed-in user may read it,
-    because an editor's upload is what it refuses. Both values are the
-    organization's (F20 PR11): its own cap, never above the operator's, and its
-    allow-list, never wider than the operator's.
+    Readable by all signed-in users so clients can validate uploads up front.
     """
 
     photo_max_size_mb: int
@@ -93,12 +90,9 @@ class EventPhotoCommentCreate(BaseModel):
 
 
 class EventCommentActionRequest(BaseModel):
-    """One action on one thread, shaped like ``SchemaDriftActionRequest``.
+    """Action request to resolve, snooze, or reopen a top-level comment thread.
 
-    POST to an ``/actions`` sub-resource rather than PATCH on the comment, the
-    way every other resolvable thing in this codebase does it: the body names an
-    intent, and the five columns it moves are the service's business, not the
-    client's.
+    ``snoozed_until`` is required for ``snooze`` and rejected for other actions.
     """
 
     action: EventCommentAction
@@ -109,25 +103,11 @@ class EventCommentActionRequest(BaseModel):
     def validate_action(self) -> EventCommentActionRequest:
         if self.action == "snooze" and self.snoozed_until is None:
             raise ValueError("snoozed_until is required when action is snooze")
-        # A ``snoozed_until`` that has ALREADY PASSED is accepted here, and this
-        # is the one "stay quiet until then" body in the codebase that takes one
-        # (``schemas/time_guards.py`` refuses it for four, and ``mute_monitor``
-        # has answered 422 to its own since it shipped). Not an oversight:
-        # nothing is hidden by taking it. The reply carries ``snoozed_until``
-        # beside ``status``, and both readers that decide whether the thread
-        # still wants an answer work it out from that pair rather than from
-        # ``status`` alone — ``event_comment_service.unanswered_clause`` on the
-        # server, ``commentThreadState.isThreadUnanswered`` in the client, which
-        # also drops the "snoozed" badge once the date is behind the clock. So
-        # the thread reads as open immediately, which is exactly what a lapsed
-        # snooze means here anyway, and refusing the instant would buy no
-        # honesty while closing the only way to reach that state without waiting
-        # out the clock — the way
-        # ``test_event_comments.py::test_a_lapsed_snooze_counts_as_unanswered_again``
-        # reaches it. The refusal below is a different question: a date sent
-        # with an action that will never store it.
+        # Past ``snoozed_until`` values are intentionally allowed here (unlike
+        # ``schemas/time_guards.py``): both ``event_comment_service.unanswered_clause``
+        # and the UI evaluate ``snoozed_until`` alongside ``status``, so a lapsed
+        # snooze reads as open immediately (verified in ``test_event_comments.py``).
         if self.action != "snooze" and self.snoozed_until is not None:
-            # A snooze date on a resolve or a reopen is a client that meant
-            # something else; accepting and discarding it would hide the mistake.
+            # Reject stray snooze dates on resolve or reopen instead of ignoring them.
             raise ValueError("snoozed_until is only meaningful when action is snooze")
         return self

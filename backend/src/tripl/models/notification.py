@@ -1,12 +1,9 @@
-"""One in-app notification for one user (#259).
+"""One in-app notification for one user.
 
-Written by ``services.notifications.notification_service.notify`` only. ``read_at`` is the
-bell's unread state; ``emailed_at`` is stamped by whichever email path sent it
-(instant or a daily/weekly digest), so each row is emailed at most once.
-
-``kind`` and ``entity_type`` are checked strings rather than native enums, the
-same call ``lifecycle_findings.kind`` made: a new kind is a CHECK swap, not an
-enum-type migration in an autocommit block.
+Written by ``services.notifications.notification_service.notify`` only.
+``read_at`` tracks unread state and ``emailed_at`` ensures each row is emailed
+at most once. ``kind`` and ``entity_type`` use string CHECK constraints rather
+than native Postgres enums so new values do not need autocommit enum migrations.
 """
 
 from __future__ import annotations
@@ -31,11 +28,9 @@ class NotificationKind(enum.StrEnum):
     branch_approved = "branch_approved"
     branch_merged = "branch_merged"
     lifecycle = "lifecycle"
-    # A scan found a property drift on a watched event (F23, #306). Added to
-    # the check by c3e5a7b9d1f2.
+    # Property drift detected on a watched event.
     property_drift = "property_drift"
-    # Someone was added to a project (``project_member_service.add_member``).
-    # Added to the check by e7a9c1d3f5b8, with the entity type ``project``.
+    # User added to a project via ``project_member_service.add_member`` (``entity_type="project"``).
     project_member_added = "project_member_added"
 
 

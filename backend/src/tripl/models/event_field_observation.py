@@ -12,30 +12,12 @@ from tripl.models.base import Base, TimestampMixin, UUIDMixin
 
 
 class EventFieldObservation(UUIDMixin, TimestampMixin, Base):
-    """The values a scan saw for one field of one event, when it saw more than one.
+    """Several values a scan saw for one field of a main-branch event.
 
-    An event keeps ONE value per field (``event_field_values``), so when the
-    breakdown rows of one scan identity disagree on a field — a structured event
-    fired on several screens — the busiest row's value is stored and the rest
-    used to be thrown away. This row keeps them, with their row counts, so the
-    event page can say "Seen with 2 values: map/main (62%), spot/main (38%)".
-
-    Its own table, not a column on ``event_field_values``, for the reason
-    ``VariableValue`` has one: saving the event form and merging a branch both
-    delete and re-insert every ``EventFieldValue``, and an observation riding on
-    them would be wiped by every save.
-
-    Written only by ``core.analyzers._event_field_observations``, and only for
-    MAIN-branch events: scans see main alone. A branch copy reads its main
-    twin's row (``services.events.event_field_observation_service``) instead of holding
-    one, so nothing here is deep-copied, snapshotted, diffed or merged — it is
-    scan-observed data, excluded from the plan the way ``VariableValue`` is.
-
-    The last run that observed the event replaces the row; counts are never
-    summed across runs, because scan windows overlap. A run that saw exactly one
-    value deletes it. ``values`` holds at most the top 20 values;
-    ``distinct_count`` and ``total_count`` describe the full set, so the reader
-    can still say "+N more" and give true shares.
+    Kept apart from ``event_field_values`` because every save replaces those rows.
+    Branches read the main twin's row via ``event_field_observation_service``. A run
+    replaces the rows of the events it observed, and deletes a row when it saw only
+    one value. Counts are never summed across runs because scan windows overlap.
     """
 
     __tablename__ = "event_field_observations"

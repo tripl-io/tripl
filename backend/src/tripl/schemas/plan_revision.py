@@ -53,13 +53,10 @@ PlanEntityType = Literal[
 
 
 class PlanValueChange(BaseModel):
-    """One member of a collection-valued field that moved.
+    """One member of a collection-valued field that changed.
 
-    ``key`` is the member's natural identifier — the field name behind an event
-    field value, the tag itself, the event an override targets. ``before``/
-    ``after`` carry that member's value with the key stripped out, so a reviewer
-    reads "currency: USD → EUR" instead of two JSON dumps of the whole
-    collection.
+    ``key`` identifies the member (field name, tag, or override target), and
+    ``before`` and ``after`` hold that member's value without the key.
     """
 
     key: str
@@ -119,13 +116,9 @@ class PlanDiffEntry(BaseModel):
     # but are left out of ``summary``'s added/removed/changed and shown folded.
     # Null for a change a reviewer should read.
     housekeeping: str | None = None
-    # Not part of the API: a private attribute, so never serialized and not in
-    # the schema. ``compute_plan_diff_entries`` sets it on a removed variable
-    # that some event on the new side still names with a ``${token}`` in a field
-    # or meta value, and ``mark_housekeeping`` reads it. Carried on the entry
-    # because the diff is where the new side is read; main's
-    # events, which the base-to-branch diff never reads, reach
-    # ``mark_housekeeping`` as ``main_payload``.
+    # Private flag (never serialized) set by ``compute_plan_diff_entries`` on a
+    # removed variable still referenced via ``${token}`` on the new side, then
+    # read by ``mark_housekeeping`` (alongside ``main_payload``).
     _still_referenced: bool = PrivateAttr(default=False)
 
 

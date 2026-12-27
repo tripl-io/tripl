@@ -10,22 +10,13 @@ from tripl.models.base import Base, TimestampMixin, UUIDMixin
 
 
 class PhotoStorageConfig(UUIDMixin, TimestampMixin, Base):
-    """One version of an organization's own photo storage (F20 PR11).
+    """One version of an organization's own photo storage settings.
 
-    An organization that sets its own storage (a GCS bucket with its own
-    service-account JSON, or — self-hosted only — the local backend) writes each
-    blob with the configuration in force at that moment. Every
-    ``event_photos`` row written under an organization's own storage points at
-    the version it was written with (``EventPhoto.storage_config_id``), so a
-    later change of bucket or credentials never sends a read of an older photo
-    to the wrong store.
-
-    Rows are immutable: a version is identified by ``config_hash`` (a digest of
-    every value a driver is built from) and is written once, when the first blob
-    is stored with it. ``value`` holds the driver values; the credential JSON is
-    encrypted with :mod:`tripl.crypto`, like every stored secret. Rows of the
-    OPERATOR's storage do not exist: a photo row with no ``storage_config_id``
-    is in the operator's store, named by its ``storage_backend``.
+    ``EventPhoto.storage_config_id`` names the version a photo was written with. Never
+    change an existing row, write a new version: older photos are read with it, and
+    processes cache it by id. Credentials in ``value`` are encrypted with
+    :mod:`tripl.crypto`. Photos in the operator's storage have a NULL
+    ``storage_config_id`` and no row here.
     """
 
     __tablename__ = "photo_storage_configs"

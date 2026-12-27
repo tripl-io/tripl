@@ -122,12 +122,10 @@ class InvitationResponse(BaseModel):
 
 
 class InvitationCreatedResponse(BaseModel):
-    """The mint response — the ONLY place the redeem link ever appears.
+    """Response from creating an invitation, the only place the redeem link appears.
 
-    ``accept_path`` is a path, not an absolute URL: the backend does not reliably
-    know its own public origin (it sits behind a proxy, and the SPA may be served
-    from a different host), so the client joins it to its own origin rather than
-    the server guessing wrong and producing an unusable link.
+    ``accept_path`` is relative to the app origin so clients join it to their
+    own public origin.
     """
 
     invitation: InvitationResponse
@@ -136,41 +134,34 @@ class InvitationCreatedResponse(BaseModel):
 
 
 class InvitationPreview(BaseModel):
-    """What the redeem screen may show before an account exists.
+    """What an invitation link shows before the invitee signs in or has an account.
 
-    Reveals only what the person holding the link already has (the invitation
-    email names the inviter and the organization too), so it stays
-    unauthenticated. Notably it does NOT confirm whether the instance has other
-    users or what they are.
+    Unauthenticated: returns only details of this invitation, and never whether
+    the instance has other users.
     """
 
     email: str
     role: OrganizationRole
     expires_at: datetime
-    # Who sent it and where to, as the invitation email says: the invitee is
-    # deciding whether to trust a link, and "Ann invited you to Acme" is what
-    # tells a colleague's invite from a stranger's. ``inviter_name`` is the
-    # inviter's display name (else address), ``None`` once their account is gone.
+    # Inviter display name, ``None`` when they have no name or their account is
+    # gone. Never fall back to their email: this endpoint is unauthenticated.
     inviter_name: str | None = None
     organization_name: str | None = None
-    # The project the invitee starts in, by name only (no id, slug or anything
-    # else about it), and the inviter's note. Both ``None`` when not given.
+    # Initial project name only (no id or slug) and optional note.
     project_name: str | None = None
     note: str | None = None
 
 
+# Do not add an email field: a link could then create an account for someone else.
 class InvitationAcceptRequest(BaseModel):
-    """Redeeming an invitation.
+    """Payload to redeem an invitation link.
 
-    Carries no email: the address comes from the invitation itself, so a link
-    cannot be turned into an account for someone else. Password strength is the
-    same policy as registration — enforced here at the schema boundary, so an
-    invalid password never reaches the service.
+    The account always gets the invited email address. ``password`` must meet the
+    registration password policy.
     """
 
-    # Required to create the account. A signed-in account accepting an
-    # invitation into another organization sends none (F20 PR6): it keeps its
-    # own password and gains a membership.
+    # Required for new accounts. Signed-in users joining another organization
+    # omit it to keep their existing password.
     password: str | None = Field(default=None, max_length=PASSWORD_MAX_LENGTH)
     name: str | None = Field(default=None, min_length=1, max_length=255)
 

@@ -1,15 +1,10 @@
-"""Organization groups: named sets of an organization's members (F20, GH #273).
+"""Organization groups: named sets of members within one organization.
 
-A group belongs to exactly one organization and its members are users who are
-members of that organization. The database cannot express "a member of the
-group's organization" as a foreign key, so :mod:`tripl.services.orgs.org_group_service`
-enforces it on every add, and ``org_service.remove_member`` drops the user's
-group memberships with their organization membership.
-
-Groups are managed by the organization's owners and admins. Note sharing (F24),
-event-type ownership and alert routing will read them through
-``org_group_service.group_member_ids``. A group the organization's SCIM
-provisioning manages (``managed_by_scim``) is edited by the identity provider only.
+Same-organization membership cannot be enforced by a foreign key, so
+:mod:`tripl.services.orgs.org_group_service` checks it on add and
+``org_service.remove_member`` drops group memberships on org removal.
+Resolve members through ``org_group_service.group_member_ids``. SCIM-managed groups
+(``managed_by_scim``) are editable only by the identity provider.
 """
 
 from __future__ import annotations
@@ -56,9 +51,8 @@ class OrganizationGroup(UUIDMixin, TimestampMixin, Base):
     description: Mapped[str] = mapped_column(
         String(GROUP_DESCRIPTION_MAX_LENGTH), default="", server_default=""
     )
-    # Created or taken over by the organization's SCIM provisioning (F20): its
-    # name and members are the identity provider's, and only SCIM changes them
-    # (``org_group_service`` refuses manual edits with 409).
+    # Managed by SCIM provisioning: ``org_group_service`` rejects manual edits
+    # with 409 so only the identity provider changes name or membership.
     managed_by_scim: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=false(), nullable=False
     )

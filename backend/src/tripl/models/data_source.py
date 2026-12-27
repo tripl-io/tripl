@@ -35,8 +35,8 @@ class DBType(enum.StrEnum):
     # Trino SQL engines; see core/adapters/trino.py and athena.py.
     trino = "trino"
     athena = "athena"
-    # The source of a demo built before the demo warehouse. Nothing creates or
-    # serves it any more: the demo opens read-only until someone resets it, and
+    # Source of a legacy demo without the demo warehouse. Nothing creates or serves
+    # it: such a demo opens read-only until someone resets it, and
     # ``core/adapters/registry.py`` refuses to build an adapter for it.
     synthetic = "synthetic"
     # The demo warehouse (core/demo_warehouse): a PostgreSQL database on tripl's
@@ -59,11 +59,11 @@ class TestStatus(enum.StrEnum):
 class DataSource(UUIDMixin, TimestampMixin, Base):
     __tablename__ = "data_sources"
     __table_args__ = (
-        # F20 PR5: a name is unique inside an organization, not instance-wide.
+        # Names are unique per organization.
         UniqueConstraint("organization_id", "name", name="uq_data_sources_organization_name"),
         # A project-bound source lives in its project's organization. MATCH
         # SIMPLE: a NULL project_id (a workspace-wide source) is not checked.
-        # Two FKs now point at ``projects`` (this and ``project_id``'s own), so
+        # Two FKs point at ``projects`` (this and ``project_id``'s own), so
         # ``join(Project)`` without an ON clause raises AmbiguousForeignKeysError:
         # join with ``DataSource.project_id == Project.id``, and give any future
         # ``relationship()`` to Project ``foreign_keys=[project_id]``.
@@ -82,8 +82,8 @@ class DataSource(UUIDMixin, TimestampMixin, Base):
     project_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("projects.id", ondelete="CASCADE"), nullable=True, default=None, index=True
     )
-    # The owning organization. No ORM or server default (F20 PR5): a write that
-    # forgets it fails instead of landing in the default organization.
+    # Owning organization. No ORM or server default so missing organization
+    # context fails on NOT NULL instead of falling back to the default org.
     organization_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("organizations.id", ondelete="RESTRICT"),
         nullable=False,

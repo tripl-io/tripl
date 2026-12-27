@@ -12,42 +12,20 @@ from tripl.schemas.not_null_update import reject_explicit_nulls
 class _FieldContract(BaseModel):
     contract_required_max_null_rate: float | None = Field(None, ge=0, le=1)
     contract_regex: str | None = Field(None, min_length=1, max_length=500)
-    # `allow_inf_nan=False` makes `-Infinity`, `1e400` and `NaN` a 422 here rather
-    # than a range contract no warehouse can evaluate: see the field contract
-    # section of `core/adapters/base.py`, where such a bound is declared inert on
-    # all four engines. This is the belt, not the fix — branch copy
-    # (`plan_branch_service`), branch revert (`plan_branch_revert_service`) and
-    # branch merge (`plan_branch_update_apply.apply_update_plan`) all write this
-    # column straight onto the ORM model without passing through this schema, and
-    # rows predating the rule exist.
+    # Reject ``NaN`` and infinities at the API boundary (adapters also treat
+    # non-finite bounds as inert; see ``core/adapters/base.py``). Branch copy,
+    # revert, and merge write ORM columns directly without this schema.
     contract_min_value: float | None = Field(None, allow_inf_nan=False)
     contract_max_value: float | None = Field(None, allow_inf_nan=False)
 
     @field_validator("contract_regex")
     @classmethod
     def validate_contract_regex(cls, value: str | None) -> str | None:
-        """A typo screen, deliberately NOT a portability guarantee.
+        """Screen regex syntax via ``core.safe_regex``; not a dialect guarantee.
 
-        Python's ``re`` catches what an operator actually mistypes — an unclosed
-        ``[``, a dangling quantifier — and that is all this promises. The pattern
-        is evaluated by whichever warehouse holds the data: RE2 on ClickHouse and
-        BigQuery, POSIX ARE on PostgreSQL, Python only in the in-memory fallback
-        and in plan validation, which match through ``core.safe_regex`` — so the
-        screen compiles there too, and a pattern that matcher cannot read is
-        refused here rather than skipped later.
-        Each accepts syntax the others reject, so a pattern can save here and be
-        one an engine refuses; that is contained where the engine is known, in
-        the adapters, which ask the engine before compiling a pattern into a
-        statement and drop just that expectation if it is refused (the field
-        contract section of ``core/adapters/base.py``).
-
-        Screening for the portable intersection instead was rejected, and not
-        only because the engine is unknowable here — a FieldDefinition hangs off
-        an EventType, which has no data source, and a project can scan several on
-        different engines. It would also be wrong in both directions: it would
-        reject the lookahead a PostgreSQL-only project is entitled to write,
-        while still passing the patterns all three dialects compile and then read
-        DIFFERENTLY (``\\b``, a trailing ``$``), which no syntax check can see.
+        Catches malformed patterns and those ``core.safe_regex`` cannot run.
+        Warehouse adapters probe dialect support per engine and skip patterns
+        an engine rejects (see ``core/adapters/base.py``).
         """
         if value is None:
             return None
@@ -80,13 +58,10 @@ class FieldDefinitionCreate(_FieldContract):
     contract_max_bad_rate: float = Field(0.0, ge=0, le=1)
 
 
-# The update fields whose FieldDefinition column is NOT NULL, so an explicit
-# ``null`` is a 422 naming the field and not a DB-level 500 out of
-# ``update_field``'s generic ``setattr`` loop — see ``schemas/not_null_update``.
-# Out of the set on purpose: ``enum_options`` and the three
-# nullable ``contract_*`` bounds, where a null CLEARS the setting, and
-# ``contract_max_bad_rate``, whose null ``update_field`` already reads as "back
-# to 0.0".
+# NOT NULL ``FieldDefinition`` columns where explicit ``null`` in PATCH must
+# 422 (see ``schemas/not_null_update``). Omitted: nullable ``enum_options`` and
+# ``contract_*`` bounds (null clears), and ``contract_max_bad_rate`` (null
+# resets to 0.0 in ``update_field``).
 _FIELD_NOT_NULL_UPDATE_FIELDS = frozenset(
     {
         "display_name",

@@ -17,24 +17,15 @@ class EventChange(UUIDMixin, TimestampMixin, Base):
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
-    #: Either a tracked attribute name (``status``, ``sunset_at``, ``tags``) or a
-    #: KEYED entry, ``field:<field name>`` / ``meta:<meta field name>``, written by
-    #: ``event_service._record_keyed_changes`` and split back apart by
-    #: ``frontend/src/lib/eventHistory.ts``. Both name columns are ``String(100)``
-    #: and both create schemas allow the full 100, so a keyed entry can be 106
-    #: characters — six more than the 100 this column held before,
-    #: which made editing such a field a rolled-back 500 on PostgreSQL
-    #: (StringDataRightTruncation at flush) while SQLite, which does not enforce
-    #: VARCHAR widths, stored it happily in the tests. 255 rather than a tight 106
-    #: so a longer prefix or a wider name column does not reopen the same hole.
+    #: Tracked attribute name or keyed ``field:<name>`` / ``meta:<name>`` entry
+    #: (``event_service._record_keyed_changes`` and ``eventHistory.ts``). Sized
+    #: to 255 because 100-char field/meta names plus prefix exceed 100 chars.
     field: Mapped[str] = mapped_column(String(255))
     old_value: Mapped[str | None] = mapped_column(Text, nullable=True)
     new_value: Mapped[str | None] = mapped_column(Text, nullable=True)
-    #: Who made the change when it was not a person (#258): ``"scan"``
-    #: (``EVENT_CHANGE_SOURCE_SCAN``) for a transition the metrics worker made
-    #: from data, NULL for a person. Readers decide "made by the scan" on THIS,
-    #: never on ``user_id IS NULL`` — ``user_id`` is ``ON DELETE SET NULL``, so
-    #: a deleted user's edits are NULL there too and are still a person's.
+    #: ``"scan"`` (``EVENT_CHANGE_SOURCE_SCAN``) for worker transitions, or NULL
+    #: for human edits. Check this instead of ``user_id IS NULL`` because
+    #: deleted users also leave ``user_id`` NULL.
     source: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
 

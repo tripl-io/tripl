@@ -12,35 +12,18 @@ from tripl.models.enum_types import db_enum
 
 
 class ApiKey(UUIDMixin, TimestampMixin, Base):
-    """Long-lived bearer token a user can give to non-browser clients.
+    """Long-lived bearer token for non-browser clients (``read``, ``write``, ``check_upload``).
 
-    Three scopes:
-      - ``read``  — GET endpoints only; write surfaces return 403.
-      - ``write`` — full editor-level access (subject to the user's role).
-      - ``check_upload`` — what ``read`` may, plus recording ``tripl check``
-        runs; every other write returns 403. Always project-bound: the key a
-        CI job holds.
-
-    Orthogonal to scope, a key may be bound to a single project via
-    ``project_id``. A bound key only authenticates ``/projects/{slug}/...``
-    routes for that project; any other project (or a non-project route) is
-    rejected with 403. ``project_id`` is ``NULL`` for unscoped keys, which
-    keep full cross-project access — that's the legacy default.
-
-    The raw secret is shown to the operator exactly once at creation. Only
-    ``key_hash`` (sha-256 of the raw string) is stored; the displayed
-    ``key_prefix`` is a short non-secret slice the UI can show in a list so
-    operators recognise the key without exposing it.
+    ``project_id`` binds a key to one project (required for ``check_upload``);
+    ``None`` grants cross-project access within the organization. Only the
+    SHA-256 ``key_hash`` and non-secret ``key_prefix`` are persisted.
     """
 
     __tablename__ = "api_keys"
     __table_args__ = (
-        # A project-bound key lives in its project's organization (F20 PR5).
-        # MATCH SIMPLE: an unbound key (NULL project_id) is not checked.
-        # Two FKs now point at ``projects`` (this and ``project_id``'s own), so
-        # ``join(Project)`` without an ON clause raises AmbiguousForeignKeysError:
-        # join with ``ApiKey.project_id == Project.id``, and give any future
-        # ``relationship()`` to Project ``foreign_keys=[project_id]``.
+        # Keeps project-bound keys in the project's organization (MATCH SIMPLE
+        # skips NULL ``project_id``). Because two FKs target ``projects``,
+        # joins must pass an explicit ON clause (``ApiKey.project_id == Project.id``).
         ForeignKeyConstraint(
             ["project_id", "organization_id"],
             ["projects.id", "projects.organization_id"],
@@ -55,8 +38,7 @@ class ApiKey(UUIDMixin, TimestampMixin, Base):
     project_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("projects.id", ondelete="CASCADE"), index=True, nullable=True
     )
-    # The owning organization; a project-bound key's is its project's (enforced
-    # by fk_api_keys_project_organization). No ORM or server default (F20 PR5).
+    # Owning organization (must match project's org when project-bound). No default.
     organization_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("organizations.id", ondelete="RESTRICT"),
         nullable=False,
@@ -69,8 +51,8 @@ class ApiKey(UUIDMixin, TimestampMixin, Base):
     expires_at: Mapped[datetime | None] = mapped_column(nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(nullable=True)
     last_used_at: Mapped[datetime | None] = mapped_column(nullable=True)
-    # The organization whose SSO session minted the key (F20), else NULL. In an
-    # organization that requires SSO only such a key (or an owner's) is accepted.
+    # Organization whose SSO session minted the key, or ``None``. Required by
+    # SSO-enforced organizations for non-owner keys.
     created_with_sso_org_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("organizations.id", ondelete="SET NULL"), nullable=True
     )

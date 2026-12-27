@@ -25,9 +25,8 @@ class ShadowEventCandidateResponse(BaseModel):
     # main plan already holding this identity and linked the two
     # (``services.events.shadow_identity``). False for every other status.
     auto_resolved: bool = False
-    # Up to five column -> value dicts from the rows the latest collection saw
-    # for this identity, so a reviewer sees what the event looks like before
-    # accepting it. Empty until a collection observes the candidate.
+    # Up to five column-to-value maps from the latest collection for review
+    # before accepting. Empty until observed by a collection.
     sample_properties: list[dict[str, str]] = Field(default_factory=list)
 
 

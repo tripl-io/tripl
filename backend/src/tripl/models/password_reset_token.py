@@ -10,20 +10,11 @@ from tripl.models.base import Base, TimestampMixin, UUIDMixin
 
 
 class PasswordResetToken(UUIDMixin, TimestampMixin, Base):
-    """Single-use, time-limited handle for the self-service password reset flow.
+    """Single-use, time-limited password reset token; only its keyed digest is stored.
 
-    The raw token is **never** stored — only its keyed HMAC-SHA256 digest
-    (``auth_utils.hash_session_token``, 64-char hex), exactly like
-    ``UserSession.session_token_hash``. A leaked column is therefore useless
-    without ``SECRET_KEY``. ``used_at`` enforces single use and doubles as an
-    audit marker; cleanup of a user's other outstanding tokens relies on the
-    ``ON DELETE CASCADE`` foreign key plus explicit deletes in the service.
-
-    ``issued_by_id`` is the owner or admin who handed the link over from the
-    Members page, NULL for an emailed link or a ``tripl-admin`` one. The
-    confirm vouches for the account again on their word
-    (``password_reset_vouch.still_vouched_for``), so a link does not outlive
-    its minter's say over the account.
+    ``issued_by_id`` is the owner or admin who handed the link over, checked again
+    at confirm (``password_reset_vouch.still_vouched_for``). NULL means an emailed
+    or ``tripl-admin`` link: it skips that check and proves the email address.
     """
 
     __tablename__ = "password_reset_tokens"

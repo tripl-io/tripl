@@ -36,19 +36,10 @@ def _validate_optional_identifier(value: str | None) -> str | None:
 
 
 def _normalise_breakdown_columns(value: list[str]) -> list[str]:
-    """Validate catalog breakdown columns and drop repeats, order preserved.
+    """Validate catalog breakdown columns and deduplicate while preserving order.
 
-    Deduplication is not cosmetic. The batch planner appends one breakdown plan
-    per entry, so a column listed twice makes assembly emit each
-    ``(bucket, breakdown_value)`` row twice, and the upsert sends the whole chunk
-    as ONE ``INSERT ... ON CONFLICT DO UPDATE``. Postgres refuses that with
-    "command cannot affect row a second time", so the metric errors on every
-    tick; SQLite applies the statement row by row and never notices, which is
-    why no test caught it.
-
-    The sibling scalar-column fields — ``scan_config``'s and ``event``'s
-    ``metric_breakdown_columns`` — have always deduplicated; only the catalog
-    metric's copy did not.
+    Deduplication is required: duplicate columns emit duplicate rows in one
+    ``INSERT ... ON CONFLICT DO UPDATE`` chunk, which PostgreSQL rejects.
     """
     columns: list[str] = []
     seen: set[str] = set()
@@ -62,13 +53,9 @@ def _normalise_breakdown_columns(value: list[str]) -> list[str]:
 
 
 def _validate_row_filter_names(value: list[str]) -> list[str]:
-    """Validate a list of named-filter references (labels, not raw SQL).
+    """Validate and deduplicate named row-filter labels (membership checked in service).
 
-    Each name is matched by equality against the fact table's stored row-filter
-    names at collection time; the name itself never reaches SQL, so only a
-    non-empty / length bound is enforced here (membership is checked in the
-    service, which needs the DB). Repeats are dropped, order kept. Raises
-    ``ValueError`` on an empty or overlong entry.
+    Raises ``ValueError`` on empty or over-255-character names.
     """
     names: list[str] = []
     for raw in value:
@@ -82,13 +69,10 @@ def _validate_row_filter_names(value: list[str]) -> list[str]:
 
 
 def _validate_optional_filter_sql(value: str | None) -> str | None:
-    """Validate a free-text ``filter_sql`` WHERE fragment at the schema boundary.
+    """Validate a ``filter_sql`` WHERE fragment with ``validate_sql_fragment``.
 
-    ``filter_sql`` reaches warehouse SQL with no bound parameters, so it is
-    guarded with the SAME validator as a fact table's named row filter
-    (``validate_sql_fragment``): it rejects comment markers, ``;`` separators,
-    and DDL/DML/``UNION``/subquery keywords. An empty-after-strip value is
-    rejected; ``None`` (absent) passes through unchanged.
+    Rejects empty strings, comments, ``;``, DDL/DML, ``UNION``, and subqueries.
+    ``None`` passes through unchanged.
     """
     if value is None:
         return None
@@ -215,19 +199,11 @@ def _conditions_to_config(conditions: list[FactCondition]) -> list[dict[str, obj
 
 
 class FactOperand(BaseModel):
-    """One fact-table aggregation operand (a single metric, or one ratio side).
+    """One fact-table aggregation operand (a single metric or one side of a ratio).
 
-    References a ``FactTable`` by id and aggregates one of its introspected
-    columns. ``measure_column`` / ``distinct_column`` reach warehouse SQL
-    unparameterised, so they are identifier-validated here; their membership in
-    the referenced fact table's columns is checked in the service (it needs the
-    DB).
-
-    Row filtering combines three inputs, ANDed together at collection time:
-    ``row_filters`` is a list of NAMES of that fact table's stored row filters
-    (each resolved to its SQL fragment; membership checked in the service), and
-    ``filter_sql`` is a free-text boolean WHERE fragment (SQL-safety-validated
-    here). ``conditions`` is a list of visual column/operator/value conditions.
+    ``measure_column`` and ``distinct_column`` must be valid identifiers
+    belonging to the referenced fact table. ``row_filters``, ``filter_sql``, and
+    ``conditions`` are ANDed together at collection time.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -293,8 +269,8 @@ class SqlConfig(BaseModel):
 
     metric_sql: str = Field(min_length=1)
     time_column: str = Field(min_length=1, max_length=255)
-    # Which projected column carries the measure. None keeps the documented
-    # ``value`` convention (elevated from convention to config).
+    # Projected column that carries the measure. ``None`` means a column named
+    # ``value``.
     value_column: str | None = Field(default=None, min_length=1, max_length=255)
 
     @field_validator("metric_sql")
@@ -314,32 +290,15 @@ class SqlConfig(BaseModel):
 
     @model_validator(mode="after")
     def _check_sql_projects_its_named_columns(self) -> SqlConfig:
-        """Reject at SAVE the SELECT the collector would reject on every tick.
+        """Verify the outer SELECT projects both ``time_column`` and the value column.
 
-        ``_check_metric_sql`` above runs only the structural-safety subset, which
-        its own docstring flags as "no column check". The worker's ``_collect_sql``
-        then runs the FULL ``validate_select_sql``, which additionally requires
-        that the outer projection textually name the time and value columns — and
-        it raises a bare ``ValueError``, not a ``CollectionError``, so the failure
-        reaches the user as "Scan failed due to an internal error." A save that
-        returned 201 therefore produced a metric that could never collect and
-        could not say why. The classic shape is a CTE finished
-        with ``SELECT * FROM b``: the columns exist in the result, but the outer
-        projection does not mention them, so the textual check cannot see them.
-
-        Both columns are held to it. The time column is always
-        explicit config; the value column is the one the caller named, or the
-        documented ``value`` convention when ``value_column`` is None — the same
-        fallback ``_collect_sql`` applies, so a save no longer accepts a SELECT
-        the collector will refuse on its first tick. The time column is checked
-        first so a SELECT missing both is reported under the explicit setting.
+        Matches ``_collect_sql`` so queries like ``SELECT * FROM cte`` fail at
+        save time instead of failing collection. Checks ``time_column`` first,
+        then ``value_column`` (defaulting to ``DEFAULT_SQL_VALUE_COLUMN``).
         """
         try:
-            # Both arguments are the time column: the safety subset has already
-            # passed on this exact string (field validators run first, and
-            # ``validate_select_sql`` re-runs precisely that subset), so the only
-            # failure left is the projection check — reported under the "value"
-            # label here. Re-raise it under the name the caller actually gave.
+            # Field validators already passed SQL safety, so any failure here is
+            # a missing ``time_column`` projection; re-raise with its name.
             validate_select_sql(
                 self.metric_sql, value_column=self.time_column, time_column=self.time_column
             )
@@ -370,12 +329,8 @@ class _MetricDefinitionBase(BaseModel):
     display_name: str = Field(min_length=1, max_length=255)
     description: str = ""
     color: str = Field(default="#6366f1", pattern=r"^#[0-9a-fA-F]{6}$")
-    # Catalog position. Omitted (or 0, what older clients send) means "no
-    # position asked for", so the service appends, giving the new metric
-    # ``max(order) + 1``. Without that every metric shared order 0 and the
-    # catalog could not be reordered at all. ``None`` rather
-    # than a 0 default so the generated contract lists it as optional instead
-    # of forcing every caller to send the value that means "I did not choose".
+    # Catalog position. ``None`` (or 0) appends after ``max(order)`` in the
+    # service. Kept nullable so clients can omit it.
     order: Int32 | None = None
     unit: str | None = Field(default=None, max_length=50)
     status: MetricStatus = MetricStatus.draft
@@ -420,33 +375,16 @@ class _MetricDefinitionBase(BaseModel):
 
 
 # ── Kind-specific definition variants (kind + collection config) ─────────────
-# Each variant holds ONLY a metric's kind, collection binding and kind-specific
-# config — the identity/config columns recomputed on BOTH create and update.
-# ``to_definition_values()`` returns exactly those columns. The create variants
-# below mix these with the shared presentation fields; the update surface
-# (``MetricDefinitionConfigUpdate``) reuses them verbatim, minus the immutable
-# internal ``name`` and the other presentation fields (which keep their own
-# top-level update fields). Validation is therefore defined ONCE here.
+# Reused by both create and ``MetricDefinitionConfigUpdate`` so kind validation
+# lives in one place. ``to_definition_values()`` emits the recomputed columns.
 
 
 class FactMetricDefinition(BaseModel):
-    """Kind + collection config for a ``fact`` metric.
+    """Kind and collection config for a ``fact`` metric.
 
-    SINGLE (``composition=single``, the default): one operand given by the
-    top-level ``fact_table_id`` + ``aggregation`` + the ``measure_column`` /
-    ``distinct_column`` / ``row_filters`` / ``filter_sql`` / ``conditions``
-    config fields.
-
-    RATIO (``composition=ratio``): ``numerator`` / ``denominator`` operands (each
-    a :class:`FactOperand`); the denominator MAY reference a different fact table.
-    The numerator operand is mirrored onto the model's ``fact_table_id`` /
-    ``aggregation`` columns for catalog display and FK integrity.
-
-    The data source and timestamp column are taken from the referenced fact
-    table(s) at collection time; only the collection ``interval`` lives here.
-    Fact-table existence, project ownership, column membership, condition-column
-    membership, and row-filter name resolution are checked in the service (they
-    need the DB).
+    ``single`` uses the top-level ``fact_table_id``, ``aggregation``, and filter
+    fields. ``ratio`` uses ``numerator`` and ``denominator`` operands, which may
+    reference different fact tables. Data sources come from the fact tables.
     """
 
     # An ignored filter key would save a metric that counts every row.
@@ -616,9 +554,7 @@ class EventCompositionMetricDefinition(BaseModel):
     numerator_event_type_id: uuid.UUID | None = None
     denominator_event_id: uuid.UUID | None = None
     denominator_event_type_id: uuid.UUID | None = None
-    # per_distinct_user denominator column; None keeps the documented
-    # ``user_id`` default. The collector already honored this config key —
-    # the schema layer just used to drop it.
+    # Denominator column for ``per_distinct_user``; ``None`` uses ``user_id``.
     user_id_column: str | None = Field(default=None, min_length=1, max_length=255)
 
     @field_validator("user_id_column")
@@ -644,15 +580,8 @@ class EventCompositionMetricDefinition(BaseModel):
         if not is_ratio and (
             self.denominator_event_id is not None or self.denominator_event_type_id is not None
         ):
-            # A denominator was merely OPTIONAL here before, so a hand-written
-            # API call could park one on a ``single``/``per_distinct_user``
-            # metric. The collector reads it only for ratios, so it was dead
-            # config — except that the event-merge guard compares the two
-            # operands for EVERY composition and drives the metric into the
-            # error state with a message about a constant-1.0 ratio when a merge
-            # makes them equal, although the metric is a plain count and is
-            # still collecting correctly. Config the collector
-            # never reads has no business being storable.
+            # Reject unused denominator refs on non-ratio metrics so event-merge
+            # guards do not compare a stale denominator against the numerator.
             msg = "denominator is only valid for ratio composition"
             raise ValueError(msg)
         if (
@@ -755,33 +684,15 @@ _METRIC_NOT_NULL_UPDATE_FIELDS = frozenset(
 
 
 class MetricDefinitionUpdate(BaseModel):
-    """Partial update of presentation, lifecycle, dimension and monitoring fields,
-    plus an optional ``definition`` block that re-defines the metric's kind +
-    collection config.
+    """Partial update of metric metadata and optional ``definition`` config.
 
-    The internal ``name`` is the stable query identifier and stays IMMUTABLE: it
-    has no update field and is ignored if supplied. The optional ``definition``
-    block mirrors the create discriminated union (minus ``name`` and the other
-    presentation fields, which keep their own update fields here); when present it
-    is re-validated EXACTLY like creation and the service overwrites the metric's
-    ``kind`` / ``config`` / collection binding from it.
-
-    ANY definition change that means something different — not just a ``kind``
-    change — deletes the metric's previously collected values, breakdowns and
-    anomalies, because they were produced under the old definition. The
-    comparison is on meaning, so resending an unchanged ``definition`` (which the
-    catalog form always does) keeps the history. Such a change is refused with
-    409 while a collection for the metric is already in flight; retry it once the
-    run finishes.
+    ``name`` is immutable. Changing the effective ``definition`` clears
+    collected history and returns 409 while a collection is in flight;
+    resending an unchanged definition keeps history.
     """
 
-    # The pointers behind the paragraph above, kept as a comment because this
-    # class's docstring is published as the schema description in
-    # ``backend/openapi.json``, in ``website/openapi/tripl.openapi.json`` and in
-    # the JSDoc of ``frontend/src/types/api.gen.ts``, where a symbol name means
-    # nothing: the meaning comparison is ``_definition_values_changed`` (it fills
-    # in today's defaults on both sides, so a row predating a config key is not
-    # counted as edited), and the 409 is
+    # Internal pointers kept out of the OpenAPI docstring: semantic comparison
+    # is ``_definition_values_changed``, and the in-flight 409 check is
     # ``_reject_definition_change_during_collection``.
 
     display_name: str | None = Field(default=None, min_length=1, max_length=255)
@@ -850,14 +761,9 @@ class MetricDefinitionBulkUpdate(BaseModel):
         return self
 
 
-# The metrics of one view, in the order they should be shown. May cover only
-# part of the catalog (the list is filterable and paginated): the service writes
-# the requested sequence into the order values those metrics already occupy, so
-# the run keeps its place among the metrics that were not sent. Ids must be
-# unique — a duplicate is rejected with 400 (it used to walk off the end of the
-# slot list with an IndexError 500). A comment rather than a docstring: a
-# docstring here would change the published schema description in
-# ``backend/openapi.json``.
+# Reorders a subset or full catalog by reassigning the existing order slots of
+# the given metrics. Ids must be unique (duplicates return 400). Kept as a
+# comment rather than a docstring so OpenAPI schema descriptions stay unchanged.
 class MetricDefinitionReorder(BaseModel):
     metric_ids: list[uuid.UUID] = Field(min_length=1)
 
@@ -962,14 +868,10 @@ class MetricDefinitionListResponse(BaseModel):
 
 
 class MetricPreviewRequest(BaseModel):
-    """Stateless dry-run of a ``sql``-kind metric SELECT (nothing is persisted).
+    """Stateless dry-run request for a ``sql`` metric query (nothing is saved).
 
-    SQL semantics (read-only shape, projected columns, identifier validity) are
-    deliberately NOT validated at this schema boundary: those are expected user
-    mistakes while drafting a query, and the preview endpoint reports them as a
-    200 response with ``error`` set (see ``metric_preview_service``) instead of
-    a 422. Only structural shape (types, lengths, interval enum) is enforced
-    here.
+    Only structural fields are validated with 422; SQL syntax, read-only rules,
+    and missing columns return HTTP 200 with ``error`` populated.
     """
 
     data_source_id: uuid.UUID
@@ -981,15 +883,9 @@ class MetricPreviewRequest(BaseModel):
 
 
 class FactOperandPreviewResponse(BaseModel):
-    """Dry-run outcome for ONE fact operand's compiled row filter.
+    """Dry-run outcome for one ``FactOperand`` row filter (1-row warehouse probe).
 
-    The request body is the operand itself (:class:`FactOperand`) — the same
-    payload a save sends — so the preview compiles from the identical config the
-    worker will later read. ``columns`` / ``row_count`` describe the filtered
-    fact query the operand aggregates (probed with a 1-row cap); expected user
-    mistakes — an unknown named filter, a filter the warehouse rejects, a measure
-    column the filtered query does not project — come back with ``error`` set on
-    a 200 (see ``metric_preview_service.preview_fact_operand``), not a 5xx.
+    Filter and column errors return HTTP 200 with ``error`` set instead of 5xx.
     """
 
     columns: list[str] = Field(default_factory=list)
@@ -1025,18 +921,12 @@ MetricSeriesPreviewRequest = Annotated[
 
 
 class MetricCollectNowResponse(BaseModel):
-    """202 payload for a manual ``POST /metrics/{id}/collect`` trigger.
+    """202 response when queueing a manual metric collection.
 
-    ``window_from`` / ``window_to`` describe the backfilled [from, to) window for
-    ``fact`` / ``sql`` metrics; they are ``None`` for ``event_composition``
-    metrics, which have no interval and recompute from the full event-metric
-    series. ``task_id`` is the dispatched worker job id when the enqueue returns
-    one, else ``None``. For a fact metric the task is a shared dependency batch:
-    the response window describes the clicked metric, while each
-    different-interval dependent receives its own bounded window in that task.
-    ``metric_count`` is how many metrics that batch refreshes (1 for a metric
-    with no active siblings), so a click can say what it set in motion instead of
-    silently refreshing a dozen other metrics.
+    ``window_from`` and ``window_to`` report the ``[from, to)`` backfill window
+    for ``fact`` and ``sql`` metrics, or ``None`` for ``event_composition``. For a
+    ``fact`` metric the window covers every metric in the shared batch.
+    ``metric_count`` is how many metrics that batch refreshes.
     """
 
     metric_id: uuid.UUID
@@ -1048,12 +938,10 @@ class MetricCollectNowResponse(BaseModel):
 
 
 class MetricGeneratedSqlQuery(BaseModel):
-    """One executable primary query from the shared fact-collection batch.
+    """One primary SQL statement from a shared fact-collection batch.
 
-    A batch is grouped by interval and fact table, then optionally split into
-    bounded replay chunks. ``metric_ids`` names the dependency-group metrics
-    whose aggregate specs are folded into this statement. Breakdown scans are a
-    separate path and are explicitly excluded by the response flag below.
+    Grouped by interval and fact table, and optionally split into replay
+    chunks. ``metric_ids`` lists the metrics folded into this query.
     """
 
     role: Literal["primary"] = "primary"

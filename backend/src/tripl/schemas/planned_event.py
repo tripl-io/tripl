@@ -12,10 +12,10 @@ PLANNED_EVENT_DESCRIPTION_MAX = 2000
 
 
 class PlannedEventCreate(BaseModel):
-    """A window in which the project expects its numbers to move (F18).
+    """A window in which the project expects its numbers to move.
 
-    ``direction`` NULL expects either way. The scope pairs like a chart
-    annotation's: both NULL covers every series in the project.
+    ``direction`` set to ``None`` expects movement in either direction. Setting
+    both ``scope_type`` and ``scope_ref`` to ``None`` covers the whole project.
     """
 
     label: str = Field(min_length=1, max_length=PLANNED_EVENT_LABEL_MAX)

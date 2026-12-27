@@ -10,12 +10,10 @@ from tripl.models.base import Base, UUIDMixin
 
 
 class DuplicateDismissal(UUIDMixin, Base):
-    """A pair of events a user marked "not a duplicate" (GH #265, F12).
+    """Unordered pair of events marked "not a duplicate" within a project.
 
-    One row per project and UNORDERED pair, stored ordered
-    (``event_a_id < event_b_id``) so a pair has exactly one spelling and the
-    unique constraint can hold it. The duplicates view never links a dismissed
-    pair again; deleting either event deletes the dismissal with it.
+    Stored with ``event_a_id < event_b_id`` so each pair has one unique row.
+    Cascades when either event is deleted.
     """
 
     __tablename__ = "duplicate_dismissals"

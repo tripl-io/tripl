@@ -43,18 +43,14 @@ class EventPhoto(UUIDMixin, TimestampMixin, Base):
     storage_backend: Mapped[str | None] = mapped_column(
         db_enum(EventPhotoStorageBackend, "event_photo_storage_backend"), nullable=True
     )
-    # Relative key under the configured storage root. Same shape for both
-    # backends: "orgs/<org_id>/events/<event_id>/<photo_id>.jpg" since F20 PR11,
-    # "events/<event_id>/<photo_id>.jpg" before.
+    # Relative storage key: ``orgs/<org_id>/events/<event_id>/<photo_id>.<ext>``
+    # (or ``events/<event_id>/<photo_id>.<ext>`` on older rows).
     storage_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
-    # Which organization's upload wrote the blob and with which storage (F20
-    # PR11). ``storage_org_id`` is the organization whose ``orgs/{id}/`` key
-    # prefix the blob lives under (NULL: written before PR11, legacy
-    # ``events/...`` key). ``storage_config_id`` is the version of that
-    # organization's OWN storage the blob was written with; NULL means the
-    # operator's store named by ``storage_backend``. Reads, deletes and the
-    # orphan sweep follow the row, never the current setting. Branch twins copy
-    # all four storage columns with the key.
+    # Storage provenance: ``storage_org_id`` owns the ``orgs/<id>/`` key prefix
+    # (NULL on older ``events/...`` keys); ``storage_config_id`` pins the org's
+    # storage config version (NULL for operator storage). Reads, deletes, and
+    # orphan sweeps follow these columns rather than current settings. Branch
+    # copies copy all four storage columns with the key.
     storage_org_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey(
             "organizations.id",

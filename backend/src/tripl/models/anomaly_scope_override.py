@@ -9,16 +9,10 @@ from tripl.models.base import Base, TimestampMixin, UUIDMixin
 from tripl.models.domain_enums import MetricScopeType
 from tripl.models.enum_types import db_enum
 
-# The false-positive ratchet: one inbox click makes the detector stricter on the
-# scope that produced the alert. Kept here (rather than in the alerting service)
-# because detection is the only consumer and these bounds define the stored
-# values, not the request that writes them.
-#
-# Arithmetic preserved verbatim from the project-wide ratchet it replaces, so an
-# instance that has already been tuned keeps ratcheting in the same steps:
-#   sigma  -> min(max(current, 3.0) + 0.5, 10.0)
-#   count  -> min(max(current + 5, 10), 1000)
-# Note the count FLOOR is applied after the step, matching the original.
+# Step, floor and cap of the false-positive ratchet, applied by
+# ``alerting_deliveries.tune_false_positive_scopes`` when an incident or a signal is
+# marked false positive. Detection reads only the stored results. The sigma floor
+# applies before the step, the count floor after it.
 RATCHET_SIGMA_STEP = 0.5
 RATCHET_SIGMA_FLOOR = 3.0
 RATCHET_SIGMA_CAP = 10.0
@@ -26,12 +20,9 @@ RATCHET_MIN_COUNT_STEP = 5
 RATCHET_MIN_COUNT_FLOOR = 10
 RATCHET_MIN_COUNT_CAP = 1000
 
-# The scopes a ratchet can act on: the ones whose detection actually reads
-# ``sigma_threshold`` / ``min_expected_count`` in ``detect_anomalies``. The drift
-# and release-regression scopes also reach the inbox, but they are scored by PSI
-# / drift / regression models that never look at these two knobs — ratcheting on
-# them used to silently make unrelated VOLUME detection stricter across the whole
-# project, which is exactly the over-reach this table removes.
+# Scopes whose detection reads ``sigma_threshold`` and ``min_expected_count``
+# in ``detect_anomalies``. Drift and release-regression scopes use other models
+# and must not ratchet volume detection.
 RATCHETABLE_SCOPE_TYPES = frozenset(
     {
         MetricScopeType.project_total.value,
@@ -57,20 +48,11 @@ def ratchet_min_expected_count(current: int | None) -> int:
 
 
 class AnomalyScopeOverride(UUIDMixin, TimestampMixin, Base):
-    """Per-scope detector sensitivity, written by the false-positive ratchet.
+    """Per-scope detector sensitivity set by the false-positive ratchet.
 
-    Keyed exactly the way an anomaly keys itself — ``(scan_config_id,
-    scope_type, scope_ref)``, mirroring ``MetricAnomaly`` — because that is the
-    only key the detection loops can honour. ``scan_config_id`` is NULL for
-    ``metric``-scope rows (catalog metric series are project-global and carry a
-    NULL config on ``MetricAnomaly`` too), even though the ALERT DELIVERY that
-    produced the click is always attributed to some scan config.
-
-    Overrides are ABSOLUTE values, not deltas off the project settings: the
-    ratchet is permanent and does not decay, and the number an operator sees in
-    Detection settings is absolute, so the override speaks the same vocabulary.
-    Deleting the row is the undo — the scope falls straight back to the
-    project-wide setting.
+    Keyed by ``(project_id, scan_config_id, scope_type, scope_ref)`` with NULL
+    ``scan_config_id`` for project-global ``metric`` scopes. Values are
+    absolute replacements for project settings; deleting the row restores them.
     """
 
     __tablename__ = "anomaly_scope_overrides"

@@ -1,29 +1,13 @@
-"""The docs catalog: Markdown notes for people and AI agents (F22, GH #299).
+"""Docs catalog models for project- and organization-scoped Markdown notes.
 
-Two scopes share one table. A note belongs either to a PROJECT or to an
-ORGANIZATION (never both, never neither: ``ck_doc_files_one_scope``). A
-project's catalog shows its own notes and its organization's.
+Each note belongs to exactly one project or organization
+(``ck_doc_files_one_scope``), with implicit folders and case-insensitive
+uniqueness on ``path_key`` (``lower(path)``). Notes are not branched; full
+history lives in :class:`DocRevision`, and :class:`DocLink` tracks body links.
 
-Folders are implicit: they are the prefixes of the stored paths, so there are no
-folder rows and no empty folders, and an export is an exact mirror of a
-directory of ``.md`` files. Uniqueness is case-insensitive per scope, on
-``path_key`` (``lower(path)``, written by the service), so an export always
-unpacks on a case-insensitive filesystem.
-
-The catalog is NOT branch-aware: there is one version of each file. History is
-kept in :class:`DocRevision`, one full copy of the content per revision (the diff
-is computed on read). :class:`DocLink` holds the ``[[event:...]]`` style
-references found in the body, by NAME; whether a name resolves is computed live
-against the main plan, so nothing here goes stale when an event appears or
-disappears.
-
-Who may see a note (F24, GH #308) is ``visibility``: ``level`` (everyone at the
-note's level, the F22 behaviour), ``restricted`` (its author plus the users and
-organization groups in :class:`~tripl.models.doc_share.DocShare`) or
-``private`` (its author only). While ``visibility_inherited`` is true the note
-takes the setting of the nearest folder that has one
-(:class:`~tripl.models.doc_share.DocFolderSetting`), and ``visibility`` is kept
-at ``level``. The effective rule is computed in ONE place,
+Visibility (``level``, ``restricted``, ``private``) inherits from the nearest
+:class:`~tripl.models.doc_share.DocFolderSetting` while
+``visibility_inherited`` is true. Effective access lives in
 ``services.docs.docs_access``.
 """
 
@@ -155,8 +139,7 @@ class DocRevision(UUIDMixin, Base):
     restored_from_number: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
 
 
-#: Every ``DocLink.kind`` (F22 plan links; F24 part 2 notes, mentions and the
-#: project's other entities). Mirrors ``schemas.docs.DocLinkKind``.
+#: Supported ``DocLink.kind`` values. Must match ``schemas.docs.DocLinkKind``.
 DOC_LINK_KINDS: tuple[str, ...] = (
     "event",
     "event_type",
@@ -174,14 +157,11 @@ DOC_LINK_KIND_CHECK = "kind IN ({})".format(", ".join(f"'{kind}'" for kind in DO
 
 
 class DocLink(UUIDMixin, Base):
-    """A ``[[kind:target]]`` reference found in a note's body.
+    """A ``[[kind:target]]`` reference extracted from a note body.
 
-    Plan entities (event, event type, field, variable, metric, branch, scan,
-    data source) are kept by NAME and resolved on read, so a rename shows up as
-    a broken link. A note (``doc``), an alert rule and a mentioned user are kept
-    by id (``target`` is the UUID's canonical text), so they survive renames and
-    moves. ``qualifier`` is a field's event type, or a note link's heading
-    anchor.
+    Plan entities are stored by name and resolved live; ``doc``, ``alert_rule``,
+    and ``user`` are stored by canonical UUID. ``qualifier`` holds a field's
+    event type or a doc link's heading anchor.
     """
 
     __tablename__ = "doc_links"

@@ -15,22 +15,11 @@ from tripl.models.scan_job import ScanJobStatus
 
 
 class ScanDryRunJob(UUIDMixin, TimestampMixin, Base):
-    """Async "what would this scan create?" pass over a draft or a saved config.
+    """Async dry-run job previewing what a draft or saved scan would create.
 
-    Deliberately NOT a second mode on ``ScanPreviewJob``. That row already
-    carries two modes (fast preview / JSON path discovery) and none of the
-    inputs a dry-run needs — grouping rules, name format, cardinality threshold.
-    A dry-run is also strictly slower than a preview: it runs the same
-    ``GROUP BY ALL`` a real scan runs, which is exactly why the preview already
-    needed a worker job.
-
-    Every draft input lives on the row and the computed answer lives in
-    ``result_summary`` (a ``ScanDryRunResponse`` payload), same shape as
-    ``ScanPreviewJob``. When ``scan_config_id`` is set the worker reads the saved
-    config instead and every draft column below is ignored — the shape
-    ``integrate/agent-api-guide.md`` documents for API and agent callers that
-    already hold a stored config. The scan form always sends a draft, so no
-    frontend code takes the saved-config path.
+    Separate from ``ScanPreviewJob`` because it runs the full ``GROUP BY ALL``
+    scan query. When ``scan_config_id`` is set, draft columns are ignored;
+    output is stored in ``result_summary``.
     """
 
     __tablename__ = "scan_dry_run_jobs"
@@ -54,11 +43,11 @@ class ScanDryRunJob(UUIDMixin, TimestampMixin, Base):
     event_name_format: Mapped[str | None] = mapped_column(String(500), nullable=True)
     event_group_rules: Mapped[list[dict[str, object]]] = mapped_column(sa.JSON, default=list)
     json_value_paths: Mapped[list[str]] = mapped_column(sa.JSON, default=list)
-    # The draft's setup preset (F23.4c) and its two columns; see ScanConfig.
+    # Draft setup preset and its columns; see ``ScanConfig``.
     setup_preset: Mapped[str] = mapped_column(String(32), default="custom", server_default="custom")
     event_name_column: Mapped[str | None] = mapped_column(String(255), nullable=True)
     properties_column: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    # The draft's String columns to parse as JSON (F23.9); see ScanConfig.
+    # Draft string columns parsed as JSON; see ``ScanConfig``.
     json_string_columns: Mapped[list[str]] = mapped_column(
         sa.JSON, default=list, server_default="[]"
     )

@@ -1,30 +1,13 @@
-"""One email to one owner about an alert (F07, #260).
+"""Per-owner alert email log for rule follow-ups and manual "Notify owners".
 
-A rule with ``notify_owners`` on emails the owners of every event type (and
-catalog metric) its delivery touched, in addition to the rule's own
-destination. Each such email is a row here, so the delivery detail can say who
-was told and what happened to it. The editor's manual "Notify owners" action on
-an incident or on an unrouted signal writes rows too, with no delivery behind
-them.
+Idempotency uses ``(delivery_id, user_id)``: the worker claims ``pending``
+before sending, and only ``sent`` or fresh ``pending`` rows (within
+``OWNER_NOTIFICATION_PENDING_LEASE``) block retries. Failed, skipped, and
+stale pending rows are re-claimed via conditional UPDATE.
 
-Idempotency is the ``(delivery_id, user_id)`` unique key: the follow-up task
-inserts (or re-claims) the row as ``pending`` BEFORE it sends, so a second run
-for the same delivery (a re-claimed job, a retried main delivery)
-finds the row and sends nothing. Only a ``sent`` row and a FRESH ``pending`` row
-(younger than :data:`OWNER_NOTIFICATION_PENDING_LEASE`) count as claimed: a
-later run re-claims a ``skipped`` row (SMTP configured since), a ``failed`` row
-and a stale ``pending`` row (a worker killed mid-send) in place, with a
-conditional UPDATE so two concurrent runs cannot both win it.
-
-Manual rows carry ``delivery_id`` NULL, so they never collide with each other
-under that key (NULLs are distinct in both Postgres and SQLite). They carry a
-``target_key`` instead — the incident or the signal they were about — which the
-manual path uses for its per-(target, owner) cooldown.
-
-``status`` is a plain string with a CHECK rather than a native enum on purpose:
-``pending`` is a short-lived claim marker, and adding a value to a Postgres enum
-later needs an autocommit migration, which this small bookkeeping column does
-not justify.
+Manual rows leave ``delivery_id`` NULL (distinct under SQL uniqueness) and key
+their cooldown on ``target_key``. ``status`` uses a string CHECK instead of a
+Postgres enum to avoid autocommit enum migrations.
 """
 
 from __future__ import annotations

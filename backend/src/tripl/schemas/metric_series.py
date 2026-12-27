@@ -35,9 +35,9 @@ class MetricSeriesPoint(BaseModel):
     is_anomaly: bool = False
     anomaly_direction: AnomalyDirection | None = None
     z_score: float | None = None
-    # See ``EventMetricPoint.verdict`` (F01, #254); omitted when NULL.
+    # See ``EventMetricPoint.verdict``; omitted when ``None``.
     verdict: SignalVerdictInfo | None = Field(default=None, exclude_if=lambda value: value is None)
-    # See ``EventMetricPoint.planned_event_id`` (F18); omitted when NULL.
+    # See ``EventMetricPoint.planned_event_id``; omitted when ``None``.
     planned_event_id: uuid.UUID | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
@@ -76,14 +76,10 @@ class MetricVersionSeries(BaseModel):
     version: str
     is_other: bool = False
     is_latest: bool = False
-    # True once the release takes a real share of traffic (activation gate),
-    # mirroring ``AppVersionMetricSeries.is_active``. For a FRACTIONAL metric the
-    # gate is on PROJECT traffic share when project-total maturity rows exist —
-    # a count, so meaningful for any metric shape — and without them every
-    # released version is active, because the metric's own ratio rows cannot
-    # answer "does this release carry real traffic" and refusing to answer would
-    # retire them all at once. Prereleases are never active. See
-    # ``metric_series_service._build_metric_version_series``.
+    # True once the release clears the activation gate (prereleases are never
+    # active). Fractional metrics gate on project traffic share when
+    # project-total maturity rows exist, and otherwise mark all released
+    # versions active (see ``metric_series_service._build_metric_version_series``).
     is_active: bool = False
     total_value: float
     data: list[MetricSeriesPoint]

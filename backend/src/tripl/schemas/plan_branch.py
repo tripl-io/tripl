@@ -31,13 +31,8 @@ BRANCH_NAME_MAX = 64
 
 
 class PlanBranchCreate(BaseModel):
-    # Bounded to the width of ``plan_branches.name`` (String(255)). The validator
-    # below strips the name and rejects the two unusable ones, but nothing capped
-    # its length, so a 300-character branch name passed here and failed in the
-    # INSERT as a Postgres StringDataRightTruncation — a generic 500 naming no
-    # field, for a body this layer had already accepted. The
-    # bound is checked before the strip, the same order ``DataSourceCreate.name``
-    # uses, so padding cannot buy extra characters.
+    # Matches ``plan_branches.name`` (``String(255)``). Checked before stripping
+    # so whitespace padding cannot exceed the column width.
     name: str = Field(max_length=255)
     # No bound on the description: ``plan_branches.description`` is Text.
     description: str = ""
@@ -159,18 +154,11 @@ class BranchCommentResponse(BaseModel):
 
 
 class PlanDiffRename(BaseModel):
-    """One removed entry and one added entry that are really a single renamed row.
+    """Removed and added diff entries that represent one in-place rename.
 
-    The diff keys entities by NAME, so a rename splits into a removal of the old
-    name and an addition of the new one. The merge does not see it that way: it
-    pairs the two by ``source_name`` and UPDATEs main's row in place, keeping the
-    id and everything hanging off it. Stating the pairing here is what stops the
-    UI having to re-derive it, which it cannot do correctly — the pairing also
-    depends on main, and the diff the UI holds compares the base with the branch.
-
-    ``removed_name`` and ``added_name`` are the two entries' ``name``, and
-    ``entity_type`` / ``parent`` are shared by both, so the pair addresses its
-    halves exactly the way ``BranchRevertRequest`` addresses a change.
+    Merge matches the pair by ``source_name`` and updates main's row in place.
+    ``entity_type``, ``parent``, ``removed_name``, and ``added_name`` address
+    both halves like ``BranchRevertRequest``.
     """
 
     entity_type: PlanEntityType
@@ -182,25 +170,18 @@ class PlanDiffRename(BaseModel):
 class PlanBranchDiff(BaseModel):
     entries: list[PlanDiffEntry]
     summary: dict[str, int]
-    # True when main advanced since the branch's base snapshot — the branch is
-    # behind and should be rebased before merge (Phase 4).
+    # True when main advanced since the branch's base snapshot.
     behind_base: bool
-    # The renames hiding inside ``entries`` as a removal plus an addition. Empty
-    # is the honest answer for a diff nothing pairs, and also the answer a caller
-    # gets from a build that has not filled it in yet — which is why every reader
-    # must treat an absent pairing as "these really are two unrelated changes"
-    # rather than as an error.
+    # Renames paired from removals and additions in ``entries``. An empty list
+    # means no renames were paired.
     renames: list[PlanDiffRename] = Field(default_factory=list)
 
 
 class BranchRevertRequest(BaseModel):
-    """Undo one entry of the branch's diff.
+    """Undo one diff entry on a branch, addressed by entity type, name, and parent.
 
-    The entry is addressed the way the diff names it — entity type, natural name
-    and parent — so the request describes a *change* rather than a row, plus
-    the entry's own ``entity_id`` where a name may be shared (events and
-    relations). ``field`` narrows the revert to one changed field; omitted, the
-    whole entity goes back to its base state.
+    Pass ``entity_id`` to disambiguate events or relations that share a name.
+    Omit ``field`` to revert the entire entity to its base state.
     """
 
     entity_type: PlanEntityType
@@ -221,19 +202,13 @@ ResolutionChoice = MergeResolutionChoice
 
 
 class ConflictField(BaseModel):
-    """A single field that diverged on both sides.
+    """One field that diverged on both main (``ours``) and the branch (``theirs``).
 
-    ``base`` is the value when the branch was created (or last updated from
-    main); ``ours`` is main's current value; ``theirs`` is the branch's current
-    value. ``choice`` names the value to END with — ``ours`` takes main's,
-    ``theirs`` keeps the branch's — for the merge and for "Update from main"
-    alike; ``None`` means unresolved.
-
-    ``field`` is ``@presence`` when one side deleted the entity and the other
-    changed it: ``base``/``ours``/``theirs`` are then ``"present"`` or
-    ``"absent"``. ``dependents`` counts, for an event type main deleted, the
-    fields, events and relations this branch added or edited under it — what
-    taking main's side removes with it.
+    ``base`` is the value when the branch was created or last updated from main.
+    ``choice`` names the side to keep, for a merge and an update from main alike;
+    ``None`` means unresolved. When ``field`` is ``@presence``, values are
+    ``"present"`` or ``"absent"``. ``dependents`` counts what the branch added or
+    edited under an event type main deleted: choosing ``ours`` removes it.
     """
 
     field: str
@@ -316,7 +291,7 @@ class ResolutionBatchResponse(BaseModel):
     resolutions: list[ResolutionResponse]
 
 
-# --- "Updatefrom main" ------------------------------------------------
+# --- "Update from main" -----------------------------------------------
 
 
 class EntityChangeCount(BaseModel):
@@ -330,13 +305,12 @@ class EntityChangeCount(BaseModel):
 
 
 class UpdateBlocker(BaseModel):
-    """Something that stops an update whatever is chosen, and what to do about it.
+    """Reason an update from main cannot run, whatever choices are made.
 
-    ``kind``: ``incomplete_base_snapshot`` (the base predates complete merge
-    baselines), ``ambiguous`` (main changed a row this branch holds more than
-    once under one name, on a branch opened before origin ids) or
-    ``identity_clash`` (a row of main's and one of the branch's own would share
-    a name or ``source_name``; rename the branch's one).
+    ``incomplete_base_snapshot``: the branch's base is too old to compare with main.
+    ``ambiguous``: main changed or refers to a row whose name several rows on this
+    branch share. ``identity_clash``: a row from main and one the branch added or
+    renamed would share a name or ``source_name``; rename the branch's row.
     """
 
     kind: Literal["incomplete_base_snapshot", "ambiguous", "identity_clash"]
@@ -438,14 +412,13 @@ TransferConflictReason = Literal[
 
 
 class BranchTransferConflict(BaseModel):
-    """Why one row cannot be transferred, in words the dialog prints as is.
+    """Reason one row cannot be moved or copied to the target branch.
 
-    ``target_exists``: the target holds the name with other content.
-    ``target_changed``: the target edited the field (``field``) itself.
-    ``target_missing``: something the row needs is not on the target.
+    ``target_exists``: same name, other content. ``target_changed``: the target
+    edited ``field``. ``target_missing``: something the row needs is absent.
     ``identity_clash``: two rows would share a name or scan identity.
-    ``ambiguous_rename``: the two halves of a rename cannot be told apart.
-    ``has_discussion``: moving would delete review comments.
+    ``ambiguous_rename``: the halves of a rename cannot be paired.
+    ``has_discussion``: moving would delete review comments; copying keeps them.
     """
 
     entity_type: PlanEntityType
@@ -477,12 +450,10 @@ MergedState = Literal["added", "changed", "unchanged", "removed", "conflict"]
 
 
 class MergedValue(BaseModel):
-    """One attribute, or one member of a collection, as the merge leaves it.
+    """One attribute or collection item after merging the branch into main.
 
-    ``previous`` is main as it is now. ``value`` is None on a conflict: the
-    merge refuses, so there is no merged value, and ``branch_value`` carries
-    the branch's side beside ``previous``. ``branch_value`` is also set where
-    the merge drops the branch's value (a status the merge does not carry).
+    ``previous`` is main's current value. ``value`` is ``None`` on a conflict,
+    and ``branch_value`` holds the branch side on conflicts or dropped values.
     """
 
     key: str

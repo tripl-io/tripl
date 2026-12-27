@@ -8,13 +8,13 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from tripl.models.base import Base, TimestampMixin, UUIDMixin
 
-# Well-known setting keys. New service-wide settings live under one document so
-# the API can return/edit every global section together. ``ai`` is kept as a
-# legacy read path for partially applied local migrations from the first cut of
-# this feature.
+# Well-known setting keys. Service-wide settings share the ``service`` document so
+# the API can return and edit every section together. ``ai`` is a legacy operator
+# document that is still read. An update removes the changed AI fields from it, or
+# a reset field would return to its legacy value.
 SERVICE_SETTINGS_KEY = "service"
 AI_SETTINGS_KEY = "ai"
-#: An organization's issue-tracker defaults (F20 PR12): organization scope only.
+#: Organization issue-tracker defaults (organization scope only).
 TRACKER_DEFAULTS_KEY = "tracker_defaults"
 
 _OPERATOR_SCOPE = text("organization_id IS NULL")
@@ -22,18 +22,11 @@ _ORGANIZATION_SCOPE = text("organization_id IS NOT NULL")
 
 
 class AppSetting(UUIDMixin, TimestampMixin, Base):
-    """Service-wide runtime settings, one JSON document per key.
+    """Runtime settings overrides: only overridden fields, one document per key and scope.
 
-    Each row stores only the explicitly overridden fields for its domain
-    (e.g. key="ai"); anything absent falls back to the env-based
-    ``tripl.config.Settings`` value. Secret fields inside ``value`` are
-    encrypted with :mod:`tripl.crypto` before storage.
-
-    ``organization_id`` NULL is the operator (instance) scope. A non-NULL value
-    is an organization's own override of the ``ORG_FIELDS`` (F20 PR9), resolved
-    org -> operator -> env by ``app_settings_service``. Uniqueness is per
-    scope, so each query MUST say which scope it means: a lookup by ``key`` alone
-    would pick an arbitrary row once organization rows exist.
+    The rest fall back from organization to operator (NULL ``organization_id``) to
+    env, but a credential group never mixes scopes. Always filter by scope: ``key``
+    alone matches every organization's row. Secrets use :mod:`tripl.crypto`.
     """
 
     __tablename__ = "app_settings"

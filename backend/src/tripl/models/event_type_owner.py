@@ -9,12 +9,11 @@ from tripl.models.base import Base, TimestampMixin, UUIDMixin
 
 
 class EventTypeOwner(UUIDMixin, TimestampMixin, Base):
-    """A user who owns (is responsible for) an event type on the live plan.
+    """A user who owns a main-branch event type.
 
-    Owners gate plan-branch merges: a branch that touches an owned event type
-    requires an approval from at least one of its owners. Rows live on main
-    event types only — when a branch is created, owners are not deep-copied
-    (this is runtime metadata, not part of the design canvas).
+    A branch that touches an owned event type needs a fresh approval from at
+    least one of its owners to merge. Rows live on main event types only and are
+    never copied to branches.
     """
 
     __tablename__ = "event_type_owners"

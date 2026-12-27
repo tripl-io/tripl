@@ -1,15 +1,10 @@
-"""Organizations: the tenant boundary above projects (F20, GH #273).
+"""Organizations: the tenant boundary above projects.
 
-Every project, data source, API key and invitation belongs to exactly one
-organization. The PR1 migration put every existing row and every existing user
-in the default one below. Since PR5 there is no ORM or server default on those
-``organization_id`` columns: every write names its organization (the bound one,
-``tripl.context``) and a write that forgets fails on NOT NULL instead
-of landing in the default organization. Since PR4 ``organization_members.role``
-is the source of truth for every organization-level permission
-(``services.projects.project_access``, ``api.deps``); the instance-wide ``users.role``
-is gone.
-
+Every project, data source, API key, and invitation belongs to one organization.
+Their ``organization_id`` columns have no ORM or server default so writes must
+supply the bound organization (``tripl.context``) rather than silently falling
+back to ``DEFAULT_ORG_ID``. ``organization_members.role`` is the source of
+truth for organization-level permissions.
 """
 
 from __future__ import annotations
@@ -38,12 +33,10 @@ DEFAULT_ORG_NAME = "Default organization"
 
 
 class _DefaultOrgIdLiteral(ColumnElement[uuid.UUID]):
-    """``DEFAULT_ORG_ID`` as a column DDL default, spelled per dialect.
+    """Dialect-specific DDL literal for ``DEFAULT_ORG_ID``.
 
-    PostgreSQL stores a native ``uuid``; SQLite stores ``sa.Uuid`` as 32 hex
-    characters without dashes. One literal cannot be right for both, and a
-    server default written in the wrong spelling would reference no organization
-    at all on the test database.
+    Emits native ``uuid`` on PostgreSQL and 32-char hex on SQLite so test
+    schemas reference the same default organization row.
     """
 
     inherit_cache = True
@@ -63,12 +56,10 @@ def _compile_default_org_id_pg(
 
 
 def default_org_server_default() -> _DefaultOrgIdLiteral:
-    """The DDL default for ``audit_log.organization_id``.
+    """DDL default for ``audit_log.organization_id`` (the only table using it).
 
-    Only the audit log keeps it (its column is nullable anyway: platform-level
-    actions have no organization). Projects, data sources, API keys and
-    invitations lost theirs in F20 PR5, so a write that forgets its organization
-    fails instead of landing in the default one.
+    Projects, data sources, API keys, and invitations intentionally have no
+    default so missing organization context fails on NOT NULL.
     """
     return _DefaultOrgIdLiteral()
 
@@ -96,27 +87,27 @@ class Organization(UUIDMixin, TimestampMixin, Base):
 
     slug: Mapped[str] = mapped_column(String(255), unique=True, index=True)
     name: Mapped[str] = mapped_column(String(255))
-    # The project role an organization member gets on a project they hold no
-    # ``project_members`` row in (F20): ``none`` (the project is a 404 for them),
-    # ``viewer`` or ``editor``; never ``owner``. Resolved in
-    # ``services.projects.project_access``; an explicit row, ``none`` included, wins.
+    # Project role granted when a member has no ``project_members`` row
+    # (``none``, ``viewer``, or ``editor``; resolved in
+    # ``services.projects.project_access``). Explicit rows, including ``none``, win.
     default_project_role: Mapped[str] = mapped_column(
         db_enum(ProjectMemberRole, "project_member_role"),
         default=ProjectMemberRole.none.value,
         server_default=ProjectMemberRole.none.value,
         nullable=False,
     )
-    # ``deleting`` from the moment an owner asks to delete the organization
-    # until the purge job removes the row (F20 PR6, critique #26). Every read
-    # resolves ``active`` organizations only.
+    # ``deleting`` hides the organization until the purge job removes the row.
+    # ``suspended`` stays listed for its members, but their org-scoped requests get
+    # 403. Filter with ``ORG_IS_ACTIVE`` or ``ORG_IS_VISIBLE`` from
+    # ``services.orgs.org_resolution``.
     status: Mapped[str] = mapped_column(
         db_enum(OrganizationStatus, "organization_status"),
         default=OrganizationStatus.active.value,
         server_default=OrganizationStatus.active.value,
         nullable=False,
     )
-    # Set with ``status = suspended`` by a platform admin (F20 PR14), cleared on
-    # unsuspend. The reason is operator-facing: members see only the status.
+    # Set when suspended by a platform admin and cleared on unsuspend.
+    # ``suspended_reason`` is operator-facing only.
     suspended_at: Mapped[datetime | None] = mapped_column(nullable=True)
     suspended_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 

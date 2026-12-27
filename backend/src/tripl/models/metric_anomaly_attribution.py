@@ -11,18 +11,11 @@ from tripl.models.base import Base, UUIDMixin
 
 
 class MetricAnomalyAttribution(UUIDMixin, Base):
-    """Why a volume anomaly happened, computed when it was detected (F02, #255).
+    """Per-anomaly contribution breakdown stored at detection time (cascades on delete).
 
-    One row per ``MetricAnomaly``. Stored rather than derived per request so the
-    alert that fires, the AI explanation and the drilldown's "Why" panel all
-    quote the same numbers. The anomaly row is replaced on every re-score, and
-    the attribution goes with it (ON DELETE CASCADE); the worker recomputes it
-    for the new row in the same run.
-
-    ``delta`` is ``actual_count - expected_count`` of the anomaly. ``columns`` is
-    at most three ``{column, explained_share, values: [{value, delta, expected,
-    actual, share}]}`` entries (see ``tripl.core.analyzers.attribution``);
-    ``release`` is ``{version, previous_version, share, reached_at}`` or NULL.
+    ``columns`` holds up to three breakdown splits from
+    ``tripl.core.analyzers.attribution``; ``release`` holds the activating
+    release dict or NULL.
     """
 
     __tablename__ = "metric_anomaly_attributions"

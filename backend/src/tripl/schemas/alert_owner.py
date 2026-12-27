@@ -1,8 +1,7 @@
-"""Owner routing payloads (F07, #260).
+"""Owner routing payloads.
 
-Their own module because two payload families carry them — the alerting ones
-(``schemas/alerting.py``) and the signal ones (``schemas/event_metric.py``) —
-and neither should import the other.
+Kept in its own module so ``schemas/alerting.py`` and
+``schemas/event_metric.py`` share them without importing each other.
 """
 
 import uuid

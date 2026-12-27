@@ -261,14 +261,11 @@ _SAMPLE_VALUES = {
 
 
 def code_url_template(value: str | None) -> str | None:
-    """A link template that fills in to an http(s) URL, or None to show plain text.
+    """Validate a code-link template that expands to an http(s) URL, or ``None``.
 
-    It names only :data:`CODE_URL_PLACEHOLDERS`, must name ``{path}``, and has
-    no whitespace, control or invisible format character. It starts with
-    ``http://`` or ``https://`` and a host written out, or with
-    ``{repository_url}`` followed by ``/``, ``?`` or ``#`` (the address a run
-    uploaded, which is http(s) too), and filled in with sample
-    values it reads as an http(s) URL with a host.
+    Allows only ``CODE_URL_PLACEHOLDERS``, requires ``{path}``, and forbids
+    whitespace or control/format characters. Must start with a literal
+    ``http(s)://host`` or ``{repository_url}`` followed by ``/``, ``?``, or ``#``.
     """
     if value is None:
         return None

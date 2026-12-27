@@ -19,17 +19,11 @@ if TYPE_CHECKING:
 
 
 class VariableValueDrift(UUIDMixin, Base):
-    """Observed variable values outside the documented list, per event.
+    """Observed variable values outside the documented allowed values, per event.
 
-    One row per (variable, event); the scan upsert refreshes
-    ``observed_values``/``detected_at``. Snoozed and false-positive rows keep
-    their ``status`` through that refresh and age out through the read-time
-    retention window exactly like schema drift.
-
-    An ``accepted`` row is frozen instead: scans leave it alone, so its
-    ``observed_values`` stay the set the user accepted, and a scan that
-    observes a value OUTSIDE that set reopens the row rather than absorbing
-    the value into a resolved one. See ``core.analyzers._variable_value_drift``.
+    Scans refresh the row and keep a snoozed or false-positive ``status``. An
+    ``accepted`` row is frozen: its ``observed_values`` are the accepted set. A
+    novel value outside that set, or since removed from the documented ones, reopens it.
     """
 
     __tablename__ = "variable_value_drifts"

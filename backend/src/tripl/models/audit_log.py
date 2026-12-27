@@ -15,49 +15,19 @@ from tripl.models.organization import DEFAULT_ORG_ID, default_org_server_default
 class AuditLog(UUIDMixin, Base):
     __tablename__ = "audit_log"
     __table_args__ = (
-        # Without this, every ``DELETE FROM plan_branches`` — and every project
-        # delete, which cascades to its branches — seq-scans the whole append-only
-        # audit log to apply the ``SET NULL`` below.
+        # Avoids full-table scans on ``ON DELETE SET NULL`` when deleting branches.
         Index("ix_audit_log_branch", "branch_id"),
-        # THE THREE READ PATHS. Every one of them ends in the same
-        # ``ORDER BY created_at DESC, id DESC`` with a LIMIT, so each needs its
-        # filter column in front of those two or the page becomes a top-N sort
-        # over everything that matched. All three are ASCENDING
-        # though the query reads descending: a btree is scanned equally well in
-        # either direction as long as EVERY sort column is reversed together,
-        # which these are. And all three carry ``id``, because ``created_at``
-        # alone is not a total order — ``server_default=now()`` gives every row of
-        # one batch the same value, so the pager needs its tie-break inside the
-        # index rather than in a sort on top of it.
-        #
-        # 1. One project's log, the common case. ``list_entries`` resolves the
-        # slug to a project and matches the ID, so the leading
-        # column is ``project_id`` and not the slug. This also covers the
-        # ``ON DELETE SET NULL`` cascade as a prefix: deleting any project scans
-        # this table to null the column out, which is the argument that earned
-        # ``branch_id`` its own index. Deliberately NOT claimed for the demo
-        # reset's purge — that predicate ORs across two columns and the second
-        # half is unindexed, so a scan is the honest expectation there.
+        # Paging indexes for ``ORDER BY created_at DESC, id DESC`` (ascending
+        # btrees scan cleanly in reverse; ``id`` breaks ``now()`` timestamp ties).
+        # Leading ``project_id`` also serves ``ON DELETE SET NULL`` on project
+        # deletes; do not add a redundant standalone ``project_id`` index.
         Index("ix_audit_log_project_created", "project_id", "created_at", "id"),
-        # 2. The fallback, for a slug NO live project answers to: a deleted
-        # project's rows keep the label and lose the id, so this is the only way
-        # back to them.
+        # Fallback lookup by slug after a project is deleted (``project_id`` is NULL).
         Index("ix_audit_log_project_slug_created", "project_slug", "created_at", "id"),
-        # 3. The workspace-wide feed, which filters by nothing at all.
-        # Without this the instance audit page sorts the whole
-        # table on every load — the same failure as the others, with no predicate
-        # to narrow it first.
+        # Global feed ordered by recency.
         Index("ix_audit_log_created", "created_at", "id"),
-        # 4. One organization's log (F20). Nothing reads by it yet; it lands with
-        # the column so the backfill and the index are one migration, and it is
-        # also what the ``ON DELETE SET NULL`` below scans on an org delete.
+        # Organization-scoped feed and ``ON DELETE SET NULL`` on organization deletes.
         Index("ix_audit_log_organization_created", "organization_id", "created_at", "id"),
-        # There is deliberately NO standalone ``ix_audit_log_project`` on
-        # ``project_id`` alone. The composite above claims the same
-        # leading column, and a btree on ``(project_id, created_at, id)`` serves
-        # every predicate a btree on ``(project_id)`` could. Declaring it
-        # would make the ORM metadata disagree with the migrated schema, which
-        # ``alembic check`` reports and ``create_all``-built test schemas hide.
     )
 
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
@@ -69,11 +39,9 @@ class AuditLog(UUIDMixin, Base):
         ForeignKey("projects.id", ondelete="SET NULL"), nullable=True
     )
     project_slug: Mapped[str] = mapped_column(String(255), default="", server_default="")
-    # The organization the action belongs to. NULLABLE, unlike every other
-    # ``organization_id``: platform-level actions (operator settings, platform
-    # admin grants) belong to no organization. SET NULL, like ``project_id``, so
-    # the append-only log survives the organization. Until writers pass it
-    # explicitly (F20 PR4/PR5) every row lands in the default organization.
+    # Owning organization, or ``None`` for platform-level actions. Uses
+    # SET NULL so audit rows survive organization deletion; ``audit_service.record``
+    # populates this from the project or bound organization.
     organization_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("organizations.id", ondelete="SET NULL"),
         nullable=True,

@@ -37,18 +37,15 @@ from tripl.schemas.integers import INT32_MAX
 from tripl.schemas.not_null_update import reject_explicit_nulls
 from tripl.schemas.time_guards import require_future_instant
 
-# Said in the contract because the field cannot say it itself: a destination
-# with a delivery schedule holds every firing for its next digest, and the
-# schedule is its rate limit (``dispatch.dispatch_candidates_for_rule``).
+# Destinations with a delivery schedule ignore cooldown and batch firings into
+# each scheduled digest (see ``dispatch.dispatch_candidates_for_rule``).
 COOLDOWN_MINUTES_DESCRIPTION = (
     "Minutes before the same scope may alert again. Applies to destinations that send "
     "immediately only: a destination with a delivery schedule (a digest) ignores it, and "
     "each digest lists every incident that fired since the previous one."
 )
 
-# ``note`` is the only member that does NOT change the incident's status: it
-# documents one. Saving a note used to require taking an action, so writing down
-# why something was a false positive meant first undoing the false positive.
+# ``note`` records a note without changing the incident's status.
 AlertInboxAction = Literal["acknowledge", "resolve", "mute", "reopen", "false_positive", "note"]
 
 
@@ -86,20 +83,13 @@ class AlertRuleFilterResponse(AlertRuleFilterPayload):
 
 
 class AlertRuleBase(BaseModel):
-    # Bounded to the width of ``alert_rules.name`` (String(255)), and stripped by
-    # ``normalize_name`` below the way destination names already are. Unbounded,
-    # a 300-character name passed this layer and the INSERT failed underneath it
-    # with a Postgres StringDataRightTruncation, which nothing catches but the
-    # handler of last resort in ``main.py`` — a generic 500 for a body we had
-    # already accepted. SQLite ignores VARCHAR widths, so this
-    # bound is all the unit suite can see of that contract; the column is what it
-    # stands in for, and ``tests/test_alerting_service_regressions.py`` asserts the two
-    # numbers are still the same one.
+    # Must equal the width of ``alert_rules.name``. Without the bound an overlong
+    # name is a 500 on Postgres, while SQLite ignores the width and accepts it.
+    # ``tests/test_alerting_service_regressions.py`` compares the two numbers.
     name: str | None = Field(None, max_length=255)
     enabled: bool | None = None
-    # Narrow the rule to one scan config; null (the default) means every scan in
-    # the project. On update, ``exclude_unset`` distinguishes "not mentioned"
-    # from an explicit null, so a null in the body widens the rule back.
+    # Limits the rule to one scan config. ``None`` covers every scan in the
+    # project. On update, an explicit ``null`` widens the rule back to all scans.
     scan_config_id: uuid.UUID | None = None
     include_project_total: bool | None = None
     include_event_types: bool | None = None
@@ -131,20 +121,11 @@ class AlertRuleBase(BaseModel):
     @field_validator("name")
     @classmethod
     def normalize_name(cls, value: str | None) -> str | None:
-        """Strip the rule name and refuse one that is only whitespace.
+        """Strip the rule name and reject whitespace-only values.
 
-        Declared on the base so create and PATCH cannot disagree about what a
-        name is — the arrangement destination names have had all along (see
-        ``AlertDestinationCreate.normalize_name``, which calls the same helper).
-        Until this existed a rule could be created called ``""`` while a
-        destination on the same screen could not, and ``create_rule`` copied the
-        empty string onto the row unchanged.
-
-        ``None`` is returned untouched rather than rejected, and nothing sends it
-        today: pydantic never validates an unset default, and an explicit
-        ``null`` for ``name`` is already refused by
-        ``_reject_explicit_nulls``. The arm stays because this field is
-        declared ``str | None``, so the whole declared type is covered here.
+        Declared on the base so create and update enforce the same rule.
+        ``None`` passes through to cover the declared ``str | None`` type;
+        ``AlertRuleUpdate._reject_explicit_nulls`` rejects explicit nulls.
         """
         if value is None:
             return None
@@ -173,24 +154,20 @@ class AlertRuleCreate(AlertRuleBase):
     include_variable_value_drifts: bool = False
     include_release_regressions: bool = False
     include_metrics: bool = False
-    # Opt-in to "data is late" alerts: one per late/overdue scan config.
+    # Opt in to late or overdue scan alerts (one per scan config).
     include_source_freshness: bool = False
-    # Opt-in to event lifecycle findings (GH #258): sunset overdue and
-    # silent successor, one alert per open finding.
+    # Opt in to event lifecycle findings (sunset overdue and silent successor).
     include_lifecycle: bool = False
-    # Opt-in to property drift (F23, #306): a new property, a missing required
-    # one, or a type change, one alert per open drift.
+    # Opt in to property drift alerts (new, missing required, or type change).
     include_property_drifts: bool = False
     confirm_hourly_anomalies: bool = False
     notify_on_spike: bool = True
     notify_on_drop: bool = True
     ai_explanation_enabled: bool = False
-    # Also email the owners of each affected event type / catalog metric
-    # (F07, #260). Off by default.
+    # Also email owners of affected event types and catalog metrics.
     notify_owners: bool = False
-    # A new rule starts at the measured volume threshold rather than wide open;
-    # see DEFAULT_MIN_PERCENT_DELTA. Zero is still accepted, for a caller that
-    # deliberately wants every deviation.
+    # Defaults to ``DEFAULT_MIN_PERCENT_DELTA``. Zero is valid for callers that
+    # want every deviation.
     min_percent_delta: float = Field(DEFAULT_MIN_PERCENT_DELTA, ge=0)
     min_absolute_delta: float = Field(0, ge=0)
     min_expected_count: float = Field(0, ge=0)
@@ -239,8 +216,7 @@ class AlertRuleResponse(BaseModel):
     notify_on_spike: bool
     notify_on_drop: bool
     ai_explanation_enabled: bool
-    # Defaulted so a response built by an older construction site stays valid;
-    # ``rule_to_response`` always sends it.
+    # Defaulted for older construction sites. ``rule_to_response`` always sets it.
     notify_owners: bool = False
     min_percent_delta: float
     min_absolute_delta: float
@@ -250,36 +226,18 @@ class AlertRuleResponse(BaseModel):
     items_template: str | None
     message_format: AlertMessageFormat
     filters: list[AlertRuleFilterResponse]
-    # Mute state of the RULE — the same AlertRule row, and the same computation,
-    # that GET /monitors/{rule_id} already reports. The destination card and the
-    # monitors screen render the same object and used to disagree about whether
-    # it was muted, because this response carried no mute state at all and the
-    # card therefore could neither show nor set one. A lapsed
-    # ``muted_until`` is NOT muted; see ``alerting_monitors.is_rule_muted``,
-    # which both paths call.
+    # Effective mute state from ``alerting_monitors.is_rule_muted``. A lapsed
+    # ``muted_until`` reports ``muted=False``.
     muted: bool
     muted_until: datetime | None
-    # Delivery health, so the card can say whether this rule's channel has
-    # actually carried anything — "bot token set" means a value is stored, not
-    # that it reaches Telegram. All three are the values
-    # ``MonitorDetailResponse`` already reports for the SAME AlertRule, under the
-    # same names: a monitor IS an alert rule seen from the other side, so the two
-    # payloads must not describe one number twice.
-    #
-    # ``total_deliveries`` shipped here as ``delivery_count`` while the monitor
-    # detail called the identical all-time count ``total_deliveries``, and the
-    # borrowed name was already taken elsewhere in this very file:
-    # ``AlertInboxGroupResponse.delivery_count`` is the number of deliveries
-    # inside ONE incident, not a rule's lifetime total. One name for two
-    # quantities in one API is how a client renders an incident's three sends as
-    # a rule's whole history.
+    # Lifetime delivery stats for this rule, matching ``MonitorDetailResponse``
+    # field names. Do not confuse ``total_deliveries`` with
+    # ``AlertInboxGroupResponse.delivery_count`` (deliveries within one incident).
     total_deliveries: int
     last_delivery_at: datetime | None
     last_delivery_status: AlertDeliveryStatus | None
-    # What deleting this rule would destroy. AlertDelivery.rule_id is
-    # ondelete=CASCADE and the Inbox INNER JOINs through it, so the confirm has
-    # to be quantitative rather than a bare "Delete?".
-    # ``incident_count`` counts DISTINCT non-null correlation groups.
+    # Distinct non-null correlation groups under this rule. Deleting the rule
+    # cascades its deliveries and removes these incidents from the inbox.
     incident_count: int
     created_at: datetime
     updated_at: datetime
@@ -316,49 +274,29 @@ _OPTIONAL_CHANNEL_FIELDS = [name for name, field in CHANNEL_FIELD_BY_NAME.items(
 
 class AlertDestinationCreate(BaseModel):
     type: AlertDestinationType
-    # Same width as ``alert_destinations.name`` (String(255)). ``normalize_name``
-    # below has always refused a blank destination name, but nothing capped its
-    # length, so an overlong one reached the INSERT exactly the way a rule name
-    # did — see ``AlertRuleBase.name`` for the 500 that produced.
+    # Must match ``alert_destinations.name`` (``String(255)``).
     name: str = Field(max_length=255)
     enabled: bool = True
-    # Also send this destination the weekly plan digest (Slack and email only;
-    # other types never receive it, whatever this says).
+    # Also send the weekly plan digest (Slack and email only; ignored otherwise).
     weekly_digest_enabled: bool = True
     # Opt in to the plan change feed (Slack and webhook only; 422 otherwise).
     plan_changes_enabled: bool = False
-    # Hold this destination's alerts and deliver them on a cadence instead of
-    # after every metrics collection. NULL/omitted means IMMEDIATE — today's
-    # behaviour, and what every existing destination keeps. A 5-field cron
-    # expression otherwise, read in the project's timezone. The UI's presets
-    # ("daily at 09:00") are cron strings it generates, so the wire format has
-    # exactly one shape.
+    # 5-field cron expression in the project's timezone for digest batching.
+    # ``None`` or omitted sends alerts immediately after collection.
     delivery_schedule_cron: str | None = Field(None, max_length=120)
     webhook_url: str | None = None
     bot_token: str | None = None
-    # ``name`` above was not the only field here written into a bounded VARCHAR
-    # with nothing measuring it. ``chat_id``, ``webhook_header_name``,
-    # ``jira_base_url`` and ``linear_label_ids`` were the rest, and each now
-    # carries its own column's width verbatim, for the reason
-    # ``AlertRuleBase.name`` gives. Every pair is asserted
-    # equal to that column in ``tests/test_alerting_service_regressions.py``.
-    #
-    # Bounding the INPUT is enough even though ``validate_channel_config``
-    # rewrites all four afterwards: the validators it calls only strip, dedupe
-    # or drop a trailing slash, so what reaches the column is never longer than
-    # the string pydantic measured here.
-    #
-    # Declare every bounded destination column on the wire too. This keeps the
-    # OpenAPI contract aligned with PostgreSQL even when another validator also
-    # checks an address, template, cron expression, or identifier.
+    # Each ``max_length`` equals the width of its ``alert_destinations`` column.
+    # ``tests/test_alerting_service_regressions.py`` compares only the fields in
+    # ``_BOUNDED_AGAINST_ITS_COLUMN``, so keep the others in step by hand.
+    # Bounding the input is enough: no validator makes an accepted value longer.
     chat_id: str | None = Field(None, max_length=255)
     target_url: str | None = None
     webhook_header_name: str | None = Field(None, max_length=255)
     webhook_header_value: str | None = None
     email_recipients: str | None = None
-    # Same width as ``alert_destinations.email_from_address`` (String(255)).
-    # The validator checks only the address part and keeps the display name, so
-    # nothing but this bound caps the length.
+    # Matches ``alert_destinations.email_from_address`` (``String(255)``).
+    # The validator checks only the address part and keeps the display name.
     email_from_address: str | None = Field(None, max_length=255)
     email_subject_template: str | None = Field(None, max_length=500)
     jira_base_url: str | None = Field(None, max_length=255)
@@ -369,23 +307,16 @@ class AlertDestinationCreate(BaseModel):
     linear_api_key: str | None = None
     linear_team_id: str | None = Field(None, max_length=64)
     linear_state_id: str | None = Field(None, max_length=64)
-    # Same width as ``alert_destinations.linear_label_ids`` (String(1024)), and
-    # the entry-count limit does not imply it: ``_LINEAR_LABEL_LIMIT`` is 20 and
-    # ``_LINEAR_ID_RE`` allows 64 characters each, so the longest list
-    # ``validate_linear_label_ids`` documents as legal joins to 1299 characters,
-    # 275 wider than the column it feeds. Twenty ids of the shape Linear
-    # actually issues (UUIDs) come to 739 and are untouched by this bound; a
-    # list that does overflow is now a 422 naming this field instead of an
-    # INSERT the database refuses.
+    # Equals the width of ``alert_destinations.linear_label_ids``. The limit of
+    # 20 ids does not imply it: 20 ids of 64 characters join to 1299. Without
+    # this bound such a list fails the Postgres insert.
     linear_label_ids: str | None = Field(None, max_length=1024)
-    # PagerDuty: the Events API v2 integration key (a secret, stored encrypted)
-    # and the severity every event carries. The key's own validator bounds it at
-    # 64; the severity is one of four words and its column is String(16).
+    # PagerDuty Events API v2 routing key (encrypted at rest, max 64 chars) and
+    # severity (``String(16)``).
     pagerduty_routing_key: str | None = None
     pagerduty_severity: str | None = Field(None, max_length=16)
-    # Microsoft Teams: an incoming-webhook / Workflows URL. Like the generic
-    # webhook's ``target_url`` only its SHAPE is checked here; where it points
-    # is settled in the service.
+    # Teams webhook URL. Only URL shape is checked here; target host checks run
+    # in the service layer.
     teams_webhook_url: str | None = None
 
     @field_validator("delivery_schedule_cron")
@@ -411,11 +342,8 @@ class AlertDestinationCreate(BaseModel):
     @field_validator("chat_id")
     @classmethod
     def normalize_chat_id(cls, value: str | None) -> str | None:
-        # Blank is "not given", like the secret fields above: a form that holds
-        # every channel's inputs sends ``chat_id: ""`` for a Slack or webhook
-        # destination, and refusing that as a missing Telegram chat id failed a
-        # create that never involved Telegram. The telegram arm of
-        # ``validate_channel_config`` still requires one.
+        # Treat blank as omitted so non-Telegram forms that send ``chat_id: ""``
+        # still validate. ``validate_channel_config`` still requires it for Telegram.
         if value is None or not value.strip():
             return None
         return normalize_required_text(value, field_name="Telegram chat_id")
@@ -443,35 +371,28 @@ class AlertDestinationCreate(BaseModel):
 
 
 class AlertDestinationUpdate(BaseModel):
-    # Same bound as on create: renaming a destination writes the same column.
+    # Matches ``alert_destinations.name`` (``String(255)``).
     name: str | None = Field(None, max_length=255)
     enabled: bool | None = None
     weekly_digest_enabled: bool | None = None
     plan_changes_enabled: bool | None = None
-    # Hold this destination's alerts and deliver them on a cadence instead of
-    # after every metrics collection. NULL/omitted means IMMEDIATE — today's
-    # behaviour, and what every existing destination keeps. A 5-field cron
-    # expression otherwise, read in the project's timezone. The UI's presets
-    # ("daily at 09:00") are cron strings it generates, so the wire format has
-    # exactly one shape.
+    # 5-field cron expression in the project's timezone. An explicit ``null``
+    # switches the destination back to immediate delivery.
     delivery_schedule_cron: str | None = None
     webhook_url: str | None = None
     bot_token: str | None = None
-    # Same bounds as on create: a PATCH writes these same four columns. See the
-    # create schema for why the input is what gets measured, and for the bounded
-    # columns that are deliberately left undeclared on both.
+    # Each ``max_length`` equals the width of its ``alert_destinations`` column.
+    # Bounded columns without one here are capped only by their validator.
+    # Loosening that validator lets an overlong value fail on Postgres with a 500.
     chat_id: str | None = Field(None, max_length=255)
     target_url: str | None = None
     webhook_header_name: str | None = Field(None, max_length=255)
     webhook_header_value: str | None = None
     email_recipients: str | None = None
-    # Same bound as on create: a From: override writes the same column, and the
-    # field validator below shares the same shape-only helper.
     email_from_address: str | None = Field(None, max_length=255)
     email_subject_template: str | None = None
-    # Bounded as on create. The ``mode="before"`` validator below runs ahead of
-    # this bound, so a value that is over-long AND not an https URL is refused
-    # for its shape; the length is what refuses one that is a URL.
+    # ``validate_secret_or_url`` runs in ``mode="before"``, so URL shape is
+    # checked before this length bound.
     jira_base_url: str | None = Field(None, max_length=255)
     jira_auth_email: str | None = None
     jira_api_token: str | None = None
@@ -481,8 +402,8 @@ class AlertDestinationUpdate(BaseModel):
     linear_team_id: str | None = None
     linear_state_id: str | None = None
     linear_label_ids: str | None = Field(None, max_length=1024)
-    # Secrets are ignore-if-None on update, like every other: blank keeps the
-    # stored key / URL. Severity null is "back to the default" (error).
+    # Blank or ``None`` leaves stored secrets unchanged. ``None`` resets
+    # ``pagerduty_severity`` to the default (``error``).
     pagerduty_routing_key: str | None = None
     pagerduty_severity: str | None = Field(None, max_length=16)
     teams_webhook_url: str | None = None
@@ -495,11 +416,8 @@ class AlertDestinationUpdate(BaseModel):
     @field_validator("name")
     @classmethod
     def normalize_name(cls, value: str | None) -> str | None:
-        # The None arm is kept on purpose, for the reason spelled out on
-        # ``AlertRuleBase.normalize_name``: nothing reaches it today (an unset
-        # default is never validated, and an explicit null is refused by
-        # ``_reject_explicit_nulls``), but the field is declared
-        # ``str | None`` and this covers that declaration.
+        # ``None`` passes through to cover ``str | None``; explicit nulls are
+        # rejected by ``_reject_explicit_nulls``.
         if value is None:
             return None
         return normalize_required_text(value, field_name="Destination name")
@@ -560,29 +478,21 @@ class AlertDestinationResponse(BaseModel):
     pagerduty_routing_key_set: bool
     pagerduty_severity: str | None
     teams_webhook_set: bool
-    # The delivery cadence, and what the operator needs to trust it: NULL means
-    # alerts go out after every collection (immediate). ``last_digest_at`` is
-    # the fire instant of the last window flushed, ``next_digest_at`` the next
-    # one due — both computed in ``project_timezone`` so the UI can say "09:00
-    # Europe/Moscow" without re-deriving the zone.
+    # Digest cadence in ``project_timezone``. ``None`` means immediate delivery.
+    # ``last_digest_at`` is the fire time of the last flushed window, or the
+    # moment the cadence was set if no window was flushed since.
+    # ``next_digest_at`` is the next scheduled fire time.
     delivery_schedule_cron: str | None = None
     project_timezone: str = "UTC"
     last_digest_at: datetime | None = None
     next_digest_at: datetime | None = None
-    # Alerts matched and HELD for the next digest. A cadence puts a destination
-    # into "on and quiet" for a whole window by design, and nothing else on the
-    # screen can tell that apart from "on and structurally dead".
+    # Matched alerts currently held for the next scheduled digest.
     held_count: int = 0
-    # True for a ``demo_sink`` destination: a local, non-sendable sink that
-    # renders and records deliveries locally with no outbound network. The UI
-    # uses it to badge the destination as LOCAL SIMULATED.
+    # True for ``demo_sink`` destinations that record deliveries locally without
+    # outbound network calls.
     is_local: bool = False
-    # Destination-wide totals of what a delete would destroy, so the destination
-    # confirm can state it too — deleting a destination CASCADEs every rule under
-    # it and every delivery under those. NOT the sum of the
-    # per-rule numbers below: one correlation group can be carried by two rules
-    # of the same destination, so summing per-rule DISTINCT counts would count
-    # that incident twice.
+    # Destination-wide totals deleted on cascade. ``incident_count`` is distinct
+    # across rules, so it can be smaller than the sum of per-rule counts.
     delivery_count: int
     incident_count: int
     rules: list[AlertRuleResponse]
@@ -600,25 +510,11 @@ DestinationTestErrorKind = Literal[
 
 
 class AlertDestinationDraftTestRequest(BaseModel):
-    """A destination's settings as the dialog holds them, to test before saving.
+    """Draft destination settings to test before saving.
 
-    Setting up Slack used to take Create, close, find the card, then Test — and
-    a wrong webhook was a stored destination by the time anyone learned it.
-
-    ``destination_id`` names the saved destination an EDIT dialog is open on.
-    The dialog never holds that row's secrets (they are write-only), so a
-    secret left blank here means "the one on file", exactly as the PATCH reads
-    it; every other field is taken as sent. Without it this is an unsaved
-    destination and nothing is borrowed from anywhere.
-
-    Deliberately lenient about what is MISSING: a half-filled form is the
-    normal state of a draft, and the answer to testing one is the same
-    ``ok: false`` / ``config`` result a stored destination with a bad value gets
-    — not a 422 the dialog would render as "the request was wrong". What is
-    checked here is only what a send must never carry at all: header names and
-    values that could inject, and ids that could reach another endpoint's path.
-    Fields the form sends that a test does not use (``enabled``, the cadence,
-    the subject template) are ignored.
+    Pass ``destination_id`` when editing so blank write-only secrets fall back
+    to stored values. Missing fields return ``ok: false`` (``config``) instead
+    of 422, while unsafe headers and identifiers are rejected.
     """
 
     destination_id: uuid.UUID | None = None
@@ -665,27 +561,18 @@ class AlertDestinationDraftTestRequest(BaseModel):
 
 
 class AlertDestinationTestResponse(BaseModel):
-    """Result of a manual test send — did this destination reach its channel?
+    """Result of a manual test send against an alert destination.
 
-    A channel refusal is an ANSWER, not a server fault: a revoked Telegram token
-    and a healthy one look identical in the destination form, and
-    the whole point of the probe is to tell them apart. So the route returns 200
-    with ``ok=False`` and the channel's own message rather than a 5xx the UI would
-    render as "something went wrong on our side".
+    Channel failures return HTTP 200 with ``ok: false`` and the error details so
+    callers can distinguish channel rejections from server faults.
     """
 
     ok: bool
-    # Both nullable but ALWAYS SENT — FastAPI serializes every declared field, so
-    # a default here only ever told the generated client the key may be absent
-    # while the server never omits it. Same contract rule as ``event_id`` on the
-    # inbox group: the four construction sites in ``alerting_test_send`` name
-    # both values explicitly, including the ``None`` half of each pair.
+    # Always serialized (no default) so generated clients mark these keys required.
     error: str | None
     sent_at: datetime | None
-    # What kind of failure ``error`` describes, so the dialog can pick its
-    # advice without pattern-matching exception text; ``http_status`` carries the
-    # code when the kind is ``http_status``. Null on success. Defaulted, unlike
-    # the two above, because older clients and fixtures predate them.
+    # Failure category when ``ok`` is false, with ``http_status`` set for
+    # ``http_status`` errors. Both are ``None`` on success.
     error_kind: DestinationTestErrorKind | None = None
     http_status: int | None = None
 
@@ -703,72 +590,44 @@ class AlertDeliveryItemResponse(BaseModel):
     actual_count: float
     expected_count: float
     absolute_delta: float
-    # ``None``, not the stored 0.0, when there was no baseline — the same
-    # encoding ``payload_snapshot`` and the webhook already use. This response
-    # carries BOTH: ``AlertDeliveryDetailResponse`` inherits ``payload_snapshot``
-    # and adds ``items``, so leaving this one a bare float made a single JSON
-    # body answer the same question two ways, and the typed array is the half an
-    # external consumer reads off the OpenAPI spec.
-    #
-    # ``AlertDeliveryItem.percent_delta`` stays NOT NULL: the row is frozen
-    # history and is not rewritten. Only the outbound encoding changes.
+    # ``None`` when ``expected_count`` is 0 (no baseline), matching
+    # ``payload_snapshot`` and webhook payloads. The DB column stays NOT NULL.
     percent_delta: float | None
     details_path: str | None
     monitoring_path: str | None
     drift_field: str | None
     drift_type: AlertDriftType | None
     sample_value: str | None
-    # The incident this row belongs to: one
-    # (scan config, rule, scope type, scope ref, direction).
-    # It is also the handle the alert inbox acts on, so EVERY item written
-    # now carries one — a solitary alert had none before and was
-    # therefore invisible to the inbox and impossible to acknowledge. Co-firing
-    # is the peer COUNT within a delivery, not the presence of this id. NULL
-    # only on rows written by older releases.
+    # Incident handle for ``(scan_config, rule, scope_type, scope_ref, direction)``.
+    # ``None`` only on rows written by older releases.
     correlation_group_id: uuid.UUID | None = None
-    # When the collection that produced the delivered numbers scored them. The
-    # numbers, the direction and the bucket on this row are what was delivered,
-    # whatever a later collection decides about the same bucket. NULL on rows
-    # written before it was recorded.
+    # When the collection scored these delivered numbers. ``None`` on older rows.
     detected_at: datetime | None = None
-    # The incident's history when this row was minted: earlier sent deliveries
-    # carrying the same ``correlation_group_id`` (the group names the rule, so
-    # these went to its destination), and when the first went out. NULL on
-    # rows written before it was recorded.
+    # Prior sent deliveries and first send time for ``correlation_group_id`` when
+    # this item was created. A first delivery has ``0`` and ``None``. Both are
+    # ``None`` on older rows.
     group_prior_deliveries: int | None = None
     group_first_delivered_at: datetime | None = None
-    # How long a digest line's incident ran inside its window. On such a row
-    # ``bucket`` and the numbers are the PEAK bucket's; ``span_from`` /
-    # ``span_to`` are the first and last bucket of the latest unbroken run,
-    # ``anomalous_buckets`` counts every anomalous bucket the window saw and
-    # ``episodes`` the separate runs they formed. NULL on immediate deliveries
-    # (one bucket each) and on rows written before they were recorded.
+    # Digest window span. On digest rows, ``bucket`` is the peak bucket,
+    # ``span_from`` and ``span_to`` bound the latest unbroken run,
+    # ``anomalous_buckets`` counts all anomalous buckets, and ``episodes`` counts
+    # separate runs. ``None`` on immediate deliveries and older rows.
     span_from: datetime | None = None
     span_to: datetime | None = None
     anomalous_buckets: int | None = None
     episodes: int | None = None
-    # Whether the stored anomaly series STILL flags this bucket in this
-    # direction. Anomaly rows are rewritten on every collection, so a bucket
-    # that was delivered can stop being flagged once late data or a longer
-    # history re-scores it; ``false`` says exactly that. ``null`` where the
-    # question has no answer: a scope without a stored anomaly series (drifts,
-    # release regressions, freshness, lifecycle), a bucket past the anomaly
-    # retention horizon, or a bucket a re-score now flags the other way round.
-    # Filled by ``GET /alert-deliveries/{id}`` only.
+    # Filled by ``GET /alert-deliveries/{id}`` only. ``False`` when re-scoring
+    # cleared the anomaly, or ``None`` for scopes without an anomaly series,
+    # buckets past retention, or buckets now flagged in the opposite direction.
     still_flagged: bool | None = None
 
     model_config = {"from_attributes": True}
 
     @model_validator(mode="after")
     def blank_percent_delta_without_a_baseline(self) -> AlertDeliveryItemResponse:
-        """Enforce the encoding here rather than at the call site.
+        """Convert stored 0.0 to ``None`` when ``expected_count`` is 0.
 
-        The one construction site reads ORM rows straight through
-        (``alerting_deliveries.get_delivery``), so a rule applied there would be
-        one edit away from being lost. Applying it on the model means any future
-        caller gets it too, and the invariant this response advertises —
-        ``percent_delta`` is null exactly when ``expected_count`` is 0 — cannot
-        be broken by a new code path.
+        Enforced on the model so ORM reads cannot leak the placeholder float.
         """
         self.percent_delta = percent_delta_or_none(
             self.percent_delta if self.percent_delta is not None else 0.0,
@@ -805,32 +664,21 @@ class AlertDeliveryResponse(BaseModel):
 
 class AlertDeliveryDetailResponse(AlertDeliveryResponse):
     items: list[AlertDeliveryItemResponse]
-    # The owners this delivery's rule emailed (F07, #260), oldest first. Empty
-    # when the rule does not notify owners or none of its scopes is owned.
+    # Owners emailed for this delivery, oldest first. Empty when owner
+    # notifications are disabled or no affected scope has owners.
     owner_notifications: list[AlertOwnerNotificationResponse] = Field(default_factory=list)
 
 
 class AlertDeliveryListResponse(BaseModel):
     items: list[AlertDeliveryResponse]
     total: int
-    # Opaque keyset cursor for the page after this one, `None` on the last
-    # page. Passing it back as `?cursor=` continues strictly after the last row
-    # served, so a list that changes between requests cannot skip a row the
-    # way an offset can. Always sent, no default, for the reason
-    # `window_truncated_at` below gives.
+    # Opaque keyset cursor for the next page, or ``None`` on the last page.
+    # Always serialized (no default) so generated clients mark it required.
     next_cursor: str | None
 
 
 class AlertInboxRuleRef(BaseModel):
-    """One rule that carried this incident: the id AND the name, together.
-
-    Replaces the parallel ``rule_ids`` / ``rule_names`` arrays, which could not
-    be zipped: ``rule_ids`` was sorted by UUID and ``rule_names`` by name, so
-    index *i* of one had nothing to do with index *i* of the other and the card
-    linked "Volume rule" to whichever monitor happened to sort first. Two rules
-    of one group can even share a name, so no client-side join could repair it
-    either.
-    """
+    """Rule identifier and display name paired together for an inbox incident."""
 
     id: uuid.UUID
     name: str
@@ -839,14 +687,8 @@ class AlertInboxRuleRef(BaseModel):
 class AlertInboxGroupResponse(BaseModel):
     correlation_group_id: uuid.UUID
     status: AlertInboxStatus
-    # Effective flag, not a second opinion: ``muted`` is true exactly when
-    # ``status`` is ``muted``, i.e. while the mute is IN FORCE. Present because
-    # ``AlertRuleResponse`` and ``MonitorSummaryItem`` already pair a ``muted``
-    # bool with a raw ``muted_until``, and a client reading both payload families
-    # had to know that "muted" is asked one way here and another way there.
-    # ``muted_until`` is nulled once the mute lapses, so the
-    # two fields can never contradict each other the way the rule payload's can.
-    # Always sent, so no default — see ``event_id`` below.
+    # True while ``status == "muted"``. ``muted_until`` is cleared once the mute
+    # lapses. Always serialized (no default).
     muted: bool
     muted_until: datetime | None = None
     note: str | None = None
@@ -855,100 +697,58 @@ class AlertInboxGroupResponse(BaseModel):
     delivery_count: int
     latest_bucket: datetime
     latest_delivery_at: datetime
-    # When this incident first spoke WITHIN THE WINDOW THIS READING COVERS.
-    # `latest_delivery_at` alone says when it last fired and nothing about how
-    # long it has been going, which is the difference between a blip and a
-    # week-old regression. On the list — and on the action reply,
-    # which mirrors it — that window is `INBOX_LOOKBACK_DAYS`, so an incident
-    # older than the window reports its first delivery INSIDE the window, not its
-    # true birth. `GET /alert-inbox/{correlation_group_id}` reads the whole
-    # history and does report the true first, which is one reason it exists.
-    # Same qualification applies to `item_count`, `delivery_count` and
-    # `max_abs_percent_delta`.
+    # Earliest delivery among the rows read, which ``item_count``,
+    # ``delivery_count`` and ``max_abs_percent_delta`` also cover. List and action
+    # responses read the last ``INBOX_LOOKBACK_DAYS``, and ignore that window for
+    # an incident with no rows in it. The single-group endpoint always ignores it.
+    # ``INBOX_MAX_SOURCE_ITEMS`` caps every read, newest deliveries first.
     first_delivery_at: datetime
     direction: AnomalyDirection
-    # Magnitude of the newest item. Two firings of one scope differing only in
-    # scope_type rendered as near-identical cards, with nothing on screen saying
-    # what fired or how big it was. The columns are already on
-    # AlertDeliveryItem, so the builder fills these from rows it already holds.
+    # Counts from the item with the newest bucket, the loudest one on a tie.
+    # ``direction``, ``percent_delta`` and the scope fields describe the same item.
     actual_count: float
     expected_count: float
-    # ``None``, not the stored 0.0, when the newest item had no baseline — the
-    # same encoding ``AlertDeliveryItemResponse`` uses, and enforced the same way
-    # (see the validator below). Copying the column straight off the row made the
-    # card render "0%" for a scope firing from nothing, which is the LOUDEST
-    # class there is, while the delivery the card expands to correctly said null
-    # — one payload family answering the same question two ways.
+    # ``None`` when the newest item had ``expected_count == 0``.
     percent_delta: float | None
-    # Largest deviation anywhere in the group, so "worst first" is orderable
-    # without fetching the group's items. Computed over the rows that HAVE a
-    # baseline only; ``None`` when no row in the group does, because a group of
-    # zero-baseline firings has no measured deviation to be largest — reporting
-    # the placeholder 0.0 sorted the loudest incidents last.
+    # Largest absolute ``percent_delta`` among baselined rows in the group, or
+    # ``None`` when no row has a baseline.
     max_abs_percent_delta: float | None
-    # The scope of the most recent item, so the card can link straight to the
-    # thing that fired. `scope_names` is display text and cannot be routed;
-    # without these the reader could see WHAT alerted and had no way to go look
-    # at it.
+    # Scope of that same item, used for linking.
     scope_type: MetricScopeType
     scope_ref: str
-    # Nullable but ALWAYS SENT — `_build_inbox_group_response` fills it from the
-    # latest item unconditionally. No default, so the contract says required and
-    # matches its two siblings above; with one, the generated type made the key
-    # optional while the hand-written one called it required, and the two
-    # disagreed about a field the server never omits.
+    # Always serialized (no default) so generated clients mark it required.
     event_id: uuid.UUID | None
-    # DISTINCT scope types present in the group, sorted. `scope_type` above is
-    # the newest item's alone, and legacy groups can mix types, so a single
-    # value cannot label the card — nor can the client derive what a
-    # false-positive click will actually tune from it.
+    # Distinct sorted scope types in the group. A group can span multiple types.
     scope_types: list[MetricScopeType]
     scope_names: list[str]
     destination_names: list[str]
-    # Distinct rule names, sorted. Kept alongside `rules` because the inbox card
-    # already renders it as a plain label line (frontend AlertingInbox.tsx), and
-    # `rules` is the routable form for linking each name to its monitor.
+    # Distinct sorted rule names for plain-text display. ``rules`` carries the
+    # paired ids for linking.
     rule_names: list[str]
-    # Every rule behind this incident as an (id, name) PAIR, sorted by name. See
-    # `AlertInboxRuleRef` for why the two parallel arrays could not survive.
+    # Rules behind this incident as ``(id, name)`` pairs, sorted by name.
     rules: list[AlertInboxRuleRef]
     scan_names: list[str]
     acted_at: datetime | None = None
     acted_by: uuid.UUID | None = None
-    # Display name of `acted_by`, or `None` when the user has no name on file.
-    # The API shipped a bare UUID, so "already handled by <uuid>" was the best a
-    # card could say. It deliberately does NOT fall back to the
-    # operator's EMAIL: this endpoint is readable by every project member, and a
-    # fallback would turn an incident card into a roster of colleagues' email
-    # addresses on a surface that previously exposed only an opaque id. The card
-    # already handles a missing name. Nullable but ALWAYS SENT, like `event_id`
-    # above — no default, so the generated client cannot call it optional while
-    # the hand-written type calls it required.
+    # Display name of ``acted_by``, or ``None`` if unset. Must not fall back to
+    # email because every project member can read this endpoint. Always serialized.
     acted_by_name: str | None
-    # The last move of this incident back to ``open`` and why (``manual``,
-    # ``new_firing``, ``mute_expired``). NULL = never reopened, or the move
-    # predates the record. A system reopen leaves ``acted_at`` at the moment a
-    # person closed the incident.
+    # Last move back to ``open`` and its reason (``manual``, ``new_firing``,
+    # ``mute_expired``). ``None`` while the incident is not open, or when no
+    # reopen was recorded. A system reopen leaves ``acted_at`` at the last human
+    # action.
     reopened_at: datetime | None = None
     reopen_reason: str | None = None
-    # Owners of the newest item's event type / catalog metric (F07, #260): the
-    # current project members with an email that "Notify owners" would reach.
-    # Names only, never addresses — this payload is readable by every member.
+    # Owners of the newest item's event type or catalog metric. Names only,
+    # never email addresses, because every project member can read this payload.
     owners: list[AlertOwnerRef] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def blank_percent_delta_without_a_baseline(self) -> AlertInboxGroupResponse:
-        """Enforce the no-baseline encoding on the model, as the item does.
+        """Convert stored 0.0 to ``None`` when ``expected_count`` is 0.
 
-        Mirrors ``AlertDeliveryItemResponse.blank_percent_delta_without_a_baseline``
-        so a future builder cannot reintroduce the placeholder: this response's
-        ``percent_delta`` describes the same newest item its ``expected_count``
-        comes from, so the invariant — null exactly when ``expected_count`` is 0
-        — is checkable right here.
-
-        ``max_abs_percent_delta`` spans the WHOLE group and has no companion
-        expected_count on this model, so nothing here can verify it; the builder
-        computes it over baselined rows only and the tests pin both branches.
+        ``max_abs_percent_delta`` spans the whole group without a companion
+        baseline here, so the service builder computes it over baselined rows.
         """
         self.percent_delta = percent_delta_or_none(
             self.percent_delta if self.percent_delta is not None else 0.0,
@@ -975,162 +775,69 @@ class AlertInboxListResponse(BaseModel):
     items: list[AlertInboxGroupResponse]
     total: int
     status_counts: AlertInboxStatusCounts = Field(default_factory=AlertInboxStatusCounts)
-    # Where the list's window ACTUALLY starts when `INBOX_MAX_SOURCE_ITEMS` cut
-    # it shorter than `INBOX_LOOKBACK_DAYS`, and `None` when the documented
-    # window held — which is every deployment measured so far.
-    #
-    # It exists because the page states its own coverage ("last 30 days + still
-    # silenced") and that sentence was unconditional while the bound behind it
-    # was not: the cap is applied on DELIVERY recency before grouping, so a
-    # loud-enough project would silently get a shorter window with nothing
-    # saying so, and a missing incident would be indistinguishable from a
-    # handled one.
-    #
-    # ONE nullable instant rather than a `window_truncated` bool beside a
-    # `window_start` datetime: two fields can disagree — truncated with no
-    # start, or a start that is really just the cutoff — and the client would
-    # then have to decide which to believe. Null IS "not truncated", and the
-    # only thing a client does with the value is name it.
-    #
-    # Nullable but ALWAYS SENT, no default, like `event_id` and `acted_by_name`
-    # above: with a default the generated client calls the key optional while
-    # the hand-written type calls it required, and the two disagree about a
-    # field the server never omits.
+    # Actual start instant when ``INBOX_MAX_SOURCE_ITEMS`` truncated the window
+    # below ``INBOX_LOOKBACK_DAYS``, or ``None`` when the full window fit.
+    # Always serialized (no default) so generated clients mark it required.
     window_truncated_at: datetime | None
-    # Opaque keyset cursor for "Load more", `None` on the last page; see
-    # AlertDeliveryListResponse.next_cursor.
+    # Opaque keyset cursor for the next page, or ``None`` on the last page.
     next_cursor: str | None
 
 
 class AlertInboxActionRequest(BaseModel):
     action: AlertInboxAction
     note: str | None = Field(None, max_length=2000)
-    # ``None`` on a ``mute`` is the INDEFINITE mute — "muted until I unmute" —
-    # not a missing field; see ``validate_action``. A value sent with any other
-    # action is refused rather than discarded.
+    # ``None`` with ``action="mute"`` creates a mute that never expires on its own.
+    # Passing a value with any other action is rejected.
     muted_until: datetime | None = None
 
     @model_validator(mode="after")
     def validate_action(self) -> Self:
-        """Reject the action bodies that would be accepted and then do nothing.
+        """Validate action-specific requirements on ``note`` and ``muted_until``.
 
-        A ``mute`` with NO ``muted_until`` is no longer one of them. On the INBOX
-        a null means "muted until I unmute": the operator watching a scope they
-        already know is broken had to invent an expiry date, and got paged again
-        the moment they guessed too short. The column is nullable
-        and every reader already agrees on that reading —
-        ``_effective_inbox_status`` leaves a null-muted row at ``muted``,
-        ``_suppressed_correlation_group_ids`` never lapses it, and
-        ``_build_inbox_group_response`` emits ``muted: true`` with a null
-        ``muted_until``. ``reopen`` is the only exit, which is the point.
-
-        This is TRUE OF THE INBOX ONLY. On an ``AlertRule`` a null
-        ``muted_until`` means NOT MUTED — ``alerting_monitors.is_rule_muted``
-        returns False for it — because the rule carries no status column to tell
-        "never muted" from "muted forever", and NULL is what every rule ever
-        created already has. Relaxing ``MonitorMuteRequest.muted_until`` to match
-        this model would therefore mute every monitor in the fleet at once. The
-        rule's permanent lever is its ``enabled`` switch; the two payloads read
-        the same column name in opposite directions and must not be unified.
+        On the inbox, ``muted_until=None`` with ``action="mute"`` is an
+        indefinite mute (unlike ``AlertRule``, where ``None`` means not muted).
+        Do not unify this with ``MonitorMuteRequest.muted_until``.
         """
-        # ``note`` is the one action whose entire effect is the note, and the
-        # write below is conditional on ``note is not None``. Without this guard
-        # a ``{"action": "note"}`` body was a silent 200 that changed nothing
-        # while still inserting a correlation-state row — the request looked
-        # accepted and the note was never saved. The mute guard this one used to
-        # mirror — "a mute needs an end" — is still gone, because a null
-        # ``muted_until`` became the indefinite mute; the mute guard
-        # below is a different one, about the value rather than its presence.
-        # An EMPTY STRING stays valid: it is the documented way to clear a note
-        # (``apply_alert_inbox_action`` stores ``strip() or None``).
+        # ``note`` requires the field to be present because the update skips
+        # ``None``. An empty string is allowed to clear an existing note.
         if self.action == "note" and self.note is None:
             raise ValueError("note is required when action is note")
-        # A mute that ends BEFORE IT BEGINS is the other body this docstring
-        # promises to refuse and never did. Nothing sweeps an
-        # expired mute or writes it back: ``_effective_inbox_status`` decides
-        # whether a mute is in force when the row is READ, so storing one that
-        # has already lapsed leaves the card open and hands the operator a 200
-        # that moved nothing on screen. ``mute_monitor`` has answered 422 to the
-        # same input since it shipped, and that is the other Mute button on this
-        # same screen — the asymmetry, not the lapse logic, is the defect.
-        #
-        # ``is not None`` is load-bearing and is NOT a null check to be tidied
-        # away: a null ``muted_until`` is the INDEFINITE mute described above,
-        # the one silence that can never lapse, so it is the last body that
-        # should be refused for having lapsed.
+        # Reject past timestamps because mute expiry is evaluated on read.
+        # Keep ``is not None`` so indefinite mutes stay allowed.
         if self.action == "mute" and self.muted_until is not None:
-            # Assigned back so that the instant the service stores, and the one
-            # the route audits through ``model_dump``, is the UTC value this
-            # check passed on rather than a floating wall time.
+            # Store the normalized UTC instant so service writes and audit logs match.
             self.muted_until = require_future_instant(self.muted_until, field_name="muted_until")
-        # An end date on an acknowledge, a resolve or a reopen is a client that
-        # meant to mute; every action but ``mute`` nulls the column, so taking
-        # it would answer 200 and do something else. Refused, as
-        # ``EventCommentActionRequest`` refuses a stray ``snoozed_until`` —
-        # one rule across the four action bodies.
+        # Only ``mute`` stores this value, so reject a stray one instead of ignoring
+        # it. ``note`` leaves a running mute as it is. The other actions clear it.
         if self.action != "mute" and self.muted_until is not None:
             raise ValueError("muted_until is only meaningful when action is mute")
         return self
 
 
 class AlertInboxActionResponse(BaseModel):
-    """What the action DID, not only what the group looks like afterwards.
+    """Result of an inbox action, including the updated incident and tuning count.
 
-    ``false_positive`` writes no scope override for scope types the ratchet does
-    not tune — release regressions among them — so the button promised a
-    detection change it never made, on 10 of 57 production groups.
-    The count is reported so the UI can say "tightened 2 scopes" or "no scopes
-    tightened"; it must NOT be guessed client-side from ``scope_type``, which is
-    only the newest item's.
+    ``overrides_written`` is the number of scopes whose detection a ``false_positive``
+    action tightened. ``0`` means none of the incident's scopes can be tuned. It is
+    ``null`` for every other action, which never changes detection.
     """
 
     group: AlertInboxGroupResponse
-    # ``None`` for every action that cannot ratchet anything — acknowledge,
-    # resolve, mute, reopen, note — and an actual count only for
-    # ``false_positive``. It was hard-set to 0 for the other five, so a client
-    # rendering "no scopes tightened" off ``=== 0`` announced a detection
-    # decision after an Acknowledge, which never touches detection at all.
-    # ``None`` means "not applicable", ``0`` means "tried and tightened nothing".
-    # Nullable but ALWAYS SENT, so no default — see ``event_id`` on the group.
+    # Always serialized (no default) so generated clients mark it required.
     overrides_written: int | None
 
 
-# The largest selection this route accepts in one call, pinned to the largest
-# page ``list_alert_inbox`` can hand the operator: its ``limit`` is
-# ``Query(50, ge=1, le=200)`` (api/v1/alerting.py). The selection this route
-# serves is made by ticking rows on ONE page, so a lower cap would 422 the
-# "select all" the feature exists for, and a higher one would admit a list no
-# page of the UI can produce.
-#
-# Nothing else in this repo caps its bulk id list — ``EventBulkUpdate``,
-# ``EventBulkDelete``, ``VariableBulkUpdate``, ``VariableBulkDelete`` and
-# ``MetricBulkUpdate`` all take an unbounded one — and those five are
-# deliberately NOT retrofitted here. They each mutate every named
-# row in a single UPDATE statement, so list length costs them almost nothing;
-# this route does per-group work — a correlation-state row, a rebuilt card and an
-# audit row EACH — so length is a real cost here and only a theoretical one
-# there. Retrofitting them would be a behavior change to four shipped endpoints
-# bought with this feature's budget.
+# Matches ``list_alert_inbox`` max page size (``le=200`` in ``api/v1/alerting.py``).
+# Caps per-group state writes, card rebuilds, and audit entries in one request.
 MAX_BULK_INBOX_ACTION_GROUPS = 200
 
 
 class AlertInboxBulkActionRequest(AlertInboxActionRequest):
-    """One triage decision applied to several incidents at once.
+    """Apply one triage decision to multiple inbox incidents at once.
 
-    A TRIAGE SHORTCUT, not an incident record. There is no group-of-groups
-    object, no new table and no migration behind this body: whatever it says is
-    COPIED into each selected incident's own correlation state, so afterwards
-    every selected row carries the same note, the same ``acted_at`` and the same
-    ``acted_by`` and is indistinguishable from N single-incident clicks.
-
-    A persistent supergroup was costed and rejected:
-    ``_release_incident_decisions`` runs inside the per-rule loop and resets member
-    incidents individually, so a parent row would either never release — because
-    no single member's release can speak for it — or leak the moment one member
-    fired again. Copying the decision into the members has neither failure.
-
-    ``action``, ``note`` and ``muted_until`` are ``AlertInboxActionRequest``'s and
-    follow the same rules; ``false_positive`` is refused.
+    Copies ``action``, ``note``, and ``muted_until`` onto each selected incident
+    under the same validation rules as ``AlertInboxActionRequest``. The
+    ``false_positive`` action is rejected in bulk.
     """
 
     correlation_group_ids: list[uuid.UUID] = Field(
@@ -1139,22 +846,11 @@ class AlertInboxBulkActionRequest(AlertInboxActionRequest):
 
     @model_validator(mode="after")
     def refuse_bulk_false_positive(self) -> Self:
-        # ``false_positive`` is refused in bulk, and this is the ONLY action that
-        # is. Direction is part of the correlation key (see
-        # worker/tasks/metrics/dispatch.py), so ONE scope's spike and ONE scope's
-        # drop are two separate incidents sitting side by side in this list —
-        # which is precisely what an operator sweeping a noisy scope selects
-        # together. ``_tune_false_positive_thresholds`` dedupes only WITHIN a
-        # single call (its ``seen`` set) and each step compounds off the scope's
-        # own current value, so selecting both would take two ratchet steps on
-        # one scope for one human decision, permanently desensitising detection
-        # there with nothing in the record to say it was a single click. The
-        # per-scope override carries a ``false_positive_count``, not a batch id.
-        #
-        # This is a REFUSAL rather than a silent dedupe on purpose: deduping
-        # would have to guess which of the two incidents the operator meant, and
-        # the ratchet is not undoable from the inbox — the undo is deleting the
-        # override in Detection settings.
+        # Direction is part of the correlation key, so one scope's spike and drop
+        # are separate incidents. Threshold tuning removes duplicate scopes only
+        # within one incident, so a bulk ``false_positive`` would tighten one scope
+        # twice for one decision. The inbox cannot undo that: the scope override
+        # has to be deleted in Detection settings.
         if self.action == "false_positive":
             raise ValueError(
                 "false_positive cannot be applied in bulk. Alert direction is part of the "
@@ -1167,40 +863,15 @@ class AlertInboxBulkActionRequest(AlertInboxActionRequest):
 
 
 class AlertInboxBulkActionResponse(BaseModel):
-    """The rebuilt cards for every incident the batch touched.
+    """Updated incident cards for the incidents touched by a bulk inbox action."""
 
-    DELIBERATELY NOT the house 204 that ``/bulk-update`` and ``/bulk-delete``
-    return on events, variables and metrics. Those routes mutate rows the caller
-    is about to re-fetch anyway; this one replaces cards the operator is LOOKING
-    AT, and its single-incident sibling ``AlertInboxActionResponse`` already
-    answers with the rebuilt group for exactly that reason. A 204 would force the
-    client to re-list the whole inbox to redraw N rows it had just changed, and
-    would throw away ``overrides_written``, which that sibling documents as
-    nullable and ALWAYS SENT. ``DeadEventArchiveResponse``
-    (services/events/reconciliation_service.py) is the standing precedent in this repo
-    for a bulk route answering with a body instead of 204.
-    """
-
-    # In the order the request listed them, with duplicates dropped. It can be
-    # SHORTER than the request in one case only: an incident whose deliveries
-    # were deleted between this call's commit and its rebuild has no rows left to
-    # render a card from, and is omitted rather than 404ing a change that already
-    # landed (the failure already fixed on the single route). The state
-    # change still happened and the audit row still names it, so a client that
-    # wants certainty should match on ``correlation_group_id`` rather than
-    # position.
+    # In request order with duplicates removed. An incident whose deliveries
+    # were deleted after commit is omitted; match by ``correlation_group_id``.
     groups: list[AlertInboxGroupResponse]
-    # The id shared by every audit row this call wrote. One row is recorded PER
-    # GROUP — ``audit_log.target_id`` holds a single UUID, and a trail that
-    # cannot name WHICH incident was muted is worse than none — so this is the
-    # only thing tying those N rows back to the one click that made them.
+    # Shared across every per-group audit entry written by this bulk call.
     batch_id: uuid.UUID
-    # ALWAYS ``None`` here, and sent anyway. ``false_positive`` is the only
-    # action that can ratchet anything and this route refuses it, so there is
-    # never a count to report. The key is still present so a client sharing one
-    # handler with the single-incident response cannot read a MISSING key as 0
-    # and announce "no scopes tightened" after a bulk acknowledge — the exact
-    # defect already fixed on the single route.
+    # Always ``None`` because bulk ``false_positive`` is rejected. Always
+    # serialized so clients share the ``AlertInboxActionResponse`` shape.
     overrides_written: int | None
 
 
@@ -1218,30 +889,15 @@ class SimulatedRuleFiring(BaseModel):
     drift_type: AlertDriftType | None = None
     sample_value: str | None = None
     bucket: datetime
-    # The START of the window this comparison was measured over; ``bucket`` is
-    # its end. Only release regressions have one — their window is the
-    # activation-anchored rollout overlap rather than a scan bucket — and it is
-    # what lets the PREVIEW print the same "over the 51h rollout overlap" clause
-    # the delivered message prints, out of the one shared
-    # ``alert_templates.build_drift_line``. Previously the replay
-    # never loaded a release regression, so the field would have had nothing to
-    # hold; the delivered twin (``AlertDeliveryItem.window_from``) has carried
-    # it since the scope shipped.
-    #
-    # Defaulted, like the four drift fields above it and unlike the always-sent
-    # nullables on the response models in this module: ``SimulatedRuleFiring``
-    # is also hand-built where there is usually no window to give —
-    # the demo seeder, and the rendering tests for every
-    # family except the release regression — and requiring an explicit ``None``
-    # at all of those buys nothing. FastAPI still emits the key on every firing.
+    # Start of the comparison window for release regressions (``bucket`` is the
+    # end). ``None`` for other signal families.
     window_from: datetime | None = None
     direction: AnomalyDirection
     actual_count: float
     expected_count: float
     absolute_delta: float
-    # The stored SIZE of the move, held as a plain float on the object and nulled
-    # on the way out — see ``encode_percent_delta`` for why the two differ here
-    # and nowhere else.
+    # Held as a float in Python for template rendering and nulled on JSON
+    # serialization when ``expected_count`` is 0. See ``encode_percent_delta``.
     percent_delta: float
     rendered_item: str | None = None
 
@@ -1253,22 +909,11 @@ class SimulatedRuleFiring(BaseModel):
         scope_name: str,
         bucket: datetime | None = None,
     ) -> SimulatedRuleFiring:
-        """The one place a firing's fields are read off a matched candidate.
+        """Build a firing from a matched ``AlertMatchCandidate``.
 
-        Both builders of this DTO go through here — the rule simulator
-        (``alerting_service.simulate_rule``) and the demo seeder
-        (``worker/demo``). They used to be two
-        hand-maintained constructor calls, and they had already drifted: the
-        seeder never passed the drift fields, so a field added here reached the
-        live replay and silently not the demo.
-
-        ``scope_name`` is resolved by the caller (each has its own name source)
-        and trimmed here the way the live send path trims it. The delta goes
-        through the shared ``percent_delta_of``. The drift fields and
-        ``window_from`` are read with ``getattr`` because ``AlertMatchCandidate``
-        is a Protocol whose ``MetricAnomaly`` members carry none of them.
-        ``bucket`` overrides the candidate's when the caller has to normalise it
-        (the demo seeder re-attaches the UTC zone SQLite drops).
+        The caller resolves ``scope_name`` (trimmed here) and may pass
+        ``bucket`` to override the candidate's timestamp. Drift fields and
+        ``window_from`` use ``getattr`` because ``MetricAnomaly`` omits them.
         """
         return cls(
             anomaly_id=candidate.id,
@@ -1282,9 +927,7 @@ class SimulatedRuleFiring(BaseModel):
             drift_type=getattr(candidate, "drift_type", None),
             sample_value=getattr(candidate, "sample_value", None),
             bucket=candidate.bucket if bucket is None else bucket,
-            # ``bucket`` is the window's END; this carries the START for the
-            # release-regression family, so the preview prints the same
-            # "over the 51h rollout overlap" clause the delivered item does.
+            # Start of the release-regression comparison window (``bucket`` is the end).
             window_from=getattr(candidate, "window_from", None),
             direction=candidate.direction,
             actual_count=candidate.actual_count,
@@ -1295,40 +938,10 @@ class SimulatedRuleFiring(BaseModel):
 
     @field_serializer("percent_delta")
     def encode_percent_delta(self, value: float) -> float | None:
-        """``null``, not the stored 0.0, when there was no baseline to divide by.
+        """Serialize ``percent_delta`` as ``None`` when ``expected_count`` is 0.
 
-        This was the last surface emitting the raw placeholder.
-        ``alert_templates.percent_delta_of`` answers 0.0 where
-        ``expected_count`` is 0 because the ratio is undefined and the column it
-        normally lands in is NOT NULL, and every other outbound encoding already
-        NAMES that rather than printing it: the delivery's typed ``items[]``
-        (``AlertDeliveryItemResponse``), the inbox card
-        (``AlertInboxGroupResponse``), ``payload_snapshot`` and the webhook body
-        all route through ``percent_delta_or_none``. The replay did not, so one
-        incident answered "how big was this move" with ``null`` on the delivery
-        it produced and with ``0.0`` on the simulate response that predicted it,
-        and a consumer testing ``percent_delta > threshold`` read "no change"
-        for the loudest class of firing there is — a scope firing from nothing,
-        or resuming after an outage.
-
-        A SERIALIZER, not the ``@model_validator(mode="after")`` idiom the two
-        sibling responses use, and the difference is not stylistic. Those two are
-        response-only models. This one is ALSO the DTO two non-API consumers
-        read, and both need a real float:
-        ``alerting_rendering.render_firing_item`` formats it with
-        ``f"{firing.percent_delta:.1f}"`` to fill the documented bare-number
-        ``${percent_delta}`` template variable, and
-        ``demo.builders.alerts._delivery_item`` copies it into
-        ``AlertDeliveryItem.percent_delta``, which is NOT NULL. A validator fires
-        at CONSTRUCTION, so it would hand ``None`` to both — and the renderer
-        runs inside ``simulate_rule`` itself, meaning the preview would crash for
-        precisely the zero-baseline firings this fix exists for. Nulling the
-        ENCODING leaves the attribute alone: only the JSON changes.
-
-        The ``float | None`` return annotation is load-bearing, not decoration.
-        FastAPI builds a response model's OpenAPI from pydantic's SERIALIZATION
-        schema, which takes the field's type from here; drop it and the body goes
-        ``null`` while the published contract still promises a number.
+        Kept as a serializer so ``render_firing_item`` still receives a float.
+        Keep ``float | None`` so OpenAPI marks the field nullable.
         """
         return percent_delta_or_none(value, self.expected_count)
 
@@ -1343,78 +956,37 @@ class AlertRuleSimulateResponse(BaseModel):
     matched_before_cooldown: int
     firings: list[SimulatedRuleFiring]
     noisy: bool
-    # Every knob this replay can answer a what-if about comes back as a
-    # ``*_used`` / ``*_saved`` pair: what THIS run applied, and what is stored on
-    # the rule. Replay existed to answer "would a stricter rule have cut these
-    # incidents", but only the cooldown could be varied, so testing a threshold
-    # meant saving it onto a rule that is live-routing to a real channel and
-    # waiting to see what it did to production.
-    #
-    # ``*_used`` equals ``*_saved`` when no override was passed, and mirrors the
-    # override otherwise. ``*_saved`` is sent so the UI can show "current vs
-    # override" without a second round-trip.
+    # ``*_used`` is the value this replay applied: the override, else the unsaved
+    # draft's value, else the saved one. ``*_saved`` is the value stored on the
+    # rule.
     cooldown_minutes_used: int
     cooldown_minutes_saved: int
     min_percent_delta_used: float
     min_percent_delta_saved: float
     min_expected_count_used: float
     min_expected_count_saved: float
-    # The detector's sensitivity, not a rule field. It gates whether an anomaly
-    # was RECORDED at all, so the replay can only apply it as a stricter re-read
-    # of the rows the detector already wrote: raising it drops recorded anomalies
-    # whose |z| no longer clears the bar, while lowering it cannot resurrect
-    # anomalies that were never scored. Drift and release-regression signals
-    # carry no z-score and are untouched by it, exactly as they bypass the rule's
-    # numeric thresholds.
-    #
-    # ``sigma_threshold_saved`` is the PROJECT's configured threshold — the
-    # ``sigma_threshold`` of its Detection settings, and ``DEFAULT_SIGMA_THRESHOLD``
-    # for a project that has never opened that screen and so has no settings row.
-    # It was quoted off ``ScanConfig.sigma_threshold`` until it was fixed: a
-    # per-scan copy of the same number that the detector never reads and no API
-    # writes, so a tuned project was told its replay was measured against a value
-    # nothing detects with. Per-scope ratchet overrides (the false-positive
-    # button) can raise the effective threshold above this for individual scopes,
-    # so it is the project-wide base rather than a promise about every scope.
-    # ``sigma_threshold_used`` is the override, or the saved value when none was
-    # passed.
-    #
-    # BOTH STAY NULLABLE THOUGH THE SERVER NO LONGER SENDS NULL. The null meant
-    # "the scans this rule spans disagree, so there is no one saved value to
-    # quote", which cannot arise against a single project-wide setting. Narrowing
-    # the pair to ``float`` would re-publish a shipped response contract —
-    # ``backend/openapi.json``, ``frontend/src/types/api.gen.ts`` and every
-    # generated client holding a nullable field — to describe behaviour no caller
-    # can observe, so the wire shape is left alone and the replay dialog keeps
-    # its null arm as a defensive one.
+    # Project-level anomaly threshold (``DEFAULT_SIGMA_THRESHOLD`` if unset);
+    # per-scope overrides can raise it further. Replay can only filter recorded
+    # anomalies by raising ``sigma_threshold_used`` and leaves drift signals
+    # untouched. Both stay nullable for backwards wire compatibility even though
+    # the server always populates them.
     sigma_threshold_used: float | None
     sigma_threshold_saved: float | None
     rendered_message: str | None = None
 
 
 class AlertScopeReadiness(BaseModel):
-    """Whether each drift-style scope has any source data at all, PROJECT-wide.
+    """Project-wide availability of source data for drift alert scopes.
 
-    Not a per-rule verdict and not a prediction: it answers "could this scope
-    ever produce a candidate here", so a client can tell an enabled-but-inert
-    toggle from a quiet one. Both fields are always sent and
-    neither carries a default — see the no-defaults note on
-    ``MonitorSummaryItem`` for why a default here would be a lie to the
-    generated client rather than a server behaviour.
+    Reports whether each drift scope can produce candidates in this project.
     """
 
-    # False when nothing on the MAIN branch documents an allowed-values list —
-    # neither a ``Variable.allowed_values`` nor a per-event override — for a
-    # variable scans still observe, AND no open/snoozed VariableValueDrift row
-    # from the last 30 days is linked to one of this project's scans.
-    # Documentation on a working branch does not count until it merges: the
-    # detector runs against main (core/analyzers/event_generator.py). Rows alone
-    # are enough — the candidate builder reads rows, not documentation
-    # (services/alerting/candidates.py).
+    # False when main has no documented allowed values on an observed variable
+    # and no open or snoozed ``VariableValueDrift`` from the last 30 days.
+    # Working branches do not count until merged.
     variable_value_drift: bool
-    # False when no scan config lists ``distribution_drift_fields`` AND no
-    # DistributionDrift row exists yet. Rows alone are enough — the candidate
-    # builder reads rows, not config (services/alerting/candidates.py).
+    # False when no scan configures ``distribution_drift_fields`` and no
+    # ``DistributionDrift`` row in the ``significant`` band exists.
     distribution_drift: bool
 
 
@@ -1430,25 +1002,18 @@ class MonitorSummaryItem(BaseModel):
     status: Literal["firing", "warning", "healthy"]
     active_scope_count: int
     firing_scope_count: int
-    # Nullable but ALWAYS SENT, so no defaults anywhere on this model — the two
-    # builders in ``alerting_monitors`` name every field. A default here is not
-    # a server behaviour, it is a claim to the generated client that the key can
-    # be missing, and it made the SAME AlertRule carry two TypeScript shapes:
-    # ``muted``/``muted_until``/``last_delivery_at``/``last_delivery_status``
-    # were required on ``AlertRuleResponse`` (the destination card) and optional
-    # here (the monitors screen), for one object the server always describes in
-    # full. Same rule as ``event_id`` on the inbox group.
+    # Always serialized (no defaults) so generated clients match
+    # ``AlertRuleResponse`` and mark these keys required.
     last_anomaly_at: datetime | None
     last_notified_at: datetime | None
-    # Condition summary (so the UI can show the monitor's trigger at a glance).
+    # Trigger settings summary for list rendering.
     confirm_hourly_anomalies: bool
     notify_on_spike: bool
     notify_on_drop: bool
     min_percent_delta: float
     min_expected_count: float
     cooldown_minutes: int
-    # Manual snooze state. ``muted`` is the effective flag (``muted_until`` in
-    # the future); ``muted_until`` is the raw timestamp the mute lifts at.
+    # ``muted`` is true while ``muted_until`` is in the future.
     muted: bool
     muted_until: datetime | None
 
@@ -1459,20 +1024,16 @@ class MonitorsSummaryResponse(BaseModel):
     warning_count: int
     healthy_count: int
     total: int
-    # On the envelope, never on ``MonitorSummaryItem``: this is one fact about
-    # the PROJECT, and repeating it per rule would be N copies of a value that
-    # cannot differ between them.
+    # Project-wide readiness on the envelope rather than repeated per monitor.
     scope_readiness: AlertScopeReadiness
 
 
 class MonitorFiringScope(BaseModel):
-    """One scope of a monitor that is firing now.
+    """One currently firing scope on a monitor.
 
-    Chosen by the same horizon test as ``firing_scope_count``, so the list and
-    the count cannot disagree. ``scope_name``, ``event_id`` and ``direction``
-    come from the item of the delivery that last notified this scope; all three
-    are null for a scope the rule has not notified (a cooldown or a mute can
-    hold the first message back while the state is already open).
+    Selected with the same horizon as ``firing_scope_count``. ``scope_name``,
+    ``event_id`` and ``direction`` are ``null`` until a delivery notifies this
+    scope, for example while a cooldown or a mute holds the first message back.
     """
 
     scan_config_id: uuid.UUID | None
@@ -1488,32 +1049,15 @@ class MonitorFiringScope(BaseModel):
 class MonitorDetailResponse(MonitorSummaryItem):
     """A single monitor with the extra context a drill-in detail view needs."""
 
-    # Raw enable flags, so the UI can explain why a monitor is disabled
-    # (``enabled`` on the summary is the AND of these two).
+    # Raw flags whose logical AND produces ``enabled``.
     rule_enabled: bool
     destination_enabled: bool
-    # WHICH scan's anomalies this rule can see. SAME name and SAME meaning as
-    # ``AlertRuleResponse.scan_config_id`` and the column behind both: null means
-    # every scan in the project. ``scan_name`` is that scan's display name, null
-    # exactly when the id is — shipped beside the id for the reason
-    # ``AlertDeliveryResponse`` ships ``scan_config_id`` next to ``scan_name``:
-    # the consuming screen holds no scans list to resolve an id against. Named
-    # rather than pointed at by line number: the ``(:NNN)`` refs this tree uses
-    # elsewhere rot silently, and this one was already two lines off when written.
-    #
-    # These two and ``scope_readiness`` below answer DIFFERENT questions and must
-    # never be read as one:
-    #   scan_config_id / scan_name — which scan this rule is narrowed to.
-    #   scope_readiness            — whether the PROJECT has any source data for
-    #                                a drift scope. It is NOT narrowed by the
-    #                                binding above, so a rule bound to a scan
-    #                                that feeds nothing can still read ready
-    #                                because a sibling scan does.
-    # Naming them separately is the whole point: one name carrying two meanings
-    # on two responses is a failure that was reported.
+    # Scan binding for this rule (``None`` means all project scans). Unlike
+    # ``scope_readiness``, these are rule-scoped; ``scan_name`` is ``None``
+    # exactly when ``scan_config_id`` is ``None``.
     scan_config_id: uuid.UUID | None
     scan_name: str | None
-    # Scope coverage — which signal kinds this monitor subscribes to.
+    # Signal kinds this monitor subscribes to.
     include_project_total: bool
     include_event_types: bool
     include_events: bool
@@ -1525,61 +1069,29 @@ class MonitorDetailResponse(MonitorSummaryItem):
     include_source_freshness: bool
     include_lifecycle: bool
     include_property_drifts: bool
-    # Quick fired-history stats for the detail header (full history comes from
-    # GET /alert-deliveries?rule_id=...). The same three numbers
-    # ``AlertRuleResponse`` carries for this rule, under the same names and — see
-    # the no-defaults note on ``MonitorSummaryItem`` — now with the same
-    # required-but-nullable shape.
+    # Lifetime delivery stats matching ``AlertRuleResponse`` (always serialized).
     total_deliveries: int
     last_delivery_at: datetime | None
     last_delivery_status: AlertDeliveryStatus | None
-    # The scopes behind ``firing_scope_count``, newest anomaly first.
+    # Scopes counted in ``firing_scope_count``, newest anomaly first.
     firing_scopes: list[MonitorFiringScope]
-    # The SAME block, under the same name and with the same meaning, as the one
-    # on ``MonitorsSummaryResponse``. The monitors list and the monitor detail
-    # describe one project, and a field name that meant two things on two
-    # responses is a disagreement that was reported.
-    #
-    # Still PROJECT-level even on a rule that carries a ``scan_config_id`` above:
-    # narrowing it here and not on the summary would give one name two meanings,
-    # and narrowing it on both would need a per-draft query the rule editor does
-    # not have.
+    # Project-wide readiness matching ``MonitorsSummaryResponse``, not narrowed
+    # by ``scan_config_id``.
     scope_readiness: AlertScopeReadiness
 
 
 class MonitorMuteRequest(BaseModel):
-    # Timed mute ONLY: the monitor stays muted until this instant, which must be
-    # in the future. REQUIRED and non-null, unlike the inbox mute action this
-    # used to mirror — there a null ``muted_until`` now means "muted until I
-    # unmute", but here it means NOT MUTED: ``is_rule_muted``
-    # answers False for a null, and null is the default on every AlertRule ever
-    # created. Making this optional to match the inbox would mute the whole
-    # fleet at once. A rule's permanent lever is ``enabled``.
+    # Timed mute only: must be a future timestamp and non-null. On
+    # ``AlertRule``, ``None`` means not muted (unlike inbox mutes); use
+    # ``enabled`` to disable a rule permanently.
     muted_until: datetime
 
     @field_validator("muted_until")
     @classmethod
     def normalize_datetime(cls, value: datetime) -> datetime:
-        """Read an instant sent without an offset as UTC instead of 500ing on it.
+        """Interpret naive timestamps as UTC before comparing to ``now(UTC)``.
 
-        ``{"muted_until": "2026-09-11T10:00:00"}`` is a contract-legal body —
-        the published schema says ``format: date-time`` and has never demanded
-        an offset — and pydantic keeps such a value NAIVE. ``mute_monitor``
-        then compares it against ``datetime.now(UTC)``, which raises "can't
-        compare offset-naive and offset-aware datetimes"; the only handler for
-        that is the catch-all in ``main.py``, so a client that omitted the
-        offset got a 500 instead of a mute or the 422 about a past instant.
-        The browser is not affected — it sends aware ISO
-        strings — so this is an API/agent-client defect only.
-
-        Coercion rather than ``AwareDatetime``: rejecting the naive value would
-        turn today's 500 into a 422 and break every client that omits the
-        offset, while this keeps every currently-accepted body accepted and
-        leaves the past-instant 422 as the single refusal on this route. It
-        also normalizes what the route audits (``data.model_dump(mode="json")``
-        on ``mute_monitor``), which used to record a floating wall time that no
-        reader could place. Same rule and same name as
-        ``ScanMetricsReplayRequest.normalize_datetime`` — one idiom for this,
-        not a second one.
+        Coercing instead of rejecting keeps naive ISO callers working and ensures
+        audit logs store an explicit UTC instant.
         """
         return to_utc(value)

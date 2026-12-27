@@ -34,12 +34,11 @@ class PropertyDriftKind(enum.StrEnum):
 
 
 class PropertyDrift(UUIDMixin, Base):
-    """A difference between an event's property list and what a scan saw (F23).
+    """Mismatch between an event's property list and scan observations.
 
-    One row per (variable, event, kind), ``event_id`` NULL for a type change.
-    Triaged like value drift: the scan refreshes ``detail`` and
-    ``detected_at`` and never touches ``status``; ``accepted`` rows freeze and
-    reopen when the scan sees something the acceptance did not cover.
+    ``event_id`` is NULL for ``type_change``. A repeated finding refreshes ``detail``
+    and keeps a snoozed or false-positive ``status``, but always reopens an accepted
+    row: accepting changed the plan so that the finding could not recur.
     """
 
     __tablename__ = "property_drifts"

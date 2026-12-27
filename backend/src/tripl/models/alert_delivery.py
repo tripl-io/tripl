@@ -59,21 +59,10 @@ class AlertDelivery(UUIDMixin, TimestampMixin, Base):
     # Automatic attempts after the first: the send job's own retries and the
     # reaper's redispatches both count, up to ``send_queue.MAX_DISPATCH_ATTEMPTS``.
     dispatch_attempts: Mapped[int] = mapped_column(default=0, server_default="0")
-    # The single-flight lease held by the worker currently sending this
-    # delivery. Non-NULL means "an attempt is in flight", so a
-    # second worker handed the same id — the reaper redispatches a `pending` row
-    # whose job is gone, and a worker runs several jobs at once — loses the
-    # compare-and-set in ``alerts._claim_delivery`` and returns without
-    # sending. Every send path clears it when its attempt ends, sent or failed.
-    #
-    # Deliberately a timestamp and not a fourth ``AlertDeliveryStatus``: status
-    # is a native PG enum read by the Inbox, both of the reaper's WHERE
-    # clauses, the Retry 409 and the frontend badges, and `pending -> sent |
-    # failed` is the lifecycle the docs promise. A stale value is survivable
-    # because this is a LEASE: a worker killed mid-send leaves it set with
-    # nothing to roll it back, and the row becomes claimable again after
-    # ``send_queue.STRANDED_DELIVERY_MINUTES`` — the same horizon that decides
-    # the row was stranded in the first place.
+    # Single-flight send lease set by ``alerts._claim_delivery`` and cleared
+    # when the attempt finishes. Kept as a timestamp instead of a fourth status
+    # to preserve the ``pending``/``sent``/``failed`` enum contract. A stale
+    # lease expires after ``send_queue.STRANDED_DELIVERY_MINUTES``.
     claimed_at: Mapped[datetime | None] = mapped_column(nullable=True)
     payload_snapshot: Mapped[dict[str, object] | None] = mapped_column(sa.JSON, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)

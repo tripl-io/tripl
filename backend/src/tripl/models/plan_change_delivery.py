@@ -15,13 +15,10 @@ CLAIM_LEASE_MINUTES = 15
 
 
 class PlanChangeDelivery(UUIDMixin, TimestampMixin, Base):
-    """One plan change feed message for one destination and one merge revision.
+    """One plan-change changelog delivery per ``(revision_id, destination_id)``.
 
-    The unique ``(revision_id, destination_id)`` pair is the idempotency key: a
-    re-run of the enqueue step inserts nothing the second time, so a merge's
-    message reaches a destination at most once from this table's point of view.
-    Deliberately separate from ``alert_deliveries``, which belongs to alert
-    rules.
+    The unique pair makes enqueuing idempotent. Stored separately from
+    ``alert_deliveries`` because plan-change feeds are independent of alert rules.
     """
 
     __tablename__ = "plan_change_deliveries"

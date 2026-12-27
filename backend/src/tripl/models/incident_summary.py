@@ -11,13 +11,11 @@ from tripl.models.base import Base, TimestampMixin, UUIDMixin
 
 
 class IncidentSummary(UUIDMixin, TimestampMixin, Base):
-    """The cached AI summary of one alerting-inbox incident (F14, #267).
+    """Cached AI summary for one alerting-inbox incident per project.
 
-    One row per ``(project, correlation group)``. ``correlation_group_id`` is not
-    a foreign key: an incident is a virtual group of delivery items, not a row.
-    ``facts`` is the numbered fact list the body was generated from, so a stale
-    body still resolves its own citations; ``facts_hash`` is compared with the
-    current facts to tell a fresh summary from a stale one.
+    ``correlation_group_id`` is not a FK (incidents are virtual delivery groups).
+    ``facts`` preserves citation targets for stale summaries, and ``facts_hash``
+    detects staleness against current facts.
     """
 
     __tablename__ = "incident_summaries"

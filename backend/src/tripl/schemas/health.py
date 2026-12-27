@@ -1,8 +1,8 @@
-"""Event health score payloads (F15, #268).
+"""Event health score payloads.
 
-Mirrored by ``frontend/src/types/health.ts``. Every response answers about the
-MAIN plan's non-archived events; see ``services/events/health_score.py`` for how a
-score is built and ``services/events/health_weights.py`` for the fixed weights.
+Mirrored by ``frontend/src/types/health.ts``. Responses cover non-archived
+events on the main plan. See ``services/events/health_score.py`` and
+``services/events/health_weights.py``.
 """
 
 import uuid
@@ -14,12 +14,11 @@ from tripl.services.events.health_weights import HealthComponentKey, HealthGrade
 
 
 class HealthComponent(BaseModel):
-    """One of the six parts of an event's score.
+    """One of the six components of an event health score.
 
-    ``weight`` is the fixed weight; ``effective_weight`` is its share in percent
-    after renormalization over the components that apply (null when excluded).
-    ``points`` is ``effective_weight * value``; the points of an event sum to its
-    score up to rounding.
+    ``effective_weight`` is the renormalized percentage across applicable
+    components (``None`` when excluded). ``points`` is
+    ``effective_weight * value`` and sums to the event score up to rounding.
     """
 
     key: HealthComponentKey

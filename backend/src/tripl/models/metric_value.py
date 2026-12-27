@@ -10,13 +10,10 @@ from tripl.models.base import Base, UUIDMixin
 
 
 class MetricValue(UUIDMixin, Base):
-    """A single collected value of a catalog metric for one time bucket.
+    """Collected float value of a catalog metric for one time bucket.
 
-    Mirrors ``EventMetric`` but is keyed by ``MetricDefinition`` and stores a
-    Float ``value`` (instead of a BigInteger count). ``scan_config_id`` is an
-    optional FK used to align ``event_composition`` metrics onto the source
-    scan grid; it is left NULL for ``sql`` / ``fact`` metrics that
-    collect from their own data source.
+    ``scan_config_id`` aligns ``event_composition`` metrics to a source scan
+    grid and is NULL for ``sql`` and ``fact`` metrics.
     """
 
     __tablename__ = "metric_values"

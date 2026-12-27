@@ -23,16 +23,10 @@ class AlertDestinationType(enum.StrEnum):
     email = "email"
     jira = "jira"
     linear = "linear"
-    # Added via ALTER TYPE migration a7c9e1f3b5d2.
     pagerduty = "pagerduty"
     teams = "teams"
-    # Local, non-sendable sink for generated demo projects.
-    # A ``demo_sink`` destination carries NO credentials and never performs an
-    # outbound send: the dispatch worker renders the message and records it
-    # locally so Monitors / inbox / delivery history / retry / simulate are all
-    # explorable with zero network side effects. It is demo-only (creatable only
-    # on ``Project.is_demo`` projects) and is kept out of the user-selectable
-    # "create a real destination" options.
+    # Local non-sendable sink allowed only on ``Project.is_demo`` projects.
+    # Carries no credentials and records deliveries locally without network I/O.
     demo_sink = "demo_sink"
 
 
@@ -47,9 +41,8 @@ class AlertDestination(UUIDMixin, TimestampMixin, Base):
     name: Mapped[str] = mapped_column(String(255))
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     # Whether this destination also receives the weekly plan digest
-    # (``send_weekly_plan_digest``, Slack and email destinations only). On by
-    # default, which is what every destination created before the switch got.
-    # Turning it off keeps the destination's alerts and stops only the digest.
+    # (``send_weekly_plan_digest``, Slack and email only). Turning it off stops
+    # only the digest, not the alerts.
     weekly_digest_enabled: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default="true"
     )
@@ -67,35 +60,16 @@ class AlertDestination(UUIDMixin, TimestampMixin, Base):
     simulate_first_attempt_failure: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="false"
     )
-    # Hold this destination's alerts back and deliver them on a cadence instead
-    # of after every metrics collection. NULL — the default, and what every
-    # destination created before this column carries — means IMMEDIATE, i.e.
-    # exactly today's behaviour: `_prepare_alert_deliveries` mints deliveries
-    # and `collect_metrics` dispatches them at the end of the run.
-    #
-    # A 5-field cron expression otherwise, evaluated in the owning project's
-    # timezone (`Project.timezone`). The UI's friendly presets ("daily at
-    # 09:00") are cron strings the frontend generates, so there is exactly ONE
-    # encoding of a cadence in the database and one parser that reads it
-    # (`core/alert_schedule.parse_cron`).
+    # 5-field cron expression in ``Project.timezone`` for batched digests
+    # (parsed by ``core/alert_schedule.parse_cron``). ``None`` sends alerts
+    # immediately after each metrics collection.
     delivery_schedule_cron: Mapped[str | None] = mapped_column(String(120), nullable=True)
-    # Watermark for the cadence: the fire instant of the last window this
-    # destination flushed — the scheduled instant, not the clock the flush ran
-    # at. That keeps the due test a clean total order and makes the window claim
-    # single-flight: a second tick, or a second worker, recomputes the same
-    # instant for the same window and loses the compare-and-set
-    # (`worker/tasks/alert_flush`). A watermark advanced to `now()` on each
-    # flush would be a new value every time and could never reject anything.
-    #
-    # `now()` is written here only as the SEED: attaching or changing a cadence
-    # stamps the current clock (`services/alerting/alerting_destinations`, plus the
-    # defensive first-tick adoption in the flusher) so the first digest is the
-    # next real fire rather than a backlog dump. NULL means no cadence — or a
-    # destination that was disabled, which forgets its alerting state.
-    #
-    # The claim is per INSTANT, not per wall-clock time. The autumn fold's two
-    # 02:30s are two instants an hour apart, so both are claimed — two windows
-    # that day, each carrying only what was buffered since the previous one.
+    # Scheduled fire instant (UTC) of the last flushed digest window. Never write
+    # ``now()`` on a flush: two workers must compute the same value, so that one
+    # loses the compare-and-set in ``worker/tasks/alert_flush``. Setting or changing
+    # a cadence seeds it with ``now()``, so rows already buffered wait for the next
+    # fire. NULL when there is no cadence or the destination was disabled. A time
+    # repeated at the autumn clock change is two instants, and both are flushed.
     last_flushed_at: Mapped[datetime | None] = mapped_column(nullable=True)
     webhook_url_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
     bot_token_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)

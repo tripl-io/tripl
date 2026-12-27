@@ -10,13 +10,11 @@ from tripl.models.base import Base, UUIDMixin
 
 
 class PlanBranchApproval(UUIDMixin, Base):
-    """Records that a user approved a branch. Cleared when the branch goes back
-    to draft/changes_requested so stale approvals don't gate a later merge.
+    """Per-user approval of a working branch, pinned to its ``plan_hash``.
 
-    ``plan_hash`` pins the approval to the branch content it was given for
-    (sha256 of the plan snapshot). The merge gates only count approvals whose
-    hash matches the branch's current content, so a post-approval edit voids
-    the review. NULL (legacy rows) reads as stale.
+    Deleted on ``submit``, ``request_changes`` and ``reopen``. Merge gates ignore
+    rows whose ``plan_hash`` is NULL or does not match the current branch content,
+    and rows whose user was deleted (NULL ``user_id``).
     """
 
     __tablename__ = "plan_branch_approvals"

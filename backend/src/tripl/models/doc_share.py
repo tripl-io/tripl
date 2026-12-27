@@ -1,18 +1,12 @@
-"""Note sharing for the docs catalog (F24, GH #308).
+"""Note and folder sharing models for the docs catalog.
 
-* :class:`DocShare` — one user or one organization group a ``restricted`` note
-  is shared with, at ``view`` or ``edit``.
-* :class:`DocFolderSetting` — a visibility set on a folder (a path prefix; folders
-  are still implicit, so a setting can outlive the notes under it). A note whose
-  ``visibility_inherited`` is true takes the setting of its nearest folder.
-* :class:`DocFolderShare` — the users and groups of a ``restricted`` folder.
+:class:`DocShare` grants ``view`` or ``edit`` on a ``restricted`` note to one
+user or organization group. :class:`DocFolderSetting` and
+:class:`DocFolderShare` store inheritable folder-prefix visibility and shares.
 
-A share names EITHER a user OR a group (``ck_*_one_principal``), each through a
-real foreign key, so deleting a user or a group deletes its shares. Sharing
-never grants project or organization access: a note is only ever read through a
-project route that already admitted the caller as a member, and group
-memberships are dropped with the organization membership. The rules themselves
-live in ``services.docs.docs_access``.
+Each share targets exactly one user or group (``ck_*_one_principal``) with
+cascading FKs. Sharing never bypasses project or organization membership;
+access evaluation lives in ``services.docs.docs_access``.
 """
 
 from __future__ import annotations

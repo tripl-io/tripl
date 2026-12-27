@@ -8,13 +8,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class ErrorResponse(BaseModel):
-    """``{"detail": ...}``: FastAPI's error shape, with the variants tripl adds.
+    """Standard API error envelope (``{"detail": ...}``).
 
-    ``detail`` is a message for most errors; a list of field errors on a 422;
-    an object where a route has more to say than a message (a merge's
-    ``conflicts``, an import's ``errors``). A refusal from an organization's
-    gate adds keys beside ``detail`` (``sso_start``), and a 500 adds
-    ``request_id``, to quote when reporting it.
+    ``detail`` is a string, a list of 422 field errors, or a structured object
+    for conflicts and import errors. Organization gate refusals may add keys
+    (such as ``sso_start``), and 500 responses add ``request_id``.
     """
 
     model_config = ConfigDict(extra="allow")

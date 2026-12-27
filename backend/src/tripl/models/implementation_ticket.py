@@ -10,18 +10,11 @@ from tripl.models.base import Base, UUIDMixin
 
 
 class ImplementationTicket(UUIDMixin, Base):
-    """One tracker ticket (Jira for v1) opened when a plan branch merges.
+    """Jira or Linear ticket opened for a merged plan branch, at most one per branch.
 
-    Summarizes the branch's added/changed events. ``event_ids`` holds the
-    MAIN-branch event UUID strings the ticket covers. Polling sync flips
-    ``status`` to ``closed`` and marks the covered events ``implemented`` once the
-    ticket's tracker status category reads ``done``.
-
-    The worker commits the row BEFORE it calls the tracker, so a ticket whose
-    ``external_id`` is NULL is a claim on the branch that has not come back from
-    the tracker yet. ``uq_implementation_ticket_branch`` is what makes that claim
-    binding: at most one ticket per branch, so a re-claimed or concurrent job
-    can never open a second tracker issue for the same merge.
+    The row is inserted after the tracker call, so the unique constraint cannot stop a
+    second issue: the worker first searches the tracker for the branch marker. A sync
+    moves ``event_ids`` (main-branch ids) up to ``implemented`` on ticket completion.
     """
 
     __tablename__ = "implementation_tickets"

@@ -12,22 +12,11 @@ from tripl.models.enum_types import db_enum
 
 
 class MetricBaseline(UUIDMixin, Base):
-    """The band the detector judged one bucket of one scope against.
+    """Per-bucket expected value and floored stddev for every scored scan bucket.
 
-    ``metric_anomalies`` only holds FLAGGED buckets, so a chart could draw the
-    expected value and band on those alone. The metrics worker
-    writes one row here for every bucket it scored — flagged or not — keyed like
-    an anomaly row. Scan-scoped series only (``project_total``, ``event_type``,
-    ``event``): catalog ``metric`` scopes chart through their own series and
-    store nothing here yet.
-
-    Not ``event_metrics`` columns: the project-total series is a SUM over the
-    event-type rows and has no row of its own to carry a baseline.
-
-    ``effective_stddev`` is the floored stddev the z-score divides by, so the
-    band ``expected_count ± sigma_threshold * effective_stddev`` is exactly the
-    detector's boundary: a point outside it is a point it would flag, unless
-    ``unflagged_reason`` says why it did not.
+    Covers scan-scoped series (``project_total``, ``event_type``, ``event``)
+    whether flagged or not. Stored separately from ``event_metrics`` because
+    ``project_total`` has no single metric row.
     """
 
     __tablename__ = "metric_baselines"

@@ -17,20 +17,12 @@ from tripl.models.base import Base, TimestampMixin, UUIDMixin
 
 
 class FactTable(UUIDMixin, TimestampMixin, Base):
-    """A reusable fact-table model: a read-only SELECT + introspected columns.
+    """Project-scoped reusable fact-table SELECT, column metadata, and filters.
 
-    A ``FactTable`` is a GLOBAL, project-scoped catalog entity (mirrors
-    ``MetricDefinition``: it carries ``project_id`` only, is not plan-branched).
-    It defines a rowset via a full read-only ``sql`` SELECT plus the columns
-    discovered by introspection, the timestamp column used to bucket rows over
-    time, the identifier columns usable for ``count_distinct``, and a set of
-    reusable named row filters.
-
-    Metrics of kind ``fact`` are built on top of a ``FactTable`` (handled by a
-    later ticket): the aggregation/measure/filter/ratio config lives in the
-    metric's ``config`` JSON, and the metric references the fact table via
-    ``MetricDefinition.fact_table_id``. Validation of the ``sql`` itself is
-    enforced at the schema boundary in a later ticket; this model only stores it.
+    Not plan-branched (mirrors ``MetricDefinition``). Referenced by ``fact``
+    metrics via ``MetricDefinition.fact_table_id``. The collector runs ``sql`` as
+    stored, without checking it again, so user SQL must pass the validators in
+    ``schemas/fact_table`` before it is saved.
     """
 
     __tablename__ = "fact_tables"
@@ -55,16 +47,16 @@ class FactTable(UUIDMixin, TimestampMixin, Base):
     )
 
     # --- Rowset definition ---
-    # A full read-only SELECT defining the rowset (validated by a later ticket).
+    # Read-only SELECT/CTE defining the rowset (validated in ``schemas/fact_table``).
     sql: Mapped[str] = mapped_column(Text)
-    # The column used to bucket rows over time.
+    # Column used to bucket rows over time.
     timestamp_column: Mapped[str] = mapped_column(String(255))
 
-    # Introspected column descriptors: [{"name": str, "type": str}].
+    # Introspected column descriptors: [{"name": str, "type": str, "native_type"?: str}].
     columns: Mapped[list[dict[str, str]]] = mapped_column(JSON, default=list, server_default="[]")
-    # Names of identifier columns (e.g. user_id) usable for count_distinct.
+    # Identifier column names (e.g. user_id) usable for ``count_distinct``.
     identifier_columns: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
-    # Reusable named row filters: [{"name": str, "sql": str}] (stored; applied later).
+    # Reusable named row filters: [{"name": str, "sql": str}].
     row_filters: Mapped[list[dict[str, str]]] = mapped_column(
         JSON, default=list, server_default="[]"
     )

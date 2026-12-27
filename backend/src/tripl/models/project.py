@@ -31,18 +31,17 @@ if TYPE_CHECKING:
 class Project(UUIDMixin, TimestampMixin, Base):
     __tablename__ = "projects"
     __table_args__ = (
-        # F20 PR5: a slug names a project only inside its organization.
+        # Project slugs are unique within an organization.
         UniqueConstraint("organization_id", "slug", name="uq_projects_organization_slug"),
-        # The target of the composite (project_id, organization_id) foreign keys
-        # on data_sources and api_keys: a project-bound row is in its project's org.
+        # Target of composite ``(project_id, organization_id)`` FKs on
+        # ``data_sources`` and ``api_keys``.
         UniqueConstraint("id", "organization_id", name="uq_projects_id_organization"),
     )
 
     name: Mapped[str] = mapped_column(String(255))
     slug: Mapped[str] = mapped_column(String(255))
-    # The owning organization. No ORM or server default (F20 PR5): a write that
-    # forgets the organization fails on NOT NULL instead of landing in the
-    # default organization.
+    # Owning organization. No ORM or server default so missing org context fails
+    # on NOT NULL instead of falling back to the default organization.
     organization_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("organizations.id", ondelete="RESTRICT"),
         nullable=False,
@@ -62,12 +61,10 @@ class Project(UUIDMixin, TimestampMixin, Base):
         server_default=str(DEFAULT_APP_VERSION_KEEP_RELEASES),
         nullable=False,
     )
-    # IANA zone name every wall-clock schedule in this project is read in —
-    # today only alert digest cadences (`AlertDestination.delivery_schedule_cron`).
-    # 'UTC' reproduces the implicit behaviour of every project that predates
-    # this column, so the backfill is semantically a no-op. Validated against
-    # `zoneinfo.available_timezones()` on write; an unresolvable value degrades
-    # to UTC on read rather than stopping every other project's digest.
+    # IANA zone name for this project's wall-clock schedules
+    # (``AlertDestination.delivery_schedule_cron``) and the times in its alert messages.
+    # Writes are checked by ``core.alert_schedule.validate_timezone``. An unresolvable
+    # value falls back to UTC on read so that it cannot stop other projects' digests.
     timezone: Mapped[str] = mapped_column(
         String(64), default="UTC", server_default="UTC", nullable=False
     )
@@ -94,9 +91,9 @@ class Project(UUIDMixin, TimestampMixin, Base):
     # A seeding shell carries its creator's recipe; the worker that seeds it
     # restamps the recipe it actually ran when it promotes the demo to ready.
     demo_recipe_version: Mapped[str | None] = mapped_column(String(32), nullable=True, default=None)
-    # Provisioning state machine. Real projects are ``ready`` from creation;
-    # demos flow seeding -> ready / failed. Non-``ready`` demos are hidden from
-    # normal project lists so a partial/failed demo never looks real.
+    # Provisioning state. Real projects start ``ready``; demos go from ``seeding``
+    # to ``ready`` or ``failed``. Project lists hide a demo until it is ready, but
+    # ``GET /projects/{slug}`` still returns it so clients can poll the status.
     generation_status: Mapped[str] = mapped_column(
         db_enum(ProjectGenerationStatus, "project_generation_status"),
         default=ProjectGenerationStatus.ready.value,
@@ -137,17 +134,10 @@ class Project(UUIDMixin, TimestampMixin, Base):
     # the next access resumes them. NULL falls back to ``demo_seeded_at``.
     demo_last_accessed_at: Mapped[datetime | None] = mapped_column(nullable=True, default=None)
 
-    # These four collections support the ORM-level delete cascade in
-    # ``project_service.purge_project_rows``. SQLite tests also enable foreign-key
-    # cascades; the relationships preserve ORM cleanup independently of that. Nothing reads them —
-    # every plan read goes through a branch-scoped query in the services.
-    #
-    # They must therefore stay lazily loaded. They used to be ``lazy="selectin"``,
-    # which made EVERY ``get_project_by_slug()`` hydrate the whole plan — on a real
-    # project that is four extra round trips and thousands of ORM rows (1272 Variable
-    # rows on the largest one) to answer a request that only wanted ``project.id``.
-    # ``await session.delete(project)`` still loads them on demand:
-    # AsyncSession.delete is a coroutine precisely so cascade can lazy-load.
+    # Keep lazy (never ``lazy="selectin"``): plan reads use branch-scoped
+    # queries, so eager loading would hydrate the entire plan on every slug
+    # lookup. Retained for ORM delete cascades in ``purge_project_rows``
+    # (``AsyncSession.delete`` loads them on demand).
     event_types: Mapped[list[EventType]] = relationship(
         back_populates="project", cascade="all, delete-orphan"
     )
