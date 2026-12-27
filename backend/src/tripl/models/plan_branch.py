@@ -76,7 +76,8 @@ class PlanBranch(UUIDMixin, TimestampMixin, Base):
         server_default=BranchStatus.draft.value,
     )
     description: Mapped[str] = mapped_column(Text, default="", server_default="")
-    # Snapshot of main captured when the branch was opened — the merge base.
+    # Snapshot of main that a merge compares against. Taken when the branch opens and
+    # replaced by Update from main.
     base_revision_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("plan_revisions.id", ondelete="SET NULL"),
         nullable=True,

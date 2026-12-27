@@ -608,6 +608,7 @@ If the task is about search or AI:
 Project-specific expectations:
 - keep FastAPI routers thin; business rules go in services;
 - use worker tasks for heavy, retryable, or scheduled analytics work;
+- comments and docstrings state the rule the code cannot show and what breaks without it, in the present tense: no bug history, measurements or ticket tags. Aim for 6 lines (module docstrings 12); `test_prose_length.py` fails above 16;
 - prefer extending existing adapters/analyzers/tasks rather than inventing parallel paths;
 - preserve async request paths; sync DB access is already used inside worker tasks and is acceptable there;
 - keep frontend API wrappers typed through `frontend/src/types/index.ts`;

@@ -1614,8 +1614,7 @@ def test_the_bound_helper_refuses_to_render_what_no_dialect_can_parse() -> None:
     # repr, not %g: the bound has to reach the warehouse as the double it is.
     assert contract_bound_literal(1 / 3) == repr(1 / 3)
     assert float(contract_bound_literal(1 / 3)) == 1 / 3
-    # And it always carries a '.' or an 'e', which is what keeps PostgreSQL from
-    # resolving the comparison as `numeric >= int8`.
+    # An integer bound is still written as a float literal.
     assert contract_bound_literal(7) == "7.0"
 
 
