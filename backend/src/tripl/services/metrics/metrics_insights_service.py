@@ -183,8 +183,8 @@ def incident_parent_keys(signals: Iterable[_IncidentSignal]) -> set[IncidentKey]
     """Return ``(scan_config_id, bucket, direction)`` keys owned by ``project_total`` signals.
 
     Child ``event_type``/``event`` signals sharing a key fold into the single
-    project-total incident. Shared by ``_deduplicate_into_incidents`` and
-    ``project_service._populate_monitoring_signals``.
+    project-total incident. ``_deduplicate_into_incidents`` and
+    ``_flag_incident_children`` must use the same keys.
     """
     return {
         (signal.scan_config_id, signal.bucket, signal.direction)
@@ -209,9 +209,7 @@ def _deduplicate_into_incidents(
 ) -> list[MetricSignalResponse]:
     """Collapse child ``event_type``/``event`` signals under matching ``project_total`` rows.
 
-    Uses ``incident_parent_keys``/``is_incident_child`` (shared with
-    ``project_service._populate_monitoring_signals``); child anomaly rows remain
-    in the database for drill-down.
+    Child anomaly rows remain in the database for drill-down.
     """
     parent_keys = incident_parent_keys(signals)
     if not parent_keys:
