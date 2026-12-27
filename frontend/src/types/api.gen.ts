@@ -93,19 +93,9 @@ export interface paths {
         };
         /**
          * Preview Invitation
-         * @description Show who an invitation is for, before the invitee has an account.
+         * @description Preview an invitation's email, role, sender, organization, and optional project.
          *
-         *     Unauthenticated by necessity — the whole point is that this person cannot
-         *     sign in yet. It discloses nothing the token holder does not already have:
-         *     the address it was issued to, the organization role it grants, when it lapses,
-         *     and who sent it to which organization (the invitation email says both), and
-         *     when the invitation names a project, that project's name and the inviter's
-         *     note, nothing else about the project. It does not reveal whether the
-         *     instance has other users, or who they are.
-         *
-         *     Shares the cheap /status bucket rather than the redeem bucket: previewing
-         *     is a read, and it must not consume the quota the invitee needs to actually
-         *     redeem. Unknown, expired and used tokens all return the same 400.
+         *     Unauthenticated. Returns 400 for unknown, expired, or already-used tokens.
          */
         get: operations["preview_invitation_api_v1_auth_invitations__token__get"];
         put?: never;
@@ -127,39 +117,15 @@ export interface paths {
         put?: never;
         /**
          * Accept Invitation
-         * @description Redeem an invitation: into a new account, or into the signed-in one.
+         * @description Accept an invitation into the signed-in account (200) or a new account (201).
          *
-         *     When the invitation names a project the account is added to it at the
-         *     invitation's role, if the inviter still manages that project's members, and
-         *     ``project_path`` is that project's Home for the app to open.
-         *
-         *     Signed in (a browser session cookie): the invitation adds a membership of
-         *     its organization to THIS account, but only when the account's email is the
-         *     invitation's (case-insensitive) — else 403 and the invitation stays unused;
-         *     on a hosted instance the account must also have verified its address (403);
-         *     409 when the account is already a member. Answers 200 and leaves the
-         *     session as it is (F20 PR6).
-         *
-         *     Not signed in: the new-account path. ``password`` is required, the account
-         *     is created with the invitation's address and the new user is signed
-         *     straight in (201). Self-hosted the account counts as email-verified. Hosted
-         *     it starts unverified — the inviter was handed the raw link, so redeeming it
-         *     proves nothing about the address — and a verification link is mailed
-         *     through the operator relay after the commit (a failed send is logged; the
-         *     user can resend).
-         *     Reachable regardless of ``registration_mode`` —
-         *     an owner-issued, single-use, expiring, address-bound invitation is a
-         *     different mechanism from the instance-wide door, so a closed instance can
-         *     still onboard exactly the people its owner named.
-         *
-         *     On the register rate-limit bucket, so guessing tokens costs the same as
-         *     hammering signup.
-         *
-         *     Public demos require an already signed-in, verified account matching the
-         *     invitation. Anonymous password redemption is refused with 403, without
-         *     creating an account or sending verification mail. Acceptance grants the
-         *     member organization role and viewer access to its existing ready demos;
-         *     existing project grants are preserved. A full demo organization returns 409.
+         *     Signed in: 403 if the email differs, or is unverified on a hosted or demo
+         *     instance, and the invitation stays usable. 409 if already a member, or if a
+         *     public demo organization is full.
+         *     Signed out: works when sign-up is closed, but not on public demos (403).
+         *     ``password`` is required (422), and 409 if the email already has an account.
+         *     400 for an invalid, expired or used token. ``project_path`` is the home of the
+         *     invited project, or null if there is none the account can open.
          */
         post: operations["accept_invitation_api_v1_auth_invitations__token__accept_post"];
         delete?: never;
@@ -311,15 +277,11 @@ export interface paths {
         put?: never;
         /**
          * Register
-         * @description Self-service sign-up.
+         * @description Register a new account and sign it in (201).
          *
-         *     Self-hosted: into the default organization (the first account owns it and
-         *     is a platform admin); ``org_name`` / ``org_slug`` are ignored.
-         *
-         *     Hosted: ``org_name`` and ``org_slug`` are required and the account creates
-         *     and owns that organization. It starts unverified — the verification link
-         *     is mailed through the operator relay after the commit (a failed send is
-         *     logged; the user can resend) — so 503 up front when that relay cannot send.
+         *     Self-hosted joins the default org (first user owns it and is platform
+         *     admin). Hosted requires ``org_name`` and ``org_slug``, creates that org,
+         *     mails a verification link, and returns 503 if the mail relay cannot send.
          */
         post: operations["register_api_v1_auth_register_post"];
         delete?: never;
@@ -356,16 +318,11 @@ export interface paths {
         put?: never;
         /**
          * Confirm Email Verification
-         * @description Redeem a verification link, signed in as the account it was issued to.
+         * @description Confirm an email verification token for the signed-in browser session (204).
          *
-         *     Needs a browser session (401 without one): the link alone proves only that
-         *     someone read the mail, the session proves it is the account holder who
-         *     did. A session of a different account gets the same 400 as an unknown,
-         *     expired or used token, and the token stays usable. On success every other
-         *     session of the account is signed out, and on a hosted instance an address
-         *     listed in ``PLATFORM_ADMIN_EMAILS`` becomes a platform admin — the only
-         *     place that grant happens. On its own per-IP bucket, sized like
-         *     the login one, so guessing tokens costs what guessing passwords does.
+         *     Requires a browser session (401 without one). Returns 400 for unknown,
+         *     expired, used, or other-account tokens. Signs out all other sessions of the
+         *     account on success.
          */
         post: operations["confirm_email_verification_api_v1_auth_verify_email_confirm_post"];
         delete?: never;
@@ -385,13 +342,11 @@ export interface paths {
         put?: never;
         /**
          * Request Email Verification
-         * @description Mail the signed-in account a fresh verification link (a resend).
+         * @description Send a fresh email verification link to the signed-in user (204).
          *
-         *     A browser session only (an API key is 403). 204 without doing anything
-         *     when the address is already verified or the instance does not require
-         *     verification (self-hosted); 503 when the operator relay cannot send.
-         *     Otherwise every earlier link of the account stops working and the new one
-         *     goes out after the response (a failed send is logged).
+         *     Requires a browser session (403 for API keys). Invalidates earlier links.
+         *     No-op 204 if already verified or verification is not required; returns 503
+         *     if the operator mail relay cannot send.
          */
         post: operations["request_email_verification_api_v1_auth_verify_email_request_post"];
         delete?: never;
@@ -429,18 +384,11 @@ export interface paths {
         put?: never;
         /**
          * Test Unsaved Data Source Connection
-         * @description Test a connection before it is saved.
+         * @description Test unsaved warehouse connection settings without storing credentials.
          *
-         *     The create gate (org owner/admin, browser session) and the create body's validation,
-         *     host format included; nothing is stored and no stored secret is read.
-         *
-         *     A config Create would refuse is a 422, as it is on Create: invalid
-         *     ``connection_settings``, a missing Databricks ``http_path`` or Snowflake
-         *     ``warehouse``, an empty user name (Trino, Snowflake, Athena, and Databricks
-         *     with ``oauth_m2m`` sign-in), a Trino password over ``http``, or the
-         *     ``synthetic`` type. A valid config is always 200, with ``success`` false when
-         *     the warehouse cannot be reached or refuses the sign-in: that is the answer the
-         *     caller asked for.
+         *     Requires an org owner or admin browser session. Returns 422 for invalid
+         *     configurations (matching create validation). Valid configurations return 200
+         *     with ``success: false`` when the warehouse is unreachable or rejects login.
          */
         post: operations["test_unsaved_data_source_connection_api_v1_data_sources_test_post"];
         delete?: never;
@@ -635,12 +583,10 @@ export interface paths {
         };
         /**
          * List Orgs
-         * @description The organizations the caller belongs to, with their role in each.
+         * @description List organizations the caller belongs to, with role and status.
          *
-         *     An API key belongs to one organization and lists only that one. A
-         *     suspended organization is listed with its ``status`` (F20 PR14). A platform
-         *     admin's browser session also lists the organizations they have a live
-         *     read-only step-in to, flagged ``step_in``.
+         *     API keys return only their bound organization. Platform-admin browser
+         *     sessions also include active read-only step-ins flagged ``step_in``.
          */
         get: operations["list_orgs_api_v1_orgs_get"];
         put?: never;
@@ -804,12 +750,11 @@ export interface paths {
         head?: never;
         /**
          * Update Member Role
-         * @description Change a member's organization role (owner | admin | member).
+         * @description Change a member's organization role (``owner``, ``admin``, or ``member``).
          *
-         *     404 for an account outside the organization, 400 when it would leave the
-         *     organization without an owner, 403 when an admin tries to make or unmake an
-         *     owner. The same change, errors and ``org.member_role_update`` audit row as
-         *     ``PATCH /users/{id}``, for the organization the path names.
+         *     Requires an org owner or admin browser session. Only an owner may make or
+         *     demote an owner (403). Returns 404 for an account outside the organization and
+         *     400 when demoting the last owner.
          */
         patch: operations["update_member_role_api_v1_orgs__org__members__user_id__patch"];
         trace?: never;
@@ -825,19 +770,12 @@ export interface paths {
         put?: never;
         /**
          * Create Member Password Reset Link
-         * @description A single-use password reset link for a member, for the caller to hand over.
+         * @description Create a single-use password reset link to hand to a member (nothing is emailed).
          *
-         *     For a member who forgot their password on an instance that cannot send
-         *     email. The link is in the body and nowhere else: nothing is mailed. It is
-         *     the emailed reset's token, with its expiry, and it replaces any earlier
-         *     link of the account; the member's password keeps working until the link is
-         *     used. Audited as ``user.password_reset_link``.
-         *
-         *     404 for an account outside the organization; 403 for the caller's own
-         *     account, an owner when the caller is an admin, a member of an organization
-         *     the caller does not manage, or a platform admin when the caller is not one;
-         *     409 when the account has not verified its address. The rules are
-         *     ``password_reset_links``'s.
+         *     Requires an org owner or admin browser session. Replaces earlier links; the
+         *     current password works until the link is used. 403 for yourself, for an owner
+         *     unless you are one, for a platform admin unless you are one, and for a member of
+         *     another organization you do not manage. 404 outside the organization, 409 unverified.
          */
         post: operations["create_member_password_reset_link_api_v1_orgs__org__members__user_id__password_reset_link_post"];
         delete?: never;
@@ -917,7 +855,7 @@ export interface paths {
         };
         /**
          * Get Org Photo Limits
-         * @description The organization's photo upload limits (F20 PR11), readable by every member.
+         * @description Return this organization's photo upload size and MIME limits (any member).
          */
         get: operations["get_org_photo_limits_api_v1_orgs__org__settings_photo_limits_get"];
         put?: never;
@@ -957,7 +895,7 @@ export interface paths {
         };
         /**
          * Get Org Tracker Defaults
-         * @description The organization's Jira/Linear defaults (F20 PR12); secrets as ``*_configured``.
+         * @description Return this organization's Jira and Linear defaults (secrets as ``*_configured``).
          */
         get: operations["get_org_tracker_defaults_api_v1_orgs__org__settings_trackers_get"];
         put?: never;
@@ -1140,10 +1078,10 @@ export interface paths {
         put?: never;
         /**
          * Cancel Demo Provisioning
-         * @description Abandon this user's in-flight demo provision, if one is still seeding.
+         * @description Cancel the caller's newest demo that is still being generated, if there is one.
          *
-         *     Deliberately ungated by the kill switch: it only ever removes work. Declared
-         *     before ``/demo/{slug}/reset`` so the literal path is never shadowed.
+         *     Works even when creating demos is disabled on this instance. A demo being
+         *     reset is not cancelled.
          */
         post: operations["cancel_demo_provisioning_api_v1_projects_demo_cancel_post"];
         delete?: never;
@@ -1164,7 +1102,9 @@ export interface paths {
         post?: never;
         /**
          * Delete Demo Project
-         * @description Delete a demo and its owned data source. Creator or owner only.
+         * @description Delete a demo and its owned data source.
+         *
+         *     Only its creator or an org owner or admin may do this (403 otherwise).
          */
         delete: operations["delete_demo_project_api_v1_projects_demo__slug__delete"];
         options?: never;
@@ -1183,8 +1123,9 @@ export interface paths {
         put?: never;
         /**
          * Reset Demo Project
-         * @description Replace a demo with a fresh one under the same slug. Creator or owner only.
+         * @description Replace a demo with a fresh one under the same slug.
          *
+         *     Only its creator or an org owner or admin may do this (403 otherwise).
          *     Answers with the replacement's ``seeding`` shell (or the ready demo, when
          *     the worker was faster): poll it as after ``POST /projects/demo``.
          */
@@ -1362,13 +1303,12 @@ export interface paths {
         put?: never;
         /**
          * Test Alert Destination Draft
-         * @description Send the test message through settings that are not saved yet.
+         * @description Send a test message using unsaved alert destination settings.
          *
-         *     The destination dialog's "Send test": an unsaved destination, or an edit
-         *     in progress, where ``destination_id`` lends the stored secrets the form
-         *     left blank. Same contract as the saved destination's Test — editor-only,
-         *     always 200 with ``ok``/``error`` — and the same audit action, so "who
-         *     pressed Test" has one place to look whichever button it was.
+         *     Requires editor access. Pass ``destination_id`` to reuse stored secrets for
+         *     blank fields. A stored Jira token or webhook header value is sent only to the
+         *     host it was saved for. A failed send returns 200 with ``ok: false`` and
+         *     ``error``. Returns 404 for an unknown destination and 422 if its type differs.
          */
         post: operations["test_alert_destination_draft_api_v1_projects__slug__alert_destinations_test_post"];
         delete?: never;
@@ -1459,15 +1399,11 @@ export interface paths {
         put?: never;
         /**
          * Test Alert Destination
-         * @description Send one fixed test message through this destination's real channel.
+         * @description Send a fixed test message through a saved alert destination.
          *
-         *     Editor-only: it puts a message in somebody's Slack/Telegram/inbox and, for a
-         *     tracker destination, opens a ticket. Always 200 — a channel refusal is the
-         *     answer the caller asked for, not a server fault (see
-         *     ``AlertDestinationTestResponse``).
-         *
-         *     Recorded in the audit log rather than as an AlertDelivery, so the Delivery
-         *     log keeps meaning "an alert fired"; see ``services/alerting/alerting_test_send``.
+         *     Requires editor access. A failed send returns 200 with ``ok: false`` and
+         *     ``error``, not a 5xx. Returns 404 for an unknown destination. The test is
+         *     recorded in the audit log and does not appear among alert deliveries.
          */
         post: operations["test_alert_destination_api_v1_projects__slug__alert_destinations__destination_id__test_post"];
         delete?: never;
@@ -1504,12 +1440,10 @@ export interface paths {
         put?: never;
         /**
          * Apply Alert Inbox Bulk Action
-         * @description Apply one triage decision to a selection of incidents.
+         * @description Apply one triage action atomically to a batch of alert inbox incidents.
          *
-         *     A shortcut for N clicks on the sibling single-incident route, not a new kind
-         *     of object: the decision is copied into each incident's own state. The service
-         *     validates every id before mutating anything and commits once, so this either
-         *     applies to the whole selection or to none of it.
+         *     Requires editor access. Validates all incident IDs before updating any
+         *     state so the batch either succeeds for all items or changes nothing.
          */
         post: operations["apply_alert_inbox_bulk_action_api_v1_projects__slug__alert_inbox_bulk_actions_post"];
         delete?: never;
@@ -1527,11 +1461,7 @@ export interface paths {
         };
         /**
          * Get Alert Inbox Group
-         * @description Resolve one incident by id, ignoring the list's lookback window.
-         *
-         *     Alert messages deep-link the incident they describe, and the reader opens
-         *     them late; before this route the link landed on a page of 20 unrelated
-         *     incidents with no explanation.
+         * @description Return one alert inbox incident by id, ignoring the list lookback window.
          */
         get: operations["get_alert_inbox_group_api_v1_projects__slug__alert_inbox__correlation_group_id__get"];
         put?: never;
@@ -1570,12 +1500,12 @@ export interface paths {
         put?: never;
         /**
          * Notify Alert Inbox Owners
-         * @description Email the owners of this incident's event type / metric once, now (F07, #260).
+         * @description Email owners of this incident's event type or metric once.
          *
-         *     Answers with one row per owner tried; a ``skipped`` or ``failed`` owner is
-         *     part of the answer, not an error. No owners is an empty list. An owner
-         *     emailed about this incident in the last 10 minutes is ``skipped`` ("notified
-         *     N minutes ago"); at most 20 owners are contacted per request.
+         *     Requires editor access. Returns one entry per owner, at most 20, or an empty
+         *     list when there are no owners. ``skipped`` and ``failed`` owners are entries,
+         *     not errors. An owner already emailed this way about this incident in the last
+         *     10 minutes is skipped.
          */
         post: operations["notify_alert_inbox_owners_api_v1_projects__slug__alert_inbox__correlation_group_id__notify_owners_post"];
         delete?: never;
@@ -1675,16 +1605,12 @@ export interface paths {
         };
         /**
          * Get Active Signals
-         * @description Cacheable no-args variant. For filtering by a large event-id list
-         *     (>>a few), prefer ``POST /anomalies/signals/query`` — GET's query-string
-         *     overflow is real once you cross ~50 ids (proxy/browser limits).
+         * @description List active anomaly signals for a project.
          *
-         *     ``expanded=true`` (the AnomaliesPage view) also surfaces per-event scopes
-         *     and keeps each incident's child rows, tagged ``incident_child`` rather than
-         *     collapsed into the parent project_total signal.
-         *
-         *     ``needs_verdict=true`` keeps only signals with no verdict that nothing
-         *     hides — the Anomalies page's default filter (F01, #254).
+         *     ``expanded=true`` adds per-event scopes and keeps each incident's child rows, marked
+         *     ``incident_child``. ``needs_verdict=true`` keeps only signals large enough to matter
+         *     that have no verdict and are not hidden. For more than about 50 ``event_id`` values use
+         *     ``POST /anomalies/signals/query``, which takes neither of these two options.
          */
         get: operations["get_active_signals_api_v1_projects__slug__anomalies_signals_get"];
         put?: never;
@@ -1781,10 +1707,9 @@ export interface paths {
         };
         /**
          * Get Anomaly Attribution
-         * @description Why did it change, for one anomaly (F02, #255): the contribution
-         *     breakdown and release context stored when it was detected, for lazy loading
-         *     (a chart marker other than the latest signal). 404 when the anomaly is not
-         *     this project's.
+         * @description Return stored breakdown attribution and release context for one anomaly.
+         *
+         *     Returns 404 if the anomaly does not belong to this project.
          */
         get: operations["get_anomaly_attribution_api_v1_projects__slug__anomalies__anomaly_id__attribution_get"];
         put?: never;
@@ -1824,12 +1749,12 @@ export interface paths {
         put?: never;
         /**
          * Start Anomaly Settings Dry Run
-         * @description Score the last 1, 2 or 4 weeks under the saved and a draft setting; saves nothing.
+         * @description Queue an anomaly-settings dry run over 1, 2, or 4 weeks without saving (202).
          *
-         *     202 and the job to poll. 422 when detection is off, the project has no scan
-         *     with an interval, the draft equals the saved settings (with overrides
-         *     applied) or a real save would refuse it. 409, with the running job's id in
-         *     ``detail.job_id``, while the project already has a preview pending or running.
+         *     Requires editor access. Returns 422 if detection is off, no scan has an
+         *     interval, the draft is invalid, or the draft equals the saved settings and
+         *     ``ignore_overrides`` is false. Returns 409, with the job's id in
+         *     ``detail.job_id``, while this project has a dry run pending or running.
          */
         post: operations["start_anomaly_settings_dry_run_api_v1_projects__slug__anomaly_settings_dry_runs_post"];
         delete?: never;
@@ -1901,7 +1826,7 @@ export interface paths {
         };
         /**
          * List Holiday Countries
-         * @description ISO 3166-1 alpha-2 codes ``holiday_country`` accepts (F18).
+         * @description List ISO 3166-1 alpha-2 country codes accepted by ``holiday_country``.
          */
         get: operations["list_holiday_countries_api_v1_projects__slug__anomaly_settings_holiday_countries_get"];
         put?: never;
@@ -1979,8 +1904,7 @@ export interface paths {
         };
         /**
          * List Project Audit Actions
-         * @description Every action the log records, grouped for the filter; see audit_actions.
-         *     A project's entries carry the ``project`` group's actions.
+         * @description Return the grouped catalog of audit actions (project entries use the ``project`` group).
          */
         get: operations["list_project_audit_actions_api_v1_projects__slug__audit_actions_get"];
         put?: never;
@@ -2027,13 +1951,11 @@ export interface paths {
         head?: never;
         /**
          * Update Project Branch Settings
-         * @description Owner-only: min_approvals/block_self_approval govern what editors may
-         *     merge, so editors must not be able to loosen the policy on themselves.
+         * @description Update the branch review policy (org owner or admin, browser session).
          *
-         *     This protects the merge POLICY, not the plan: editors can still manage
-         *     event-type owners and write ``main`` directly, so the owner-approval gate
-         *     is a branch-review convention rather than an access control
-         *     .
+         *     Editors cannot change it, because it limits what they may merge. It covers
+         *     merges only: it does not stop an editor from editing ``main`` directly or
+         *     managing event-type owners.
          */
         patch: operations["update_project_branch_settings_api_v1_projects__slug__branch_settings_patch"];
         trace?: never;
@@ -2047,14 +1969,11 @@ export interface paths {
         };
         /**
          * List Branches
-         * @description List a project's branches.
+         * @description List a project's plan branches.
          *
-         *     ``include_diff_counts`` fills ``ahead`` / ``behind_base`` for each open
-         *     feature branch (draft, ready_for_review, changes_requested, approved) from a
-         *     single shared main snapshot, so a branches list does not need one
-         *     ``/branches/{id}/diff`` call per row. Merged and closed branches keep both
-         *     null, like main. It is opt-in because it costs one plan snapshot per open
-         *     branch plus one for main; leave it off when you only need the branch rows.
+         *     Set ``include_diff_counts=true`` to populate ``ahead`` and ``behind_base``
+         *     for open feature branches in one pass (null on main, merged, and closed
+         *     branches). Leave off when you only need branch metadata.
          */
         get: operations["list_branches_api_v1_projects__slug__branches_get"];
         put?: never;
@@ -2182,11 +2101,10 @@ export interface paths {
         };
         /**
          * List Branch Implementation Tickets
-         * @description Read-only: tickets are opened by the merge worker, never by a client.
+         * @description List implementation tickets opened for a plan branch (read-only).
          *
-         *     Auth matches the other branch reads — any authenticated project reader, via
-         *     the router-level ``get_current_user`` dependency; no editor gate, because
-         *     nothing here mutates.
+         *     Available to any project member. Tickets are created automatically when a
+         *     branch merges, never directly by clients.
          */
         get: operations["list_branch_implementation_tickets_api_v1_projects__slug__branches__branch_id__implementation_tickets_get"];
         put?: never;
@@ -2373,22 +2291,18 @@ export interface paths {
         put?: never;
         /**
          * Transfer Branch Changes
-         * @description Move or copy rows of this branch's diff onto another open branch.
+         * @description Move or copy rows of this branch's diff onto another open branch (editor required).
          *
-         *     ``move`` applies them on the target and undoes them here; ``copy`` only
-         *     applies them. What a row needs comes along (``carried``, with
-         *     ``needed_by``); a row the target already says is ``skipped``.
-         *     ``dry_run`` makes every write and rolls it back; with it,
-         *     ``target_branch_id`` may be null to preview against a branch cut from main
-         *     now. Refusals write nothing: 400 for a housekeeping row, main, the branch
-         *     itself as target, or a deleted event type, field or meta field
-         *     (``removed_not_transferable``); 422 for a null target without ``dry_run``
-         *     (request validation); 409 for a merged or closed target, a move off a
-         *     merged or closed branch (a copy off a closed one is allowed),
-         *     ``transfer_base_mismatch`` (cut from different main content; the message
-         *     names the branch to update), ``transfer_conflicts`` (every refused row at
-         *     once), ``transfer_constraint_violation`` and ``transfer_retry`` (a
-         *     concurrent write aborted the transaction; worth one more try).
+         *     ``move`` applies them on the target and undoes them here. ``copy`` only applies them.
+         *     ``carried`` lists rows a selected row needs. ``skipped`` lists rows the target already has.
+         *     ``dry_run`` rolls every write back. Only then may ``target_branch_id`` be null, which
+         *     previews against a branch cut from main now (422 otherwise).
+         *     Refusals write nothing. 400: a housekeeping row, main on either side, the branch itself
+         *     as target, or ``removed_not_transferable`` (a deleted event type, field or meta field).
+         *     409: a merged or closed target, a merged source, a move off a closed source (a copy is
+         *     allowed), ``transfer_base_mismatch`` (the message names the branch to update from main),
+         *     ``transfer_conflicts``, ``transfer_constraint_violation``, or ``transfer_retry``
+         *     (a concurrent write aborted the transaction, so try once more).
          */
         post: operations["transfer_branch_changes_api_v1_projects__slug__branches__branch_id__transfer_post"];
         delete?: never;
@@ -2433,17 +2347,15 @@ export interface paths {
         put?: never;
         /**
          * Update From Main
-         * @description Three-way merge main INTO the branch; the branch's base becomes main.
+         * @description Three-way merge main into this branch and make main its new base (editor required).
          *
-         *     Every field both sides changed needs a choice — ``ours`` takes main's
-         *     value, ``theirs`` keeps the branch's — given inline in ``resolutions`` or
-         *     saved earlier through ``/resolutions`` (stored choices count only when
-         *     ``expected_main_hash`` is sent). Refusals, all 409 and all writing
-         *     nothing: ``unresolved_conflicts`` (with the full ``conflicts`` list),
-         *     ``update_blocked`` (the preview's ``blockers``), ``main_moved``,
-         *     ``incomplete_base_snapshot``, ``update_constraint_violation``, and a merged
-         *     or closed branch. A branch already level with main answers 200
-         *     with ``updated: false``.
+         *     Every field both sides changed needs a choice in ``resolutions``: ``ours`` takes
+         *     main's value, ``theirs`` keeps the branch's. Choices saved earlier count only when
+         *     ``expected_main_hash`` is sent.
+         *     A branch already level with main answers 200 with ``updated: false``.
+         *     Refusals write nothing. 409: ``unresolved_conflicts``, ``update_blocked``,
+         *     ``main_moved``, ``incomplete_base_snapshot``, ``update_constraint_violation``, or a
+         *     merged or closed branch. 400: the main branch. 422: a choice for an unknown field.
          */
         post: operations["update_from_main_api_v1_projects__slug__branches__branch_id__update_from_main_post"];
         delete?: never;
@@ -2494,14 +2406,14 @@ export interface paths {
         put?: never;
         /**
          * Upload Check Run
-         * @description Record one ``tripl check`` run of a repository directory.
+         * @description Record a ``tripl check`` run for a repository directory (up to 5000 calls).
          *
-         *     A run whose ``ref`` is its ``default_branch`` becomes the current run of
-         *     its repository and ``check_root``: its calls replace the previous
-         *     default-branch run's as what "used in code" shows. A default-branch run
-         *     older than the current one (by ``pipeline_created_at`` when both carry it,
-         *     else by ``committed_at``) goes to the history only, and so does any other
-         *     run, kept as a summary. At most 5000 calls per run.
+         *     Requires editor access or a project-bound ``check_upload`` API key. A run whose ``ref``
+         *     is its ``default_branch`` replaces the calls shown as "used in code" for its repository
+         *     and ``check_root``, unless it is older than the current run. Age is compared by
+         *     ``pipeline_created_at`` when both runs have it, else by ``committed_at``. If neither can
+         *     be compared, the later upload wins. Older runs, merge request runs and runs of other
+         *     branches are kept as summaries only.
          */
         post: operations["upload_check_run_api_v1_projects__slug__check_runs_post"];
         delete?: never;
@@ -2543,8 +2455,9 @@ export interface paths {
         put?: never;
         /**
          * Reset Anomalies
-         * @description Owner-only: clear every anomaly (+ breakdown) in the project's period.
+         * @description Clear the project's anomalies and breakdown anomalies in the period.
          *
+         *     Requires an org owner or admin browser session.
          *     Destructive and irreversible. Derived monitoring signals disappear with the
          *     anomalies they are computed from. ``dry_run`` only counts.
          */
@@ -2566,8 +2479,9 @@ export interface paths {
         put?: never;
         /**
          * Reset Drifts
-         * @description Owner-only: clear every schema + distribution drift in the project's period.
+         * @description Clear the project's schema and distribution drifts in the period.
          *
+         *     Requires an org owner or admin browser session.
          *     Destructive and irreversible. ``dry_run`` only counts.
          */
         post: operations["reset_drifts_api_v1_projects__slug__danger_reset_drifts_post"];
@@ -2588,19 +2502,12 @@ export interface paths {
         put?: never;
         /**
          * Retire Unused Variables
-         * @description Owner-only: drop the variables a scan minted that nothing refers to.
+         * @description Retire unused scan-created properties on one branch (org owner or admin, browser session).
          *
-         *     A scan creates a variable for every placeholder it discovers and has never
-         *     retired one, so a project whose warehouse holds a JSON column keyed by
-         *     user-typed text accumulates a row per key forever. This deletes
-         *     only rows that a scan created, no human has edited, no event field value
-         *     names, and that carry no observed context, drift or override — see
-         *     ``core.variable_retirement`` for why "no observed context" alone is not
-         *     enough to be safe.
-         *
-         *     ``dry_run`` defaults to true, so the first call is always a preview. It
-         *     returns the same counts the real pass would, broken down by why each
-         *     surviving row was kept.
+         *     ``mode`` ``delete`` removes them. ``exclude`` keeps them but hides them from
+         *     scans, so the next scan does not create them again. A property is kept when a
+         *     person edited it, an event field or meta value uses it, or it has observed
+         *     values, drifts or overrides. ``dry_run`` defaults to true and only counts.
          */
         post: operations["retire_unused_variables_api_v1_projects__slug__danger_retire_unused_variables_post"];
         delete?: never;
@@ -2857,12 +2764,11 @@ export interface paths {
         };
         /**
          * Doc Link Suggestions
-         * @description The note editor's link and @mention picker.
+         * @description Return link and ``@mention`` autocomplete candidates visible to the caller.
          *
-         *     Candidates the caller may link to: notes they can see, members of the
-         *     project's organization, and the project's plan entities, alert rules,
-         *     branches, scans and data sources. ``insert`` is the reference text to put
-         *     in the note. Rate-limited per user (``doc_link_suggestions_rate_limiter``).
+         *     Includes visible notes, org members, plan entities, alert rules, branches,
+         *     scans, and data sources. Rate-limited per signed-in user (429 with
+         *     ``Retry-After``).
          */
         get: operations["doc_link_suggestions_api_v1_projects__slug__docs_link_suggestions_get"];
         put?: never;
@@ -2993,12 +2899,13 @@ export interface paths {
         put: operations["write_doc_translation_api_v1_projects__slug__docs_translations_put"];
         /**
          * Translate Doc
-         * @description Translate the note with the organization's AI model, once; the text is stored.
+         * @description Queue an AI translation of a note using the organization's model (202).
          *
-         *     ``language`` is a code or a name ("German", "немецкий"). The run happens in
-         *     the background: the answer is ``pending``, and the note's ``translations``
-         *     say when it is ``ready`` or ``failed``. A translation someone has edited is
-         *     only replaced with ``overwrite`` (409 ``translation_edited`` otherwise).
+         *     Requires editor access. ``language`` is a code or a name. The answer is normally
+         *     ``pending``, and the note's ``translations`` later say ``ready`` or ``failed``.
+         *     Returns 409 with code ``translation_edited`` when a person edited the translation and
+         *     ``overwrite`` is not set. Also 409, without that code, when AI is off or this
+         *     translation is already running.
          */
         post: operations["translate_doc_api_v1_projects__slug__docs_translations_post"];
         /** Delete Doc Translation */
@@ -3597,11 +3504,7 @@ export interface paths {
         put?: never;
         /**
          * Apply Event Comment Action
-         * @description Resolve, snooze or reopen one thread.
-         *
-         *     An ``/actions`` sub-resource, not a PATCH on the comment: the body names an
-         *     intent and the service decides which of the five resolution columns move —
-         *     the shape every other resolvable thing here already uses.
+         * @description Resolve, snooze, or reopen an event comment thread. Requires editor access.
          */
         post: operations["apply_event_comment_action_api_v1_projects__slug__events__event_id__comments__comment_id__actions_post"];
         delete?: never;
@@ -3656,10 +3559,10 @@ export interface paths {
         };
         /**
          * List Event Implementation Tickets
-         * @description The tickets that named this event, across every branch that merged.
+         * @description List implementation tickets that referenced this event across merged branches.
          *
-         *     Shows history; it does not replace the editable meta field. Rows only exist
-         *     where the Jira integration is enabled and a branch has merged.
+         *     Read-only history (populated when an issue-tracker integration is enabled
+         *     and branches merge); does not replace editable meta fields.
          */
         get: operations["list_event_implementation_tickets_api_v1_projects__slug__events__event_id__implementation_tickets_get"];
         put?: never;
@@ -3856,13 +3759,10 @@ export interface paths {
         };
         /**
          * Download Event Photo
-         * @description Stream the photo bytes through the API.
+         * @description Stream an event photo's raw bytes (200) or return 204 for Figma links.
          *
-         *     The serving path for every photo on the local backend, the default, whose
-         *     files are not reachable from the browser. On GCS a photo's `url` field is
-         *     a signed or public URL the browser fetches directly; when that URL cannot
-         *     be made, for instance with credentials that cannot sign, the `url` field
-         *     points here instead.
+         *     Used for local storage and as a fallback when direct GCS URLs cannot be
+         *     signed. Requires project membership.
          */
         get: operations["download_event_photo_api_v1_projects__slug__events__event_id__photos__photo_id__file_get"];
         put?: never;
@@ -3882,8 +3782,9 @@ export interface paths {
         };
         /**
          * List Event Properties
-         * @description The event's property list (F23). Edit an entry through
-         *     ``PUT /properties/{variable_id}/event-overrides/{event_id}``.
+         * @description List properties attached to an event.
+         *
+         *     Edit per-event overrides via ``PUT /properties/{variable_id}/event-overrides/{event_id}``.
          */
         get: operations["list_event_properties_api_v1_projects__slug__events__event_id__properties_get"];
         put?: never;
@@ -4217,15 +4118,11 @@ export interface paths {
         put?: never;
         /**
          * Preview Fact Operand
-         * @description Stateless dry-run of ONE fact operand's row filter (editor-gated).
+         * @description Dry-run one fact operand's filters without persisting anything (editor required).
          *
-         *     The body is the operand a save would send. Its filters are compiled by the
-         *     worker's own resolver for the fact table's data-source dialect and the
-         *     resulting query is executed with a 1-row cap over a bounded recent window;
-         *     nothing is persisted. Expected user mistakes — an unknown named filter, SQL
-         *     the warehouse rejects, a measure column the filtered query does not project —
-         *     return 200 with ``error`` set so the filter editor can render them inline.
-         *     An unknown project or fact table is a 404.
+         *     Compiles filters for the fact table's dialect and executes a 1-row check
+         *     over a recent window. Returns 200 with ``error`` set on filter/SQL errors,
+         *     and 404 for an unknown project or fact table.
          */
         post: operations["preview_fact_operand_api_v1_projects__slug__metrics_fact_preview_post"];
         delete?: never;
@@ -4245,15 +4142,11 @@ export interface paths {
         put?: never;
         /**
          * Preview Metric Sql
-         * @description Stateless dry-run of a sql-kind metric SELECT (editor-gated).
+         * @description Dry-run a SQL metric query without persisting anything (editor required).
          *
-         *     Validates the SQL with the same safety gate the worker uses and executes it
-         *     against the data source over the last 50 buckets of the requested interval
-         *     (hard-capped at 200 rows); nothing is persisted. Expected user mistakes —
-         *     bad SQL, missing time/value columns, warehouse errors — return 200 with
-         *     ``error`` set so the editor can render them inline. A data source this
-         *     project may not use is a 404, whether the id is unknown or belongs to
-         *     another project — the same status and sentence the fact-table doors answer.
+         *     Runs up to the last 50 buckets (hard-capped at 200 rows) under read-only SQL
+         *     validation. Returns 200 with ``error`` set for query or warehouse errors,
+         *     and 404 if the data source is unknown or belongs to another project.
          */
         post: operations["preview_metric_sql_api_v1_projects__slug__metrics_preview_post"];
         delete?: never;
@@ -4290,15 +4183,13 @@ export interface paths {
         put?: never;
         /**
          * Preview Metric Series
-         * @description Stateless dry-run of a fact or event-composition metric's series (editor-gated).
+         * @description Dry-run a fact or event-composition metric series without persisting (editor required).
          *
-         *     The body is the definition a save would send. A fact metric is aggregated by
-         *     the collector's own code over its last closed buckets (up to 50, capped at
-         *     a month of wall clock); an event
-         *     composition is composed from already-collected event counts on its newest
-         *     scan grid. Nothing is persisted. Expected mistakes and warehouse errors
-         *     return 200 with ``error`` set; an unknown fact table or data source is a
-         *     404, an event outside the project a 422.
+         *     A fact metric aggregates its last closed buckets: up to 50 within 31 days, but at
+         *     least 8 on a coarse interval. An event composition uses already collected event counts
+         *     and queries the warehouse only for a distinct-user denominator.
+         *     Returns 200 with ``error`` set on query errors, 404 for an unknown fact table or data
+         *     source, and 422 for an event or event type outside the project.
          */
         post: operations["preview_metric_series_api_v1_projects__slug__metrics_series_preview_post"];
         delete?: never;
@@ -4371,13 +4262,13 @@ export interface paths {
         put?: never;
         /**
          * Collect Metric Now
-         * @description Trigger an immediate backfill collection from one metric (editor-gated).
+         * @description Queue an immediate metric backfill collection (202; editor required).
          *
-         *     SQL/event-composition metrics dispatch alone. A fact metric refreshes every
-         *     fact table reachable through its operands and recalculates all active fact
-         *     metrics using those tables in shared batches (the clicked metric is included
-         *     even when draft). Returns 202 once queued; warehouse queries run in workers.
-         *     Unknown metric -> 404.
+         *     SQL and event-composition metrics collect alone. A fact metric, even a draft, also
+         *     collects the active fact metrics linked to it through shared fact tables, directly or
+         *     through another metric, up to 25 metrics in all. Returns 404 if unknown, 400 if a fact
+         *     or SQL metric has no interval, 409 if a collection is already running or being
+         *     dispatched, and 503 if the job could not be queued.
          */
         post: operations["collect_metric_now_api_v1_projects__slug__metrics__metric_id__collect_post"];
         delete?: never;
@@ -4571,12 +4462,10 @@ export interface paths {
         };
         /**
          * Export Plan
-         * @description The plan of main (or ``?branch=``) as a schema bundle or a codegen model.
+         * @description Export main (or ``?branch=``) deterministically as JSON Schema or codegen model.
          *
-         *     Deterministic: the same plan exports byte-identical, with the plan
-         *     revision, the branch and a content hash. Changes nothing. With
-         *     ``merge_with_main``, ``merged_with_main`` says whether the branch was
-         *     merged with main, why not, and which fields both sides changed.
+         *     Read-only; includes plan revision, branch, and content hash. With
+         *     ``merge_with_main=true``, reports merge status and conflicting fields.
          */
         get: operations["export_plan_api_v1_projects__slug__plan_export_get"];
         put?: never;
@@ -4632,13 +4521,11 @@ export interface paths {
         put?: never;
         /**
          * Validate Plan
-         * @description One verdict per tracking call: known event, allowed values, contracts.
+         * @description Validate up to 5000 tracking calls against the plan, a branch, or a revision.
          *
-         *     Up to 5000 items per request. A ``null`` field value means "set at runtime"
-         *     and is never an error. Changes nothing. ``plan`` in the answer names the
-         *     revision that judged the calls, or is empty for the live plan; with
-         *     ``merge_with_main``, ``plan.merged_with_main`` says whether the branch was
-         *     merged with main, why not, and which fields both sides changed.
+         *     Read-only; ``null`` field values represent runtime values and are not errors.
+         *     Returns 400 if ``revision`` is combined with ``branch`` or
+         *     ``merge_with_main``.
          */
         post: operations["validate_plan_api_v1_projects__slug__plan_validate_post"];
         delete?: never;
@@ -4674,10 +4561,9 @@ export interface paths {
         };
         /**
          * List Planned Window Suggestions
-         * @description Recurring windows the project's ``expected`` verdicts point at (#271).
+         * @description Suggest recurring planned-event windows from ``expected`` signal verdicts.
          *
-         *     Accepting one is creating its ``windows`` as planned events; it then drops
-         *     out of this list.
+         *     Creating the suggested windows as planned events removes them from this list.
          */
         get: operations["list_planned_window_suggestions_api_v1_projects__slug__planned_events_suggestions_get"];
         put?: never;
@@ -4801,7 +4687,7 @@ export interface paths {
         };
         /**
          * List Property Drifts
-         * @description New, missing-required and type-changed properties a scan saw (F23).
+         * @description List new, missing-required, and type-changed property drifts detected by scans.
          */
         get: operations["list_property_drifts_api_v1_projects__slug__properties_property_drifts_get"];
         put?: never;
@@ -4875,8 +4761,7 @@ export interface paths {
         put?: never;
         /**
          * Bulk Upsert Event Overrides
-         * @description Add the property to many events' lists, or apply one patch to each entry:
-         *     the single PUT's semantics, all or nothing (F23.8).
+         * @description Attach or update this property across multiple events atomically (editor required).
          */
         post: operations["bulk_upsert_event_overrides_api_v1_projects__slug__properties__variable_id__event_overrides_bulk_post"];
         delete?: never;
@@ -4896,8 +4781,9 @@ export interface paths {
         put?: never;
         /**
          * Bulk Delete Event Overrides
-         * @description Take the property off many events' lists (F23.8). Events that do not
-         *     carry it are skipped, and the audit row names only the entries removed.
+         * @description Remove this property from multiple events (editor required).
+         *
+         *     Events that do not carry the property are skipped.
          */
         post: operations["bulk_delete_event_overrides_api_v1_projects__slug__properties__variable_id__event_overrides_bulk_delete_post"];
         delete?: never;
@@ -4933,8 +4819,7 @@ export interface paths {
         };
         /**
          * List Property Events
-         * @description The events whose property list carries this property, with each entry's
-         *     required flag, override and last measured presence (F23.8).
+         * @description List events carrying this property, with required flag, override, and presence.
          */
         get: operations["list_property_events_api_v1_projects__slug__properties__variable_id__events_get"];
         put?: never;
@@ -4958,11 +4843,10 @@ export interface paths {
         post?: never;
         /**
          * Clear Property Values
-         * @description Drop the variable's observed contexts and keep the variable.
+         * @description Clear observed value contexts for a property while keeping its definition.
          *
-         *     Deleting the variable was the only reset available and it takes the
-         *     description, documented values, bindings, overrides and drift triage with
-         *     it — none of which a scan rebuilds.
+         *     Requires editor access. Pass ``context_id`` to remove a single observed
+         *     context instead of all of them.
          */
         delete: operations["clear_property_values_api_v1_projects__slug__properties__variable_id__values_delete"];
         options?: never;
@@ -5521,11 +5405,10 @@ export interface paths {
         };
         /**
          * List Scan Jobs
-         * @description Newest jobs first, capped.
+         * @description List scan jobs for a scan config, newest first.
          *
-         *     This was uncapped, and the Scans tab fans it out over every scan config on a
-         *     10-second poll: production configs hold 1,366-1,551 jobs each, so an open tab
-         *     pulled roughly 4,400 rows every 10 seconds and rendered them unvirtualized.
+         *     Capped (default 50, max 200) because the Scans tab polls this for every scan
+         *     config, and a config's full job history can be long.
          */
         get: operations["list_scan_jobs_api_v1_projects__slug__scans__scan_id__jobs_get"];
         put?: never;
@@ -5672,12 +5555,12 @@ export interface paths {
         put?: never;
         /**
          * Notify Signal Owners
-         * @description Email the owners of a signal's event type / metric once, now (F07, #260).
+         * @description Email the owners of a signal's event type or metric now (editor required).
          *
-         *     The "Notify owners" action for a signal no rule routed to an incident. One
-         *     row per owner tried; no owners is an empty list; an unknown signal is 404.
-         *     An owner emailed about this signal in the last 10 minutes is ``skipped``
-         *     ("notified N minutes ago"); at most 20 owners are contacted per request.
+         *     Meant for a signal that no alert rule routed to an incident. Returns one status entry
+         *     per owner, up to 20, or an empty list when there are no owners. An owner already
+         *     emailed about this signal in the last 10 minutes is ``skipped``.
+         *     Returns 404 for an unknown signal.
          */
         post: operations["notify_signal_owners_api_v1_projects__slug__signals_notify_owners_post"];
         delete?: never;
@@ -5843,8 +5726,10 @@ export interface paths {
         head?: never;
         /**
          * Update Project Tracker Config
-         * @description Owner-only: the tracker config stores an API token and drives outbound
-         *     ticket creation, so editors must not be able to point it at their own Jira.
+         * @description Update the project's issue-tracker settings (org owner or admin, browser session).
+         *
+         *     Editors cannot change them, because they hold an API token and decide where
+         *     tickets are filed.
          */
         patch: operations["update_project_tracker_config_api_v1_projects__slug__tracker_config_patch"];
         trace?: never;
@@ -5902,12 +5787,11 @@ export interface paths {
         };
         /**
          * Get Row Limit Defaults
-         * @description The instance row caps a scan falls back to, readable by every signed-in user.
+         * @description Return default scan and metric row caps for any signed-in user.
          *
-         *     Admin-only would hide the real numbers from the editors who fill in a scan's
-         *     Limits. Two integers, nothing about the connection.
-         *
-         *     The caller's organization's caps; ``/orgs/{org}/settings/row-limits`` names one explicitly.
+         *     Answers for the caller's organization, or with the instance defaults when no
+         *     single active organization can be chosen, for example when there are several.
+         *     Use ``/orgs/{org}/settings/row-limits`` to query a specific organization.
          */
         get: operations["get_row_limit_defaults_api_v1_settings_row_limits_get"];
         put?: never;
@@ -5957,32 +5841,13 @@ export interface paths {
         put?: never;
         /**
          * Create Invitation
-         * @description Invite one person into the request's organization, at an organization role.
+         * @description Invite a person into the organization (org owner or admin, browser session).
          *
-         *     ``OwnerUserDep`` is org owner/admin-only AND rejects API keys of any scope, so
-         *     minting an account always requires an interactive session — an automation
-         *     token can never conjure a new identity. Inviting at ``owner`` takes an
-         *     owner: an admin cannot mint an account more privileged than their own.
-         *
-         *     The redeem link is returned in the body, not merely emailed: SMTP is
-         *     optional and unconfigured on many instances, so a body-only path is the one
-         *     that always works. It appears here and nowhere else. When the operator has
-         *     SMTP configured the link is also mailed, through the operator's relay (never
-         *     an organization's), after the response.
-         *
-         *     On a public demo the link is the only delivery: no mail is prepared or
-         *     sent. Only the member organization role is allowed, with at most ten
-         *     members plus unexpired pending invitations (409 when full), and ten mints
-         *     per rolling hour per organization and inviter (429 when exhausted).
-         *
-         *     With ``project_id`` the invitee also starts in that project of the
-         *     organization at ``project_role`` (``viewer`` by default), which takes a
-         *     caller who may manage that project's members, at a role not above their
-         *     own there (403); a project of another organization is 404. ``note`` is a
-         *     short plain-text note shown on the invite page and in the email.
-         *
-         *     The invitation belongs to the organization the request acts in: the one an
-         *     ``/orgs/{org}/users/invitations`` URL names, else the legacy default.
+         *     Only an owner may invite an ``owner`` (403). ``accept_path`` is returned only
+         *     here, and is also emailed when the instance can send mail. ``project_id`` needs
+         *     the right to manage that project's members, at a role up to your own (403, or
+         *     404 if unknown). 409 if already a member. Public demos send no mail, refuse other
+         *     roles, projects and notes (403), and limit places (409) and hourly invitations (429).
          */
         post: operations["create_invitation_api_v1_users_invitations_post"];
         delete?: never;
@@ -6026,13 +5891,12 @@ export interface paths {
         head?: never;
         /**
          * Update User Role
-         * @description Change a member's ORGANIZATION role (owner | admin | member).
+         * @description Change a member's organization role (``owner``, ``admin``, or ``member``).
          *
-         *     404 for an account outside the organization, 400 when it would leave the
-         *     organization without an owner, 403 when an admin tries to make or unmake an
-         *     owner. The member stays signed in; the new role applies from their next
-         *     request. The same change, errors and ``org.member_role_update`` audit row
-         *     as ``PATCH /orgs/{org}/members/{id}``.
+         *     Requires an org owner or admin browser session. Only an owner may make or
+         *     demote an owner (403). Returns 404 for an account outside the organization and
+         *     400 when demoting the last owner. The new role applies from the member's next
+         *     request, and the member stays signed in.
          */
         patch: operations["update_user_role_api_v1_users__user_id__patch"];
         trace?: never;
@@ -6051,7 +5915,7 @@ export interface components {
         };
         /**
          * ActiveStepInOut
-         * @description A platform admin's live read-only step-in (F20 PR14), for the UI banner.
+         * @description Active read-only platform-admin step-in session.
          */
         ActiveStepInOut: {
             /**
@@ -6538,25 +6402,11 @@ export interface components {
         };
         /**
          * AlertDestinationDraftTestRequest
-         * @description A destination's settings as the dialog holds them, to test before saving.
+         * @description Draft destination settings to test before saving.
          *
-         *     Setting up Slack used to take Create, close, find the card, then Test — and
-         *     a wrong webhook was a stored destination by the time anyone learned it.
-         *
-         *     ``destination_id`` names the saved destination an EDIT dialog is open on.
-         *     The dialog never holds that row's secrets (they are write-only), so a
-         *     secret left blank here means "the one on file", exactly as the PATCH reads
-         *     it; every other field is taken as sent. Without it this is an unsaved
-         *     destination and nothing is borrowed from anywhere.
-         *
-         *     Deliberately lenient about what is MISSING: a half-filled form is the
-         *     normal state of a draft, and the answer to testing one is the same
-         *     ``ok: false`` / ``config`` result a stored destination with a bad value gets
-         *     — not a 422 the dialog would render as "the request was wrong". What is
-         *     checked here is only what a send must never carry at all: header names and
-         *     values that could inject, and ids that could reach another endpoint's path.
-         *     Fields the form sends that a test does not use (``enabled``, the cadence,
-         *     the subject template) are ignored.
+         *     Pass ``destination_id`` when editing so blank write-only secrets fall back
+         *     to stored values. Missing fields return ``ok: false`` (``config``) instead
+         *     of 422, while unsafe headers and identifiers are rejected.
          */
         AlertDestinationDraftTestRequest: {
             /** Bot Token */
@@ -6712,13 +6562,10 @@ export interface components {
         };
         /**
          * AlertDestinationTestResponse
-         * @description Result of a manual test send — did this destination reach its channel?
+         * @description Result of a manual test send against an alert destination.
          *
-         *     A channel refusal is an ANSWER, not a server fault: a revoked Telegram token
-         *     and a healthy one look identical in the destination form, and
-         *     the whole point of the probe is to tell them apart. So the route returns 200
-         *     with ``ok=False`` and the channel's own message rather than a 5xx the UI would
-         *     render as "something went wrong on our side".
+         *     Channel failures return HTTP 200 with ``ok: false`` and the error details so
+         *     callers can distinguish channel rejections from server faults.
          */
         AlertDestinationTestResponse: {
             /** Error */
@@ -6811,14 +6658,11 @@ export interface components {
         };
         /**
          * AlertInboxActionResponse
-         * @description What the action DID, not only what the group looks like afterwards.
+         * @description Result of an inbox action, including the updated incident and tuning count.
          *
-         *     ``false_positive`` writes no scope override for scope types the ratchet does
-         *     not tune — release regressions among them — so the button promised a
-         *     detection change it never made, on 10 of 57 production groups.
-         *     The count is reported so the UI can say "tightened 2 scopes" or "no scopes
-         *     tightened"; it must NOT be guessed client-side from ``scope_type``, which is
-         *     only the newest item's.
+         *     ``overrides_written`` is the number of scopes whose detection a ``false_positive``
+         *     action tightened. ``0`` means none of the incident's scopes can be tuned. It is
+         *     ``null`` for every other action, which never changes detection.
          */
         AlertInboxActionResponse: {
             group: components["schemas"]["AlertInboxGroupResponse"];
@@ -6827,22 +6671,11 @@ export interface components {
         };
         /**
          * AlertInboxBulkActionRequest
-         * @description One triage decision applied to several incidents at once.
+         * @description Apply one triage decision to multiple inbox incidents at once.
          *
-         *     A TRIAGE SHORTCUT, not an incident record. There is no group-of-groups
-         *     object, no new table and no migration behind this body: whatever it says is
-         *     COPIED into each selected incident's own correlation state, so afterwards
-         *     every selected row carries the same note, the same ``acted_at`` and the same
-         *     ``acted_by`` and is indistinguishable from N single-incident clicks.
-         *
-         *     A persistent supergroup was costed and rejected:
-         *     ``_release_incident_decisions`` runs inside the per-rule loop and resets member
-         *     incidents individually, so a parent row would either never release — because
-         *     no single member's release can speak for it — or leak the moment one member
-         *     fired again. Copying the decision into the members has neither failure.
-         *
-         *     ``action``, ``note`` and ``muted_until`` are ``AlertInboxActionRequest``'s and
-         *     follow the same rules; ``false_positive`` is refused.
+         *     Copies ``action``, ``note``, and ``muted_until`` onto each selected incident
+         *     under the same validation rules as ``AlertInboxActionRequest``. The
+         *     ``false_positive`` action is rejected in bulk.
          */
         AlertInboxBulkActionRequest: {
             /**
@@ -6859,18 +6692,7 @@ export interface components {
         };
         /**
          * AlertInboxBulkActionResponse
-         * @description The rebuilt cards for every incident the batch touched.
-         *
-         *     DELIBERATELY NOT the house 204 that ``/bulk-update`` and ``/bulk-delete``
-         *     return on events, variables and metrics. Those routes mutate rows the caller
-         *     is about to re-fetch anyway; this one replaces cards the operator is LOOKING
-         *     AT, and its single-incident sibling ``AlertInboxActionResponse`` already
-         *     answers with the rebuilt group for exactly that reason. A 204 would force the
-         *     client to re-list the whole inbox to redraw N rows it had just changed, and
-         *     would throw away ``overrides_written``, which that sibling documents as
-         *     nullable and ALWAYS SENT. ``DeadEventArchiveResponse``
-         *     (services/events/reconciliation_service.py) is the standing precedent in this repo
-         *     for a bulk route answering with a body instead of 204.
+         * @description Updated incident cards for the incidents touched by a bulk inbox action.
          */
         AlertInboxBulkActionResponse: {
             /**
@@ -6974,14 +6796,7 @@ export interface components {
         };
         /**
          * AlertInboxRuleRef
-         * @description One rule that carried this incident: the id AND the name, together.
-         *
-         *     Replaces the parallel ``rule_ids`` / ``rule_names`` arrays, which could not
-         *     be zipped: ``rule_ids`` was sorted by UUID and ``rule_names`` by name, so
-         *     index *i* of one had nothing to do with index *i* of the other and the card
-         *     linked "Volume rule" to whichever monitor happened to sort first. Two rules
-         *     of one group can even share a name, so no client-side join could repair it
-         *     either.
+         * @description Rule identifier and display name paired together for an inbox incident.
          */
         AlertInboxRuleRef: {
             /**
@@ -7430,14 +7245,9 @@ export interface components {
         };
         /**
          * AlertScopeReadiness
-         * @description Whether each drift-style scope has any source data at all, PROJECT-wide.
+         * @description Project-wide availability of source data for drift alert scopes.
          *
-         *     Not a per-rule verdict and not a prediction: it answers "could this scope
-         *     ever produce a candidate here", so a client can tell an enabled-but-inert
-         *     toggle from a quiet one. Both fields are always sent and
-         *     neither carries a default — see the no-defaults note on
-         *     ``MonitorSummaryItem`` for why a default here would be a lie to the
-         *     generated client rather than a server behaviour.
+         *     Reports whether each drift scope can produce candidates in this project.
          */
         AlertScopeReadiness: {
             /** Distribution Drift */
@@ -7471,11 +7281,10 @@ export interface components {
         AnomalyDirection: "spike" | "drop";
         /**
          * AnomalyDryRunStatus
-         * @description Lifecycle of an anomaly settings dry run (``AnomalySettingsDryRunJob``).
+         * @description Lifecycle status of an anomaly settings dry-run job.
          *
-         *     ``partial`` is a finished run whose time budget ran out: it scored the
-         *     busiest scopes and says how many it left out. ``cancelled`` keeps what was
-         *     scored before the cancel.
+         *     ``partial`` means the time budget ran out after scoring the busiest scopes;
+         *     ``cancelled`` retains scopes scored before cancellation.
          * @enum {string}
          */
         AnomalyDryRunStatus: "pending" | "running" | "completed" | "partial" | "cancelled" | "failed";
@@ -7791,13 +7600,12 @@ export interface components {
         };
         /**
          * ApiKeyScope
-         * @description What an API key may do (``api_keys.scope``).
+         * @description Permission scope of an API key.
          *
-         *     ``read`` reads; ``write`` does whatever its user's role allows;
-         *     ``check_upload`` reads like ``read`` and may also record ``tripl check``
-         *     runs (``POST /projects/{slug}/check-runs``), and nothing else. A
-         *     ``check_upload`` key is always bound to one project: it is the key a CI
-         *     job holds.
+         *     ``read`` allows reads only. ``write`` also allows changes that the user's role
+         *     permits, except actions that require a browser session, such as managing members,
+         *     invitations and API keys. ``check_upload`` allows reads and recording
+         *     ``tripl check`` runs, and is always bound to one project.
          * @enum {string}
          */
         ApiKeyScope: "read" | "write" | "check_upload";
@@ -7955,12 +7763,11 @@ export interface components {
         };
         /**
          * AttributionValue
-         * @description One breakdown value's part of a signal's delta (F02, #255).
+         * @description One breakdown value's contribution to a signal delta.
          *
-         *     ``delta`` is ``actual - expected`` for the value, where ``expected`` is the
-         *     scope's expected total times the value's baseline share; ``share`` is
-         *     ``delta`` over the signal's delta (signed: a value moving against the
-         *     change is negative).
+         *     ``delta`` is ``actual - expected`` using the value's baseline share.
+         *     ``share`` is ``delta`` divided by the total signal delta (negative when
+         *     moving against the overall change).
          */
         AttributionValue: {
             /** Actual */
@@ -7976,12 +7783,11 @@ export interface components {
         };
         /**
          * AuditActionCatalog
-         * @description Every action the audit log records, grouped for the filter.
+         * @description All recorded audit actions grouped for filtering.
          *
-         *     ``project`` holds the actions recorded WITH a project — the only ones a
-         *     project-scoped query can match. ``workspace`` holds those recorded with no
-         *     project (data sources, users, instance settings, a deleted project), which
-         *     only the organization-wide feed (Enterprise) can match. An action is in exactly one.
+         *     ``project`` lists actions tied to a project. ``workspace`` lists actions
+         *     without a project (such as data sources, users, instance settings, or
+         *     deleted projects). Each action appears in exactly one group.
          */
         AuditActionCatalog: {
             /** Project */
@@ -8001,12 +7807,9 @@ export interface components {
         };
         /**
          * AuditEntryDetailResponse
-         * @description One entry WITH the request payload that produced it.
+         * @description One audit entry including the request ``payload`` that produced it.
          *
-         *     ``payload`` is the half of an audit entry that carries warehouse hosts and
-         *     ``base_query`` SQL, which is why the whole router is owner-only — see the
-         *     gate write-up in api/v1/project_audit.py. Secrets are already masked at write time
-         *     by ``audit_service._redact``.
+         *     Stored secrets are redacted before persistence.
          */
         AuditEntryDetailResponse: {
             /** Action */
@@ -8046,19 +7849,11 @@ export interface components {
         };
         /**
          * AuditEntryResponse
-         * @description One row of the audit list — everything the row itself renders.
+         * @description Summary of one audit log entry, without the request ``payload``.
          *
-         *     Deliberately WITHOUT ``payload``. The tab renders a payload only for the
-         *     rows the reader expanded (AuditTab.tsx), so shipping one per row sent a page
-         *     of JSON blobs across the wire to be displayed nowhere: on the only project
-         *     with real audit history, ``/p/*\/audit`` had the slowest first
-         *     content of the 75 routes in the 2026-08-17 walk. The payload now travels one
-         *     row at a time, as ``AuditEntryDetailResponse``.
-         *
-         *     ``branch_id`` / ``branch_name`` are the plan branch the write was scoped to.
-         *     Null and empty mean the write was not made through a branch-scoped request —
-         *     main, or an action with no plan-branch dimension (alerting, scans, users) —
-         *     so a reader must not render them as "main".
+         *     ``branch_id`` is ``None`` and ``branch_name`` is empty when the write was
+         *     not scoped to a plan branch (for example writes on main or non-branch
+         *     resources such as alerting, scans, or users).
          */
         AuditEntryResponse: {
             /** Action */
@@ -8149,12 +7944,13 @@ export interface components {
         };
         /**
          * AuthUserResponse
-         * @description The signed-in account. Built by ``auth_service.build_auth_user_response``.
+         * @description The signed-in account and its organization memberships.
          *
-         *     ``role`` is the organization role in the organization the request acts in
-         *     (``None`` when the user belongs to none that applies); ``orgs`` lists every
-         *     membership. ``is_platform_admin`` is the operator flag, which grants the
-         *     operator settings and nothing inside any organization.
+         *     ``role`` is the role in the organization the request acts in (``org``). When
+         *     ``org`` is ``None``, it is the role in the default organization, else in the
+         *     user's only active one. It is ``None`` when no such membership exists.
+         *     ``is_platform_admin`` grants operator settings only, not membership inside any
+         *     organization.
          */
         AuthUserResponse: {
             /** Active Step Ins */
@@ -8308,13 +8104,10 @@ export interface components {
         BranchKind: "main" | "working";
         /**
          * BranchRevertRequest
-         * @description Undo one entry of the branch's diff.
+         * @description Undo one diff entry on a branch, addressed by entity type, name, and parent.
          *
-         *     The entry is addressed the way the diff names it — entity type, natural name
-         *     and parent — so the request describes a *change* rather than a row, plus
-         *     the entry's own ``entity_id`` where a name may be shared (events and
-         *     relations). ``field`` narrows the revert to one changed field; omitted, the
-         *     whole entity goes back to its base state.
+         *     Pass ``entity_id`` to disambiguate events or relations that share a name.
+         *     Omit ``field`` to revert the entire entity to its base state.
          */
         BranchRevertRequest: {
             /** Entity Id */
@@ -8400,20 +8193,10 @@ export interface components {
         };
         /**
          * BranchStatus
-         * @description Review workflow states for a working branch.
+         * @description Review status of a working branch.
          *
-         *     The ``main`` branch is stored with ``merged`` here: the migration that added
-         *     branches, ``default_branch_id`` and
-         *     ``plan_branch_lookup.ensure_main_branch_id`` all write it so. That status
-         *     says nothing about main, so code must decide main-ness by ``kind == main``
-         *     BEFORE it reads the status. The read-only refusal of writes to a merged or
-         *     closed branch (``api.deps.get_branch_id_override``,
-         *     ``event_photo_service._get_plan_writable_event``) splits main off first for
-         *     exactly this reason: a write naming main by its id lands on main, and a
-         *     photo write on a main event is accepted, because both split main off before
-         *     they look at the status. Were the status read first, main's stored
-         *     ``merged`` would refuse them both with a 409 — which is what this field
-         *     means for a WORKING branch and what it must never be allowed to mean here.
+         *     The main branch always reports ``merged``, which says nothing about its state:
+         *     use ``kind`` to recognise it.
          * @enum {string}
          */
         BranchStatus: "draft" | "ready_for_review" | "changes_requested" | "approved" | "merged" | "closed";
@@ -8643,12 +8426,11 @@ export interface components {
         ChartAnnotationScopeType: "project_total" | "event_type" | "event" | "metric";
         /**
          * ChartAnnotationSource
-         * @description Who put a chart annotation there.
+         * @description Origin of a chart annotation.
          *
-         *     ``manual`` is a person in the UI, ``api`` is a CI/CLI client posting a
-         *     deploy marker, and ``release`` is the metrics worker marking the bucket an
-         *     app version activated in. ``release`` is reserved to the worker: the create
-         *     API refuses it, so every release marker is one the activation gate drew.
+         *     ``manual`` is created in the UI, ``api`` via an external client, and
+         *     ``release`` automatically when an app version activates (rejected on API
+         *     writes).
          * @enum {string}
          */
         ChartAnnotationSource: "manual" | "release" | "api";
@@ -8946,7 +8728,7 @@ export interface components {
         };
         /**
          * CodegenProperty
-         * @description One typed property of an event: a leaf of one of its JSON fields (F23).
+         * @description One typed property of an event: a leaf of one of its JSON fields.
          */
         CodegenProperty: {
             /** Field */
@@ -9037,19 +8819,13 @@ export interface components {
         };
         /**
          * ConflictField
-         * @description A single field that diverged on both sides.
+         * @description One field that diverged on both main (``ours``) and the branch (``theirs``).
          *
-         *     ``base`` is the value when the branch was created (or last updated from
-         *     main); ``ours`` is main's current value; ``theirs`` is the branch's current
-         *     value. ``choice`` names the value to END with — ``ours`` takes main's,
-         *     ``theirs`` keeps the branch's — for the merge and for "Update from main"
-         *     alike; ``None`` means unresolved.
-         *
-         *     ``field`` is ``@presence`` when one side deleted the entity and the other
-         *     changed it: ``base``/``ours``/``theirs`` are then ``"present"`` or
-         *     ``"absent"``. ``dependents`` counts, for an event type main deleted, the
-         *     fields, events and relations this branch added or edited under it — what
-         *     taking main's side removes with it.
+         *     ``base`` is the value when the branch was created or last updated from main.
+         *     ``choice`` names the side to keep, for a merge and an update from main alike;
+         *     ``None`` means unresolved. When ``field`` is ``@presence``, values are
+         *     ``"present"`` or ``"absent"``. ``dependents`` counts what the branch added or
+         *     edited under an event type main deleted: choosing ``ours`` removes it.
          */
         ConflictField: {
             /** Base */
@@ -9169,12 +8945,10 @@ export interface components {
         DBType: "clickhouse" | "postgres" | "bigquery" | "databricks" | "snowflake" | "greenplum" | "redshift" | "trino" | "athena" | "synthetic" | "demo";
         /**
          * DataSourceConnectionTest
-         * @description An unsaved data-source config to test a connection with.
+         * @description Unsaved data-source configuration to test before creating it.
          *
-         *     The create body, validated the same way (host format included), so a form
-         *     can test exactly what Create would store. ``name`` is optional because the
-         *     test does not store anything. Every secret the probe needs travels in this
-         *     request; nothing is read from or written to a stored source.
+         *     Validated like ``DataSourceCreate`` with ``name`` optional. All credentials
+         *     must be supplied in the request; nothing is read from or written to storage.
          */
         DataSourceConnectionTest: {
             /** Connection Settings */
@@ -9443,17 +9217,11 @@ export interface components {
         };
         /**
          * DemoCancelResponse
-         * @description Outcome of asking an in-flight demo provision to abandon itself.
+         * @description Outcome of cancelling an in-flight demo project provision.
          *
-         *     ``cancelled`` is only true when a still-seeding shell was found and flagged;
-         *     the provision then deletes itself instead of promoting.
-         *
-         *     When it is false there was nothing to stop, and ``state`` says which of two
-         *     very different things that means: ``finished`` — a demo of this
-         *     user's became ready moments ago, so it WILL be in their projects list and
-         *     the caller should say so — or ``none`` — no recent demo exists, the create
-         *     never got far enough (or failed on its own), and the caller must not promise
-         *     anything will appear. ``stopped`` always pairs with ``cancelled=true``.
+         *     ``state`` is ``stopped`` when ``cancelled`` is true, ``finished`` when the
+         *     demo became ready before cancellation, or ``none`` when no active demo was
+         *     found.
          */
         DemoCancelResponse: {
             /** Cancelled */
@@ -9468,12 +9236,12 @@ export interface components {
         };
         /**
          * DemoHistoryStatus
-         * @description The history fill of a ready demo (``fill_demo_history``).
+         * @description Background history-fill status of a demo project.
          *
-         *     A demo opens with the last two days of its history replayed and scored; the
-         *     rest is replayed afterwards: ``filling`` while that runs, then ``complete``,
-         *     or ``failed`` when it stopped (the demo stays usable on what it holds).
-         *     NULL on a demo built before the fill existed, and on a real project.
+         *     ``filling`` while older history is still being added to an open demo, then
+         *     ``complete``, or ``failed`` if it stopped. A failed demo stays usable with partial
+         *     history. A demo that needs no fill starts as ``complete``. Null for regular
+         *     projects and for demos without a recorded fill.
          * @enum {string}
          */
         DemoHistoryStatus: "filling" | "complete" | "failed";
@@ -9484,7 +9252,7 @@ export interface components {
         DemoSettings: Record<string, never>;
         /**
          * DemoWarehouseStatus
-         * @description The demo warehouse every demo reads (core/demo_warehouse/status.py).
+         * @description Status of the shared demo warehouse read by demo projects.
          */
         DemoWarehouseStatus: {
             /** Database */
@@ -9591,12 +9359,8 @@ export interface components {
          * DetectionResetPeriod
          * @description Optional half-open window (``after <= t < before``) for a danger-zone reset.
          *
-         *     Both bounds are optional; omitting both clears the whole project.
-         *
-         *     ``dry_run`` returns the counts the reset WOULD delete and deletes nothing, so
-         *     the confirm dialog can name them. It defaults to false, unlike
-         *     ``VariableRetirementRequest``: this body predates it, and a client that
-         *     omits it has always meant "delete".
+         *     Omit both bounds to clear the whole project. ``dry_run`` defaults to
+         *     ``False``; when ``True``, returns deletion counts without modifying data.
          */
         DetectionResetPeriod: {
             /** After */
@@ -11014,13 +10778,11 @@ export interface components {
         };
         /**
          * ErrorResponse
-         * @description ``{"detail": ...}``: FastAPI's error shape, with the variants tripl adds.
+         * @description Standard API error envelope (``{"detail": ...}``).
          *
-         *     ``detail`` is a message for most errors; a list of field errors on a 422;
-         *     an object where a route has more to say than a message (a merge's
-         *     ``conflicts``, an import's ``errors``). A refusal from an organization's
-         *     gate adds keys beside ``detail`` (``sso_start``), and a 500 adds
-         *     ``request_id``, to quote when reporting it.
+         *     ``detail`` is a string, a list of 422 field errors, or a structured object
+         *     for conflicts and import errors. Organization gate refusals may add keys
+         *     (such as ``sso_start``), and 500 responses add ``request_id``.
          */
         ErrorResponse: {
             /** Detail */
@@ -11118,12 +10880,9 @@ export interface components {
         };
         /**
          * EventCommentActionRequest
-         * @description One action on one thread, shaped like ``SchemaDriftActionRequest``.
+         * @description Action request to resolve, snooze, or reopen a top-level comment thread.
          *
-         *     POST to an ``/actions`` sub-resource rather than PATCH on the comment, the
-         *     way every other resolvable thing in this codebase does it: the body names an
-         *     intent, and the five columns it moves are the service's business, not the
-         *     client's.
+         *     ``snoozed_until`` is required for ``snooze`` and rejected for other actions.
          */
         EventCommentActionRequest: {
             /**
@@ -11138,12 +10897,7 @@ export interface components {
         };
         /**
          * EventCommentStatus
-         * @description Resolution state of one discussion thread on an event.
-         *
-         *     The five columns come from ``SchemaDrift``, but not its vocabulary:
-         *     ``accepted`` and ``false_positive`` are verdicts a detector's finding earns,
-         *     and a question someone typed is neither accepted nor false. A thread is
-         *     open, answered, or deliberately parked.
+         * @description Resolution state of a discussion thread on an event.
          * @enum {string}
          */
         EventCommentStatus: "open" | "resolved" | "snoozed";
@@ -11490,11 +11244,7 @@ export interface components {
         };
         /**
          * EventListItemResponse
-         * @description Slim variant of EventResponse used by the list endpoint.
-         *
-         *     Drops the nested ``event_type`` payload — the frontend already loads
-         *     EventTypes separately and looks them up by id, so shipping the brief here
-         *     is pure overhead at scale (and triggers an extra selectin SQL query).
+         * @description Slim variant of ``EventResponse`` for list endpoints, omitting ``event_type``.
          */
         EventListItemResponse: {
             /**
@@ -11730,12 +11480,11 @@ export interface components {
         };
         /**
          * EventMigrationResponse
-         * @description Successor adoption for a retired event: "Old 1,240/day → New 3,800/day".
+         * @description Successor adoption comparing daily volumes of a retired event and its replacement.
          *
-         *     ``ratio`` is ``new / old`` daily volume — how many times the old event's
-         *     volume the successor now receives (1,240 -> 3,800 is ``3.06``). Above 1 the
-         *     successor has overtaken the old event. Null when the old event received
-         *     nothing in the window.
+         *     ``ratio`` is ``new.daily_avg_7d / old.daily_avg_7d`` (above 1 once the
+         *     successor overtakes the old event), or ``None`` when the old event had zero
+         *     volume in the window.
          */
         EventMigrationResponse: {
             new: components["schemas"]["EventMigrationSide"];
@@ -12329,14 +12078,12 @@ export interface components {
         };
         /**
          * EventWarehouseSqlResponse
-         * @description A query that selects this event's rows from the warehouse, derived on request.
+         * @description Warehouse SQL derived on request to select this event's rows. It is not run.
          *
-         *     Built from the governing scan's own source query and the event's stored
-         *     field values; nothing is stored and nothing runs. ``sql`` is null, with
-         *     ``reason`` saying why, when no scan reads this event type. ``exact`` is
-         *     false when a part of the event's identity could not be written as a filter:
-         *     that part is left out (the query then returns MORE rows, never fewer) and
-         *     ``notes`` names it.
+         *     ``sql`` is null, with ``reason`` set, when no query can be built, for example
+         *     when no scan reads this event type. ``exact`` is false when part of the
+         *     event's identity could not be written as a filter. That part is left out and
+         *     named in ``notes``, so the filters match more rows, never fewer.
          */
         EventWarehouseSqlResponse: {
             /** Dialect */
@@ -12462,23 +12209,11 @@ export interface components {
         };
         /**
          * FactMetricDefinition
-         * @description Kind + collection config for a ``fact`` metric.
+         * @description Kind and collection config for a ``fact`` metric.
          *
-         *     SINGLE (``composition=single``, the default): one operand given by the
-         *     top-level ``fact_table_id`` + ``aggregation`` + the ``measure_column`` /
-         *     ``distinct_column`` / ``row_filters`` / ``filter_sql`` / ``conditions``
-         *     config fields.
-         *
-         *     RATIO (``composition=ratio``): ``numerator`` / ``denominator`` operands (each
-         *     a :class:`FactOperand`); the denominator MAY reference a different fact table.
-         *     The numerator operand is mirrored onto the model's ``fact_table_id`` /
-         *     ``aggregation`` columns for catalog display and FK integrity.
-         *
-         *     The data source and timestamp column are taken from the referenced fact
-         *     table(s) at collection time; only the collection ``interval`` lives here.
-         *     Fact-table existence, project ownership, column membership, condition-column
-         *     membership, and row-filter name resolution are checked in the service (they
-         *     need the DB).
+         *     ``single`` uses the top-level ``fact_table_id``, ``aggregation``, and filter
+         *     fields. ``ratio`` uses ``numerator`` and ``denominator`` operands, which may
+         *     reference different fact tables. Data sources come from the fact tables.
          */
         FactMetricDefinition: {
             aggregation?: components["schemas"]["MetricAggregation"] | null;
@@ -12508,19 +12243,11 @@ export interface components {
         };
         /**
          * FactOperand
-         * @description One fact-table aggregation operand (a single metric, or one ratio side).
+         * @description One fact-table aggregation operand (a single metric or one side of a ratio).
          *
-         *     References a ``FactTable`` by id and aggregates one of its introspected
-         *     columns. ``measure_column`` / ``distinct_column`` reach warehouse SQL
-         *     unparameterised, so they are identifier-validated here; their membership in
-         *     the referenced fact table's columns is checked in the service (it needs the
-         *     DB).
-         *
-         *     Row filtering combines three inputs, ANDed together at collection time:
-         *     ``row_filters`` is a list of NAMES of that fact table's stored row filters
-         *     (each resolved to its SQL fragment; membership checked in the service), and
-         *     ``filter_sql`` is a free-text boolean WHERE fragment (SQL-safety-validated
-         *     here). ``conditions`` is a list of visual column/operator/value conditions.
+         *     ``measure_column`` and ``distinct_column`` must be valid identifiers
+         *     belonging to the referenced fact table. ``row_filters``, ``filter_sql``, and
+         *     ``conditions`` are ANDed together at collection time.
          */
         FactOperand: {
             aggregation: components["schemas"]["MetricAggregation"];
@@ -12542,15 +12269,9 @@ export interface components {
         };
         /**
          * FactOperandPreviewResponse
-         * @description Dry-run outcome for ONE fact operand's compiled row filter.
+         * @description Dry-run outcome for one ``FactOperand`` row filter (1-row warehouse probe).
          *
-         *     The request body is the operand itself (:class:`FactOperand`) — the same
-         *     payload a save sends — so the preview compiles from the identical config the
-         *     worker will later read. ``columns`` / ``row_count`` describe the filtered
-         *     fact query the operand aggregates (probed with a 1-row cap); expected user
-         *     mistakes — an unknown named filter, a filter the warehouse rejects, a measure
-         *     column the filtered query does not project — come back with ``error`` set on
-         *     a 200 (see ``metric_preview_service.preview_fact_operand``), not a 5xx.
+         *     Filter and column errors return HTTP 200 with ``error`` set instead of 5xx.
          */
         FactOperandPreviewResponse: {
             /** Columns */
@@ -12577,13 +12298,11 @@ export interface components {
         };
         /**
          * FactTableCreate
-         * @description Create a fact table from a full read-only query plus its column metadata.
+         * @description Create a fact table from a read-only SELECT or CTE query.
          *
-         *     ``sql`` must be a single read-only ``SELECT`` or top-level ``WITH ... SELECT``
-         *     (validated via the shared SELECT-safety path that rejects stacked statements,
-         *     comments, DDL/DML and ``UNION``). ``timestamp_column`` and
-         *     ``identifier_columns`` are validated as bare identifiers since they reach
-         *     warehouse SQL unparameterised.
+         *     ``sql`` must be a single read-only query without comments, stacked
+         *     statements, DDL/DML, or ``UNION``. ``timestamp_column`` and
+         *     ``identifier_columns`` must be valid bare identifiers.
          */
         FactTableCreate: {
             /**
@@ -12743,9 +12462,8 @@ export interface components {
          * FactTableRowFilter
          * @description A reusable named row filter: a label plus a boolean WHERE fragment.
          *
-         *     The ``sql`` fragment flows into warehouse SQL with no bound parameters, so it
-         *     is validated at this boundary via the shared SQL-fragment validator (rejects
-         *     comment markers, ``;`` separators, and DDL/DML/``UNION`` keywords).
+         *     Create and update reject a fragment with comments, ``;``, DDL/DML, ``UNION``,
+         *     a subquery or a CTE. A stored filter returned by a read may predate these rules.
          */
         FactTableRowFilter: {
             /** Name */
@@ -12926,12 +12644,11 @@ export interface components {
         };
         /**
          * HealthComponent
-         * @description One of the six parts of an event's score.
+         * @description One of the six components of an event health score.
          *
-         *     ``weight`` is the fixed weight; ``effective_weight`` is its share in percent
-         *     after renormalization over the components that apply (null when excluded).
-         *     ``points`` is ``effective_weight * value``; the points of an event sum to its
-         *     score up to rounding.
+         *     ``effective_weight`` is the renormalized percentage across applicable
+         *     components (``None`` when excluded). ``points`` is
+         *     ``effective_weight * value`` and sums to the event score up to rounding.
          */
         HealthComponent: {
             /** Applies */
@@ -13001,12 +12718,10 @@ export interface components {
         };
         /**
          * ImplementationTicketResponse
-         * @description One tracker ticket opened for a merged plan branch (read-only surface).
+         * @description Read-only tracker ticket created for a merged plan branch.
          *
-         *     Everything here is written by the merge/poll worker; the API never accepts
-         *     a ticket from a client. ``external_url`` is ``""`` when the tracker replied
-         *     without an issue key, so the UI must fall back to plain text rather than
-         *     render a link to nowhere.
+         *     ``external_url`` is empty when the tracker did not return an issue key, so
+         *     clients should render plain text instead of a link.
          */
         ImplementationTicketResponse: {
             /**
@@ -13118,12 +12833,10 @@ export interface components {
         };
         /**
          * InvitationAcceptRequest
-         * @description Redeeming an invitation.
+         * @description Payload to redeem an invitation link.
          *
-         *     Carries no email: the address comes from the invitation itself, so a link
-         *     cannot be turned into an account for someone else. Password strength is the
-         *     same policy as registration — enforced here at the schema boundary, so an
-         *     invalid password never reaches the service.
+         *     The account always gets the invited email address. ``password`` must meet the
+         *     registration password policy.
          */
         InvitationAcceptRequest: {
             /** Name */
@@ -13201,12 +12914,10 @@ export interface components {
         };
         /**
          * InvitationCreatedResponse
-         * @description The mint response — the ONLY place the redeem link ever appears.
+         * @description Response from creating an invitation, the only place the redeem link appears.
          *
-         *     ``accept_path`` is a path, not an absolute URL: the backend does not reliably
-         *     know its own public origin (it sits behind a proxy, and the SPA may be served
-         *     from a different host), so the client joins it to its own origin rather than
-         *     the server guessing wrong and producing an unusable link.
+         *     ``accept_path`` is relative to the app origin so clients join it to their
+         *     own public origin.
          */
         InvitationCreatedResponse: {
             /** Accept Path */
@@ -13220,12 +12931,10 @@ export interface components {
         };
         /**
          * InvitationPreview
-         * @description What the redeem screen may show before an account exists.
+         * @description What an invitation link shows before the invitee signs in or has an account.
          *
-         *     Reveals only what the person holding the link already has (the invitation
-         *     email names the inviter and the organization too), so it stays
-         *     unauthenticated. Notably it does NOT confirm whether the instance has other
-         *     users or what they are.
+         *     Unauthenticated: returns only details of this invitation, and never whether
+         *     the instance has other users.
          */
         InvitationPreview: {
             /** Email */
@@ -13301,11 +13010,11 @@ export interface components {
         };
         /**
          * LabelledSignalRow
-         * @description One verdict with the signal it answers (an export row).
+         * @description One labelled signal row for verdict export.
          *
-         *     ``direction``, ``actual_value``, ``expected_value`` and ``z_score`` come
-         *     from the detector's ``MetricAnomaly`` row, which is replaced on every
-         *     re-score and may be gone; they are ``None`` then.
+         *     ``direction``, ``actual_value``, ``expected_value`` and ``z_score`` are the
+         *     detector's current values, which re-scoring can change after the verdict.
+         *     They are null when the bucket is no longer stored as an anomaly.
          */
         LabelledSignalRow: {
             /** Actual Value */
@@ -13349,13 +13058,11 @@ export interface components {
         };
         /**
          * LifecycleFindingResponse
-         * @description One finding of the daily sunset watch.
+         * @description One sunset-watch finding on a deprecated main-branch event.
          *
-         *     ``event_id`` is the DEPRECATED event (main branch) the finding hangs on;
-         *     ``related_event_id`` is its successor for ``successor_silent`` and null for
-         *     ``sunset_overdue``. ``volume_24h`` is set on ``sunset_overdue``,
-         *     ``successor_volume_7d`` on ``successor_silent``. ``resolved_at`` is null
-         *     while the condition still holds.
+         *     ``related_event_id`` and ``successor_volume_7d`` are set for
+         *     ``successor_silent``. ``volume_24h`` is set for ``sunset_overdue``.
+         *     ``resolved_at`` is ``None`` while the finding remains open.
          */
         LifecycleFindingResponse: {
             /**
@@ -13422,11 +13129,11 @@ export interface components {
         };
         /**
          * MemberPasswordResetLink
-         * @description ``POST /orgs/{org}/members/{id}/password-reset-link``: a link to hand over.
+         * @description One-time password reset link returned for an organization member.
          *
-         *     ``reset_path`` goes on the app's address (``/auth?reset_token=...``). It is
-         *     returned here once and stored nowhere in the clear: the token works a
-         *     single time, until ``expires_at``, and a newer link replaces it.
+         *     ``reset_path`` is relative to the app base URL (``/auth?reset_token=...``).
+         *     The raw token is returned once, expires at ``expires_at``, and is
+         *     invalidated if a newer link is generated.
          */
         MemberPasswordResetLink: {
             /** Email */
@@ -13553,12 +13260,10 @@ export interface components {
         };
         /**
          * MergedValue
-         * @description One attribute, or one member of a collection, as the merge leaves it.
+         * @description One attribute or collection item after merging the branch into main.
          *
-         *     ``previous`` is main as it is now. ``value`` is None on a conflict: the
-         *     merge refuses, so there is no merged value, and ``branch_value`` carries
-         *     the branch's side beside ``previous``. ``branch_value`` is also set where
-         *     the merge drops the branch's value (a status the merge does not carry).
+         *     ``previous`` is main's current value. ``value`` is ``None`` on a conflict,
+         *     and ``branch_value`` holds the branch side on conflicts or dropped values.
          */
         MergedValue: {
             /** Branch Value */
@@ -13686,7 +13391,7 @@ export interface components {
         };
         /**
          * MetricAggregation
-         * @description Aggregation applied by a ``fact`` metric over a FactTable column.
+         * @description Aggregation applied by a ``fact`` metric over a fact table column.
          * @enum {string}
          */
         MetricAggregation: "count" | "sum" | "avg" | "min" | "max" | "count_distinct";
@@ -13723,18 +13428,12 @@ export interface components {
         };
         /**
          * MetricCollectNowResponse
-         * @description 202 payload for a manual ``POST /metrics/{id}/collect`` trigger.
+         * @description 202 response when queueing a manual metric collection.
          *
-         *     ``window_from`` / ``window_to`` describe the backfilled [from, to) window for
-         *     ``fact`` / ``sql`` metrics; they are ``None`` for ``event_composition``
-         *     metrics, which have no interval and recompute from the full event-metric
-         *     series. ``task_id`` is the dispatched worker job id when the enqueue returns
-         *     one, else ``None``. For a fact metric the task is a shared dependency batch:
-         *     the response window describes the clicked metric, while each
-         *     different-interval dependent receives its own bounded window in that task.
-         *     ``metric_count`` is how many metrics that batch refreshes (1 for a metric
-         *     with no active siblings), so a click can say what it set in motion instead of
-         *     silently refreshing a dozen other metrics.
+         *     ``window_from`` and ``window_to`` report the ``[from, to)`` backfill window
+         *     for ``fact`` and ``sql`` metrics, or ``None`` for ``event_composition``. For a
+         *     ``fact`` metric the window covers every metric in the shared batch.
+         *     ``metric_count`` is how many metrics that batch refreshes.
          */
         MetricCollectNowResponse: {
             /**
@@ -13764,9 +13463,8 @@ export interface components {
          * MetricComposition
          * @description How an ``event_composition`` or ``fact`` metric combines its series.
          *
-         *     ``event_composition`` uses ``single`` / ``ratio`` / ``per_distinct_user``;
-         *     ``fact`` uses ``single`` (one operand) and ``ratio`` (numerator / denominator
-         *     operands, each over a — possibly different — FactTable).
+         *     ``event_composition`` supports ``single``, ``ratio``, and
+         *     ``per_distinct_user``. ``fact`` supports ``single`` and ``ratio``.
          * @enum {string}
          */
         MetricComposition: "single" | "ratio" | "per_distinct_user";
@@ -14038,24 +13736,11 @@ export interface components {
         };
         /**
          * MetricDefinitionUpdate
-         * @description Partial update of presentation, lifecycle, dimension and monitoring fields,
-         *     plus an optional ``definition`` block that re-defines the metric's kind +
-         *     collection config.
+         * @description Partial update of metric metadata and optional ``definition`` config.
          *
-         *     The internal ``name`` is the stable query identifier and stays IMMUTABLE: it
-         *     has no update field and is ignored if supplied. The optional ``definition``
-         *     block mirrors the create discriminated union (minus ``name`` and the other
-         *     presentation fields, which keep their own update fields here); when present it
-         *     is re-validated EXACTLY like creation and the service overwrites the metric's
-         *     ``kind`` / ``config`` / collection binding from it.
-         *
-         *     ANY definition change that means something different — not just a ``kind``
-         *     change — deletes the metric's previously collected values, breakdowns and
-         *     anomalies, because they were produced under the old definition. The
-         *     comparison is on meaning, so resending an unchanged ``definition`` (which the
-         *     catalog form always does) keeps the history. Such a change is refused with
-         *     409 while a collection for the metric is already in flight; retry it once the
-         *     run finishes.
+         *     ``name`` is immutable. Changing the effective ``definition`` clears
+         *     collected history and returns 409 while a collection is in flight;
+         *     resending an unchanged definition keeps history.
          */
         MetricDefinitionUpdate: {
             /** Anomaly Detection Enabled */
@@ -14088,12 +13773,10 @@ export interface components {
         };
         /**
          * MetricGeneratedSqlQuery
-         * @description One executable primary query from the shared fact-collection batch.
+         * @description One primary SQL statement from a shared fact-collection batch.
          *
-         *     A batch is grouped by interval and fact table, then optionally split into
-         *     bounded replay chunks. ``metric_ids`` names the dependency-group metrics
-         *     whose aggregate specs are folded into this statement. Breakdown scans are a
-         *     separate path and are explicitly excluded by the response flag below.
+         *     Grouped by interval and fact table, and optionally split into replay
+         *     chunks. ``metric_ids`` lists the metrics folded into this query.
          */
         MetricGeneratedSqlQuery: {
             /**
@@ -14140,7 +13823,7 @@ export interface components {
         };
         /**
          * MetricKind
-         * @description How a MetricDefinition produces its per-bucket value.
+         * @description How a metric produces its per-bucket values.
          * @enum {string}
          */
         MetricKind: "sql" | "event_composition" | "fact";
@@ -14159,14 +13842,10 @@ export interface components {
         };
         /**
          * MetricPreviewRequest
-         * @description Stateless dry-run of a ``sql``-kind metric SELECT (nothing is persisted).
+         * @description Stateless dry-run request for a ``sql`` metric query (nothing is saved).
          *
-         *     SQL semantics (read-only shape, projected columns, identifier validity) are
-         *     deliberately NOT validated at this schema boundary: those are expected user
-         *     mistakes while drafting a query, and the preview endpoint reports them as a
-         *     200 response with ``error`` set (see ``metric_preview_service``) instead of
-         *     a 422. Only structural shape (types, lengths, interval enum) is enforced
-         *     here.
+         *     Only structural fields are validated with 422; SQL syntax, read-only rules,
+         *     and missing columns return HTTP 200 with ``error`` populated.
          */
         MetricPreviewRequest: {
             /**
@@ -14342,7 +14021,7 @@ export interface components {
         };
         /**
          * MetricStatus
-         * @description Simple catalog lifecycle for metrics (no dev-implementation states).
+         * @description Lifecycle status of a catalog metric.
          * @enum {string}
          */
         MetricStatus: "draft" | "active" | "archived";
@@ -14482,13 +14161,11 @@ export interface components {
         };
         /**
          * MonitorFiringScope
-         * @description One scope of a monitor that is firing now.
+         * @description One currently firing scope on a monitor.
          *
-         *     Chosen by the same horizon test as ``firing_scope_count``, so the list and
-         *     the count cannot disagree. ``scope_name``, ``event_id`` and ``direction``
-         *     come from the item of the delivery that last notified this scope; all three
-         *     are null for a scope the rule has not notified (a cooldown or a mute can
-         *     hold the first message back while the state is already open).
+         *     Selected with the same horizon as ``firing_scope_count``. ``scope_name``,
+         *     ``event_id`` and ``direction`` are ``null`` until a delivery notifies this
+         *     scope, for example while a cooldown or a mute holds the first message back.
          */
         MonitorFiringScope: {
             direction: components["schemas"]["AnomalyDirection"] | null;
@@ -14794,7 +14471,7 @@ export interface components {
         };
         /**
          * OrgCreate
-         * @description A new organization. The slug is permanent (owner decision 6).
+         * @description Create a new organization. The slug is immutable once created.
          */
         OrgCreate: {
             /** Name */
@@ -14991,7 +14668,7 @@ export interface components {
         };
         /**
          * OrgMemberRemoved
-         * @description What removing a member took away with the membership (critique #28).
+         * @description Resources revoked when a member is removed from an organization.
          */
         OrgMemberRemoved: {
             /** Api Keys Revoked */
@@ -15012,8 +14689,8 @@ export interface components {
          * OrgMembershipOut
          * @description One organization the signed-in user belongs to, with their role there.
          *
-         *     ``status`` is ``active`` or ``suspended`` (F20 PR14): a suspended
-         *     organization stays listed so the UI can explain why it is closed.
+         *     Suspended organizations remain listed with ``status="suspended"`` so
+         *     clients can explain why access is blocked.
          */
         OrgMembershipOut: {
             /** Name */
@@ -15056,7 +14733,7 @@ export interface components {
         };
         /**
          * OrgSearchSettings
-         * @description An organization's semantic-search embeddings (F20 PR10).
+         * @description An organization's semantic-search embedding settings.
          */
         OrgSearchSettings: {
             /** Search Embedding Api Key Configured */
@@ -15154,7 +14831,7 @@ export interface components {
         };
         /**
          * OrgStorageLimits
-         * @description What the operator allows an organization's storage (F20 PR11).
+         * @description Operator-imposed bounds on an organization's photo storage settings.
          */
         OrgStorageLimits: {
             /** Local Backend Allowed */
@@ -15164,8 +14841,7 @@ export interface components {
         };
         /**
          * OrgStorageSettings
-         * @description An organization's photo storage (F20 PR11). No server paths: the local
-         *     directory and the operator's credential file are the operator's alone.
+         * @description An organization's photo storage settings (excludes server-local paths).
          */
         OrgStorageSettings: {
             /** Gcs Photo Bucket */
@@ -15248,43 +14924,30 @@ export interface components {
         };
         /**
          * OrganizationRole
-         * @description A user's role in one organization (``organization_members.role``).
+         * @description A member's role within an organization.
          *
-         *     The source of truth for organization-level rights (F20 PR4). ``owner`` and
-         *     ``admin`` administer the organization and are the implicit ``owner`` of
-         *     every project in it; only an ``owner`` can make or unmake another owner.
-         *     ``member`` holds the role of their ``project_members`` row in a project,
-         *     or the organization's ``default_project_role`` where they hold none.
+         *     ``owner`` and ``admin`` manage the organization and have implicit ``owner``
+         *     access to every project; only an ``owner`` can assign or remove owners.
+         *     ``member`` uses explicit project memberships or the default project role.
          * @enum {string}
          */
         OrganizationRole: "owner" | "admin" | "member";
         /**
          * OrganizationStatus
-         * @description Lifecycle of an organization row (``organizations.status``, F20 PR6).
+         * @description Lifecycle status of an organization.
          *
-         *     ``deleting`` is set the moment an owner asks to delete the organization; a
-         *     worker job then purges it. From that moment every read of it answers 404
-         *     (``services.orgs.org_resolution``), so nothing new lands in an organization that
-         *     is on its way out.
-         *
-         *     ``suspended`` is set by a platform admin from the platform console (F20
-         *     PR14). The organization stays listed for its members, with its status, but
-         *     every org-scoped request of theirs answers 403 "This organization is
-         *     suspended", and the scheduled worker jobs skip its projects
-         *     (``services.orgs.active_org_scope``). Unsuspending restores it untouched.
+         *     ``deleting``: every request to the organization returns 404 while it is purged.
+         *     ``suspended``: members still see it listed, but its requests return 403 and
+         *     scheduled jobs pause until it is unsuspended.
          * @enum {string}
          */
         OrganizationStatus: "active" | "deleting" | "suspended";
         /**
          * OverviewKpiSeriesResponse
-         * @description Real daily series behind Overview KPI sparklines.
+         * @description Daily series for Overview KPI sparklines.
          *
-         *     Only ``new_events`` (events created per day on the main branch, from
-         *     Event.created_at) has genuine history; other KPIs (active events, open
-         *     signals, review-pending) have no time series until snapshotting is added,
-         *     so they are intentionally omitted rather than fabricated. The field was
-         *     named ``active_events`` until it was renamed — it never held active-event
-         *     counts, and the Overview sparkline repeated that false claim in its label.
+         *     Reports ``new_events`` created per day on the main branch. Other KPIs are
+         *     omitted because they do not have historical daily snapshots.
          */
         OverviewKpiSeriesResponse: {
             /** Days */
@@ -15321,12 +14984,9 @@ export interface components {
         };
         /**
          * PhotoLimitsResponse
-         * @description What the upload endpoint will take, for the browser to say so up front.
+         * @description Effective attachment upload limits for the current organization.
          *
-         *     ``photo_max_size_mb`` is an owner setting; every signed-in user may read it,
-         *     because an editor's upload is what it refuses. Both values are the
-         *     organization's (F20 PR11): its own cap, never above the operator's, and its
-         *     allow-list, never wider than the operator's.
+         *     Readable by all signed-in users so clients can validate uploads up front.
          */
         PhotoLimitsResponse: {
             /** Photo Allowed Mime */
@@ -15645,18 +15305,11 @@ export interface components {
         };
         /**
          * PlanDiffRename
-         * @description One removed entry and one added entry that are really a single renamed row.
+         * @description Removed and added diff entries that represent one in-place rename.
          *
-         *     The diff keys entities by NAME, so a rename splits into a removal of the old
-         *     name and an addition of the new one. The merge does not see it that way: it
-         *     pairs the two by ``source_name`` and UPDATEs main's row in place, keeping the
-         *     id and everything hanging off it. Stating the pairing here is what stops the
-         *     UI having to re-derive it, which it cannot do correctly — the pairing also
-         *     depends on main, and the diff the UI holds compares the base with the branch.
-         *
-         *     ``removed_name`` and ``added_name`` are the two entries' ``name``, and
-         *     ``entity_type`` / ``parent`` are shared by both, so the pair addresses its
-         *     halves exactly the way ``BranchRevertRequest`` addresses a change.
+         *     Merge matches the pair by ``source_name`` and updates main's row in place.
+         *     ``entity_type``, ``parent``, ``removed_name``, and ``added_name`` address
+         *     both halves like ``BranchRevertRequest``.
          */
         PlanDiffRename: {
             /** Added Name */
@@ -15743,13 +15396,11 @@ export interface components {
         };
         /**
          * PlanMergeConflict
-         * @description A field the branch and main both changed since the branch opened.
+         * @description A field changed on both the branch and main since the branch opened.
          *
-         *     The merged plan holds one side's value (``taken``): the branch's, unless a
-         *     choice stored on the branch (``stored_choice``, the one "Update from main"
-         *     and the merge read) picked main's, or the field is an event's status that
-         *     the merge keeps as main's (it never lands an archive or a status ranked
-         *     below main's). Settle it before the branch merges.
+         *     ``taken`` indicates which side the merged preview used: ``branch`` by
+         *     default, ``main`` when a stored choice picked main or merge preserves
+         *     main's event status, or ``both`` on an identity clash.
          */
         PlanMergeConflict: {
             /**
@@ -15788,16 +15439,13 @@ export interface components {
         };
         /**
          * PlanMergedWithMain
-         * @description What ``?merge_with_main=true`` did; absent from an older server's answer.
+         * @description Status of ``?merge_with_main=true`` validation or export.
          *
-         *     ``used``: the calls were judged against the branch merged into current
-         *     main — what the branch changed from the branch, the rest from main. When
-         *     false, against the branch as it stands, and ``unavailable`` says why:
-         *     ``main`` (the plan checked is main), ``branch_ended`` (merged or closed),
-         *     ``no_base`` / ``incomplete_base`` (no base to read main's changes from), or
-         *     ``update_blocked`` (main changed a row the branch holds more than once
-         *     under one name). ``behind_main``: main changed since the branch opened (or
-         *     since its last "Update from main"); ``None`` where unknown.
+         *     When ``used`` is false, the plan was read as it stands and ``unavailable`` says
+         *     why: ``main`` (it is main), ``branch_ended`` (merged or closed), ``no_base`` or
+         *     ``incomplete_base`` (no usable base to compare with main), ``update_blocked``
+         *     (main changed or refers to a row whose name several branch rows share).
+         *     ``behind_main``: main changed since the branch's base; ``None`` if unknown.
          */
         PlanMergedWithMain: {
             /** Behind Main */
@@ -15857,12 +15505,11 @@ export interface components {
         };
         /**
          * PlanRevisionKind
-         * @description What produced a revision.
+         * @description Origin of a plan revision.
          *
-         *     ``snapshot`` is a user-taken one (``POST /plan-revisions``); ``branch_base``
-         *     is the merge base captured when a branch opens; ``merge`` is the live plan
-         *     right after a branch merged into it. Stored rather than parsed back out of
-         *     ``summary``, which is free text a user can also write.
+         *     ``snapshot`` is a manual snapshot, ``branch_base`` is the merge base captured
+         *     when a branch opens or is updated from main, and ``merge`` is the live plan
+         *     after a merge.
          * @enum {string}
          */
         PlanRevisionKind: "snapshot" | "branch_base" | "merge";
@@ -15965,17 +15612,11 @@ export interface components {
         };
         /**
          * PlanValidationPlan
-         * @description Which plan answered: a stored revision (``?revision=``), or the live one.
+         * @description Plan metadata identifying which plan produced the validation results.
          *
-         *     ``revision``, ``plan_hash`` and ``created_at`` are ``None`` for the live
-         *     plan of main or of a branch, merged with main or not: its verdicts follow
-         *     every edit. With a revision, ``plan_hash`` is the hash of that revision's
-         *     content (the one plan branches compare for approval), so two runs that
-         *     name the same hash were judged by the same plan.
-         *
-         *     ``merged_with_main`` is set whenever ``?merge_with_main=true`` was asked
-         *     (``None`` otherwise), so a caller tells "not merged, and why" from an
-         *     older server that ignored the parameter.
+         *     ``revision``, ``plan_hash``, and ``created_at`` are ``None`` for a live
+         *     plan and populated when validating against a stored ``?revision=``.
+         *     ``merged_with_main`` is populated only when ``?merge_with_main=true``.
          */
         PlanValidationPlan: {
             /** Created At */
@@ -16023,13 +15664,10 @@ export interface components {
         };
         /**
          * PlanValueChange
-         * @description One member of a collection-valued field that moved.
+         * @description One member of a collection-valued field that changed.
          *
-         *     ``key`` is the member's natural identifier — the field name behind an event
-         *     field value, the tag itself, the event an override targets. ``before``/
-         *     ``after`` carry that member's value with the key stripped out, so a reviewer
-         *     reads "currency: USD → EUR" instead of two JSON dumps of the whole
-         *     collection.
+         *     ``key`` identifies the member (field name, tag, or override target), and
+         *     ``before`` and ``after`` hold that member's value without the key.
          */
         PlanValueChange: {
             /** After */
@@ -16046,10 +15684,10 @@ export interface components {
         };
         /**
          * PlannedEventCreate
-         * @description A window in which the project expects its numbers to move (F18).
+         * @description A window in which the project expects its numbers to move.
          *
-         *     ``direction`` NULL expects either way. The scope pairs like a chart
-         *     annotation's: both NULL covers every series in the project.
+         *     ``direction`` set to ``None`` expects movement in either direction. Setting
+         *     both ``scope_type`` and ``scope_ref`` to ``None`` covers the whole project.
          */
         PlannedEventCreate: {
             /** Description */
@@ -16185,8 +15823,9 @@ export interface components {
         };
         /**
          * PlatformPresenceResponse
-         * @description Per-event platform presence matrix derived from EventMetricBreakdown rows
-         *     on the scan's designated ``platform_column``. Empty when the column is unset.
+         * @description Per-event platform presence matrix on the scan's ``platform_column``.
+         *
+         *     Empty when ``platform_column`` is unset.
          */
         PlatformPresenceResponse: {
             /** Items */
@@ -16358,12 +15997,9 @@ export interface components {
         };
         /**
          * ProjectCreateResponse
-         * @description ``POST /projects``: the project plus the template branch it opened, if any.
+         * @description Response for ``POST /projects``, including the starter template branch if created.
          *
-         *     ``template_branch_id`` is the draft branch holding a template's starter plan
-         *     (F21, GH #274); null when the project was created blank. Only the create
-         *     route returns it, so the shared ``ProjectResponse`` and the cached project
-         *     list stay untouched.
+         *     ``template_branch_id`` is ``None`` when the project was created blank.
          */
         ProjectCreateResponse: {
             /**
@@ -16438,12 +16074,10 @@ export interface components {
         };
         /**
          * ProjectGenerationStatus
-         * @description Provisioning lifecycle for generated (demo) projects.
+         * @description Provisioning lifecycle for demo projects.
          *
-         *     Ordinary projects are created ``ready`` in a single step. Demo projects move
-         *     ``seeding`` -> ``ready`` on success or ``seeding`` -> ``failed`` when
-         *     provisioning raises; non-``ready`` demos are hidden from normal project lists
-         *     so a partially built or failed demo never surfaces as a real workspace.
+         *     Regular projects start ``ready``. Demo projects transition from ``seeding``
+         *     to ``ready`` or ``failed``, and stay hidden from normal lists until ready.
          * @enum {string}
          */
         ProjectGenerationStatus: "pending" | "seeding" | "ready" | "failed";
@@ -16579,18 +16213,12 @@ export interface components {
         };
         /**
          * ProjectMemberRole
-         * @description A user's role inside one project (``project_members.role``).
+         * @description A member's role inside a project.
          *
-         *     There is no per-project ``owner``: an owner or admin of the project's
-         *     organization (:class:`OrganizationRole`) sees and manages every project of
-         *     that organization without a membership row, as project role ``owner``. For
-         *     everyone else the row is authoritative (``services.projects.project_access``), and
-         *     a member without a row gets the organization's ``default_project_role``.
-         *
-         *     ``none`` is "no access": as a row it opts one organization member out of
-         *     one project (the project is a 404 for them, whatever the organization
-         *     default); as ``organizations.default_project_role`` it means members see
-         *     only the projects they hold a row in.
+         *     Organization owners and admins have ``owner`` access to every project without a
+         *     membership. Other members without a project membership get the organization's
+         *     default project role. ``none`` means no access: the project returns 404. As the
+         *     default role, it limits members to projects they were added to.
          * @enum {string}
          */
         ProjectMemberRole: "none" | "editor" | "viewer";
@@ -16875,17 +16503,13 @@ export interface components {
         };
         /**
          * ProjectTrackerConfigUpdate
-         * @description Partial update — every field optional. ``api_token`` is the RAW token on
-         *     input; it is encrypted at rest and never echoed back. Passing ``""`` clears
-         *     the stored token; omitting / null leaves it unchanged.
+         * @description Partial update for a project's Jira or Linear issue-tracker config.
          *
-         *     ``tracker_type`` picks the backend. For ``jira`` the credential is the Jira
-         *     API token and ``base_url`` / ``auth_email`` / ``project_key`` /
-         *     ``issue_type`` apply. For ``linear`` ``api_token`` carries the Linear API
-         *     key (same encryption, same never-echoed rule) and ``team_id`` the Linear
-         *     team; the Jira-only fields are ignored. Switching ``tracker_type`` clears
-         *     the stored credential unless the same request supplies a new one, so one
-         *     vendor's secret is never sent to the other.
+         *     ``api_token`` is write-only and holds the API key for ``linear``: ``""``
+         *     clears it, ``null`` or omission keeps it. ``team_id`` applies only to
+         *     ``linear``, which ignores ``base_url``, ``auth_email``, ``project_key`` and
+         *     ``issue_type``. Switching ``tracker_type`` clears the stored token and the
+         *     project key or team id unless the same request sends new ones.
          */
         ProjectTrackerConfigUpdate: {
             /** Api Token */
@@ -17203,19 +16827,13 @@ export interface components {
         };
         /**
          * ReleaseComparabilityItem
-         * @description Whether one detection pass could judge the latest release at all.
+         * @description Whether a detection pass could judge the latest release.
          *
-         *     Served alongside ``items`` because an empty list means two different things.
-         *     A caller that only reads ``items`` cannot tell a healthy release from one
-         *     whose findings were withheld, and both were served as an empty list until
-         *     this was carried through.
-         *
-         *     ``version``/``previous_version`` are the comparison the served rows come
-         *     from. ``latest_active_version`` is the newest active release, the same one
-         *     unless ``handed_over``: then the newest release is still ramping with
-         *     nothing found (``latest_release_share`` of traffic over its window) and the
-         *     pair is its predecessor's comparison, shown in its place until it has
-         *     enough data.
+         *     An empty ``items`` list means a clean release only when ``comparable`` is
+         *     true. ``version`` and ``previous_version`` are the pair the items compare.
+         *     When ``handed_over`` is true, the newest release is still ramping with no
+         *     findings, so the pair is its predecessor's comparison.
+         *     ``latest_active_version`` and ``latest_release_share`` describe the newest one.
          */
         ReleaseComparabilityItem: {
             /** Comparable */
@@ -17239,11 +16857,7 @@ export interface components {
         };
         /**
          * ReleaseComparabilityReason
-         * @description Why one release-regression pass concluded what it concluded.
-         *
-         *     Mirrors the ``REASON_*`` constants in
-         *     ``tripl.core.analyzers.release_regression``, which is DB-free and so cannot
-         *     import this; keep the two in step.
+         * @description Reason a release-regression check could or could not compare releases.
          * @enum {string}
          */
         ReleaseComparabilityReason: "comparable" | "no_baseline" | "baseline_no_volume" | "population_mismatch";
@@ -17586,12 +17200,10 @@ export interface components {
          * ScanConfigDetailResponse
          * @description One scan config with its metrics schedule.
          *
-         *     Only ``GET /scans/{id}`` computes these, so they are not on the list rows.
-         *     ``last_metrics_run_at`` is when the newest scheduled metrics collection
-         *     finished; ``next_metrics_run_at`` the earliest moment the scheduler
-         *     considers the config due again (``now`` when it is due already). Both are
-         *     null for a scan the scheduler never collects (no interval or no time
-         *     column), and ``last_metrics_run_at`` also before its first collection.
+         *     ``last_metrics_run_at`` is when the latest scheduled metrics collection completed,
+         *     or ``None`` before the first one. ``next_metrics_run_at`` is the earliest time the
+         *     next one is due (the current time when already due), or ``None`` without an
+         *     interval or time column.
          */
         ScanConfigDetailResponse: {
             /** App Version Active Share Min */
@@ -17653,11 +17265,9 @@ export interface components {
             metrics_row_limit: number | null;
             /**
              * Monitoring Enabled
-             * @description Whether the scheduler collects metrics for this scan.
+             * @description Whether the scan has a collection interval.
              *
-             *     Derived, never stored: the scheduler and every monitoring read path
-             *     select on ``interval IS NOT NULL``, so this is that test said out loud
-             *     rather than a second switch that could disagree with it.
+             *     Scheduled metrics collection also needs ``time_column``.
              */
             readonly monitoring_enabled: boolean;
             /** Name */
@@ -17783,11 +17393,9 @@ export interface components {
             metrics_row_limit: number | null;
             /**
              * Monitoring Enabled
-             * @description Whether the scheduler collects metrics for this scan.
+             * @description Whether the scan has a collection interval.
              *
-             *     Derived, never stored: the scheduler and every monitoring read path
-             *     select on ``interval IS NOT NULL``, so this is that test said out loud
-             *     rather than a second switch that could disagree with it.
+             *     Scheduled metrics collection also needs ``time_column``.
              */
             readonly monitoring_enabled: boolean;
             /** Name */
@@ -17889,13 +17497,10 @@ export interface components {
         };
         /**
          * ScanDryRunEvent
-         * @description One event the config would produce, and how much of the sample it is.
+         * @description One event a scan would produce, keyed by ``(event_type, source_name)``.
          *
-         *     An event is identified by ``(event_type, source_name)``, not by the name
-         *     alone: a run writes one Event per event type, so a grouped scan whose name
-         *     format collapses to the same string under two event types creates two
-         *     Events. Listing them as one would undercount the answer this panel exists to
-         *     give.
+         *     Two event types sharing the same name produce separate rows. ``status`` is
+         *     ``new`` or ``existing``; rule-grouped events also set ``grouped_by_rule``.
          */
         ScanDryRunEvent: {
             /** Approx Row Count */
@@ -17923,11 +17528,7 @@ export interface components {
         };
         /**
          * ScanDryRunField
-         * @description A field the config would add to the plan.
-         *
-         *     ``type`` is "json" or "string" and nothing else — that is the ENTIRE
-         *     inference the scan performs (``worker.tasks.metrics.generation``). Promising
-         *     integer/timestamp here would be a lie about what the scan creates.
+         * @description A field a scan would add to the plan (inferred only as ``json`` or ``string``).
          */
         ScanDryRunField: {
             /** Event Type */
@@ -17973,14 +17574,11 @@ export interface components {
         };
         /**
          * ScanDryRunNameWarning
-         * @description A problem with the NAMES a run would create (GH #265).
+         * @description Best-effort warning about event names a scan would create.
          *
-         *     ``combinatorial_explosion``: more than 50 new names under one event type
-         *     differ only in one slot (``slot`` / ``slot_label``; ``pattern`` shows the
-         *     fixed parts with ``*``), i.e. a high-cardinality value is part of the name.
-         *     ``duplicate``: the new event ``name`` looks like ``duplicate_of`` already in
-         *     the plan. Best-effort; an empty list never means "checked and clean" when
-         *     the check could not run.
+         *     ``combinatorial_explosion`` flags over 50 new names differing in one slot
+         *     (``pattern`` marks that slot with ``*``). ``duplicate`` flags a new name
+         *     similar to an existing event in ``duplicate_of``.
          */
         ScanDryRunNameWarning: {
             /**
@@ -18008,15 +17606,10 @@ export interface components {
         };
         /**
          * ScanDryRunRequest
-         * @description Inputs for "what would this scan create?".
+         * @description Request to preview what events and fields a scan would create.
          *
-         *     Two shapes, and exactly one of them must be supplied. The scan form has no
-         *     saved config, so it sends the draft — that is the only shape the UI sends.
-         *     ``scan_config_id`` is the API/agent shape (``integrate/agent-api-guide.md``):
-         *     a caller that already has a stored config asks about it by id instead of
-         *     re-serialising twenty fields it did not author, and every draft field below
-         *     is then ignored. Nothing in the frontend uses it today; it is a documented
-         *     capability of the HTTP API, not unfinished UI.
+         *     Provide either ``scan_config_id`` (ignores draft fields) or a draft with
+         *     ``data_source_id`` and ``base_query``.
          */
         ScanDryRunRequest: {
             /** App Version Column */
@@ -18073,16 +17666,11 @@ export interface components {
         };
         /**
          * ScanDryRunResponse
-         * @description What a scan would create, bounded by three separate partialities.
+         * @description Preview of what a scan would create within its lookback, sample, and event cap.
          *
-         *     1. the lookback window (``window_from`` / ``window_to``) — an event absent
-         *        from 24h is not an event that will not be created;
-         *     2. the sample (``sample_is_complete``) — when false the caller must say
-         *        "at least N", never "N";
-         *     3. the event cap (``max_events_reached``) — the real scan stops there too.
-         *
-         *     Never extrapolate any of these to a table-wide total. ``share_of_sample``
-         *     exists so the caller does not have to invent one.
+         *     Bounded by ``window_from``/``window_to``, ``sample_is_complete`` (when
+         *     false, counts are lower bounds), and ``max_events_reached`` (same cap as a
+         *     real scan). Use ``share_of_sample`` rather than extrapolating totals.
          */
         ScanDryRunResponse: {
             /**
@@ -18558,12 +18146,7 @@ export interface components {
         };
         /**
          * SearchVariant
-         * @description One folded member of a :class:`SearchVariantGroup`.
-         *
-         *     Deliberately slim — enough to render and open the event, not a second full
-         *     :class:`SearchResult`: a group of 40 scan variants would otherwise carry 40
-         *     copies of snippets, highlights and variable bindings nobody reads until the
-         *     group is expanded, and then only the name.
+         * @description Slim member of a ``SearchVariantGroup`` (enough to render and link).
          */
         SearchVariant: {
             /**
@@ -18594,12 +18177,9 @@ export interface components {
         };
         /**
          * SearchVariantGroup
-         * @description Event hits folded under their best-ranked member.
+         * @description Event hits of one event type folded under their top-ranked member.
          *
-         *     Events of ONE event type whose names differ only in the value substituted
-         *     for ONE naming-rule placeholder — the scan's ``event_name_format``, or the
-         *     default ``column=value | column=value`` name a scan without one writes.
-         *     ``search_service.group_event_variants`` owns the rule.
+         *     Groups events whose names differ only in one naming-rule placeholder value.
          */
         SearchVariantGroup: {
             /** Count */
@@ -18615,12 +18195,10 @@ export interface components {
         };
         /**
          * SeasonalityCell
-         * @description One cell of the 7×24 hour-of-day × weekday seasonality heatmap.
+         * @description One cell of the 7x24 weekday-by-hour seasonality heatmap.
          *
-         *     `weekday` is ISO-style with Monday=0..Sunday=6 to match Python's
-         *     `datetime.weekday()`. `count` is the total volume observed in that
-         *     slot across the queried time range; `anomaly_count` is the number of
-         *     detected anomalies whose bucket fell into the same slot.
+         *     ``weekday`` uses Monday=0 through Sunday=6. ``count`` is total volume in
+         *     that slot, and ``anomaly_count`` is the number of anomalies in that slot.
          */
         SeasonalityCell: {
             /** Anomaly Count */
@@ -18965,12 +18543,10 @@ export interface components {
         };
         /**
          * SignalSeriesResponse
-         * @description Up to ``SIGNAL_SERIES_BUCKETS`` buckets around one signal's flagged bucket.
+         * @description Up to 24 buckets around a signal: 19 before its ``bucket``, itself, 4 after.
          *
-         *     The window opens 20 buckets before ``bucket`` and closes 4 after it, so the
-         *     row shows the run-up and whether the move held. Gaps inside the stored range
-         *     are zero-filled (an absent row is a zero count); buckets past the newest
-         *     stored one are simply absent.
+         *     Gaps between stored buckets are zero-filled. Buckets before the first or
+         *     after the last stored one are omitted.
          */
         SignalSeriesResponse: {
             /**
@@ -19011,12 +18587,11 @@ export interface components {
         };
         /**
          * SignalTriageScope
-         * @description The scope a triage verdict is about, keyed like the signal itself.
+         * @description Key identifying a signal for triage or verdict writes.
          *
-         *     ``scan_config_id`` is NULL for a catalog ``metric`` scope and required for
-         *     every other one. ``bucket`` names the signal the user acted on: the
-         *     per-signal verdicts pin it, and a mute uses it to refuse a signal that was
-         *     routed to an incident (that one is triaged in the inbox).
+         *     ``scan_config_id`` is ``None`` for catalog ``metric`` scopes and required
+         *     otherwise. ``bucket`` pins the specific signal (and lets mute reject
+         *     signals already routed to an inbox incident).
          */
         SignalTriageScope: {
             /**
@@ -19059,17 +18634,17 @@ export interface components {
         };
         /**
          * SignalVerdict
-         * @description The verdict half of ``SignalTriageAction``: what a signal turned out to be.
+         * @description What an open signal turned out to be. A signal has at most one verdict.
          * @enum {string}
          */
         SignalVerdict: "expected" | "tracking_bug" | "false_positive" | "real_issue";
         /**
          * SignalVerdictCountsResponse
-         * @description Verdicts over the project's open signals (the expanded Anomalies list).
+         * @description Verdict breakdown across open signals in the project.
          *
-         *     ``needs_verdict`` counts signals with no verdict that no mute or
-         *     ``expected`` hides; the other four count signals by verdict, whether the
-         *     signal's own row or its incident's status supplied it (F15 health score).
+         *     ``needs_verdict`` counts signals that have no verdict, are not hidden and
+         *     have a ``relative_effect`` of at least 0.5. The other four count signals by
+         *     verdict, set on the signal itself or derived from its routed incident.
          */
         SignalVerdictCountsResponse: {
             /**
@@ -19100,16 +18675,14 @@ export interface components {
         };
         /**
          * SignalVerdictInfo
-         * @description What a signal turned out to be (F01, #254).
+         * @description Classification of a signal from a verdict row or its routed incident.
          *
-         *     ``source`` is ``signal`` when the signal's own verdict row supplies it and
-         *     ``incident`` when it is read off the status of the incident the signal was
-         *     routed into (the incident is the source of truth): acknowledged reads as
-         *     ``real_issue``, resolved as ``expected``, false_positive as
-         *     ``false_positive``. A signal verdict row consistent with the incident's
-         *     status refines that reading (``tracking_bug`` on an acknowledged incident,
-         *     a reason on an expected one) and wins; one the incident has since moved
-         *     away from is ignored.
+         *     ``source`` is ``signal`` for an explicit verdict or ``incident`` when
+         *     derived from the incident status (``acknowledged`` maps to ``real_issue``,
+         *     ``resolved`` to ``expected``, ``false_positive`` to ``false_positive``).
+         *     On a routed signal, an explicit verdict counts only while the incident's status
+         *     agrees with it, or if it was set before routing and nobody has acted on the
+         *     incident yet.
          */
         SignalVerdictInfo: {
             /** Author Name */
@@ -19128,10 +18701,11 @@ export interface components {
         };
         /**
          * SignalVerdictRequest
-         * @description ``POST /projects/{slug}/signals/verdict`` (F01, #254).
+         * @description Payload to record a verdict on a signal.
          *
-         *     ``expected_reason`` belongs to ``expected`` only. ``note`` is free text on
-         *     every verdict; on ``expected`` it is also the chart annotation's text.
+         *     ``expected_reason`` is valid only when ``verdict`` is ``expected``.
+         *     ``note`` is optional on every verdict and becomes the chart annotation text
+         *     for ``expected`` verdicts.
          */
         SignalVerdictRequest: {
             /**
@@ -19180,12 +18754,11 @@ export interface components {
         };
         /**
          * SignalVerdictScopeSummary
-         * @description One scope's verdicts over the summary window.
+         * @description One scope's verdict summary over the requested window.
          *
-         *     ``precision`` is ``real_issue / (real_issue + false_positive)`` as a 0..1
-         *     ratio, ``None`` when neither verdict was given. ``scope_name`` is ``None``
-         *     when the object was deleted. ``scan_config_id`` is ``None`` for a catalog
-         *     metric scope.
+         *     ``precision`` is ``real_issue / (real_issue + false_positive)`` or ``None``
+         *     when neither exists. ``scope_name`` is ``None`` if deleted, and
+         *     ``scan_config_id`` is ``None`` for catalog metric scopes.
          */
         SignalVerdictScopeSummary: {
             counts: components["schemas"]["SignalVerdictTally"];
@@ -19203,14 +18776,11 @@ export interface components {
         };
         /**
          * SignalVerdictSummaryResponse
-         * @description How well the detector's signals held up, from the verdicts people gave.
+         * @description Verdict summary and precision over signals with buckets in ``[since, until]``.
          *
-         *     Counts the verdict rows stored on signals whose bucket falls in
-         *     ``[since, until]``. A verdict that exists only on an incident (a status set
-         *     in the inbox, with no row on the signal) is not counted. The number of
-         *     signals with no verdict is not part of it: the detector's rows are replaced
-         *     on every re-score, so that set cannot be rebuilt reliably. ``scopes`` is
-         *     worst first and cut to ``scope_limit``; ``scopes_total`` is the full count.
+         *     Counts explicit signal verdict rows only (not incident-only statuses).
+         *     ``scopes`` is ordered worst-first and capped at ``scope_limit``;
+         *     ``scopes_total`` gives the uncapped scope count.
          */
         SignalVerdictSummaryResponse: {
             counts: components["schemas"]["SignalVerdictTally"];
@@ -19327,17 +18897,13 @@ export interface components {
         };
         /**
          * SourceFreshness
-         * @description How current a scan's source data is (#269). Computed, never stored.
+         * @description Computed freshness of a scan's source data.
          *
-         *     ``fresh`` — events are arriving and the scan is running on schedule.
-         *     ``late`` — the newest event is older than the scan's lateness allowance
-         *     (``max(3 x interval, settling window + interval)``).
-         *     ``overdue`` — the scan itself has not completed a collection within
-         *     ``2 x interval``; wins over ``late``.
-         *     ``unknown`` — the scan has no schedule (manual only) or nothing recorded yet.
-         *
-         *     ``lag_seconds`` is ``now - last_event_at``; ``expected_by`` the moment the
-         *     source counts (or counted) as late: ``last_event_at`` plus the allowance.
+         *     ``late``: the newest event is at least three intervals old, or two when the
+         *     project's settling wait is 0. ``overdue``: the last completed collection is over
+         *     two intervals old (wins over ``late``). ``unknown``: no interval or time column, or
+         *     no events yet. ``lag_seconds`` is the age of ``last_event_at``. ``expected_by`` is
+         *     when the scan turns ``late`` without newer events.
          */
         SourceFreshness: {
             /** Expected By */
@@ -19630,7 +19196,7 @@ export interface components {
         };
         /**
          * TopMoverItem
-         * @description One row of "what moved this anomaly" — backed by MetricBreakdownAnomaly.
+         * @description One breakdown value contributing to an anomaly.
          */
         TopMoverItem: {
             /** Actual Count */
@@ -19672,13 +19238,12 @@ export interface components {
         };
         /**
          * UpdateBlocker
-         * @description Something that stops an update whatever is chosen, and what to do about it.
+         * @description Reason an update from main cannot run, whatever choices are made.
          *
-         *     ``kind``: ``incomplete_base_snapshot`` (the base predates complete merge
-         *     baselines), ``ambiguous`` (main changed a row this branch holds more than
-         *     once under one name, on a branch opened before origin ids) or
-         *     ``identity_clash`` (a row of main's and one of the branch's own would share
-         *     a name or ``source_name``; rename the branch's one).
+         *     ``incomplete_base_snapshot``: the branch's base is too old to compare with main.
+         *     ``ambiguous``: main changed or refers to a row whose name several rows on this
+         *     branch share. ``identity_clash``: a row from main and one the branch added or
+         *     renamed would share a name or ``source_name``; rename the branch's row.
          */
         UpdateBlocker: {
             /** Entity Type */
@@ -19733,10 +19298,7 @@ export interface components {
         };
         /**
          * UserListItem
-         * @description A member of the request's organization, with their organization role.
-         *
-         *     Built explicitly by ``user_service`` from the membership row, never
-         *     validated from a ``User`` (whose ``role`` is the unread legacy column).
+         * @description A member of the active organization and their organization role.
          */
         UserListItem: {
             /**
@@ -19757,12 +19319,9 @@ export interface components {
         };
         /**
          * UserRoleUpdate
-         * @description ``PATCH /users/{id}``: the target's new ORGANIZATION role.
+         * @description New organization role (``owner``, ``admin``, or ``member``) for ``PATCH /users/{id}``.
          *
-         *     The vocabulary is the organization's: ``owner``, ``admin`` or ``member``.
-         *     The instance-era values map as ``owner`` -> ``owner`` and ``editor`` /
-         *     ``viewer`` -> ``member`` (write rights inside a project are the project
-         *     role's business); they are not accepted here any more (422).
+         *     Project write permissions are managed separately through project roles.
          */
         UserRoleUpdate: {
             role: components["schemas"]["OrganizationRole"];
@@ -19989,12 +19548,7 @@ export interface components {
         };
         /**
          * VariableRetirementCounts
-         * @description What a retirement pass did, and why it spared everything it spared.
-         *
-         *     The ``kept_*`` fields mirror ``core.variable_retirement.KeptReason`` one for
-         *     one, and a test pins that agreement: a reason the core can emit but this
-         *     schema cannot name would be dropped silently from the operator's preview,
-         *     which is the one number they are being asked to trust.
+         * @description Summary of a variable retirement pass, including counts kept by reason.
          */
         VariableRetirementCounts: {
             /**
