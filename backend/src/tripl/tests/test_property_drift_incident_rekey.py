@@ -315,3 +315,15 @@ def test_a_page_already_resolved_moves_like_any_delivery(world: _World) -> None:
 
     assert item.correlation_group_id == world.group(None)
     assert world.session.scalars(select(WorkerJob)).all() == []
+
+
+@pytest.mark.parametrize("world", ["pagerduty"], indirect=True)
+def test_a_second_upgrade_keeps_one_decision_per_incident(world: _World) -> None:
+    old, new = world.group(world.scans[0]), world.group(None)
+    world.deliver(old, {DEDUP_KEYS_SNAPSHOT_KEY: [pagerduty_dedup_key(old)]})
+    world.decide(old, "muted")
+
+    _rekey(world.session)
+    _rekey(world.session)
+
+    assert world.decisions() == {new: "muted", old: "resolved"}

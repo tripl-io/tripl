@@ -163,9 +163,12 @@ def _move_decisions(
         lapsed = muted and until <= now
         return (row.status != "open" and not lapsed, muted, until, _utc(row.acted_at, never))
 
+    new_ids = set(new_id_by_old.values())
     by_new_id: dict[uuid.UUID, list[Any]] = defaultdict(list)
     for row in bind.execute(sa.select(_decisions)).all():
-        new_id = new_id_by_old.get(row.correlation_group_id)
+        group_id = row.correlation_group_id
+        # A downgrade leaves decisions under the new id, so a second upgrade meets both.
+        new_id = group_id if group_id in new_ids else new_id_by_old.get(group_id)
         if new_id is not None:
             by_new_id[new_id].append(row)
     for new_id, rows in by_new_id.items():

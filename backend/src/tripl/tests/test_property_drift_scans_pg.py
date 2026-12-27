@@ -332,6 +332,11 @@ def test_migration_upgrade_backfill_downgrade_and_reupgrade(pg_engine: sa.Engine
     with factory() as session:
         owners = session.execute(select(PropertyDriftScan)).scalars().all()
         assert [(o.property_drift_id, o.scan_config_id) for o in owners] == [(owned_id, scan_b_id)]
+        decisions = {
+            row.correlation_group_id: str(row.status)
+            for row in session.scalars(select(AlertCorrelationState))
+        }
+        assert decisions == {new_incident: "muted", old_incident: "resolved"}
 
 
 def test_property_drift_scans_cascades_on_scan_and_drift_delete(pg_engine: sa.Engine) -> None:
