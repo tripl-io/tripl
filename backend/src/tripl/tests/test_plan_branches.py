@@ -1669,6 +1669,7 @@ async def test_merge_blocks_on_same_field_conflict_until_resolved(
             "entity_name": "track",
             "field_name": "color",
             "choice": "ours",
+            "main_value_hash": entity["fields"][0]["main_value_hash"],
         },
     )
     assert save.status_code == 201
@@ -1712,6 +1713,9 @@ async def test_resolutions_cleared_on_branch_reopen(client: AsyncClient) -> None
         json={"color": "#dddddd"},
     )
 
+    conflicts = await client.get(f"/api/v1/projects/merge-clear-res/branches/{branch_id}/conflicts")
+    assert conflicts.status_code == 200
+    color_hash = conflicts.json()["entities"][0]["fields"][0]["main_value_hash"]
     save = await client.post(
         f"/api/v1/projects/merge-clear-res/branches/{branch_id}/resolutions",
         json={
@@ -1719,6 +1723,7 @@ async def test_resolutions_cleared_on_branch_reopen(client: AsyncClient) -> None
             "entity_name": "track",
             "field_name": "color",
             "choice": "theirs",
+            "main_value_hash": color_hash,
         },
     )
     assert save.status_code == 201

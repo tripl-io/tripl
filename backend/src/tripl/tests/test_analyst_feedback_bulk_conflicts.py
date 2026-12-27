@@ -30,10 +30,7 @@ from tripl.models.field_definition import FieldDefinition
 from tripl.models.meta_field_definition import MetaFieldDefinition
 from tripl.models.plan_branch_merge_resolution import PlanBranchMergeResolution
 from tripl.models.user import User
-from tripl.services.plan.plan_branch_conflicts import (
-    conflicts_response,
-    detect_field_conflicts,
-)
+from tripl.services.plan.plan_branch_conflicts import conflicts_response
 from tripl.services.plan.plan_branch_three_way import plan_three_way
 from tripl.services.plan.plan_branch_three_way_model import (
     MAIN_WINS_FIELDS,
@@ -41,7 +38,7 @@ from tripl.services.plan.plan_branch_three_way_model import (
     ThreeWay,
     main_keeps,
 )
-from tripl.tests._branch_conflicts import _event, _refused, _sides
+from tripl.tests._branch_conflicts import _event, _refused, _sides, detect_field_conflicts
 from tripl.tests._branch_update import (
     EVENT,
     _approve_and_merge,
@@ -344,22 +341,34 @@ async def test_merge_of_twins_differing_only_in_order_keeps_main_s(client: Async
 
 @pytest.mark.asyncio
 async def test_a_stale_order_choice_does_not_override_main(client: AsyncClient) -> None:
-    """A stored ``order`` choice from before is still accepted, and never read."""
+    """A stored ``order`` choice is never read, and one is refused: no row ever asks for it."""
     slug = "afb-order-stale"
     branch_id = await _seed(client, slug)
     _project_id, main_id = await _ids(slug)
     await _edit(EventType, main_id, {"name": "track"}, order=5)
     await _edit(EventType, branch_id, {"name": "track"}, order=7, description="branch")
-    saved = await client.post(
+    refused = await client.post(
         _url(slug, branch_id, "resolutions"),
         json={
             "entity_type": "event_type",
             "entity_name": "track",
             "field_name": "order",
             "choice": "theirs",
+            "main_value_hash": "0" * 64,
         },
     )
-    assert saved.status_code == 201, saved.text
+    assert refused.status_code == 422, refused.text
+    async with TestSessionLocal() as session:
+        session.add(
+            PlanBranchMergeResolution(
+                branch_id=uuid.UUID(branch_id),
+                entity_type="event_type",
+                entity_name="track",
+                field_name="order",
+                choice="theirs",
+            )
+        )
+        await session.commit()
 
     merged = await _approve_and_merge(client, slug, branch_id)
 
@@ -391,8 +400,19 @@ async def test_update_brings_main_s_order_without_asking(client: AsyncClient) ->
 # --- POST /resolutions/batch ---------------------------------------------------
 
 
-def _pick(field: str, choice: str = "theirs", name: str = f"track.{EVENT}") -> dict[str, str]:
-    return {"entity_type": "event", "entity_name": name, "field_name": field, "choice": choice}
+def _pick(
+    field: str,
+    choice: str = "theirs",
+    name: str = f"track.{EVENT}",
+    main_value_hash: str = "0" * 64,
+) -> dict[str, str]:
+    return {
+        "entity_type": "event",
+        "entity_name": name,
+        "field_name": field,
+        "choice": choice,
+        "main_value_hash": main_value_hash,
+    }
 
 
 async def _stored(branch_id: str) -> dict[str, str]:
@@ -415,21 +435,51 @@ async def _stored(branch_id: str) -> dict[str, str]:
 async def test_batch_saves_every_choice_in_one_call_and_one_audit_row(
     client: AsyncClient,
 ) -> None:
+    from tripl.models.event_tag import EventTag
+    from tripl.tests._branch_update import _conflict_hashes
+
     slug = "afb-batch"
-    branch_id = await _seed(client, slug)
-    single = await client.post(_url(slug, branch_id, "resolutions"), json=_pick("title", "ours"))
+
+    async def with_other(session: Any, project_id: uuid.UUID, main_id: uuid.UUID) -> None:
+        track = await session.scalar(
+            select(EventType).where(EventType.branch_id == main_id, EventType.name == "track")
+        )
+        assert track is not None
+        session.add(
+            Event(project_id=project_id, branch_id=main_id, event_type_id=track.id, name="other")
+        )
+
+    branch_id = await _seed(client, slug, with_other)
+    _project_id, main_id = await _ids(slug)
+    await _edit(Event, main_id, {"name": EVENT}, title="m", description="m")
+    await _edit(Event, branch_id, {"name": EVENT}, title="b", description="b")
+    await _edit(Event, main_id, {"name": "other"}, title="m")
+    await _edit(Event, branch_id, {"name": "other"}, title="b")
+    main_ev = await _one(Event, main_id, name=EVENT)
+    branch_ev = await _one(Event, branch_id, name=EVENT)
+    async with TestSessionLocal() as session:
+        session.add_all(
+            [EventTag(event_id=main_ev.id, name="m"), EventTag(event_id=branch_ev.id, name="b")]
+        )
+        await session.commit()
+    hashes = await _conflict_hashes(client, slug, branch_id)
+
+    def pick(field: str, choice: str = "theirs", name: str = f"track.{EVENT}") -> dict[str, str]:
+        return _pick(field, choice, name=name, main_value_hash=hashes[("event", name, field)])
+
+    single = await client.post(_url(slug, branch_id, "resolutions"), json=pick("title", "ours"))
     assert single.status_code == 201
 
     resp = await client.post(
         _url(slug, branch_id, "resolutions/batch"),
         json={
             "resolutions": [
-                _pick("title"),
-                _pick("description", "ours"),
-                _pick("tags", "ours"),
+                pick("title"),
+                pick("description", "ours"),
+                pick("tags", "ours"),
                 # Named twice: the last choice is the one kept.
-                _pick("tags"),
-                _pick("title", name="track.other"),
+                pick("tags"),
+                pick("title", name="track.other"),
             ]
         },
     )
@@ -455,11 +505,17 @@ async def test_batch_saves_every_choice_in_one_call_and_one_audit_row(
 
 
 @pytest.mark.asyncio
-async def test_batch_costs_the_same_statements_whatever_its_size(client: AsyncClient) -> None:
+async def test_batch_costs_the_same_statements_whatever_its_size(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """One SELECT for the stored rows, one flush, one read back: not one per item."""
+    from tripl.services.plan import plan_branch_conflicts
+
     slug = "afb-batch-cost"
     branch_id = await _seed(client, slug)
     url = _url(slug, branch_id, "resolutions/batch")
+    # None of these is a real conflict; the check reads the same rows for any batch.
+    monkeypatch.setattr(plan_branch_conflicts, "require_current_choices", lambda *_args: None)
     statements = 0
 
     def _on_statement(conn, cursor, statement, params, context, executemany):

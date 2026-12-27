@@ -3,8 +3,8 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from collections.abc import Mapping, Sequence
-from typing import Any
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from typing import Any, NamedTuple
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -28,6 +28,7 @@ from tripl.services.plan.plan_branch_service import (
 from tripl.services.plan.plan_branch_sides import Sides, read_sides
 from tripl.services.plan.plan_branch_three_way import plan_three_way
 from tripl.services.plan.plan_branch_three_way_model import (
+    MAIN_WINS_FIELDS,
     PRESENCE_FIELD,
     ThreeWay,
     comparable_field,
@@ -61,8 +62,9 @@ def merge_refusals(plan: ThreeWay) -> list[dict[str, Any]]:
     """Entities the merge refuses regardless of choices, as ``{entity_type, name}`` dicts.
 
     Rows without a choice are in ``ThreeWay.unresolved``. Of the identity clashes
-    only two variables with one name count. The others are left out on purpose:
-    the database's uniqueness constraints reject those that remain.
+    only two variables with one name count: ``merge_only_overlaps`` already holds
+    the event names both sides took, and the database's uniqueness constraints
+    reject the ``source_name`` clashes that remain.
     """
     found = plan.merge_only_overlaps + [
         blocker
@@ -72,6 +74,23 @@ def merge_refusals(plan: ThreeWay) -> list[dict[str, Any]]:
     ]
     keys = dict.fromkeys((item["entity_type"], item["name"]) for item in found)
     return [{"entity_type": entity_type, "name": name} for entity_type, name in keys]
+
+
+ChoiceKey = tuple[str, str, str]
+
+
+class MadeChoice(NamedTuple):
+    """The side picked for a conflict, and main's value as it was picked against."""
+
+    choice: str
+    main_value_hash: str | None
+
+
+Replan = Callable[[Mapping[ChoiceKey, str]], ThreeWay]
+
+
+def choice_key(data: ResolutionCreate) -> ChoiceKey:
+    return (data.entity_type, data.entity_name, data.field_name)
 
 
 async def _load_resolutions(
@@ -117,20 +136,50 @@ def main_value_hashes(rows: Sequence[Mapping[str, Any]]) -> dict[tuple[str, str,
     return {key: main_value_hash(*found) for key, found in by_key.items()}
 
 
-async def load_current_choices(
-    session: AsyncSession, branch_id: uuid.UUID, rows: Sequence[Mapping[str, Any]]
-) -> dict[tuple[str, str, str], str]:
-    """The stored choice for each conflict key, unless main changed since it was made.
+async def load_made_choices(
+    session: AsyncSession, branch_id: uuid.UUID
+) -> dict[ChoiceKey, MadeChoice]:
+    """Every choice stored on the branch, current or not (``settle`` tells)."""
+    stored = await _load_resolutions(session, branch_id)
+    return {key: MadeChoice(str(r.choice), r.main_value_hash) for key, r in stored.items()}
+
+
+def settle(
+    first: ThreeWay, replan: Replan, made: Mapping[ChoiceKey, MadeChoice]
+) -> tuple[ThreeWay, dict[ChoiceKey, str]]:
+    """The plan with every choice of ``made`` that still counts, and those choices.
 
     A choice names a side, not a value: made against main's X, neither side of
     it answers for the Y main holds now, so the row reads as unresolved.
+    ``first`` is the plan without choices. Keeping an event main deleted can
+    raise a conflict ``first`` lacks, so rows are looked up until none is new.
     """
-    stored = await _load_resolutions(session, branch_id)
-    return {
-        key: str(stored[key].choice)
-        for key, main_hash in main_value_hashes(rows).items()
-        if key in stored and stored[key].main_value_hash == main_hash
-    }
+    plan, choices = first, dict[ChoiceKey, str]()
+    seen: set[tuple[ChoiceKey, str]] = set()
+    while True:
+        seen |= main_value_hashes(plan.rows).items()
+        current = {
+            key: pick.choice for key, pick in made.items() if (key, pick.main_value_hash) in seen
+        }
+        if current == choices:
+            return plan, choices
+        plan, choices = replan(current), current
+
+
+def replan_of(sides: Sides, *, origins_complete: bool) -> Replan:
+    base = sides.base
+    assert base is not None
+
+    def replan(choices: Mapping[ChoiceKey, str]) -> ThreeWay:
+        return plan_three_way(
+            base,
+            sides.main,
+            sides.branch,
+            origins_complete=origins_complete,
+            resolutions=choices,
+        )
+
+    return replan
 
 
 async def plan_with_choices(
@@ -141,35 +190,8 @@ async def plan_with_choices(
     What the merge, its preview, the conflicts list and the update preview all
     read, so they agree on what is still open.
     """
-    assert sides.base is not None
-    plan = plan_three_way(
-        sides.base, sides.main, sides.branch, origins_complete=branch.origin_ids_complete
-    )
-    choices = await load_current_choices(session, branch.id, plan.rows)
-    if choices:
-        plan = plan_three_way(
-            sides.base,
-            sides.main,
-            sides.branch,
-            origins_complete=branch.origin_ids_complete,
-            resolutions=choices,
-        )
-    return plan, choices
-
-
-def detect_field_conflicts(
-    base: dict[str, Any],
-    main: dict[str, Any],
-    branch: dict[str, Any],
-    *,
-    origins_complete: bool,
-) -> list[dict[str, Any]]:
-    """Return conflict rows for every field changed on both main and branch since base.
-
-    Uses ``@presence`` when one side deleted what the other changed, and
-    ``base=None`` when both sides added an entity under the same key.
-    """
-    return plan_three_way(base, main, branch, origins_complete=origins_complete).rows
+    replan = replan_of(sides, origins_complete=branch.origin_ids_complete)
+    return settle(replan({}), replan, await load_made_choices(session, branch.id))
 
 
 def conflicts_response(
@@ -186,6 +208,7 @@ def conflicts_response(
     more than once: every row the choice would settle is shown.
     """
     by_entity: dict[tuple[str, str], ConflictEntity] = {}
+    hashes = main_value_hashes(rows)
     unresolved = 0
     for row in rows:
         entity_key = (row["entity_type"], row["name"])
@@ -200,7 +223,8 @@ def conflicts_response(
                 fields=[],
             )
             by_entity[entity_key] = entity
-        choice = resolutions.get((row["entity_type"], row["name"], row["field"]))
+        key = (row["entity_type"], row["name"], row["field"])
+        choice = resolutions.get(key)
         if choice is None:
             unresolved += 1
         entity.fields.append(
@@ -211,6 +235,7 @@ def conflicts_response(
                 theirs=row["theirs"],
                 choice=choice,
                 dependents=row.get("dependents", 0),
+                main_value_hash=hashes[key],
             )
         )
     order = {
@@ -267,9 +292,18 @@ async def get_branch_conflicts(
     )
 
 
+STALE_MAIN_VALUE_DETAIL: dict[str, Any] = {
+    "main_moved": True,
+    "message": (
+        "Main changed since these conflicts were loaded. "
+        "Review the updated values and choose again."
+    ),
+}
+
+
 def validate_resolution(data: ResolutionCreate) -> None:
     """Refuse a resolution naming a field no conflict row can carry (422)."""
-    allowed = {PRESENCE_FIELD, "name", *CONFLICT_KEYS[data.entity_type]}
+    allowed = {PRESENCE_FIELD, "name", *CONFLICT_KEYS[data.entity_type]} - MAIN_WINS_FIELDS
     if data.field_name not in allowed:
         raise HTTPException(
             status_code=422,
@@ -277,18 +311,52 @@ def validate_resolution(data: ResolutionCreate) -> None:
         )
 
 
-async def _main_value_hashes(
-    session: AsyncSession, project_id: uuid.UUID, branch: PlanBranch
-) -> dict[tuple[str, str, str], str]:
-    """``main_value_hash`` of every conflict the branch has with main right now."""
+def require_current_choices(
+    picks: Mapping[ChoiceKey, MadeChoice],
+    first: ThreeWay,
+    replan: Replan,
+    stored: Mapping[ChoiceKey, MadeChoice],
+) -> None:
+    """Refuse picks made against a value main no longer holds (409).
+
+    The caller read the rows with some choices applied, which can raise and
+    settle others (``settle``), so a pick is looked up in each plan it may come
+    from: without choices, with the stored ones, with the picks too, and with
+    every deletion of main's declined.
+    """
+
+    def views() -> Iterator[ThreeWay]:
+        yield first
+        yield settle(first, replan, stored)[0]
+        yield settle(first, replan, {**stored, **picks})[0]
+        yield replan({(r["entity_type"], r["name"], r["field"]): "theirs" for r in first.rows})
+
+    unmatched = {(key, pick.main_value_hash) for key, pick in picks.items()}
+    for view in views():
+        unmatched -= main_value_hashes(view.rows).items()
+        if not unmatched:
+            return
+    raise HTTPException(status_code=409, detail=STALE_MAIN_VALUE_DETAIL)
+
+
+async def _require_current(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    branch: PlanBranch,
+    items: Mapping[ChoiceKey, ResolutionCreate],
+) -> None:
+    """``require_current_choices`` against the plans as they are stored now."""
     main_branch_id = await ensure_main_branch_id(session, project_id)
     sides = await read_sides(session, project_id, branch, main_branch_id)
     if not sides.base:
-        return {}
-    rows = detect_field_conflicts(
-        sides.base, sides.main, sides.branch, origins_complete=branch.origin_ids_complete
+        raise HTTPException(status_code=409, detail=STALE_MAIN_VALUE_DETAIL)
+    replan = replan_of(sides, origins_complete=branch.origin_ids_complete)
+    require_current_choices(
+        {key: MadeChoice(data.choice, data.main_value_hash) for key, data in items.items()},
+        replan({}),
+        replan,
+        await load_made_choices(session, branch.id),
     )
-    return main_value_hashes(rows)
 
 
 async def upsert_resolution(
@@ -296,16 +364,8 @@ async def upsert_resolution(
     branch_id: uuid.UUID,
     data: ResolutionCreate,
     user_id: uuid.UUID | None,
-    *,
-    main_value_hash: str | None = None,
 ) -> PlanBranchMergeResolution:
-    """Insert or overwrite one stored choice, without committing.
-
-    Without ``main_value_hash`` the choice never settles a merge
-    (``load_current_choices``): "Update from main" reads its own inside the
-    call that stores them.
-    """
-    validate_resolution(data)
+    """Insert or overwrite one stored choice, already validated, without committing."""
     existing = await session.scalar(
         select(PlanBranchMergeResolution).where(
             PlanBranchMergeResolution.branch_id == branch_id,
@@ -317,7 +377,7 @@ async def upsert_resolution(
     if existing is not None:
         existing.choice = data.choice
         existing.resolved_by = user_id
-        existing.main_value_hash = main_value_hash
+        existing.main_value_hash = data.main_value_hash
         return existing
     resolution = PlanBranchMergeResolution(
         branch_id=branch_id,
@@ -326,7 +386,7 @@ async def upsert_resolution(
         field_name=data.field_name,
         choice=data.choice,
         resolved_by=user_id,
-        main_value_hash=main_value_hash,
+        main_value_hash=data.main_value_hash,
     )
     session.add(resolution)
     return resolution
@@ -342,14 +402,9 @@ async def save_resolution(
     project = await _resolve_project(session, slug)
     branch = await _get_branch(session, project.id, branch_id)
     _reject_main(branch)
-    hashes = await _main_value_hashes(session, project.id, branch)
-    resolution = await upsert_resolution(
-        session,
-        branch.id,
-        data,
-        user_id,
-        main_value_hash=hashes.get((data.entity_type, data.entity_name, data.field_name)),
-    )
+    validate_resolution(data)
+    await _require_current(session, project.id, branch, {choice_key(data): data})
+    resolution = await upsert_resolution(session, branch.id, data, user_id)
     await session.commit()
     await session.refresh(resolution)
     return ResolutionResponse.model_validate(resolution)
@@ -364,8 +419,9 @@ async def save_resolutions(
 ) -> list[ResolutionResponse]:
     """Validate and upsert a batch of conflict choices atomically.
 
-    Validates all items before writing. Duplicate keys keep the last choice and
-    return one row. Uses a fixed query count: one snapshot read for main value
+    Validates all items and checks every ``main_value_hash`` before writing.
+    Duplicate keys keep the last choice and return one row. Uses a fixed query
+    count: one snapshot read and one load of the stored choices to check the
     hashes, one bulk load of existing rows, one flush and one post-commit read.
     """
     project = await _resolve_project(session, slug)
@@ -375,10 +431,10 @@ async def save_resolutions(
         validate_resolution(data)
     picks: dict[tuple[str, str, str], ResolutionCreate] = {}
     for data in items:
-        picks[(data.entity_type, data.entity_name, data.field_name)] = data
+        picks[choice_key(data)] = data
     if not picks:
         return []
-    hashes = await _main_value_hashes(session, project.id, branch)
+    await _require_current(session, project.id, branch, picks)
     names = {name for _, name, _ in picks}
     stored = await session.scalars(
         select(PlanBranchMergeResolution).where(
@@ -403,7 +459,7 @@ async def save_resolutions(
         else:
             row.choice = data.choice
             row.resolved_by = user_id
-        row.main_value_hash = hashes.get(key)
+        row.main_value_hash = data.main_value_hash
         saved[key] = row
     await session.flush()
     ids = [row.id for row in saved.values()]

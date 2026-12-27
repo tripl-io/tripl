@@ -22,7 +22,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tripl.models.plan_branch import BranchKind, PlanBranch
-from tripl.services.plan.plan_branch_conflicts import is_behind, load_current_choices
+from tripl.services.plan.plan_branch_conflicts import is_behind, load_made_choices, settle
 from tripl.services.plan.plan_branch_landing import merged_status
 from tripl.services.plan.plan_branch_lookup import (
     _CONSISTENT_READ_ISOLATION,
@@ -270,10 +270,8 @@ async def merged_plan(
                 default_choice="theirs",
             )
 
-        three = await asyncio.to_thread(plan, {})
-        stored = await load_current_choices(reader, branch.id, three.rows)
-    if stored:
-        three = await asyncio.to_thread(plan, stored)
+        made = await load_made_choices(reader, branch.id)
+    three, stored = await asyncio.to_thread(lambda: settle(plan({}), plan, made))
 
     behind = await asyncio.to_thread(_behind, three, base, sides.main)
     ambiguous = [blocker for blocker in three.blockers if blocker.get("kind") != "identity_clash"]

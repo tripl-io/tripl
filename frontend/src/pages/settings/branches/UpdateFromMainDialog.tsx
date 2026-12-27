@@ -110,6 +110,7 @@ function UpdateFromMainBody({
           entity_name: entity.name,
           field_name: field.field,
           choice,
+          main_value_hash: field.main_value_hash,
         })
       } else {
         unresolved += 1

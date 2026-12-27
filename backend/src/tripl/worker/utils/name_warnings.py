@@ -38,20 +38,11 @@ def _explosions(
     type_name: str,
     names: Sequence[str],
     name_format: str | None,
-    cardinality_threshold: int | None,
 ) -> list[dict[str, object]]:
     rule = compile_rule(name_format)
     warnings: list[dict[str, object]] = []
-    for explosion in find_combinatorial_explosions(
-        names, rule, cardinality_threshold=cardinality_threshold
-    ):
+    for explosion in find_combinatorial_explosions(names, rule):
         examples = ", ".join(explosion.samples[:3])
-        fix = (
-            f"lower the cardinality threshold ({cardinality_threshold}) below "
-            f"{explosion.count} so the column becomes a ${{...}} template"
-            if cardinality_threshold is not None
-            else "lower the cardinality threshold so the column becomes a ${...} template"
-        )
         warnings.append(
             {
                 "code": "combinatorial_explosion",
@@ -59,7 +50,8 @@ def _explosions(
                 "message": (
                     f"{explosion.count} new names under {type_name!r} differ only in "
                     f"{explosion.label} (e.g. {examples}). A high-cardinality value is part "
-                    f"of the event name; {fix}, or drop it from the name format."
+                    "of the event name; drop it from the name format or collapse it with "
+                    "an event group rule."
                 ),
                 "count": explosion.count,
                 "slot": explosion.slot,
@@ -141,19 +133,17 @@ def dry_run_name_warnings(
     new_names_by_type: Mapping[str, Sequence[str]],
     event_type_ids: Mapping[str, uuid.UUID | None],
     name_format: str | None,
-    cardinality_threshold: int | None = None,
 ) -> list[dict[str, object]]:
     """Compute explosion and duplicate warnings for would-be-new event names.
 
     ``event_type_ids`` maps each type name to its plan id or ``None`` for new
-    types. Checks explosions against ``name_format`` and ``cardinality_threshold``;
-    never raises, logging failures and returning partial results.
+    types. Never raises: logs a failure and returns the warnings found before it.
     """
     warnings: list[dict[str, object]] = []
     try:
         for type_name, names in new_names_by_type.items():
             if len(names) > EXPLOSION_MIN_NAMES:
-                warnings.extend(_explosions(type_name, names, name_format, cardinality_threshold))
+                warnings.extend(_explosions(type_name, names, name_format))
         budget = MAX_DUPLICATE_CHECKS
         with session.begin_nested():
             for type_name, names in new_names_by_type.items():

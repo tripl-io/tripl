@@ -19,6 +19,7 @@ from typing import Any
 from tripl.models.event import EventStatus, event_status_rank
 from tripl.services.plan.plan_branch_renames import pair_renames
 from tripl.services.plan.plan_branch_three_way_model import (
+    _VALUE_FIELDS,
     ENTITY_TYPES,
     Op,
     Slot,
@@ -27,6 +28,7 @@ from tripl.services.plan.plan_branch_three_way_model import (
     fields_of,
     main_keeps,
 )
+from tripl.services.plan.plan_branch_three_way_refs import retoken_values
 from tripl.services.plan.plan_branch_three_way_slots import build_slots
 
 Snapshot = Mapping[str, Any]
@@ -56,9 +58,19 @@ def plan_merge(
 
     In a write ``Op.branch`` is main's row, the one written to, and ``Op.main``
     the branch's item it takes the fields from. A row main deleted after the
-    cut stays deleted.
+    cut stays deleted. An event's values land naming each variable as main will
+    hold it: under the branch's old name a token would point at nothing, or at
+    a variable main has since given that name.
     """
     landing = Landing()
+    renames: dict[str, str] = {}
+
+    def item(row: dict[str, Any]) -> dict[str, Any]:
+        """The branch's row as it lands. Variables come before events in ``ENTITY_TYPES``."""
+        if not renames or entity_type != "event":
+            return row
+        return row | {f: retoken_values(row.get(f) or [], renames) for f in _VALUE_FIELDS}
+
     for entity_type in ENTITY_TYPES:
         slots = build_slots(
             entity_type,
@@ -78,11 +90,22 @@ def plan_merge(
                     landing.ops.append(Op("delete", entity_type, branch=slot.main))
             elif slot.main is None:
                 if slot.base is None:
-                    landing.ops.append(Op("create", entity_type, main=slot.branch))
-            elif fields := _landing_fields(entity_type, slot.base, slot.main, slot.branch):
-                landing.ops.append(
-                    Op("write", entity_type, branch=slot.main, main=slot.branch, fields=fields)
-                )
+                    landing.ops.append(Op("create", entity_type, main=item(slot.branch)))
+            else:
+                fields = _landing_fields(entity_type, slot.base, slot.main, slot.branch)
+                if fields:
+                    landing.ops.append(
+                        Op(
+                            "write",
+                            entity_type,
+                            branch=slot.main,
+                            main=item(slot.branch),
+                            fields=fields,
+                        )
+                    )
+                old, new = slot.branch.get("name"), slot.main.get("name")
+                if entity_type == "variable" and "name" not in fields and old != new:
+                    renames[str(old)] = str(new)
     return landing
 
 

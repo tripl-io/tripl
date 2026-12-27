@@ -148,6 +148,64 @@ def test_check_passes_for_the_default() -> None:
         crypto.check_cipher()
 
 
+def test_default_check_refuses_empty_key_outside_debug(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tripl.worker.app import check_secret_cipher
+
+    monkeypatch.setattr(settings, "debug", False)
+    monkeypatch.setattr(settings, "encryption_key", "")
+    crypto.reset_cipher_cache()
+    with override_extensions([]):
+        with pytest.raises(RuntimeError, match="ENCRYPTION_KEY is empty"):
+            crypto.check_cipher()
+        with pytest.raises(SystemExit) as exc:
+            check_secret_cipher()
+        assert exc.value.code == 1
+
+
+def test_default_check_refuses_invalid_key_outside_debug(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tripl.worker.app import check_secret_cipher
+
+    monkeypatch.setattr(settings, "debug", False)
+    monkeypatch.setattr(settings, "encryption_key", "not-a-valid-fernet-key")
+    crypto.reset_cipher_cache()
+    with override_extensions([]):
+        with pytest.raises(RuntimeError, match="not a valid Fernet key"):
+            crypto.check_cipher()
+        with pytest.raises(SystemExit) as exc:
+            check_secret_cipher()
+        assert exc.value.code == 1
+
+
+def test_default_check_allows_empty_key_in_debug(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tripl.worker.app import check_secret_cipher
+
+    monkeypatch.setattr(settings, "debug", True)
+    monkeypatch.setattr(settings, "encryption_key", "")
+    crypto.reset_cipher_cache()
+    with override_extensions([]):
+        crypto.check_cipher()
+        check_secret_cipher()
+
+
+def test_extension_cipher_check_does_not_require_encryption_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tripl.worker.app import check_secret_cipher
+
+    monkeypatch.setattr(settings, "debug", False)
+    monkeypatch.setattr(settings, "encryption_key", "")
+    crypto.reset_cipher_cache()
+    with override_extensions([_Supplies(_Reversing())]):
+        crypto.check_cipher()
+        check_secret_cipher()
+
+
 def test_check_refuses_a_failing_cipher() -> None:
     with (
         override_extensions([_Supplies(_Reversing(broken=True))]),

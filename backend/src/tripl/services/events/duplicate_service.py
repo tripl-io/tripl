@@ -296,6 +296,8 @@ async def _embed_candidates(
     ai_config = await app_settings_service.get_embedding_config_for_project(session, project_id)
     if not ai_config.search_embeddings_enabled or not texts:
         return [], None
+    # End the read transaction: no connection is held open across the embed call.
+    await session.commit()
     try:
         vectors = await asyncio.wait_for(
             asyncio.to_thread(embed_texts, texts, config=ai_config, timeout=EMBED_TIMEOUT_SECONDS),

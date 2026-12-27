@@ -73,8 +73,10 @@ export function useCanWrite(): boolean {
  * owner or admin of the project's organization, or a member of this project
  * with an editing role? A viewer member only reads.
  *
- * The server answers that per request: `ProjectResponse.can_mutate` is the gate
- * evaluated for the caller, and when the project carries it, it decides.
+ * The server answers that per request: `ProjectResponse.can_mutate` says whether
+ * the caller may make at least one kind of change here, and when the project
+ * carries it, it decides. A custom role may still be refused a single kind of
+ * change, which its route answers with a 403.
  * `my_role` (the caller's project role) is the next best signal. The demo/creator rule below is only the fallback for a
  * project without either field (fixtures, a response from an older API).
  *

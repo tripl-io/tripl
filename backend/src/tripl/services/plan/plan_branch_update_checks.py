@@ -10,10 +10,11 @@ and post-update uniqueness clashes on ``uq_variable_project_name``,
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Hashable, Iterable, Mapping, Sequence
+from collections.abc import Collection, Hashable, Iterable, Mapping, Sequence
 from typing import Any
 
 from tripl.services.plan.plan_branch_three_way_model import (
+    PRESENCE_FIELD,
     Op,
     Slot,
     comparable_field,
@@ -69,17 +70,22 @@ def ambiguous_main_changes(
 
 def _identity(entity_type: str, item: Mapping[str, Any]) -> dict[str, Any]:
     if entity_type == "event":
-        return {"_et": item.get("event_type_name"), "source_name": item.get("source_name")}
+        return {
+            "_et": item.get("event_type_name"),
+            "name": item.get("name"),
+            "source_name": item.get("source_name"),
+        }
     return {"name": item.get("name"), "source_name": item.get("source_name")}
 
 
 def _final_rows(
     entity_type: str, branch_items: Iterable[Mapping[str, Any]], ops: Sequence[Op]
-) -> dict[str, dict[str, Any]]:
-    """The identities of the branch's rows of one type once ``ops`` ran."""
+) -> tuple[dict[str, dict[str, Any]], dict[str, set[str]]]:
+    """The identities of the branch's rows of one type once ``ops`` ran, plus ops-moved handles."""
     rows: dict[str, dict[str, Any]] = {
         f"branch:{item.get('id')}": _identity(entity_type, item) for item in branch_items
     }
+    moved: dict[str, set[str]] = defaultdict(set)
     for op in ops:
         if op.kind != "delete" or op.branch is None:
             continue
@@ -94,12 +100,19 @@ def _final_rows(
             continue
         target = _identity(entity_type, op.main)
         if op.kind == "write" and op.branch is not None:
-            row = rows.get(f"branch:{op.branch.get('id')}")
+            handle = f"branch:{op.branch.get('id')}"
+            row = rows.get(handle)
             if row is not None:
-                row.update({attr: target[attr] for attr in target if attr in op.fields})
+                for attr in target:
+                    if attr in op.fields:
+                        row[attr] = target[attr]
+                        moved[attr].add(handle)
         elif op.kind == "create":
-            rows[f"main:{op.main.get('id')}"] = target
-    return rows
+            handle = f"main:{op.main.get('id')}"
+            rows[handle] = target
+            for attr in target:
+                moved[attr].add(handle)
+    return rows, moved
 
 
 def _clashes(
@@ -107,23 +120,45 @@ def _clashes(
     rows: Mapping[str, Mapping[str, Any]],
     identity: tuple[str, ...],
     label: str,
+    *,
+    undecided: Collection[tuple[str, str, str]] = (),
+    moved: set[str] | None = None,
+    allowed_counts: Mapping[tuple[Any, ...], int] | None = None,
 ) -> list[dict[str, Any]]:
-    groups: dict[tuple[Any, ...], int] = defaultdict(int)
-    for row in rows.values():
+    skipped = {
+        f"branch:{row_id}"
+        for kind, attr, row_id in undecided
+        if kind == entity_type and attr in (PRESENCE_FIELD, identity[-1])
+    }
+    groups: dict[tuple[Any, ...], set[str]] = defaultdict(set)
+    for handle, row in rows.items():
+        if handle in skipped:
+            continue
         values = tuple(row.get(attr) for attr in identity)
         if any(value in (None, "") for value in values):
             continue
-        groups[values] += 1
+        groups[values].add(handle)
     out: list[dict[str, Any]] = []
-    for values, count in groups.items():
-        if count < 2:
+    for values, handles in groups.items():
+        if len(handles) < 2:
             continue
-        shown = values[-1]
+        if moved is not None:
+            # Event names are not globally unique: only block when the update
+            # lands a row onto a name another branch row holds (leaving more
+            # live events under that name than main itself has).
+            if not (handles & moved) or not (handles - moved):
+                continue
+            if allowed_counts is not None and len(handles) <= allowed_counts.get(values, 0):
+                continue
+        if entity_type == "event" and identity == ("_et", "name"):
+            shown = conflict_name("event", {"event_type_name": values[0], "name": values[1]})
+        else:
+            shown = str(values[-1])
         out.append(
             {
                 "kind": "identity_clash",
                 "entity_type": entity_type,
-                "name": str(shown),
+                "name": shown,
                 # The attribute the two rows share (``name`` / ``source_name``).
                 "field": identity[-1],
                 "message": (
@@ -136,14 +171,41 @@ def _clashes(
     return out
 
 
-def identity_clashes(branch: Mapping[str, Any], ops: Sequence[Op]) -> list[dict[str, Any]]:
-    """Every name / ``source_name`` two rows would share after ``ops``."""
-    variables = _final_rows("variable", branch.get("variables", []), ops)
-    events = _final_rows("event", branch.get("events", []), ops)
+def identity_clashes(
+    branch: Mapping[str, Any],
+    ops: Sequence[Op],
+    *,
+    main: Mapping[str, Any] | None = None,
+    undecided: Collection[tuple[str, str, str]] = (),
+) -> list[dict[str, Any]]:
+    """Every name / ``source_name`` two rows would share after ``ops``.
+
+    A branch row in ``undecided`` (``_Planner.undecided``) holds nothing yet:
+    the choice still open on it may free the name, and a clash reported before
+    it is made would keep the user from making it.
+    """
+    variables, _ = _final_rows("variable", branch.get("variables", []), ops)
+    events, moved_events = _final_rows("event", branch.get("events", []), ops)
+    main_event_names: Counter[tuple[Any, ...]] | None = None
+    if main is not None:
+        main_event_names = Counter(
+            (item.get("event_type_name"), item.get("name"))
+            for item in main.get("events", [])
+            if item.get("event_type_name") and item.get("name")
+        )
     return [
-        *_clashes("variable", variables, ("name",), "name"),
-        *_clashes("variable", variables, ("source_name",), "source name"),
-        *_clashes("event", events, ("_et", "source_name"), "source name"),
+        *_clashes("variable", variables, ("name",), "name", undecided=undecided),
+        *_clashes("variable", variables, ("source_name",), "source name", undecided=undecided),
+        *_clashes(
+            "event",
+            events,
+            ("_et", "name"),
+            "name",
+            undecided=undecided,
+            moved=moved_events["name"],
+            allowed_counts=main_event_names,
+        ),
+        *_clashes("event", events, ("_et", "source_name"), "source name", undecided=undecided),
     ]
 
 

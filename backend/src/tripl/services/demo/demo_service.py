@@ -28,6 +28,7 @@ from tripl.models.data_source import DataSource
 from tripl.models.domain_enums import ProjectGenerationStatus
 from tripl.models.project import Project
 from tripl.models.user import User
+from tripl.models.worker_queue import JOB_STATUS_QUEUED, JOB_STATUS_RUNNING, WorkerJob
 from tripl.schemas.project import DemoCancelResponse, ProjectResponse
 from tripl.services.accounts import invitation_service
 from tripl.services.audit import audit_service
@@ -66,10 +67,10 @@ MAX_DEMOS_PER_CREATOR = 3
 # slug forever. Keep it long enough to investigate a report, then reclaim it.
 FAILED_SHELL_RETENTION_DAYS = 7
 
-# A ``seeding`` shell untouched for this long counts as abandoned (its worker
-# died) and is swept. Measured from ``updated_at``, which each stage bumps when it
-# starts, so a shell still waiting in the queue is judged by its wait. Keep it
-# well above the longest stage, or a live build is deleted.
+# A ``seeding`` shell untouched for this long with no queued or running seed job
+# counts as abandoned (its worker died) and is swept. Measured from
+# ``updated_at``, which each stage bumps when it starts; a shell whose job is
+# still pending or running in ``worker_jobs`` is kept regardless of wait time.
 STALLED_SEEDING_HOURS = 1
 
 
@@ -370,41 +371,72 @@ async def request_demo_cancel(
     return DemoCancelResponse(cancelled=False, slug=None, state="none")
 
 
+async def _active_seed_project_ids(session: AsyncSession) -> set[uuid.UUID]:
+    """Return project IDs with a ``SEED_DEMO_PROJECT`` job still queued or running."""
+    rows = await session.scalars(
+        select(WorkerJob.args_json).where(
+            WorkerJob.task_name == SEED_DEMO_PROJECT.name,
+            WorkerJob.status.in_((JOB_STATUS_QUEUED, JOB_STATUS_RUNNING)),
+        )
+    )
+    active: set[uuid.UUID] = set()
+    for args in rows.all():
+        if isinstance(args, list) and args:
+            try:
+                active.add(uuid.UUID(str(args[0])))
+            except ValueError:
+                continue
+    return active
+
+
 async def _live_demo_names(
     session: AsyncSession, created_by: uuid.UUID | None, organization_id: uuid.UUID
 ) -> list[str]:
     """Return names of live demos counting toward this creator's cap in one org.
 
     The cap is per organization. Excludes ``failed`` shells and ``seeding``
-    shells stalled past :data:`STALLED_SEEDING_HOURS` so worker crashes do not
-    permanently consume invisible slots.
+    shells stalled past :data:`STALLED_SEEDING_HOURS` with no active seed job so
+    worker crashes do not permanently consume invisible slots while queued or
+    running builds still count.
     """
     if created_by is None:
         return []
     stall_cutoff = datetime.now(tz=UTC) - timedelta(hours=STALLED_SEEDING_HOURS)
-    rows = await session.scalars(
-        select(Project.name).where(
-            Project.is_demo.is_(True),
-            Project.organization_id == organization_id,
-            Project.created_by_user_id == created_by,
-            Project.generation_status != ProjectGenerationStatus.failed.value,
-            (Project.generation_status != ProjectGenerationStatus.seeding.value)
-            | (Project.updated_at >= stall_cutoff),
-        )
+    old_seeding = (Project.generation_status == ProjectGenerationStatus.seeding.value) & (
+        Project.updated_at < stall_cutoff
     )
-    return list(rows.all())
+    rows = (
+        await session.execute(
+            select(Project.id, Project.name, old_seeding.label("old_seeding")).where(
+                Project.is_demo.is_(True),
+                Project.organization_id == organization_id,
+                Project.created_by_user_id == created_by,
+                Project.generation_status != ProjectGenerationStatus.failed.value,
+            )
+        )
+    ).all()
+    active_ids: set[uuid.UUID] | None = None
+    names: list[str] = []
+    for project_id, name, is_old_seeding in rows:
+        if is_old_seeding:
+            if active_ids is None:
+                active_ids = await _active_seed_project_ids(session)
+            if project_id not in active_ids:
+                continue
+        names.append(name)
+    return names
 
 
 async def _sweep_failed_demo_shells(session: AsyncSession) -> int:
     """Delete expired ``failed`` shells and stalled ``seeding`` shells.
 
     Commits separately from the calling create so a later seed failure cannot
-    resurrect swept shells. A shell queued longer than ``STALLED_SEEDING_HOURS``
-    is swept too.
+    resurrect swept shells. A ``seeding`` shell whose job is still queued or
+    running in ``worker_jobs`` is not stalled and is kept.
     """
     failed_cutoff = datetime.now(tz=UTC) - timedelta(days=FAILED_SHELL_RETENTION_DAYS)
     stall_cutoff = datetime.now(tz=UTC) - timedelta(hours=STALLED_SEEDING_HOURS)
-    stale = (
+    stale = list(
         (
             await session.execute(
                 select(Project).where(
@@ -423,6 +455,14 @@ async def _sweep_failed_demo_shells(session: AsyncSession) -> int:
         .scalars()
         .all()
     )
+    if any(shell.generation_status == ProjectGenerationStatus.seeding.value for shell in stale):
+        active_ids = await _active_seed_project_ids(session)
+        stale = [
+            shell
+            for shell in stale
+            if shell.generation_status != ProjectGenerationStatus.seeding.value
+            or shell.id not in active_ids
+        ]
     if not stale:
         return 0
     for shell in stale:
@@ -539,16 +579,35 @@ async def _purge_audit_trail(
     await session.execute(delete(AuditLog).where(*filters))
 
 
+def _constraint_name(orig: object) -> str | None:
+    """Read the PostgreSQL constraint name from psycopg or asyncpg driver errors."""
+    for candidate in (
+        orig,
+        getattr(orig, "orig", None),
+        getattr(orig, "driver_exception", None),
+        getattr(orig, "__cause__", None),
+    ):
+        if candidate is None:
+            continue
+        name = getattr(getattr(candidate, "diag", None), "constraint_name", None) or getattr(
+            candidate, "constraint_name", None
+        )
+        if isinstance(name, str) and name:
+            return name
+    return None
+
+
 def _db_failure_detail(exc: Exception) -> str:
     """Format server-only diagnostics: the driver error, else the exception text.
 
-    The constraint name is added only when the driver exposes ``.orig.diag``
-    (psycopg); asyncpg errors do not. Logged only; never return to clients.
+    Appends the constraint name from psycopg (``.orig.diag``) or asyncpg
+    (unwrapped from SQLAlchemy's ``.orig.orig`` / ``.orig.driver_exception``).
+    Logged only; never return to clients.
     """
     orig = getattr(exc, "orig", None)
     if orig is None:
         return str(exc)
-    constraint = getattr(getattr(orig, "diag", None), "constraint_name", None)
+    constraint = _constraint_name(orig)
     if constraint:
         return f"{orig} [constraint={constraint}]"
     return str(orig)

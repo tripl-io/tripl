@@ -12,12 +12,11 @@ from sqlalchemy import select
 from tripl.models.event import Event
 from tripl.services.plan.plan_branch_conflicts import (
     conflicts_response,
-    detect_field_conflicts,
     main_value_hash,
     main_value_hashes,
 )
-from tripl.tests._branch_conflicts import _event, _sides
-from tripl.tests._branch_update import EVENT, _edit, _ids, _seed, _url
+from tripl.tests._branch_conflicts import _event, _sides, detect_field_conflicts
+from tripl.tests._branch_update import EVENT, _conflict_hashes, _edit, _ids, _seed, _url
 from tripl.tests.conftest import TestSessionLocal
 
 KEY = ("event", "track.purchase", "description")
@@ -103,6 +102,7 @@ async def test_a_choice_never_settles_a_namesake_main_moved_since(
         assert done.status_code == 200, done.text
 
     async def choose() -> None:
+        hashes = await _conflict_hashes(client, slug, branch_id)
         saved = await client.post(
             _url(slug, branch_id, "resolutions"),
             json={
@@ -110,6 +110,7 @@ async def test_a_choice_never_settles_a_namesake_main_moved_since(
                 "entity_name": f"track.{EVENT}",
                 "field_name": "description",
                 "choice": choice,
+                "main_value_hash": hashes[("event", f"track.{EVENT}", "description")],
             },
         )
         assert saved.status_code == 201, saved.text

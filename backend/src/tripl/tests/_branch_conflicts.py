@@ -149,6 +149,13 @@ def _sides() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     return base, copy.deepcopy(base), _branch_of(base)
 
 
+def detect_field_conflicts(
+    base: dict[str, Any], main: dict[str, Any], branch: dict[str, Any], *, origins_complete: bool
+) -> list[dict[str, Any]]:
+    """Every conflict row of the three sides while nothing is chosen."""
+    return plan_three_way(base, main, branch, origins_complete=origins_complete).rows
+
+
 def _refused(
     base: dict[str, Any],
     main: dict[str, Any],

@@ -751,7 +751,7 @@ def test_a_full_window_of_manual_jobs_does_not_claim_the_scheduler_is_dead(
 
     run_scan, replay_metrics and apply_event_groups all write ScanJobs with no
     mode stamp, so a busy config can bury its own scheduled history. Sending the
-    operator after a healthy beat scheduler is worse than admitting the window
+    operator after a healthy worker scheduler is worse than admitting the window
     was not enough.
     """
     manual = [
@@ -780,6 +780,9 @@ def test_a_short_window_of_manual_jobs_still_reports_never_collected(now: dateti
 
     assert codes(check) == ["scan_never_collected"]
     assert check.status is Severity.FAIL
+    message = finding_for(check, "scan_never_collected").message.lower()
+    assert "beat" not in message
+    assert "worker scheduler" in message
 
 
 def test_a_demo_inside_its_collection_cooldown_is_not_reported_as_stale(now: datetime) -> None:

@@ -11,7 +11,7 @@ from tripl.api.deps import (
     OwnerUserDep,
     ProjectRoleDep,
     SessionDep,
-    can_mutate_project,
+    can_mutate_projects,
     refuse_on_public_demo,
 )
 from tripl.config import settings
@@ -75,7 +75,10 @@ async def _for_caller(
 ) -> list[ProjectResponse]:
     """``projects`` with ``can_mutate`` and ``my_role`` for this caller (see ProjectResponse)."""
     return await project_service.with_can_mutate(
-        session, projects, user, lambda scope: can_mutate_project(request, user, scope)
+        session,
+        projects,
+        user,
+        lambda scopes: can_mutate_projects(request, session, user, scopes),
     )
 
 

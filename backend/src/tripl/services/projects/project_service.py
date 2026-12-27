@@ -1,7 +1,7 @@
 import math
 import uuid
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 
 from fastapi import HTTPException
@@ -632,23 +632,26 @@ async def with_can_mutate(
     session: AsyncSession,
     projects: Sequence[ProjectResponse],
     user: User,
-    may_mutate: Callable[[ProjectMutationScope], bool],
+    may_mutate: Callable[[Sequence[ProjectMutationScope]], Awaitable[Mapping[uuid.UUID, bool]]],
 ) -> list[ProjectResponse]:
     """Return copies of ``projects`` annotated with ``can_mutate`` and ``my_role``.
 
-    Uses ``may_mutate`` (``api.deps.can_mutate_project``) and one batch
-    :func:`member_roles` query. Always run after ``list_projects`` cache reads
-    because both fields are user-specific.
+    Uses one batch :func:`member_roles` query and one batch ``may_mutate`` call
+    (``api.deps.can_mutate_projects``). Always run after ``list_projects`` cache
+    reads because both fields are user-specific.
     """
     roles = await member_roles(session, user, [project.id for project in projects])
+    scopes = [
+        ProjectMutationScope(
+            project_id=project.id, is_demo=project.is_demo, role=roles.get(project.id)
+        )
+        for project in projects
+    ]
+    allowed = await may_mutate(scopes)
     annotated: list[ProjectResponse] = []
     for project in projects:
         role = roles.get(project.id)
-        update: dict[str, object] = {
-            "can_mutate": may_mutate(
-                ProjectMutationScope(project_id=project.id, is_demo=project.is_demo, role=role)
-            )
-        }
+        update: dict[str, object] = {"can_mutate": allowed.get(project.id, False)}
         if role is not None:
             update["my_role"] = role
         annotated.append(project.model_copy(update=update))

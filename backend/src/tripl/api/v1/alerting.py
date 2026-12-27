@@ -486,11 +486,12 @@ async def apply_alert_inbox_bulk_action(
                 "batch_id": result.batch_id,
                 "batch_size": len(acted_group_ids),
             },
-            # Commit the batch's audit rows together, so a failure cannot leave
-            # only some of them. The service has already committed the incidents.
+            # Commit the incident changes and all audit rows together so an
+            # audit failure rolls back the whole batch.
             commit=False,
         )
     await session.commit()
+    await alerting_deliveries.invalidate_inbox_caches()
     return result
 
 
@@ -520,6 +521,7 @@ async def apply_alert_inbox_action(
         data,
         current_user.id,
     )
+    # ``audit`` commits the incident change and its audit row in one transaction.
     await audit(
         f"alert_inbox.{data.action}",
         target_type="alert_correlation_group",
@@ -527,6 +529,7 @@ async def apply_alert_inbox_action(
         target_name=incident_audit_name(result.group, correlation_group_id),
         payload=data,
     )
+    await alerting_deliveries.invalidate_inbox_caches()
     return result
 
 

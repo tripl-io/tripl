@@ -164,6 +164,13 @@ async def test_a_field_both_sides_changed_takes_the_branch_and_is_reported(
     assert conflicts["description"]["affects_check"] is False
 
     # A choice stored on the branch (the one the merge reads) is honoured.
+    conflicts_resp = await client.get(f"/api/v1/projects/{s.slug}/branches/{branch_id}/conflicts")
+    assert conflicts_resp.status_code == 200, conflicts_resp.text
+    hashes = {
+        (e["entity_type"], e["name"], f["field"]): f["main_value_hash"]
+        for e in conflicts_resp.json()["entities"]
+        for f in e["fields"]
+    }
     saved = await client.post(
         f"/api/v1/projects/{s.slug}/branches/{branch_id}/resolutions",
         json={
@@ -171,6 +178,7 @@ async def test_a_field_both_sides_changed_takes_the_branch_and_is_reported(
             "entity_name": "item_kind",
             "field_name": "allowed_values",
             "choice": "ours",
+            "main_value_hash": hashes[("variable", "item_kind", "allowed_values")],
         },
     )
     assert saved.status_code == 201, saved.text

@@ -25,6 +25,7 @@ from tripl.models.metric_definition import MetricDefinition
 from tripl.models.planned_event import PLANNED_EVENT_SOURCE_HOLIDAY, PlannedEvent
 from tripl.models.scan_config import ScanConfig
 from tripl.services.projects.project_lookup import resolve_project_id
+from tripl.services.signals.anomaly_lock import lock_project_anomalies_for_request
 
 NOT_FOUND_DETAIL = "Planned event not found"
 
@@ -174,6 +175,7 @@ async def create_planned_event(
     user_id: uuid.UUID | None,
 ) -> PlannedEvent:
     project_id = await resolve_project_id(session, slug)
+    await lock_project_anomalies_for_request(session, project_id)
     event = PlannedEvent(
         project_id=project_id,
         label=label.strip(),
@@ -193,31 +195,32 @@ async def create_planned_event(
     return event
 
 
-async def get_planned_event(session: AsyncSession, slug: str, event_id: uuid.UUID) -> PlannedEvent:
-    project_id = await resolve_project_id(session, slug)
-    event = await session.get(PlannedEvent, event_id)
-    if event is None or event.project_id != project_id:
-        raise HTTPException(status_code=404, detail=NOT_FOUND_DETAIL)
-    return event
-
-
 HOLIDAY_READ_ONLY_DETAIL = (
     "This planned event comes from the project's holiday calendar; change the calendar "
     "in the anomaly detection settings instead."
 )
 
 
-def ensure_editable(event: PlannedEvent) -> None:
-    """Refuse a hand edit or delete of a row the holiday calendar owns."""
+async def lock_planned_event(session: AsyncSession, slug: str, event_id: uuid.UUID) -> PlannedEvent:
+    """Load an event for an edit or delete, holding the project's anomaly lock.
+
+    The lock comes before the read, so the caller validates and changes the row
+    that earlier writers left. Refuses a row the holiday calendar owns.
+    """
+    project_id = await resolve_project_id(session, slug)
+    await lock_project_anomalies_for_request(session, project_id)
+    event = await session.get(PlannedEvent, event_id, populate_existing=True)
+    if event is None or event.project_id != project_id:
+        raise HTTPException(status_code=404, detail=NOT_FOUND_DETAIL)
     if event.source == PLANNED_EVENT_SOURCE_HOLIDAY:
         raise HTTPException(status_code=409, detail=HOLIDAY_READ_ONLY_DETAIL)
+    return event
 
 
 async def update_planned_event(
     session: AsyncSession, event: PlannedEvent, changes: Mapping[str, object]
 ) -> PlannedEvent:
-    """Apply already-validated ``changes`` to ``event`` and retag its project."""
-    ensure_editable(event)
+    """Apply validated ``changes`` to an event from :func:`lock_planned_event` and retag."""
     for field, value in changes.items():
         if field == "label" and isinstance(value, str):
             value = value.strip()
@@ -232,7 +235,7 @@ async def update_planned_event(
 
 
 async def delete_planned_event(session: AsyncSession, event: PlannedEvent) -> None:
-    ensure_editable(event)
+    """Delete an event from :func:`lock_planned_event` and retag its project."""
     project_id = event.project_id
     await session.delete(event)
     await session.flush()

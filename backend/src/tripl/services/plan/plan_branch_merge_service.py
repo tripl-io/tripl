@@ -736,7 +736,7 @@ async def merge_branch(
     base_payload, main_payload, branch_payload = sides.base, sides.main, sides.branch
 
     # The stored choices settle every overlap, provided main still holds the
-    # value each was made against (``load_current_choices``); what no choice
+    # value each was made against (``settle``); what no choice
     # settles is refused beside the rows still open.
     plan, _choices = await plan_with_choices(session, branch, sides)
     refusal = {

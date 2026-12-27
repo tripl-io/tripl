@@ -65,7 +65,7 @@ export function bulkChoices(
   entities: readonly PlanBranchConflictEntity[],
   strategy: BulkStrategy,
   scope?: BulkScope,
-): Array<ConflictPick & { choice: ResolutionChoice }> {
+): Array<ConflictPick & { choice: ResolutionChoice; main_value_hash: string }> {
   return entities
     .filter((entity) => inScope(entity, scope))
     .flatMap((entity) =>
@@ -76,6 +76,7 @@ export function bulkChoices(
           entity_name: entity.name,
           field: field.field,
           choice: strategy === 'filled' ? filledChoice(field) : strategy,
+          main_value_hash: field.main_value_hash,
         })),
     )
 }

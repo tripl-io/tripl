@@ -413,7 +413,7 @@ async def save_branch_resolutions(
     branch_id: uuid.UUID,
     data: ResolutionBatchCreate,
 ) -> ResolutionBatchResponse:
-    """Store many conflict choices at once — all of them, or none on a 422."""
+    """Store many conflict choices at once — all of them, or none on a 422 or 409."""
     resolutions = await plan_branch_conflicts.save_resolutions(
         session, slug, branch_id, data.resolutions, user_id=current_user.id
     )

@@ -409,7 +409,6 @@ async def test_scan_dry_run_name_warnings(client: AsyncClient) -> None:
                 new_names_by_type={"page": new_names, "brand_new": ["x:y:z"]},
                 event_type_ids={"page": uuid.UUID(type_id), "brand_new": None},
                 name_format="{category}:{action}:{label}",
-                cardinality_threshold=100,
             )
 
         warnings = await session.run_sync(run)
@@ -432,6 +431,63 @@ async def test_scan_dry_run_name_warnings(client: AsyncClient) -> None:
     assert duplicate.duplicate_of is not None
     assert duplicate.duplicate_of.event_id == ids["shop:tap:hat"]
     assert duplicate.duplicate_of.score == 1.0
+
+
+def test_combinatorial_explosion_advice_matches_event_plan() -> None:
+    from tripl.core.adapters.base import ColumnInfo
+    from tripl.core.analyzers.cardinality import _process_breakdown
+    from tripl.core.analyzers.event_plan import plan_events
+
+    reg_names = ["category", "action", "label"]
+    col_map = {name: ColumnInfo(name=name, type_name="String") for name in reg_names}
+    field_ids = {name: uuid.uuid4() for name in reg_names}
+    rows: list[tuple[object, ...]] = [("shop", "tap", f"item_{k}") for k in range(60)]
+
+    # Lowering cardinality_threshold below 60 does NOT collapse a regular name-format column.
+    low_threshold_analysis = _process_breakdown(rows, reg_names, [], col_map, threshold=10)
+    assert low_threshold_analysis.results["label"].is_low is False
+    still_exploded = plan_events(
+        low_threshold_analysis,
+        field_ids,
+        cardinality_threshold=10,
+        event_name_format="{category}:{action}:{label}",
+    )
+    assert len({ev.name for ev in still_exploded.events}) == 60
+
+    # Removing the slot from the name format collapses the 60 rows into one event.
+    dropped_slot = plan_events(
+        low_threshold_analysis,
+        field_ids,
+        cardinality_threshold=10,
+        event_name_format="{category}:{action}",
+    )
+    assert {ev.name for ev in dropped_slot.events} == {"shop:tap"}
+
+    # Collapsing with an event group rule also produces one event.
+    grouped = plan_events(
+        low_threshold_analysis,
+        field_ids,
+        cardinality_threshold=10,
+        event_name_format="{category}:{action}:{label}",
+        event_group_rules=[
+            {
+                "name": "shop:tap:item",
+                "conditions": [{"field": "label", "pattern": "^item_"}],
+            }
+        ],
+    )
+    assert {ev.name for ev in grouped.events} == {"shop:tap:item"}
+
+    # The warning stays although the slot has more values than the threshold.
+    [warning] = name_warnings._explosions(
+        "page",
+        [ev.name for ev in still_exploded.events],
+        "{category}:{action}:{label}",
+    )
+    message = str(warning["message"])
+    assert "cardinality threshold" not in message.lower()
+    assert "name format" in message.lower()
+    assert "group rule" in message.lower()
 
 
 @pytest.mark.asyncio
@@ -457,7 +513,6 @@ async def test_scan_dry_run_name_warnings_survive_a_failing_catalog_read(
                 new_names_by_type={"page": new_names},
                 event_type_ids={"page": uuid.UUID(type_id)},
                 name_format="{category}:{action}:{label}",
-                cardinality_threshold=100,
             )
 
         warnings = await session.run_sync(run)

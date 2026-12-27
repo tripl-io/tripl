@@ -14,8 +14,11 @@ may edit. A collision with a hidden note is an error naming only the path.
 from __future__ import annotations
 
 import io
+import lzma
 import stat
 import zipfile
+import zlib
+from compression.zstd import ZstdError
 from datetime import UTC, datetime
 
 from fastapi import HTTPException
@@ -126,6 +129,40 @@ def _strip_wrapper(names: list[str]) -> str | None:
     return next(iter(tops))
 
 
+#: What ``zipfile`` raises for damaged bytes. Its decompressors raise their own
+#: types (bzip2 a bare ``OSError``), and a bad offset is a ``ValueError`` or an
+#: ``OverflowError`` from the seek; one left out answers 500 instead of 422.
+_DAMAGED_ZIP_ERRORS = (
+    zipfile.BadZipFile,
+    zlib.error,
+    lzma.LZMAError,
+    ZstdError,
+    EOFError,
+    OSError,
+    ValueError,
+    OverflowError,
+)
+
+
+def _read_zip_entry(
+    archive: zipfile.ZipFile, info: zipfile.ZipInfo, path: str
+) -> bytes | DocImportError:
+    """Read one zip entry bounded by ``MAX_TRANSLATION_BYTES``, mapping corruption to an error."""
+    if info.flag_bits & 0x1:
+        return DocImportError(path=path, detail="password-protected zip entries are not supported")
+    try:
+        with archive.open(info) as handle:
+            raw = handle.read(MAX_TRANSLATION_BYTES + 1)
+    except RuntimeError:
+        # NotImplementedError included: an unknown compression method or zip feature.
+        return DocImportError(path=path, detail="unsupported zip compression method or feature")
+    except _DAMAGED_ZIP_ERRORS:
+        return DocImportError(path=path, detail="damaged or corrupt zip entry")
+    if len(raw) > MAX_TRANSLATION_BYTES:
+        return DocImportError(path=path, detail=f"larger than {MAX_TRANSLATION_BYTES // 1024} KiB")
+    return raw
+
+
 def parse_zip_upload(
     data: bytes, *, keep_root: bool = False
 ) -> tuple[list[DocBundleFile], list[DocImportSkipped], list[DocImportError]]:
@@ -137,7 +174,7 @@ def parse_zip_upload(
         )
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
-    except zipfile.BadZipFile as exc:
+    except (*_DAMAGED_ZIP_ERRORS, NotImplementedError) as exc:
         raise HTTPException(status_code=422, detail="Upload is not a valid zip file") from exc
     with archive:
         infos = archive.infolist()
@@ -188,14 +225,9 @@ def parse_zip_upload(
             ):
                 errors.append(DocImportError(path=path, detail="compression ratio is too high"))
                 continue
-            with archive.open(info) as handle:
-                raw = handle.read(MAX_TRANSLATION_BYTES + 1)
-            if len(raw) > MAX_TRANSLATION_BYTES:
-                errors.append(
-                    DocImportError(
-                        path=path, detail=f"larger than {MAX_TRANSLATION_BYTES // 1024} KiB"
-                    )
-                )
+            raw = _read_zip_entry(archive, info, path)
+            if isinstance(raw, DocImportError):
+                errors.append(raw)
                 continue
             try:
                 content = raw.decode("utf-8")

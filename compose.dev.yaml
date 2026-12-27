@@ -18,6 +18,9 @@ x-backend-build: &backend-build
   target: dev
 
 x-backend-environment: &backend-environment
+  # Shared by the api and the worker: outside debug mode each of them refuses to
+  # start without an ENCRYPTION_KEY, which this stack does not require.
+  DEBUG: "true"
   DATABASE_URL: postgresql+asyncpg://tripl:tripl@postgres:5432/tripl
   SYNC_DATABASE_URL: postgresql+psycopg://tripl:tripl@postgres:5432/tripl
   REDIS_URL: redis://redis:6379/0
@@ -145,7 +148,6 @@ services:
       - "127.0.0.1:8000:8000"
     environment:
       <<: *backend-environment
-      DEBUG: "true"
       WATCHFILES_FORCE_POLLING: "true"
     volumes:
       - prometheus-multiproc:/app/var/prometheus

@@ -132,7 +132,7 @@ class Extension:
         """Refuse minting an API key in ``org`` from a session that is not tied to it."""
 
     # -- project access --------------------------------------------------
-    def project_grants(self) -> Select[Any] | None:
+    def project_grants(self) -> Select[*tuple[Any, ...]] | None:
         """Return a SELECT of exactly ``(org_id, project_id, user_id, role)``, or ``None``.
 
         A row counts only when ``org_id`` is the project's own organization, the
@@ -157,6 +157,24 @@ class Extension:
         core. ``permission`` is one of ``project_permissions.PERMISSION_KEYS``.
         """
         return None
+
+    async def project_permission_check_many(
+        self,
+        session: AsyncSession,
+        user: User,
+        project_ids: Sequence[uuid.UUID],
+        permission: str,
+    ) -> Mapping[uuid.UUID, bool | None]:
+        """Batch form of :meth:`project_permission_check` for project lists.
+
+        Override to answer for many projects in one query. Return ``False`` for
+        each refused project; ``True``, ``None``, or an omitted key defers to
+        core. The default calls :meth:`project_permission_check` per project.
+        """
+        return {
+            project_id: await self.project_permission_check(session, user, project_id, permission)
+            for project_id in project_ids
+        }
 
     # -- lifecycle -------------------------------------------------------
     async def on_member_removed(
@@ -324,9 +342,9 @@ async def api_key_mint_gate(session: AsyncSession, org: OrgRef) -> None:
         await extension.api_key_mint_gate(session, org)
 
 
-def project_grants() -> list[Select[Any]]:
+def project_grants() -> list[Select[*tuple[Any, ...]]]:
     """Every extension's project-grant SELECT (``Extension.project_grants``)."""
-    found: list[Select[Any]] = []
+    found: list[Select[*tuple[Any, ...]]] = []
     for extension in extensions():
         grants = extension.project_grants()
         if grants is not None:
@@ -347,6 +365,39 @@ async def project_permission_refused(
         if verdict is False:
             return True
     return False
+
+
+async def project_permission_refused_many(
+    session: AsyncSession,
+    user: User,
+    project_ids: Sequence[uuid.UUID],
+    permission: str,
+) -> set[uuid.UUID]:
+    """Return the subset of ``project_ids`` where any extension refuses ``permission``.
+
+    Calls :meth:`Extension.project_permission_check_many` once per extension
+    that overrides a permission check, avoiding per-project queries in lists.
+    """
+    remaining = list(dict.fromkeys(project_ids))
+    if not remaining:
+        return set()
+    refused: set[uuid.UUID] = set()
+    for extension in extensions():
+        if not remaining:
+            break
+        if (
+            type(extension).project_permission_check_many is Extension.project_permission_check_many
+            and type(extension).project_permission_check is Extension.project_permission_check
+        ):
+            continue
+        verdicts = await extension.project_permission_check_many(
+            session, user, remaining, permission
+        )
+        denied = {pid for pid in remaining if verdicts.get(pid) is False}
+        if denied:
+            refused.update(denied)
+            remaining = [pid for pid in remaining if pid not in denied]
+    return refused
 
 
 async def on_member_removed(

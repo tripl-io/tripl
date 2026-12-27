@@ -26,6 +26,7 @@ from tripl.models.meta_field_definition import MetaFieldDefinition
 from tripl.models.plan_branch import PlanBranch
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
+from tripl.services.plan.plan_branch_conflicts import main_value_hashes
 from tripl.services.plan.plan_branch_landing import plan_merge
 from tripl.services.plan.plan_branch_sides import read_sides
 from tripl.services.plan.plan_branch_three_way import plan_three_way
@@ -88,12 +89,14 @@ async def _predicted_and_rows(slug: str, branch_id: str) -> tuple[dict[str, Any]
 
 async def _assert_parity(client: AsyncClient, slug: str, branch_id: str) -> dict[str, Any]:
     predicted, rows = await _predicted_and_rows(slug, branch_id)
+    hashes = main_value_hashes(rows)
     resolutions = [
         {
             "entity_type": row["entity_type"],
             "entity_name": row["name"],
             "field_name": row["field"],
             "choice": "theirs",
+            "main_value_hash": hashes[(row["entity_type"], row["name"], row["field"])],
         }
         for row in rows
     ]

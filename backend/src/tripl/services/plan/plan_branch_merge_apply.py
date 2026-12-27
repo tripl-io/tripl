@@ -117,7 +117,7 @@ class _MergeApplier(_Applier):
         """Main's contexts come from main's scans, never from a branch's copy of them."""
 
     async def rewrite_tokens(self, renames: dict[str, str]) -> None:
-        """The branch's values name the new tokens already, and land as writes of their own."""
+        """The branch's values land as writes of their own, their tokens set by ``plan_merge``."""
 
     async def branch_events_for(
         self, main_event_ids: Iterable[uuid.UUID], *, skip_ambiguous: bool = False

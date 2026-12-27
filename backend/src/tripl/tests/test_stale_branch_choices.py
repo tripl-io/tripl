@@ -9,14 +9,28 @@ from typing import Any
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from tripl.models.event import Event
 from tripl.models.event_type import EventType
+from tripl.models.plan_branch_merge_resolution import PlanBranchMergeResolution
 from tripl.models.variable import Variable
-from tripl.services.plan.plan_branch_conflicts import detect_field_conflicts, main_value_hash
+from tripl.models.variable_event_value_override import VariableEventValueOverride
+from tripl.services.plan.plan_branch_conflicts import main_value_hash
 from tripl.services.plan.plan_branch_merged_plan_service import merged_plan
 from tripl.services.plan.plan_branch_three_way_model import PRESENCE_FIELD
-from tripl.tests._branch_conflicts import _event, _field, _sides
-from tripl.tests._branch_update import EVENT, _edit, _ids, _one, _seed, _url
+from tripl.tests._branch_conflicts import _event, _field, _sides, detect_field_conflicts
+from tripl.tests._branch_update import (
+    EVENT,
+    _approve_and_merge,
+    _conflict_hashes,
+    _edit,
+    _ids,
+    _one,
+    _seed,
+    _url,
+)
 from tripl.tests.conftest import TestSessionLocal
 
 Snapshot = dict[str, Any]
@@ -103,7 +117,12 @@ def test_a_choice_on_a_deletion_is_pinned_to_all_of_mains_row(case: str) -> None
 
 
 async def _choose(client: AsyncClient, slug: str, branch_id: str, **pick: str) -> None:
-    saved = await client.post(_url(slug, branch_id, "resolutions"), json=pick)
+    hashes = await _conflict_hashes(client, slug, branch_id)
+    key = (pick["entity_type"], pick["entity_name"], pick["field_name"])
+    saved = await client.post(
+        _url(slug, branch_id, "resolutions"),
+        json={**pick, "main_value_hash": hashes[key]},
+    )
     assert saved.status_code == 201, saved.text
 
 
@@ -174,7 +193,8 @@ async def test_update_from_main_asks_again(client: AsyncClient, choice: str, inl
 
     body: dict[str, Any] = {"expected_main_hash": stale["main_hash"]}
     if inline:
-        body["resolutions"] = [pick]
+        fresh_hash = stale["conflicts"]["entities"][0]["fields"][0]["main_value_hash"]
+        body["resolutions"] = [{**pick, "main_value_hash": fresh_hash}]
     resp = await client.post(_url(slug, branch_id), json=body)
     kept = (await _one(Variable, branch_id, name="currency")).description
     if inline:
@@ -224,3 +244,187 @@ async def test_a_deletion_is_asked_about_again_once_main_edits_the_row_further(
     assert resp.json()["detail"]["unresolved_conflicts"] == [
         {"entity_type": "variable", "name": "country", "field": PRESENCE_FIELD}
     ]
+
+
+@pytest.mark.parametrize("batch", [False, True])
+async def test_saving_a_choice_with_a_stale_main_value_hash_answers_409(
+    client: AsyncClient, batch: bool
+) -> None:
+    slug = f"stale-save-hash-{int(batch)}"
+    branch_id = await _seed(client, slug)
+    _project_id, main_id = await _ids(slug)
+    await _edit(EventType, main_id, {"name": "track"}, color="#111111")
+    await _edit(EventType, branch_id, {"name": "track"}, color="#333333")
+
+    url = _url(slug, branch_id, "resolutions/batch" if batch else "resolutions")
+
+    def payload(pick: dict[str, str]) -> dict[str, Any]:
+        return {"resolutions": [pick]} if batch else pick
+
+    # Omitting main_value_hash is refused with 422 (required, no fallback).
+    missing = {
+        "entity_type": "event_type",
+        "entity_name": "track",
+        "field_name": "color",
+        "choice": "theirs",
+    }
+    assert (await client.post(url, json=payload(missing))).status_code == 422
+
+    first_conflicts = (await client.get(_url(slug, branch_id, "conflicts"))).json()
+    first_hash = first_conflicts["entities"][0]["fields"][0]["main_value_hash"]
+    assert first_hash
+
+    # Main changes while the Conflicts panel is open.
+    await _edit(EventType, main_id, {"name": "track"}, color="#222222")
+
+    stale = await client.post(url, json=payload({**missing, "main_value_hash": first_hash}))
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["detail"]["main_moved"] is True
+
+    # Reloading conflicts yields the new hash, and saving with it succeeds.
+    fresh_conflicts = (await client.get(_url(slug, branch_id, "conflicts"))).json()
+    fresh_hash = fresh_conflicts["entities"][0]["fields"][0]["main_value_hash"]
+    assert fresh_hash != first_hash
+    assert fresh_conflicts["entities"][0]["fields"][0]["choice"] is None
+
+    saved = await client.post(url, json=payload({**missing, "main_value_hash": fresh_hash}))
+    assert saved.status_code == 201, saved.text
+
+
+async def test_update_from_main_refuses_an_inline_choice_made_against_an_older_value(
+    client: AsyncClient,
+) -> None:
+    slug = "stale-inline-hash"
+    branch_id = await _seed(client, slug)
+    _project_id, main_id = await _ids(slug)
+    await _edit(Variable, main_id, {"name": "currency"}, description="first")
+    await _edit(Variable, branch_id, {"name": "currency"}, description="own")
+    key = ("variable", "currency", "description")
+
+    async def update(value_hash: str) -> Any:
+        pick = dict(zip(("entity_type", "entity_name", "field_name"), key, strict=True))
+        return await client.post(
+            _url(slug, branch_id),
+            json={"resolutions": [{**pick, "choice": "ours", "main_value_hash": value_hash}]},
+        )
+
+    old = (await _conflict_hashes(client, slug, branch_id))[key]
+    await _edit(Variable, main_id, {"name": "currency"}, description="second")
+
+    refused = await update(old)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["main_moved"] is True
+    assert (await _one(Variable, branch_id, name="currency")).description == "own"
+    async with TestSessionLocal() as session:
+        assert (await session.scalars(select(PlanBranchMergeResolution))).all() == []
+
+    accepted = await update((await _conflict_hashes(client, slug, branch_id))[key])
+    assert accepted.status_code == 200, accepted.text
+    assert (await _one(Variable, branch_id, name="currency")).description == "second"
+
+
+@pytest.mark.parametrize("way", ["inline", "single", "batch"])
+async def test_a_conflict_another_choice_raises_can_be_settled(
+    client: AsyncClient, way: str
+) -> None:
+    """Keeping the event main deleted leaves its override as the branch's own edit."""
+    slug = f"raised-conflict-{way}"
+
+    async def second_event(session: AsyncSession, project_id: uuid.UUID, main_id: Any) -> None:
+        first = await session.scalar(select(Event).where(Event.branch_id == main_id))
+        assert first is not None
+        other = Event(
+            project_id=project_id,
+            branch_id=main_id,
+            event_type_id=first.event_type_id,
+            name="other",
+            description="",
+        )
+        variable = await session.scalar(
+            select(Variable).where(Variable.branch_id == main_id, Variable.name == "currency")
+        )
+        assert variable is not None
+        session.add(other)
+        await session.flush()
+        for event, values in ((first, ["A"]), (other, ["old"])):
+            session.add(
+                VariableEventValueOverride(
+                    project_id=project_id,
+                    branch_id=main_id,
+                    variable_id=variable.id,
+                    event_id=event.id,
+                    values=values,
+                )
+            )
+
+    branch_id = await _seed(client, slug, second_event)
+    _project_id, main_id = await _ids(slug)
+    # Both sides end with the same overrides: main lost the one on the event it
+    # deleted, the branch removed it by hand.
+    for side in (main_id, uuid.UUID(branch_id)):
+        async with TestSessionLocal() as session:
+            overrides = await session.execute(
+                select(VariableEventValueOverride, Event)
+                .join(Event, Event.id == VariableEventValueOverride.event_id)
+                .where(Event.branch_id == side)
+            )
+            for override, event in overrides.all():
+                if event.name == "other":
+                    override.values = ["B"]
+                else:
+                    await session.delete(override)
+                    if side == main_id:
+                        await session.delete(event)
+            await session.commit()
+    await _edit(Event, branch_id, {"name": EVENT}, description="mine")
+    kept = ("event", f"track.{EVENT}", PRESENCE_FIELD)
+    raised = ("variable", "currency", "event_value_overrides")
+
+    def picks(hashes: dict[tuple[str, str, str], str], *keys: tuple[str, str, str]) -> list[Any]:
+        return [
+            {
+                "entity_type": key[0],
+                "entity_name": key[1],
+                "field_name": key[2],
+                "choice": "theirs",
+                "main_value_hash": hashes[key],
+            }
+            for key in keys
+        ]
+
+    hashes = await _conflict_hashes(client, slug, branch_id)
+    assert set(hashes) == {kept}
+    if way == "inline":
+        asked = await client.post(_url(slug, branch_id), json={"resolutions": picks(hashes, kept)})
+        assert asked.status_code == 409, asked.text
+        for entity in asked.json()["detail"]["conflicts"]["entities"]:
+            for field in entity["fields"]:
+                key = (entity["entity_type"], entity["name"], field["field"])
+                hashes[key] = field["main_value_hash"]
+        assert set(hashes) == {kept, raised}
+        body: dict[str, Any] = {"resolutions": picks(hashes, kept, raised)}
+        updated = await client.post(_url(slug, branch_id), json=body)
+        assert updated.status_code == 200, updated.text
+        return
+
+    # Submitting a branch drops its choices, so it is approved before any is made.
+    assert (await _approve_and_merge(client, slug, branch_id)).status_code == 409
+    await _choose(client, slug, branch_id, **_named(kept))
+    hashes = await _conflict_hashes(client, slug, branch_id)
+    assert set(hashes) == {kept, raised}
+    if way == "single":
+        await _choose(client, slug, branch_id, **_named(raised))
+    else:
+        saved = await client.post(
+            _url(slug, branch_id, "resolutions/batch"),
+            json={"resolutions": picks(hashes, kept, raised)},
+        )
+        assert saved.status_code == 201, saved.text
+    found = (await client.get(_url(slug, branch_id, "conflicts"))).json()
+    assert found["unresolved_count"] == 0
+    merged = await client.post(_url(slug, branch_id, "merge"))
+    assert merged.status_code == 200, merged.text
+
+
+def _named(key: tuple[str, str, str]) -> dict[str, str]:
+    return {"entity_type": key[0], "entity_name": key[1], "field_name": key[2], "choice": "theirs"}

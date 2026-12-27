@@ -428,7 +428,6 @@ def build_dry_run_payload(
             for target in targets
         },
         name_format=config.event_name_format,
-        cardinality_threshold=config.cardinality_threshold,
     )
 
     events = [

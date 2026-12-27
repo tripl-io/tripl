@@ -349,10 +349,6 @@ def test_combinatorial_explosion_over_rule_slots() -> None:
     assert explosion.count == 60
     assert explosion.pattern == "shop:tap:*"
     assert find_combinatorial_explosions(names[:50], rule) == []
-    # Within the scan's cardinality threshold it explodes; above it the column
-    # would already be a template.
-    assert find_combinatorial_explosions(names, rule, cardinality_threshold=100)
-    assert find_combinatorial_explosions(names, rule, cardinality_threshold=40) == []
 
 
 def test_combinatorial_explosion_needs_a_naming_rule() -> None:

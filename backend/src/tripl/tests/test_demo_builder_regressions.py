@@ -89,6 +89,99 @@ async def test_sweeping_a_stalled_shell_drops_its_audit_trail() -> None:
     assert left == 0
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("job_status", ["queued", "running"])
+async def test_old_seeding_shell_with_active_job_is_kept_and_counted(job_status: str) -> None:
+    """A shell whose seed job is still queued or running is waiting, not stalled."""
+    from tripl.jobs.catalog import SEED_DEMO_PROJECT
+    from tripl.models.organization import DEFAULT_ORG_ID
+    from tripl.models.user import User
+    from tripl.models.worker_queue import WorkerJob
+
+    old_at = datetime.now(UTC) - timedelta(hours=demo_service.STALLED_SEEDING_HOURS + 2)
+    async with TestSessionLocal() as session:
+        creator = User(
+            email=f"wait-{job_status}@example.com",
+            name="Waiter",
+            password_hash="x",
+        )
+        session.add(creator)
+        await session.flush()
+        creator_id = creator.id
+        waiting = Project(
+            name="Demo Project",
+            slug=f"demo-wait-{job_status}",
+            is_demo=True,
+            organization_id=DEFAULT_ORG_ID,
+            created_by_user_id=creator_id,
+            generation_status=ProjectGenerationStatus.seeding.value,
+            created_at=old_at,
+            updated_at=old_at,
+        )
+        session.add(waiting)
+        await session.flush()
+        waiting_id = waiting.id
+        session.add(
+            WorkerJob(
+                task_name=SEED_DEMO_PROJECT.name,
+                lane=SEED_DEMO_PROJECT.lane,
+                args_json=[str(waiting_id), None],
+                status=job_status,
+            )
+        )
+        await session.commit()
+
+    async with TestSessionLocal() as session:
+        assert await demo_service._sweep_failed_demo_shells(session) == 0
+        assert await session.get(Project, waiting_id) is not None
+        assert await demo_service._live_demo_names(session, creator_id, DEFAULT_ORG_ID) == [
+            "Demo Project"
+        ]
+
+
+@pytest.mark.asyncio
+async def test_old_seeding_shell_with_failed_job_is_swept_and_not_counted() -> None:
+    """A finished/failed seed job does not protect an old seeding shell."""
+    from tripl.jobs.catalog import SEED_DEMO_PROJECT
+    from tripl.models.organization import DEFAULT_ORG_ID
+    from tripl.models.user import User
+    from tripl.models.worker_queue import JOB_STATUS_FAILED, WorkerJob
+
+    old_at = datetime.now(UTC) - timedelta(hours=demo_service.STALLED_SEEDING_HOURS + 2)
+    async with TestSessionLocal() as session:
+        creator = User(email="failed-job@example.com", name="Failed", password_hash="x")
+        session.add(creator)
+        await session.flush()
+        creator_id = creator.id
+        stalled = Project(
+            name="Demo Project",
+            slug="demo-failed-job",
+            is_demo=True,
+            organization_id=DEFAULT_ORG_ID,
+            created_by_user_id=creator_id,
+            generation_status=ProjectGenerationStatus.seeding.value,
+            created_at=old_at,
+            updated_at=old_at,
+        )
+        session.add(stalled)
+        await session.flush()
+        stalled_id = stalled.id
+        session.add(
+            WorkerJob(
+                task_name=SEED_DEMO_PROJECT.name,
+                lane=SEED_DEMO_PROJECT.lane,
+                args_json=[str(stalled_id), None],
+                status=JOB_STATUS_FAILED,
+            )
+        )
+        await session.commit()
+
+    async with TestSessionLocal() as session:
+        assert await demo_service._live_demo_names(session, creator_id, DEFAULT_ORG_ID) == []
+        assert await demo_service._sweep_failed_demo_shells(session) == 1
+        assert await session.get(Project, stalled_id) is None
+
+
 # ── dead event stays dead ─────────────────────────────────────────────────
 
 
@@ -251,3 +344,29 @@ def test_from_candidate_carries_every_candidate_field() -> None:
     assert firing.absolute_delta == 30.0
     assert firing.percent_delta == pytest.approx(75.0)
     assert len(firing.scope_name) < 400
+
+
+def test_db_failure_detail_reads_asyncpg_and_psycopg_constraint_names() -> None:
+    from types import SimpleNamespace
+
+    import asyncpg
+    from sqlalchemy.dialects.postgresql.asyncpg import AsyncAdapt_asyncpg_dbapi
+    from sqlalchemy.exc import IntegrityError
+
+    pg_err = asyncpg.UniqueViolationError.new(
+        {"C": "23505", "M": "duplicate key value violates unique constraint", "n": "uq_demo_slug"}
+    )
+    wrapped = AsyncAdapt_asyncpg_dbapi.UniqueViolationError(str(pg_err), pg_err)
+    sa_err = IntegrityError("INSERT INTO projects ...", {}, wrapped)
+    assert "[constraint=uq_demo_slug]" in demo_service._db_failure_detail(sa_err)
+
+    psy_orig = SimpleNamespace(
+        diag=SimpleNamespace(constraint_name="uq_psycopg_slug"),
+        __str__=lambda self: "duplicate key",
+    )
+    psy_err = SimpleNamespace(orig=psy_orig)
+    assert "[constraint=uq_psycopg_slug]" in demo_service._db_failure_detail(
+        psy_err  # type: ignore[arg-type]
+    )
+
+    assert demo_service._db_failure_detail(RuntimeError("boom")) == "boom"

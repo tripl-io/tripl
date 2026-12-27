@@ -302,9 +302,10 @@ class ProjectResponse(BaseModel):
     # tick. This is the only honest freshness signal the UI has.
     demo_last_tick_at: datetime | None = None
     created_by_user_id: uuid.UUID | None = None
-    # Whether THIS caller may write inside the project: the answer the editor
-    # gate (``api.deps.get_editor_user``) would give on the project's slug-scoped
-    # routes — role, API-key scope and ``ProjectMutationScope`` together. Computed
+    # Whether THIS caller may make at least one kind of change inside the project:
+    # role, API-key scope and the extensions' permission check together
+    # (``api.deps.can_mutate_projects``). An extension may still refuse a single
+    # kind of write when this is True. Computed
     # per request by ``project_service.with_can_mutate``; False until then, and
     # never stored in the shared project-list cache.
     can_mutate: bool = False

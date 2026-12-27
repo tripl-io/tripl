@@ -48,6 +48,8 @@ development posture or a locked-down production one.
 - When `DEBUG=false`, the FastAPI lifespan calls
   `Settings.assert_production_ready()`, which **refuses to start** the process
   unless required secrets are set (see [Production startup checks](#production-startup-checks-assert_production_ready)).
+  The worker checks only `ENCRYPTION_KEY`, and refuses to start when it is empty
+  or invalid.
 - `DEBUG` also affects CORS resolution: in debug, an empty allow-list falls back
   to `*`.
 
@@ -767,6 +769,10 @@ When `DEBUG=false`, the FastAPI lifespan refuses to start and raises a
 7. **`DATABASE_URL` or `SYNC_DATABASE_URL` still contain
    dev-default credentials** — any of the markers `tripl:tripl` or `guest:guest`
    surviving into a non-debug deploy fails the check.
+
+The worker does not run this list. With `DEBUG=false` it checks only the first
+two points, and exits with `Secret encryption startup check failed` when
+`ENCRYPTION_KEY` is empty or invalid. Give it the same key as the API.
 
 :::note
 These checks are pure secret/edge hygiene. Optional-feature variables

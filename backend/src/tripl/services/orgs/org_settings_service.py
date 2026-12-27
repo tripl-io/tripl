@@ -464,6 +464,8 @@ async def _check_embedding_dimensions(
                 ),
             )
         return
+    # End the read transaction: no connection is held open across the probe.
+    await session.commit()
     problem = await asyncio.to_thread(embedding_service.probe_embedding_dimensions, config)
     if problem is not None:
         raise HTTPException(status_code=422, detail=problem)

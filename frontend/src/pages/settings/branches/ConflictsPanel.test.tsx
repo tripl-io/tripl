@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { ApiError } from '@/api/client'
 import { planBranchesApi } from '@/api/planBranches'
 import { planBranchMergePreviewKey } from '@/lib/queryKeys'
 import type {
@@ -46,7 +47,15 @@ const CONFLICTS: PlanBranchConflicts = {
     label: name,
     added_on_both: false,
     fields: [
-      { field: 'description', base: 'old', ours: 'main', theirs: 'branch', choice: null, dependents: 0 },
+      {
+        field: 'description',
+        base: 'old',
+        ours: 'main',
+        theirs: 'branch',
+        choice: null,
+        dependents: 0,
+        main_value_hash: `hash-${name}-description`,
+      },
     ],
   })),
   unresolved_count: 2,
@@ -100,6 +109,13 @@ describe('ConflictsPanel', () => {
 
     expect(await within(card('home')).findByText("Resolved: main's value")).toBeInTheDocument()
     expect(screen.getByText('1 unresolved')).toBeInTheDocument()
+    expect(planBranchesApi.saveResolution).toHaveBeenCalledWith('acme', 'feat-1', {
+      entity_type: 'event',
+      entity_name: 'home',
+      field_name: 'description',
+      choice: 'ours',
+      main_value_hash: 'hash-home-description',
+    })
     expect(within(card('paywall')).getByRole('button', { name: 'Keep this branch' })).toBeEnabled()
   })
 
@@ -146,6 +162,40 @@ describe('ConflictsPanel', () => {
     await waitFor(() => expect(planBranchesApi.getConflicts).toHaveBeenCalledTimes(2))
   })
 
+  it('reloads conflicts and says main changed on a 409 main_moved refusal', async () => {
+    const stale = new ApiError('409 Conflict', 409)
+    stale.detail = { main_moved: true, message: 'Main changed.' }
+    vi.mocked(planBranchesApi.getConflicts).mockResolvedValue(CONFLICTS)
+    vi.mocked(planBranchesApi.saveResolution).mockRejectedValue(stale)
+    renderPanel()
+    await screen.findByText('2 unresolved')
+
+    fireEvent.click(within(card('home')).getByRole('button', { name: 'Take main' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /Main changed since these conflicts were loaded/,
+    )
+    await waitFor(() => expect(planBranchesApi.getConflicts).toHaveBeenCalledTimes(2))
+    expect(within(card('home')).getByText('Unresolved')).toBeInTheDocument()
+  })
+
+  it('reloads conflicts and says main changed on a 409 main_moved batch refusal', async () => {
+    const stale = new ApiError('409 Conflict', 409)
+    stale.detail = { main_moved: true, message: 'Main changed.' }
+    vi.mocked(planBranchesApi.getConflicts).mockResolvedValue(BULK)
+    vi.mocked(planBranchesApi.saveResolutions).mockRejectedValue(stale)
+    renderPanel()
+    await screen.findByText('5 unresolved')
+
+    fireEvent.click(everyConflict().getByRole('button', { name: 'Take main for all' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /Main changed since these conflicts were loaded/,
+    )
+    await waitFor(() => expect(planBranchesApi.getConflicts).toHaveBeenCalledTimes(2))
+    expect(screen.getByText('5 unresolved')).toBeInTheDocument()
+  })
+
   it.each([
     ['a single', () => within(card('legacy')).getAllByRole('button', { name: 'Take main' }).at(-1)!],
     ['a batch', () => everyConflict().getByRole('button', { name: 'Take main for all' })],
@@ -179,8 +229,8 @@ const BULK: PlanBranchConflicts = {
       label: 'home',
       added_on_both: true,
       fields: [
-        { field: 'title', base: null, ours: '', theirs: 'Home', choice: null, dependents: 0 },
-        { field: 'description', base: null, ours: 'main', theirs: '', choice: null, dependents: 0 },
+        { field: 'title', base: null, ours: '', theirs: 'Home', choice: null, dependents: 0, main_value_hash: 'h-home-title' },
+        { field: 'description', base: null, ours: 'main', theirs: '', choice: null, dependents: 0, main_value_hash: 'h-home-desc' },
       ],
     },
     {
@@ -190,8 +240,8 @@ const BULK: PlanBranchConflicts = {
       label: 'paywall',
       added_on_both: false,
       fields: [
-        { field: 'title', base: 'a', ours: 'b', theirs: 'c', choice: null, dependents: 0 },
-        { field: 'tags', base: [], ours: ['x'], theirs: ['y'], choice: null, dependents: 0 },
+        { field: 'title', base: 'a', ours: 'b', theirs: 'c', choice: null, dependents: 0, main_value_hash: 'h-paywall-title' },
+        { field: 'tags', base: [], ours: ['x'], theirs: ['y'], choice: null, dependents: 0, main_value_hash: 'h-paywall-tags' },
       ],
     },
     {
@@ -208,6 +258,7 @@ const BULK: PlanBranchConflicts = {
           theirs: 'present',
           choice: null,
           dependents: 0,
+          main_value_hash: 'h-legacy-presence',
         },
       ],
     },
@@ -273,10 +324,10 @@ describe('ConflictsPanel bulk choices', () => {
     expect(planBranchesApi.saveResolutions).toHaveBeenCalledTimes(1)
     expect(planBranchesApi.saveResolutions).toHaveBeenCalledWith('acme', 'feat-1', {
       resolutions: [
-        { entity_type: 'event', entity_name: 'home', field_name: 'title', choice: 'theirs' },
-        { entity_type: 'event', entity_name: 'home', field_name: 'description', choice: 'ours' },
-        { entity_type: 'event', entity_name: 'paywall', field_name: 'title', choice: 'theirs' },
-        { entity_type: 'event', entity_name: 'paywall', field_name: 'tags', choice: 'theirs' },
+        { entity_type: 'event', entity_name: 'home', field_name: 'title', choice: 'theirs', main_value_hash: 'h-home-title' },
+        { entity_type: 'event', entity_name: 'home', field_name: 'description', choice: 'ours', main_value_hash: 'h-home-desc' },
+        { entity_type: 'event', entity_name: 'paywall', field_name: 'title', choice: 'theirs', main_value_hash: 'h-paywall-title' },
+        { entity_type: 'event', entity_name: 'paywall', field_name: 'tags', choice: 'theirs', main_value_hash: 'h-paywall-tags' },
       ],
     })
     expect(planBranchesApi.saveResolution).not.toHaveBeenCalled()

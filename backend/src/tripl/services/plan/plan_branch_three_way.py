@@ -20,6 +20,7 @@ from tripl.services.plan.plan_branch_three_way_model import (
     _VALUE_FIELDS,
     ENTITY_TYPES,
     MAIN_WINS_FIELDS,
+    PRESENCE_FIELD,
     Choice,
     Op,
     Slot,
@@ -111,6 +112,9 @@ class _Planner:
         # nothing was asked about (``note_merge_only_overlaps``).
         self._name_asked: list[Slot] = []
         self._nothing_asked: list[Slot] = []
+        # ``(entity_type, field, branch row id)`` of the identities a choice still
+        # open may take away (``identity_clashes``).
+        self.undecided: set[tuple[str, str, str]] = set()
 
     # -- op helpers --------------------------------------------------------
 
@@ -134,13 +138,15 @@ class _Planner:
                 )
         self.result.ops.append(op)
 
-    def _conflict(self, row: dict[str, Any]) -> Choice | None:
+    def _conflict(self, slot: Slot, row: dict[str, Any]) -> Choice | None:
         self.result.rows.append(row)
         choice = self.choice_of(row)
         if choice is None:
             self.result.unresolved.append(
                 {"entity_type": row["entity_type"], "name": row["name"], "field": row["field"]}
             )
+            if slot.branch is not None and row["field"] in (PRESENCE_FIELD, "name", "source_name"):
+                self.undecided.add((slot.entity_type, row["field"], str(slot.branch.get("id"))))
         return choice
 
     def _clear_origins(self, items: Sequence[tuple[str, dict[str, Any]]]) -> None:
@@ -241,12 +247,12 @@ class _Planner:
                 take_main = cmv not in (cbv, ctv) and (
                     ctv == cbv
                     or f in MAIN_WINS_FIELDS
-                    or self._conflict(_row(slot, f, bv, mv, tv)) == "ours"
+                    or self._conflict(slot, _row(slot, f, bv, mv, tv)) == "ours"
                 )
             else:
                 take_main = cmv != ctv and (
                     f in MAIN_WINS_FIELDS
-                    or self._conflict({**_row(slot, f, None, mv, tv), "added_on_both": True})
+                    or self._conflict(slot, {**_row(slot, f, None, mv, tv), "added_on_both": True})
                     == "ours"
                 )
             if take_main and f == "event_value_overrides" and self.kept_branch_ids:
@@ -436,7 +442,7 @@ class _Planner:
 
         The merge writes a whole field from the branch, so a rename that respells a
         reference in it would overwrite main's edit. References are therefore compared
-        as spelled. Nor does the merge follow a variable main renamed.
+        as spelled.
         Rows with their own conflict rows, and references to rows whose name was asked
         about, are exempt: choices land through the update, which combines the rest.
         """
@@ -456,13 +462,7 @@ class _Planner:
             assert m is not None and t is not None
             fields = fields_of(slot.entity_type)
             differs = any(_value(m, f) != _value(t, f) for f in fields if f not in MAIN_WINS_FIELDS)
-            if b is None:
-                overlaps = differs
-            else:
-                main_renamed = slot.entity_type == "variable" and m["name"] != b["name"]
-                overlaps = bool(conflicting_fields(b, m, t, fields)) or (
-                    main_renamed and differs and _side_changed(slot, slot.branch)
-                )
+            overlaps = differs if b is None else bool(conflicting_fields(b, m, t, fields))
             if overlaps:
                 self.result.merge_only_overlaps.append(
                     {"entity_type": slot.entity_type, "name": conflict_name(slot.entity_type, t)}
@@ -572,7 +572,7 @@ class _Planner:
             self.held_fields.add((b["_et"], b["name"]))
         choice: Choice | None = "ours"
         if branch_changed:
-            choice = self._conflict(_presence_row(slot, self.main, dependents=dependents))
+            choice = self._conflict(slot, _presence_row(slot, self.main, dependents=dependents))
         self._set_fate(slot, "drop" if choice == "ours" else "branch")
         if choice == "ours":
             self._op(Op("delete", et, branch=t, cascade=et in ("event_type", "field_definition")))
@@ -609,7 +609,7 @@ class _Planner:
         main_changed = self._changed_on(slot, "main")
         if not main_changed:
             return
-        if self._conflict(_presence_row(slot, self.main)) != "ours":
+        if self._conflict(slot, _presence_row(slot, self.main)) != "ours":
             return
         # Recreated from main, values included: every branch event of the type
         # (every event, for a meta field) takes main's values for it.
@@ -728,7 +728,9 @@ def plan_three_way(
     planner.note_merge_only_overlaps()
     planner.note_shared_event_names()
     planner.result.blockers = blockers
-    blockers.extend(identity_clashes(branch, planner.result.ops))
+    blockers.extend(
+        identity_clashes(branch, planner.result.ops, main=main, undecided=planner.undecided)
+    )
     if not origins_complete:
         blockers.extend(ambiguous_reference_writes(main, branch, planner.result.ops))
     return planner.result

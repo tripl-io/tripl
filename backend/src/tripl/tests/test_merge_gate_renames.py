@@ -8,16 +8,31 @@ rename with an edit, a deletion or another rename; the endpoint half merges.
 from __future__ import annotations
 
 import copy
+import uuid
 from typing import Any
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
 
 from tripl.models.event import Event
+from tripl.models.event_field_value import EventFieldValue
 from tripl.models.event_type import EventType
+from tripl.models.field_definition import FieldDefinition
 from tripl.models.variable import Variable
+from tripl.models.variable_event_value_override import VariableEventValueOverride
 from tripl.tests._branch_conflicts import _event, _refused, _sides
-from tripl.tests._branch_update import EVENT, _approve_and_merge, _edit, _ids, _one, _seed, _url
+from tripl.tests._branch_update import (
+    EVENT,
+    _approve_and_merge,
+    _conflict_hashes,
+    _edit,
+    _ids,
+    _one,
+    _rename_variable,
+    _seed,
+    _url,
+)
 from tripl.tests.conftest import TestSessionLocal
 
 RENAMEABLE = [("event", "events", "track.{}"), ("variable", "variables", "{}")]
@@ -68,8 +83,8 @@ def test_a_branch_rename_beside_a_main_edit_does_not_block(
     assert _blocking(base, main, branch) == []
 
 
-def test_a_main_rename_beside_a_branch_edit_blocks_only_where_the_merge_cannot_follow() -> None:
-    """The merge finds a main event by id, but a main variable by its base name."""
+def test_a_main_rename_beside_a_disjoint_branch_edit_does_not_block() -> None:
+    """Both events and variables pair across a rename on main, so disjoint branch edits land."""
     base, main, branch = _sides()
     main["events"][0]["name"] = "moved"
     branch["events"][0]["description"] = "branch"
@@ -78,7 +93,15 @@ def test_a_main_rename_beside_a_branch_edit_blocks_only_where_the_merge_cannot_f
     main["variables"][0]["name"] = "moved"
     assert _blocking(base, main, branch) == []
     branch["variables"][0]["description"] = "branch"
-    assert _blocking(base, main, branch) == [("variable", "currency")]
+    branch["variables"][0]["event_value_overrides"] = [
+        {
+            "event_type_name": "track",
+            "event_name": "purchase",
+            "values": ["EUR"],
+            "required": True,
+        }
+    ]
+    assert _blocking(base, main, branch) == []
 
 
 @pytest.mark.parametrize("renamed_on", ["main", "branch"])
@@ -197,6 +220,188 @@ async def test_a_branch_rename_and_a_main_edit_both_land(
 
 
 @pytest.mark.asyncio
+async def test_a_main_variable_rename_merges_with_branch_field_and_override_edits(
+    client: AsyncClient,
+) -> None:
+    """Renaming a variable on main while the branch edits other fields or overrides
+    lands cleanly in merge preview, update from main, and merge alike."""
+    slug = "gate-main-var-rename-merge"
+    branch_id = await _seed(client, slug)
+    project_id, main_id = await _ids(slug)
+    before = await _one(Variable, main_id, name="currency")
+    branch_var = await _one(Variable, branch_id, name="currency")
+    branch_event = await _one(Event, branch_id, name=EVENT)
+
+    await _edit(Variable, main_id, {"name": "currency"}, name="money")
+    await _edit(
+        Variable,
+        branch_id,
+        {"name": "currency"},
+        description="branch description",
+        allowed_values=["USD", "EUR"],
+    )
+    async with TestSessionLocal() as session:
+        session.add(
+            VariableEventValueOverride(
+                project_id=project_id,
+                branch_id=branch_var.branch_id,
+                variable_id=branch_var.id,
+                event_id=branch_event.id,
+                values=["EUR"],
+                required=True,
+            )
+        )
+        await session.commit()
+
+    # Merge preview shows the merged property under main's new name without blocking.
+    preview = await client.get(
+        _url(slug, branch_id, "merge-preview/event"),
+        params={"event_type": "track", "event_name": EVENT},
+    )
+    assert preview.status_code == 200, preview.text
+    preview_body = preview.json()
+    assert preview_body["blocked"] is False
+    assert preview_body["branch_merge_blocked"] is False
+    [prop] = preview_body["properties"]
+    assert prop["name"] == "money"
+    assert prop["state"] == "added"
+    assert prop["required"] is True
+    assert [v["value"] for v in prop["values"]] == ["EUR"]
+
+    # Update preview shows no conflicts and no blockers.
+    update_preview = await client.get(_url(slug, branch_id))
+    assert update_preview.status_code == 200, update_preview.text
+    assert update_preview.json()["updatable"] is True
+    assert update_preview.json()["conflicts"]["entities"] == []
+    assert update_preview.json()["conflicts"]["merge_blocked"] is False
+
+    # Direct merge lands both main's rename and the branch's field + override edits.
+    merged = await _approve_and_merge(client, slug, branch_id)
+    assert merged.status_code == 200, merged.text
+    after = await _one(Variable, main_id, name="money")
+    assert (after.id, after.description, after.allowed_values) == (
+        before.id,
+        "branch description",
+        ["USD", "EUR"],
+    )
+    main_event = await _one(Event, main_id, name=EVENT)
+    async with TestSessionLocal() as session:
+        ov = await session.scalar(
+            select(VariableEventValueOverride).where(
+                VariableEventValueOverride.variable_id == after.id,
+                VariableEventValueOverride.event_id == main_event.id,
+            )
+        )
+    assert ov is not None
+    assert ov.values == ["EUR"]
+    assert ov.required is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name_reused", [False, True])
+async def test_a_branch_event_follows_the_variable_main_renamed(
+    client: AsyncClient, name_reused: bool
+) -> None:
+    """The token must not land under the old name, which main may have given away since."""
+    slug = f"gate-main-var-rename-token-{int(name_reused)}"
+    branch_id = await _seed(client, slug)
+    project_id, main_id = await _ids(slug)
+    await _rename_variable(project_id, main_id, "currency", "money")
+    await _edit(Variable, branch_id, {"name": "currency"}, description="mine")
+    branch_type = await _one(EventType, branch_id, name="track")
+    async with TestSessionLocal() as session:
+        if name_reused:
+            session.add(
+                Variable(
+                    project_id=project_id,
+                    branch_id=main_id,
+                    name="currency",
+                    source_name="OTHER",
+                    description="",
+                )
+            )
+        field_id = await session.scalar(
+            select(FieldDefinition.id).where(FieldDefinition.event_type_id == branch_type.id)
+        )
+        event = Event(
+            project_id=project_id,
+            branch_id=uuid.UUID(branch_id),
+            event_type_id=branch_type.id,
+            name="refund",
+            description="",
+        )
+        session.add(event)
+        await session.flush()
+        session.add(
+            EventFieldValue(
+                event_id=event.id,
+                field_definition_id=field_id,
+                value="${currency}",
+                is_authored=True,
+            )
+        )
+        await session.commit()
+
+    preview = await client.get(
+        _url(slug, branch_id, "merge-preview/event"),
+        params={"event_type": "track", "event_name": "refund"},
+    )
+    assert [v["value"] for v in preview.json()["field_values"]] == ["${money}"]
+
+    merged = await _approve_and_merge(client, slug, branch_id)
+    assert merged.status_code == 200, merged.text
+    async with TestSessionLocal() as session:
+        rows = await session.execute(
+            select(Event.name, EventFieldValue.value)
+            .join(EventFieldValue, EventFieldValue.event_id == Event.id)
+            .where(Event.branch_id == main_id)
+        )
+        values = {name: value for name, value in rows.all()}
+    assert values == {EVENT: "${money}", "refund": "${money}"}
+    assert (await _one(Variable, main_id, name="money")).description == "mine"
+
+
+@pytest.mark.asyncio
+async def test_a_main_variable_rename_updates_onto_branch_with_branch_edits(
+    client: AsyncClient,
+) -> None:
+    slug = "gate-main-var-rename-update"
+    branch_id = await _seed(client, slug)
+    project_id, main_id = await _ids(slug)
+    branch_var = await _one(Variable, branch_id, name="currency")
+    branch_event = await _one(Event, branch_id, name=EVENT)
+
+    await _edit(Variable, main_id, {"name": "currency"}, name="money")
+    await _edit(Variable, branch_id, {"name": "currency"}, description="branch description")
+    async with TestSessionLocal() as session:
+        session.add(
+            VariableEventValueOverride(
+                project_id=project_id,
+                branch_id=branch_var.branch_id,
+                variable_id=branch_var.id,
+                event_id=branch_event.id,
+                values=["GBP"],
+                required=False,
+            )
+        )
+        await session.commit()
+
+    updated = await client.post(_url(slug, branch_id), json={})
+    assert updated.status_code == 200, updated.text
+    renamed = await _one(Variable, branch_id, name="money")
+    assert renamed.description == "branch description"
+    async with TestSessionLocal() as session:
+        ov = await session.scalar(
+            select(VariableEventValueOverride).where(
+                VariableEventValueOverride.variable_id == renamed.id,
+                VariableEventValueOverride.event_id == branch_event.id,
+            )
+        )
+    assert ov is not None
+    assert ov.values == ["GBP"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("batch", [False, True])
 @pytest.mark.parametrize("choice", ["ours", "theirs"])
 @pytest.mark.parametrize("field", ["display_name", "description", "color"])
@@ -212,11 +417,13 @@ async def test_a_choice_made_against_an_older_main_value_is_asked_again(
     assert (await _approve_and_merge(client, slug, branch_id)).status_code == 409
 
     async def choose() -> None:
+        hashes = await _conflict_hashes(client, slug, branch_id)
         pick = {
             "entity_type": "event_type",
             "entity_name": "track",
             "field_name": field,
             "choice": choice,
+            "main_value_hash": hashes[("event_type", "track", field)],
         }
         saved = await client.post(
             _url(slug, branch_id, "resolutions/batch" if batch else "resolutions"),

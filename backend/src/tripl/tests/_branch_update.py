@@ -167,3 +167,16 @@ async def _approve_and_merge(client: AsyncClient, slug: str, branch_id: str) -> 
     for action in ("submit", "approve"):
         await client.post(_url(slug, branch_id, "transition"), json={"action": action})
     return await client.post(_url(slug, branch_id, "merge"))
+
+
+async def _conflict_hashes(
+    client: AsyncClient, slug: str, branch_id: str | uuid.UUID
+) -> dict[tuple[str, str, str], str]:
+    """Current ``main_value_hash`` per conflict key from ``GET /conflicts``."""
+    resp = await client.get(_url(slug, branch_id, "conflicts"))
+    assert resp.status_code == 200, resp.text
+    return {
+        (entity["entity_type"], entity["name"], field["field"]): field["main_value_hash"]
+        for entity in resp.json()["entities"]
+        for field in entity["fields"]
+    }

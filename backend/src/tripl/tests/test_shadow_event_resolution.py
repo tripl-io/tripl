@@ -225,3 +225,62 @@ async def test_a_resolution_lands_only_on_a_candidate_still_new(client: AsyncCli
     async with TestSessionLocal() as session:
         stored = await session.get_one(ShadowEventCandidate, candidate_id)
     assert (stored.status, stored.accepted_event_id) == (SHADOW_STATUS_DISMISSED, None)
+
+
+@pytest.mark.asyncio
+async def test_single_and_batch_dismiss_record_no_branch_even_with_branch_query(
+    client: AsyncClient,
+) -> None:
+    """Candidates have no branch; batch dismiss must match single dismiss (no branch)."""
+    slug = "shadow-dismiss-branch"
+    project_id, type_id, config_id = await _project(client, slug)
+    branch = await client.post(f"/api/v1/projects/{slug}/branches", json={"name": "wip"})
+    assert branch.status_code == 201, branch.text
+    branch_id = branch.json()["id"]
+
+    single = await _candidate(project_id, config_id, type_id, "single_noise")
+    batched = await _candidate(project_id, config_id, type_id, "batch_noise")
+    accepted_cand = await _candidate(project_id, config_id, type_id, "branch_event")
+    base = f"/api/v1/projects/{slug}/reconciliation/shadow-events"
+
+    resp_single = await client.post(f"{base}/{single}/dismiss?branch={branch_id}")
+    assert resp_single.status_code == 200, resp_single.text
+
+    resp_batch = await client.post(
+        f"{base}/batch?branch={branch_id}",
+        json={"action": "dismiss", "items": [{"candidate_id": str(batched)}]},
+    )
+    assert resp_batch.status_code == 200, resp_batch.text
+    assert resp_batch.json()["succeeded"] == 1
+
+    # Accepting on the branch still records the branch on ``event.create``.
+    resp_accept = await client.post(
+        f"{base}/batch?branch={branch_id}",
+        json={"action": "accept", "items": [{"candidate_id": str(accepted_cand)}]},
+    )
+    assert resp_accept.status_code == 200, resp_accept.text
+    assert resp_accept.json()["succeeded"] == 1
+
+    async with TestSessionLocal() as session:
+        dismiss_rows = list(
+            await session.scalars(
+                select(AuditLog).where(
+                    AuditLog.project_slug == slug,
+                    AuditLog.action == "shadow_event.dismiss",
+                )
+            )
+        )
+        create_row = await session.scalar(
+            select(AuditLog).where(
+                AuditLog.project_slug == slug,
+                AuditLog.action == "event.create",
+            )
+        )
+    by_target = {row.target_id: row for row in dismiss_rows}
+    assert set(by_target) == {single, batched}
+    for candidate_id in (single, batched):
+        assert by_target[candidate_id].branch_id is None
+        assert by_target[candidate_id].branch_name == ""
+    assert create_row is not None
+    assert create_row.branch_id == uuid.UUID(branch_id)
+    assert create_row.branch_name == "wip"

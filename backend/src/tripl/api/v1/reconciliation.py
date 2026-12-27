@@ -9,6 +9,7 @@ from sqlalchemy import inspect as sa_inspect
 from tripl.api.audit import Audit, AuditDep
 from tripl.api.deps import BranchIdDep, EditorUserDep, SessionDep
 from tripl.api.v1.events import event_create_audit_payload
+from tripl.context import no_bound_branch
 from tripl.models.domain_enums import ShadowEventStatus
 from tripl.schemas.pagination import Offset
 from tripl.schemas.reconciliation import (
@@ -106,28 +107,29 @@ async def _audit_dismiss(audit: Audit, result: ShadowEventDismissResult) -> None
     candidate = result.candidate
     # Its own action, because no event is created. The candidate's
     # ``resolved_by``/``resolved_at`` cannot replace this row: the candidate is
-    # deleted with its scan config. Candidates have no branch, so the single
-    # dismiss route declares no ``BranchIdDep``.
-    await audit(
-        "shadow_event.dismiss",
-        target_type="shadow_event_candidate",
-        target_id=candidate.id,
-        # The scan identity, which is all this candidate ever was.
-        target_name=candidate.event_name,
-        payload={
-            # What makes a dismissal reviewable once the candidate row is gone.
-            # ``observed_count`` is the LATEST collection run's count (its
-            # chunks added up), not a total over the seen-span below it — the collector re-collects
-            # windows, so summing would double-count (see the column's own
-            # comment). The pair still answers "was this busy, and for how
-            # long", which is the question a reader has.
-            "observed_count": candidate.observed_count,
-            "first_seen_at": candidate.first_seen_at,
-            "last_seen_at": candidate.last_seen_at,
-            "scan_config_id": candidate.scan_config_id,
-            "event_type_id": candidate.event_type_id,
-        },
-    )
+    # deleted with its scan config. Candidates have no branch, but the batch route
+    # binds one for the rows it accepts.
+    with no_bound_branch():
+        await audit(
+            "shadow_event.dismiss",
+            target_type="shadow_event_candidate",
+            target_id=candidate.id,
+            # The scan identity, which is all this candidate ever was.
+            target_name=candidate.event_name,
+            payload={
+                # What makes a dismissal reviewable once the candidate row is gone.
+                # ``observed_count`` is the LATEST collection run's count (its
+                # chunks added up), not a total over the seen-span below it — the
+                # collector re-collects windows, so summing would double-count (see
+                # the column's own comment). The pair still answers "was this busy,
+                # and for how long", which is the question a reader has.
+                "observed_count": candidate.observed_count,
+                "first_seen_at": candidate.first_seen_at,
+                "last_seen_at": candidate.last_seen_at,
+                "scan_config_id": candidate.scan_config_id,
+                "event_type_id": candidate.event_type_id,
+            },
+        )
 
 
 @router.post(
