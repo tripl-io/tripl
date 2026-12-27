@@ -1,7 +1,7 @@
-"""Read and triage ``PropertyDrift`` rows (F23, #306).
+"""Read and triage ``PropertyDrift`` rows.
 
-An ``accept`` changes the plan on the variable's branch (main: property drift,
-like value drift, is only detected against main).
+Accepting a drift updates the plan on the variable's branch (main, because
+property drift is detected only against main).
 """
 
 from __future__ import annotations

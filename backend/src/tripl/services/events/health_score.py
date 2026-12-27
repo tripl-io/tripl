@@ -1,15 +1,12 @@
-"""The event health score (F15, #268): a pure function of plain facts.
+"""Pure event health scoring from preloaded facts.
 
-``score_event(facts, now)`` touches no database. Every input it reads is on the
-frozen :class:`EventHealthFacts`, which ``event_health_service.load_facts``
-builds in a fixed number of batched queries, so the same facts and the same
-``now`` always give the same score and unit tests can build facts by hand.
+``score_event(facts, now)`` touches no database; ``event_health_service.load_facts``
+builds each frozen :class:`EventHealthFacts` in batched queries.
 
 Six components each map to a value in ``0..1`` or are excluded with a reason.
-The score is ``round(100 * sum(w_i * v_i) / sum(w_i))`` over the components that
-apply, so an excluded component does not drag an event down; the others are
-renormalized over their own weight. Weights and thresholds live in
-``health_weights``.
+The score is ``round(100 * sum(w_i * v_i) / sum(w_i))`` over applicable
+components, renormalizing remaining weights so excluded components do not
+penalize the event. Weights and thresholds live in ``health_weights``.
 """
 
 from __future__ import annotations
@@ -64,7 +61,7 @@ class EventHealthFacts:
     contract_violations: tuple[tuple[str, str], ...] = ()
     schema_drifts: int = 0
     value_drifts: int = 0
-    # Open per-event property drifts (F23): new property, missing required.
+    # Open per-event property drifts: new property or missing required property.
     property_drifts: int = 0
     distribution_drifts: int = 0
     covered: bool = False
@@ -252,8 +249,7 @@ def _documentation(facts: EventHealthFacts) -> _Part:
     if missing:
         detail = ", ".join(missing)
     elif facts.owner_from_type:
-        # Only the type's owners: a bare "owner set" sent the reader looking
-        # for an owner on the event, which has none.
+        # Distinguish inherited type ownership from an explicit event owner.
         detail = "Description set; owner from event type"
     else:
         detail = "Description and owner set"

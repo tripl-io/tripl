@@ -1,15 +1,12 @@
-"""Release scorecard: what a release shipped, read from stored Postgres data.
+"""Release scorecard built solely from stored Postgres data.
 
-Nothing here queries the warehouse. A release is a version string; its scorecard
-joins every open branch whose ``target_version`` is the same release (matched
-with ``tripl.semver``, so ``6.21`` and ``6.21.0`` are one), and judges each event
-those branches merged against the stored per-version counts of every scan that
-records an app version.
+Matches non-closed working branches whose ``target_version`` equals the release
+via ``tripl.semver`` (so ``6.21`` and ``6.21.0`` match) and evaluates their
+scoped events against stored per-version counts of app-version scans.
 
-Contract signals are open drift findings and failing code-check calls of the
-current check run. Neither is split by version and drift timestamps are refreshed
-on each detection, so they are reported as open findings that may predate the
-release, never as "caused by" it.
+Open drift findings and failing current check-run calls are not version-scoped
+and drift timestamps refresh on re-detection, so they are reported as open
+findings that may predate the release.
 """
 
 from __future__ import annotations
@@ -114,7 +111,7 @@ async def check_target_version_seen(
 async def _target_branches(
     session: AsyncSession, project_id: uuid.UUID, version: str | None
 ) -> list[PlanBranch]:
-    """Open working branches that declare a target version (all, or those matching)."""
+    """Non-closed working branches declaring a target version (all, or matching ``version``)."""
     rows = (
         await session.scalars(
             select(PlanBranch)
@@ -184,7 +181,7 @@ async def _load_events(session: AsyncSession, ids: list[uuid.UUID]) -> dict[uuid
 async def _merge_snapshot_names(
     session: AsyncSession, branch_ids: list[uuid.UUID]
 ) -> dict[str, tuple[str | None, str]]:
-    """Event id -> (event type name, name) from the merge snapshots, for deleted events."""
+    """Map event id to ``(event_type_name, name)`` from merge snapshots for deleted events."""
     names: dict[str, tuple[str | None, str]] = {}
     if not branch_ids:
         return names

@@ -25,15 +25,11 @@ from tripl.services.projects.project_lookup import resolve_project_id
 
 
 def _extend_unique(target: list[str], values: Iterable[str], *, limit: int) -> None:
-    """Append the novel entries of *values* to *target*, holding it at *limit*.
+    """Append unseen entries from ``values`` to ``target`` up to ``limit``.
 
-    The cap has to survive being entered again, because this runs once per
-    CONTEXT row against the one accumulator its variable shares. Checking the
-    length only after an append let every re-entry add one more novel value
-    before breaking, so a variable whose first context already supplied twenty
-    distinct values left a hundred contexts later with 119 of them — against a
-    cap the response schema states as hard. The early return is
-    what makes the limit a property of the accumulator rather than of one call.
+    Checks ``len(target) >= limit`` before iterating because this runs once per
+    context row against a shared list; checking only after appending would add
+    one extra item per call past the hard response cap.
     """
     if len(target) >= limit:
         return
@@ -51,13 +47,11 @@ async def get_value_event_counts(
     session: AsyncSession,
     variables: list[Variable],
 ) -> dict[uuid.UUID, int]:
-    """How many events name each variable's ``${token}`` in a field or meta value.
+    """Count events per variable referencing its ``${token}`` in field or meta values.
 
-    Read on each variable's own branch, over both value tables and with the
-    tokens ``core.variable_retirement.tokens_of`` gives: the same scan that
-    decides the list's ``usage`` filter (``plan_project_retirement``), so a
-    variable counted here is never offered as unused. Only values holding a
-    ``${`` are read back.
+    Reads each variable's own branch over both value tables using
+    ``core.variable_retirement.tokens_of``, matching ``plan_project_retirement``
+    so counted variables are never flagged unused.
     """
     by_branch: dict[tuple[uuid.UUID, uuid.UUID], list[Variable]] = defaultdict(list)
     for variable in variables:
@@ -129,26 +123,15 @@ async def attach_variable_summaries(
     listed_counts = await get_listed_event_counts(session, variables)
     value_counts = await get_value_event_counts(session, variables)
 
-    # Where ``excluded_from_scans`` bites on this row, and where it must not.
-    #
-    # A count of FACT reports what is stored: context_count, the context-kind
-    # split, sample_values, event_names and event_count all stay true for an
-    # excluded variable, because the rows ARE there. Exclusion stopped being a
-    # delete, so zeroing them would print absence as zero — the exact confusion
-    # this branch removed everywhere else, and the one that makes an operator
-    # believe a variable was never observed when its whole history is one click
-    # of Restore away.
-    #
-    # A count of WORK reports what somebody still has to act on, and there is no
-    # work on a variable taken out of scanning: nothing will refresh or reopen
-    # its drifts, and ``worker.tasks.metrics.signals`` no longer raises alerts
-    # for them, so a badge here would send the operator to a queue with nothing
-    # actionable in it. The drift rows survive and the drift LIST still shows
-    # them; only the "needs attention" count stands down.
+    # For ``excluded_from_scans`` variables, stored facts (contexts, samples,
+    # event counts) stay accurate because the rows still exist for restore.
+    # Only ``open_drift_count`` is zeroed: excluded variables no longer refresh
+    # drifts or fire alerts in ``worker.tasks.metrics.signals``, though the
+    # drift list endpoint still shows historical rows.
     for variable in variables:
         variable.event_count = len(event_ids_by_variable.get(variable.id, set()))  # type: ignore[attr-defined]
         variable.context_count = context_counts.get(variable.id, 0)  # type: ignore[attr-defined]
-        # The event property lists (F23), apart from what scans observed.
+        # Event property list counts, independent of scan observations.
         listed, required = listed_counts.get(variable.id, (0, 0))
         variable.listed_event_count = listed  # type: ignore[attr-defined]
         variable.required_event_count = required  # type: ignore[attr-defined]

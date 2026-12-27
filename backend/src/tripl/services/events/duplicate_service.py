@@ -1,19 +1,14 @@
-"""Duplicate detection and naming-convention lint (GH #265, F12).
+"""Duplicate detection and naming-convention lint without an LLM.
 
-No LLM (owner decision). Similarity is lexical (``core.analyzers.name_similarity``)
-blended with an embedding cosine when the search index already holds vectors
-for the events — the same ``search_documents.embedding`` rows the semantic
-search leg reads — and the candidate can be embedded by the configured
-provider. Neither being available simply means lexical only.
+Blends lexical similarity (``core.analyzers.name_similarity``) with cosine
+similarity over ``search_documents.embedding``. :func:`check_candidates` also
+embeds the candidates. :func:`list_clusters` compares stored vectors only. A pair
+without vectors on both sides is scored on its names alone.
 
-Three entry points:
-
-* :func:`check_candidates` — would-be events (create form, bulk preview,
-  shadow inbox accept) against the branch's catalog: top duplicates, lint
-  against the inferred convention, and one suggested name.
-* :func:`list_clusters` — existing live / implemented / ready events that look
-  like one event spelled several ways, grouped by union-find, paginated.
-* :func:`dismiss_pair` — "these two are not duplicates", remembered per project.
+Entry points: :func:`check_candidates` (pre-creation duplicates, lint, and
+suggested name), :func:`list_clusters` (union-find clusters of live,
+implemented, and ready events), and :func:`dismiss_pair` /
+:func:`dismiss_cluster` (per-project non-duplicate pairs).
 """
 
 from __future__ import annotations
@@ -119,12 +114,11 @@ async def _dismissal_anchors(
     project_id: uuid.UUID,
     origins: Mapping[uuid.UUID, uuid.UUID | None],
 ) -> dict[uuid.UUID, uuid.UUID]:
-    """Each event's dismissal key — THE one definition, for reads and writes.
+    """Map each event id to its dismissal anchor for both reads and writes.
 
-    The key is the MAIN row a branch copy was made from (``origin_id``), so a
-    pair dismissed on main stays dismissed on every branch; but only while that
-    row still exists in this project. An origin that is gone (or foreign) falls
-    back to the event itself, exactly as :func:`_dismiss` stores it.
+    Uses ``origin_id`` when that main row still exists in ``project_id`` so
+    dismissals on main hold on every branch; falls back to the event's own id
+    if the origin is missing or foreign.
     """
     wanted = sorted({origin for origin in origins.values() if origin is not None}, key=str)
     existing: set[uuid.UUID] = set()
@@ -294,10 +288,10 @@ async def _stored_vector_model(session: AsyncSession, project_id: uuid.UUID) -> 
 async def _embed_candidates(
     session: AsyncSession, project_id: uuid.UUID, texts: list[str]
 ) -> tuple[list[list[float]], str | None]:
-    """Live vectors for the candidates, or ``[]`` when that is not possible.
+    """Embed candidates in the project's organization's vector space, or return ``[]``.
 
-    In the project's organization's vector space (F20 PR10), so they compare
-    with that organization's stored event vectors and nobody else's.
+    Uses the organization's configured embedding space so candidate vectors
+    compare only against that organization's stored event vectors.
     """
     ai_config = await app_settings_service.get_embedding_config_for_project(session, project_id)
     if not ai_config.search_embeddings_enabled or not texts:
@@ -581,8 +575,8 @@ async def _volumes_7d(
     )
 
 
-#: A ``next_cursor``: one to nine ASCII digits. ``str.isdigit`` alone also passed
-#: "²" and digit strings past ``int``'s 4300-digit limit, and ``int`` then raised.
+#: Cursor offset pattern: 1 to 9 ASCII digits. ``str.isdigit`` accepts
+#: superscripts like "²" and unbounded lengths that fail ``int()``.
 _CURSOR = re.compile(r"[0-9]{1,9}")
 
 

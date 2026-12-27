@@ -29,7 +29,7 @@ EventVerdict = Literal["arrived", "arrived_late", "too_early", "missing", "not_i
 # How long a release must have been live before a silent event counts as missing.
 MISSING_GRACE = timedelta(hours=24)
 
-# version -> {bucket -> count}; "Other" rows are not versions, so they are kept apart.
+# Maps ``(version, is_other)`` to ``(bucket, count)`` points; "Other" stays apart.
 SeriesRows = Mapping[tuple[str, bool], Sequence[tuple[datetime, float]]]
 
 
@@ -143,13 +143,11 @@ def release_state(
 
 
 def live_for_long_enough(state: ReleaseState) -> bool:
-    """Live for at least ``MISSING_GRACE`` of covered time.
+    """Return whether ``state`` has been live for at least ``MISSING_GRACE``.
 
-    ``live_since`` is the start of the first live bucket and ``latest_bucket`` the
-    start of the newest, possibly still filling, one. The release counts as live
-    for the time up to the end of the newest bucket minus one bucket, so a daily
-    scan needs a whole bucket after the activation run before anything is
-    missing, rather than turning every silent event missing as the run completes.
+    ``live_since`` and ``latest_bucket`` are bucket starts (and the newest
+    bucket may still be filling), so requiring ``MISSING_GRACE + bucket_interval``
+    ensures a full bucket after activation before marking silent events missing.
     """
     if state.status != "live" or state.live_since is None or state.latest_bucket is None:
         return False
@@ -182,13 +180,11 @@ def event_verdict(
     carried_type_ids: Collection[object] | None = None,
     prerelease_pattern: re.Pattern[str] | None = None,
 ) -> Verdict:
-    """Verdict for one event in one scan.
+    """Compute the verdict for one event in one scan.
 
-    ``counts_by_version`` is the event's stored count per version string in this
-    scan (all of its history, "Other" rows excluded). ``carried_type_ids``, when
-    given, are the event types the scan stores at all: an event whose type is not
-    among them cannot be seen by this scan, so it is "not in scan" rather than
-    missing.
+    ``counts_by_version`` holds the event's full count history per version
+    excluding "Other". When ``carried_type_ids`` is given, an event whose type
+    is absent returns ``not_in_scan`` rather than ``missing``.
     """
     if scan_event_type_id is not None and scan_event_type_id != event_type_id:
         return Verdict("not_in_scan", 0)

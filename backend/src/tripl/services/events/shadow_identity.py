@@ -1,28 +1,14 @@
-"""When a shadow-event candidate's identity already belongs to a catalog event.
+"""Decide when a shadow-event candidate's identity already belongs to an event.
 
-A shadow candidate is warehouse traffic that matched no catalog event when it
-was collected. That stops being true the moment an event takes the identity —
-a scheduled catalog sync auto-creates one for an unplanned name, or someone
-adds the event by hand — but the candidate row stays ``new``, so the inbox kept
-offering it and Accept could only 409 on the duplicate identity: an inbox row
-nobody could clear.
+Shared by ``reconciliation_service.list_shadow_events`` (hides held ``new``
+candidates from the inbox) and ``worker.tasks.metrics.tasks`` via
+:func:`resolve_held_candidates` (marks held ``new`` candidates ``accepted``
+without ``resolved_by`` after non-replay catalog syncs).
 
-One predicate decides "held", used by both sides so they cannot disagree:
-
-* the inbox (``reconciliation_service.list_shadow_events``) hides a ``new``
-  candidate the predicate holds;
-* the collector (``worker.tasks.metrics.tasks``) resolves those candidates after
-  the catalog sync of every collection that is not a replay — ``accepted`` and
-  linked to the event, with no ``resolved_by`` because nobody pressed anything
-  (:func:`resolve_held_candidates`).
-
-"Held" mirrors how the collector matches traffic: an event on the project's
-MAIN plan (the plan a scan reads), of the candidate's event type (a candidate
-with no resolved type matches project-wide), whose identity — ``source_name``,
-or its ``name`` where it has none, the identity an authored event adopts — is
-the candidate's ``event_name``. An ARCHIVED event is left out: the inbox hides
-those candidates under its own older rule, and an archived event is not an
-answer to "which event is this traffic".
+A candidate is held when a non-archived main-plan event in the same project
+matches ``event_type_id`` (or any type when the candidate has none) and has
+``scan_identity_column()`` equal to ``candidate.event_name``. Archived events
+are excluded so archived rows cannot claim live shadow traffic.
 """
 
 from __future__ import annotations

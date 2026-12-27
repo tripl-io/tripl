@@ -106,39 +106,23 @@ _PLAIN_UPDATE_FIELDS = (
     "metric_breakdown_columns",
     "reviewed",
 )
-# One ``${token}`` grammar for the codebase; this module's spelling is the one
-# it standardised on (``core.name_template``).
+# The shared ``${token}`` grammar, defined in ``core.name_template``.
 _TEMPLATE_TOKEN_PATTERN = VARIABLE_TOKEN_PATTERN
-# The token body is EVERYTHING A SCAN CAN WRITE, not an identifier. A JSON-path
-# variable is only rewritten to its sanitised display name when it has one:
-# ``derive_display_name`` falls back to the raw path once every candidate is
-# taken (a second whitespace-only or all-non-Latin key under the same parent
-# reduces to the same candidate), an excluded path is skipped by normalisation
-# entirely, and a legacy variable's name IS a raw path. So a scan-written value
-# legitimately holds ``${property.Москва}``, ``${property.  }`` or
-# ``${property.Albany, OR}``. The event form re-sends every field value on save,
-# so an identifier grammar here 422'd every later edit of such an event —
-# including one that only touched the description — until somebody hand-edited
-# the JSON.
-#
-# What stays out, and why: ``}`` ends the token; ``"``, ``\`` and any C0 control
-# character (U+0000–U+001F, so a raw tab, newline or carriage return) are all
-# illegal inside a JSON string, and a token is spliced back into the dumped text
-# VERBATIM rather than re-escaped — while the stash happens before
-# ``json.loads`` ever sees the value, so this function would keep accepting the
-# result on every later save while ``json.loads`` and the browser's
-# ``JSON.parse`` both rejected it. An empty ``${}`` names no variable at all.
+# Allow any raw path a scan can emit (non-Latin keys, spaces, or punctuation
+# when ``derive_display_name`` falls back or a path is excluded/legacy) so
+# re-saving scanned events succeeds. Reject ``}``, ``"``, ``\``, C0 control
+# chars (U+0000-U+001F), and empty ``${}`` because tokens are spliced verbatim
+# after ``json.loads``/``json.dumps`` and would otherwise produce invalid JSON.
 _JSON_TEMPLATE_TOKEN_NAME_PATTERN = re.compile(r'^[^"\\}\x00-\x1f]+$')
 _JSON_TEMPLATE_VALUE_PATTERN = re.compile(r'"\$\{[^"\\}\x00-\x1f]+\}"|\$\{[^"\\}\x00-\x1f]+\}')
 
 
 def _normalize_json_template_value(field: FieldDefinition, value: str) -> str:
-    """Validate and canonically dump JSON while preserving ``${variable}`` values.
+    """Validate and format JSON while preserving ``${variable}`` template values.
 
-    Template values may occupy a complete JSON value either with quotes or
-    without them.  Temporarily replacing them with distinct JSON strings lets
-    ``json.loads`` validate the surrounding JSON; restoring the original token
-    after ``json.dumps`` keeps the authored template intact.
+    Templates may occupy a complete JSON value (quoted or unquoted). Replaces
+    them with unique sentinels for ``json.loads`` validation and restores the
+    original tokens during serialization.
     """
     tokens = [match.group(1) for match in _TEMPLATE_TOKEN_PATTERN.finditer(value)]
     if any(not _JSON_TEMPLATE_TOKEN_NAME_PATTERN.fullmatch(token) for token in tokens):
@@ -319,12 +303,9 @@ def _record_keyed_changes(
     new: Mapping[uuid.UUID, str],
     user_id: uuid.UUID | None,
 ) -> None:
-    """One history row per field or meta value whose text changed.
+    """Record one history row per changed field or meta value.
 
-    Rows are keyed ``field:<name>`` / ``meta:<name>`` so the history reads as
-    the same list the form shows. Previously only name, description,
-    status and sunset date were recorded, and an event whose Jira key or
-    screen value changed hands had an empty history.
+    Keys rows as ``field:<name>`` or ``meta:<name>``.
     """
     for definition_id in sorted(set(old) | set(new), key=lambda key: names.get(key, "")):
         before = old.get(definition_id)
@@ -380,24 +361,11 @@ def _normalize_meta_values_against(
     definitions: Mapping[uuid.UUID, tuple[str | None, bool, str]],
     meta_values: Sequence[EventMetaValueIn],
 ) -> list[EventMetaValueIn]:
-    """Store what the link template will be applied TO, never the whole link.
+    """Strip matching ``link_template`` wrappers and validate branch meta values.
 
-    A meta field with a ``link_template`` such as
-    ``https://jira.example/browse/${value}`` renders its value into that
-    template, so the value should be ``PROJ-4770``. People paste the full URL
-    from the browser — on production every branch-authored event held the
-    whole address, and the rendered link was the template applied to a URL.
-    When the pasted text is exactly the template around some
-    value, keep only the value; anything else is stored as typed.
-
-    ``definitions`` holds the branch's OWN meta fields, and an id absent from it
-    is a 422: a branch deep-copies every definition under a NEW id, so main's id
-    posted with ``?branch=`` used to fall through to a ``(None, False, "")``
-    default — no link stripping, the "one value here" rule off, and a row on the
-    branch pointing at another branch's definition.
-
-    The byte cap is applied to the STRIPPED value, which is the one that goes
-    into the unique index the cap exists for — see ``META_VALUE_MAX_BYTES``.
+    A branch copies each meta field under a new id. An id from another branch gets
+    422, because once stored it blocks branch creation or the merge. The byte limit
+    applies to the stripped value, which is what the unique index stores.
     """
     if not meta_values:
         return list(meta_values)
@@ -413,10 +381,7 @@ def _normalize_meta_values_against(
             ),
         )
     out: list[EventMetaValueIn] = []
-    # A field opted in to several values may repeat; one that did not may not.
-    # The row constraint stopped counting fields when it started counting values,
-    # so the "one value here" rule lives here now, where the
-    # definition says whether it applies.
+    # Enforce single-value fields here because the unique constraint keys on value.
     seen: dict[uuid.UUID, set[str]] = {}
     for mv in meta_values:
         template, allow_multiple, name = definitions[mv.meta_field_definition_id]
@@ -534,19 +499,11 @@ def _check_and_normalize_field_values(
     *,
     enforce_required: bool = True,
 ) -> list[EventFieldValueIn]:
-    """Required/known checks plus JSON template normalisation, given loaded defs.
+    """Validate field values and normalize JSON templates against ``field_defs``.
 
-    Split out of ``_validate_field_values`` so ``_create_many`` can run the same
-    rule off its one batched SELECT.
-
-    ``enforce_required=False`` is the ``scan_identity`` create: the caller
-    already knows the identity the warehouse observed and carries no field
-    values at all, so a required field would refuse an event the scan has
-    ALREADY seen, on a form that has nowhere to type one. Name generation is
-    skipped there for exactly that reason; the required check had been left
-    behind, which turned every Reconciliation → Accept on a type with one
-    required field into a 422. Everything else still applies:
-    an unknown field definition is refused and JSON values are normalised.
+    Shared with ``_create_many``. ``enforce_required=False`` is for
+    ``scan_identity`` creates (shadow accept), which carry no field values;
+    unknown field definitions are still rejected and JSON values normalized.
     """
     provided_ids = {fv.field_definition_id for fv in field_values}
     for fd_id, fd in field_defs.items():
@@ -585,23 +542,11 @@ async def _event_type_ids_in_branch(
     branch_id: uuid.UUID,
     event_type_ids: Iterable[uuid.UUID],
 ) -> set[uuid.UUID]:
-    """Which of these event type ids actually live on this project AND branch.
+    """Return which ``event_type_ids`` belong to ``(project_id, branch_id)``.
 
-    ``uq_event_scan_identity`` is ``(event_type_id, source_name)`` and nothing
-    else, because an event type lives on exactly one branch of one project — so
-    the type id alone was MEANT to scope a scan identity. Nothing enforced it:
-    ``events.event_type_id`` is a plain FK with no composite key behind it, and
-    the router hands the request's id straight to the service.
-
-    An agent that listed event types with no ``branch_id`` got MAIN's ids, and
-    posting one of them with ``?branch=B`` wrote a row on B holding main's
-    identity. The identity probe is branch-scoped, so it saw nothing and
-    allowed it; the scan's own INSERT for that identity then hit the unique key,
-    and ``insert_event_claiming_identity`` — which selects the holder with no
-    branch term — wrote main's field values, contexts and metrics onto the
-    BRANCH row, leaving main without the event entirely. Accepting the shadow
-    candidate for it answered 500, and merging B raised ``KeyError`` on a type
-    id main's side of the merge had never heard of.
+    A branch event holding main's type id takes main's ``uq_event_scan_identity``
+    key, so ``insert_event_claiming_identity`` returns the branch row and the scan
+    writes main's data to it. The merge refuses such an event with 409.
     """
     wanted = set(event_type_ids)
     if not wanted:
@@ -627,54 +572,11 @@ def _event_type_out_of_branch_detail(event_type_id: uuid.UUID) -> str:
 def _twin_reads_for_branch_rows(
     *, project_id: uuid.UUID, main_branch_id: uuid.UUID
 ) -> tuple[ColumnElement[datetime | None], ColumnElement[uuid.UUID]]:
-    """What a branch row has to read on its MAIN twin: last seen, and the metric id.
+    """Return ``(twin_last_seen, metric_event_id)`` subqueries for branch rows.
 
-    Everything a warehouse produces lands on main — ``event_metrics`` rows and
-    ``last_seen_at`` bumps alike — because a scan only ever sees main. A branch
-    copy is stamped with the twin's ``last_seen_at`` once, at deep-copy time,
-    and never bumped again; it receives no metric row at all. So a filter or a
-    sort reading the branch row's OWN columns answers about the copy rather than
-    about the event: "Silent > N days" matched every copy as soon as the branch
-    itself was N days old — beside a Last seen column showing the twin's fresh
-    timestamp through ``attach_main_last_seen`` — and "Busiest first" gave every
-    branch row volume 0 and fell back to id order.
-
-    The pairing is the one the merge, the discussion and ``branch_counterparts``
-    use: the main row a copy was made from, and for a row without a live origin
-    the event type's NAME (a branch type carries an id of its own) with the scan
-    identity (``shadow_identity.scan_identity_column``) on both sides.
-
-    ONE twin, the SAME one for both expressions: the lowest id among the main
-    rows that answer the key. Nothing stops main from holding two rows under one
-    (event type, identity), and nothing refuses that state — a branch COPY
-    now reads the main row it came from (``origin_id``), but a
-    row created on the branch still pairs by key — and while the last-seen
-    read took
-    ``max()`` over the pair and the metric id took the lowest id, the "Silent >
-    N days" filter and the "Busiest first" sort could answer about two different
-    main rows on the same branch row. ``branch_counterparts.main_counterparts``,
-    which fills the Last seen the list RENDERS, now reads the same lowest-id twin
-    — its ``select(Event)`` is ordered by id and the key keeps the first row — so
-    all three agree. If that rule ever moves, it has to move in both places at
-    once or the filter and the column go back to disagreeing.
-
-    Correlated scalar subqueries, not joins, and each is one for its own reason:
-    ``twin_last_seen`` goes into the COUNT as well as the page, where a join
-    would multiply any row whose identity two main rows both answer to and
-    inflate ``total`` past what the list can ever show; ``metric_event_id`` never
-    reaches the COUNT at all — it is a per-row expression and so cannot be a
-    join key (see the volume branch in ``list_events``). The price, measured by
-    reading the indexes rather than by running it: the identity is an expression
-    on BOTH sides, so no index on ``events`` can serve the equality, and
-    ``ix_events_project_branch_status`` narrows each evaluation to main's rows of
-    this project rather than to one of them. That is one such scan per candidate
-    row, twice over for ``silent_since_days`` because the clause is applied to
-    the COUNT too. Two ways out if a large project ever feels it, both outside
-    this module: materialise the pairing once per request the way
-    ``attach_main_last_seen`` already does and feed id sets into the WHERE (the
-    ``has_open_questions`` arm in ``list_events`` takes exactly that shape), or
-    add an expression index on
-    ``(project_id, branch_id, coalesce(nullif(source_name, ''), name))``.
+    Both must pick the same main twin as ``main_counterparts`` (``origin_id``, else
+    lowest id by type name and scan identity), or filters and sorting disagree with
+    the ``last_seen_at`` shown. A join would inflate ``COUNT`` on duplicate twins.
     """
     twin = aliased(Event)
     twin_type = aliased(EventType)
@@ -770,24 +672,16 @@ async def list_events(  # noqa: C901
     project_id = await resolve_project_id(session, slug)
     requested_branch_id = branch_id
     branch_id = await resolve_branch_id(session, project_id, branch_id)
-    # Three of the controls below answer about the EVENT rather than about the
-    # row: on a branch its discussion, its last seen and its volume all live on
-    # the main twin, so each of them needs main's branch id before the query is
-    # built. A read that named no branch already holds it — ``resolve_branch_id``
-    # answers a ``None`` override with ``ensure_main_branch_id``, and
-    # ``BranchIdDep`` yields ``None`` for main whether or not the client spelled
-    # it out — so the ordinary catalog read pays nothing for this line. A read
-    # that named a branch pays one more indexed ``plan_branches`` SELECT:
-    # ``ensure_main_branch_id`` memoizes nothing and ``attach_main_last_seen``
-    # at the end of this function resolves its own copy.
+    # Discussions, last seen and volume live on the main twin, so main's branch id
+    # is needed before the query is built. Without a requested branch,
+    # ``branch_id`` is already main's id and a second lookup is skipped.
     main_branch_id = (
         branch_id
         if requested_branch_id is None
         else await ensure_main_branch_id(session, project_id)
     )
     if order_by == "health" and branch_id != main_branch_id:
-        # Health is scored on the main plan only (F15, #268): scans write the
-        # facts it reads for main rows, so a branch copy has no score to sort by.
+        # Health is scored on the main plan only: scans write facts only for main rows.
         raise HTTPException(status_code=400, detail=HEALTH_SORT_MAIN_ONLY)
     twin_last_seen: ColumnElement[datetime | None] | None = None
     # ``Event.id`` is an InstrumentedAttribute, the subquery below a plain
@@ -807,11 +701,9 @@ async def list_events(  # noqa: C901
     if event_type_id:
         conditions.append(Event.event_type_id == event_type_id)
     if search:
-        # Local list search is a plain substring filter across the visible
-        # text columns (name, description, and the legacy "old" source_name).
-        # The semantic/hybrid search lives in the global command palette only;
-        # wiring it in here broke exact-match filtering whenever the search
-        # index had not been (re)built for the project/branch yet.
+        # Plain substring filter on visible text columns so exact-match catalog
+        # filtering works even when the search index is not built. Semantic
+        # search lives in the global command palette only.
         search_clause = or_(
             Event.name.icontains(search, autoescape=True),
             Event.description.icontains(search, autoescape=True),
@@ -821,26 +713,13 @@ async def list_events(  # noqa: C901
     if status:
         conditions.append(Event.status.in_(status))
     else:
-        # Archiving an event is the user asking for it to be out of the way, so
-        # an unfiltered listing must not carry it. Only the web app used to
-        # honour that, and by accident: it sends an explicit six-status filter,
-        # which happens to omit `archived`. Every other consumer of this
-        # endpoint — the CLI, the MCP server's `list_events` tool, any direct
-        # API call — still got archived events back, so "archived" meant
-        # "hidden in one client" rather than a property of the plan.
-        # Asking for them explicitly (`?status=archived`) still works.
+        # Exclude archived events unless ``status`` explicitly asks for them so
+        # UI, CLI, MCP, and API callers share one default view.
         conditions.append(Event.status != EventStatus.archived)
     if tag:
-        # Case-folded on BOTH sides, because the write side was only normalised
-        # from this batch forward: ``EventCreate``/``EventUpdate`` lower-case
-        # what they store now, but every ``event_tags.name`` an MCP tool or a
-        # raw API client wrote before that keeps the spelling it was handed. A
-        # raw equality therefore left ``Checkout`` — a row this very list
-        # displays — unreachable from the ``?tag=checkout`` the tag facet now
-        # offers. ``func.lower`` rather than ``ilike``: this is
-        # an equality and a tag is free text, so ``_`` and ``%`` must stay
-        # literal. It gives up ``ix_event_tag_name``; that is the price of
-        # reaching the old rows without rewriting them in a migration.
+        # Case-fold both sides with ``func.lower`` so mixed-case stored tags
+        # match lower-cased facets. Uses equality rather than ``ilike`` so
+        # ``_`` and ``%`` stay literal, trading off ``ix_event_tag_name``.
         tag_filter = (
             select(EventTag.event_id)
             .where(func.lower(EventTag.name) == tag.strip().lower())
@@ -900,8 +779,8 @@ async def list_events(  # noqa: C901
             )
         )
     if property_ref:
-        # Events whose property list carries the property (F23.8): the list is
-        # the plan's answer, not whether a field template mentions ${name}.
+        # Match events whose property list carries the property, independent of
+        # whether a field template mentions ``${name}``.
         property_filter = property_event_ids(project_id, branch_id, property_ref.strip())
         conditions.append(Event.id.in_(property_filter))
     if owner_id is not None:
@@ -938,16 +817,13 @@ async def list_events(  # noqa: C901
         )
         conditions.append(watched_clause)
     if reviewed is not None:
-        # Independent of `status`: this narrows by the review FLAG, so
-        # ?status=in_review&reviewed=false answers "what is still unreviewed in
-        # the queue" — the question the review tab could not ask.
+        # Independent of ``status``: filters by the review flag itself.
         conditions.append(Event.reviewed.is_(reviewed))
     if has_open_questions is not None:
-        # Resolved to a set of ids rather than a join: the discussion hangs on
-        # the event's MAIN twin, and pairing a branch row with it is the natural
-        # key (event type name + scan identity), not something the events table
-        # can express in a WHERE clause. The set is bounded by how many
-        # questions are actually unanswered, not by the catalog.
+        # Resolved to a set of ids rather than a join: the discussion hangs on the
+        # event's main twin, and ``events_with_open_questions`` owns the pairing
+        # (``origin_id`` first, then event type name and scan identity). The set
+        # is bounded by the number of unanswered questions, not by the catalog.
         open_ids = await events_with_open_questions(
             session,
             project_id=project_id,
@@ -982,21 +858,11 @@ async def list_events(  # noqa: C901
     query = select(Event).where(*conditions).options(noload(Event.event_type))
     total = await session.scalar(select(func.count(Event.id)).where(*conditions)) or 0
     if order_by == "volume":
-        # Busiest-first: rank the review queue by each event's total ingested
-        # volume over the last 24h (summed EventMetric.count) so high-traffic
-        # events surface before quiet ones. Events with no metrics in the window
-        # sort last (COALESCE→0 under DESC == NULLS LAST for non-negative counts),
-        # with id.asc() as a stable tiebreak.
-        #
-        # Summed over ``metric_event_id``, which is the row's own id on main and
-        # its main twin's on a branch: scans write metrics only for main ids, so
-        # keying this on the branch id gave every copy volume 0 and quietly
-        # degraded the sort to id order. Correlated per row
-        # rather than a grouped subquery joined on the id, because that id is
-        # itself a per-row expression and cannot be a join key — which also
-        # confines the aggregate to this project's events, where the grouped
-        # form summed every project's metrics in the window and threw the rest
-        # away on the join.
+        # Rank by 24h ``EventMetric.count`` sum on ``metric_event_id`` (main
+        # twin on branches, since scans write metrics only on main). ``COALESCE``
+        # puts zero-volume rows last with ``Event.id`` tiebreak; correlated per
+        # row because ``metric_event_id`` is a per-row expression and keeps sums
+        # scoped to this project.
         cutoff = datetime.now(UTC) - timedelta(hours=24)
         volume = (
             select(func.coalesce(func.sum(EventMetric.count), 0))
@@ -1056,13 +922,10 @@ async def list_events(  # noqa: C901
 async def _load_event_coverage_rules(
     session: AsyncSession, project_id: uuid.UUID
 ) -> list[AlertRule]:
-    """Enabled, event-scoped alert rules under enabled destinations.
+    """Load enabled, event-scoped alert rules under enabled destinations.
 
-    Only these rules can *cover* an event, so the catalog computes the
-    ``monitored`` flag by testing each event against just this set (their
-    identity filters) rather than the full rule roster. Filters load eagerly via
-    ``AlertRule.filters`` (``lazy="selectin"``), so this is a bounded, two-query
-    load regardless of page size.
+    ``AlertRule.filters`` loads via ``selectin``, keeping coverage checks to
+    two bounded queries regardless of page size.
     """
     result = await session.execute(
         select(AlertRule)
@@ -1091,13 +954,10 @@ async def _get_next_event_order(
 async def list_tags(
     session: AsyncSession, slug: str, branch_id: uuid.UUID | None = None
 ) -> list[str]:
-    """The tag facet: one entry per distinct label on this branch.
+    """Return distinct lower-cased tag names on this branch.
 
-    Lower-cased for the same reason ``list_events``' ``?tag=`` filter case-folds:
-    a row written before tag normalisation keeps the spelling
-    it was handed, so ``Checkout`` and ``checkout`` stood here as two entries
-    for one label and picking either found only half the events. What this
-    returns is exactly what the filter takes.
+    Case-folded to match ``list_events``'s ``?tag=`` filter so mixed-case
+    stored tags collapse into one facet entry.
     """
     project_id = await resolve_project_id(session, slug)
     branch_id = await resolve_branch_id(session, project_id, branch_id)
@@ -1120,15 +980,11 @@ async def get_event(
     *,
     strict_branch: bool = True,
 ) -> Event:
-    """One event by id.
+    """Fetch one event by id in ``slug``.
 
-    ``strict_branch`` is what every WRITE path needs: an id from another branch
-    is a 404, so a PATCH aimed at main can never land on a branch copy or the
-    other way round. The two read routes pass ``False``: an event id is a link
-    people paste, and a link into a branch event without its ``?branch=`` (or
-    into main's row with someone else's branch selected) dead-ended on a 404
-    that told the reader nothing. The row is returned with its own
-    ``branch_id`` so the client can say where it lives and switch.
+    Write paths keep the default ``strict_branch=True`` so cross-branch ids raise 404.
+    Read routes pass ``False`` so direct event links resolve across branches
+    and return the event's own ``branch_id``.
     """
     project_id = await resolve_project_id(session, slug)
     branch_id = await resolve_branch_id(session, project_id, branch_id)
@@ -1157,16 +1013,11 @@ async def get_event(
 
 
 async def _attach_first_seen(session: AsyncSession, *, project_id: uuid.UUID, event: Event) -> None:
-    """``first_seen_at``: the oldest bucket that counted this event.
+    """Attach ``first_seen_at`` from ``metrics_row_for`` (main twin on branches).
 
-    Metrics are keyed on the main row, so a branch copy reads its twin's — the
-    same twin ``last_seen_at`` comes from. The worker stamps the column since
-    #258 (and the migration backfilled it); the aggregate over the event's own
-    metric rows remains the fallback for a row it has not stamped yet.
-
-    Set as a COMMITTED value, like ``attach_main_last_seen``: ``first_seen_at``
-    is a real column now, and a plain assignment would ride the next flush of a
-    write path that loads its row through here into the database.
+    Falls back to ``MIN(EventMetric.bucket)`` where ``count > 0`` if unstamped.
+    Uses ``set_committed_value`` so a later flush on a write path does not
+    persist the twin's timestamp onto a branch row.
     """
     row = await metrics_row_for(session, project_id=project_id, event=event)
     first_seen = row.first_seen_at
@@ -1189,13 +1040,11 @@ async def _resolve_event_name_format(
     project_id: uuid.UUID,
     event_type_id: uuid.UUID,
 ) -> str | None:
-    """The scan rule governing names for this event type, if any.
+    """Return the governing scan ``event_name_format`` for ``event_type_id``, if any.
 
-    Which configs are in scope is ``scan_config_lookup.load_governing_scan_configs``
-    — shared with the schema-drift guard so the two cannot disagree about
-    reachability — and the tie-break is ``governing_name_format``
-    beside it, shared with the event-type listing so the form and the create
-    path cannot disagree either.
+    ``load_governing_scan_configs`` decides which scans are in scope, and the
+    schema-drift guard uses it too. ``governing_name_format`` picks the winner,
+    and the event-type listing uses it too, so the form and create agree.
     """
     rows = await load_governing_scan_configs(
         session, project_id=project_id, event_type_id=event_type_id
@@ -1209,13 +1058,10 @@ def apply_scan_name_format(
     field_names: Mapping[uuid.UUID, str],
     field_values: Sequence[EventFieldValueIn],
 ) -> str:
-    """The name a scan rule gives these field values, or 422 naming what is missing.
+    """Render ``name_format`` from ``field_values``, or raise 422 naming missing keys.
 
-    Separated from the lookups above so a batch can resolve the format and the
-    field names ONCE PER EVENT TYPE and then name every item without touching
-    the database. Naming fifty events item by item cost two queries each before
-    this — the governing-config select and the field-definition select — on top
-    of one identity probe per item.
+    Pure helper so bulk creates resolve formats and field names once per event
+    type rather than querying per item.
     """
     values_by_field = {
         field_names[fv.field_definition_id]: fv.value
@@ -1242,35 +1088,11 @@ async def _identities_already_held(
     branch_id: uuid.UUID,
     wanted: Sequence[tuple[uuid.UUID, str]],
 ) -> dict[tuple[uuid.UUID, str], Event]:
-    """Which of these (event type, identity) pairs an event already answers to.
+    """Map each held ``(event_type_id, identity)`` pair on this branch to its event.
 
-    THE definition of "this identity is taken", used by the single create, the
-    bulk create and the shadow accept alike. Two arms, because
-    ``generate_events`` resolves identity in two steps
-    (``core/analyzers/event_generator.py:230-243``): it matches on
-    ``source_name``; and for a row that has none — authored through the API
-    before any scan rule governed its type — it ADOPTS the current ``name`` as
-    the identity on the next run. An empty ``source_name`` also counts as none:
-    the metrics collector matches such a row by its ``name``
-    (``shadow_identity.scan_identity_column``). So a row without an identity
-    whose name equals an incoming one is not free.
-
-    Only the first arm is backed by the schema: ``uq_event_scan_identity`` on
-    ``(event_type_id, source_name)`` refuses a second row for a held identity,
-    and it is what closes the window between this SELECT and the INSERT that a
-    concurrent request can slip through. The second arm no unique
-    key can express — a NULL ``source_name`` is distinct from every other in a
-    unique key — so a rule-less row's future claim is honoured here and nowhere
-    else.
-
-    Scoped to one branch. ``ScanConfig`` has no branch column and scans write the
-    main branch, but a working branch is a copy of the plan, so the same identity
-    living once per branch is correct and only a collision WITHIN a branch is one.
-
-    Filtering on the identity strings keeps the scan narrow; the pairing is
-    finished in Python because the event type has to match too, and a row is
-    only a collision for its own type. Every relationship is noload'ed: this is a
-    probe, and only ``name`` and ``id`` reach the 409 body.
+    The identity is ``source_name``, or ``name`` when that is NULL or empty: a scan
+    adopts such a row by name. ``uq_event_scan_identity`` stops concurrent
+    ``source_name`` duplicates. Only this probe guards the name case.
     """
     if not wanted:
         return {}
@@ -1311,13 +1133,10 @@ async def identity_holders(
     names: Sequence[str],
     branch_id: uuid.UUID | None,
 ) -> EventIdentityHoldersResponse:
-    """Which of ``names`` an event of this type already holds, exactly.
+    """Return which ``names`` are already held for ``event_type_id`` on this branch.
 
-    The same predicate create uses (``_identities_already_held``), so an
-    authoring form can say "already in the catalog" for exactly the names an
-    event holds — in one query, where the bulk form used to send one substring
-    search per pasted name. Create refuses such a name (409) only on an event
-    type governed by a scan naming rule; elsewhere it is a warning.
+    Uses ``_identities_already_held`` in one query so authoring forms match
+    create semantics (409 on rule-governed types, advisory warning elsewhere).
     """
     project_id = await resolve_project_id(session, slug)
     resolved_branch_id = await resolve_branch_id(session, project_id, branch_id)
@@ -1342,18 +1161,11 @@ async def identity_holders(
 
 
 def _scan_identity_conflict_detail(*, identity: str, existing: Event) -> str:
-    """The 409 body for an authored event that would collide with an existing one.
+    """Build the 409 conflict message for a duplicate scan identity.
 
-    Names the identity, says which event holds it, and gives the two ways out.
-    Deliberately explains the CONSEQUENCE rather than the constraint: the reason
-    a second row is refused is that only one of the two could ever receive scan
-    updates, and "duplicate key" says nothing about that. ``uq_event_scan_identity``
-    now refuses the row too, but the probe before the INSERT keeps
-    two jobs the constraint cannot do: it lets this body NAME the holder, and it
-    honours the name arm of ``_identities_already_held``, which
-    no unique key can express. The constraint's job is the concurrent-request
-    race the probe cannot see; a violation is re-probed and answered with this
-    same body, so the two doors read alike.
+    Used both on the pre-insert probe (which names the holder and covers the
+    NULL ``source_name`` arm) and after catching ``uq_event_scan_identity`` on
+    concurrent inserts.
     """
     return (
         f"An event already answers to the scan identity '{identity}' in this event type: "
@@ -1376,12 +1188,10 @@ async def _guard_scan_identities(
     claimed: Mapping[tuple[uuid.UUID, str], int],
     total: int | None,
 ) -> None:
-    """Refuse (409) an identity an existing event would compete with.
+    """Raise 409 if any claimed ``(event_type_id, identity)`` is already held.
 
-    ``claimed`` maps each identity to the index of the item that first claimed
-    it, in claim order, so the first held identity found is the lowest numbered
-    item that collides — the same item a reader fixing the paste from the top
-    would reach first.
+    Iterates ``claimed`` in insertion order so bulk creates report the lowest
+    item index that collides first.
     """
     held = await _identities_already_held(
         session, project_id=project_id, branch_id=branch_id, wanted=list(claimed)
@@ -1402,23 +1212,11 @@ async def _reserved_breakdown_columns_by_type(
     project_id: uuid.UUID,
     event_type_ids: Sequence[uuid.UUID],
 ) -> dict[uuid.UUID, set[str]]:
-    """Columns an event may not list as a breakdown, per event type.
+    """Return reserved breakdown columns per event type in one query.
 
-    Today that is exactly the ``app_version_column`` of every scan that collects
-    the type: app versions are collected on their own path, into the same table
-    and the same row shape, so listing the column here made the collector write
-    one breakdown key twice per bucket. The scan-level list is
-    already guarded the same way by ``check_scalar_columns_unreserved``; this is
-    the event-level door.
-
-    One query for any number of types — the bulk create asks about a whole paste
-    at once. A scan with no bound event type is a grouped scan: it discovers its
-    types from the data, so it collects every type in the project and its version
-    column is reserved for all of them.
-
-    Deliberately NOT reserved: ``platform_column``. The collector adds it
-    scan-wide and dedupes it, so an event listing it produces one key, and the
-    demo project ships an event that lists it.
+    Only ``app_version_column`` is reserved: it has its own collection path and
+    would be collected twice. A scan with no ``event_type_id`` reserves it for
+    every type. ``platform_column`` is allowed: the collector deduplicates it.
     """
     wanted = list(dict.fromkeys(event_type_ids))
     if not wanted:
@@ -1449,12 +1247,9 @@ async def _reserved_breakdown_columns_by_type(
 
 
 def _breakdown_column_conflict_detail(clashing: Sequence[str]) -> str:
-    """The 422 body for an event breakdown column a scan has already claimed.
+    """Build the 422 message for reserved event breakdown columns.
 
-    Says "scan", not "scan config", and spells the plurals out rather than
-    writing "(s)" — the same rule ``name_format_conflict_detail`` holds this
-    side of the wire to, for the same reason: the web UI renders this string
-    verbatim.
+    Rendered verbatim by the UI, so plurals are spelled out explicitly.
     """
     named = ", ".join(f"'{column}'" for column in clashing)
     one = len(clashing) == 1
@@ -1506,26 +1301,11 @@ async def create_event(
     scan_identity: str | None = None,
     user_id: uuid.UUID | None = None,
 ) -> Event:
-    """Author one event.
+    """Author one event via ``_create_many``.
 
-    ``scan_identity`` is for the caller that ALREADY knows the identity a scan
-    derived — today only ``reconciliation_service.accept_shadow_event``, where the
-    warehouse observed the name directly. It has THREE effects, and the third is
-    a validation gate rather than a naming convenience, so a second caller has
-    to want all three:
-
-    * it skips name generation, which for that caller could only ever fail: a
-      shadow candidate carries no field values, so a governing
-      ``event_name_format`` reports every placeholder missing and the accept
-      422s;
-    * it leaves ``data.name`` as the display name, which is what lets an
-      operator rename an event while accepting it;
-    * it turns OFF the required-field check, for the same reason as the first:
-      the caller carries no field values at all and the accept form offers
-      nowhere to type one, so a required field refused an event the warehouse
-      had already seen (the long version is on
-      ``_check_and_normalize_field_values``). An unknown field definition is
-      still refused and JSON values are still normalised.
+    Passing ``scan_identity`` (``accept_shadow_event``) skips ``event_name_format``
+    generation, keeps ``data.name`` as display name, and disables required-field
+    checks in ``_check_and_normalize_field_values`` (candidates lack fields).
     """
     [event] = await _create_many(
         session, slug, [data], branch_id, user_id=user_id, scan_identity=scan_identity
@@ -1556,12 +1336,10 @@ async def _create_many(
     scan_identity: str | None = None,
     number_items: bool = False,
 ) -> list[Event]:
-    """Validate, insert, index and commit authored events: the one create path.
+    """Validate, insert, index, and commit authored events in one batched path.
 
-    Every refusal lands before a row is inserted; ``number_items`` puts "Event N
-    of M" in front of it. Lookups run once per batch, not per item, because the
-    bulk endpoint takes an unbounded list. ``scan_identity`` is
-    :func:`create_event`'s, for a single item.
+    All validation runs before inserting any row; ``number_items`` prefixes
+    errors with ``Event N of M``. ``scan_identity`` applies to single-item creates.
     """
     total = len(events_data) if number_items else None
     is_main = branch_id is None
@@ -1783,13 +1561,11 @@ async def _subscribe_authors_and_owners(
     *,
     author_id: uuid.UUID | None,
 ) -> None:
-    """Auto-subscribe whoever authored each event, and its owner, to it (#259).
+    """Auto-subscribe each event's author and owner under its discussion home id.
 
-    ``items`` pairs each created event with its ``owner_id``. Kept under the
-    discussion's home id (the main twin of a branch copy, one batched lookup
-    for all of them), the id the comment notifications are about. Best-effort
-    in a savepoint of the event's own transaction: a failure here is logged
-    and never fails the create.
+    Uses ``main_counterparts`` in one batched lookup so branch copies subscribe
+    to their main twin. Runs best-effort in a savepoint so failures never fail
+    event creation.
     """
     if not items or (author_id is None and all(owner is None for _event, owner in items)):
         return
@@ -1830,13 +1606,9 @@ async def update_event(
     old_values = {f: getattr(event, f) for f in _TRACKED_FIELDS if f in update_data}
 
     if "metric_breakdown_columns" in update_data:
-        # Checked before anything is mutated, and only for columns being ADDED.
-        # The event form re-sends the whole list on every save and it used to
-        # OFFER the version column, so checking the whole list would block an
-        # unrelated edit until the user removed a column the product itself put
-        # there. A stored one is inert either way — the collector skips it
-        # (``_is_supported_configured_breakdown_column``) — so grandfathering
-        # costs nothing and closing the door on new ones is the point.
+        # Guard only newly added breakdown columns before mutating so existing
+        # events that already store a version column remain editable; the collector
+        # skips that column in ``_is_supported_configured_breakdown_column``.
         held_columns = set(event.metric_breakdown_columns or [])
         await _guard_event_breakdown_columns(
             session,
@@ -1870,8 +1642,7 @@ async def update_event(
         session, event=event, old_values=old_values, new_values=tracked_new, user_id=user_id
     )
 
-    # Replace child rows via a single DELETE+INSERT-batch per relation, instead
-    # of `await session.delete(row)` per existing child (was ~N round-trips).
+    # Replace child rows with one DELETE plus batch INSERT per relation.
     if data.tags is not None:
         _record_list_change(
             session,
@@ -1888,11 +1659,9 @@ async def update_event(
 
     if data.field_values is not None:
         field_values = await _validate_field_values(session, event.event_type_id, data.field_values)
-        # The form always sends every field back, edited or not. A value whose
-        # text did not change keeps the ``is_authored`` it had: re-inserting it
-        # as authored turned a scan-observed value into a "curated" one on every
-        # unrelated save, which the search ranking reads as identity and the
-        # branch diff showed as a change no one made.
+        # Preserve ``is_authored`` on unchanged values because the form resends
+        # every field; marking unchanged scan-observed values as authored
+        # distorts search ranking and branch diffs.
         authored_before = {
             row.field_definition_id: (row.value, row.is_authored)
             for row in (
@@ -1994,12 +1763,10 @@ async def delete_event(
     event_id: uuid.UUID,
     branch_id: uuid.UUID | None = None,
 ) -> str:
-    """Delete one event and hand its name back for the audit record.
+    """Delete one event and return its name for the audit log.
 
-    Returning the name follows the precedent in ``variable_service`` and matters
-    more here: ``event_changes.event_id`` is ``ondelete="CASCADE"``, so the
-    event's own history dies with the row and the audit entry is the only trace
-    the delete ever happened.
+    ``event_changes.event_id`` cascades on delete, so the audit entry is the
+    only remaining trace of the deleted event.
     """
     is_main = branch_id is None
     event = await get_event(session, slug, event_id, branch_id)
@@ -2012,10 +1779,10 @@ async def delete_event(
     # (database.py, tests/conftest.py), so the attribute would in fact still
     # answer; the rule is about not reading a deleted instance.
     event_name = event.name
-    # Before the delete: several rows point at this event by string or JSON id,
-    # or through a SET NULL foreign key, and would otherwise outlive it. The
-    # anomalies are the sharp one — a NULL event_id satisfies every event filter,
-    # so deleting an event used to UN-suppress its alerts.
+    # Run before the delete. String and JSON references have no foreign key and
+    # would outlive the event. Anomaly rows are deleted here because their
+    # foreign key is SET NULL: a NULL ``event_id`` passes every event filter, so
+    # the deleted event could alert again.
     await drop_dangling_event_references(session, project_id=project_id, event_ids=[event.id])
     # A branch row's own discussion is shown through its main twin too; hand it
     # over rather than let the cascade take it.
@@ -2047,10 +1814,8 @@ async def bulk_delete_events(
     is_main = branch_id is None
     project_id = await resolve_project_id(session, slug)
     branch_id = await resolve_branch_id(session, project_id, branch_id)
-    # Validate that all ids exist and belong to this project+branch; the same
-    # read collects the names the caller audits. The comparison stays against
-    # ``len(data.event_ids)`` and NOT the deduplicated set: a request repeating
-    # an id matches fewer rows than it listed and 404s, exactly as before.
+    # Validate all ids belong to this project and branch and collect names for
+    # audit. Compare against ``len(data.event_ids)`` so repeated ids raise 404.
     event_ids = list(dict.fromkeys(data.event_ids))
     deleted: list[tuple[uuid.UUID, str]] = []
     for chunk in chunked(event_ids):
@@ -2110,12 +1875,9 @@ async def bulk_update_events(
     if (present or 0) != len(event_ids):
         raise HTTPException(status_code=404, detail="One or more events were not found")
 
-    # ``exclude_unset``, not ``exclude_none``: an explicit ``sunset_at: null`` or
-    # ``owner_id: null`` is a request to CLEAR that field across the selection,
-    # and dropping it answered 204 having changed nothing.
-    # Fields the client never sent stay out, which is what leaves them alone.
-    # ``EventBulkUpdate`` refuses a null for the two NOT NULL columns up front,
-    # so nothing reaching ``values()`` here can violate one.
+    # Use ``exclude_unset`` (not ``exclude_none``) so explicit nulls clear
+    # ``sunset_at`` or ``owner_id`` while omitted fields stay untouched.
+    # ``EventBulkUpdate`` rejects nulls on NOT NULL columns.
     update_values = data.model_dump(exclude={"event_ids"}, exclude_unset=True)
 
     # Record changes for each event
@@ -2206,10 +1968,8 @@ async def reorder_events(
     )
     events = list(result.scalars().all())
     if len(set(data.event_ids)) != len(data.event_ids):
-        # Checked before the ownership count, which a duplicated id passes (both
-        # sides collapse to the same set) on the way to an IndexError 500 in the
-        # slot loop below — the same defect, and the same 400, as
-        # ``metric_definition_service.reorder_metric_definitions``.
+        # The ownership count below compares distinct ids, so a duplicated id would
+        # pass it and raise IndexError in the slot loop.
         raise HTTPException(status_code=400, detail="Duplicate event ids in the requested order")
     if len(events) != len(set(data.event_ids)):
         raise HTTPException(status_code=400, detail="Some events do not belong to this project")
@@ -2275,9 +2035,8 @@ async def get_event_history(
                 "event_id": change.event_id,
                 "user_id": change.user_id,
                 "user_email": user_email,
-                # Written by the scan (#258): read off ``source``, never off
-                # ``user_id IS NULL`` — a status edit whose author was later
-                # deleted (``user_id`` SET NULL) is still a person's.
+                # Read ``source``, never ``user_id IS NULL``: a manual edit
+                # whose author was deleted (``user_id`` SET NULL) is not a scan.
                 "author_label": (
                     SCAN_AUTHOR_LABEL if change.source == EVENT_CHANGE_SOURCE_SCAN else None
                 ),
@@ -2295,14 +2054,11 @@ async def _resolve_successor(
     event: Event,
     successor_id: uuid.UUID | None,
 ) -> uuid.UUID | None:
-    """Validate the "replaced by" target before it is stored.
+    """Validate ``successor_id`` before storing it on ``event``.
 
-    A client sends a bare uuid, which is the one real surface here: unchecked,
-    it would let an event point at another project's row and make that row's
-    name readable through this project. So the successor has to live in the
-    same project AND on the same branch — a pointer across branches would
-    dangle the moment either side is deep-copied or merged — and an event
-    cannot replace itself.
+    Rejects self-references (400) and requires the successor to live in the
+    same project and branch (404), preventing cross-project name leaks and
+    dangling pointers on branch copy or merge.
     """
     if successor_id is None:
         return None

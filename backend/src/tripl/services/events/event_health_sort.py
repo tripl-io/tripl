@@ -1,18 +1,14 @@
-"""Catalog order "least healthy first" (F15, #268).
+"""Catalog ordering by health score, least healthy first.
 
-``GET /events?order_by=health`` cannot sort in SQL: a score is computed from
-facts spread over a dozen tables. The already-filtered catalog query is run for
-its ids only (no limit), the whole filtered set is scored in one batched pass,
-sorted by (score, name, id), sliced to the page, and only that page is loaded
-as ORM rows. ``total`` is unaffected: the caller counts with its own query.
+``GET /events?order_by=health`` cannot sort in SQL because scores combine data
+from many tables. This module scores the full filtered id set in one batched pass,
+sorts by ``(score, name, id)`` and loads ORM rows only for the requested page.
 
-The ordered id list is cached per (project, filter) for
-``HEALTH_SORT_CACHE_TTL_SECONDS``. The first page (offset 0) always scores
-afresh and replaces the entry; later pages slice the cached list, so scrolling
-scores the catalog once per sort session rather than once per page, and a score
-that changes mid-scroll cannot move an event across a page boundary (shown
-twice or never). A filter whose parameters differ (e.g. a moving timestamp)
-simply misses the cache and scores afresh.
+Ordered id lists are cached per ``(project, filter)`` for
+``HEALTH_SORT_CACHE_TTL_SECONDS``. Offset 0 always scores fresh and replaces
+the entry. Later pages slice the cached list, so a mid-scroll score change does
+not duplicate or skip events. An expired entry or a changed filter parameter,
+such as a moving timestamp, rescores the page and loses that guarantee.
 """
 
 from __future__ import annotations

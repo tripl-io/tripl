@@ -1,16 +1,10 @@
-"""The discussion on an event: threaded, authored, and not part of the plan.
+"""Threaded event discussions stored outside plan content.
 
-Every other text box on an event ships to whoever implements it — ``description``
-is its own indexed search column, the catalog tooltip and a line in the Markdown
-pasted into the ticket — so a question typed there arrives as if it were the
-spec. This is the box for the question instead.
-
-Same table as the photo threads, a different anchor. Nothing here reaches
-``build_plan_snapshot``, the branch deep copy, the approval hash or the search
-index, because every one of those selects on ``photo_id``. The merge does one
-thing with it and only one: a thread hanging on a BRANCH row is moved to main —
-onto the twin that row already reads through, else the row the merge gives the
-event (``plan_branch_merge_service._hand_over_event_discussions``).
+Uses ``event_photo_comments`` with ``photo_id=None`` and ``event_id`` set, so
+discussions stay out of ``build_plan_snapshot``, branch deep-copies, approval
+hashes, and the search index (which select on ``photo_id``). On branch merge,
+``plan_branch_merge_service._hand_over_event_discussions`` moves
+branch-anchored threads onto the main row.
 """
 
 from __future__ import annotations
@@ -62,26 +56,11 @@ class EventThread(NamedTuple):
 
 
 async def event_thread(session: AsyncSession, slug: str, event_id: uuid.UUID) -> EventThread:
-    """The rows this event's discussion lives on: the main twin of a branch copy.
+    """Resolve the write anchor (``home``) and read ``anchors`` for an event.
 
-    An event has ONE discussion. Deep-copying it onto every branch would fork
-    the conversation, and merging the forks back is exactly the machinery that
-    turned a comment into an unmergeable branch. Reading through
-    to the twin — the same pattern, nothing written back — means a
-    question raised on a branch is the same question main can answer.
-
-    An event that exists only on a branch has no twin yet, so it keeps its own
-    thread until the merge moves it onto the row it gives the event on main.
-    A twin can also appear WITHOUT a merge — a scan creates the main row for
-    that identity, or someone authors it on main — and reading only the twin
-    from then on hid every thread the branch row already held, the note typed
-    at creation included. So a branch row reads its own anchor
-    as well as its twin's; it just never starts a new thread there once the
-    twin exists.
-
-    Main's own row reads only its own anchor: a question drafted on a branch
-    main has not merged reaches main with the merge, like the rest of the
-    branch.
+    New threads write to the main twin if one exists (else ``event``) so branch copies
+    share main's discussion. Branch copies read both rows for pre-twin threads. Main rows
+    read only their own anchor: the merge moves a branch's threads there.
     """
     project_id = await resolve_project_id(session, slug)
     event = (
@@ -111,21 +90,11 @@ async def list_comments(
 async def _wait_out_a_merge_of_the_events_branch(
     session: AsyncSession, slug: str, event_id: uuid.UUID
 ) -> None:
-    """Hold the event's working branch row FOR SHARE before the thread is resolved.
+    """Lock the event's working branch row ``FOR SHARE`` before resolving anchors.
 
-    A merge holds that row FOR UPDATE from its first read to its commit, and it
-    moves the branch row's threads to main in between. Resolving the twin and
-    the parent before the merge commits sees the pre-merge anchors, so a reply
-    landed on the branch row while its question moved to main.
-    Waiting here puts every read below after the merge: the twin exists, the
-    question is on it, and the reply follows it there. Same lock as a plan
-    write's (``plan_branch_locks``), so a comment and a merge are ordered the
-    same way an edit and a merge are.
-
-    Main's row is not held: nothing moves main's threads, and a comment is not
-    plan content, so it has no reason to wait for a merge into main. Neither is
-    a merged or closed branch refused: discussion stays open on both. An event
-    the caller cannot see is left to ``event_thread``'s 404.
+    Merges hold that row ``FOR UPDATE`` while moving branch threads to main, so
+    waiting keeps replies on their parent's post-merge anchor. Skips main rows,
+    allows merged or closed branches, and leaves missing events to 404.
     """
     project_id = await resolve_project_id(session, slug)
     branch_id = await session.scalar(
@@ -151,16 +120,10 @@ async def create_comment(
         parent = await session.get(EventPhotoComment, parent_id)
         if parent is None or parent.event_id is None or parent.event_id not in thread.anchors:
             raise HTTPException(status_code=400, detail="parent_id must belong to this event")
-        # A reply joins its parent's thread wherever that hangs, so a thread
-        # stays on one anchor. Both bulk moves rely on that — the branch
-        # merge's and ``_merge_event_into_group``'s, each one UPDATE by anchor —
-        # and so does every door that deletes a branch row: whole threads move
-        # to its twin, or go with the row, not a parent on one row with its
-        # answers stranded on another.
-        #
-        # Holds under concurrency with a merge too: the branch row was held
-        # above before the parent was read, so a merge in flight has committed
-        # its move by now and the parent is read where the merge left it.
+        # Anchor replies on ``parent.event_id`` so each thread stays on one row.
+        # Branch merge, ``_merge_event_into_group``, and branch-row deletes move
+        # or drop threads by anchor; the branch lock above ensures ``parent``
+        # reflects any concurrent merge.
         anchor_id = parent.event_id
 
     comment = EventPhotoComment(
@@ -188,21 +151,13 @@ async def _announce_comment(
     thread: EventThread,
     comment: EventPhotoComment,
 ) -> None:
-    """Subscribe the commenter, then tell whoever should hear about the comment.
+    """Subscribe the commenter and notify, each pass skipping people already reached.
 
-    Three passes through the one ``notify``, each excluding whoever an earlier
-    pass already reached, so nobody gets two rows for one comment:
-
-    1. ``mention`` — every @mentioned member, subscribed or not, mute ignored;
-    2. ``open_question`` (a new top-level thread only) — the event's author and
-       owner, plus the OWNERS of its event type (``watcher_reasons=('owner',)``:
-       someone who merely watches the type is not asked);
-    3. ``comment`` / ``reply`` — everyone else watching the event itself.
-       Watching an event TYPE does not bring its events' ordinary comments.
-
-    Subscriptions are read from every anchor of the discussion plus the row
-    the page was on, but kept under the discussion's home id, which is also
-    the entity the notification (and the mute) is about.
+    ``mention`` ignores mute. ``open_question`` is for new threads only and goes to
+    event authors and owners and type owners. ``comment`` or ``reply`` goes to
+    event watchers: watching an event type does not bring its events' comments.
+    Subscriptions are read from every anchor. New subscriptions, notifications and
+    the mute check use ``home.id``.
     """
     home = thread.home
     actor_id = comment.user_id
@@ -282,15 +237,10 @@ async def delete_comment(
 
 
 def unanswered_clause(now: datetime | None = None) -> ColumnElement[bool]:
-    """Top-level event threads that still want an answer.
+    """Match top-level event threads that still need an answer.
 
-    A LAPSED snooze counts as open again, and that is decided here at read time
-    rather than written back by a sweeper: a stored flag would be wrong for
-    exactly as long as it took the next job to run, and the whole point of the
-    snooze is that nobody is watching the thread in the meantime.
-
-    Replies are excluded: the thread is the unit that gets answered, so a
-    three-reply conversation is one open question, not four.
+    Treats lapsed snoozes as open at read time rather than relying on a sweeper.
+    Excludes replies because resolution state belongs to the thread root.
     """
     moment = now or datetime.now(UTC)
     return and_(
@@ -347,11 +297,8 @@ async def apply_comment_action(
         comment.resolved_by = None
         comment.snoozed_until = None
 
-    # OMITTED and EXPLICITLY NULL are different requests and only
-    # ``model_fields_set`` tells them apart — the distinction schema_drift_service
-    # had to learn the hard way, where assigning unconditionally erased a note an
-    # earlier action had stored. Reopening still clears it: a reopened thread has
-    # no resolution any more.
+    # Check ``model_fields_set`` so an omitted ``note`` keeps the stored value
+    # while an explicit null clears it. Reopening always clears the note.
     if data.action == "reopen":
         comment.resolution_note = None
     elif "note" in data.model_fields_set:
@@ -369,16 +316,11 @@ async def events_with_open_questions(
     branch_id: uuid.UUID,
     main_branch_id: uuid.UUID,
 ) -> set[uuid.UUID]:
-    """Ids ON THIS BRANCH whose discussion has an unanswered thread.
+    """Return event ids on ``branch_id`` whose discussion has an unanswered thread.
 
-    An event has ONE discussion, hanging on its main twin, so a branch listing
-    cannot simply match comment rows against branch ids — the filter would come
-    back empty on every branch and read as "no open questions" rather than as a
-    question the filter cannot answer.
-
-    Two small queries: the anchors that hold an open thread, then the branch rows
-    that pair with them. The first set is bounded by how many questions people
-    have actually left unanswered, not by the size of the catalog.
+    Open threads are found by their anchor row. Threads anchored on main are then
+    mapped to rows of ``branch_id``, because matching anchors against branch ids
+    alone would miss every question held on the main twin.
     """
     anchors = set(
         (
@@ -401,10 +343,8 @@ async def events_with_open_questions(
         # thread, which the union below keeps.
         return {anchor for anchor in anchors if anchor is not None}
 
-    # Main's anchors only. Another branch's own row can hold a thread on the
-    # same key — two branches each drafting "checkout:new_tap" — and matching
-    # through it listed this branch's row under "has open questions" beside a
-    # count of ?0, since that thread is no anchor of this row.
+    # Match main anchors only: another branch's thread on the same key is not
+    # an anchor of this branch's row and would match it with a zero count.
     keys = (
         await session.execute(
             select(EventType.name, scan_identity_column())
@@ -415,10 +355,9 @@ async def events_with_open_questions(
     ).all()
     if not keys:
         return {anchor for anchor in anchors if anchor is not None}
-    # A copy matches through the main row it was made from and nothing else;
-    # only a row without a live origin matches by key — the rule
-    # ``main_counterparts`` reads the thread by. By key alone, a question on one
-    # of two namesakes listed the other one's copy too, beside a count of ?0.
+    # Match copies by ``origin_id`` and origin-less rows by key (mirroring
+    # ``main_counterparts``); matching by key alone would include a namesake
+    # copy whose thread count is zero.
     branch_ids = (
         (
             await session.execute(
@@ -443,27 +382,19 @@ async def events_with_open_questions(
         .scalars()
         .all()
     )
-    # Union, not replacement: an event that exists only on this branch has no
-    # twin and keeps its own thread, and a thread started before the twin
-    # existed stays on the branch row until the merge moves it. The key match
-    # reaches the twin on main and the union the row's own anchor — the same
-    # two anchors ``open_question_counts`` adds up. Anchors
-    # on other branches ride along in the set but never match a row listed
-    # here, which is scoped to this branch.
+    # Union with ``anchors`` so branch-only events and pre-twin threads are
+    # included alongside twin threads (matching ``open_question_counts``).
+    # Anchors on other branches cannot match rows filtered to ``branch_id``.
     return set(branch_ids) | {anchor for anchor in anchors if anchor is not None}
 
 
 async def open_question_counts(
     session: AsyncSession, *, project_id: uuid.UUID, events: Sequence[Event]
 ) -> dict[uuid.UUID, int]:
-    """Event id → unanswered threads on its discussion, twin-aware.
+    """Map each event id to its unanswered thread count across row and main twin.
 
-    Counted over the same anchors ``event_thread`` reads: the twin's and the
-    row's own. Counting the twin alone showed ?0 on a branch row that
-    ``events_with_open_questions`` had just matched through its own anchor.
-
-    Page-sized: the twin lookup and the count are one round of queries over the
-    rows being rendered, the same budget ``attach_main_last_seen`` spends.
+    Counts over the same anchors ``event_thread`` and
+    ``events_with_open_questions`` use so the filter and badge agree.
     """
     if not events:
         return {}

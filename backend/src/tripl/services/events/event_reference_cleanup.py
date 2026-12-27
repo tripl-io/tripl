@@ -1,31 +1,14 @@
-"""Clear the references to an event or event type that is being deleted outright.
+"""Clear references to events or event types being deleted.
 
-The sibling of ``core.analyzers._event_generator_merge_refs``. A group-rule
-MERGE has a survivor and re-points every reference onto it; a DELETE has none,
-so the same references are dropped instead. The two share their list mechanics
-through ``core.event_references`` so one rule cannot become two.
+Delete-path sibling of ``core.analyzers._event_generator_merge_refs``, sharing
+list rules via ``core.event_references``. Emptied alert rules are disabled
+(matching ``disable_rules_bound_to_scan``) rather than refusing deletes or
+cascading away delivery history.
 
-Neither refusing nor cascading was right here. The house precedent is
-``disable_rules_bound_to_scan``: when the thing a dependent row was aimed at
-disappears, make the dependent inert and VISIBLE — do not refuse the delete
-(none of these breaks a running mechanism the way a missing name-format column
-does) and do not CASCADE it away (that would take an alert rule's whole delivery
-history with it).
-
-**The heaviest item here is not one of the four the issue named.**
-``metric_anomalies.event_id`` and ``metric_breakdown_anomalies.event_id`` are
-``ondelete="SET NULL"``, not CASCADE, so a deleted event leaves its anomalies
-behind with a NULL ``event_id`` — and both gates that would have contained them
-read NULL as "allow": the signal query keeps a row whose joined event is NULL, so
-that project- and metric-scope rows are not dropped, and
-``filter_matches_anomaly`` returns ``True`` when the actual value is None, so the
-orphan satisfies EVERY event filter. Archiving an event suppresses its alerts;
-deleting one used to UN-suppress them, straight past the filters written to scope
-them. They are deleted here by both keys, the way the merge path already does.
-
-``release_regressions`` has the identical shape and is here for the identical
-reason, though its own per-scan recompute makes the exposure a window rather
-than a permanent state.
+``metric_anomalies``, ``metric_breakdown_anomalies``, and ``release_regressions``
+use ``ON DELETE SET NULL`` on ``event_id``. Because NULL ``event_id`` bypasses
+archived-event suppression and matches every event filter in
+``filter_matches_anomaly``, delete rows here that match by FK or by ``scope_ref``.
 """
 
 from __future__ import annotations
@@ -89,12 +72,10 @@ async def drop_dangling_event_references(
     project_id: uuid.UUID,
     event_ids: Sequence[uuid.UUID],
 ) -> None:
-    """Remove every reference to *event_ids* that would outlive the rows.
+    """Remove references to ``event_ids`` that would outlive the deleted rows.
 
-    Call BEFORE the delete, while the events still exist. Nothing here reads
-    them, but going first keeps the whole cleanup inside the caller's single
-    transaction rather than depending on flush order. Adds no commit of its own:
-    both callers already have exactly one.
+    Call before deleting the events so cleanup stays in the caller's
+    transaction before FK actions run. Does not commit; the caller commits.
     """
     if not event_ids:
         return
@@ -160,30 +141,12 @@ async def _delete_orphan_detections(
     dead_ids: list[uuid.UUID],
     dead_refs: set[str],
 ) -> None:
-    """Delete every detection row about a deleted entity, by BOTH keys.
+    """Delete detection rows matching a deleted entity by FK or by ``scope_ref``.
 
-    Two keys because there is no foreign key on ``scope_ref`` — it is a plain
-    string — which is also why ``_delete_event_anomalies`` deletes twice on the
-    merge path. Doing it in Python rather than changing the FK to CASCADE is
-    deliberate: a CASCADE could only ever reach the ``event_id`` half, leaving
-    two mechanisms for one rule and the string half still stranded.
-
-    Deleting rather than re-pointing is forced by there being nowhere to point:
-    the row described a stream that no longer exists. Losing them costs nothing
-    — detection rescores from the metric series, and that went with the event.
-
-    ``release_regressions`` is here for the same reason as the two anomaly
-    tables and was nearly missed, because its own recompute looks like a fix: it
-    is wiped and rebuilt per scan config on every collection, so an orphan
-    clears itself eventually. But "eventually" is one scan interval, and inside
-    that window ``signals`` lifts the orphan into a drift candidate whose
-    matcher is a bare ``all(filter_matches_anomaly(...))`` — so a NULL
-    ``event_id`` satisfies every event filter, including one written to exclude
-    exactly that event. Self-healing is not the same as harmless.
-
-    ``metric_baselines`` has no ``event_id`` column, so ``scope_ref`` is its only
-    key. An orphan there alerts nobody, but it is a band for a series that no
-    longer exists and would be kept forever — nothing else ever deletes it.
+    Either key alone is enough, as in ``_delete_event_anomalies`` on merge.
+    ``release_regressions`` are rebuilt per scan, but until then an orphan with a
+    NULL ``event_id`` passes every event filter. ``metric_baselines`` have only
+    ``scope_ref``, and their orphans would stay until they age out.
     """
     # The FK column is ``event_id`` or ``event_type_id``, matching the scope.
     fk = f"{scope.value}_id"
@@ -237,15 +200,10 @@ async def _delete_scope_overrides(
     scope: MetricScopeType,
     dead_refs: set[str],
 ) -> None:
-    """Drop the false-positive ratchet for a scope that no longer exists.
+    """Drop ``AnomalyScopeOverride`` rows for deleted entities.
 
-    The merge folds this onto the survivor; a delete has none, and the model is
-    explicit that deleting the row IS the undo. Leaving it would strand a tuned
-    threshold in Detection settings, naming an event nobody can open.
-
-    Narrowed to one ``scope_type`` because ``scope_ref`` is polymorphic across seven scope
-    types: a row of another scope whose ref happened to collide must never be
-    touched.
+    Filters by ``scope_type`` because ``scope_ref`` is polymorphic across
+    multiple scope types and must not collide with another scope.
     """
     await session.execute(
         delete(AnomalyScopeOverride)
@@ -265,11 +223,10 @@ async def _delete_chart_annotations(
     scope: ChartAnnotationScopeType,
     dead_refs: set[str],
 ) -> None:
-    """Drop scoped markers whose chart is gone.
+    """Delete scoped markers whose chart is gone.
 
-    Promoting them to project-wide markers was rejected: that would paint a
-    deleted event's annotation onto every chart in the project. With no event
-    there is no chart to draw it on, and the reader can never select it again.
+    Do not turn them into project-wide markers: a deleted event's annotation
+    would then appear on every chart in the project.
     """
     await session.execute(
         delete(ChartAnnotation)
@@ -289,22 +246,12 @@ async def _apply_alert_filter_changes(
     field: AlertRuleFilterField,
     dead_refs: set[str],
 ) -> None:
-    """Rewrite, or retire, the alert filters that named a deleted entity.
+    """Rewrite or delete alert filters naming deleted entities.
 
-    The decision lives in ``core.event_references.plan_alert_filter_change``;
-    this only carries it out. The emptied-inclusive case additionally disables
-    the rule and clears its incident states, matching
-    ``disable_rules_bound_to_scan``: an orphaned rule should be inert and visibly
-    off, never silently re-aimed at everything.
-
-    Filters are read and matched in Python rather than with a JSON containment
-    query because that operator is PostgreSQL-only and the suite runs on SQLite —
-    a portable predicate is what makes this testable at all.
-
-    Scoped to the project through the rule's destination. A uuid match is
-    globally unique so an unscoped read would be *correct*, but it would also
-    read every event filter in the instance on every single event delete, while
-    the four helpers around it are all project-bounded.
+    Rules whose inclusive filter empties are disabled and their states cleared, as
+    in ``disable_rules_bound_to_scan``. Filters are matched in Python because JSON
+    containment is PostgreSQL-only and the tests run on SQLite. The read is limited
+    to the project so one delete does not load every filter in the instance.
     """
     rows = (
         (
@@ -351,12 +298,9 @@ async def _apply_alert_filter_changes(
 async def _drop_ticket_event_ids(
     session: AsyncSession, *, project_id: uuid.UUID, dead_refs: set[str]
 ) -> None:
-    """Drop deleted events from OPEN delivery tickets.
+    """Drop deleted event ids from open ``ImplementationTicket`` rows.
 
-    Inert either way on this path — both steps of the ticket sync already drop
-    ids that resolve to nothing — but dropped so the two paths state one rule
-    rather than one rule and an exception. Closed tickets record what shipped and
-    are never rewritten.
+    Closed tickets record what shipped and are never modified.
     """
     for ticket in (
         (

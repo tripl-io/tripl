@@ -1,20 +1,11 @@
-"""Retire the variables a scan minted and nothing ever referenced (danger zone).
+"""Operator-triggered retirement of unused scan-minted variables.
 
-The predicate lives in :mod:`tripl.core.variable_retirement` and is shared with
-the scan worker, which runs the same pass at the end of every run so a catalog
-stops accumulating fossils in the first place. This module is the operator's
-door to it: one deliberate, owner-only, audited pass over a whole project, for
-the backlog that built up before the worker started sweeping — 1296 rows on the
-project this was written for.
+Uses the predicate in :mod:`tripl.core.variable_retirement` (shared with
+``worker.variable_sweep``). Runs bulk statements with
+``synchronize_session=False``, commits, and is idempotent on repeat calls.
 
-Shaped on :mod:`tripl.services.signals.detection_reset_service`, the other danger-zone
-service: bulk statements with ``synchronize_session=False``, commit, return
-counts, idempotent on a second call.
-
-``dry_run`` is the default and it is not decoration. The counts it returns are
-broken down by *why* each row was kept, so an operator sees "1280 retirable, 18
-kept because a live event still names them, 219 kept because a human edited
-them" before anything is deleted.
+``dry_run=True`` is the default so operators review ``kept_*`` reason counts
+before deleting or excluding rows.
 """
 
 from __future__ import annotations
@@ -37,12 +28,9 @@ from tripl.models.variable_value_drift import VariableValueDrift
 from tripl.services.plan.plan_branch_lookup import resolve_branch_id
 from tripl.services.search.search_service import reindex_project_branch
 
-# How many ids go into one ``IN (...)`` when the retirable set is deleted.
-#
-# PostgreSQL refuses a statement carrying more than 65535 bind parameters, and
-# the retirable set is unbounded by construction — it is exactly the population
-# this module exists because nothing bounded. 1000 keeps the statement small
-# enough to plan well and leaves two orders of magnitude of headroom.
+# Batch size for ``IN (...)`` mutations over an unbounded variable set. Must stay
+# below asyncpg's limit of 32767 bind parameters. Keep in sync with
+# ``worker.variable_sweep._DELETE_BATCH``.
 _DELETE_BATCH = 1000
 
 
@@ -51,19 +39,11 @@ async def _variable_ids_with_rows(
     column: InstrumentedAttribute[uuid.UUID],
     scoped_variable_ids: Select[uuid.UUID],
 ) -> set[uuid.UUID]:
-    """Which of the branch's variables have at least one row on *column*.
+    """Return which branch variables have at least one row on ``column``.
 
-    A ``DISTINCT`` over an indexed FK, not a per-variable ``EXISTS``: all three
-    tables index ``variable_id`` (``ix_variable_values_variable`` and the
-    ``index=True`` declarations on the drift and override models).
-
-    ``scoped_variable_ids`` is a SUBQUERY, not the list of ids already loaded
-    above, and that is the whole point: PostgreSQL refuses a statement carrying
-    more than 65535 bind parameters, and the population this module exists to
-    clean up is unbounded by construction. Passing the literal list would have
-    put the same ceiling on these three reads that ``_DELETE_BATCH`` is there to
-    keep off the writes — guarding one and not the other is worse than guarding
-    neither, because it reads as though the problem was handled.
+    Takes ``scoped_variable_ids`` as a subquery, not an id list: the set is
+    unbounded, and a literal list could exceed asyncpg's limit of 32767 bind
+    parameters.
     """
     rows = await session.execute(select(column).where(column.in_(scoped_variable_ids)).distinct())
     return set(rows.scalars().all())
@@ -75,14 +55,10 @@ async def plan_project_retirement(
     project_id: uuid.UUID,
     branch_id: uuid.UUID | None,
 ) -> RetirementPlan:
-    """Compute the retirement plan for one project branch, writing nothing.
+    """Compute the retirement plan for one project branch without writing.
 
-    Six reads, all bounded by the project: the variables, every stored field
-    value, every stored meta value, and three anti-join id sets. The two value
-    passes are the expensive ones and they are deliberately single streaming
-    scans — the alternative, a ``LIKE '%${name}%'`` per variable, is one full
-    pass per row of the catalog, which on the project this was written for is
-    1517 of them.
+    Scans field and meta values in two project-scoped queries rather than
+    issuing one ``LIKE`` query per variable.
     """
     branch_id = await resolve_branch_id(session, project_id, branch_id)
     scope = (Variable.project_id == project_id, Variable.branch_id == branch_id)
@@ -90,14 +66,11 @@ async def plan_project_retirement(
     if not variables:
         return RetirementPlan()
 
-    # BOTH value tables. A ``${token}`` is legal in an event's field values and
-    # in its META values, and only the first produces a ``VariableValue``
-    # context (that model is keyed by ``field_definition_id``). Reading field
-    # values alone would therefore retire a variable referenced solely from a
-    # meta value — and the event naming it would immediately start rendering
-    # "Unknown property token", the exact failure this predicate exists to
-    # avoid. ``event_service._attach_template_warnings`` reads both; so does
-    # this.
+    # Read BOTH field values and meta values: ``${token}`` is valid in both,
+    # but ``VariableValue`` contexts are keyed by ``field_definition_id`` and
+    # cover field values only. Skipping meta values would retire variables
+    # referenced only there and trigger "Unknown property token" warnings in
+    # ``event_service._attach_template_warnings``.
     field_values = (
         (
             await session.execute(
@@ -145,17 +118,11 @@ async def retire_unused_variables(
     mode: str = "delete",
     dry_run: bool = True,
 ) -> dict[str, int]:
-    """Apply (or preview) the retirement plan. Returns counts; commits when it acts.
+    """Apply or preview the retirement plan; commits and reindexes only when acting.
 
-    ``mode="delete"`` removes the rows, and it is the default because it is the
-    one that helps: an *excluded* variable still renders in the Variables page's
-    own "excluded from scans" section, so excluding 1280 fossils leaves the
-    operator looking at the same 1280 rows under a different heading.
-    ``mode="exclude"`` is for the case delete cannot serve — a binding still
-    live in the warehouse, which the next scan would simply mint again, where
-    the tombstone is the entire point.
-
-    Reindexing runs once at the end, and only when something actually moved.
+    ``mode="delete"`` removes rows. ``mode="exclude"`` marks
+    ``excluded_from_scans=True`` as a tombstone so a binding still present in
+    the warehouse is not recreated on the next scan.
     """
     plan = await plan_project_retirement(session, project_id=project_id, branch_id=branch_id)
     counts = {"scanned": plan.scanned, "retirable": len(plan.retirable), "retired": 0}

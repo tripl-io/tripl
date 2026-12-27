@@ -43,23 +43,11 @@ async def _reject_if_name_format_needs(
     event_type: EventType,
     field_name: str,
 ) -> None:
-    """409 when deleting this field would leave a scan unable to name its events.
+    """Raise 409 if a scan governing this event type names events from ``field_name``.
 
-    Accepting a ``missing_field`` drift deletes the FieldDefinition, and
-    ``generate_events`` assembles its format arguments ONLY from columns that
-    still have one. So accepting a drift on a column a scan's
-    ``event_name_format`` references kills every subsequent collection with
-    "the event name format references unknown keys" — which is what took
-    'Old events (iOS)' down for four days (the root cause of a past incident),
-    on a drift that was very likely a false positive.
-
-    Refusing does not strand an operator whose column really did vanish: the
-    scan is already dead in that case, because the query cannot supply a value
-    the format needs whether or not the field exists. The only repair in both
-    worlds is to edit the scan's event name format first, so the 409 is a
-    redirect to the one action that works, not a wall. ``force`` covers the
-    residual over-fire (a project-wide config that names the column but never
-    scans this event type) and requires a note.
+    Accepting ``missing_field`` deletes the field. ``generate_events`` then cannot fill
+    ``event_name_format``, so every later collection fails until the format is edited.
+    The caller skips this on ``force``, for a scan that never reads this event type.
     """
     blocking = await scan_configs_blocking_field_removal(
         session,
@@ -202,16 +190,9 @@ async def apply_drift_action(
             branch_id=event_type.branch_id,
             slug=slug,
         )
-        # Read the row's OWN branch, mirroring ``field_service._on_main``, which
-        # is the one other place that writes these same FieldDefinition rows.
-        # The guard this replaces asked ``event_type.branch_id is None``, and
-        # ``event_types.branch_id`` is NOT NULL, so
-        # it never fired and accepting a
-        # drift left the 300 s ``GET /event-types`` cache serving a field list
-        # the accept had just changed. Not invalidated
-        # unconditionally: drift rows are only ever written against scanned
-        # (main) event types today, but the explicit main check stays correct if
-        # that changes.
+        # Load the branch to test for main, as ``field_service._on_main`` does.
+        # ``event_types.branch_id`` is NOT NULL, so ``branch_id is None`` never means
+        # main here and would leave the cached ``GET /event-types`` list stale.
         branch = await session.get(PlanBranch, event_type.branch_id)
         if branch is not None and branch.kind == BranchKind.main.value:
             await cache.delete_prefix(cache.prefix_event_types(event_type.project_id))

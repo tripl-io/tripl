@@ -1,9 +1,7 @@
-"""Fixed weights and thresholds of the event health score (F15, #268).
+"""Fixed weights and thresholds for the event health score.
 
-v1 decision: the weights are NOT configurable per project. Every number the
-score depends on lives here as a named constant, so changing one is a one-line
-diff reviewed like code, and the docs table (website/docs/use/feature-reference.md,
-"Health score") can be checked against a single file.
+Weights are code constants, not per-project settings. Keep these values in sync
+with the "Health score" table in ``website/docs/use/feature-reference.md``.
 """
 
 from __future__ import annotations
@@ -26,10 +24,9 @@ WEIGHT_SIGNALS: Final = 15
 WEIGHT_FRESHNESS: Final = 10
 WEIGHT_DOCUMENTATION: Final = 15
 
-# Each open drift costs this share of the drifts component. Schema, value,
-# property (F23: a new property or a missing required one on the event; a type
-# change is per property and charged to no event) and distribution drifts all
-# count alike: each is one thing the plan and the data disagree on.
+# Each open schema, value, distribution, or per-event property drift (new
+# property or missing required; type changes are per property and not charged
+# to an event) deducts this share of the drifts component.
 DRIFT_PENALTY: Final = 0.25
 # Each open, unverdicted signal costs this share of the signals component.
 SIGNAL_PENALTY: Final = 0.5
@@ -44,11 +41,11 @@ DISTRIBUTION_WINDOW_DAYS: Final = 7
 # A scan covers an event when it wrote a metric for it inside this window.
 COVERAGE_LOOKBACK_DAYS: Final = 30
 
-# Source freshness status -> component value. ``unknown`` is not listed: a
-# config with unknown freshness is ignored, and no known config means excluded.
+# Map source freshness status to component value. ``unknown`` is omitted so
+# configs with unknown freshness are ignored and yield exclusion when none are known.
 FRESHNESS_VALUE: Final[dict[str, float]] = {"fresh": 1.0, "late": 0.5, "overdue": 0.0}
 
-# Lifecycle findings on a deprecated event -> implemented_seen value.
+# Map lifecycle findings on a deprecated event to implemented_seen value.
 LIFECYCLE_SUNSET_OVERDUE_VALUE: Final = 0.0
 LIFECYCLE_SUCCESSOR_SILENT_VALUE: Final = 0.5
 

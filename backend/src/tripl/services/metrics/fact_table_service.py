@@ -27,13 +27,10 @@ _LIST_HARD_CAP = 1000
 
 
 def _stored_names(rows: object) -> list[str]:
-    """The ``name`` of every well-formed descriptor in a stored JSON list.
+    """Extract string ``name`` values from a JSON descriptor list.
 
-    ``row_filters`` and ``columns`` are both JSON columns of ``{"name": ...}``
-    descriptors, so a legacy row can be any shape; anything without a string
-    ``name`` — up to and including the whole value not being a list — is skipped
-    rather than raising, because a referential guard must never turn an unrelated
-    edit into a 500.
+    Skips non-lists or malformed entries instead of raising so referential
+    guards never turn an unrelated edit into a 500.
     """
     if not isinstance(rows, Sequence) or isinstance(rows, (str, bytes)):
         return []
@@ -53,13 +50,11 @@ def _stored_column_names(fact_table: FactTable) -> list[str]:
 
 
 def _removed_names(replacement: object, stored: Sequence[str]) -> list[str]:
-    """Which ``stored`` names the PATCH's whole-list replacement drops.
+    """Return which ``stored`` names are dropped by a PATCH replacement list.
 
-    ``replacement`` is untyped at this boundary (it arrives from
-    ``model_dump(exclude_unset=True)``), and ``_stored_names`` narrows it: a value
-    that is not a list of named descriptors leaves the surviving set empty, which
-    reports every stored name as removed and makes the guard refuse the update
-    rather than let a malformed payload strand a metric silently.
+    Non-list or malformed replacements yield an empty surviving set so every
+    stored name counts as removed and the guard rejects instead of stranding
+    metrics silently.
     """
     surviving = set(_stored_names(replacement))
     return [name for name in stored if name not in surviving]
@@ -75,14 +70,10 @@ def _reject_stranding_removals(
     then_one: str,
     then_many: str,
 ) -> None:
-    """One 409 naming EVERY removed name a saved metric still reads, or nothing.
+    """Raise one 409 naming every removed item still used by a saved metric.
 
-    Raising on the first blocked name would cost the operator one
-    edit/save/409 round trip per name in a payload the server already examined in
-    full: a form that prunes three filters used by three metrics teaches them one
-    of the three facts at a time, and each message reads as though it were the
-    only obstruction. ``fact_table_conflict_detail``'s ten-then-count truncation
-    already bounds the body, so naming them all together costs nothing.
+    Reports all blocked removals together ordered by ``dependents`` so callers
+    see every blocking metric in one round trip.
     """
     blocking_ids: set[uuid.UUID] = set()
     blocked: list[str] = []
@@ -114,31 +105,11 @@ async def _reject_updates_that_strand_a_metric(
     fact_table: FactTable,
     update_data: dict[str, object],
 ) -> None:
-    """409 when this PATCH would leave a saved fact metric pointing at nothing.
+    """Raise 409 if this PATCH drops/renames used filters or columns or unbinds the source.
 
-    Three edits are referential, not presentational:
-
-    * dropping or renaming a named row filter — metrics store the NAME, and
-      ``core.metrics.fact_conditions._resolve_named_filter_fragment`` raises at
-      collection time when it no longer resolves;
-    * dropping or renaming an introspected column — metrics store the NAME of the
-      column they aggregate, break down by, or filter on, and
-      ``core.metrics.fact_conditions`` rejects it against ``allowed_columns``
-      at collection time. A re-preview against a query that no longer projects the
-      column sends exactly this PATCH;
-    * unbinding the data source — ``metric_collect`` raises "FactTable ... has no
-      data source bound" for every metric on the table.
-
-    ``exclude_unset`` is what makes the two list arms safe to write this way: a
-    PATCH that does not mention ``row_filters`` (or ``columns``) has no key here
-    and cannot trip the guard, while an explicit ``[]`` does, because removing all
-    of them is exactly the destructive case. Same for ``data_source_id``: the key
-    is present only when the client actually sent it, so ``None`` here always
-    means "unbind", never "left alone".
-
-    The dependents query runs only when one of those three keys is present AND
-    something was actually dropped, so an ordinary rename of ``display_name`` —
-    or a re-preview that only ADDS a column — still costs nothing.
+    Relies on ``exclude_unset`` so omitted keys pass while explicit ``[]`` or
+    ``None`` trigger the check. Queries ``metrics_depending_on`` only when
+    something is actually removed or unbound.
     """
     unbinding = "data_source_id" in update_data and update_data["data_source_id"] is None
     removed_filters = (
@@ -243,16 +214,10 @@ async def list_fact_table_items(
     offset: int = 0,
     limit: int = 200,
 ) -> tuple[list[FactTableListItem], int]:
-    """The catalog page with its per-row rollups.
+    """Return fact-table list items with metric, column, and identifier counts.
 
-    ``metric_count`` counts every fact metric that READS the table, the way
-    ``fact_table_dependents.metrics_depending_on`` decides it: the metric's own
-    ``fact_table_id`` plus both ratio operands in ``config``. A cross-table
-    ratio keeps its denominator's table only in that JSON, so a grouped count on
-    the column alone would call a denominator-only table unused. The operand ids
-    are not indexable, so this is one query for the project's fact metrics and
-    the tally in Python (bounded by the project's metric count, never a query
-    per row); the column and identifier counts come off the row's own JSON.
+    Counts metrics via ``metric_fact_table_ids`` in Python in one query so
+    cross-table ratio denominators stored in ``config`` JSON are counted.
     """
     fact_tables, total = await list_fact_tables(
         session, slug, search=search, offset=offset, limit=limit

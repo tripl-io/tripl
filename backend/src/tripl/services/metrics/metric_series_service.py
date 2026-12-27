@@ -1,30 +1,14 @@
-"""Read service for catalog-metric (MetricDefinition) series.
+"""Read service for catalog-metric (``MetricDefinition``) series, breakdowns, and versions.
 
-Loads ``MetricValue`` rows for a definition, densifies them onto the interval
-grid, joins anomaly flags, and attaches a one-step forecast — returning a
-payload shaped like the event-metric series but with float values. Breakdown
-and app-version variants mirror the event equivalents.
+Reuses ``expand_series``, ``_signal_from_anomaly``, and
+``classify_signal_state`` with float-valued payloads.
 
-Reuse, not duplication: the densify-to-grid primitive (``expand_series``), the
-forecast (``forecast_next_buckets``), the anomaly→signal mapping
-(``_signal_from_anomaly``) and the signal-state classifier
-(``classify_signal_state``) are all imported, not reimplemented. Only the
-float/no-event-scope shaping is specialised here.
-
-ANOMALY-SCOPE: catalog-metric anomalies are stored in
-``MetricAnomaly`` under ``scope_type='metric'`` /
-``scope_ref=str(metric_definition_id)`` with a NULL ``scan_config_id``. The read
-filters on BOTH ``scope_type == MetricScopeType.metric`` and the scope_ref so it
-can never pick up an unrelated row whose scope_ref happens to equal a metric
-definition UUID.
-
-GRID-POPULATION: one chart must describe ONE population.
-An anomaly row carries no ``scan_config_id``, so the band it draws is whatever
-the detector scored; the value line therefore has to be read the way the
-detector reads it — SUMMED per bucket over every source config on the metric's
-resolved grid interval (:func:`tripl.metric_grid.grid_population_filter`, shared with
-``detect._metric_grid_population``). Reading a single config plots one addend of
-the band around it; reading every config mixes intervals that are not addable.
+Catalog-metric anomalies live in ``MetricAnomaly`` with ``scope_type='metric'``,
+``scope_ref=str(metric_definition_id)`` and a NULL ``scan_config_id``. Reads
+filter on ``scope_type`` and ``scope_ref``, so an unrelated scope cannot match.
+Values are summed per bucket over every source config on the metric's grid interval
+(:func:`tripl.metric_grid.grid_population_filter`), as the detector does. One
+config alone is only part of the series, and different intervals cannot be added.
 """
 
 from __future__ import annotations
@@ -195,17 +179,10 @@ async def _latest_metric_value_bucket(
     interval: str | None,
     scan_config_id: uuid.UUID | None,
 ) -> datetime | None:
-    """Newest stored value bucket at or after ``since``, on the grid population.
+    """Return the newest stored value bucket at or after ``since`` on the grid.
 
-    ``since`` bounds the read and costs no accuracy for its one caller, which
-    only asks whether the metric stored anything NEWER than a candidate anchor —
-    rows older than that anchor cannot change the answer.
-
-    Population-filtered for the same reason as :func:`_load_metric_values`: this
-    probe decides whether an anomaly still classifies open, so it must measure
-    against the same series the chart will plot, not against a retired grid's
-    leftovers. ``max`` needs no per-bucket sum — the newest bucket of a sum over
-    a set is the newest bucket in the set.
+    Filters by ``_grid_population_filter`` (matching ``_load_metric_values``) so
+    open-signal checks measure against the active chart series, not retired grids.
     """
     query = select(func.max(MetricValue.bucket)).where(
         MetricValue.metric_definition_id == metric_id,
@@ -227,28 +204,11 @@ async def _load_anomalies_reaching_open_anchor(
     recent_window: timedelta | None,
     scan_config_id: uuid.UUID | None,
 ) -> tuple[list[MetricAnomaly], datetime | None]:
-    """The metric's anomalies for the requested range, reaching back to an open anchor.
+    """Load anomalies for the range, widening back to an older open anchor if needed.
 
-    Returns ``(anomalies, effective_time_from)``; the caller pulls its value rows
-    with the returned floor so chart and signal describe one range.
-
-    ``recent_signal_window_hours`` is project-wide and reaches 720 (30 days),
-    while the range picker on this page is per-visit. A metric anomaly older than
-    the selected range but still inside that window is therefore OPEN on the
-    Anomalies page, the sidebar badge and the metrics list, while this read —
-    which loaded anomalies only inside the requested window — reported no signal
-    at all on the page those three link to. ``metrics_service._load_scope_anomalies``
-    fixed the identical shape for the event scopes; this is the catalog-metric
-    half of it.
-
-    Widening is CONDITIONAL: only an anchor that still classifies open earns it.
-    Reaching back to any older anomaly would quietly serve a different range than
-    the user picked on every metric that has ever been flagged. The probe runs
-    the same ``classify_signal_state`` call, on the same inputs, that
-    :func:`_latest_signal` will run once the rows are loaded, so the two cannot
-    disagree about what "open" means. Note the outage re-check is not consulted
-    on either side — a catalog metric has no scan to ask whether the collector is
-    alive (see ``monitoring_utils._outage_is_still_running``).
+    Returns ``(anomalies, effective_time_from)`` so value reads match. Widens
+    only when no unplanned anomaly is in range and the newest earlier anchor
+    classifies open via ``classify_signal_state`` (matching ``_latest_signal``).
     """
     anomalies = await _load_metric_anomalies(
         session, metric_id, time_from=time_from, time_to=time_to
@@ -312,28 +272,11 @@ def _densify_value_rows(
     anomalies: list[MetricAnomaly],
     count_shaped: bool = True,
 ) -> list[tuple[datetime, float]]:
-    """Place values on the interval grid, preserving float precision.
+    """Place values on the interval grid while preserving float precision.
 
-    For COUNT-shaped metrics ``expand_series`` produces the densified bucket grid
-    and gap buckets are filled as ``0.0`` — a missing count genuinely means zero.
-    For FRACTIONAL metrics (ratios/averages/sql) a missing bucket means "no
-    data", not zero, so gaps are NOT filled: only present buckets are returned
-    and the chart renders the gaps as null breaks.
-
-    NON-FINITE values are dropped here, at the single chokepoint every series
-    read (plain, breakdown, version) passes through. ``MetricValue.value`` is a
-    plain Float column, and the collector USED to coerce warehouse cells with a
-    bare ``float()``, so a ClickHouse ``countIf(a)/countIf(b)`` that divided by
-    zero stored a literal NaN/Infinity. The write side now refuses them
-    (``metric_rows._drop_non_finite_values``, on both upsert helpers), so what
-    this read-side drop still covers is rows stored BEFORE that guard plus any
-    future write path that bypasses those helpers — which is why it stays even
-    though no current collector can produce one. Carrying one further used to
-    raise ``ValueError``/``OverflowError`` out of the forecast's ``round()`` — a 500 on
-    the whole metric detail page until retention dropped the row — and would in
-    any case serialize as a JSON literal no client can parse. A poisoned bucket
-    is treated exactly like an absent one: zero-filled for counts, a null break
-    for fractionals.
+    Count-shaped metrics zero-fill missing buckets. Fractional metrics leave them absent, because no
+    row there means no data. Non-finite values count as missing: JSON cannot carry them, and a
+    stored row may predate the write-side filter (``metric_rows._drop_non_finite_values``).
     """
     values_by_bucket: dict[datetime, float] = {
         bucket: value for bucket, value in value_rows if math.isfinite(value)
@@ -381,11 +324,10 @@ def _build_metric_series_points(
                 bucket=bucket,
                 value=value,
                 expected_count=anomaly.expected_count if anomaly else None,
-                # ``_served_stddev``, the SAME floored effective stddev the
-                # event-scope points serve (``metrics_service._build_metric_points``):
-                # the band is drawn as ``expected ± k × stddev`` and the detector
-                # flagged with the floored denominator, so serving the raw column
-                # here drew a narrower band than the rule that produced the dot.
+                # The floored effective stddev, as the event-scope points serve
+                # (``metrics_service._build_metric_points``). The detector flags
+                # with this denominator, so the raw column would draw a narrower
+                # band than the rule that produced the dot.
                 stddev=_served_stddev(anomaly) if anomaly else None,
                 is_anomaly=anomaly is not None,
                 anomaly_direction=anomaly.direction if anomaly else None,
@@ -434,14 +376,9 @@ async def get_metric_series(
     metric = await _resolve_metric(session, project, metric_id)
     interval, scan_config_id = await _resolve_metric_interval(session, metric)
 
-    # "Not monitored" is not monitored on EVERY surface. A metric stops being
-    # scored either by its own detection switch or by leaving ``active``
-    # (``tripl.metric_monitoring``), and both leave the already-stored rows in
-    # place, so this page reporting an open signal off those leftovers made the
-    # four surfaces disagree the moment the metric was archived or switched off.
-    # Only the SIGNAL is retracted: the stored anomalies still render as chart
-    # markers, because the history is real and neither switch speaks about what
-    # happened — only about what is watched.
+    # Retract ``latest_signal`` when ``is_metric_monitored`` is false (detection
+    # off or metric inactive) so all surfaces agree, while keeping stored
+    # anomaly rows as historical chart markers.
     monitored = is_metric_monitored(metric)
     recent_window: timedelta | None = None
     series_from = time_from
@@ -509,11 +446,11 @@ async def get_metric_series(
         ),
         data=data,
     )
-    # Verdicts ride along for the chart markers and the signal card (F01, #254).
+    # Attach signal verdicts for chart markers and the signal card.
     response = await signal_verdict_service.with_metric_series_verdicts(
         session, project.id, response
     )
-    # The metric's owner on the signal card (F07, #260).
+    # Attach the metric's owner to the signal card.
     if response.latest_signal is not None:
         (latest,) = await anomaly_attribution_service.attach_owners(
             session, project.id, [response.latest_signal]
@@ -532,12 +469,10 @@ async def _load_breakdown_value_rows(
     interval: str | None,
     scan_config_id: uuid.UUID | None,
 ) -> dict[tuple[str, bool], list[tuple[datetime, float]]]:
-    """Per-segment value rows, SUMMED per bucket over the metric's grid population.
+    """Load per-segment value rows summed per bucket over the metric's grid.
 
-    The same population as the Series tab's line: without the grid
-    filter a metric collected on two intervals summed the retired grid's
-    segments in, so the Breakdowns and version tabs disagreed with the series
-    line beside them. See :func:`tripl.metric_grid.grid_population_filter`.
+    Uses :func:`tripl.metric_grid.grid_population_filter` so breakdown and
+    version charts match the series line and exclude retired grids.
     """
     query = (
         select(
@@ -621,12 +556,9 @@ async def get_metric_breakdowns(
         scan_config_id=scan_config_id,
     )
     series: list[MetricBreakdownSeries] = []
-    # ``count_shaped``, like the series and version reads: a fractional metric's
-    # missing breakdown bucket means "no data", not zero. The ratio collector
-    # skips zero-denominator buckets outright
-    # (``metric_collect._combine_cells``), so zero-filling them
-    # here plotted a conversion rate as a hard drop to 0% wherever a segment
-    # simply had no traffic.
+    # Fractional metrics leave missing breakdown buckets absent rather than
+    # zero-filling: ``metric_collect._combine_cells`` skips zero-denominator
+    # buckets, so zero-filling would plot missing traffic as 0%.
     count_shaped = is_count_shaped(metric)
     for (value, is_other), value_rows in rows_by_series.items():
         points = _build_metric_series_points(
@@ -664,12 +596,11 @@ def _build_metric_version_series(
     prerelease_pattern: re.Pattern[str] | None = None,
     share_min: float = DEFAULT_ACTIVE_SHARE_MIN,
 ) -> tuple[str | None, list[AppVersionInfo], list[MetricVersionSeries]]:
-    """Read-time retention with project-total release maturity for all metric shapes.
+    """Build version series using project-total maturity across all metric shapes.
 
-    Chart values remain metric-local, but rollout maturity comes from project
-    version totals. This makes a release's latest/pre-release state consistent
-    across counts, ratios, and every event view. If project totals are not yet
-    available, the metric's own rows remain a backwards-compatible fallback.
+    Values stay metric-local while rollout maturity uses project version totals
+    so latest/prerelease state matches across counts, ratios, and event views;
+    falls back to the metric's own rows when project totals are unavailable.
     """
     rollup = rollup_versions(
         value_rows_by_series,
@@ -705,16 +636,11 @@ async def _resolve_version_gate(
     scan_config_id: uuid.UUID | None,
     project_keep_releases: int,
 ) -> tuple[int, re.Pattern[str] | None, float]:
-    """Resolve the shared retention plus source-specific version gates.
+    """Resolve project retention and maturity-scan version gates.
 
-    Retention is project-wide. The prerelease pattern and the activation-share
-    floor come from the MATURITY scan — the one
-    ``_resolve_maturity_scan_config_id`` picked, which is the metric's own scan
-    when it is aligned to one and otherwise the source's highest-volume
-    project-total scan. So a standalone SQL/fact metric is gated by that scan's
-    settings too; it falls back to the module defaults only when no maturity
-    scan could be resolved at all (``scan_config_id is None``, or the row has
-    since been deleted).
+    Retention is project-wide; prerelease pattern and activation-share floor
+    come from the resolved maturity scan config, falling back to module
+    defaults if none exists.
     """
     if scan_config_id is not None:
         row = (

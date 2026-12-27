@@ -78,43 +78,25 @@ class DeadEventArchiveResponse(BaseModel):
 
 
 def _not_an_archived_identity(project_id: uuid.UUID) -> ColumnElement[bool]:
-    """Anti-join excluding candidates whose identity belongs to an archived event.
+    """Exclude candidates whose scan identity belongs to an archived event.
 
-    Archiving means "put it away", so the identity is in the plan and by
-    definition not an unmapped event. The collector stopped writing these,
-    but rows written before that shipped would otherwise sit in the
-    inbox forever: accepting one only 409s on the duplicate source identity, so
-    there is no way for the user to clear it.
-
-    Correlated on ``event_type_id`` as well: a scan identity is
-    one per event TYPE (``uq_event_scan_identity``), and the collector's archived
-    set is keyed per type (``GenerationResult.archived_identities``), so an
-    archived type-A event with identity X must not hide a type-B candidate X the
-    collector keeps upserting. The candidate's type id is the one the scan
-    resolved on main, so in practice this matches main's archived rows, which
-    is exactly the population the collector consults. A candidate whose type
-    is NULL keeps the project-wide match.
+    Correlates on ``event_type_id`` (matching ``uq_event_scan_identity`` and
+    ``GenerationResult.archived_identities``) so an archived type-A event never
+    hides a type-B candidate. NULL ``event_type_id`` matches project-wide.
     """
     return ~(
         select(Event.id)
         .where(
             Event.project_id == project_id,
             Event.status == EventStatus.archived,
-            # A candidate with no resolved type (every row written before the
-            # collector began recording one) keeps the project-wide match; those
-            # legacy rows are the population this filter exists for.
+            # Candidates with no resolved event type match project-wide.
             or_(
                 ShadowEventCandidate.event_type_id.is_(None),
                 Event.event_type_id == ShadowEventCandidate.event_type_id,
             ),
-            # `source_name or name`, matching how the collector builds the
-            # archived identity set (generation.py
-            # `GenerationResult.archived_identities`) and how `events_by_name` is
-            # keyed. A hand-created event has no source_name, so comparing the
-            # column alone silently failed to match exactly the rows a user is
-            # most likely to archive by hand: the two halves of one rule have to
-            # agree, or the inbox keeps showing a candidate the collector has
-            # already stopped writing.
+            # Match ``source_name`` or ``name`` via ``scan_identity_column()``
+            # to mirror ``GenerationResult.archived_identities``, so archived
+            # hand-created events with NULL ``source_name`` hide their candidates.
             scan_identity_column() == ShadowEventCandidate.event_name,
         )
         .exists()
@@ -140,9 +122,7 @@ async def list_shadow_events(
     )
 
     query = (
-        # display_name is what every other surface labels an event type with
-        # (activity_service.py:76, alert_payload.py:58) — projecting the internal
-        # `name` here made Reconciliation the odd one out.
+        # Project ``display_name`` (falling back to ``name``) to match other UI surfaces.
         select(
             ShadowEventCandidate,
             ScanConfig.name,
@@ -237,17 +217,11 @@ async def _event_type_on_branch(
     branch_id: uuid.UUID,
     event_type_id: uuid.UUID,
 ) -> uuid.UUID:
-    """The counterpart of ``event_type_id`` on ``branch_id``, matched by name.
+    """Map ``event_type_id`` to its same-named counterpart on ``branch_id``.
 
-    A no-op when the id already belongs to that branch, which is every accept on
-    main — a scan resolves its types against main's plan, so ``branch_id`` is
-    main's in the ordinary case and the SELECT returns the row unchanged.
-    ``uq_event_type_project_name`` is per branch, so the counterpart is unique.
-
-    422 rather than a silent fallback to the id the scan gave: the branch was
-    deep-copied from main, so a missing counterpart means the branch deleted
-    that event type, and accepting a candidate onto a type the branch says is
-    gone is not a thing the operator asked for.
+    An id already on ``branch_id`` is returned unchanged.
+    ``uq_event_type_project_name`` allows at most one counterpart. Raises 422 when
+    there is none: a branch event must not use another branch's event type id.
     """
     row = await session.execute(
         select(EventType.branch_id, EventType.name).where(
@@ -279,32 +253,19 @@ async def _event_type_on_branch(
     return counterpart
 
 
-# --- inbox resolutions: what the route answers, and what its audit row needs ---
-#
-# Both resolutions are recorded, and the audit row is written in the ROUTER, never
-# here. That is not style. The sync worker imports from ``services`` —
-# app_settings_service, search_service, embedding_service, the demo builders — and
-# never from ``api``, so keeping ``audit_service.record`` on the router side of
-# that line is what makes "a scan writes no audit rows" structural rather than a
-# promise; tests/test_audit.py freezes it by reading imports. So the facts the row
-# needs have to LEAVE the service, the same division of labour
-# ``event_service.bulk_delete_events`` uses when it hands the router back
-# (id, name) pairs for the delete row.
+# Inbox resolutions return audit metadata to the router instead of calling
+# ``audit_service.record`` here: workers import from ``services`` but never
+# from ``api``, keeping scan code unable to write audit rows (checked by
+# ``tests/test_audit.py``).
 
 
 @dataclass(frozen=True)
 class ShadowEventAcceptResult:
-    """The accept route's answer plus the facts its audit row names.
+    """Accept response plus audit metadata for the router.
 
-    ``event_create`` is the schema object this service actually passed to
-    ``event_service.create_event``, not a reconstruction of it from the created
-    row. ``event.create`` is one action filed through two doors — POST /events and
-    this one — and one action must not grow two payload shapes; re-deriving the
-    input from the output is how the two quietly stop matching.
-
-    ``event`` is carried separately because ``event.name`` is not always
-    ``event_create.name``: a governing scan rule can rename it, and the row has to
-    name the event that exists.
+    ``event_create`` is the exact input of ``event_service.create_event``, so the
+    ``event.create`` audit payload matches ``POST /events``. ``event`` is the created
+    event, or the existing one the candidate was linked to.
     """
 
     response: ShadowEventAcceptResponse
@@ -317,12 +278,7 @@ class ShadowEventAcceptResult:
 
 @dataclass(frozen=True)
 class ShadowEventDismissResult:
-    """The dismiss route's answer plus the candidate it retired.
-
-    Nothing is created here, so there is no event to point an audit row at — the
-    candidate is the target, and the payload is the traffic the reader is choosing
-    to stop being told about.
-    """
+    """Dismiss response plus the retired candidate row for the router's audit log."""
 
     response: ShadowEventDismissResponse
     candidate: ShadowEventCandidate
@@ -354,15 +310,9 @@ async def accept_shadow_event(
 
     resolved_branch_id = await resolve_branch_id(session, project_id, branch_id)
     if data.event_type_id is None:
-        # The candidate's type id was resolved by the SCAN, and a scan reads
-        # main's plan, so it is always a MAIN event type id. Writing it onto a
-        # row on a working branch would give that row main's identity, which
-        # ``create_event`` now refuses outright — and with it
-        # the whole branch accept flow. Translated by NAME to the branch's own
-        # copy, which is the pairing ``load_governing_scan_configs_by_type`` and
-        # ``services/plan/branch_counterparts`` already use in the other direction.
-        # Only for the DETECTED id: an id the operator picked came from a list
-        # scoped to the branch they are accepting on.
+        # Scan-detected ``event_type_id`` points to main; translate by name onto
+        # ``resolved_branch_id`` before ``create_event`` validates branch scope.
+        # A caller-provided id is passed unchanged: ``create_event`` refuses another branch's.
         event_type_id = await _event_type_on_branch(
             session,
             project_id=project_id,
@@ -381,14 +331,11 @@ async def accept_shadow_event(
         identity=candidate.event_name,
     )
     if resolved_branch_id != main_branch_id:
-        # The collector matches traffic against MAIN, so on a working branch the
-        # event to link to is main's. A branch-only holder is not one: the
-        # candidate would read "accepted" while main still had no event for its
-        # traffic, and an accepted candidate is never filed again, so the
-        # traffic would go unaccounted for until someone noticed. Its type is
-        # the scan's (a main id) unless the operator picked one, and a type
-        # they picked came from the branch's list, so the scan's is the one to
-        # match main with.
+        # On a working branch, link only against a main-branch holder because
+        # the collector matches traffic against main. Linking a branch-only row
+        # would mark the candidate accepted while main traffic stayed unmapped;
+        # raise 409 so the operator merges first. Match main using the
+        # scan-detected ``candidate.event_type_id``.
         main_holder = await _identity_holder(
             session,
             project_id=project_id,
@@ -448,18 +395,10 @@ async def accept_shadow_event(
     # event behind a dismissed candidate. A create that fails rolls the claim
     # back with it.
     await _resolve_candidate(session, candidate, status=SHADOW_STATUS_ACCEPTED, user_id=user_id)
-    # The scan identity is what the metrics collector matches on — without it the
-    # accepted event would never attach to warehouse data. It is passed IN rather
-    # than assigned after the call for two reasons: create_event would otherwise
-    # try to derive a name from a governing event_name_format, and a candidate
-    # carries no field values, so every placeholder reads as missing and the
-    # accept 422s on any rule-governed event type; and assigning
-    # it afterwards wrote the identity in a second transaction, after the search
-    # index for this event had already been built without it.
-    # ``user_id`` names the accepting editor in the event's own 'created' history
-    # row, the way POST /events does. Without it the row was anonymous and the
-    # docs' claim that an accepted candidate is indistinguishable from one you
-    # typed was false on the History tab.
+    # Pass ``scan_identity`` into ``create_event`` so the metrics collector
+    # matches this event, search indexes it in the same transaction, and
+    # ``event_name_format`` does not 422 on missing field values (candidates
+    # have none). Pass ``user_id`` so the event's created history names the editor.
     identity = candidate.event_name
     try:
         event = await event_service.create_event(
@@ -542,13 +481,11 @@ async def _resolve_candidate(
     user_id: uuid.UUID,
     accepted_event_id: uuid.UUID | None = None,
 ) -> None:
-    """Resolve ``candidate`` only if it is still ``new``; 409 if it is not.
+    """Atomically transition ``candidate`` from ``new`` to ``status``; 409 if lost.
 
-    The ``status`` check each route opens with is a plain read, so two requests
-    — two tabs, a batch racing a click, the collector's resolver — could both
-    pass it, and the later write would silently replace the earlier resolution
-    (a dismissal turned into an accept, or the reverse). The UPDATE re-checks
-    under the row lock it takes, and loses cleanly.
+    Re-checks ``status == new`` under the UPDATE row lock because the caller's
+    initial status read is unlocked and can race with another request or the
+    collector's resolver.
     """
     claimed = await session.execute(
         update(ShadowEventCandidate)
@@ -608,19 +545,11 @@ async def batch_shadow_events(
     on_accepted: Callable[[ShadowEventAcceptResult], Awaitable[None]],
     on_dismissed: Callable[[ShadowEventDismissResult], Awaitable[None]],
 ) -> list[ShadowEventBatchItemResult]:
-    """Accept or dismiss many inbox rows, each on its own.
+    """Accept or dismiss inbox rows independently, committing each row on its own.
 
-    Every row runs through the single route's service call and commits on its
-    own, so one refused row (already resolved, no event type, an identity that
-    exists) is reported beside the others instead of undoing them — the same
-    outcome the page got from one request per row, in one round trip.
-
-    ``on_accepted``/``on_dismissed`` run right after each row commits, with the
-    result the single route audits, so a batch files the same ``event.create``
-    / ``shadow_event.link`` / ``shadow_event.dismiss`` rows one click at a time
-    would. Right after, not
-    at the end: a later row's rollback expires every loaded object, and the
-    earlier results could no longer be read without IO.
+    One refused item rolls back only itself and is returned alongside successes.
+    Invokes ``on_accepted`` / ``on_dismissed`` right after each commit (not at
+    the end) because a later item's rollback expires previously loaded ORM rows.
     """
     results: list[ShadowEventBatchItemResult] = []
     for item in data.items:
@@ -716,13 +645,11 @@ async def archive_dead_events(
     user_id: uuid.UUID,
     branch_id: uuid.UUID | None,
 ) -> DeadEventArchiveResponse:
-    """Bulk-retire dead events into a terminal lifecycle state.
+    """Bulk-retire dead events to ``deprecated`` or ``archived``.
 
-    Delegates to the canonical ``event_service.bulk_update_events`` status path:
-    it resolves the branch, asserts every id belongs to it (404 otherwise),
-    records change history, reindexes search and busts the project cache inside a
-    single transaction. ``status`` is already validated to be deprecated/archived
-    by ``DeadEventArchiveRequest``.
+    Delegates to ``event_service.bulk_update_events``, which returns 404 if any id
+    is not on the branch. Change history, the update and the search reindex commit
+    in one transaction. On main, the project cache is cleared after that commit.
     """
     # Dedup while preserving order so a repeated id is counted (and echoed) once.
     unique_ids = list(dict.fromkeys(data.event_ids))

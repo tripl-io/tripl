@@ -1,43 +1,14 @@
-"""Which metrics a fact table's shape is holding up, and the sentence that says so.
+"""Fact-table dependency checks and 409 conflict messages.
 
-There is exactly ONE definition of "this metric would break if that fact table
-changed" and it lives here. The pattern is ``services/scans/scan_config_lookup`` for a
-different entity: that module exists because three doors could delete a
-``FieldDefinition`` and strand a scan's event-name format, so it holds one
-predicate plus one message builder and every door calls both.
+Used by ``fact_table_service.update_fact_table`` (filter rename/drop, column
+drop/rename, data-source unbind) and ``delete_fact_table``. Metric definitions
+store fact-table references inside JSON and nothing cascades renames, so edits
+that would break collection are rejected with 409.
 
-The doors here are ``fact_table_service.update_fact_table`` (renaming or dropping
-a named row filter, dropping or renaming an introspected COLUMN a metric
-aggregates or filters on, and unbinding the data source) and
-``fact_table_service.delete_fact_table``. All four edits leave a metric pointing
-at something that no longer exists, and the reference is stored by NAME or by id
-inside opaque JSON — nothing repoints it. The failure is not raised at edit time
-today: it surfaces later, in a worker task, as
-``core.metrics.fact_conditions._resolve_named_filter_fragment``'s "row filter
-{name!r} is not defined on fact table {id}", as that module's ``allowed_columns``
-rejection of a measure / breakdown / condition column, or as ``metric_collect``'s
-"FactTable {id} has no data source bound", against a metric the user did not
-touch.
-
-Every predicate here is scoped to ONE fact table id, because the names it matches
-are only meaningful against the table that defines them: two tables routinely
-carry a filter or a column of the same name, and a cross-table ratio metric reads
-both. An unscoped union would refuse an edit to one table by citing a reference
-that lives on the other — a refusal the operator cannot act on, because the
-metric it names is not doing anything wrong.
-
-Why 409 rather than cascading the rename: a ratio metric stores its operands'
-``fact_table_id`` and ``row_filters`` as plain JSON inside ANOTHER metric's
-``config`` column, so a cascade would be a cross-entity write into untyped data —
-exactly the option ``scan_config_lookup`` declined for the same reason. The save
-path already answers this question the same way, with a 422 from
-``metric_definition_service._verify_fact_metric``; the user learns the same fact
-either way.
-
-Status is deliberately NOT filtered. ``metric_definition_service``'s
-``_fact_collection_group`` keeps only ``active`` metrics because it is choosing
-what to collect NOW; a referential guard is about the stored graph, and a paused
-metric hits the identical error the moment it is reactivated.
+Every predicate scopes to one ``fact_table_id`` so cross-table ratio metrics do
+not block edits on the unrelated table. Includes metrics of all statuses
+(unlike ``_fact_collection_group``) because reactivating a paused metric hits
+the same broken reference.
 """
 
 from __future__ import annotations
@@ -62,29 +33,19 @@ __all__ = [
     "metrics_needing_filter",
 ]
 
-# How many metric names one conflict sentence spells out before it summarises the
-# rest. NOTHING bounds how many metric definitions a project may hold: creation
-# checks only that the name is unique in the project, and the model's only
-# constraint is ``uq_metric_def_project_name``. (``_LIST_HARD_CAP`` is not that
-# bound — it clamps the ``LIMIT`` of ``list_metric_definitions``, a page size on a
-# different query.) ``metrics_depending_on`` selects the project's fact metrics
-# with no limit and hands the whole list to the sentence, so without this cap one
-# PATCH produces an error body that grows with the project — a name is up to 255
-# characters. Ten is enough to recognise what is in the way; the count that
-# follows is enough to know how much more there is.
+# Cap named metrics in a 409 message because project metric count is unbounded;
+# remaining dependents are summarized by count.
 _MAX_NAMED_METRICS = 10
 
 
 def metric_operands(
     metric: MetricDefinition,
 ) -> list[tuple[str | None, uuid.UUID | None, Mapping[str, object]]]:
-    """``(role, fact table id, config)`` of everything a stored fact metric reads.
+    """Return ``(role, fact_table_id, config)`` for every operand of ``metric``.
 
-    The metric's own scope comes first, with no role: the single operand, or a
-    ratio's numerator repeated as a column. The ratio operands stored in
-    ``config`` follow. An id that is missing or does not parse is ``None``
-    rather than an error: the worker reports a corrupt row, and one must not turn
-    an edit or a collection of something else into a 500.
+    Starts with ``(None, metric.fact_table_id, config)`` (single operand or
+    ratio numerator), followed by ``numerator`` and ``denominator`` configs.
+    Missing or unparseable ids yield ``None`` so a corrupt row never 500s edits.
     """
     config = metric.config if isinstance(metric.config, Mapping) else {}
     operands: list[tuple[str | None, uuid.UUID | None, Mapping[str, object]]] = [
@@ -114,12 +75,9 @@ async def metrics_depending_on(
     project_id: uuid.UUID,
     fact_table_id: uuid.UUID,
 ) -> list[MetricDefinition]:
-    """Every fact metric in the project that reads this fact table, any status.
+    """Return every fact metric in ``project_id`` (any status) reading ``fact_table_id``.
 
-    One query for the project's fact metrics, then the membership test in Python:
-    a ratio metric's operand ids live in the ``config`` JSON, which is not
-    indexable, so there is no narrower SQL predicate to push down. Bounded by the
-    project's metric count, and this runs only on the mutating paths.
+    Filters in Python because ratio operand ids live inside unindexed JSON.
     """
     candidates = (
         (
@@ -139,19 +97,11 @@ async def metrics_depending_on(
 def _scopes_reading(
     metric: MetricDefinition, fact_table_id: uuid.UUID | None
 ) -> list[Mapping[str, object]]:
-    """The config scopes of ``metric`` whose names resolve against ``fact_table_id``.
+    """Return config scopes of ``metric`` resolving against ``fact_table_id``.
 
-    ``fact_table_id=None`` means "do not scope" and returns every scope.
-
-    A scope is EXCLUDED only when it positively names a different table. An
-    operand carrying no id, or an unparseable one, stays included: a scope whose
-    table cannot be determined has to remain guarded, or one corrupt row quietly
-    becomes an unprotected one.
-
-    The top-level scope is the single-operand config, so it is matched against
-    the metric's own ``fact_table_id`` — which for a ratio is the numerator's
-    table (see ``models/metric_definition``: "the single operand, or the ratio
-    numerator").
+    ``None`` returns all scopes. Excludes a scope only when it names another
+    table; missing or unparseable ids stay included so corrupt rows remain
+    guarded. Top-level scope matches ``metric.fact_table_id`` (ratio numerator).
     """
     return [
         scope
@@ -163,15 +113,10 @@ def _scopes_reading(
 def metric_named_filters(
     metric: MetricDefinition, *, fact_table_id: uuid.UUID | None = None
 ) -> set[str]:
-    """Every stored row-filter NAME this metric resolves on ``fact_table_id``.
+    """Return stored ``row_filters`` names resolved by ``metric`` on ``fact_table_id``.
 
-    Reads ``row_filters`` from the single-operand config and from both ratio
-    operands.
-
-    ``fact_table_id`` narrows the answer to the operands that actually read that
-    table; pass ``None`` for the unscoped question — every name this metric
-    resolves anywhere — which is what a caller wants only when it is not deciding
-    whether ONE table's edit is safe.
+    Reads top-level and ratio operand scopes; pass ``fact_table_id=None`` for
+    all tables.
     """
     names: set[str] = set()
     for scope in _scopes_reading(metric, fact_table_id):
@@ -184,20 +129,11 @@ def metric_named_filters(
 def metric_used_columns(
     metric: MetricDefinition, *, fact_table_id: uuid.UUID | None = None
 ) -> set[str]:
-    """Every COLUMN of ``fact_table_id`` this metric names at collection time.
+    """Return every column of ``fact_table_id`` that ``metric`` reads at collection.
 
-    The operand scopes contribute ``measure_column``, ``distinct_column`` and
-    every ``conditions[].column`` — the same three the save path checks in
-    ``metric_definition_service._verify_fact_operand`` and the worker rechecks
-    against ``allowed_columns``.
-
-    The breakdown dimensions live on the metric ROW rather than in ``config``
-    (``metric_collect._metric_breakdown_columns`` reads exactly these three) and
-    carry no operand of their own. Attributing them to every table this metric
-    reads is not an approximation: a ratio whose operands sit on DIFFERENT tables
-    is refused breakdowns outright at save time by
-    ``metric_definition_service._reject_cross_table_ratio_breakdowns``, so a
-    metric that has any reads one table on both sides.
+    Collects ``measure_column``, ``distinct_column``, ``conditions[].column``,
+    and row-level breakdowns (``breakdown_columns``, ``app_version_column``,
+    ``platform_column``); cross-table ratios forbid breakdowns at save time.
     """
     scopes = _scopes_reading(metric, fact_table_id)
     names: set[str] = set()
@@ -257,20 +193,11 @@ def fact_table_conflict_detail(
     reason: str,
     then: str,
 ) -> str:
-    """The 409 body every fact-table door shares, with three clauses differing.
+    """Format the shared 409 message for fact-table dependency conflicts.
 
-    ``lead`` is a complete sentence naming the refused action; ``reason`` is a
-    clause the count completes — "<reason> 2 metrics: …" — and ``then`` completes
-    "…, then <then>." Everything between is identical on purpose: an operator who
-    hits this on a filter rename and again on Delete must read one rule, not three
-    similar-sounding ones.
-
-    ``reason`` is PASSIVE ("This fact table is read by") rather than active ("read
-    it") so the one sentence stays grammatical at both counts; with an active verb
-    the singular case reads "1 metric read it".
-
-    It names the metrics, states that nothing repoints the reference, and names
-    the one edit that unblocks the change.
+    ``lead`` names the refused action, ``reason`` is a passive clause completed
+    by the metric count (so singular and plural stay grammatical), and ``then``
+    completes the recovery instruction.
     """
     listed = list(metrics[:_MAX_NAMED_METRICS])
     named = "; ".join(f"'{metric.name}'" for metric in listed)
@@ -279,11 +206,7 @@ def fact_table_conflict_detail(
         named = f"{named} and {remaining} more"
     one = len(metrics) == 1
     counted = f"{len(metrics)} metric" if one else f"{len(metrics)} metrics"
-    # The back-references have to agree with the count, or the plural case reads
-    # "2 metrics reference it: 'A'; 'B'. ... so THAT METRIC'S collection fails" —
-    # a sentence that names two metrics and then instructs the reader about one.
-    # Same defect "(s)" had, moved one clause along (see the identical note in
-    # scan_config_lookup.name_format_conflict_detail).
+    # Keep singular and plural pronouns aligned with ``counted``.
     subject = "that metric's collection fails" if one else "those metrics' collections fail"
     instruction = "Edit the metric" if one else "Edit those metrics"
     return (

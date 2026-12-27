@@ -136,20 +136,11 @@ async def _get_project_sigma_threshold(
     session: AsyncSession,
     project_id: uuid.UUID,
 ) -> float:
-    """The project's anomaly sigma threshold — the band multiplier the UI serves.
+    """Return the project's anomaly sigma threshold, or the system default when unset.
 
-    ``ProjectAnomalySettings.sigma_threshold``, because that is the column the
-    DETECTOR scores with (``worker.tasks.metrics.detect._build_anomaly_settings``)
-    and the one the operator edits in Settings → Monitoring. This used to read
-    ``ScanConfig.sigma_threshold``, which no API has ever written: after an
-    operator moved the project sigma to 5.0 the charts kept drawing the band at
-    the scan row's stale 4.0, so buckets sat outside a band that had not flagged
-    them — the exact opposite of the "outside the band = flagged" contract
-    ``_apply_scope_sigma_override`` states below. ``alerting_service`` already
-    reads the project row for the same reason.
-
-    Falls back to the system default when the project has no settings row yet,
-    which is the same value the detector would use.
+    The detector scores with the same ``ProjectAnomalySettings`` column
+    (``worker.tasks.metrics.detect._build_anomaly_settings``), so chart bands match detection. Do
+    not read ``ScanConfig.sigma_threshold``: no API writes it and the detector ignores it.
     """
     result = await session.execute(
         select(ProjectAnomalySettings.sigma_threshold).where(
@@ -168,17 +159,10 @@ async def _apply_scope_sigma_override(
     scope_ref: str,
     fallback: float,
 ) -> float:
-    """The band multiplier for ONE scope, honouring its false-positive override.
+    """Return the sigma multiplier for one scope, honoring its override or ``fallback``.
 
-    The chart band is ``expected ± sigma_threshold × effective_stddev`` and is
-    meant to read as "outside the band = flagged". A scope the ratchet has
-    tightened is scored at its own sigma, so serving the project-wide value
-    would draw a band narrower than the rule that produced the dots and show
-    buckets outside it that were deliberately not flagged.
-
-    ``fallback`` is the project sigma (``_get_project_sigma_threshold``) — the
-    same two-step the detector does, override first and project setting behind
-    it (``worker.tasks.metrics.detect``).
+    Matches ``worker.tasks.metrics.detect`` (scope override, then project
+    setting) so tightened scopes draw bands matching their flag rule.
     """
     override = await session.scalar(
         select(AnomalyScopeOverride.sigma_threshold).where(
@@ -197,12 +181,9 @@ async def _get_project_recent_signal_window(
     session: AsyncSession,
     project_id: uuid.UUID,
 ) -> timedelta | None:
-    """The project's configured open-signal freshness window, or ``None``.
+    """Return the project's configured open-signal window, or ``None`` for default 24h.
 
-    ``None`` (no monitoring-settings row yet) leaves ``classify_signal_state`` on
-    its default 24h window. Signal classification runs over every anomaly in a
-    project, so callers must load this ONCE per request and pass it down — never
-    per signal.
+    Callers should load this once per request and pass it down, not per signal.
     """
     hours = (
         await session.execute(
@@ -245,17 +226,10 @@ async def _get_default_scan_config(
     session: AsyncSession,
     project_id: uuid.UUID,
 ) -> ScanConfig | None:
-    """The one scan config the project-scoped volume series is charted from.
+    """Return the project's default scheduled scan config for volume charts.
 
-    Ordering is ``created_at DESC, id DESC`` — deliberately NOT ``updated_at``.
-    ``updated_at`` carries ``onupdate=func.now()``, so merely
-    renaming an unrelated scan config silently re-pointed the Overview volume
-    card and the Events dynamics chart at a different scan — a 32x swing on
-    acme-ios with no change in the underlying data. ``created_at`` never moves,
-    and the ``id`` tiebreak makes the pick deterministic even when two configs
-    were created in the same microsecond (two acme-ios configs shared a
-    byte-identical timestamp, so the winner was whatever order Postgres
-    happened to return).
+    Orders by ``created_at DESC, id DESC`` (never ``updated_at``, which changes
+    on renames and would shift Overview/Events charts; ``id`` breaks ties).
     """
     result = await session.execute(
         select(ScanConfig)
@@ -334,25 +308,11 @@ async def _resolve_events_metrics_scan_config(
     project_id: uuid.UUID,
     conditions: list[ColumnElement[bool]],
 ) -> ScanConfig | None:
-    """The single scan the "<Tab> Dynamics" series is charted from.
+    """Select one scan config for Events Dynamics so overlapping scans do not double-count.
 
-    Scoping to ONE scan is deliberate: summing EventMetric rows across every
-    scan_config double-counts events that a legacy/backfill scan (an "Old events"
-    config) also collected, and one inflated bucket then dominated the chart's
-    y-axis.
-
-    Picking WHICH one cannot be ``_get_default_scan_config`` alone, though. That
-    answers "newest configured scan in the project" — right for the project-wide
-    sparkline, wrong for a tab. acme-ios collects its ``se`` event type with
-    "Snowplow Events (iOS)" while the newest config is "Snowplow Pageviews (iOS)",
-    so the tab queried a scan that had never written a row for it and charted
-    nothing at all, under 366 live events.
-
-    So: keep the default whenever it has rows for these filters — the tab and the
-    project total agreeing is the point — and only fall back to
-    whichever scan does have them, most recent data first. The created_at/id
-    tiebreak mirrors the default resolver, so the pick can never hang on Postgres
-    row order.
+    Prefers ``_get_default_scan_config`` when it has rows matching ``conditions``;
+    otherwise picks the scan with the newest matching bucket (``created_at DESC,
+    id DESC`` tiebreak), falling back to default when no scan has matching rows.
     """
     default = await _get_default_scan_config(session, project_id)
 
@@ -534,12 +494,11 @@ async def _get_scope_latest_metric_bucket(
     since: datetime,
     time_to: datetime | None,
 ) -> datetime | None:
-    """Newest bucket the scope stored at or after ``since``.
+    """Return the newest stored bucket for ``scope`` at or after ``since``.
 
-    ``since`` bounds the read — ``event_metrics`` is the largest table here and
-    a guard test pins every query against it to a LIMIT or a bucket floor. It
-    costs no accuracy for the one caller: it asks whether anything is newer than
-    a candidate anchor, so rows older than that anchor cannot change the answer.
+    Always bound this read: ``event_metrics`` is the largest table, and tests
+    reject an unbounded query on it. The caller passes its anchor bucket as
+    ``since`` and only asks whether a newer one exists, so older rows do not matter.
     """
     filters = _scope_metric_filters(
         scope=scope,
@@ -564,25 +523,11 @@ async def _load_scope_anomalies(
     recent_window: timedelta | None,
     scan_latest_bucket: datetime | None,
 ) -> tuple[list[MetricAnomaly], datetime | None]:
-    """The scope's anomalies for the requested range, reaching back to an open anchor.
+    """Load scope anomalies for the range, widening back to an older open anchor.
 
-    Returns ``(anomalies, effective_time_from)``; the caller pulls its metric
-    rows with the returned floor so chart and signal describe one range.
-
-    An outage is announced ONCE, at onset, and deliberately never re-emitted, so
-    a scope that has been silent for weeks is described by a single row that old.
-    The Anomalies list, the sidebar badge and the bell all keep reporting it —
-    ``_outage_is_still_running`` re-checks the anchor against the series instead
-    of ageing it out — but the drilldown they link to loads only its selected
-    range (7 days by default), which left the page for the incident the user had
-    just clicked showing no signal at all.
-
-    Widening is CONDITIONAL: only an anchor that still classifies open earns it.
-    Reaching back to any older anomaly would quietly serve a different range than
-    the user picked on every scope that has ever fired. The check runs the same
-    ``classify_signal_state`` call, on the same inputs, that
-    ``_build_metrics_response`` will run once the rows are loaded, so the probe
-    and the response cannot disagree about what "open" means.
+    Returns ``(anomalies, effective_time_from)`` so metric reads match. When no
+    unplanned anomaly is in range, probes the newest earlier anchor and widens
+    only if ``classify_signal_state`` (with outage re-checks) still opens it.
     """
     anomalies = await _get_anomaly_rows(
         session,
@@ -655,9 +600,9 @@ async def _load_scope_anomalies(
 
 
 def _latest_unplanned(anomalies: list[MetricAnomaly]) -> MetricAnomaly | None:
-    """The newest anomaly that can be a signal, from rows in ascending bucket order.
+    """Return the newest unplanned anomaly from ascending-bucket ``anomalies``.
 
-    A planned event expected the tagged ones (F18): drawn on the chart, never open.
+    Planned-event rows render on charts but never open a signal.
     """
     return next(
         (row for row in reversed(anomalies) if _served_planned_event_id(row) is None),
@@ -670,12 +615,10 @@ def _signal_from_anomaly(
     *,
     state: str,
 ) -> MetricSignalResponse:
-    """One stored anomaly as the signal every surface renders.
+    """Build a ``MetricSignalResponse`` from a stored anomaly.
 
-    ``stddev`` is the served (floored *effective*) one, not the raw column — the
-    signal card sits next to the chart whose band is drawn from
-    ``_served_stddev``, and the two reporting different widths for the same
-    bucket is the disagreement ``_served_stddev`` exists to prevent.
+    Uses ``_served_stddev`` (floored effective stddev) so signal cards match
+    chart bands.
     """
     return MetricSignalResponse(
         scan_config_id=anomaly.scan_config_id,
@@ -696,11 +639,11 @@ def _signal_from_anomaly(
 
 
 def _served_stddev(anomaly: MetricAnomaly | MetricBreakdownAnomaly) -> float:
-    """Stddev the UI band is drawn from: the FLOORED *effective* stddev actually
-    used in the z denominator so ``expected ± k*stddev``
-    matches the detector's flag decision. Falls back to the raw stored stddev
-    when the ``effective_stddev`` column is absent (pre-migration rows / hand-
-    built test objects), keeping existing behavior unchanged in that case.
+    """Return the stddev the chart band is drawn from.
+
+    This is the floored ``effective_stddev`` from the z-score denominator, so
+    ``expected ± k * stddev`` matches the detector's flag decision. Falls back to ``stddev`` when
+    ``effective_stddev`` is missing or 0, the column default for a row stored without it.
     """
     effective = getattr(anomaly, "effective_stddev", None)
     if effective is None or effective == 0.0:
@@ -709,15 +652,17 @@ def _served_stddev(anomaly: MetricAnomaly | MetricBreakdownAnomaly) -> float:
 
 
 def _served_detector_kind(anomaly: MetricAnomaly | MetricBreakdownAnomaly) -> str | None:
-    """Which detector path flagged the bucket, or ``None`` when the column is
-    absent (pre-migration rows / hand-built test objects)."""
+    """Return which detector path flagged the bucket.
+
+    ``None`` only for a hand-built object without the attribute: the column is NOT NULL.
+    """
     return getattr(anomaly, "detector_kind", None)
 
 
 def _served_planned_event_id(
     anomaly: MetricAnomaly | MetricBreakdownAnomaly,
 ) -> uuid.UUID | None:
-    """The planned event that expected the bucket (F18); breakdown rows carry none."""
+    """Return the planned event that expected this bucket; breakdown rows carry none."""
     return getattr(anomaly, "planned_event_id", None)
 
 
@@ -801,30 +746,12 @@ def _build_metric_points(
     return points
 
 
-# Longest densified series a request will fit a forecast on.
-#
-# ``forecast_next_buckets`` runs its OWN robust STL/MSTL fit, and on this
-# hardware that costs ~8.5 ms for a 7d hourly series (STL, period 24) but 1.75 s
-# at 720 points and 5.3 s at 2160 — an MSTL over periods 24 and 168. The cap is
-# therefore a budget on the FIT, and 400 is where the fit is still cheap.
-#
-# What it covers, stated against the ranges the UI actually offers (7d / 30d /
-# 90d, ``RANGE_OPTIONS`` in frontend/src/lib/metrics.ts). ``chartForecast``
-# (MonitoringDetailPage) draws the dashed tail only when the display granularity
-# equals the collection interval, and ``defaultGranularityForRange`` picks hour
-# at 7d, day at 30d, week at 90d. So at the DEFAULT granularity the tail is drawn
-# on 168 points (7d at 1h), 30 (30d at 1d) or ~13 (90d at 1w) — every one under
-# the cap. A 6h scan is under it at every range too (360 points at 90d).
-#
-# What it COSTS, because it is not nothing: a manual granularity pick wins over
-# the default and stays sticky across range changes, so a reader who pins the
-# native granularity keeps the tail rendered at any range. Those series are 672
-# points (7d at 15m), 720 (30d at 1h), 2160 (90d at 1h) and 8640 (90d at 15m) —
-# all over the cap, so the forecast comes back empty and the tail they would
-# have seen is not drawn. That is deliberate: the smallest bound that buys back
-# the two cheapest of those is ~750, which costs 1.75 s of request CPU per
-# drilldown and still leaves the other two empty. Raising the ceiling belongs
-# with a cached or precomputed fit, not with a bigger number here.
+# Longest densified series that a request fits a forecast on. The robust fit is
+# cheap at 168 points (7d hourly) but takes over a second of CPU at 720 (MSTL).
+# The UI draws the tail only at the scan's own interval. The default granularities
+# stay under the cap there, and so does a 6h scan over 90 days (360 points).
+# A reader who pins the native granularity of a finer scan (7d at 15m, 30d at 1h)
+# gets no tail. Raising the cap needs a cached or precomputed fit.
 _FORECAST_MAX_POINTS = 400
 
 
@@ -833,15 +760,11 @@ def _forecast_from_points(
     data: list[EventMetricPoint],
     interval: str | None,
 ) -> list[ForecastPoint]:
-    """One-step-ahead forecast off the densified series the chart already shows.
+    """Compute a one-step forecast from the densified chart series.
 
-    Returns an empty list when the series is too short to fit STL/MSTL or longer
-    than ``_FORECAST_MAX_POINTS`` — the UI draws no dashed preview rather than a
-    flat line. On the long side that is a real, deliberate loss for a reader who
-    has pinned the native granularity; the cap's own comment says which views.
-
-    CPU-bound (numpy/statsmodels), so async callers reach it through
-    ``_forecast_off_event_loop`` rather than calling it directly.
+    Returns ``[]`` if the series is too short for STL/MSTL or exceeds
+    ``_FORECAST_MAX_POINTS``. CPU-bound; async callers must go through
+    ``_forecast_off_event_loop``.
     """
     if not data or not interval or len(data) > _FORECAST_MAX_POINTS:
         return []
@@ -863,13 +786,9 @@ async def _forecast_off_event_loop(
     data: list[EventMetricPoint],
     interval: str | None,
 ) -> list[ForecastPoint]:
-    """``_forecast_from_points``, kept off the event loop.
+    """Run ``_forecast_from_points`` in a worker thread to avoid blocking the loop.
 
-    The STL/MSTL fit is pure CPU. Run inline on the async request path it parks
-    the whole uvicorn worker for the length of the fit, so every unrelated
-    request multiplexed onto that worker waits behind one chart's dashed tail.
-    The cheap exits are taken here so the common case never pays for a thread
-    hop; only an actual fit is handed to the executor.
+    Checks empty/over-cap exits first so trivial cases avoid a thread hop.
     """
     if not data or not interval or len(data) > _FORECAST_MAX_POINTS:
         return []
@@ -882,20 +801,11 @@ async def _get_scan_latest_buckets(
     *,
     since: datetime,
 ) -> dict[uuid.UUID, datetime]:
-    """Newest collected bucket per scan config — the "is this collector alive" probe.
+    """Return the newest collected bucket per scan across all scopes (liveness probe).
 
-    Feeds ``classify_signal_state``'s ``scan_latest_bucket`` on the drilldown
-    path. Taken across every scope of the scan (not just the one being drawn),
-    because a scope that has gone silent stops producing rows entirely: asking
-    its own series whether the collector is alive would always answer "no".
-    Shares ``latest_bucket_by_scan`` with the list path so the two surfaces
-    cannot derive scan liveness by different rules.
-
-    ``since`` bounds the read — ``event_metrics`` is the largest table here and
-    a guard test pins every query against it to a LIMIT or a bucket floor. It
-    costs no accuracy: anything older than ``scan_liveness_cutoff`` fails the
-    freshness check downstream, so an empty result and a stale maximum lead to
-    the same verdict.
+    Reads every scope, because a silent scope stores no rows and cannot prove that its collector is
+    alive. ``since`` keeps the query off the full ``event_metrics`` history. The caller must pass
+    ``scan_liveness_cutoff``: a later bound would report a live collector as stopped.
     """
     if not scan_config_ids:
         return {}
@@ -934,16 +844,11 @@ async def _get_collection_timing(
     interval: str | None,
     scan_latest_bucket: datetime | None,
 ) -> tuple[datetime | None, datetime | None]:
-    """``(last_collected_at, next_collection_at)`` for a drilldown's scan config (L4).
+    """Return ``(last_collected_at, next_collection_at)`` by the scheduler's own rule.
 
-    Answered by the scheduler's own pure functions rather than a port of its
-    rule, so the header can never say "next run 14:00" for a config the
-    dispatcher considers due now. ``scan_latest_bucket`` is the liveness probe
-    the drilldown already read: it is bounded to ``scan_liveness_cutoff``, at
-    least three intervals back, and a newest bucket older than that leaves the
-    config due whatever its exact value — so no second ``event_metrics`` read.
-    The job read is the one ``_last_collected_window_to`` makes, capped the same
-    way.
+    ``scan_latest_bucket`` is ``None`` when the newest bucket is older than
+    ``scan_liveness_cutoff``. That cutoff is at least three intervals back, and a bucket that old
+    never delays the next run. The next run is ``None`` without an interval or a ``time_column``.
     """
     last_collected_at, watermark = await load_collection_progress(session, scan_config_id)
     delta = scan_interval_to_timedelta(interval)
@@ -1008,12 +913,8 @@ async def _build_metrics_response(
             # window narrower than one of its own buckets, and closes.
             interval=scan_interval_to_timedelta(interval),
             recent_window=recent_window,
-            # This response IS the drilldown the Anomalies page links to, so it
-            # has to answer the ongoing-outage re-check the same way the list
-            # does. Omitting these two left the list reporting a five-day-old
-            # outage as open while the page it opened showed no signal at all.
-            # Every scope served here is count-shaped and scan-backed, which is
-            # exactly the population the re-check is defined for.
+            # Pass counts and ``scan_latest_bucket`` so ongoing count-shaped
+            # outages classify open here just as they do on the Anomalies list.
             anomaly_actual_count=latest_anomaly.actual_count,
             anomaly_expected_count=latest_anomaly.expected_count,
             scan_latest_bucket=scan_latest_bucket,
@@ -1192,13 +1093,9 @@ async def get_event_metric_breakdowns(
             series=[],
         )
 
-    # The scan's platform_column belongs in this list even though nobody listed
-    # it: the collector gathers it as a scan-level breakdown on its own
-    # (worker/tasks/metrics/metric_rows.py) and the scan validator REFUSES to
-    # let it appear in metric_breakdown_columns, so without this line the stored
-    # per-platform series and its parity anomalies were unreachable — columns=[]
-    # and a 400 on ?column=<platform>. Appended last so an
-    # explicitly configured column still wins the default selection below.
+    # Include ``config.platform_column`` (collected scan-wide and disallowed in
+    # ``metric_breakdown_columns``) so platform series and parity anomalies are
+    # queryable; appended last so configured columns win default selection.
     platform_columns = [config.platform_column] if config.platform_column else []
     columns = list(
         dict.fromkeys([*(config.metric_breakdown_columns or []), *event_columns, *platform_columns])
@@ -1615,19 +1512,11 @@ async def get_release_regressions(
     scan_config_id: uuid.UUID,
     scope_type: str | None = None,
 ) -> ReleaseRegressionsResponse:
-    """Events that changed in the latest active release, per scope.
+    """Return the stored release regressions of one scan and the verdicts behind them.
 
-    Backed by the ReleaseRegression rows the scan recomputes each run. They
-    describe the current latest release, except during a hand-over: while that
-    release ramps with nothing found they are its predecessor's comparison, and
-    the verdict says so (``handed_over``). ``latest_version`` is the newest
-    active release either way, taken from the verdicts' ``latest_active_version``
-    and never from the rows, so it names the release the By-version chart
-    names. Empty when the scan has no version column.
-
-    ``comparability`` carries the verdict of the same pass, so an empty
-    ``items`` can be read as either "nothing regressed" or "the release cannot
-    be judged yet"; without it the two payloads are identical.
+    During a hand-over (``handed_over``) the rows describe the previous release, but
+    ``latest_version`` still names the newest active one. Empty ``items`` can mean that nothing
+    regressed or that the release cannot be judged yet: ``comparability`` says which.
     """
     project = await resolve_project(session, slug)
     config = await _resolve_scan_config(session, project.id, scan_config_id)
@@ -1668,10 +1557,10 @@ async def get_release_regressions(
         for verdict in verdicts
     ]
     # The verdict knows the release pair even when no row was emitted, which is
-    # exactly the case a suppressed comparison has to name. Its
-    # ``latest_active_version`` comes first: during a hand-over ``version`` is
-    # the predecessor, and naming it latest contradicted the By-version chart.
-    # ``version`` is the fallback for a row written before the column existed.
+    # exactly the case a suppressed comparison has to name. Read
+    # ``latest_active_version`` first: during a hand-over ``version`` is the
+    # predecessor, and naming it latest would contradict the By-version chart.
+    # ``version`` is the fallback when ``latest_active_version`` is NULL.
     judged_versions = {
         latest for v in verdicts if (latest := v.latest_active_version or v.version) is not None
     }
@@ -1749,19 +1638,11 @@ async def get_platform_presence(
     slug: str,
     scan_config_id: uuid.UUID,
 ) -> PlatformPresenceResponse:
-    """Per-event platform presence matrix for a scan's designated platform column.
+    """Build the per-event platform presence matrix for ``config.platform_column``.
 
-    Presence is derived from the generic breakdown rows the metrics worker stores
-    under ``platform_column`` (event-scope, real values only, count > 0): an event
-    is "present" on a platform if it has any such stored row. Empty when the scan
-    has no ``platform_column`` configured.
-
-    Read-only, and DISTINCT on purpose: the breakdown table is keyed per bucket
-    and these rows have no retention outside demo projects, so the undeduplicated
-    select hydrated one row per (event, platform, bucket) since the scan began —
-    cost growing with scan age for an answer that is at most events x platforms.
-    The database folds them now; ``Event.name`` rides along
-    functionally dependent on ``event_id``, so it adds no rows of its own.
+    An event is present on a platform when it has any stored non-"Other" row with ``count > 0``.
+    Keep the ``DISTINCT``: breakdown rows are stored per bucket, so without it the query returns
+    every matching bucket since the scan began. Empty without ``platform_column``.
     """
     project = await resolve_project(session, slug)
     config = await _resolve_scan_config(session, project.id, scan_config_id)
@@ -1816,26 +1697,14 @@ async def _main_branch_event_type_id(
     project_id: uuid.UUID,
     event_type_id: uuid.UUID,
 ) -> uuid.UUID:
-    """The MAIN-branch ``EventType`` a possibly branch-copied type id stands for.
+    """Resolve a possibly branch-copied ``EventType`` id to its main counterpart.
 
-    ``event_metrics`` rows only ever reference main events — a scan never sees a
-    working branch (see ``services/plan/branch_counterparts``) — while the Events
-    page on a branch filters by the branch copy's type, which the deep copy gave
-    a fresh uuid. Filtering the series by that id matched no row at all, so every
-    event-type tab's Dynamics card read "no recent volume" while the sparklines
-    beside it (which read through to the twins) showed traffic.
-
-    Paired on the type NAME, the pairing ``main_counterparts`` already uses.
-    Returns the id unchanged when it is already main's, or when the branch
-    introduced a type main has no copy of: that one genuinely has no metrics.
+    Pairs by name (matching ``main_counterparts``) because ``event_metrics``
+    references main rows only. Returns ``event_type_id`` unchanged if already
+    main, unknown in ``project_id``, or branch-only.
     """
-    # Scoped to THIS project, like every sibling query in this module: the id is
-    # a raw query parameter on ``GET /events-metrics`` and nothing on that route
-    # checks it belongs here. Unscoped, another project's type id resolved to
-    # its name and then to a local twin of the same name, so the caller got a
-    # series for a type they never asked for. Scoped, it falls through the
-    # ``name is None`` branch below and is returned unchanged — which is what
-    # the docstring already promises for a type main has no copy of.
+    # Scope lookup to ``project_id`` so a foreign project's type id cannot
+    # resolve to a local namesake; unknown ids fall through unchanged.
     name = await session.scalar(
         select(EventType.name).where(
             EventType.id == event_type_id,
@@ -1868,19 +1737,11 @@ async def _branch_filtered_metric_event_ids(
     status: list[str] | None,
     tag: str | None,
 ) -> list[uuid.UUID] | None:
-    """Main-twin ids of the WORKING-BRANCH events the filters select, or None on main.
+    """Return main-twin ids for working-branch events matching filters, or ``None`` on main.
 
-    ``event_metrics`` rows only ever reference main events, so the filters used
-    to be evaluated against main's rows — and on a branch an analyst who had
-    re-tagged or re-statused an event there got a chart for a different set of
-    events than the table beside it lists. The filters are
-    evaluated on the branch's own rows instead, and each selected copy reads its
-    metrics through its main twin (``branch_counterparts.main_counterparts``,
-    the pairing every other branch read uses). A copy with no twin was added on
-    the branch and has no metrics yet.
-
-    ``None`` when no branch was named or it IS main: the caller's main-row
-    filters already describe the page there.
+    Evaluates filters on the working branch's own rows (so branch edits to
+    status or tags reflect in the chart) and maps matches to main via
+    ``main_counterparts``.
     """
     if branch_id is None:
         return None
@@ -2000,13 +1861,10 @@ async def _events_week_totals(
     scan_config_id: uuid.UUID,
     week_end: datetime,
 ) -> tuple[int, int]:
-    """``(last 7 days, the 7 before)`` of the Events tab's series, one query.
+    """Return ``(last 7 days, prior 7 days)`` totals ending at ``week_end`` in one query.
 
-    The collapsed Dynamics strip reads "612K in 7d · +4% vs prior week" whatever
-    range the chart is set to, so these sum their own fixed windows ending at the
-    chart's upper bound rather than the chart's points — a 7d chart has no prior
-    week to compare against. Same rows, joins and scan as the series; the newest
-    bucket may still be filling, which only ever understates the current week.
+    Uses fixed 7-day windows independent of the chart range, matching the same
+    scope filters and scan config as the series.
     """
     week_start = week_end - _WEEK
     row = (
@@ -2039,15 +1897,10 @@ async def get_overview_kpi_series(
     *,
     days: int = 14,
 ) -> OverviewKpiSeriesResponse:
-    """Daily NEW-event counts (from Event.created_at) for the Overview
-    'new events' KPI sparkline — the one KPI with genuine history.
+    """Return daily new-event counts on the main branch for the Overview KPI sparkline.
 
-    Restricted to the project's main branch: Event is branch-scoped and a
-    working branch deep-copies every plan entity, so counting by project_id
-    alone multiplied the series by (1 + open branches) and made it sum past the
-    'Active events' stat beside it, which counts the main branch only.
-    Mirrors project_service._get_project_summaries' scoping so
-    the sparkline and the stat describe the same plan.
+    Filters to ``BranchKind.main`` (mirroring ``project_service._get_project_summaries``)
+    so working-branch deep copies do not multiply counts.
     """
     project = await resolve_project(session, slug)
     start_day = (datetime.now(UTC) - timedelta(days=days - 1)).date()
@@ -2084,12 +1937,10 @@ async def get_top_events_by_volume(
     window_hours: int = 48,
     limit: int = 6,
 ) -> list[TopEventResponse]:
-    """Rank a project's events by total volume over a recent window.
+    """Rank the project's top ``limit`` events by volume over the last ``window_hours``.
 
-    Sums EventMetric.count per event (scoped to the project via ScanConfig) and
-    returns the top ``limit`` by volume — the data behind the Overview "Top
-    events by volume" widget, computed server-side so the client need not fetch
-    window metrics for every event just to show a handful.
+    Returns per-event totals alongside the type-level project window total so
+    matched volume is not double-counted.
     """
     project = await resolve_project(session, slug)
     time_from = datetime.now(UTC) - timedelta(hours=window_hours)
@@ -2167,17 +2018,9 @@ async def get_events_window_metrics(
     requested_ids = list(dict.fromkeys(event_ids))
     event_ids = list(dict.fromkeys(twin_id_for.get(event_id, event_id) for event_id in event_ids))
 
-    # Which scan config last reported each requested event, resolved as a
-    # correlated "newest bucket wins" lookup per event.
-    #
-    # This used to SELECT (event_id, scan_config_id, bucket) for every metric row
-    # the project had ever recorded for these events and keep the first row per
-    # event in Python. On a real project that is hundreds of thousands of rows
-    # decoded and thrown away for a 100-id bucket — measured at 5.4 s of the
-    # endpoint's 6.1 s. The correlated form probes
-    # ``ix_event_metric_event_bucket`` once per event (ORDER BY bucket DESC
-    # LIMIT 1) and returns exactly one row per event; it is plain SQL, so it
-    # behaves the same on SQLite as on Postgres.
+    # Resolve each event's newest reporting scan via a correlated ORDER BY
+    # bucket DESC LIMIT 1 subquery using ``ix_event_metric_event_bucket``,
+    # avoiding full-history scans while staying portable across SQLite and Postgres.
     latest_scan_for_event = (
         select(EventMetric.scan_config_id)
         .where(

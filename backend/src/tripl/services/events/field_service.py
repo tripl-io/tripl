@@ -23,16 +23,11 @@ from tripl.services.search.search_service import reindex_project_branch
 
 
 async def _on_main(session: AsyncSession, event_type: EventType) -> bool:
-    """Whether ``event_type`` is a row of the live plan.
+    """Return whether ``event_type`` belongs to the live main branch.
 
-    Read off the row's own branch, not off the caller's ``branch_id``. That
-    argument admits main's own id as well as ``None``, because
-    ``resolve_branch_id`` accepts both. Keying the name-format guard on
-    ``branch_id is None`` let ``?branch=<main id>`` delete a field a scan names
-    events by from the live plan. ``get_branch_id_override``
-    now yields ``None`` for main, which closes the HTTP door. This keeps the
-    guard, which prevents an outage rather than a stale cache, correct however
-    a caller spells main.
+    Reads the row's own ``branch_id`` rather than the caller's argument, because
+    ``resolve_branch_id`` accepts main's UUID as well as ``None``. Keying safety
+    guards on ``branch_id is None`` would bypass them when main is passed by id.
     """
     branch = await session.get(PlanBranch, event_type.branch_id)
     return branch is not None and branch.kind == BranchKind.main.value
@@ -180,30 +175,12 @@ async def _reject_if_a_scan_names_events_by(
     event_type: EventType,
     field_name: str,
 ) -> None:
-    """409 when deleting this field would leave a scan unable to name its events.
+    """Raise 409 if a scan governing this event type names events by ``field_name``.
 
-    The SECOND door to a past outage. Accepting a ``missing_field`` drift
-    is guarded in ``schema_drift_service``; this is the same deletion reached from
-    the plan UI in one click, with the same consequence — ``generate_events``
-    assembles its format arguments only from columns that still have a
-    FieldDefinition, so removing the one ``{action}`` names kills every collection
-    with "the event name format references unknown keys".
-
-    **409, deliberately**, the status the drift door already returns: this is not a
-    malformed request (422) and not a permission problem (403) — the field is in a
-    state that conflicts with the deletion, exactly like the 409 this module
-    already returns for a duplicate field name. Two doors, one status, one message
-    body from ``name_format_conflict_detail``, so an operator meets one rule.
-
-    **No ``force`` escape hatch**, unlike the drift door, for two reasons. The
-    drift override is non-reflexive only because it requires a ``note`` that lands
-    in the drift's audit record; a deleted FieldDefinition leaves no record for a
-    note to land in, so ``force`` here would be the bare click-through the drift
-    door refused to build. And nobody is cornered: an open drift row nags until
-    it is resolved one way or another, whereas a field an operator merely wanted
-    to tidy can stay. The genuine over-fire (a project-wide grouped config that
-    names the column but never scans this event type) still has its release valve
-    on the drift door, which is where the note can be recorded.
+    ``generate_events`` fills format keys only from existing ``FieldDefinition``
+    rows, so the deletion would break collection. Do not add ``force``: in
+    ``schema_drift_service`` its required note is kept on the drift row.
+    A deleted field has no row to keep one.
     """
     blocking = await scan_configs_blocking_field_removal(
         session,
@@ -242,13 +219,9 @@ async def delete_field(
     field = result.scalar_one_or_none()
     if not field:
         raise HTTPException(status_code=404, detail="Field not found")
-    # Main only. A branch is where you PLAN a removal, and deleting a field there
-    # changes no live collection — no scan reads a branch's plan. Guarding it
-    # would make the branch useless for staging "drop the column and rewrite the
-    # scan's name format", which is the repair this guard tells operators to do.
-    # The branch's deletion becomes real when it merges, and the merge has its
-    # own guard (``plan_branch_merge_apply._reject_removals_a_scan_names_events_by``)
-    # — the third door.
+    # Main only: scans do not read working branches, so branches must allow
+    # staging a removal before updating the scan's name format. Merging runs
+    # ``plan_branch_merge_apply._reject_removals_a_scan_names_events_by``.
     if is_main:
         await _reject_if_a_scan_names_events_by(session, event_type=et, field_name=field.name)
     name = field.name

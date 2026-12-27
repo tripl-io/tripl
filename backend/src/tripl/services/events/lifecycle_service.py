@@ -1,9 +1,7 @@
-"""Lifecycle findings and successor adoption, read side (#258).
+"""Read side for lifecycle findings and successor adoption.
 
-The rows are written by the daily sunset watch (``worker.tasks.lifecycle``);
-everything here only reads them. Findings hang on MAIN-branch events (scans only
-see main), so a branch copy reads its main twin's findings the way it reads the
-twin's ``last_seen_at`` (``branch_counterparts``).
+Rows are written by ``worker.tasks.lifecycle`` on main-branch events. A branch
+copy reads its main twin's findings via ``branch_counterparts``.
 """
 
 from __future__ import annotations
@@ -90,7 +88,7 @@ async def list_findings(
 async def _metrics_ids(
     session: AsyncSession, *, project_id: uuid.UUID, events: Sequence[Event]
 ) -> dict[uuid.UUID, uuid.UUID]:
-    """Row id → the id findings are keyed on (its main twin for a branch copy)."""
+    """Map each row id to the id findings are keyed on (its main twin on a branch)."""
     twins = await main_counterparts(session, project_id=project_id, events=events)
     return {ev.id: twins[ev.id].id if ev.id in twins else ev.id for ev in events}
 

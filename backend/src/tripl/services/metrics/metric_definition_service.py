@@ -110,12 +110,7 @@ async def _verify_composition_refs(
     project_id: uuid.UUID,
     data: EventCompositionMetricDefinition,
 ) -> None:
-    """Ensure each event/event_type ref resolves to a row in this project.
-
-    Composition metrics read existing event series, so the numerator and
-    (for ratios) denominator refs must point at events/event types that
-    actually belong to the project.
-    """
+    """Raise 422 if any referenced event or event type is outside ``project_id``."""
     event_ids = {
         ref for ref in (data.numerator_event_id, data.denominator_event_id) if ref is not None
     }
@@ -158,17 +153,11 @@ async def _verify_fact_operand(
     conditions: list[FactCondition],
     role: str,
 ) -> None:
-    """Validate one fact operand against its referenced fact table.
+    """Validate one fact operand against its fact table in ``project_id``.
 
-    The fact table must exist and belong to the metric's project; any
-    ``measure_column`` / ``distinct_column`` and every structured condition
-    column must be one of the fact table's introspected column names; EVERY name
-    in ``row_filters`` must be the NAME of one of the fact table's stored row
-    filters (never a raw SQL fragment). ``filter_sql`` is a free-text fragment
-    guarded at the schema boundary (same trust model as the named fragments), so
-    it needs no DB-backed check here.
-    Identifier-shape and per-aggregation requirements were already enforced at
-    the schema boundary.
+    The table and every named column must exist, and conditions must fit their column
+    types. Each ``row_filters`` entry must name a stored filter. ``filter_sql`` is not
+    checked here: the schema validates it.
     """
     fact_table = await session.get(FactTable, fact_table_id)
     if fact_table is None or fact_table.project_id != project_id:
@@ -224,9 +213,8 @@ async def _verify_fact_operand(
 def _condition_values(condition: FactCondition) -> list[object]:
     """Return the scalar values the worker will compile for one condition.
 
-    ``IN`` / ``NOT IN`` historically accepted either a JSON list or a
-    comma-separated string. Preserve that compatibility at save time so the
-    service validates the exact values the collector would later compile.
+    ``IN`` and ``NOT IN`` accept either a JSON list or a comma-separated string,
+    so validate the exact values the collector will compile.
     """
     value = condition.value
     if condition.operator not in {"in", "not_in"}:
@@ -266,13 +254,11 @@ def _validate_fact_condition_type(
     column_type: str,
     role: str,
 ) -> None:
-    """Reject condition/operator mismatches before a metric reaches the worker.
+    """Reject condition operator/value mismatches against normalized column types.
 
-    Fact-table introspection normalises scalar types to ``number``, ``string``,
-    ``bool`` and ``timestamp``. Unknown legacy types retain the collector's
-    permissive scalar behavior; known types get the same value semantics used by
-    the worker plus an operator allowlist that prevents pattern matching numbers
-    or truth tests on non-booleans.
+    Operators are checked for ``number``, ``string``, ``bool`` and ``timestamp``
+    columns. Values are checked only for ``number`` and ``bool``. Unknown legacy
+    types accept any operator and scalar value.
     """
     normalized_type = column_type.strip().lower()
     operator = condition.operator
@@ -365,23 +351,11 @@ async def _verify_fact_breakdown_columns(
     app_version_column: str | None,
     platform_column: str | None,
 ) -> None:
-    """Check a fact metric's breakdown dimensions against its fact table.
+    """Validate fact breakdown dimensions against the fact table's stored columns.
 
-    :func:`_verify_fact_operand` has always checked the measure, distinct and
-    condition columns; the three dimension columns were checked by nobody, even
-    though the collector groups by exactly them. ``app_version_column`` and
-    ``platform_column`` are free-text inputs in the form (``ColumnSuggestInput``,
-    not a picker), so 'platform' where the table has 'platform_name' saved with a
-    201 and then failed on every tick — and it failed the WHOLE metric, not just that dimension: the
-    assembly loop re-raises a breakdown scan's error before writing anything, so
-    even the top line went uncollected and the catalog said "Scan failed due to
-    an internal error.".
-
-    ``fact_table_id`` is the NUMERATOR's table for a ratio, which is the only
-    table a ratio with breakdowns may use — ``_reject_cross_table_ratio_breakdowns``
-    has already refused the cross-table case by the time this runs. ``None``
-    means there is no table to check against (a shape the schema does not allow
-    to reach collection), so there is nothing to say.
+    Rejects unknown ``breakdown_columns``, ``app_version_column``, or
+    ``platform_column`` at save time so bad dimensions cannot fail collection.
+    ``fact_table_id`` is the single or ratio-numerator table.
     """
     dimensions: list[tuple[str, str]] = [
         ("breakdown column", column) for column in (breakdown_columns or [])
@@ -438,15 +412,11 @@ _DIMENSION_UPDATE_FIELDS = frozenset({"breakdown_columns", "app_version_column",
 async def _verify_persisted_fact_breakdown_columns(
     session: AsyncSession, metric: MetricDefinition
 ) -> None:
-    """Re-check breakdown dimensions on a dimension PATCH that carries no ``definition``.
+    """Re-check breakdown dimensions on a dimension-only PATCH without ``definition``.
 
-    A dimension-only edit — the user adds a breakdown column and changes nothing
-    else — never reaches ``_apply_definition_update``, so without this the same
-    unknown column slipped in through the one request shape most likely to carry
-    it. Validated against the fact table's STORED ``columns`` snapshot, which the
-    collector does not use (it introspects the warehouse live), so the two can
-    disagree — hence the caller only runs this when the request itself touched a
-    dimension field.
+    Validates against the fact table's stored ``columns`` snapshot (which can
+    lag live warehouse introspection), so callers run this only when the PATCH
+    actually modified a dimension field.
     """
     kind = metric.kind if isinstance(metric.kind, MetricKind) else MetricKind(metric.kind)
     if kind is not MetricKind.fact:
@@ -577,16 +547,11 @@ async def _verify_fact_metric(
 
 
 def _metric_search_clause(search: str | None) -> ColumnElement[bool] | None:
-    """The ONE catalog free-text clause, shared by the list and the active KPI.
+    """Shared free-text filter for ``list_metric_definitions`` and active KPI counts.
 
-    Both queries MUST select the same population or the KPI strip contradicts the
-    table it sits above: the active count used to match name/display_name only,
-    against a stripped term, while the list also matched ``description`` against
-    the raw one. A term appearing only in descriptions listed rows and counted
-    zero active, and a trailing space moved the two counts apart the other way.
-
-    A blank or whitespace-only term filters nothing, rather than turning into a
-    ``%%`` pattern that matches every row with a non-NULL column.
+    Matches stripped ``search`` across ``name``, ``display_name``, and
+    ``description`` so the table and the KPI strip search the same fields.
+    Returns ``None`` for blank terms.
     """
     term = (search or "").strip()
     if not term:
@@ -605,17 +570,11 @@ async def count_active_metric_definitions(
     kind: MetricKind | None = None,
     search: str | None = None,
 ) -> int:
-    """How many metrics in this project are active, server-side.
+    """Count active metrics across the project for the catalog KPI strip.
 
-    The catalog KPI strip pairs it with the server-side total. "Active" used to
-    be counted off the LOADED page, so past the page limit the two stats sat on
-    different bases and the strip contradicted itself.
-
-    Deliberately ignores the ``status`` filter — the stat answers "how many of my
-    metrics are active", which must not change when you filter the list BY
-    status — while honouring kind/search through the SAME
-    :func:`_metric_search_clause` the list uses, so it counts the population on
-    screen rather than a narrower one.
+    Applies the list's ``kind`` and ``search`` filters. Takes no ``status`` filter
+    because filtering the list by status must not change the number of active metrics.
+    The list's ``reviewed``, owner and fact-table filters are not applied here.
     """
     project_id = await resolve_project_id(session, slug)
     query = select(func.count(MetricDefinition.id)).where(
@@ -692,12 +651,8 @@ async def list_metric_definitions(
     if owner_id is not None:
         query = query.where(MetricDefinition.owner_id == owner_id)
         count_query = count_query.where(MetricDefinition.owner_id == owner_id)
-    # "Used by" on the fact tables list opens the catalog narrowed to the
-    # metrics that read one table (F7). A ratio's denominator table lives only
-    # in ``config`` JSON, so the reader set is decided the way the list's own
-    # ``metric_count`` decides it — ``metric_fact_table_ids`` over the
-    # project's fact metrics — and then narrows both queries by id, so the
-    # count and the Used-by number always agree.
+    # Filter via ``metric_fact_table_ids`` so cross-table ratio denominators
+    # stored in ``config`` JSON match the fact-table list's ``metric_count``.
     if fact_table_id is not None:
         reader_ids = await _fact_table_reader_ids(session, project_id, fact_table_id)
         query = query.where(MetricDefinition.id.in_(reader_ids))
@@ -728,13 +683,10 @@ async def _load_latest_values(
     session: AsyncSession,
     grids: Mapping[uuid.UUID, MetricGrid],
 ) -> dict[uuid.UUID, tuple[datetime, float, list[float]]]:
-    """One batched, row-bounded query for the latest value + trailing spark.
+    """Load latest value, latest bucket, and trailing sparkline in one query.
 
-    Each metric is reduced as its drilldown series is: SUM per bucket over its
-    grid population (:func:`tripl.metric_grid.grid_population_filter`). A window
-    function then trims each metric to its trailing ``_SPARK_POINTS`` buckets
-    inside the database, so the transferred result set is bounded at
-    ``len(grids) * _SPARK_POINTS``.
+    Sums per bucket over each metric's :func:`tripl.metric_grid.grid_population_filter`
+    and uses ``row_number()`` to cap rows at ``len(grids) * _SPARK_POINTS``.
     """
     if not grids:
         return {}
@@ -800,12 +752,10 @@ async def _build_list_enrichment(
     *,
     recent_window: timedelta | None = None,
 ) -> dict[uuid.UUID, _MetricListEnrichment]:
-    """Latest value, sparkline and open signal for one page of listed metrics.
+    """Build latest value, sparkline, and open signal for one page in three queries.
 
-    Takes the listed ROWS rather than their ids because the signal half is gated
-    on ``status`` and ``anomaly_detection_enabled``, which the caller already
-    holds — reading them off the rows keeps the enrichment at its three batched
-    queries.
+    Takes ORM rows so ``is_metric_monitored`` checks ``status`` and
+    ``anomaly_detection_enabled`` without extra queries.
     """
     metric_ids = [metric.id for metric in metrics]
     # Each metric is read and scored on its OWN grid. Resolved HERE rather than
@@ -819,12 +769,8 @@ async def _build_list_enrichment(
         else {}
     )
     latest_values = await _load_latest_values(session, grids)
-    # "Not monitored" is not monitored on EVERY surface. A metric stops being
-    # scored either by its own detection switch or by leaving ``active``
-    # (``tripl.metric_monitoring``), and both leave the already-stored rows in
-    # place, so a row here reporting an open signal off those leftovers made the
-    # metrics list disagree with the Anomalies page and the badge the moment the
-    # metric was archived or switched off.
+    # Gate open signals on ``is_metric_monitored`` (active + detection enabled)
+    # so archived or disabled metrics with historical anomalies report none.
     latest_anomalies = await latest_metric_anomalies(
         session,
         [metric.id for metric in metrics if is_metric_monitored(metric)],
@@ -938,16 +884,9 @@ def _collection_schedule(
 ) -> tuple[datetime | None, bool]:
     """Return ``(next_collection_at, collection_due)`` using scheduler semantics.
 
-    Only active fact/sql metrics with an interval have a predictable schedule.
-    With no collected bucket, or with a bucket older than the latest complete
-    interval, the metric is due now and ``next_collection_at`` is ``now``. When
-    the latest complete bucket is present, the next dispatch becomes due at the
-    next interval boundary. The scheduler checks every five minutes, so the value
-    is the earliest due boundary rather than a promise of second-exact execution.
-
-    A metric in the error state is held back by the dispatcher's cooldown first,
-    whatever its watermark says — see the call below, which asks the scheduler
-    rather than reproducing its rule.
+    Applies to active ``fact``/``sql`` metrics with an interval. Checks error
+    cooldown first, then compares ``collection_progress_to`` against the bucket
+    boundary (earliest due boundary; scheduler polls every 5 minutes).
     """
     status = (
         metric.status if isinstance(metric.status, MetricStatus) else MetricStatus(metric.status)
@@ -1004,14 +943,10 @@ async def get_metric_definition_enriched(
 
 
 def _dialect_lint_targets(values: Mapping[str, object]) -> list[tuple[str | None, str, str, str]]:
-    """The dialect-specific SQL a definition carries, keyed by where it runs.
+    """Extract ``(role, source_kind, source_id, sql)`` dialect-lint targets.
 
-    Each entry is ``(role, source kind, source id, sql)``: a ``sql`` metric's
-    SELECT runs on its data source; a ``fact`` operand's free-text ``filter_sql``
-    runs on its fact table's data source. ``values`` is ``to_definition_values()``
-    output (or the raw persisted columns); keying on the source as well as the
-    text means pointing unchanged SQL at a warehouse of another dialect counts as
-    a change.
+    Includes ``sql`` metric queries and ``fact`` operand ``filter_sql`` strings.
+    Keying by source ensures moving unchanged SQL to another dialect is linted.
     """
     normalised = _normalise_definition_value(dict(values))
     if not isinstance(normalised, dict):
@@ -1069,17 +1004,11 @@ async def _reject_dialect_mismatches(
     *,
     previous: Mapping[str, object] | None = None,
 ) -> None:
-    """Refuse a save whose SQL cannot run on the warehouse it targets (422).
+    """Raise 422 if new or changed SQL fails ``lint_dialect_sql`` for its dialect.
 
-    Runs :func:`lint_dialect_sql` — the check the metric preview reports — on the
-    SQL-bearing fields of a created or updated ``sql`` / ``fact`` definition,
-    with the preview's own message. Only NEW SQL is linted:
-    a target that is also in ``previous`` (the stored definition) is skipped, so
-    a rename, a recolour or a form resending the unchanged definition of a metric
-    stored before this check existed still saves.
-
-    Call it AFTER the existence checks: they are what makes the data source and
-    fact table ids safe to resolve here.
+    Skips targets unchanged from ``previous`` so legacy metrics stay editable. Call it
+    after the existence checks: ``_lint_target_dialect`` loads by id with no project
+    filter, so only those checks keep another project's source out.
     """
     already_stored = set(_dialect_lint_targets(previous)) if previous is not None else set()
     for target in _dialect_lint_targets(values):
@@ -1097,12 +1026,10 @@ async def _reject_dialect_mismatches(
 
 
 async def _next_metric_order(session: AsyncSession, project_id: uuid.UUID) -> int:
-    """One past the project's highest catalog order — the append position.
+    """Return one past the project's highest ``order``, the append position.
 
-    Mirrors ``fact_table_service``'s ``_next_order``. Without it every metric
-    created from the form landed on the schema default 0, and a catalog of ties
-    cannot be reordered at all: the drag handle permutes positions that are all
-    the same value.
+    If new metrics all got order 0, the newest-first tie-break would list them
+    above older metrics with the same order.
     """
     highest = await session.scalar(
         select(func.max(MetricDefinition.order)).where(MetricDefinition.project_id == project_id)
@@ -1139,9 +1066,7 @@ async def create_metric_definition(
 
     create_values = data.to_create_values()
     if not create_values.get("order"):
-        # Omitted (None) or 0 — what older clients still send —
-        # means "no position asked for" → append. An explicit non-zero order is
-        # still honoured verbatim.
+        # Older clients send 0 when no position was picked, so 0 means append, like None.
         create_values["order"] = await _next_metric_order(session, project_id)
 
     metric = MetricDefinition(project_id=project_id, **create_values)
@@ -1154,12 +1079,10 @@ async def create_metric_definition(
 
 
 async def _delete_metric_scope_anomalies(session: AsyncSession, metric_id: uuid.UUID) -> None:
-    """Delete the catalog-scope anomalies one metric owns.
+    """Delete ``MetricAnomaly`` rows for ``metric_id`` (``scope_type='metric'``).
 
-    ``MetricAnomaly`` carries no ``metric_definition_id`` FK: a metric's own
-    anomalies are addressed by ``scope_type='metric'`` + ``scope_ref``, with a
-    NULL ``scan_config_id``. Nothing in the database reaches them, so every
-    caller that drops a metric's history has to delete them explicitly.
+    ``MetricAnomaly`` has no FK to ``MetricDefinition``, so callers dropping a
+    metric or its history must delete these rows explicitly.
     """
     await session.execute(
         sql_delete(MetricAnomaly).where(
@@ -1170,33 +1093,11 @@ async def _delete_metric_scope_anomalies(session: AsyncSession, metric_id: uuid.
 
 
 async def _clear_collected_metric_data(session: AsyncSession, metric: MetricDefinition) -> None:
-    """Delete the values/breakdowns/anomalies a metric owns, on a KIND change.
+    """Delete collected values, breakdowns, and anomalies, and reset collection state.
 
-    A metric's previously collected series was produced under the OLD kind's
-    definition; the new kind computes an incompatible series, so the chart must
-    not mix them. This clears every row keyed to this metric:
-
-    * ``MetricValue`` — collected per-bucket values (``metric_definition_id``);
-    * ``MetricValueBreakdown`` — per-dimension slices (``metric_definition_id``);
-    * ``MetricAnomaly`` — the metric's catalog-scope anomalies
-      (``scope_type='metric'``, ``scope_ref=str(metric_id)``; these carry a NULL
-      ``scan_config_id`` and are not FK-linked, so they are not CASCADE-deleted).
-
-    Catalog metrics never write ``MetricBreakdownAnomaly`` rows (that table is
-    event-scope only and requires a ``scan_config_id``), so there is nothing to
-    clear there. The inline collection-status columns are reset so the catalog
-    row stops advertising a now-stale last-collected timestamp/state.
-
-    This is called for any material definition change, including same-kind config
-    edits; presentation-only updates with an identical definition keep history.
-    A material change is refused while the metric carries a live ``running``
-    marker (see :func:`_reject_definition_change_during_collection`), and
-    :func:`update_metric_definition` takes the dispatcher's advisory lock so a
-    scheduler tick cannot stamp that marker between the check and the deletes below.
-    One window stays open and is meant to: a ``running`` marker older than
-    ``STALE_ACTIVE_SCAN_JOB_TIMEOUT`` reads as dead, so if the worker that left
-    it is somehow still alive, this clear does race it — the same trade the
-    scheduler makes to keep a crashed run from wedging a metric forever.
+    A kept ``last_collection_window_to`` would stop the next run from backfilling the new
+    series. The caller holds the dispatcher lock and has checked that no collection runs.
+    A worker alive past ``STALE_ACTIVE_SCAN_JOB_TIMEOUT`` can still race this delete.
     """
     metric_id = metric.id
     await session.execute(
@@ -1231,20 +1132,11 @@ def _normalise_definition_value(value: object) -> object:
 
 
 async def _reject_definition_change_during_collection(session: AsyncSession) -> None:
-    """Refuse a MATERIAL definition change while a collection is in flight.
+    """Roll back pending edits and raise 409 for a definition change during collection.
 
-    The running worker read the old definition into locals before this request
-    arrived and keeps deleting/upserting its remaining chunks from them, then
-    stamps success and a watermark. Clearing the series underneath it therefore
-    leaves old-definition buckets inside the new series — as much as a whole
-    manual window — which no later scheduled run recomputes, because the
-    watermark the worker stamps says that ground is already covered. Resetting
-    ``last_collection_status`` to NULL also drops the one-active-job guard, so
-    the scheduler may dispatch a second run alongside the first.
-
-    Rejected rather than queued: the user can save again when the run finishes,
-    and a ``running`` marker left by a crashed worker ages out of the guard by
-    itself.
+    The running worker keeps writing buckets of the old definition, and its watermark
+    stops later scheduled runs from recomputing them. Clearing the series would also
+    erase the ``running`` marker, so the scheduler could start a second run beside it.
     """
     # Nothing has been committed yet: roll back so the rejected request cannot
     # leave a half-applied presentation edit pending in the session.
@@ -1274,12 +1166,10 @@ def _persisted_definition_columns(metric: MetricDefinition) -> dict[str, object]
 
 
 def _stored_definition_values(metric: MetricDefinition) -> dict[str, object] | None:
-    """The row's persisted definition, re-read through its own Pydantic model.
+    """Re-parse the row's persisted definition through its Pydantic model.
 
-    Returns the same shape an incoming ``definition`` block produces, so the two
-    can be compared on MEANING rather than on stored key sets. ``None`` means the
-    row is not parseable by today's schema (a corrupt or long-superseded config);
-    the caller then falls back to the raw columns.
+    Produces the same normalized shape as incoming definitions for semantic
+    comparison; returns ``None`` if unparseable so callers fall back to raw columns.
     """
     kind = metric.kind if isinstance(metric.kind, MetricKind) else MetricKind(metric.kind)
     config = dict(metric.config) if isinstance(metric.config, Mapping) else {}
@@ -1338,19 +1228,11 @@ def _stored_definition_values(metric: MetricDefinition) -> dict[str, object] | N
 
 
 def _definition_values_changed(metric: MetricDefinition, new_values: dict[str, object]) -> bool:
-    """Whether ``new_values`` MEANS something other than what is already stored.
+    """Return whether ``new_values`` differs semantically from the stored definition.
 
-    Both sides are compared as ``to_definition_values()`` output, not as raw
-    columns: that call fills in every config key the schema defines TODAY, while
-    a row written before a key existed simply has no such key. Comparing the raw
-    dicts counted the newly defaulted key as a change, so editing only the
-    description of a legacy metric — the form always resends the unchanged
-    definition — wiped its entire collected history, and the next defaulted
-    config key added would do it to every metric in the catalog.
-
-    A row today's schema cannot parse falls back to the raw columns. That answer
-    is conservative (it can over-report a change, never miss one), and it keeps
-    an unparseable stored definition from 500ing the edit that would replace it.
+    Compares ``to_definition_values()`` output so newly defaulted schema keys do
+    not wipe legacy history on presentation edits. Falls back conservatively to
+    raw columns if the stored definition cannot be parsed.
     """
     current_values = _stored_definition_values(metric) or _persisted_definition_columns(metric)
     return _normalise_definition_value(current_values) != _normalise_definition_value(new_values)
@@ -1363,14 +1245,10 @@ async def _apply_definition_update(
     *,
     collection_running: bool,
 ) -> None:
-    """Re-validate a kind/config ``definition`` like creation and apply it.
+    """Validate and apply a ``definition`` update, clearing data if it changed.
 
-    Runs the SAME DB-backed existence checks creation runs (data source / fact
-    table+columns+filters / event refs), then overwrites the metric's identity and
-    config columns from ``to_definition_values()``. If the definition changed
-    materially, the metric's previously collected data is cleared (see
-    :func:`_clear_collected_metric_data`) — unless a collection is in flight, in
-    which case the change is refused with 409 rather than raced.
+    Runs the same DB existence and dialect checks as creation. Raises 409 if
+    the definition changed materially while ``collection_running`` is true.
     """
     project_id = metric.project_id
     if isinstance(definition, SqlMetricDefinition):
@@ -1436,14 +1314,9 @@ async def update_metric_definition(
             session, metric, data.definition, collection_running=collection_running
         )
     elif update_data.keys() & _DIMENSION_UPDATE_FIELDS:
-        # Only when the request actually TOUCHED a dimension. These two re-check
-        # the metric's stored dimensions, and a legacy row can fail them on data
-        # nobody sent: the fact table's ``columns`` snapshot may be empty (it is
-        # only filled by a preview) or may name a column the warehouse has since
-        # renamed. Running them on every definition-less PATCH turned that into a
-        # 422 on ``{"status": "archived"}`` — the metric could not be archived,
-        # recoloured or renamed until the caller repaired a dimension it had not
-        # asked to change.
+        # Re-check stored dimensions only when a dimension field changed so
+        # legacy metrics with stale or empty fact-table column snapshots can
+        # still be archived or renamed.
         _verify_persisted_ratio_breakdown_compatibility(metric)
         await _verify_persisted_fact_breakdown_columns(session, metric)
     await session.commit()
@@ -1453,15 +1326,10 @@ async def update_metric_definition(
 
 
 async def delete_metric_definition(session: AsyncSession, slug: str, metric_id: uuid.UUID) -> str:
-    """Delete a metric definition and everything it owns. Returns its name.
+    """Delete a metric definition, its anomalies, and alert-rule refs; return name.
 
-    ``MetricValue`` / ``MetricValueBreakdown`` go with it through their FK
-    cascade; its catalog-scope anomalies do not (see
-    :func:`_delete_metric_scope_anomalies`). Every other anomaly purge — the
-    detector's project sweep, the detection reset, the per-scope delete — finds
-    rows through the ids of metrics that STILL EXIST, so anomalies left behind
-    here were unreachable forever and grew without a surface that could show
-    them.
+    ``MetricValue`` and ``MetricValueBreakdown`` cascade via FK, while
+    ``MetricAnomaly`` rows have no FK and are deleted explicitly here.
     """
     metric = await get_metric_definition(session, slug, metric_id)
     project_id = metric.project_id
@@ -1516,19 +1384,11 @@ async def _fact_collection_group(
     session: AsyncSession,
     clicked: MetricDefinition,
 ) -> list[MetricDefinition]:
-    """Clicked metric plus the active fact-metric closure of its fact tables.
+    """Return ``clicked`` plus the active fact metrics reachable through shared fact tables.
 
-    A ratio connects two fact tables. Once such a metric is selected, collecting
-    it necessarily refreshes both sources, so every active metric using the newly
-    reached table is included too: sharing a scan they would each have run anyway
-    is the whole point of the batch.
-
-    That closure is transitive, so chained ratios can walk from one clicked metric
-    to most of a project. Expansion is therefore breadth-first from the clicked
-    metric's own fact tables and stops at ``MAX_MANUAL_COLLECT_GROUP``, keeping
-    the nearest metrics — the ones that actually share the clicked metric's scans.
-    Metrics left out are not stranded: they keep their own watermark, so the
-    scheduler collects them, and their backlog, on their next tick.
+    A ratio metric can link two tables, so the group is transitive. Expansion is
+    breadth-first and stops at ``MAX_MANUAL_COLLECT_GROUP``, which keeps the nearest
+    metrics. Metrics left out keep their watermarks and are collected by the scheduler.
     """
     active = list(
         (
@@ -1585,27 +1445,11 @@ async def effective_manual_window(
     definitions: Sequence[MetricDefinition],
     interval_code: str,
 ) -> tuple[datetime, datetime]:
-    """The window a "collect now" click will ACTUALLY scan for these metrics.
+    """Compute the widened scan window for ``definitions`` on ``interval_code``.
 
-    The async twin of ``metric_collect._effective_value_window(manual_backfill=True)``
-    followed by the covering ``min`` ``metric_collect._run_fact_interval_group``
-    takes across its group. A manual window only ever WIDENS: it is applied to
-    every metric the click sweeps in, so a metric lagging further back than the
-    bounded manual window keeps its backlog rather than having
-    ``_stamp_metric_success`` advance its watermark past buckets nobody queried.
-
-    Two surfaces disclose that window — ``MetricCollectNowResponse`` and
-    ``GET /metrics/{id}/generated-sql`` — and both used to report the bare
-    ``compute_manual_collect_window``, which understates it. A fresh ``1w`` metric
-    is the clearest case: the manual window is capped at 28 days while the resume
-    fallback reaches 30 buckets, i.e. 210 days, and the worker scans the 210. For
-    ``1d`` and ``1h`` on a fresh metric the two rules coincide, which is why
-    nothing caught this.
-
-    STALENESS, inherent and worth stating: this reads the resume point at
-    DISCLOSURE time and the worker reads it at EXECUTION time, so a scheduler tick
-    in between can still move it by an interval or two. That residual is not the
-    same thing as the structural 28-vs-210 gap this closes.
+    Async twin of ``_effective_value_window(manual_backfill=True)``: widens
+    ``compute_manual_collect_window`` to each metric's resume point (two-bucket
+    overlap or ``DEFAULT_COLLECTION_BUCKETS``). A scheduler tick before the worker runs can move it.
     """
     manual_from, manual_to = compute_manual_collect_window(interval_code)
     if not definitions:
@@ -1662,24 +1506,11 @@ async def _reported_manual_window(
     collection_group: Sequence[MetricDefinition],
     dispatched: tuple[datetime, datetime],
 ) -> tuple[datetime, datetime]:
-    """What ``collect now`` should REPORT, given what the worker will do with it.
+    """Compute the effective scan window reported by ``collect now``.
 
-    The two kinds are dispatched to different tasks and the tasks treat the window
-    differently, so the reported answer cannot be derived from ``dispatched`` alone:
-
-    * ``sql`` goes to ``collect_metric_definitions`` with ``manual_backfill=True``,
-      which uses the dispatched window as a FLOOR for that one metric.
-    * ``fact`` goes to ``collect_fact_metrics_batch`` with
-      ``manual_backfill_all=True``, and ``_run_fact_metrics_batch`` then ignores
-      the dispatched window entirely: it recomputes
-      ``compute_manual_collect_window(interval_code)`` per interval group, so a 1d
-      dependent swept in by a clicked 1h metric is scanned on the 1d grid, not the
-      1h one. The honest report is therefore the union across interval groups.
-
-    What is DISPATCHED is deliberately unchanged. The widening rule stays the
-    worker's, read at execution time against the resume point that is current
-    then; if this handler pre-widened the dispatched window as well, the authority
-    for the rule would have quietly moved into the API.
+    Widens ``sql`` to its resume point and unions per-interval windows for
+    ``fact`` (``_run_fact_metrics_batch`` recomputes per interval group and
+    ignores dispatched bounds). Leaves dispatched args unchanged.
     """
     if kind is not MetricKind.fact:
         return await effective_manual_window(
@@ -1704,13 +1535,10 @@ async def _reported_manual_window(
 
 
 async def _try_acquire_metric_dispatch_transaction_lock(session: AsyncSession) -> bool:
-    """Try to serialize manual dispatch with the catalog scheduler on Postgres.
+    """Acquire the Postgres transaction advisory lock shared with the scheduler.
 
-    The scheduler holds the session-level advisory lock with the same key. A
-    transaction-scoped lock participates in the same Postgres advisory-lock
-    namespace, but is automatically released by the commit that atomically
-    persists every dependency-group member as ``running``. SQLite has no
-    advisory locks and remains a no-op for API tests.
+    Uses ``METRIC_DEFINITION_DISPATCH_ADVISORY_LOCK_KEY`` and releases on
+    commit or rollback. Returns ``True`` on SQLite (no advisory locks).
     """
     bind = session.get_bind()
     if bind.dialect.name != "postgresql":
@@ -1726,18 +1554,11 @@ async def _try_acquire_metric_dispatch_transaction_lock(session: AsyncSession) -
 async def trigger_metric_collection(
     session: AsyncSession, slug: str, metric_id: uuid.UUID
 ) -> MetricCollectNowResponse:
-    """Dispatch an immediate collection backfilling a recent window.
+    """Mark a metric ``running`` under the dispatcher lock, then enqueue its collection.
 
-    Used by ``POST /projects/{slug}/metrics/{metric_id}/collect`` so a newly
-    created metric shows a chart without waiting for the scheduler. The warehouse
-    query runs in the worker, never in this request handler. A fact click
-    expands to the active metric closure of every operand fact table, then one
-    batch shares compatible source scans; different interval grids receive their
-    own bounded manual window. ``event_composition`` has no interval, so it gets
-    no window: it resumes from its own last stored bucket on each source grid
-    (with the usual two-bucket overlap), capped to a bounded backfill on a grid it
-    has never stored a value for. Collection is idempotent (window-delete then
-    upsert), so re-triggering never duplicates rows.
+    A ``fact`` click marks its whole ``_fact_collection_group``. Committing the markers releases
+    the lock, so only they stop a second dispatch during the enqueue. ``event_composition`` has
+    no interval and resumes per source grid. Collection deletes its window, then upserts.
     """
     # This MUST precede every ORM read in the manual dispatch transaction. The
     # scheduler uses the same advisory-lock key, closing the read/check/write
@@ -1810,14 +1631,9 @@ async def trigger_metric_collection(
         )
     except Exception as exc:  # enqueue failed, etc.
         for definition in collection_group:
-            # Through the model's own setter, never by assigning the two columns
-            # here: ``mark_collection_error`` also stamps
-            # ``last_collection_failed_at``, and the dispatcher's post-error
-            # backoff reads ``last_collection_failed_at or updated_at``. Writing
-            # the status alone put the whole group — up to a fact metric's entire
-            # active closure — into the error state measuring its cooldown from
-            # an unrelated older failure, or from ``updated_at`` when the metric
-            # had never failed, i.e. from no cooldown at all.
+            # Use ``mark_collection_error`` so ``last_collection_failed_at`` is
+            # stamped for dispatcher backoff instead of reusing an older failure
+            # or ``updated_at``.
             definition.mark_collection_error("Failed to dispatch collection task to worker")
         await session.commit()
         raise HTTPException(
@@ -1880,26 +1696,11 @@ async def _write_catalog_order(
     project_id: uuid.UUID,
     requested: Sequence[MetricDefinition],
 ) -> None:
-    """Place ``requested`` in the order given and renumber the catalog densely.
+    """Write ``requested`` into their existing catalog slots and renumber ``0..n-1``.
 
-    The POSITIONS ``requested`` already occupies in the project's catalog ordering
-    are the positions it is written back into, so a request covering only part of
-    the catalog — a filtered or paginated view — permutes its own rows and leaves
-    every metric that was not in it exactly where it sat, before and after the
-    same neighbours. Everything is then numbered 0..n-1.
-
-    Renumbering the WHOLE project rather than just the sent rows is what makes
-    the write land and keeps it landed. Metrics that share an order — which,
-    before ``_next_metric_order``, was ALL of them — describe a permutation of
-    equal values, so permuting the values found was silently a no-op and every
-    drag sprang back on the next refetch. Forcing only the sent
-    rows apart instead would have written one of them onto a value some unsent
-    metric already holds, re-creating the tie a slot down; a dense pass over the
-    project cannot, because no two positions are equal.
-
-    Ordered by the same key ``list_metric_definitions`` and ``move_metric_
-    definition`` read (``order``, then newest first, then id): the catalog the
-    user is looking at is the catalog being renumbered.
+    Uses ``(order, created_at desc, id)`` ordering so unlisted rows stay in
+    place, breaks tied orders densely across the project, and updates only rows
+    whose order changed to avoid bumping ``updated_at``.
     """
     result = await session.execute(
         select(MetricDefinition)
@@ -1994,10 +1795,8 @@ async def move_metric_definition(
     if target_index < 0 or target_index >= len(ordered):
         return metric
 
-    # Swap the two POSITIONS and let the catalog be renumbered from the result,
-    # rather than swapping the two order values: neighbours sharing an order value
-    # (the normal state of a catalog whose metrics were all created at 0) swap to
-    # exactly what they had, so the move never moved anything.
+    # Swap the two positions and renumber the catalog from the result. Swapping the
+    # order values would do nothing for neighbours that share the same value.
     ordered[current_index], ordered[target_index] = (
         ordered[target_index],
         ordered[current_index],
