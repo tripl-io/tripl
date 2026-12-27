@@ -135,11 +135,10 @@ async def revoke_api_key(
 
 
 def _sso_org_of_session(request: Request) -> uuid.UUID | None:
-    """The request's organization when this session signed in through its SSO (F20).
+    """Return the bound org id if this session signed in through its SSO.
 
-    In an organization that requires SSO, a key minted from any other session
-    would be refused at every use, so none is minted
-    (``extensions.api_key_mint_gate``).
+    When an organization requires SSO, minting a key from a non-SSO session is
+    refused by ``extensions.api_key_mint_gate`` because it would fail on use.
     """
     org_id = require_org_id()
     if (

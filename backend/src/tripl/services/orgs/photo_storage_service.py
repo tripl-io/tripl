@@ -1,22 +1,13 @@
-"""Where an organization's photos go, what it may upload, and how a blob is found
-again (F20 PR11).
+"""Organization photo policies, immutable storage versions, and blob drivers.
 
-* :class:`PhotoPolicy` — one organization's effective photo settings: the
-  storage new uploads are written to, the ``orgs/{id}/`` key prefix, the size
-  cap and the content-type allow-list. Resolved org override -> operator by
-  ``app_settings_service`` (the storage group rules live in
-  ``org_settings_merge``). The operator half is the process's
-  startup-applied ``settings``, as it always was; an organization's own
-  values are read per request, with the size capped by the operator's (the
-  request-body ceiling ``BodyLimitMiddleware`` enforces before any
-  organization is known) and the allow-list narrowed to the operator's.
-* :func:`ensure_config_row` — the immutable ``photo_storage_configs`` version a
-  blob written with an organization's own storage points at.
-* :func:`driver_for_blob` / :func:`driver_for_blob_sync` — the driver that can
-  reach a stored blob: the operator's store its ``storage_backend`` names, or
-  the organization storage version it was written with. Never the current
-  setting: a bucket change must not send reads of older photos to the new
-  bucket, where their keys name nothing.
+- :class:`PhotoPolicy` resolves effective upload target, ``orgs/{id}/`` key
+  prefix, size cap (never above the operator's, which ``BodyLimitMiddleware``
+  enforces) and narrowed MIME allow-list.
+- :func:`ensure_config_row` persists an immutable ``photo_storage_configs``
+  version for org-owned storage.
+- :func:`driver_for_blob` and :func:`driver_for_blob_sync` open the store a
+  blob was written with (never the current setting) so bucket changes do not
+  break older reads.
 """
 
 from __future__ import annotations
@@ -51,7 +42,7 @@ logger = logging.getLogger(__name__)
 
 #: The key segment every organization's blobs live under.
 ORG_KEY_ROOT = "orgs/"
-#: Keys written before F20 PR11 (the operator's store only).
+#: Legacy key prefix used for operator-store blobs without an org prefix.
 LEGACY_KEY_PREFIX = "events/"
 
 
@@ -298,12 +289,10 @@ def operator_store_identity(backend: str) -> tuple[str, str]:
 
 @dataclass(frozen=True)
 class OrgStore:
-    """One physical store of an organization's own, and every version that writes to it.
+    """One org-owned physical store and its storage versions, newest first.
 
-    ``configs`` is newest first: rotating a bucket's key is the usual reason
-    for a new version of the same store, and the older keys are then often
-    revoked, so a caller builds its driver from the newest version and falls
-    back to older ones only when that one cannot list (:func:`list_first`).
+    Callers try drivers newest first because key rotation often revokes older
+    credentials, falling back to older versions via :func:`list_first`.
     """
 
     org_id: uuid.UUID
@@ -322,13 +311,11 @@ class OrgStore:
 def group_org_stores(
     rows: Iterable[PhotoStorageConfig], *, skip: Collection[tuple[str, str]] = ()
 ) -> list[OrgStore]:
-    """Version rows grouped by (organization, store), in the order given.
+    """Group version rows by ``(organization, store)``, preserving input order.
 
-    Pass ``rows`` newest first (``ORDER BY created_at DESC``): each store's
-    ``configs`` keep that order.
-
-    ``skip`` names stores listed some other way (the operator's own, which a
-    self-hosted organization on the local backend writes into).
+    Pass ``rows`` newest first (``ORDER BY created_at DESC``) so ``configs``
+    keeps newest-first order. ``skip`` excludes stores listed separately (such
+    as the operator store shared by self-hosted local backends).
     """
     grouped: dict[
         tuple[uuid.UUID, tuple[str, str]], list[tuple[PhotoStorageConfig, StorageConfig]]
@@ -353,12 +340,11 @@ def group_org_stores(
 def list_first(
     builders: Iterable[Callable[[], PhotoStorage]], prefixes: Iterable[str]
 ) -> tuple[PhotoStorage, list[StoredObject]]:
-    """The first driver that can build and list every prefix, and what it listed.
+    """Return the first builder that lists every prefix, along with its objects.
 
-    Synchronous (the GCS client is): an async caller runs it in a thread.
-    ``NotImplementedError`` (a backend with no listing API) is raised at once;
-    any other failure moves on to the next builder, and the last one's is
-    raised when none works.
+    Synchronous (run via ``asyncio.to_thread`` from async code). Re-raises
+    ``NotImplementedError`` immediately; other errors fall through to the next
+    builder, raising the last error if all fail.
     """
     wanted = sorted(prefixes)
     failure: Exception | None = None

@@ -10,23 +10,17 @@ from tripl.alerting_validation import validate_sender_address
 from tripl.config import validate_csp, validate_http_token
 from tripl.services.settings.app_settings_fields import SettingSource
 
-# SettingSource (defined in services.settings.app_settings_fields, a pure-constants
-# module): "default" means the value equals the built-in default — either
-# nothing was delivered for it, or what was delivered matches it; the two are
-# indistinguishable from here. "override" is always the OPERATOR's override;
-# "org" is an organization's own value and "disabled" a credential group
-# ORG_SETTINGS_OPERATOR_FALLBACK=none withholds from an organization without
-# its own (F20 PR9).
+# ``SettingSource`` values: ``default`` equals the built-in default, ``override``
+# is the operator's override, ``org`` is the organization's own value, and
+# ``disabled`` marks a credential group withheld by
+# ``ORG_SETTINGS_OPERATOR_FALLBACK=none``.
 
-# Self-service registration policy. "open" lets anyone reaching the instance
-# create an account; "disabled" refuses new signups (the first-owner bootstrap
-# on an empty instance stays exempt so a fresh install can still be claimed).
+# Self-service registration policy. ``open`` allows anyone to register;
+# ``disabled`` blocks signups except the first-owner bootstrap on an empty
+# self-hosted instance.
 RegistrationMode = Literal["open", "disabled"]
-# How the SMTP client secures the connection: plaintext, upgrade-after-greeting
-# (STARTTLS, the port-587 convention), or TLS from the first byte (SMTPS, what
-# port 465 means). Mirrors config.SMTP_SECURITY_MODES, and a test pins the two
-# lists equal — a value this type accepts but the transport cannot dispatch on
-# would be stored happily and fail only at send time.
+# SMTP transport security: plaintext, STARTTLS (port 587), or implicit TLS
+# (port 465). Must match ``config.SMTP_SECURITY_MODES`` (verified by tests).
 SmtpSecurity = Literal["none", "starttls", "implicit_tls"]
 
 
@@ -149,45 +143,11 @@ class EmailSettingsUpdate(BaseModel):
     @field_validator("smtp_from_address")
     @classmethod
     def _check_smtp_from_address(cls, value: str | None) -> str | None:
-        # The global Default From every email destination without an override
-        # falls back to, and until now the only email setting nothing checked:
-        # ``app_settings_service.update_service_overrides`` writes whatever
-        # arrives. A typo was therefore reported at 10:00 the next morning by a
-        # failed alert rather than by the form that accepted it.
-        #
-        # Checked with the SEND PATH's own helper, so what this endpoint accepts
-        # is what the alert tasks accept. Deliberately NOT ``EmailStr`` or
-        # ``validate_email_address``: the strict form refuses
-        # ``Tripl Alerts <no-reply@example.com>``, which the From: header takes
-        # happily, and putting it here would rebuild an earlier bug at the other
-        # end of the same pipe — a value the operator can never save, instead of
-        # one they can save but never deliver.
-        #
-        # None and "" pass through untouched: they are how the value is CLEARED
-        # (``update_service_overrides`` drops a None and stores an empty string),
-        # and "no Default From configured" is a supported state — the one
-        # Settings → Send test email reports on rather than refuses.
-        #
-        # A value that is only whitespace is FOLDED INTO that empty string
-        # rather than refused. It is the same intent typed differently — an
-        # operator clearing the field with a space means "not configured" — and
-        # a 422 there would refuse a state the product supports while leaving
-        # the previous Default From in place, still sending.
-        #
-        # Folding is what keeps "not configured" a single FALSY value, which is
-        # the only form its readers recognise. All three ask the question with
-        # ``not``/``or``: ``alerts._resolve_email_context`` resolves
-        # ``destination.email_from_address or email_config.smtp_from_address``
-        # and names the unset setting only when that is falsy,
-        # ``email_test_send.send_test_email`` refuses on ``not
-        # smtp_from_address`` with the sentence about dropped reset mail, and
-        # ``api/v1/auth.py`` computes ``email_configured`` — the flag deciding
-        # whether a reset token is minted at all — the same way. A stored "   "
-        # is truthy in all three, so it is not the cleared state but a fourth
-        # one nothing handles: with no per-destination override the alert fails
-        # at send with "From: address is invalid", the probe answers "Not a
-        # usable From: address: '   '" instead of naming the setting that is
-        # unset, and the reset flow mints a token and hands SMTP a blank From:.
+        # Uses ``validate_sender_address`` (not ``EmailStr``) so display names
+        # like ``Tripl Alerts <no-reply@example.com>`` are accepted. ``None``
+        # removes the override, so the inherited value applies again. ``""`` is
+        # stored and means "no Default From". Whitespace-only input folds to ``""``
+        # because readers test truthiness and would take it for a configured sender.
         if value is None:
             return value
         if not value.strip():
@@ -196,11 +156,8 @@ class EmailSettingsUpdate(BaseModel):
 
 
 def _check_ai_base_url_format(value: str | None) -> str | None:
-    # Format-only guard: must be a well-formed http(s) URL with a host. http and
-    # private/localhost hosts are allowed here so that self-hosted/local LLM
-    # endpoints (e.g. http://localhost:11434) work; an ORGANIZATION's value on a
-    # hosted instance is additionally refused when private, by the service at
-    # save time and by llm_service at use time (F20 PR9).
+    # Format check only: allows http and private/localhost hosts for local LLMs.
+    # Hosted organization settings reject private hosts in the service and LLM layers.
     if value is None:
         return value
     trimmed = value.strip()
@@ -227,12 +184,9 @@ class AiSettings(BaseModel):
     search_embedding_model: str
     search_embedding_api_key_configured: bool
     search_embedding_dimensions: int
-    # The OPERATOR's value is reported, never accepted: absent from
-    # AiSettingsUpdate below AND from EDITABLE_FIELDS, so a body carrying it is
-    # dropped twice over; leaving it invisible turned a compose allowlist slip
-    # into an unnoticed change of where plan text is sent. An
-    # ORGANIZATION sets its own under /orgs/{org}/settings (F20 PR10), where the
-    # endpoint is part of its provenance and a change re-embeds only its rows.
+    # Read-only on operator settings (absent from ``AiSettingsUpdate`` and
+    # ``EDITABLE_FIELDS``). Organizations configure their own endpoint under
+    # ``/orgs/{org}/settings``.
     search_embedding_base_url: str
 
 
@@ -262,7 +216,7 @@ class AiSettingsUpdate(BaseModel):
 
 
 class DemoWarehouseStatus(BaseModel):
-    """The demo warehouse every demo reads (core/demo_warehouse/status.py)."""
+    """Status of the shared demo warehouse read by demo projects."""
 
     #: ``DEMO_WAREHOUSE_MODE``: ``auto``, ``postgres`` or ``memory``.
     mode: str
@@ -300,18 +254,13 @@ class SystemSettings(BaseModel):
     redis_url_configured: bool
     encryption_key_configured: bool
     openai_api_key_configured: bool
-    # The one part of this section read from the database rather than the
-    # process environment. Named ``alembic_*`` because that is the word the
-    # runbook, the deployment docs and the table itself already use, so it is
-    # what an operator greps for. All three are nullable: a database that is
-    # unreachable, or has never been stamped, degrades to an honest unknown
-    # rather than a guess.
+    # ``alembic_revision`` is read from the database: ``None`` when it is unreachable
+    # or not stamped with exactly one revision. ``alembic_head_revision`` is the newest
+    # migration this build ships: ``None`` when no single head can be read.
     alembic_revision: str | None = None
     alembic_head_revision: str | None = None
-    #: ``None`` whenever either revision above is unknown. Computed here rather
-    #: than derived in the frontend so the tri-state rule lives in one place:
-    #: ``applied === head`` in TypeScript quietly answers ``false`` for two
-    #: nulls, which would paint an unreadable instance as "migrations skipped".
+    #: ``None`` when either revision is unknown so callers do not treat two
+    #: nulls as out of date.
     alembic_up_to_date: bool | None = None
     #: ``None`` when the status could not be read at all.
     demo_warehouse: DemoWarehouseStatus | None = None
@@ -381,13 +330,11 @@ class SettingsTestResponse(BaseModel):
     message: str
 
 
-# ── organization settings (F20 PR9) ─────────────────────────────────────────
+# ── organization settings ──────────────────────────────────────────────────
 #
-# What an organization owner/admin may set for their own organization: mail, AI
-# chat, search embeddings (PR10), photo storage (PR11) and the row-limit
-# defaults. The update models forbid unknown keys, so a body carrying an
-# operator field (security, the storage server paths, embedding dimensions, the
-# public URL...) is a 422, never silently dropped.
+# Settings an organization owner or admin may override: mail, AI chat, search
+# embeddings, photo storage, and row-limit defaults. Update models forbid extra
+# keys so operator-only fields fail with 422 instead of being ignored.
 
 OrgSettingsScope = Literal["organization", "operator"]
 OperatorFallback = Literal["all", "none"]
@@ -459,7 +406,7 @@ def _check_embedding_base_url_format(value: str | None) -> str | None:
 
 
 class OrgSearchSettings(BaseModel):
-    """An organization's semantic-search embeddings (F20 PR10)."""
+    """An organization's semantic-search embedding settings."""
 
     search_embeddings_enabled: bool
     search_embedding_provider: str
@@ -496,8 +443,7 @@ PhotoStorageBackend = Literal["local", "gcs"]
 
 
 class OrgStorageSettings(BaseModel):
-    """An organization's photo storage (F20 PR11). No server paths: the local
-    directory and the operator's credential file are the operator's alone."""
+    """An organization's photo storage settings (excludes server-local paths)."""
 
     photo_storage_backend: str
     #: The organization's upload cap, never above the operator's (``ceilings``).
@@ -539,7 +485,7 @@ class OrgStorageSettingsUpdate(BaseModel):
 
 
 class OrgStorageLimits(BaseModel):
-    """What the operator allows an organization's storage (F20 PR11)."""
+    """Operator-imposed bounds on an organization's photo storage settings."""
 
     #: The operator's allow-list: an organization's list may only narrow it.
     operator_allowed_mime: list[str]
@@ -591,11 +537,11 @@ class OrgSettingsUpdate(BaseModel):
     storage: OrgStorageSettingsUpdate | None = None
 
 
-# ── organization tracker defaults (F20 PR12) ────────────────────────────────
+# ── organization tracker defaults ──────────────────────────────────────────
 #
-# Jira and Linear defaults every project of the organization inherits unless its
-# own tracker config sets the field. Secrets are write-only (``*_configured``).
-# In an update, an omitted field is unchanged and ``null`` or ``""`` clears it.
+# Jira and Linear defaults inherited by projects in the organization unless the
+# project's own tracker config overrides them. Secrets are write-only
+# (``*_configured``). Omitted fields stay unchanged; ``null`` or ``""`` clears.
 
 TrackerDefaultSource = Literal["org", "default"]
 

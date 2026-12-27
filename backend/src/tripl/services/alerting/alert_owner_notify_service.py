@@ -1,24 +1,14 @@
-"""The editor's one-off "Notify owners" on an incident or a signal (F07, #260).
+"""Manual in-request "Notify owners" action for an incident or unrouted signal.
 
-Unlike the rule-driven follow-up (``worker.tasks.alert_owner_notify``) this runs
-in the request: the editor clicked a button and wants to know who was told, so
-each email is sent through the same SMTP path in a worker thread and the route
-answers with the real per-owner outcome. Every attempt is recorded in
-``alert_owner_notifications`` with ``source='manual'``, no delivery, and a
-``target_key`` naming the incident or the signal.
+Sends emails via ``alert_owner_routing`` in a worker thread so the route
+returns per-owner outcomes, recording attempts in ``alert_owner_notifications``
+with ``source='manual'``, ``delivery_id=None``, and a ``target_key``.
 
-Two guards keep the button from becoming a mail cannon. A COOLDOWN: an owner
-already emailed about the same target (a ``sent`` manual row with the same
-``target_key``) in the last :data:`MANUAL_NOTIFY_COOLDOWN` is skipped with the
-reason "notified N minutes ago" — reported in the response, not recorded, so it
-never extends its own cooldown. A CAP: at most :data:`MANUAL_NOTIFY_MAX_OWNERS`
-owners per request, in resolution order; the rest are not contacted. The
-cooldown is a read-then-send, so two clicks landing in the same instant can
-both send — acceptable for a human-paced button.
-
-Owners are resolved exactly as for a rule (``alert_owner_routing``): current
-project members with an email. SMTP not configured, or a demo project, records
-each owner as ``skipped`` with the reason instead of failing the request.
+Enforces :data:`MANUAL_NOTIFY_COOLDOWN` per ``(owner, target_key)`` (skipped
+owners are reported without writing a row so cooldown is not extended; a
+read-then-send race is accepted for a human-triggered button) and caps each
+request at :data:`MANUAL_NOTIFY_MAX_OWNERS`. Unconfigured SMTP or demo projects
+record ``skipped`` instead of failing.
 """
 
 from __future__ import annotations
@@ -141,7 +131,7 @@ async def _recently_notified(
     user_ids: list[uuid.UUID],
     now: datetime,
 ) -> dict[uuid.UUID, datetime]:
-    """Owner -> when they were last emailed about this target, inside the cooldown."""
+    """Return last manual send timestamp per owner within ``MANUAL_NOTIFY_COOLDOWN``."""
     if not user_ids:
         return {}
     rows = await session.execute(

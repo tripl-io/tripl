@@ -1,21 +1,13 @@
-"""Photo storage drivers.
+"""Photo storage drivers: ``LocalPhotoStorage`` and ``GCSPhotoStorage``.
 
-Two backends are supported:
+``LocalPhotoStorage`` writes to ``settings.photo_local_dir`` and returns
+``None`` from :meth:`PhotoStorage.public_url` so callers serve bytes via an
+authenticated endpoint. ``GCSPhotoStorage`` writes to GCS and returns a V4
+signed URL (or public URL when ``gcs_photo_public`` is true).
 
-* ``LocalPhotoStorage`` — writes to ``settings.photo_local_dir`` and returns
-  ``None`` from :meth:`public_url`. Callers serve bytes via an authenticated
-  API endpoint.
-* ``GCSPhotoStorage`` — writes to a Google Cloud Storage bucket. Returns a
-  V4 signed URL (or the bucket's public URL when ``gcs_photo_public`` is
-  ``True``) from :meth:`public_url` so the client can stream images directly.
-
-The OPERATOR's driver is selected from ``settings.photo_storage_backend`` and
-cached per process under its backend name (:func:`storage_for`). An
-organization with storage of its own (F20 PR11) gets a driver built from a
-:class:`StorageConfig` — its bucket, flags and service-account JSON — cached
-per ``(organization, config fingerprint)`` (:func:`driver_for_config`). All IO
-is offloaded to a worker thread because the GCS client is synchronous and local
-writes block the event loop too.
+Operator drivers cache per backend name (:func:`storage_for`); org-owned
+drivers cache per ``(organization, config fingerprint)``
+(:func:`driver_for_config`). Blocking I/O runs in worker threads.
 """
 
 from __future__ import annotations
@@ -164,8 +156,8 @@ class GCSPhotoStorage(PhotoStorage):
         from google.cloud import storage as gcs
 
         if credentials_info is not None:
-            # An organization's own bucket (F20 PR11): its own service account,
-            # never the server's credential file or ambient identity.
+            # Org-owned bucket: use its own service account, never the server's
+            # credential file or ambient identity.
             client = gcs.Client.from_service_account_info(credentials_info)
         elif credentials_path:
             client = gcs.Client.from_service_account_json(credentials_path)
@@ -202,13 +194,9 @@ class GCSPhotoStorage(PhotoStorage):
         try:
             blob.delete()
         except gcs_exceptions.NotFound:
-            # Already gone is the end state the caller wanted, so this is a no-op
-            # (``ignore=`` is not available on every client version). Everything
-            # else — permission, network, quota — must propagate: this used to
-            # be ``suppress(Exception)``, so a delete that failed still reported
-            # success while the object stayed fetchable at a stable key.
-            # The local backend narrows to FileNotFoundError
-            # for the same reason.
+            # Treat NotFound as a no-op because the object is already gone.
+            # Propagate all other errors (permission, network, quota) so a
+            # failed delete never reports success while the blob stays readable.
             return
 
     def list_objects(self, prefix: str) -> Iterator[StoredObject]:
@@ -255,25 +243,12 @@ class UnknownPhotoBackend(RuntimeError):
 
 
 def storage_for(backend: str) -> PhotoStorage:
-    """The driver for a NAMED backend, built once and cached under that name.
+    """Return the cached driver for a backend name (``local`` or ``gcs``).
 
-    Every ``EventPhoto`` records the backend its blob was written to, and that
-    is the only store the key means anything in. An instance can be switched
-    from ``local`` to ``gcs`` (or back) while rows from the other one are still
-    in the database, so reading has to follow the row rather than the current
-    setting: with one driver per process, every photo taken before the switch
-    was looked up in the new store, where that key names nothing, and 404ed.
-    Writing still follows the setting — that is what
-    ``get_photo_storage`` is for.
-
-    Raises :class:`UnknownPhotoBackend` for a name neither driver answers to.
-    A stored row cannot carry one — ``EventPhoto.storage_backend`` is a database
-    enum of ``local`` and ``gcs`` — so that is for a bad setting, or a backend a
-    future build drops while its rows are still there. Everything else fails
-    where it always did: a ``gcs`` row on an instance whose bucket setting is
-    gone builds a driver here and raises from the client. Callers that serve a
-    photo treat every one of those the same way, so a store they cannot reach
-    costs that photo and not the page.
+    Reads must pass each row's recorded ``storage_backend``: after the instance
+    setting changes, older keys exist only in the old store. Any other name raises
+    :class:`UnknownPhotoBackend`. ``gcs`` raises other errors when its bucket or
+    credentials are missing, so code serving photos must handle every error.
     """
     name = backend.lower().strip()
     cached = _BY_NAME.get(name)
@@ -307,8 +282,8 @@ def get_photo_storage() -> PhotoStorage:
     try:
         return storage_for(backend)
     except UnknownPhotoBackend as exc:
-        # A misconfigured instance, not a stored row that named something odd:
-        # the old message names the setting, and startup-time callers expect it.
+        # A misconfigured instance, not a stored row with an unknown name, so the
+        # message names the setting.
         raise RuntimeError(
             f"Unknown photo_storage_backend={settings.photo_storage_backend!r} "
             "(expected 'local' or 'gcs')"
@@ -321,14 +296,11 @@ def default_local_dir() -> str:
 
 @dataclass(frozen=True)
 class StorageConfig:
-    """Everything a photo driver is built from, for one scope (F20 PR11).
+    """Photo driver settings for one scope.
 
-    ``owner_org_id`` ``None`` is the OPERATOR's storage (``settings``, applied
-    at startup; its driver is :func:`storage_for`'s). Otherwise it is the
-    organization whose OWN storage this is: a GCS bucket written with
-    ``credentials_json`` (never the operator's file or ambient identity), or on
-    a self-hosted instance the operator's local directory. The server paths
-    are the operator's in either case and never come from an organization.
+    ``owner_org_id=None`` means operator storage (:func:`storage_for`).
+    Otherwise it describes an org's own GCS bucket (with ``credentials_json``,
+    never server credentials) or self-hosted operator local storage.
     """
 
     owner_org_id: uuid.UUID | None
@@ -384,13 +356,11 @@ _BY_CONFIG: dict[tuple[uuid.UUID, str], PhotoStorage] = {}
 
 
 def driver_for_config(config: StorageConfig) -> PhotoStorage:
-    """The driver of ``config``, built once per ``(organization, fingerprint)``.
+    """Return the cached driver for ``config``, keyed by ``(org, fingerprint)``.
 
-    The operator's configuration goes through :func:`storage_for` (one driver
-    per backend name, built from ``settings``). An organization's GCS storage
-    is built with ITS service-account JSON only: an organization bucket with no
-    JSON raises :class:`MissingStorageCredentials` rather than fall back to the
-    server's credential file or ambient identity, which are the operator's.
+    Operator configs delegate to :func:`storage_for`. Org-owned GCS configs
+    require ``credentials_json`` and raise :class:`MissingStorageCredentials`
+    rather than falling back to server or ambient credentials.
     """
     if config.owner_org_id is None:
         return storage_for(config.backend)

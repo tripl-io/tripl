@@ -14,21 +14,12 @@ CHECK_CALL_STATUSES = ("ok", "warning", "error", "dynamic")
 
 
 class CheckRun(UUIDMixin, TimestampMixin, Base):
-    """One ``tripl check`` run a CI job uploaded (``tripl check --upload``).
+    """Summary of one uploaded ``tripl check`` run.
 
-    A run is a summary: the repository and the directory in it the check
-    scanned (``check_root``), the commit and ref, the pipeline, and how many
-    calls ended in each status. Only the newest run on a repository's default
-    branch, per check directory, keeps its calls too (``is_current``, rows in
-    :class:`CheckRunCall`): that run is what "used in code" on an event shows.
-    Recording a newer default-branch run of the same repository and directory
-    deletes the calls of the one before and clears its ``is_current``, so a
-    call removed from the code disappears from the event. A run on any other
-    ref (a feature branch, a tag), every merge request run, and a default-branch
-    run older than the current one (by ``pipeline_created_at``, else
-    ``committed_at``) is a summary from the start, and goes to the history only.
-    Every run but the current ones is deleted after ``CHECK_RUN_RETENTION_DAYS``
-    (``maintenance.cleanup_check_runs``).
+    Per project, repository and ``check_root``, only the newest default-branch run is
+    ``is_current`` and keeps its :class:`CheckRunCall` rows. Age is compared by
+    ``pipeline_created_at``, or by ``committed_at`` when either run lacks it. Runs that
+    are not current are deleted after ``CHECK_RUN_RETENTION_DAYS``.
     """
 
     __tablename__ = "check_runs"
@@ -59,7 +50,7 @@ class CheckRun(UUIDMixin, TimestampMixin, Base):
     merge_request: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa.false())
     # A branch run whose ``ref`` is the repository's default branch.
     is_default_branch: Mapped[bool] = mapped_column(Boolean)
-    # The latest default-branch run of its repository, which keeps its calls.
+    # The latest default-branch run of its repository and ``check_root``; it keeps its calls.
     is_current: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa.false())
     pipeline_url: Mapped[str | None] = mapped_column(String(2000), nullable=True)
     # What the CI said about when: they order two default-branch runs.
@@ -77,12 +68,11 @@ class CheckRun(UUIDMixin, TimestampMixin, Base):
 
 
 class CheckRunCall(UUIDMixin, Base):
-    """One tracking call of a current default-branch :class:`CheckRun`: where, and its verdict.
+    """One tracking call from a current default-branch :class:`CheckRun`.
 
-    ``event_id`` is the plan event the call resolved to, NULL when it resolved
-    to none or the event has been deleted since; ``identity`` keeps the name
-    the check read either way. ``findings`` is the list of findings the check
-    reported for the call, each ``{code, severity, message, field, suppressed}``.
+    ``event_id`` is NULL when unresolved or if the event was deleted;
+    ``identity`` keeps the observed name. ``findings`` stores
+    ``{code, severity, message, field, suppressed}`` dicts.
     """
 
     __tablename__ = "check_run_calls"

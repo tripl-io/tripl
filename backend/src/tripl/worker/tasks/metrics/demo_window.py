@@ -1,31 +1,13 @@
-"""Keep a demo collection inside the hours the demo warehouse still holds.
+"""Clamp demo collection windows to hours the demo warehouse actually holds.
 
-A ``demo`` source reads the shared demo warehouse, which keeps
-``DEMO_WAREHOUSE_RETENTION_DAYS`` and drops older day partitions. A collection
-window reaching further back than that reads nothing for the dropped hours,
-and the collector deletes a window before rewriting it and counts a completed
-job's window as covered — so those hours would be stored and scored as ZEROS:
-a drop to zero on every scope, the rot the old synthetic demo suffered after a
-long pause. That happens when a demo resumes after a pause longer than the
-retention, or when someone replays a demo further back than the warehouse goes.
-
-:func:`clamp_demo_window_start` moves the start forward to the oldest retained
-hour instead. The hours in between were never collected and stay uncovered,
-which the detector reads as missing data, not as zeros.
-
-The other end has the mirror problem on PostgreSQL: the writer runs every five
-minutes, and a demo has no ingestion settling, so a collection ending past
-``written_through`` would read the newest hour half-written and score it as a
-drop. :func:`clamp_demo_window_end` pulls the end back to the last bucket the
-writer has completed. The in-memory engine answers any hour whole, so it needs
-neither the end clamp nor a writer.
-
-The horizon per engine:
-
-* PostgreSQL: the writer's own bookkeeping (``warehouse_status().oldest``);
-* in memory: the same retention measured from now — the model can answer any
-  hour, but a demo must not hold history the warehouse would not, so both
-  engines give one demo the same series.
+Hours past retention read empty and would be scored as zeros. A bucket past
+``written_through`` is half written and would be scored as a drop. Buckets outside
+the clamped window stay uncovered, which the detector reads as missing data.
+:func:`clamp_demo_window_start` advances the start to the oldest retained hour
+(PostgreSQL: ``warehouse_status().oldest``; in-memory:
+``DEMO_WAREHOUSE_RETENTION_DAYS`` before now so both engines match).
+:func:`clamp_demo_window_end` pulls the end back to ``written_through`` on
+PostgreSQL (no ingestion settling; in-memory answers whole hours).
 """
 
 from __future__ import annotations
@@ -83,12 +65,10 @@ def clamp_demo_window_end(
     *,
     interval_code: str,
 ) -> datetime:
-    """``time_to``, pulled back to the last bucket the writer completed (PostgreSQL only).
+    """Pull ``time_to`` back to the last bucket the PostgreSQL writer completed.
 
-    Floors ``written_through`` to the config's grid, so a bucket is collected
-    only once every row of it is in the warehouse. Raises :class:`CollectionError`
-    when the writer has not completed any bucket of the window yet (the next
-    collection picks it up), rather than collecting it partial.
+    Floors ``written_through`` to the interval grid so partial buckets are not
+    collected. Raises :class:`CollectionError` if no complete bucket remains.
     """
     status = warehouse_status()
     if status.engine != "postgres" or status.written_through is None:

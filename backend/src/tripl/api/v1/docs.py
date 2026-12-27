@@ -1,18 +1,14 @@
-"""Docs catalog routes (F22, GH #299): Markdown notes for people and AI agents.
+"""Docs catalog routes: Markdown notes for people and AI agents.
 
-Every route is under ``/projects/{slug}/docs`` and mounted behind the project
-membership gate, so any member (viewers and read-scope keys included) reads, and
-a non-member gets 404. ``?scope=project|organization`` picks the project's own
-notes or its organization's. Writes carry ``WriteCaller`` (the editor gate); the services add the
-organization rules for organization notes (``services.docs.docs_access``).
+All routes live under ``/projects/{slug}/docs`` behind project membership
+(members read, non-members get 404). ``?scope=project|organization`` selects
+project or organization notes; writes require editor access plus org rules in
+``services.docs.docs_access``.
 
-Every read also honours each note's visibility (F24, GH #308): a note the caller
-cannot see is absent from the tree, search, back-links and exports, and a direct
-read answers 404 — except to an organization owner or admin, whose read is an
-audited break-glass (``doc.break_glass_read``) and never lists anything. API keys
-act as the user who minted them, so the CLI and the MCP server see exactly what
-their user sees. ``.../file/sharing`` and ``.../folder/sharing`` read and change
-who a note or folder is shared with.
+Reads enforce note visibility: hidden notes are omitted from trees, search,
+backlinks, and exports, and direct reads return 404 (org owners/admins may
+perform an audited ``doc.break_glass_read``). API keys inherit their user's
+visibility.
 """
 
 import uuid
@@ -323,12 +319,11 @@ async def doc_link_suggestions(
     ] = None,
     limit: Annotated[int, Query(ge=1, le=MAX_SUGGESTIONS)] = 10,
 ) -> DocLinkSuggestionsResponse:
-    """The note editor's link and @mention picker.
+    """Return link and ``@mention`` autocomplete candidates visible to the caller.
 
-    Candidates the caller may link to: notes they can see, members of the
-    project's organization, and the project's plan entities, alert rules,
-    branches, scans and data sources. ``insert`` is the reference text to put
-    in the note. Rate-limited per user (``doc_link_suggestions_rate_limiter``).
+    Includes visible notes, org members, plan entities, alert rules, branches,
+    scans, and data sources. Rate-limited per signed-in user (429 with
+    ``Retry-After``).
     """
     retry_after = await retry_after_for_key(doc_link_suggestions_rate_limiter, str(caller.user.id))
     if retry_after is not None:
@@ -425,12 +420,13 @@ async def translate_doc(
     body: DocTranslateRequest,
     caller: WriteCaller,
 ) -> DocTranslationSummary:
-    """Translate the note with the organization's AI model, once; the text is stored.
+    """Queue an AI translation of a note using the organization's model (202).
 
-    ``language`` is a code or a name ("German", "немецкий"). The run happens in
-    the background: the answer is ``pending``, and the note's ``translations``
-    say when it is ``ready`` or ``failed``. A translation someone has edited is
-    only replaced with ``overwrite`` (409 ``translation_edited`` otherwise).
+    Requires editor access. ``language`` is a code or a name. The answer is normally
+    ``pending``, and the note's ``translations`` later say ``ready`` or ``failed``.
+    Returns 409 with code ``translation_edited`` when a person edited the translation and
+    ``overwrite`` is not set. Also 409, without that code, when AI is off or this
+    translation is already running.
     """
     return await docs_translations.request_translation(session, slug, body, caller)
 

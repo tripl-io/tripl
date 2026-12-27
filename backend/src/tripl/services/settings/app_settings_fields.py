@@ -16,16 +16,10 @@ from tripl.services.ai.ai_defaults import (
     DEFAULT_DESCRIBE_SYSTEM_PROMPT,
 )
 
-# Where the value an owner is looking at actually came from. "default" exists
-# because the badge used to assert "env" for every field with no DB override,
-# which made it useless as evidence: search_embedding_provider read "Env" on an
-# instance that had never been told anything about it. See
-# _setting_source for what "default" does and does not claim.
-#
-# The organization view (F20 PR9) adds two: "org" is the organization's own
-# value, "disabled" a credential group ``ORG_SETTINGS_OPERATOR_FALLBACK=none``
-# withholds from an organization that has not set its own. "override" stays
-# the OPERATOR's override in every view.
+# Provenance of a resolved setting value: ``override`` is the operator override,
+# ``org`` is an organization override, ``disabled`` is a group withheld by
+# ``ORG_SETTINGS_OPERATOR_FALLBACK=none``, ``env`` is an environment value, and
+# ``default`` matches the built-in default (see ``_setting_source``).
 SettingSource = Literal["env", "override", "default", "org", "disabled"]
 
 
@@ -80,11 +74,8 @@ EMAIL_FIELDS = (
     "smtp_port",
     "smtp_username",
     "smtp_password",
-    # Replaces the old ``smtp_use_tls`` boolean, which could not express
-    # implicit TLS and so left a 465 relay unreachable. The boolean
-    # survives as a deprecated ENV default only — it is deliberately absent
-    # here, so it is neither reported nor editable and exactly one field decides
-    # the transport.
+    # Sole transport-security setting; ``smtp_use_tls`` is a deprecated env
+    # fallback only and is intentionally omitted here.
     "smtp_security",
     "smtp_from_address",
 )
@@ -126,19 +117,10 @@ FIELD_SECTIONS: dict[str, tuple[str, ...]] = {
 }
 
 
-# AI fields that are REPORTED but can never be edited. Deliberately declared
-# OUTSIDE FIELD_SECTIONS, because EDITABLE_FIELDS is derived from it just below
-# and ``update_service_overrides`` gates on that set — listing either field there
-# would make it persistable in the same edit. Both describe the vector space
-# every row already in pgvector was written into: repointing the endpoint or
-# resizing the width makes similarity against older vectors meaningless, with no
-# error anywhere. They still get a ``sources`` entry, because "which endpoint is
-# the indexed plan text going to" is the question the AI section exists to
-# answer, and nothing in the running system answered it.
-#
-# Read-only for the OPERATOR. An organization may still set its own endpoint
-# (ORG_FIELDS, F20 PR10): its provenance includes it, so a change re-embeds only
-# that organization's rows.
+# Operator-read-only AI fields kept outside ``FIELD_SECTIONS`` so
+# ``EDITABLE_FIELDS`` excludes them: changing the operator endpoint or vector
+# width invalidates existing pgvector embeddings silently. Still reported with
+# ``sources``; organizations may set ``search_embedding_base_url`` in ``ORG_FIELDS``.
 READ_ONLY_ENV_FIELDS: tuple[str, ...] = (
     "search_embedding_base_url",
     "search_embedding_dimensions",
@@ -150,9 +132,8 @@ EDITABLE_FIELDS = frozenset(
 )
 
 
-#: Every field a resolution reports a value and a source for: the editable ones
-#: and the operator's env-only embedding endpoint, which an organization may
-#: still set for itself (F20 PR10).
+#: All fields with resolved values and sources (editable plus org-settable
+#: fields that are read-only or absent in operator scope).
 REPORTED_FIELDS = EDITABLE_FIELDS | {"search_embedding_base_url", "gcs_photo_credentials_json"}
 
 
@@ -187,13 +168,9 @@ AI_CHAT_FIELDS: tuple[str, ...] = (
 )
 
 
-# The search-embedding half (F20 PR10): each organization may run its own vector
-# space. ``search_embedding_base_url`` is among them although the OPERATOR's
-# value stays env-only (READ_ONLY_ENV_FIELDS): an organization's endpoint is
-# part of its own provenance, so repointing it re-embeds that organization's
-# documents and nobody else's. ``search_embedding_dimensions`` is not: the
-# column is vector(1536) for everyone, and an organization's model is checked
-# against it with a test embedding when it is saved.
+# Org-settable search-embedding fields (each org owns its vector provenance and
+# re-embeds only its own docs). ``search_embedding_dimensions`` stays global
+# because the pgvector column width is fixed instance-wide.
 EMBEDDING_FIELDS: tuple[str, ...] = (
     "search_embeddings_enabled",
     "search_embedding_provider",
@@ -203,15 +180,10 @@ EMBEDDING_FIELDS: tuple[str, ...] = (
 )
 
 
-# An organization's photo storage (F20 PR11). The operator's storage section
-# minus its two server paths (``photo_local_dir``, ``gcs_photo_credentials_path``:
-# letting an organization name a file on the server would let it read the
-# operator's credential file or write anywhere, critique #12), plus the one
-# field only an organization has: the service-account JSON its own bucket is
-# written with, a secret stored encrypted and never returned.
-# ``photo_max_size_mb`` is capped by the operator's (it is the request-body
-# ceiling ``BodyLimitMiddleware`` enforces before any organization is known)
-# and ``photo_allowed_mime`` is narrowed to the operator's allow-list.
+# Org-settable photo storage fields. Excludes server paths (``photo_local_dir``,
+# ``gcs_photo_credentials_path``) so orgs cannot read or write host files, and
+# adds encrypted ``gcs_photo_credentials_json``. Size and MIME lists are capped
+# and narrowed against operator limits.
 STORAGE_ORG_FIELDS: tuple[str, ...] = (
     "photo_storage_backend",
     "photo_max_size_mb",
@@ -223,13 +195,12 @@ STORAGE_ORG_FIELDS: tuple[str, ...] = (
 )
 
 
-# What an ORGANIZATION may set for itself (F20 PR9-PR11, owner decision 4): mail,
-# AI chat, search embeddings, photo storage and the scan/metrics row-limit
-# defaults. Resolution
-# for an organization is org override -> operator override -> env (see
-# ``resolve_settings``), with the credential-group, ceiling and fallback-policy
-# rules of
-# :mod:`tripl.services.orgs.org_settings_merge`.
+# Fields an organization may override (mail, AI chat, embeddings, photo storage
+# and row limits). An untouched field normally falls back to the operator
+# override, then the environment. A credential group the organization touches does
+# not fall back field by field, so its endpoint never receives the operator's
+# secret. :mod:`tripl.services.orgs.org_settings_merge` holds the group, ceiling
+# and fallback-policy rules.
 ORG_FIELDS: frozenset[str] = frozenset(
     {
         "scan_row_limit_default",
@@ -242,12 +213,9 @@ ORG_FIELDS: frozenset[str] = frozenset(
 )
 
 
-# The fields only a PLATFORM admin may change: tripl's own infrastructure. The
-# public URL, every security and observability knob (including who may register
-# at all) and the two storage server paths (critique 12). Everything editable
-# that an organization may not set for itself. The operator's own storage
-# values (its bucket, its ceilings) are still written only by a platform admin:
-# see ``org_settings_service.OPERATOR_ALIAS_PLATFORM_FIELDS``.
+# Infrastructure fields restricted to platform admins: public URL, security,
+# observability, and storage server paths. Operator storage buckets and limits
+# are also admin-only via ``org_settings_service.OPERATOR_ALIAS_PLATFORM_FIELDS``.
 OPERATOR_FIELDS: frozenset[str] = EDITABLE_FIELDS - ORG_FIELDS
 
 
@@ -264,12 +232,9 @@ def touches_operator_fields(changes: Mapping[str, Any]) -> bool:
 LIVE_APPLIED_FIELDS: frozenset[str] = frozenset({"registration_mode"})
 
 
-# Sections whose values are read directly off the ``settings`` singleton by
-# import-time consumers — the middleware stack, auth rate limiters, logging
-# config and the /metrics route. Unlike runtime/email/ai (consumed through
-# build_*_config at request/task time), their overrides only take effect when
-# applied back onto ``settings`` at process startup. None of these fields are
-# secrets (SECRET_FIELDS are ai/smtp only), so no decryption is needed here.
+# Fields read directly off ``settings`` at import time (middleware, rate
+# limiters, logging, ``/metrics``), applied at startup. None of these fields
+# are in ``SECRET_FIELDS``, so no decryption is needed.
 STARTUP_APPLIED_FIELDS: tuple[str, ...] = tuple(
     field
     for field in (*SECURITY_FIELDS, *STORAGE_FIELDS, *OBSERVABILITY_FIELDS)

@@ -10,13 +10,11 @@ from tripl.models.base import Base, UUIDMixin
 
 
 class ProjectBranchSettings(UUIDMixin, Base):
-    """Per-project merge policy for plan branches.
+    """Per-project merge policy for working plan branches.
 
-    ``min_approvals`` is the number of distinct user approvals a branch needs
-    before it may merge (1 matches the historical behavior: the approve
-    transition itself records one approval). ``block_self_approval`` stops the
-    branch author from approving their own branch — off by default so
-    single-user projects keep a working merge flow.
+    ``min_approvals`` is the required count of distinct user approvals (default
+    1). ``block_self_approval`` defaults to False so single-user projects can
+    still merge.
     """
 
     __tablename__ = "project_branch_settings"

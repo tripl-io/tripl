@@ -99,11 +99,8 @@ async def delete_alert_destination(
     _current_user: EditorUserDep,
     audit: AuditDep,
 ) -> None:
-    # The name comes back from the delete itself, which already loaded the row.
-    # Asking the service for the destination first meant
-    # ``get_destination_response`` — the four delete-impact aggregates of
-    # ``load_destination_health`` — to read one string off a row that is about to
-    # be deleted.
+    # The delete returns the name from the row it loaded. Do not fetch it through
+    # ``get_destination_response``, which also runs the delete-impact aggregates.
     name = await alerting_destinations.delete_destination(session, slug, destination_id)
     await audit("alert_destination.delete", target_id=destination_id, target_name=name)
 
@@ -119,13 +116,12 @@ async def test_alert_destination_draft(
     _current_user: EditorUserDep,
     audit: AuditDep,
 ) -> AlertDestinationTestResponse:
-    """Send the test message through settings that are not saved yet.
+    """Send a test message using unsaved alert destination settings.
 
-    The destination dialog's "Send test": an unsaved destination, or an edit
-    in progress, where ``destination_id`` lends the stored secrets the form
-    left blank. Same contract as the saved destination's Test — editor-only,
-    always 200 with ``ok``/``error`` — and the same audit action, so "who
-    pressed Test" has one place to look whichever button it was.
+    Requires editor access. Pass ``destination_id`` to reuse stored secrets for
+    blank fields. A stored Jira token or webhook header value is sent only to the
+    host it was saved for. A failed send returns 200 with ``ok: false`` and
+    ``error``. Returns 404 for an unknown destination and 422 if its type differs.
     """
     outcome = await alerting_test_send.send_draft_destination_test(session, slug, data)
     result = outcome.response
@@ -154,22 +150,14 @@ async def test_alert_destination(
     _current_user: EditorUserDep,
     audit: AuditDep,
 ) -> AlertDestinationTestResponse:
-    """Send one fixed test message through this destination's real channel.
+    """Send a fixed test message through a saved alert destination.
 
-    Editor-only: it puts a message in somebody's Slack/Telegram/inbox and, for a
-    tracker destination, opens a ticket. Always 200 — a channel refusal is the
-    answer the caller asked for, not a server fault (see
-    ``AlertDestinationTestResponse``).
-
-    Recorded in the audit log rather than as an AlertDelivery, so the Delivery
-    log keeps meaning "an alert fired"; see ``services/alerting/alerting_test_send``.
+    Requires editor access. A failed send returns 200 with ``ok: false`` and
+    ``error``, not a 5xx. Returns 404 for an unknown destination. The test is
+    recorded in the audit log and does not appear among alert deliveries.
     """
-    # The name comes back with the result, read off the load the send already
-    # did and taken BEFORE the network call — so the audit entry still names the
-    # destination the operator acted on even if the row changes underneath. It
-    # used to be fetched by a second call to ``get_destination``, which is
-    # ``get_destination_response``: four delete-impact aggregates and a second
-    # load of the same row, in front of a request that blocks for up to 10s.
+    # Capture the destination name from the send load before the network call
+    # so the audit entry names what was tested without a redundant lookup.
     outcome = await alerting_test_send.send_destination_test(session, slug, destination_id)
     result = outcome.response
     await audit(
@@ -226,14 +214,9 @@ async def delete_alert_rule(
     _current_user: EditorUserDep,
     audit: AuditDep,
 ) -> None:
-    # The name comes back from the delete itself, exactly as it does for a
-    # destination above. Reading it here meant a SELECT in the router that knew
-    # nothing about ``slug``, and it ran BEFORE the service's project-scoped
-    # lookup: a rule id absent from a destination in somebody else's project got
-    # this route's "Alert rule not found", while a rule id present under that
-    # same foreign destination fell through to the service's "Alert destination
-    # not found". Two 404s that, read together, answered "does this rule exist?"
-    # for a project the caller cannot see.
+    # Read the deleted rule's name from the project-scoped delete service. A
+    # separate router lookup before project scoping would return different 404
+    # messages for existing vs missing rule ids in another project (existence oracle).
     name = await alerting_destinations.delete_rule(session, slug, destination_id, rule_id)
     await audit("alert_rule.delete", target_id=rule_id, target_name=name)
 
@@ -249,18 +232,12 @@ async def simulate_alert_rule(
     rule_id: uuid.UUID,
     days: int = Query(7, ge=1, le=90),
     cooldown_minutes_override: int | None = Query(None, ge=0, le=10080),
-    # The three what-if knobs beside the cooldown one. Omit any of them and the
-    # replay uses the rule's saved value; the reply reports both, as
-    # ``*_used``/``*_saved``. Without these, asking "would min % 300 cut these
-    # incidents" meant saving 300 onto a rule that is live-routing to a real
-    # channel (part 3).
-    #
-    # ``sigma_threshold_override`` is the DETECTOR's sensitivity, not a rule
-    # field: it re-reads the recorded anomalies, so it can only ever narrow the
-    # set — see ``AlertRuleSimulateResponse``. Bounded above by the same cap the
-    # false-positive ratchet respects.
+    # Optional what-if overrides. An omitted one uses the draft's value, else the
+    # rule's saved value.
     min_percent_delta_override: float | None = Query(None, ge=0),
     min_expected_count_override: float | None = Query(None, ge=0),
+    # Overrides the project's detector threshold, which is not a rule field. It
+    # filters anomalies already recorded, so it can only narrow the result.
     sigma_threshold_override: float | None = Query(None, gt=0, le=RATCHET_SIGMA_CAP),
     # The editor's unsaved edits, as the PATCH body Save would send. Omitted,
     # the replay is of the saved rule; given, of the saved rule with these laid
@@ -292,10 +269,8 @@ def _reject_cursor_with_offset(cursor: str | None, offset: int) -> None:
 async def list_alert_deliveries(
     session: SessionDep,
     slug: str,
-    # AlertDeliveryStatus / AlertDestinationType (not str): both columns are
-    # native Postgres enums, so a garbage value used to travel all the way to
-    # the driver and blow up as a 500 ("not among the defined enum values").
-    # FastAPI now 422s it at the edge, like GET /events?status= already did.
+    # Typed as enums (matching native Postgres enum columns) so invalid values
+    # return 422 at validation instead of failing in the DB driver.
     status: AlertDeliveryStatus | None = None,
     channel: AlertDestinationType | None = None,
     destination_id: uuid.UUID | None = None,
@@ -406,10 +381,9 @@ async def unmute_monitor(
 async def list_alert_inbox(
     session: SessionDep,
     slug: str,
-    # Inbox status is filtered in Python against the derived group status, so a
-    # typo never reached the driver — it silently matched nothing and reported
-    # "no incidents", which is worse than a crash. AlertInboxStatus makes the
-    # typo a 422.
+    # An enum, so a typo is a 422. Status is filtered in Python against the derived
+    # group status, where an unknown value would match nothing and read as "no
+    # incidents".
     status: AlertInboxStatus | None = None,
     # Bounds on `latest_delivery_at` — when the incident last spoke, which is
     # the column the card leads with and the one triage asks about. Both are
@@ -423,16 +397,8 @@ async def list_alert_inbox(
     # a 422 rather than an empty inbox nobody can explain.
     scope_type: MetricScopeType | None = None,
     direction: AnomalyDirection | None = None,
-    # Case-insensitive substring over every scope name and ref in the incident,
-    # so "the events I already know are fine" can be pulled up by name.
-    #
-    # FreeTextFilter, like every other free-text filter in the API. This one is
-    # compared in PYTHON rather than bound into Postgres, so it cannot hit the
-    # asyncpg abort the type was written for — but the type is also what decides
-    # what `?scope=%00` MEANS, and the two candidate answers are "match nothing"
-    # and "the filter the user plainly meant". schemas/text_filters.py argues
-    # for the second, and a filter here that answered differently from the eight
-    # beside it would be inconsistent rather than stricter.
+    # Case-insensitive substring over scope names and refs. Uses FreeTextFilter
+    # for consistent NUL-byte handling across API filters (schemas/text_filters.py).
     scope: Annotated[FreeTextFilter | None, Query(max_length=200)] = None,
     offset: Offset = 0,
     limit: int = Query(50, ge=1, le=200),
@@ -465,24 +431,11 @@ _AUDIT_TARGET_NAME_MAX = 255
 def incident_audit_name(
     group: AlertInboxGroupResponse | None, correlation_group_id: uuid.UUID
 ) -> str:
-    """What the audit log calls the incident an ``alert_inbox.*`` row is about.
+    """Build the audit ``target_name`` for an ``alert_inbox.*`` action.
 
-    Both routes used to record ``str(correlation_group_id)``, which made the
-    project Audit log a wall of hex — 28 of 31 captured rows on the one project
-    with real inbox history — while every other action on the same page named its
-    target. Neither affordance on the row rescued it: the title attribute reveals
-    the FULL UUID, and expanding shows only the action body.
-
-    Named off the SAME fields the incident card renders — the newest item's
-    ``scope_type`` and the group's ``scope_names``, joined the way
-    AlertingInbox.tsx joins them — so the trail reads like the thing the operator
-    clicked, including the builder's cap of 8 names. ``target_id`` keeps the
-    UUID, so lookups are unaffected.
-
-    ``group`` is ``None`` when the batch acted on an incident whose deliveries
-    were deleted before the response was rebuilt (see
-    ``AlertInboxBulkActionResponse.groups``); that row falls back to the id
-    rather than losing its target.
+    Uses ``scope_type`` and ``scope_names`` (matching the inbox card, capped at
+    255 chars) while ``target_id`` keeps the group UUID. Falls back to the UUID
+    when ``group`` is ``None`` (e.g. its deliveries were deleted mid-batch).
     """
     if group is None or not group.scope_names:
         return str(correlation_group_id)
@@ -492,17 +445,9 @@ def incident_audit_name(
     return f"{label[: _AUDIT_TARGET_NAME_MAX - 1]}…"
 
 
-# Registered BEFORE the /{correlation_group_id} routes below, and it must STAY
-# there. "bulk-actions" is a literal segment competing with a path parameter that
-# FastAPI coerces to a UUID, so whichever route is registered first wins the
-# match: registered after, any route on the /{correlation_group_id} template that
-# shares this one's method would swallow the request and 422 it as a malformed
-# UUID — a rejection of a URL that is spelled exactly right, and one that reads
-# like a client bug. Today only the POST .../actions and GET /{id} routes sit on
-# that template, so nothing collides on POST yet; the ordering is what keeps that
-# true when the next route is added, since nothing else in the file would stop
-# it. The variables router has the identical hazard with its literal "drifts"
-# segment and solves it the same way (api/v1/variables.py).
+# Must stay registered before ``/{correlation_group_id}`` routes: otherwise a
+# matching method on ``/{correlation_group_id}`` swallows literal "bulk-actions"
+# and rejects it with 422 as an invalid UUID.
 @router.post("/alert-inbox/bulk-actions", response_model=AlertInboxBulkActionResponse)
 async def apply_alert_inbox_bulk_action(
     session: SessionDep,
@@ -511,12 +456,10 @@ async def apply_alert_inbox_bulk_action(
     current_user: EditorUserDep,
     audit: AuditDep,
 ) -> AlertInboxBulkActionResponse:
-    """Apply one triage decision to a selection of incidents.
+    """Apply one triage action atomically to a batch of alert inbox incidents.
 
-    A shortcut for N clicks on the sibling single-incident route, not a new kind
-    of object: the decision is copied into each incident's own state. The service
-    validates every id before mutating anything and commits once, so this either
-    applies to the whole selection or to none of it.
+    Requires editor access. Validates all incident IDs before updating any
+    state so the batch either succeeds for all items or changes nothing.
     """
     result = await alerting_deliveries.apply_alert_inbox_bulk_action(
         session,
@@ -524,18 +467,10 @@ async def apply_alert_inbox_bulk_action(
         data,
         current_user.id,
     )
-    # One audit row PER GROUP, reusing the single route's own
-    # ``alert_inbox.{action}`` names and its ``alert_correlation_group`` target
-    # type, so a bulk mute is searchable by exactly the same query as a
-    # hand-clicked one. NOT one batch row with ``target_id=None``:
-    # ``audit_log.target_id`` holds a single UUID, and an audit trail that cannot
-    # say WHICH incident was muted is worse than no trail at all. ``batch_id`` in
-    # the payload is what re-joins the N rows into the one click that wrote them.
-    #
-    # The id list is excluded from the per-row payload: it would repeat the same
-    # (up to 200) ids in all 200 rows, and ``target_id`` already names the one
-    # incident this row is about. ``batch_size`` keeps the "how big was that
-    # click" question answerable from any single row.
+    # Write one audit row per incident with ``alert_inbox.{action}`` so bulk
+    # actions are searchable by target_id like single actions, linked by
+    # ``batch_id`` and ``batch_size``. Omit the full id list from each row to
+    # avoid duplicating up to 200 ids per row.
     acted_group_ids = alerting_deliveries.dedupe_correlation_group_ids(data.correlation_group_ids)
     action_payload = data.model_dump(exclude={"correlation_group_ids"})
     # Matched by id, not by position: ``groups`` can be shorter than the batch.
@@ -551,11 +486,8 @@ async def apply_alert_inbox_bulk_action(
                 "batch_id": result.batch_id,
                 "batch_size": len(acted_group_ids),
             },
-            # One transaction for the whole batch. ``record`` commits per call by
-            # default, which for 200 incidents meant 200 separate transactions
-            # after the state change was already durable — a failure partway
-            # through left incidents silenced with only a partial record of who
-            # silenced them, and the response still said 200 OK.
+            # Commit the batch's audit rows together, so a failure cannot leave
+            # only some of them. The service has already committed the incidents.
             commit=False,
         )
     await session.commit()
@@ -568,12 +500,7 @@ async def get_alert_inbox_group(
     slug: str,
     correlation_group_id: uuid.UUID,
 ) -> AlertInboxGroupResponse:
-    """Resolve one incident by id, ignoring the list's lookback window.
-
-    Alert messages deep-link the incident they describe, and the reader opens
-    them late; before this route the link landed on a page of 20 unrelated
-    incidents with no explanation.
-    """
+    """Return one alert inbox incident by id, ignoring the list lookback window."""
     return await alerting_deliveries.get_alert_inbox_group(session, slug, correlation_group_id)
 
 
@@ -614,12 +541,12 @@ async def notify_alert_inbox_owners(
     current_user: EditorUserDep,
     audit: AuditDep,
 ) -> NotifyOwnersResponse:
-    """Email the owners of this incident's event type / metric once, now (F07, #260).
+    """Email owners of this incident's event type or metric once.
 
-    Answers with one row per owner tried; a ``skipped`` or ``failed`` owner is
-    part of the answer, not an error. No owners is an empty list. An owner
-    emailed about this incident in the last 10 minutes is ``skipped`` ("notified
-    N minutes ago"); at most 20 owners are contacted per request.
+    Requires editor access. Returns one entry per owner, at most 20, or an empty
+    list when there are no owners. ``skipped`` and ``failed`` owners are entries,
+    not errors. An owner already emailed this way about this incident in the last
+    10 minutes is skipped.
     """
     result = await alert_owner_notify_service.notify_incident_owners(
         session, slug, correlation_group_id, current_user

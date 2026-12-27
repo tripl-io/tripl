@@ -1,26 +1,14 @@
-"""Frontmatter parsing for docs catalog notes (F22, GH #299).
+"""YAML frontmatter parser for docs catalog notes.
 
-A note may open with a YAML block::
+Reads ``title`` (falling back to ``name``, first H1, then file stem), ``description``,
+``tags``, and ``audience`` (default ``both``). Unknown keys pass through in ``extra``
+without validation of their meaning. Callers store the raw content themselves. Never
+rebuild a note from the returned body: its CRLF line endings become LF when a frontmatter
+block was found.
 
-    ---
-    title: Warehouse gotchas
-    description: What surprises people about the events table
-    tags: [warehouse, sql]
-    audience: agent
-    ---
-
-The raw content is stored verbatim; this module only READS it, for the columns
-the catalog lists, searches and filters on. Recognised keys are ``title``
-(falling back to ``name``, which agent-skill files use, then the first ``# H1``,
-then the file name), ``description``, ``tags`` (a list or a comma string) and
-``audience`` (``human`` | ``agent`` | ``both``, default ``both``). Every other
-key is kept as-is and returned as ``extra`` without validation, so a skill's
-``allowed-tools`` or ``metadata`` survives a round trip.
-
-YAML is read with a ``SafeLoader`` (no tags, no object construction) that also
-refuses aliases: ``*ref`` lets a few hundred bytes expand into gigabytes once
-the tree is copied (the "billion laughs"), and ``&r [*r]`` is a cycle. The copy
-into JSON is bounded in depth and node count as a second fence.
+Uses a ``SafeLoader`` subclass that rejects YAML aliases (blocking billion-laughs
+expansion and cycles) and enforces depth and node-count limits when converting
+to JSON.
 """
 
 from __future__ import annotations
@@ -67,12 +55,10 @@ class ParsedDoc:
 
 
 def split_frontmatter(content: str) -> tuple[str | None, str]:
-    """``(yaml_text, body)``; ``yaml_text`` is None when the note has no block.
+    """Return ``(yaml_text, body)``, with ``yaml_text=None`` when no block exists.
 
-    The block must start at the very first byte with ``---`` on its own line and
-    close with ``---`` or ``...`` on its own line. A block that opens but never
-    closes is not frontmatter: the whole content is the body, as a Markdown
-    renderer would show it (a leading horizontal rule).
+    Frontmatter must begin at byte 0 with ``---`` and close on its own line
+    with ``---`` or ``...``; an unclosed opener is treated as body content.
     """
     text = content.replace("\r\n", "\n")
     if not text.startswith("---\n"):

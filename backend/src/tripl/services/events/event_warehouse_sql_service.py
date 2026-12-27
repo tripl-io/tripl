@@ -1,33 +1,14 @@
-"""A query that selects one catalog event's rows from the warehouse.
+"""Derive a warehouse SQL query selecting one catalog event's rows.
 
-Derived on request and never stored: the governing scan's own source query,
-wrapped, filtered to the event's identity. A changed scan rule or a changed
-field value changes the next answer, and there is no copy to fall out of step.
+Wraps the governing scan's ``base_query`` on demand without connecting to the
+warehouse. Skips ``json_string_columns`` wrapping because resolving it requires
+introspection (``resolve_json_string_source``) and JSON columns are not filtered.
 
-Nothing here opens a warehouse connection. That is also why the scan's
-``json_string_columns`` wrapper is not applied: resolving it introspects the
-warehouse (``core.json_string_columns.resolve_json_string_source``). It only
-re-types string columns as JSON, so the rows are the same, and a parsed column
-can never be filtered on here anyway (its value is a JSON template).
-
-The one rule every branch below keeps: a part of the identity that cannot be
-written as an exact filter is LEFT OUT and named, never approximated. Leaving
-a predicate out returns more rows than the event's, which a reader can see;
-a wrong predicate returns fewer, silently.
-
-How an event's identity reads, from ``core.analyzers.event_plan``:
-
-* With an ``event_name_format``, the identity is the formatted name, so only
-  the format's columns identify it; other field values may differ between rows
-  of one event and must not be filtered on.
-* Without one, the default name is built from every field, so every field
-  value identifies it.
-* A value that is exactly one ``${variable}`` token is a high-cardinality
-  column: the event takes every value of it, so leaving it out is exact.
-* An event a group rule produced covers every row the rule's conditions match;
-  its field values hold the rule's ``/pattern/`` literals, and its other values
-  came from whichever source row it was minted from. Only the type filter is
-  safe, and the conditions are listed for the reader.
+An identity part that cannot be an exact filter is omitted and named in a note,
+because a wrong filter silently drops rows. With ``event_name_format`` only its
+columns are filtered: other values may differ between rows. Without it every field
+is. A whole ``${variable}`` matches every value, so omitting it is exact. A group-rule
+event filters only on the type column: its other values come from one source row.
 """
 
 from __future__ import annotations

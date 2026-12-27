@@ -1,12 +1,8 @@
 """Worker task for the scan dry run: "what would this scan create?".
 
-Split out of ``worker.tasks.scan`` purely for size — that module
-crossed the repo's 800-line guideline and the dry-run half is self-contained
-behind one entry point, ``build_dry_run_payload``.
-
-The task name stays ``tripl.worker.tasks.scan.dry_run_scan_config_async``: it is
-what queued jobs carry, so renaming it would strand every in-flight job queued by
-a running deployment. The name is a wire identifier, not a filename.
+The entry point is ``build_dry_run_payload``. The task name stays
+``tripl.worker.tasks.scan.dry_run_scan_config_async`` although the module differs:
+queued jobs carry that name, and renaming it would strand them.
 """
 
 from __future__ import annotations
@@ -55,12 +51,10 @@ from tripl.worker.utils.query_windows import TimeWindow, resolve_lookback_window
 from tripl.worker.utils.reserved_columns import reserved_catalog_columns
 from tripl.worker.utils.scan_preset import preset_scan_columns
 
-# How many refused group values are spelled out before the rest are counted. A
-# grouping column pointed at a URL or a free-text label can refuse hundreds, and
-# a preview whose ``errors`` panel is a thousand lines long says less than one
-# that names three and totals the rest. The FIRST is always spelled out, and
-# that is the load-bearing one: group order is identical on both sides, so the
-# run raises on exactly that value and persists exactly that sentence.
+# How many refused group values are spelled out before the rest are counted: a
+# free-text grouping column can refuse hundreds. Always spell out the first one.
+# Group order is the same in the run, so the run fails on that value and stores
+# the same reason, prefixed with "Scan failed:".
 _MAX_REFUSAL_ERRORS = 3
 
 
@@ -71,18 +65,9 @@ class _DryRunTarget:
     name: str
     event_type: EventType | None
     analysis: BreakdownAnalysis
-    # True on the grouped path only: BOTH grouped runners — the manual
-    # ``_scan_with_grouping`` and the scheduled ``catalog_sync`` — go through
-    # ``ensure_event_type_with_fields``, which auto-creates the event type and a
-    # FieldDefinition per unreserved column, so those fields WOULD exist by the
-    # time events are generated. The single-event-type path creates nothing, so a
-    # column with no field definition really is dropped and must be reported as
-    # unmapped instead of quietly folded into an event name.
-    #
-    # This flag was right before the manual path was: the dry run
-    # promised a missing event type "would be added" while a real manual run
-    # skipped the group outright. Nothing here changed to close that gap — the
-    # runner did.
+    # True on grouped and preset paths, which auto-create missing fields via
+    # ``ensure_event_type_with_fields``. False on single-event-type paths where
+    # columns without a FieldDefinition are dropped and reported as unmapped.
     may_create_fields: bool
     # The only columns a field may be created for, when narrower than "every
     # unreserved column": the preset creates the event and properties fields
@@ -99,13 +84,10 @@ def _dry_run_targets(
     scan_window: TimeWindow | None,
     row_limit: int,
 ) -> tuple[list[_DryRunTarget], list[str]]:
-    """Resolve the event type(s) exactly the way a real run resolves them.
+    """Resolve dry-run targets and refused group names matching a real scan.
 
-    Returns the targets a run would write into, plus the reason for each group
-    value it would REFUSE — see ``event_type_name_rejection``. The refusals are
-    returned rather than raised because a dry run's job is to report, not to
-    fail; ``build_dry_run_payload`` files them under ``errors`` exactly as it
-    already files a ``NameFormatError``.
+    Returns ``(targets, refusals)`` using ``event_type_name_rejection`` rather
+    than raising so ``build_dry_run_payload`` can report refusals under ``errors``.
     """
     json_value_paths = group_json_value_paths(config.json_value_paths)
     source = scan_source_query(adapter, config)
@@ -187,17 +169,9 @@ def _dry_run_targets(
     targets: list[_DryRunTarget] = []
     refusals: list[str] = []
     for value in group_values:
-        # The SAME predicate ``ensure_event_type_with_fields`` guards on, so the
-        # preview and the run reach the same verdict for every group value. The
-        # gap this closes is the mirror of an earlier one: there the dry run
-        # promised a type the manual run skipped; here it would promise a type
-        # the run REFUSES — a blank one, or one too long for ``event_types.name``
-        # — and then the whole job fails on a value the preview called fine.
-        #
-        # Refused values are dropped from ``targets`` outright, so they raise no
-        # "would be added" warning, contribute no events, and count toward
-        # neither ``sampled_rows`` nor ``breakdown_combinations``. Nothing about
-        # them would be created, so nothing about them is promised.
+        # Use the same ``event_type_name_rejection`` guard as
+        # ``ensure_event_type_with_fields`` and omit refused values from
+        # ``targets`` so they report as errors rather than promised events.
         rejection = event_type_name_rejection(value)
         if rejection is not None:
             refusals.append(rejection)
@@ -275,13 +249,11 @@ def build_dry_run_payload(
     *,
     sample_row_limit: int,
 ) -> dict[str, object]:
-    """Answer "what would this scan create?" without writing anything.
+    """Compute what this scan would create without writing to the database.
 
-    Every event name here comes out of ``plan_events`` — the same function
-    ``generate_events`` calls — so the preview cannot promise a name a run would
-    not produce. Three separate partialities are echoed rather than smoothed
-    over: the lookback window, the sample cap, and the event cap. None of them is
-    extrapolated to a table-wide total.
+    Uses ``plan_events`` (shared with ``generate_events``) so preview names match
+    a real run. Reports lookback window, sample cap, and event cap directly
+    without extrapolating table-wide totals.
     """
     columns = adapter.get_columns(scan_source_query(adapter, config))
     if config.time_column:
@@ -293,9 +265,8 @@ def build_dry_run_payload(
         time_column=config.time_column,
         lookback_hours=config.scan_lookback_hours,
     )
-    # Computed on the DRAFT and passed down: ``core`` must never import
-    # ``worker``, and re-deriving the reserved set is what took a production scan
-    # down for 200 consecutive runs.
+    # Compute ``reserved_catalog_columns`` here rather than in ``core``, which
+    # cannot import ``worker``.
     skip_cols = reserved_catalog_columns(config)
 
     targets, refusals = _dry_run_targets(
@@ -307,13 +278,9 @@ def build_dry_run_payload(
         row_limit=sample_row_limit,
     )
 
-    # Keyed on ``(event type name, scan identity)``, never on the identity alone.
-    # A run creates one Event PER EVENT TYPE — ``generate_events`` dedups inside
-    # an ``existing_by_identity`` scoped to a single ``event_type_id`` — so two
-    # groups that both produce the name ``home`` are two Events, not one. Merging
-    # them here would undercount the headline and, worse, union the two event
-    # types' existing identities, labelling a genuinely new event "already in
-    # your plan".
+    # Key by ``(event_type_name, identity)`` rather than identity alone:
+    # ``generate_events`` deduplicates per ``event_type_id``, so matching names
+    # across two groups produce two distinct Events.
     counts_by_identity: dict[tuple[str, str], int] = {}
     rule_by_identity: dict[tuple[str, str], str] = {}
     display_by_identity: dict[tuple[str, str], str] = {}
@@ -381,23 +348,13 @@ def build_dry_run_payload(
                 max_events=DEFAULT_MAX_EVENTS,
             )
         except NameFormatError as exc:
-            # Deliberately not fatal. Surfacing the unknown key here, instead of
-            # after 200 failed production runs, is the highest-value thing this
-            # endpoint does; failing the job would hide it behind a
-            # generic error banner.
+            # Record as a non-fatal error so the preview surfaces unknown format
+            # keys directly instead of failing behind a generic error banner.
             errors.append(str(exc))
             continue
 
-        # The skip line is per-PLAN and a grouped scan plans once per event type,
-        # so five groups each dropping one row printed "Skipped 1 row whose
-        # derived event name was empty" five times. An operator reading that
-        # panel concludes five separate one-row problems, not the five rows that
-        # were actually dropped. Withhold each plan's own line
-        # here and say the total once, below.
-        #
-        # ``generate_events``' run report keeps the per-plan line on purpose: it
-        # renders ``details`` as a per-event-type Log, where one line per type is
-        # the established shape and the attribution is the point.
+        # Aggregate per-target unnamed-row counts into one warning below;
+        # ``generate_events`` keeps per-type lines for its run log.
         skip_line = unnamed_skip_detail(plan.events_unnamed) if plan.events_unnamed else None
         unnamed_total += plan.events_unnamed
         warnings.extend(detail for detail in plan.details if detail != skip_line)
@@ -455,9 +412,9 @@ def build_dry_run_payload(
     # an event that will not be created.
     count_confidence = "exact" if sample_is_complete and scan_window is None else "sampled"
 
-    # GH #265: combinatorial explosions and near-duplicates among the names a
-    # run would CREATE. Best-effort — it returns [] rather than raise — and kept
-    # out of ``warnings`` so that list stays the run's own partialities.
+    # Combinatorial explosions and near-duplicates among the new names.
+    # Best-effort: a failure is logged and does not fail the preview. Kept out of
+    # ``warnings``, which describes what the run itself would do or skip.
     new_names_by_type: dict[str, list[str]] = {}
     for key in counts_by_identity:
         if key not in existing_identities:
@@ -503,15 +460,8 @@ def build_dry_run_payload(
         "fields": fields,
         "templated_columns": list(templated.values()),
         "reserved_columns": sorted(skip_cols),
-        # "Unmapped" is a claim about ANALYSED columns: this one was looked at and
-        # no field definition covers it. With no targets nothing was analysed at
-        # all — an empty window yields no group values, and a grouping column
-        # whose every value is refused yields no targets either, so
-        # `_dry_run_targets` returns nothing and `known_field_names` stays empty
-        # on both. Reporting every column as unmapped there tells the user a run
-        # skips columns it would in fact create, and sends the panel down its
-        # explicit-event-type branch on a path that has no event type. Say
-        # nothing rather than something false.
+        # Report unmapped columns only when at least one target was analyzed;
+        # an empty window or all-refused groups leave ``known_field_names`` empty.
         "unmapped_columns": sorted(
             c.name for c in columns if c.name not in skip_cols and c.name not in known_field_names
         )
@@ -524,12 +474,10 @@ def build_dry_run_payload(
 
 
 def _dry_run_config(session: Session, job: ScanDryRunJob) -> ScanConfig:
-    """The config a dry-run should read: the saved one, or a draft stand-in.
+    """Return the saved ``ScanConfig`` or an unflushed transient draft stand-in.
 
-    The draft is a TRANSIENT ``ScanConfig`` — constructed, never ``session.add``ed,
-    so it is never flushed. Building it (rather than threading a dozen kwargs
-    around) is what lets ``reserved_catalog_columns`` be reused verbatim instead
-    of re-derived, which is the invariant that mattered there.
+    Constructing a transient ``ScanConfig`` (never added to ``session``) lets
+    ``reserved_catalog_columns`` run identically on drafts and saved configs.
     """
     if job.scan_config_id is not None:
         config = session.get(ScanConfig, job.scan_config_id)

@@ -1,20 +1,11 @@
-"""Uploaded ``tripl check`` runs (``tripl check --upload``).
+"""Uploaded ``tripl check`` runs (``tripl check --upload``) and code-usage routes.
 
-``POST /projects/{slug}/check-runs`` records one run. It is a write, behind
-:func:`~tripl.api.deps.get_check_upload_user` and its own permission
-(``check_runs.upload``, not ``plan.edit``): a browser session or a ``write``
-key of an editor, or the narrow ``check_upload`` key a CI job holds, which may
-do this and read, nothing else, and needs only a viewer's role in the project.
-A ``read`` key is refused.
-
-The reads are what a project member sees: the run history, every run as a
-summary, the repositories and check directories it can be filtered by, and
-"used in code" for one event, the calls that send it in the current run of
-each repository and check directory. The rules live in
-:mod:`tripl.services.plan.check_run_service`.
-
-``/check-run-settings`` holds the project's link template, which turns each
-place "used in code" lists into a link to its file; an editor sets it.
+``POST /projects/{slug}/check-runs`` uses ``get_check_upload_user`` (editor
+browser session, ``write`` key, or project-bound ``check_upload`` key, which
+needs only viewer project membership; ``read`` keys are refused). Read routes
+expose run history, directory filters, and per-event code usage to project
+members. ``/check-run-settings`` stores the project's source-link template
+(editor-only).
 """
 
 from __future__ import annotations
@@ -48,14 +39,14 @@ router = APIRouter(prefix="/projects/{slug}", tags=["check-runs"])
 async def upload_check_run(
     session: SessionDep, slug: str, data: CheckRunCreate, user: CheckUploadUserDep
 ) -> CheckRunResponse:
-    """Record one ``tripl check`` run of a repository directory.
+    """Record a ``tripl check`` run for a repository directory (up to 5000 calls).
 
-    A run whose ``ref`` is its ``default_branch`` becomes the current run of
-    its repository and ``check_root``: its calls replace the previous
-    default-branch run's as what "used in code" shows. A default-branch run
-    older than the current one (by ``pipeline_created_at`` when both carry it,
-    else by ``committed_at``) goes to the history only, and so does any other
-    run, kept as a summary. At most 5000 calls per run.
+    Requires editor access or a project-bound ``check_upload`` API key. A run whose ``ref``
+    is its ``default_branch`` replaces the calls shown as "used in code" for its repository
+    and ``check_root``, unless it is older than the current run. Age is compared by
+    ``pipeline_created_at`` when both runs have it, else by ``committed_at``. If neither can
+    be compared, the later upload wins. Older runs, merge request runs and runs of other
+    branches are kept as summaries only.
     """
     project_id = await resolve_project_id(session, slug)
     run = await check_run_service.record_run(session, project_id, data, user_id=user.id)

@@ -1,27 +1,14 @@
-"""Every request tripl makes to an organization's identity provider (F20 SSO).
+"""Outbound HTTPS client for OIDC discovery, JWKS, and token requests.
 
-Three of them: the discovery document, the JWKS and the token endpoint. All go
-through :func:`request`, which holds the outbound rules in one place:
+All requests go through :func:`request`, which enforces these rules:
+- Require ``https`` in all deployment modes.
+- When ``Settings.public_hosts_only`` is on, re-resolve DNS before each request,
+  reject private addresses, and connect to the vetted IP to stop DNS rebinding.
+- Refuse redirects so a public provider cannot redirect to a private address.
+- Enforce a 10 s socket timeout, a 20 s total deadline, and a 512 KiB size cap.
 
-* ``https`` only, whatever the deployment mode;
-* when outbound hosts must be public (``Settings.public_hosts_only``) the host
-  must be public (``reject_private_host``), and it is re-resolved right before
-  EVERY request, so a name that pointed somewhere public when the issuer was
-  saved and at a private address now is refused (the pattern of
-  ``llm_service`` / ``embedding_service``). The connection then goes to the
-  very address that was vetted (the TLS name and ``Host`` stay the hostname),
-  so a short-TTL name cannot answer publicly for the check and privately for
-  the connection (DNS rebinding);
-* redirects are refused (the shared no-redirect opener), so a public IdP
-  answering ``302 -> 169.254.169.254`` cannot lead tripl anywhere;
-* a 10 second timeout per socket operation, a 20 second deadline for the
-  whole request (a slow-dripping IdP cannot hold a thread longer) and a
-  response size cap.
-
-Blocking: call through ``asyncio.to_thread``. The network itself is behind
-:func:`_send`, the one seam tests replace with a fake identity provider; the
-pinned connection lives in :mod:`tripl.core.safe_http`, shared with the
-audit webhook.
+Blocking: call through ``asyncio.to_thread``. Tests patch :func:`_send` to fake
+an identity provider.
 """
 
 from __future__ import annotations
@@ -29,8 +16,8 @@ from __future__ import annotations
 import json
 import logging
 
-# Not used here any more: the tests patch ``idp_http.socket`` (the one module
-# object ``safe_http`` resolves and connects through).
+# Unused here. Enterprise tests patch ``idp_http.socket``, the same module object
+# ``safe_http`` resolves and connects through.
 import socket  # noqa: F401
 from dataclasses import dataclass
 from typing import Any
@@ -76,9 +63,9 @@ class Discovery:
 def _send(method: str, url: str, headers: dict[str, str], body: bytes | None) -> HttpResponse:
     """The network. Replaced by tests; everything else in this module is policy.
 
-    :func:`tripl.core.safe_http.send`: hosted, resolved once, vetted and
-    pinned to that address; self-hosted (no private-host rule, and an
-    operator's proxy settings apply), the shared no-redirect opener.
+    With ``Settings.public_hosts_only`` on, :func:`tripl.core.safe_http.send` resolves
+    the host once, vets it and connects to that address. With it off, private hosts are
+    allowed and the operator's proxy settings apply. Redirects are refused either way.
     """
     try:
         return safe_http.send(
@@ -98,7 +85,7 @@ def _send(method: str, url: str, headers: dict[str, str], body: bytes | None) ->
 def check_url(url: str, *, field: str) -> str:
     """The URL rules of every IdP request; the hostname. Raises :class:`IdpError`.
 
-    Blocking (DNS) on a hosted instance.
+    Blocking (DNS) when ``Settings.public_hosts_only`` is on.
     """
     parsed = urlparse(url)
     if parsed.scheme != "https" or not parsed.hostname:

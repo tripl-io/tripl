@@ -1,49 +1,14 @@
-"""Open scan-anomaly signals: the one implementation.
+"""Single implementation for open scan-anomaly signals and open property-drift counts.
 
-The Anomalies page and the other signal lists read :func:`open_scan_signals`.
-The sidebar / ProjectsPage badge (``project_service._populate_monitoring_signals``)
-and the F15 health score's "signals" component
-(:func:`open_signal_counts_by_event`) count the significant, unhidden subset of
-it, :func:`open_counted_scan_signals`. The open set is, in order:
+:func:`open_scan_signals` classifies each scope's latest unplanned
+``MetricAnomaly`` against latest ``EventMetric`` buckets and scan liveness
+(``event_id IS NOT NULL OR event_type_id IS NOT NULL``) via
+:func:`classify_signal_state`. :func:`open_counted_scan_signals` filters those
+by ``is_significant_signal`` and ``signal_triage_service.uncounted_signal_keys``.
 
-* the latest ``MetricAnomaly`` per ``(scan_config, scope_type, scope_ref)`` of
-  the given projects and scopes (optionally restricted to some events);
-* the latest ``EventMetric`` bucket per scope — ``project_total`` keyed by the
-  scan config id and ``event_type`` by the type id, both read off the per-type
-  rows (``event_id IS NULL AND event_type_id IS NOT NULL``); ``event`` keyed by
-  the event id (``event_id IS NOT NULL``);
-* scan liveness (``latest_bucket_by_scan``): each scan's newest bucket over the
-  rows those three scopes read, i.e. ``event_id IS NOT NULL OR event_type_id IS
-  NOT NULL``, whatever scopes were asked for. A scan's rows with neither id set
-  do not keep an outage anchor open;
-* ``classify_signal_state`` with the project's recent-signal window.
-
-The counted subset then applies:
-
-* the "Significant" magnitude gate (``is_significant_signal``);
-* ``signal_triage_service.uncounted_signal_keys``: F01 verdicts, incident
-  status, mutes and ``expected`` hide a signal.
-
-Catalog-metric signals (``scope_type = metric``, no scan config) are not handled
-here; ``metrics_insights_service.open_metric_signals`` is their one
-implementation, and both the lists and the badge add its rows.
-
-Open property drifts (F23, #306) are the second population both surfaces read,
-and they have one implementation here too: :func:`open_property_drift_counts`
-(per project, the ``open_property_drift_count`` the sidebar and the bell show)
-and :func:`open_property_drift_counts_by_event` (the health score's drifts
-component). Both apply the same rule as property-drift alert candidates
-(``alerting_property_drift.active_property_drift_filters``) inside the drift
-retention window (``core.drift_activity``), so a count, a score and an alert
-cannot disagree about which drifts are open. They are NOT folded into the scan-signal count:
-that number badges the Anomalies page and must equal what it lists.
-
-Queries are batched: one for the anomalies, one for the metric buckets, one for
-scan liveness (skipped on the unrestricted three-scope badge path, where the
-metric-bucket rows already cover it), one for the recent-signal windows and the
-triage lookups, whatever the number of projects. An event restriction is split into bounded
-``IN`` chunks (``id_chunks.chunked``), one anomaly and one bucket query per
-chunk.
+Catalog-metric signals live in ``metrics_insights_service.open_metric_signals``.
+Property-drift counters share ``active_property_drift_filters`` and drift
+retention with alerting and stay separate from the scan-signal badge count.
 """
 
 from __future__ import annotations
@@ -82,7 +47,7 @@ from tripl.services.signals.signal_magnitude import is_significant_signal
 
 SCAN_SCOPES: tuple[str, ...] = (SCOPE_PROJECT_TOTAL, SCOPE_EVENT_TYPE, SCOPE_EVENT)
 
-# (scan_config_id, scope_type, scope_ref) -> newest metric bucket of that scope.
+# Key for newest metric bucket: ``(scan_config_id, scope_type, scope_ref)``.
 _BucketKey = tuple[uuid.UUID, str, str]
 # (project_id, scan name, scan interval, latest anomaly of one scope).
 _AnomalyRow = tuple[uuid.UUID, str, str | None, MetricAnomaly]
@@ -112,7 +77,7 @@ def _latest_anomalies_stmt(
     filters = [
         ScanConfig.project_id.in_(list(project_ids)),
         MetricAnomaly.scope_type.in_(list(scope_types)),
-        # A planned event expected these (F18): drawn on the chart, never open.
+        # An anomaly matched to a planned event stays on the chart but is never open.
         MetricAnomaly.planned_event_id.is_(None),
     ]
     if scope_refs is not None:
@@ -426,12 +391,10 @@ async def latest_metric_anomalies(
     session: AsyncSession,
     metric_ids: Sequence[uuid.UUID],
 ) -> dict[uuid.UUID, MetricAnomaly]:
-    """One batched query for the latest unplanned anomaly per metric.
+    """Return the latest unplanned ``MetricAnomaly`` per metric id in one query.
 
-    Catalog-metric anomalies live in ``MetricAnomaly`` under
-    ``scope_type = 'metric'`` and ``scope_ref = str(metric_definition_id)``.
-    Both columns are matched so a foreign-scope row reusing the same UUID
-    cannot leak in.
+    Matches both ``scope_type = 'metric'`` and ``scope_ref = str(metric_id)``
+    so rows from other scopes cannot leak in.
     """
     if not metric_ids:
         return {}

@@ -1,16 +1,11 @@
-"""Who an instance serves: one team, or many tenants (a multi-tenant service).
+"""Single-team vs multi-tenant tenancy policy.
 
-Every decision that differs between the two is answered here. The base
-:class:`TenancyPolicy` is the single-team answer, the one Community ships. A
-multi-tenant service is an extension's: its ``Extension.tenancy()`` returns a
-policy of its own, and :func:`policy` answers with it. ``DEPLOYMENT_MODE=hosted``
-asks for one; without an extension that supplies it the instance refuses to
-start (:func:`check_deployment_mode`) rather than run hosted half-way.
-
-Single team: everyone is in the default organization, whose settings are the
-operator's; the first account of an empty instance owns it; sign-up joins it;
-no email verification; no further organizations are created. What another
-policy changes is what each member documents.
+:class:`TenancyPolicy` implements single-team mode (Community): everyone uses
+the default org, the first account owns it, sign-up joins it without email
+verification, and no extra orgs can be created. An extension can override it
+via ``Extension.tenancy()``. ``DEPLOYMENT_MODE=hosted`` refuses to start
+(:func:`check_deployment_mode`) unless an extension supplies a multi-tenant
+policy.
 """
 
 from __future__ import annotations
@@ -80,11 +75,11 @@ class TenancyPolicy:
         """
 
     async def require_org_creator(self, request: Request, user: User) -> User:
-        """Who may create an organization (``POST /orgs``).
+        """Enforce who may create an organization (``POST /orgs``).
 
-        A platform admin, and only where :attr:`multi_org`: on a single-team
-        instance a platform admin is told it is the Enterprise edition's (403
-        :data:`MORE_ORGS_ARE_ENTERPRISE`), anyone else is refused as before.
+        Requires a platform admin and :attr:`multi_org`. On a single-team
+        instance, platform admins receive 403 :data:`MORE_ORGS_ARE_ENTERPRISE`.
+        The route adds no check of its own, so an override must refuse API keys.
         """
         from fastapi import HTTPException, status
 

@@ -1,23 +1,13 @@
-"""The warehouse rows of one hour, generated deterministically from the model.
+"""Deterministic hourly row generator shared by PostgreSQL writer and in-memory engine.
 
-Both engines read their rows from here: the writer materializes exactly these
-rows into PostgreSQL, and the in-memory engine aggregates exactly these rows in
-Python. Parity between the two is therefore by construction, not by test.
+Every draw uses ``Random.random()`` seeded from ``(SEED, hour, event, platform)``
+so streams stay stable across Python versions and independent of demo creation
+time. Hourly counts apply :data:`NOISE_RATIO` times Poisson spread with
+stochastic rounding so quiet baseline noise does not crowd out scheduled
+incidents.
 
-Every random draw comes from a ``random.Random`` seeded with a digest of
-``(SEED, absolute hour, event, platform)`` and only ``Random.random()`` is used
-(its Mersenne Twister stream is stable across Python versions, unlike
-``gauss`` or ``choices``). Nothing depends on a demo's id or creation time.
-
-The hourly count is the expected rate plus normal noise of
-:data:`NOISE_RATIO` times Poisson's spread, rounded stochastically (so the mean
-is exact even for rates below one). Real traffic is noisier than Poisson; a
-demo's is quieter on purpose: the detector's floor is Poisson's spread, so at
-full Poisson noise every high-volume series throws a few 3-sigma anomalies a
-week that no story explains, and they crowd out the incidents that do.
-
-Bump :data:`MODEL_VERSION` with any change that alters a row: the writer then
-rewrites the history it holds instead of mixing two models in one table.
+Bump :data:`MODEL_VERSION` whenever row output changes so the writer rebuilds
+stored history instead of mixing two models.
 """
 
 from __future__ import annotations
@@ -67,14 +57,9 @@ FREE_PURCHASE_SHARE = 0.02
 #: shares alone leave hours with neither, and the demo's first live collection
 #: — as short as three hours — would miss a finding its story promises.
 CONTRACT_STORY_COUNTRY = "GB"
-#: The same promise for the variable-value drift: an hour whose ``Trial
-#: Started`` rows drew no ``prod_weekly`` (the plan's undocumented product) has
-#: its first one carry it. A 10 % share of ~7 trials an hour misses a whole
-#: three-hour window about one window in nine (81 of 717 over September 2026,
-#: among them 2026-10-19 11:00-14:00 and 12:00-15:00), and that window is the
-#: catalog scan's ``SCAN_LOOKBACK_HOURS``, the only reading of ``product_id``
-#: the drift detector gets: a demo built then opened without its value drift.
-#: Only empty hours are touched, so the share moves from 10 % to about 17 %.
+#: Guarantees at least one ``prod_weekly`` row per hour in ``Trial Started``
+#: when random draws miss it, so the 3-hour ``SCAN_LOOKBACK_HOURS`` catalog scan
+#: always observes the undocumented-product value drift.
 VALUE_DRIFT_STORY_EVENT = roster.VARIABLE_DRIFT_EVENT
 #: Share of completed orders later refunded.
 REFUNDED_ORDER_SHARE = 0.04
@@ -172,14 +157,11 @@ def floor_to_slice(at: datetime) -> datetime:
 
 
 def available_through(now: datetime) -> datetime:
-    """The end (exclusive) of the rows the warehouse holds at ``now``.
+    """Return the exclusive end of rows materialized in the warehouse at ``now``.
 
-    The end of the CURRENT five-minute slice: the writer runs every five
-    minutes and writes the slice it runs in whole, so an hour is complete in
-    the warehouse before that hour ends and a collection of it, however soon
-    after the hour, never reads a partly written bucket. The rows of the
-    slice's remaining minutes are visible early; nothing reads them, because
-    every collection window ends at or before ``now``.
+    Rounds up to the end of the current five-minute slice so completed hours are
+    never partially written; collection windows end at or before ``now`` so
+    future rows in the slice are never read early.
     """
     return floor_to_slice(now) + SLICE
 
@@ -403,12 +385,10 @@ def _generate_events(index: int, only: frozenset[str] | None = None) -> list[Row
 
 
 def _mark_contract_story(context: _HourContext, purchases: list[Row]) -> None:
-    """Make the hour's first two priced purchases a free one and a GBP one.
+    """Ensure the hour's first two priced purchases include one free and one GBP row.
 
-    ``purchases`` are the hour's ``Purchase Completed`` rows in generation
-    order (platform by platform), which a subset generation reproduces, so the
-    orders derived from them agree. Even hours mark the free row first, odd
-    hours the GBP row, so an hour with a single purchase still alternates.
+    Relies on deterministic platform-by-platform order so subset order
+    generation matches. Alternates free/GBP order on even/odd hours.
     """
     priced = [row for row in purchases if row["amount"] is not None]
     findings = ("free", "gbp") if context.index % 2 == 0 else ("gbp", "free")
@@ -426,12 +406,10 @@ def _mark_contract_story(context: _HourContext, purchases: list[Row]) -> None:
 
 
 def _mark_value_drift_story(trials: list[Row]) -> None:
-    """Make the hour's first trial ``prod_weekly`` when none of them drew it.
+    """Set the hour's first ``Trial Started`` row to ``prod_weekly`` if none drew it.
 
-    ``trials`` are the hour's ``Trial Started`` rows in generation order, as
-    in :func:`_mark_contract_story`. No draw is consumed, so every other value
-    of the hour is the one it would have been. Trials are unpriced and never
-    become orders, so the product is the only column that changes.
+    Consumes no RNG draws and touches only ``product_id`` (trials are unpriced
+    and do not create orders).
     """
     if trials and all(row["product_id"] != roster.UNDOCUMENTED_PRODUCT for row in trials):
         trials[0]["product_id"] = roster.UNDOCUMENTED_PRODUCT

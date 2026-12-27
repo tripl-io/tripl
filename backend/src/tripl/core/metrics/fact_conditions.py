@@ -304,14 +304,11 @@ def resolve_condition_fragment(
 ) -> str:
     """Compile one visual condition into a boolean WHERE fragment for ``dialect``.
 
-    ``column_types`` holds normalized types (number/bool/string/timestamp) for
-    value validation; ``native_column_types`` holds the warehouse spelling
-    (DATE/DATETIME/TIMESTAMP) so time-literal emission distinguishes them. The maps
-    are not interchangeable: native types in ``column_types`` silently disable value
-    validation.
-
-    Security: there are no bound parameters, so the column must pass
-    ``quote_identifier`` and every value must go through a ``quote_*`` helper.
+    ``column_types`` holds normalized types and drives value validation. Native types passed
+    there silently disable it. ``native_column_types`` holds warehouse types and decides how
+    time literals are written.
+    Security: there are no bound parameters, so the column must go through
+    ``quote_identifier`` and every value through a ``quote_*`` helper.
     """
     quoted = quote_identifier(condition.column, dialect)
     operator = condition.operator
@@ -503,10 +500,8 @@ def breakdown_population_filter(
 def validated_measure_column(measure: str, *, allowed_columns: set[str]) -> str:
     """Hold a measure column to the fact table's allowlist, raising ``CollectionError``.
 
-    An empty allowlist DISABLES the column check: adapters fill ``_allowed_columns``
-    only in ``get_columns``, and ``validate_measure_column`` / ``_validate_column``
-    skip membership on an empty set. So introspect first, and refuse an empty result.
-    A bare ``ValueError`` would reach the user as an internal error.
+    Refuses an empty allowlist because ``validate_measure_column`` skips membership checks
+    when the set is empty. Raises ``CollectionError`` so the reason reaches the user verbatim.
     """
     if not allowed_columns:
         msg = "fact table query returned no columns; cannot validate measure column"

@@ -1,24 +1,11 @@
-"""Does the stored anomaly series still flag what a delivery said?
+"""Check whether ``metric_anomalies`` still flags a delivered ``AlertDeliveryItem``.
 
-A delivered item keeps its own numbers, direction, bucket and detection time
-(``AlertDeliveryItem``). The anomaly series behind it does not: the detector
-deletes and rewrites its rows for the whole evaluation window on every
-collection, so late data or a longer history can clear a bucket that was
-already delivered. Without this check the incident page showed the delivered
-row beside a chart whose point was no longer marked, and nothing said which of
-the two to believe.
-
-The answer is per item:
-
-* ``True``: a stored anomaly for the same scope, bucket and direction exists;
-* ``False``: none exists any more, and the bucket is recent enough that a
-  missing row means a re-score cleared it;
-* ``None``: the scope has no stored anomaly series (drifts, release
-  regressions, freshness, lifecycle), the bucket is past the retention
-  horizon, where rows are aged out whatever their verdict, or a re-score now
-  flags the bucket the other way round. That last one is neither answer: the
-  bucket is still an anomaly, so "no longer flagged" would be wrong, but not
-  the one that was delivered.
+The detector rewrites its evaluation window on each collection, so late data or
+longer history can clear an already-delivered bucket. Per item:
+- ``True``: matching scope, bucket, and direction still exist in ``metric_anomalies``.
+- ``False``: absent within ``ANOMALY_RETENTION_DAYS`` (re-score cleared it).
+- ``None``: non-series scope (drifts, release regressions, freshness, lifecycle),
+  bucket past retention, or bucket now flagged only in the opposite direction.
 """
 
 from __future__ import annotations

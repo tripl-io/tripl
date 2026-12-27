@@ -22,14 +22,12 @@ from tripl.models.event import EventStatus
 
 @dataclass(frozen=True, slots=True)
 class Column:
-    """One authored column, stored in a snapshot under its own name.
+    """Authored column descriptor stored under its own name in plan snapshots.
 
-    ``kind`` is how the value is copied and how a snapshot spells it: ``list``
-    is never NULL, ``optional_list`` is NULL when empty, ``json`` is copied in
-    depth, ``timestamp`` and ``uuid`` are strings in a snapshot.
-
-    A snapshot without the key, or with a null under it, reads as ``default``;
-    a ``required`` column has no honest default, so restoring it is refused.
+    ``list`` is never NULL, ``optional_list`` is NULL when empty, ``json`` is
+    deep-copied, and ``timestamp`` and ``uuid`` are strings in a snapshot. A missing
+    or null value reads as ``default``. A ``required`` column has no honest default,
+    so a snapshot without its key raises 409. A null under that key is not caught.
     """
 
     name: str
@@ -197,13 +195,7 @@ def value_from_snapshot(column: Column, item: dict[str, Any]) -> Any:
 
 
 def required_key(item: dict[str, Any], key: str) -> Any:
-    """A value the entity cannot be rebuilt without.
-
-    Snapshots gain fields over time, and a branch opened before a field existed
-    has a base payload without it. For a value with no sensible default (a name,
-    a type) the honest answer is to refuse: guessing would rebuild the entity as
-    something the base never described.
-    """
+    """Return ``item[key]`` or raise 409 if an older base snapshot omits this required key."""
     if key not in item:
         raise HTTPException(
             status_code=409,

@@ -22,14 +22,10 @@ from math import log, sqrt
 PSI_BAND_MINOR = 0.1
 PSI_BAND_SIGNIFICANT = 0.25
 
-# Raw PSI is entirely sample-size driven under the null hypothesis (both windows
-# drawn from the same mix): ``n_eff * PSI`` follows chi2(K-1), where K is the
-# number of distinct values and ``1 / n_eff = 1 / current_total +
-# 1 / baseline_total``. A 20-value field measured over a 50-event bucket
-# therefore clears the fixed 0.25 cut-off on noise alone almost every time. We
-# subtract mean + this many standard deviations of that null distribution before
-# banding, so 0.1 / 0.25 keep meaning "the mix moved" rather than "the window
-# was small".
+# With no real change, ``n_eff * PSI`` follows chi2(K-1). K is the number of distinct
+# values across both windows, and ``1/n_eff = 1/current_total + 1/baseline_total``.
+# Subtract the mean plus this many standard deviations before banding at 0.1 / 0.25, or a
+# small window reads as significant drift on sampling noise alone.
 _NULL_NOISE_SIGMAS = 2.0
 
 
@@ -49,10 +45,9 @@ class TopShift:
     value: str
     baseline_share: float
     current_share: float
-    # Always >= 0: the contribution is a product of two same-signed factors,
-    # ``(current - baseline)`` and ``log(current / baseline)``. Direction is read
-    # from baseline_share -> current_share, as the alert renderer and the
-    # monitoring detail page both do.
+    # Always >= 0: product of same-signed ``(current - baseline)`` and
+    # ``log(current / baseline)``. Direction comes from comparing baseline_share
+    # to current_share.
     contribution: float
 
 
@@ -83,12 +78,10 @@ def compute_psi(
     *,
     top_n: int = 5,
 ) -> DistributionDriftResult:
-    """Population Stability Index over two value→count maps.
+    """Compute sampling-noise-corrected Population Stability Index over two count maps.
 
-    Returns the sampling-noise-corrected PSI score, an interpretive band, both
-    window totals, and the top-N values that contributed most to the drift (by
-    |contribution|). A window too sparse to distinguish a real shift from the
-    noise its own size produces scores 0.0 and bands "stable".
+    Returns corrected PSI, band, totals, and top-N movers by ``|contribution|``.
+    Windows too sparse to exceed the null noise floor score 0.0 (``"stable"``).
     """
     baseline_total, baseline_p = _to_proportions(baseline)
     current_total, current_p = _to_proportions(current)

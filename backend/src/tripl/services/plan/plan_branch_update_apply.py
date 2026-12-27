@@ -1,17 +1,12 @@
-"""The one writer of planned plan changes onto a branch's rows, main's included.
+"""Database writer applying planned ``Op`` lists onto a branch (including main).
 
-``plan_branch_three_way`` decides what "Update from main" writes and
-``plan_branch_landing`` what a merge does — each a list of ``Op`` — and this
-module writes the list in the order that keeps every identity free when it is
-needed. A transfer (``plan_branch_transfer_apply``) and the merge
-(``plan_branch_merge_apply``) subclass ``_Applier`` for what differs. Nothing
-here commits: the caller owns the transaction, the new revision and the answer
-to a constraint the database refuses.
+Executes plans from ``plan_branch_three_way`` and ``plan_branch_landing`` in an
+order that keeps unique names and scan identities free. Subclassed by
+``plan_branch_transfer_apply`` and ``plan_branch_merge_apply``. Never commits.
 
-``plan_branch_three_way_apply.apply_ops`` plays the same ops onto a branch
-SNAPSHOT (the merged plan a branch check reads), step for step in this order.
-A change to what is written here must be made there too;
-``test_plan_branch_three_way_apply`` compares the two.
+Must stay in sync with the snapshot simulator
+``plan_branch_three_way_apply.apply_ops`` (verified by
+``test_plan_branch_three_way_apply``).
 """
 
 from __future__ import annotations
@@ -270,12 +265,10 @@ class _Applier:
     # -- item fitting ----------------------------------------------------------
 
     async def fit_values(self, item: dict[str, Any], event_type_name: str) -> dict[str, Any]:
-        """Main's event item with values only for definitions the branch has.
+        """Filter ``item``'s field and meta values to definitions that exist on this branch.
 
-        A definition the branch deleted and kept deleted (the user chose to
-        keep the branch's side) cannot hold values; the revert's writers
-        refuse such values outright, which here would make the kept choice
-        impossible to apply.
+        The branch may have kept a definition deleted. ``add_children`` looks each
+        definition up without a fallback, so an unfitted item raises ``KeyError``.
         """
         known = await self.definitions()
         return {
@@ -380,14 +373,11 @@ class _Applier:
         )
 
     async def copy_photos(self, target_event_id: uuid.UUID, source_event_id: uuid.UUID) -> None:
-        """Make the branch event's attachments main's, keeping the branch's discussion.
+        """Sync target event attachments to match ``source_event_id``, keeping branch comments.
 
-        Rows only: the storage keys are shared with main's rows, exactly as the
-        branch deep copy shares them, so no blob is copied or deleted. A photo
-        both sides hold (same kind, storage key and URL) keeps its branch row,
-        and with it the branch's comments; one only the branch held goes, with
-        its thread; one only main holds is added bare. Discussion is not plan
-        content: main's is never imported, the branch's is never overwritten.
+        Reuses ``storage_key`` and ``external_url`` with no blob copies. Matching
+        photos update in place so branch comments survive; removed photos drop with
+        their threads; new main photos are added without main's comments.
         """
         existing = list(
             (
@@ -452,26 +442,18 @@ class _Applier:
             )
             await self.session.execute(delete(EventPhoto).where(EventPhoto.id.in_(gone)))
 
-    # -- references by main's id -------------------------------------------------
-    #
-    # A successor and an override name another event. The snapshot spells that
-    # event by name, and names move: the branch may have renamed it, or hold a
-    # namesake of it. The revert's writers look the name up and refuse (or
-    # clear) what they cannot place, which is right for a revert and wrong
-    # here: main's row names its target by id, and the branch copy of that
-    # target carries the id as ``origin_id``. So these read main's own rows.
+    # Resolve successor and override references via main row ids and branch
+    # ``origin_id`` rather than snapshot names, which may have been renamed or
+    # shared by namesakes on the branch.
 
     async def branch_events_for(
         self, main_event_ids: Iterable[uuid.UUID], *, skip_ambiguous: bool = False
     ) -> dict[uuid.UUID, uuid.UUID]:
-        """Main's event ids to the branch copies' ids, leaving out those with none.
+        """Map main event ids to branch copy ids, omitting events absent on the branch.
 
-        By ``origin_id``; by name only on a branch opened before origin ids,
-        and then only among rows no origin claims. An id left out means the
-        branch no longer holds the event (it deleted it and kept that): a
-        reference into it goes the way the branch's own deletion took its
-        references. Several namesakes are refused, or left out with
-        ``skip_ambiguous``.
+        Matches by ``origin_id`` first, falling back to unique unclaimed namesakes
+        only when ``origins_complete`` is false. Raises 409 on ambiguous namesakes
+        unless ``skip_ambiguous`` is true.
         """
         wanted = set(main_event_ids)
         copies = await self.copies_by_origin(wanted)
@@ -562,14 +544,11 @@ class _Applier:
         only: Iterable[str] | None = None,
         keep: Iterable[str] = (),
     ) -> None:
-        """Copy main's overrides of ``item`` onto the branch ``variable``.
+        """Copy main's overrides for ``item`` onto branch ``variable``, dropping missing events.
 
-        ``only`` (main event ids): just the overrides on those events, the rest
-        of the branch's left as they are. ``keep`` (branch event ids): events
-        kept against main's deletion, whose branch overrides a whole write
-        leaves in place. An override on an event the branch no
-        longer holds is dropped, as ``fit_values`` drops a value whose
-        definition the branch no longer holds.
+        ``only`` restricts the update to specific main event ids, leaving other
+        branch overrides intact. ``keep`` names branch event ids kept against main
+        deletion whose overrides stay untouched during a full rewrite.
         """
         stmt = (
             select(VariableEventValueOverride)
@@ -632,14 +611,12 @@ class _Applier:
     # -- source names ----------------------------------------------------------
 
     async def park_source_names(self, ops: list[Op]) -> None:
-        """Clear every ``source_name`` main moves, before any is written or created.
+        """Null ``source_name`` on rows whose scan identity is changing, then flush.
 
-        Main can move a scan identity from one row to another, or swap two.
-        Written one row at a time, the first UPDATE would meet the old holder
-        under ``uq_variable_project_source_name`` / ``uq_event_scan_identity``,
-        so each moving row lets go first (NULL, which neither constraint
-        counts), and step 4 writes the final values — the parking the variable
-        renames get, for the other unique column.
+        Must run before step 3: a row created there, or written in step 4, may take
+        the identity another row gives up. It would otherwise violate
+        ``uq_variable_project_source_name`` or ``uq_event_scan_identity``, which
+        both ignore NULL.
         """
         parked = False
         for op in ops:
@@ -680,12 +657,10 @@ class _Applier:
             variable.name = new
 
     async def rewrite_tokens(self, renames: dict[str, str]) -> None:
-        """Carry ``${old}`` to ``${new}`` in the branch's values, cycles included.
+        """Rewrite ``${old}`` tokens to ``${new}`` on branch values via parking tokens.
 
-        Runs before main's values are written or created: those already name
-        the new tokens, and main may have re-used an old name for a new
-        variable. Through a parking token, because a swap rewritten one pair at
-        a time would fuse both tokens into one.
+        Must run before main's values land (which already use the new names) and
+        uses parking tokens so name swaps do not collapse two tokens into one.
         """
         parked = {old: f"{_TOKEN_PARKING_PREFIX}{index}" for index, old in enumerate(renames)}
         for old, park in parked.items():
@@ -716,20 +691,12 @@ async def apply_update_plan(  # noqa: C901
     origins_complete: bool = True,
     applier: _Applier | None = None,
 ) -> list[EntityChangeCount]:
-    """Write the plan onto the branch; commit nothing.
+    """Apply ``ops`` onto ``branch_id`` without committing, returning per-type counts.
 
-    ``applier`` stands in for the default writer: moving changes between
-    branches (``plan_branch_transfer_apply``) and a merge onto main
-    (``plan_branch_merge_apply``) write another branch's items, whose ids are
-    that branch's rather than main's. Omitted, the update's own.
-
-    In the order that keeps every identity free when it is needed (design §2):
-    main's deletions first and flushed — SQLAlchemy saves before it deletes, so
-    a name or ``source_name`` main moved onto another row would otherwise still
-    be held — then main's renames through the parking pass and the branch's
-    ``${token}`` rewrite, then every moving ``source_name`` parked, then
-    additions, parents first, then field writes, and last the fields that name
-    other rows.
+    Pass a custom ``applier`` for transfers or merges onto main. Keep the order of
+    the numbered steps. Deletions are flushed first because one flush emits INSERT
+    and UPDATE before DELETE: a deleted row would still hold a name or
+    ``source_name`` that main moved to another row.
     """
     if applier is None:
         applier = _Applier(session, project_id, branch_id, main_payload, origins_complete)

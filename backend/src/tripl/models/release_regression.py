@@ -25,16 +25,12 @@ from tripl.models.enum_types import db_enum
 
 
 class ReleaseRegression(UUIDMixin, Base):
-    """A detected per-release regression for an event (or event type).
+    """Per-release ``missing`` or ``volume_drop`` regression for an event or type.
 
-    Captures that, relative to the previous active release, an event either
-    disappeared (``kind = "missing"``) or fired materially less than its
-    previous-release composition would predict (``kind = "volume_drop"``). One
-    row per (scan, scope, new release); recomputed in full on every scan.
-
-    The model itself — maturity gate, comparison window, composition-share
-    normalization, and the missing/volume_drop split — is stated in
-    ``tripl.core.analyzers.release_regression``, which implements it.
+    One row per ``(scan_config_id, scope_type, scope_ref, version)``.
+    ``worker.tasks.metrics.regression`` deletes and rewrites a scan's rows on every
+    pass, so never keep a reference to a row id. The model itself is defined in
+    ``tripl.core.analyzers.release_regression``, which has no database access.
     """
 
     __tablename__ = "release_regressions"
@@ -79,26 +75,14 @@ class ReleaseRegression(UUIDMixin, Base):
 
 
 class ReleaseComparability(UUIDMixin, Base):
-    """Whether the latest release could be judged at all, per scan and scope.
+    """Release comparability verdict per ``(scan_config_id, scope_type)``.
 
-    Zero ``ReleaseRegression`` rows is two different facts — "this release is
-    fine" and "this release cannot be judged yet" — and until this table existed
-    the two payloads were byte-identical: the verdict was computed, logged at
-    INFO, and dropped. One row per (scan, scope type), rewritten by every
-    recalculation alongside the regression rows, so it always describes the same
-    pass that produced (or withheld) them.
-
-    ``version``/``previous_version`` are nullable because the release pair is
-    only known once two eligible releases were found; ``reason ==
-    no_baseline`` leaves both NULL.
-
-    The pair is the comparison the stored regression rows came from, which is
-    not always the latest release's: while the newest release ramps with
-    nothing found, the pass hands over to its predecessor's comparison
-    (``handed_over``). ``latest_active_version`` always names the newest active
-    release, so "latest" is read from it and never from ``version``, and
-    ``latest_release_share`` is that release's share of traffic over its own
-    comparison window, what the hand-over label quotes.
+    Rewritten with ``ReleaseRegression``, so a clean release differs from one that
+    cannot be judged. ``version``/``previous_version`` are the compared pair: NULL for
+    ``no_baseline``, and the predecessor's pair when ``handed_over``. Read the newest
+    release from ``latest_active_version``, never from ``version``.
+    ``latest_release_share`` is that newest release's traffic share, or NULL when
+    no comparison could be made.
     """
 
     __tablename__ = "release_comparabilities"

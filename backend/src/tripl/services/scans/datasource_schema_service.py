@@ -23,20 +23,11 @@ logger = logging.getLogger(__name__)
 
 
 async def authorize_schema_access(session: AsyncSession, ds_id: uuid.UUID, user: User) -> None:
-    """A catalog takes an editing role in a project that may use the source.
+    """Authorize reading a data source's live warehouse catalog.
 
-    Another organization's source, or one bound to a project the caller is not a
-    member of, does not exist for them: the same 404 an unknown id gets. A
-    viewer member is refused with 403, the answer the project's own mutation
-    gate gives.
-
-    An organization-wide source (no ``project_id``) takes org owner/admin, or an
-    editing role in a project the source is in scope for
-    (``data_source_scope``): a project that scans it, or — when nobody scans it
-    — any project. Plain org membership is not enough: a member who only views
-    projects must not open a live connection to the warehouse and read its
-    catalog. Nor may an editor an installed extension took ``data_sources.manage``
-    away from in that project (``Extension.project_permission_check``).
+    Returns 404 for another org's source or a project-owned source the user is
+    not in, and 403 for viewers or when an extension refuses ``data_sources.manage``.
+    Org-wide sources (``project_id`` NULL) require org admin or an in-scope editor.
     """
     source = await _fetch_data_source(session, ds_id)
     if source.project_id is None:

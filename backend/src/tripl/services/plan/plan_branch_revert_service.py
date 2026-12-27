@@ -1,31 +1,14 @@
-"""Revert one change in a plan branch back to the branch's base snapshot.
+"""Revert one entity or field change on a plan branch back to its base snapshot.
 
-A branch's diff is computed against the snapshot taken when the branch was
-created (``PlanBranch.base_revision_id``), so "revert" has one meaning here:
-make this entity — or this one field of it — look like it did in that snapshot.
-An entity the branch added is deleted; a field the branch edited is written back
-to its base value; an entity the branch deleted is rebuilt from the snapshot,
-child rows and all.
+Deletes branch-added entities, resets edited fields to base values, and
+rebuilds branch-deleted entities from ``PlanBranch.base_revision_id``.
 
-One "deletion" is not one: a rename shows up as a removal of the old name plus
-an addition of the new one, because the diff keys entities by name. Where the
-base row carried a scan identity, reverting that removal moves the name back
-onto the row that is still there rather than inserting a second copy of it —
-see ``_row_renamed_from``. A second copy is what
-``uq_variable_project_source_name`` and ``uq_event_scan_identity`` refuse
-outright; the rename is what keeps the surviving row's history.
-
-That precondition is worth stating rather than implying, because it is the
-common case that fails it: ``source_name`` is NULL for every API-created
-variable (``VariableCreate`` accepts no such field) and for every event whose
-type carries no scan name template, and a removal with no identity to recognise
-is rebuilt from the snapshot like any other — including when it was really a
-rename, which then reverts as a delete plus an insert.
-
-Order matters when a whole subtree was deleted: an event type comes back before
-the fields and events that hang off it, because the snapshot references them by
-name and there is nothing to attach them to until the parent exists. The service
-says so instead of guessing.
+When a removal is really a rename, the row ``_row_renamed_from`` finds gets its name back:
+a second copy would violate ``uq_variable_project_source_name`` or
+``uq_event_scan_identity``. Events match by ``origin_id``, then ``source_name``. Variables
+match by ``source_name`` only, so a renamed API-created variable (NULL ``source_name``) is
+rebuilt as a new row. The renamed row then stays until its own addition is reverted.
+Parent entities (such as event types) must be restored before their children.
 """
 
 from __future__ import annotations
@@ -162,15 +145,11 @@ async def _load_branch(session: AsyncSession, project: Project, branch_id: uuid.
 
 
 async def base_payload_for(session: AsyncSession, branch: PlanBranch) -> dict[str, Any]:
-    """The snapshot a revert restores to, in the shape the diff reads it.
+    """Return the branch's base snapshot with defaults applied, or raise 409 if absent.
 
-    Legacy branches opened before base snapshots existed have nothing to restore
-    to — their diff is computed against current main, which is a moving target,
-    so reverting against it could silently pull in main-side edits.
-
-    ``read_base`` fills the defaults the diff fills. Restored raw, a key the
-    base predates would go back as ``None`` where the diff showed its default —
-    a NOT NULL violation on ``events.title``.
+    Branches without a base snapshot cannot revert because main is a moving
+    target. ``read_base`` fills column defaults so older snapshots do not write
+    ``None`` into NOT NULL columns such as ``events.title``.
     """
     base = await read_base(session, branch)
     if base is None:
@@ -185,13 +164,10 @@ async def base_payload_for(session: AsyncSession, branch: PlanBranch) -> dict[st
 
 
 def find_diff_entry(diff: PlanBranchDiff, data: BranchRevertRequest) -> PlanDiffEntry:
-    """The diff entry the request names.
+    """Find the single diff entry matching ``data``, or raise 404/409.
 
-    By its ``entity_id`` as well when the request carries one: two namesakes
-    can each have an entry under the same name — one deleted, the other edited
-    — and the name alone would pick whichever the diff listed first.
-    Without an id, a name several entries share is refused
-    rather than guessed.
+    Matches ``entity_id`` when provided so namesakes with separate entries stay
+    distinguishable. Refuses with 409 if multiple entries match without an id.
     """
     matches = [
         entry
@@ -221,21 +197,11 @@ def _base_item(
     base_id: str | None = None,
     claimed: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
-    """The entity's state in the base snapshot, keyed the way the diff keys it.
+    """Look up the single matching base snapshot entry for ``data``, or raise 409.
 
-    Events and relations carry no uniqueness on that key, and a stored base is
-    a payload, not a schema, so several base rows can answer to it. Taking the
-    first, as this did, restored whichever namesake the payload happened to
-    list first: the fields of a row the reviewer never looked at, written onto
-    the survivor, or a rebuild of the wrong one of two deleted rows.
-
-    A branch copy now records the base row it came from (``origin_id``), so
-    ``base_id`` — that origin, or the id a ``removed`` entry carries —
-    names the one row directly. Without it, base rows another
-    branch copy already stands for (``claimed``) are left out, the way the
-    diff's own pairing leaves them out. Several left over are refused, the
-    way ``_one`` refuses several branch rows: restoring from an arbitrary
-    namesake writes values nobody reviewed.
+    Prefers an exact ``base_id`` match because events and relations can share
+    names. Without ``base_id``, excludes ids in ``claimed`` (paired to other
+    branch rows) and raises 409 if multiple candidates remain.
     """
     matches: list[dict[str, Any]]
     if data.entity_type == "event_type":
@@ -301,12 +267,10 @@ def _base_item(
 async def _doomed_event_ids(
     session: AsyncSession, entity_type: str, entity_ids: list[uuid.UUID]
 ) -> list[uuid.UUID]:
-    """The events that will disappear when the entities are deleted.
+    """Return all event ids deleted directly or cascaded when deleting ``entity_ids``.
 
-    An ``event`` is itself; an ``event_type`` takes its events with it through
-    the database cascade — ``EventType`` maps no ``events`` relationship, so
-    nothing in the ORM reports those rows going. Every other entity type kills
-    no events at all.
+    ``EventType`` maps no ORM ``events`` relationship, so child events cascaded
+    by the database are queried explicitly.
     """
     if entity_type == "event":
         return entity_ids
@@ -457,12 +421,10 @@ async def _origins_on_branch(
 
 
 def _origin_of(base_item: dict[str, Any]) -> uuid.UUID | None:
-    """The main row a base snapshot entry stands for, for a rebuilt copy's origin.
+    """Return the main row UUID recorded in ``base_item["id"]`` for ``origin_id``.
 
-    The base recorded main's ids at the cut. The row may have gone from main
-    since; ``origin_id`` is deliberately no foreign key, so the rebuilt copy
-    still names it, and the merge then reads main's deletion as main's
-    (``Event.origin_id``).
+    ``origin_id`` is intentionally not a foreign key, so even if main deleted
+    the row since cut, the rebuilt copy preserves the link for merge comparison.
     """
     try:
         return uuid.UUID(str(base_item.get("id")))
@@ -598,13 +560,9 @@ async def _restore_variable_overrides(
         ).append(base_event)
     base_overrides = base_item.get("event_value_overrides") or []
 
-    # Overrides point at their event by name, and event names are not unique.
-    # Both sides are asked. In the BASE, several events under
-    # the name means nothing says which of them held the override — the
-    # snapshot records it by name only. On the BRANCH, the copy of the base's
-    # one event is found by its origin id, and only a name the ids leave
-    # several rows under is refused: attaching the override to an arbitrary
-    # namesake would silently override the wrong event's values.
+    # Overrides are snapshotted by event name, which is not unique. Reject
+    # ambiguous namesakes in base; on the branch, resolve via ``origin_id``
+    # first and reject remaining ambiguous namesakes rather than guessing.
     def target(key: tuple[str, str]) -> Event | None | str:
         candidates = events_by_key.get(key, [])
         base_rows = base_events_by_key.get(key, [])
@@ -701,12 +659,9 @@ async def _event_type_by_name(
 def _base_identity_count(
     base_payload: dict[str, Any], data: BranchRevertRequest, source_name: str
 ) -> int:
-    """How many rows in the BASE snapshot claim *source_name* in this scope.
+    """Count base-snapshot rows claiming ``source_name`` in this scope without extra queries.
 
-    The scope is ``_sole_key_by_identity``'s ``key[:-1]``: the event type for an
-    event, nothing at all for a variable. Read straight off the payload the
-    caller already holds — ``build_plan_snapshot`` records ``event_type_name``,
-    ``name`` and ``source_name`` on both sets — so asking costs no extra query.
+    Scope is the event type for events, and the whole branch for variables.
     """
     if data.entity_type == "variable":
         base_variables: list[dict[str, Any]] = base_payload.get("variables", [])
@@ -726,43 +681,11 @@ async def _row_renamed_from(
     base_item: dict[str, Any],
     base_payload: dict[str, Any],
 ) -> Any | None:
-    """The branch row that IS this "deleted" entity, still alive under a new name.
+    """Find the existing branch row that a removed base entry was renamed into, or None.
 
-    A branch rename renders in the diff as a removal of the old name plus an
-    addition of the new one, because the diff keys entities by name. Reverting
-    the removal by INSERTING the base row is then wrong twice over: the branch
-    already holds that row, and it still carries the row's ``source_name`` — the
-    deep copy brought it over and ``update_variable`` / ``update_event`` never
-    rewrite it. For a Variable that second copy violates
-    ``uq_variable_project_source_name`` and the commit came back as a bare 500;
-    for an Event, which at the time had only an index on ``(project,
-    event_type, source_name)``, nothing stopped it and the branch was quietly
-    left with two rows claiming one scan identity — which the next scan matched
-    arbitrarily and which ``pair_renames`` then refused to pair for ever after.
-    ``uq_event_scan_identity`` now refuses the event copy too,
-    and ``revert_change`` turns that into a 409 — so the worst
-    case is a refused revert, not a corrupted branch; the rename below is still
-    the right answer because it keeps the row.
-
-    So the honest revert of that removal is to move the row's NAME back, and this
-    finds the row to move. Nothing is deleted and nothing is inserted: the id
-    survives, and with it the observed values, per-event overrides and drift
-    history that hang off it — which reverting the ADDED half would have
-    cascaded away.
-
-    Reading ``source_name`` as proof of identity is safe because no client can
-    set one: ``VariableCreate`` and ``EventCreate`` do not accept the field,
-    ``create_variable`` leaves it null and ``create_event`` stamps it from the
-    generated name, so a branch row wearing a DIFFERENT name and the base row's
-    ``source_name`` can only be that row, renamed. A base row with no
-    ``source_name`` identifies nothing and falls through to the plain rebuild,
-    exactly as ``pair_renames`` leaves it unpaired — and so does an identity
-    that EITHER side names more than once, which is ``_sole_key_by_identity``'s
-    both-sides rule; the two counts below say why each is refused the way it is.
-
-    This deliberately does NOT call ``pair_renames``: that answers "will the
-    merge pair these?", which also depends on main, and a revert touches only the
-    branch. A rename main happens to have raced is still a rename here.
+    Events match by ``origin_id`` first. ``source_name`` proves identity only because
+    clients cannot set it. If the base repeats it, return None. If the branch does, raise 409.
+    Do not use ``pair_renames`` here: it also depends on main, a revert only on the branch.
     """
     if data.entity_type == "event" and base_item.get("id") is not None:
         # The copy of this very base row, still on the branch under another
@@ -794,29 +717,10 @@ async def _row_renamed_from(
         # for them a removal is always a removal.
         return None
 
-    # Ambiguity is refused on BOTH sides, which is ``_sole_key_by_identity``'s
-    # rule and was only half-applied here: the branch-side count below was
-    # checked and the base-side one was not. When this was written events
-    # carried no uniqueness on ``source_name`` (only ``ix_events_source_identity``)
-    # while ``create_event`` stamps it from the generated name, so main could
-    # legitimately hold two events sharing one scan identity under one type —
-    # create ``checkout:start``, rename it to ``checkout:begin``, create
-    # ``checkout:start`` again. Cut a branch, delete ``checkout:begin`` on it,
-    # revert that removal: exactly one branch row carries the identity, nothing
-    # below trips, and the revert renames the LIVE ``checkout:start`` to
-    # ``checkout:begin``. The deleted event is never restored and an unrelated
-    # one silently loses its name.
-    #
-    # Declining (rather than the 409 the branch side raises) is the right answer
-    # for this side: two base rows against one branch row means one was really
-    # deleted while the other stayed put, so the plain rebuild restores exactly
-    # what went missing. Neither arm can fire from live rows today —
-    # ``uq_variable_project_source_name`` makes a variable's identity singular
-    # per branch and ``uq_event_scan_identity`` an event's singular per type,
-    # and the base IS one branch's snapshot — and both are written
-    # anyway, because this reads a stored payload, a snapshot from before the
-    # event constraint existed can still name one identity twice, and a payload
-    # is data, not a constraint.
+    # Stored base snapshots may hold duplicate ``source_name`` entries even
+    # though live tables enforce ``uq_variable_project_source_name`` and
+    # ``uq_event_scan_identity``. Decline (return None) so plain rebuild
+    # restores the missing row rather than renaming an unrelated surviving one.
     if _base_identity_count(base_payload, data, source_name) > 1:
         return None
 
@@ -845,13 +749,8 @@ async def _row_renamed_from(
     if not rows:
         return None
     if len(rows) > 1:
-        # Unreachable from live rows: ``uq_variable_project_source_name`` makes
-        # it impossible for variables, and ``uq_event_scan_identity`` for events
-        # (the branch-and-type scope above is one ``event_type_id``, by
-        # ``uq_event_type_project_name``). Kept as the same kind of guard as the
-        # base-side count — this is the row the query returned, not a schema
-        # promise — because guessing which row moved would rename a sibling the
-        # reviewer never looked at, the same reason ``_one`` refuses.
+        # Guard against multiple branch matches despite unique constraints on
+        # ``source_name`` so we never rename an arbitrary sibling row.
         raise HTTPException(
             status_code=409,
             detail=(
@@ -873,42 +772,11 @@ async def recreate_from_snapshot(
     payload: dict[str, Any],
     parent: str | None = None,
 ) -> Any:
-    """Build snapshot ``item`` on the branch and return the new row.
+    """Rebuild snapshot ``item`` on the branch and return the new ORM row.
 
-    ``payload`` is the base snapshot ``item`` comes from. ``parent`` is the
-    event type of a field definition, which its item does not name.
-
-    The revert gets here once ``_row_renamed_from`` has declined to call the
-    removal a rename, and it declines in two shapes. Either it LOOKED and found
-    no branch row still carrying the base row's scan identity, in which case the
-    insert below is a genuine rebuild rather than a duplicate of a renamed row;
-    or the base row carried no ``source_name`` to look for, in
-    which case nothing was ruled out and a rename of such a row does arrive here
-    and revert as a delete plus an insert. The second shape is the common one:
-    ``source_name`` is NULL for every API-created variable and for every event
-    under a type with no scan name template.
-
-    Only the entity the diff entry names is recreated, plus the child rows that
-    have no diff entry of their own (an event's values and tags, a variable's
-    overrides). An event type's fields and events are separate entries, so they
-    are restored by their own reverts — in that order, since a field cannot hang
-    off an event type that is still missing.
-
-    An event's successor comes back too, resolved on this branch by
-    ``_restore_successor`` exactly as a field revert of ``superseded_by``
-    resolves it. The rebuild used to leave the pointer out, so a restored event
-    lost its successor and the diff went on showing that as a change.
-
-    One gap is deliberate and visible: an event's photos are not restored. The
-    snapshot redacts their storage keys, so the rows cannot be rebuilt — and the
-    diff keeps showing the photos as missing afterwards rather than pretending
-    the restore was complete.
-
-    Identity fields (a name, a type) come through ``required_key``: an old base
-    snapshot that predates one of them can't describe the entity, and refusing
-    beats rebuilding it as something the base never said. Everything with a
-    column default falls back to that default, which is also what the diff
-    assumes for an older base.
+    Recreates inline children (event values, tags, successor via
+    ``_restore_successor``, variable overrides); separate diff entries (type
+    fields, events) restore independently. Photos are skipped (keys redacted).
     """
     if entity_type == "event_type":
         event_type_row = EventType(
@@ -1048,11 +916,8 @@ async def _write_field(
         return
 
     if entity_type == "event":
-        # No ``event_type_name`` arm, and none is missing. The diff keys events
-        # by (event_type_name, name), so an event under another type is a
-        # removal plus an addition and never a changed field. Nothing moves an
-        # event between types either. The arm that used to sit here could not
-        # be reached.
+        # Events are keyed by (event_type_name, name), so type moves never
+        # appear as a changed field.
         if field == "superseded_by":
             await _restore_successor(
                 session,
@@ -1138,23 +1003,9 @@ async def apply_revert_entry(
         )
         if renamed is not None:
             if data.entity_type == "variable":
-                # Moving the name back is only half of undoing a rename. Saving
-                # the rename rewrote every ``${old_name}`` in this branch's
-                # stored values to ``${new_name}``
-                # (``variable_service.update_variable``), and leaving that
-                # standing hands the reviewer a variable answering to the base
-                # name while every field and meta value on the branch still
-                # names a token NO variable answers to — which
-                # ``event_service._attach_template_warnings`` renders as
-                # "Unknown property token" on each affected event, and which a
-                # merge then carries to main. The same helper run in the
-                # opposite direction, and run BEFORE the assignment below,
-                # because it reads the branch name off the row.
-                #
-                # Variables only, and deliberately: a ``${token}`` names a
-                # Variable and nothing else — ``_attach_template_warnings``
-                # resolves tokens against Variable rows alone — so the event arm
-                # of this revert has no references to carry and needs no rewrite.
+                # Rewrite ``${token}`` references back to the base name before
+                # renaming so field and meta values do not dangle on the branch.
+                # Only variables use ``${token}`` syntax.
                 await rewrite_variable_token_references(
                     session,
                     project_id=project_id,
@@ -1230,13 +1081,9 @@ async def revert_change(
     """
     project = await resolve_project(session, slug)
     branch = await _load_branch(session, project, branch_id)
-    # Bound to a plain local BEFORE the first write, and ``branch_id`` used below
-    # in place of ``branch.id`` for the same reason. A failed flush rolls back to
-    # the root transaction and expires every ORM state on the way, primary keys
-    # included, so reading ``project.id`` inside the handler would fire an
-    # expired-attribute reload — implicit IO on the sync Session from async code,
-    # i.e. ``MissingGreenlet``, and the bare 500 this handler exists to replace.
-    # ``plan_branch_merge_service._commit_merged_plan`` learned this the hard way.
+    # Capture ``project_id`` before writing: rollback on IntegrityError expires
+    # ORM attributes, so reading ``project.id`` in the except block would fail
+    # with MissingGreenlet.
     project_id = project.id
     base_payload = await base_payload_for(session, branch)
 
@@ -1247,15 +1094,8 @@ async def revert_change(
         await apply_revert_entry(session, project_id, branch_id, data, entry, base_payload)
         await session.commit()
     except IntegrityError as exc:
-        # A revert can only break a uniqueness rule by putting a name or a scan
-        # identity somewhere another row already has it. The shape that actually
-        # happened — reverting the removed half of a rename — is settled above by
-        # ``_row_renamed_from``, and the diff proves the base name itself is free,
-        # so what reaches here is a race against a concurrent edit or a shape we
-        # have not modelled. It is still the user's revert that cannot proceed,
-        # and 409 says so; the constraint's own text stays in the log for an
-        # operator to read against the request id rather than in a response body
-        # that would leak the schema.
+        # Translate concurrent or unmodelled unique constraint violations to
+        # 409, logging constraint details without exposing schema names.
         await session.rollback()
         # Plain locals only — see the note above the try.
         logger.exception(
@@ -1285,19 +1125,11 @@ async def _restore_successor(
     *,
     by_hand: str,
 ) -> None:
-    """Point *event* at the successor the base named, resolved on THIS branch.
+    """Resolve ``base_item["superseded_by"]`` (``"<type>.<name>"``) on this branch.
 
-    Stored as ``"<event_type_name>.<name>"``, never a uuid — the snapshot keys
-    it that way because ids are branch-local. A key several base events spelled
-    is a 409 (``_base_successor_count``), and so is a key several branch events
-    answer to (``_event_id_by_dotted_key``); a successor that is gone is
-    cleared. *by_hand* finishes the base-side refusal with what the caller's
-    user can still do.
-
-    Shared by the field revert of ``superseded_by`` and the rebuild of a
-    deleted event. The rebuild used to leave the pointer out, so the event came
-    back without its successor and the diff went on showing the change
-    (review2#18).
+    Raises 409 if the dotted key is ambiguous in the base snapshot or on the
+    branch, appending ``by_hand`` to the base-side detail. Clears the pointer
+    when the successor no longer exists on this branch.
     """
     dotted = base_item.get("superseded_by")
     if dotted and _base_successor_count(base_payload, base_item, dotted) > 1:
@@ -1317,30 +1149,11 @@ async def _restore_successor(
 def _base_successor_count(
     base_payload: dict[str, Any], base_item: dict[str, Any], dotted: str
 ) -> int:
-    """How many events in the BASE snapshot spell *dotted*, the reverted one aside.
+    """Count base-snapshot events spelling ``dotted``, excluding ``base_item`` itself.
 
-    ``_base_identity_count``'s question, asked of the successor key. The
-    lookup below refuses two BRANCH events answering to one key, and until
-    this nothing asked whether the base named one event to begin with — the
-    every-seam fix left that side open. Namesakes
-    ``track/checkout_v2`` (S1, S2) on main, ``checkout`` pointing at S1, S1
-    deleted on the branch: the delete clears the pointer, the key still reads
-    ``track.checkout_v2``, only S2 answers on the branch, and the revert
-    pointed ``checkout`` at S2 with a 200 — or, with ``app.core/checkout_v2``
-    and ``app/core.checkout_v2`` in the base, at an event under another type.
-    The diff then read level, so nothing showed the swap.
-
-    Refused with a 409 where ``_base_identity_count`` declines, because the two
-    have different things to fall back on. Declining a rename leaves the plain
-    rebuild, which restores exactly the row that went missing; declining here
-    could only clear the pointer — a 200 while the diff goes on showing the
-    change, the very symptom of that bug.
-
-    The reverted event is left out of the count for the reason the lookup below
-    leaves it out: it can spell the key itself (``app`` / ``core.x`` spells
-    ``app.core.x``), and an event cannot supersede itself (``_resolve_successor``
-    refuses it). It is found by its own key, which ``_base_item`` has already
-    proven unique in the base.
+    Prevents silently pointing at a namesake or another dot-seam collision when
+    the original successor was deleted. Excludes the reverted event itself
+    because ``_resolve_successor`` forbids self-supersession.
     """
     own_key = (base_item.get("event_type_name"), base_item.get("name"))
     return sum(
@@ -1359,38 +1172,11 @@ async def _event_id_by_dotted_key(
     *,
     exclude_event_id: uuid.UUID,
 ) -> uuid.UUID | None:
-    """``"<event_type_name>.<name>"`` → that event's id on this branch, or None.
+    """Resolve ``"<event_type_name>.<name>"`` to a branch event id, or None if missing.
 
-    The key is spelled by ``build_plan_snapshot`` and cannot be split back
-    apart. Neither an event type's name nor an event's forbids a dot, so
-    ``"app.core.checkout_v2"`` reads as ``app.core`` / ``checkout_v2`` just as
-    well as ``app`` / ``core.checkout_v2``. Cutting at the first dot found
-    nothing for the first reading and silently cleared the pointer, while the
-    diff went on showing the change. So every dot is tried as
-    the seam, and an event matches when its type and name spell the whole key
-    back — the same string the snapshot builds.
-
-    More than one match is refused with a 409, the way ``_one`` refuses. Event
-    names carry no uniqueness and neither does the spelling, so two branch
-    events can answer to one key: namesakes under one type, or two seams that
-    spell the same string. Picking one would name a successor the reviewer
-    never chose. This used to escape as ``MultipleResultsFound``, a bare 500.
-
-    The event whose pointer this is never counts. It can spell the key itself —
-    ``app`` / ``core.x`` points at ``app.core`` / ``x``, and both read
-    ``app.core.x`` — yet ``_resolve_successor`` forbids an event superseding
-    itself, so it is never the answer. Counted, it made the revert a spurious
-    409 while the successor was still there, and once the successor was gone
-    it was the only match: the revert wrote a self-pointer the API refuses, and
-    the diff, spelling the base key again, read level over it.
-
-    Deliberately NOT a 409 when the successor is missing, which is where this
-    diverges from a missing event type or field elsewhere in this module
-    (``_event_type_by_name``, ``_restore_event_children``). A row cannot be
-    hung off a parent that no longer exists, so that has to be refused; naming
-    a successor that has since been deleted is simply a fact that stopped
-    being true, on a column that is documentation. Clearing it is the honest
-    restore.
+    Tries every dot as the split boundary because both names may contain dots.
+    Excludes ``exclude_event_id`` since an event cannot supersede itself. Raises
+    409 if multiple branch events match; returns None if none exist.
     """
     if not dotted or "." not in dotted:
         return None

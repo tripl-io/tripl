@@ -1,21 +1,12 @@
-"""The values one scan saw for an event field, kept when they disagree.
+"""Persist per-field observed value distributions when breakdown rows disagree.
 
-``generate_events`` collapses every breakdown row of one scan identity onto one
-event, and an event holds one value per field: the busiest row's. When the rows
-disagree — a structured event fired on several screens — the other values used
-to survive only as a line in the run summary. This module turns the run's
-per-field tally into ``EventFieldObservation`` rows the event page can show.
+For each ``(event, field)`` observed in a run:
+- Multiple distinct values: replace the ``EventFieldObservation`` row with this run's tally.
+- Exactly one value: delete any existing row because the field no longer varies.
+- Not observed this run (archived or past ``max_events``): leave the row untouched.
 
-The rule, per (event, field) the run observed:
-
-* more than one distinct value — the row is replaced with this run's tally;
-* exactly one — the row is deleted, because the field stopped varying;
-* not observed this run (archived, past ``max_events``, or a run told not
-  to record) — the row is left alone.
-
-Counts are never added across runs: scan windows overlap, and a sum would count
-the same rows twice. "The last run that observed it" is the whole contract, and
-the row carries ``observed_at`` and ``scan_config_id`` so the page can say which.
+Never sum counts across runs because scan windows overlap; each row records only
+the last run that observed it (``observed_at``, ``scan_config_id``).
 """
 
 from __future__ import annotations
@@ -36,8 +27,8 @@ OBSERVED_VALUE_LIMIT = 20
 #: are free text and one runaway string must not bloat the JSON.
 OBSERVED_VALUE_MAX_LENGTH = 255
 
-#: ``(event identity, column)`` -> value -> summed row count, ``None`` once any
-#: row carrying that value came back without a count.
+#: Mapping of ``(event_identity, column)`` to ``{value: summed_row_count}``;
+#: a value becomes ``None`` if any row carrying it lacked a count.
 ValuesSeen = dict[tuple[str, str], dict[str, int | None]]
 
 
@@ -60,13 +51,11 @@ def tally_value(
 def build_distribution(
     counts: Mapping[str, int | None], *, limit: int = OBSERVED_VALUE_LIMIT
 ) -> tuple[list[dict[str, Any]], int, int | None]:
-    """``(values, distinct_count, total_count)`` for one field's tally.
+    """Return ``(values, distinct_count, total_count)`` for one field's tally.
 
-    ``values`` is busiest first — unknown counts last, then by value so the
-    order is stable — and holds at most ``limit`` entries. ``distinct_count``
-    and ``total_count`` describe the FULL tally, so a reader can still say
-    "+N more" and compute true shares; ``total_count`` is ``None`` when any
-    count is unknown.
+    ``values`` keeps up to ``limit`` entries ordered busiest first (unknown counts
+    last, tie-broken by value). ``distinct_count`` and ``total_count`` cover the
+    full tally; ``total_count`` is ``None`` if any count is unknown.
     """
     ordered = sorted(
         counts.items(),
@@ -89,11 +78,10 @@ def record_field_observations(
     observed_fields: Mapping[uuid.UUID, Mapping[uuid.UUID, tuple[str, str]]],
     values_seen: ValuesSeen,
 ) -> None:
-    """Replace or delete the observation of every (event, field) the run observed.
+    """Replace or delete the observation of every ``(event, field)`` this run observed.
 
-    ``observed_fields`` maps event id -> field definition id -> the
-    ``values_seen`` key the run tallied that field under. Only events the run
-    actually wrote belong in it, so archived ones keep whatever they had.
+    ``observed_fields`` maps ``event_id`` to ``{field_definition_id: values_seen_key}``.
+    Include only events written in this run so archived events keep prior rows.
     """
     if not observed_fields:
         return

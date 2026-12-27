@@ -1,21 +1,10 @@
-"""The demo catalog: every event type, field and event, authored once.
+"""Single-source demo tracking-plan catalog (recipes and meal-planning app).
 
-This is the ONE place the demo's catalog is written down. The seeder builds the
-tracking plan from it (names, descriptions, statuses, tags, field values, meta
-values), and the warehouse model (:mod:`.traffic`, :mod:`.rows`) emits rows from
-it, so a plan event and the warehouse rows it should match cannot drift apart:
-an event's ``name`` IS the warehouse ``event_name`` the scan reads, and its
-``event_type`` IS the warehouse ``event_type``.
-
-The product is a recipes and meal-planning app with a Premium subscription,
-on iOS, Android and the web. The catalog is deliberately larger than what fires:
-about a third of the events carry traffic, the rest are planned (draft, in
-review, ready for development) or retired, which is what a real tracking plan
-looks like and gives search something to find. Descriptions are written for
-people (and for semantic search): they say what the user did, in the words
-someone would search with.
-
-Pure data. No I/O, no clock; :mod:`.calendar` owns time.
+Both the demo seeder and the warehouse row generators (:mod:`.traffic`,
+:mod:`.rows`) read from here so planned ``name`` / ``event_type`` values match
+emitted ``event_name`` / ``event_type`` rows. Fewer than half of the events
+carry traffic. The rest are planned or retired, to mirror a real catalog and
+exercise search. Pure data with no I/O or clock (:mod:`.calendar` owns time).
 """
 
 from __future__ import annotations
@@ -1845,8 +1834,8 @@ VARIABLES: tuple[VariableDef, ...] = (
 # Names other parts of the product depend on
 # ---------------------------------------------------------------------------
 
-#: Kept from the earlier demo: the coached chapters, the docs and the e2e specs
-#: name these, so renaming one is a change to all of them.
+#: The coached chapters, the docs and the e2e specs name these events, so
+#: renaming one is a change to all of them.
 KEPT_EVENT_NAMES: tuple[str, ...] = (
     "Home Screen View",
     "Paywall View",

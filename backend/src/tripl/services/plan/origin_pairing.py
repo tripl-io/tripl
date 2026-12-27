@@ -1,28 +1,14 @@
-"""Pair two sides of a plan row by row: origin id first, natural key second.
+"""Pair two plan snapshots row by row: origin id first, natural key second.
 
-Events and relations carry no uniqueness on the natural key the branch diff,
-merge, conflict scan and revert used to pair them by — (event type, name) and
-the four names a relation links — so two rows can share it (namesakes). Keyed
-one row per key, every one of those paths collapsed a pair to whichever row was
-listed last: a deleted namesake stayed on main after the merge, an edit to one
-landed on the other, and an earlier attempt to pair by content found 21 more
-ways to guess wrong.
-
-A branch copy now records the main row it was made from (``origin_id``), and a
-main row IS its own origin, so two sides pair exactly when one of them names
-the other's ids: ``ref_of_new`` answers with the origin id for a branch copy and
-the row's own id for a main row, and ``id_of_old`` with the id the old side
-recorded (a stored base snapshot records main's ids). The natural key is the
-fallback, and only for rows the ids do not place: a row authored on the branch,
-or a branch opened before origin ids whose namesakes the migration could not
-tell apart. Even then a key is paired only when it holds exactly one unplaced
-row on each side. Several are ``ambiguous`` — unless the caller knows the new
-side records every origin it has (``unplaced_are_new``): then an unplaced old
-row is one the new side deleted and an unplaced new row one it created, and
-nothing is left to guess.
-
-Pure: snapshot dicts in, no I/O, so the diff, the conflict check and the merge
-share one definition of "the same row".
+Events and relations have no uniqueness on their natural keys, so pairing uses
+ids first: ``ref_of_new`` returns ``origin_id`` for a branch row or the row's
+own id on main, matched against ``id_of_old``. Rows not placed by id fall back
+to natural key only when each side has exactly one unplaced row for that key.
+If both sides have unplaced rows under a key and one has several, the key is
+``ambiguous``. With ``unplaced_are_new`` such rows are removed and added instead.
+Pass it only when the new side records every origin it has (for a branch,
+``PlanBranch.origin_ids_complete``): otherwise a merge would delete and recreate
+untouched namesakes. Pure over snapshot dicts.
 """
 
 from __future__ import annotations
@@ -34,14 +20,11 @@ from typing import Any
 
 @dataclass
 class Pairing[OldT, NewT]:
-    """How the rows of an old side and a new side correspond.
+    """Row correspondence between an old side and a new side.
 
-    ``pairs`` are one row each side under the same natural key, placed by id or,
-    failing that, as the only unplaced row under that key on both sides.
-    ``renamed`` are placed by id but under a different key on each side — the
-    same row, renamed. ``added`` and ``removed`` have no counterpart.
-    ``ambiguous`` holds, per key, the unplaced rows of a key where at least one
-    side has several: nothing says which of them correspond.
+    ``pairs`` matched by id or unique natural key under the same key. ``renamed``
+    matched by id under different keys. ``added`` and ``removed`` have no match.
+    ``ambiguous`` holds natural keys with multiple unplaced rows on a side.
     """
 
     pairs: list[tuple[OldT, NewT]] = field(default_factory=list)

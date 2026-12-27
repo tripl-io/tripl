@@ -1,18 +1,10 @@
-"""Every secret the database stores encrypted, and re-encrypting them all.
+"""Registry of all encrypted database secrets and batch re-encryption primitive.
 
-A stored secret is a value written through :func:`tripl.crypto.encrypt_value`
-that outlives the request: a whole column (``*_encrypted``) or a key inside a
-JSON document. :data:`CORE_SLOTS` lists Community's; an extension adds the ones
-its own tables hold through ``Extension.stored_secret_slots``, and
-:func:`stored_secret_slots` returns both.
-
-:func:`rewrap_stored_secrets` visits every non-empty stored value and replaces
-it with what a ``transform`` (ciphertext in, ciphertext out) returns: moving
-secrets to another key is "decrypt with whatever key you accept, encrypt with
-the current one". It is the primitive a key-rotation command is built on.
-
-Not here: values encrypted only for a moment (the sign-in state cookie of
-``instance_login``); they expire on their own.
+Lists every persistent secret written through :func:`tripl.crypto.encrypt_value`
+in :data:`CORE_SLOTS`, combined with ``Extension.stored_secret_slots`` via
+:func:`stored_secret_slots`. :func:`rewrap_stored_secrets` applies a ciphertext
+transform in place for key rotation. Ephemeral encrypted cookies (such as
+``instance_login`` state) are excluded because they expire on their own.
 """
 
 from __future__ import annotations
@@ -93,8 +85,7 @@ CORE_SLOTS: tuple[SecretSlot, ...] = (
     JsonSecret(
         "data_sources", "extra_params", frozenset({SSLKEY_STORAGE_KEY}), label=SSLKEY_STORAGE_KEY
     ),
-    # The secret fields of the operator's and every organization's settings
-    # overrides, and of the first cut's legacy ``ai`` document.
+    # Operator and org settings overrides, plus any legacy ``ai`` document.
     JsonSecret(
         "app_settings",
         "value",
@@ -250,19 +241,15 @@ async def rewrap_stored_secrets(
     dry_run: bool = False,
     slots: Sequence[SecretSlot] | None = None,
 ) -> dict[str, SlotCounts]:
-    """Replace every stored secret with ``transform(value)``; counts per slot name.
+    """Replace every stored secret with ``transform(ciphertext)``; counts per slot name.
 
-    ``transform`` takes and returns a stored (encrypted) value; returning it
-    unchanged leaves the row alone, and raising ``InvalidToken`` marks the value
-    unreadable (logged by slot and row, never the value) and leaves it too.
-    Anything else it raises stops the run. Rows are read in primary-key order,
-    ``batch_size`` at a time, locked while their batch is rewritten, and each
-    batch commits on its own: an interrupted run keeps what it did, and running
-    again is safe when ``transform`` leaves values already under the current key
-    alone. ``dry_run`` counts what would change and writes nothing.
+    A value returned unchanged is not written. ``InvalidToken`` leaves the value and
+    logs only its slot and row; any other error stops the run.
 
-    ``slots`` defaults to :func:`stored_secret_slots`. Commits (or, on a dry
-    run, rolls back) ``session``, so pass one with nothing else pending.
+    Each batch is locked and committed on its own, so an interrupted run keeps what
+    it finished. Running again is safe only when ``transform`` leaves values already
+    under the current key unchanged. A dry run takes no row locks and rolls back.
+    Pass a session with no pending changes.
     """
     if batch_size < 1:
         raise ValueError("batch_size must be at least 1")

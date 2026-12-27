@@ -1,38 +1,14 @@
-"""Email delivery of in-app notifications (#259). Email is the only external channel in v1.
+"""Email delivery for in-app notifications.
 
-Three entry points, ONE delivery routine (:func:`_deliver`):
-
-* ``send_notification_emails`` — the INSTANT path. Enqueued with the ids a
-  ``notify`` call just committed (:func:`enqueue_notification_emails`), and run
-  every minute by the scheduler with no ids as a sweep, so a lost enqueue only delays
-  an email instead of dropping it. One email per notification.
-* ``send_notification_digest("daily" | "weekly")`` — the scheduled digest tasks.
-  One email per user and organization (each organization mails through its own
-  relay, F20 PR9), grouping what is still unread and not yet emailed.
-
-Who gets what (``UserNotificationPrefs``; no row means the defaults ``daily`` +
-mention emails on):
-
-* an @mention, and the notice that someone added you to a project, is emailed
-  instantly when ``mentions_email`` is on, whatever ``email_mode`` says, and
-  never when it is off (not in a digest either);
-* everything else follows ``email_mode``: ``instant`` -> the instant path,
-  ``daily`` / ``weekly`` -> that digest, ``off`` -> never.
-
-Guarantees, all checked at SEND time rather than when the row was written:
-
-* members only — a user who has left the project since gets nothing about it
-  (owner/admin of the project's own organization counts, as they see every
-  project of it; nobody else does, platform admins included); demo projects send
-  no email at all;
-* at most once — a row is CLAIMED by stamping ``emailed_at`` with a
-  conditional UPDATE (``emailed_at IS NULL``) committed before the send, so two
-  overlapping runs (an enqueue and the sweep, two digests) cannot both send it.
-  A failed send clears the stamp again so a later run retries;
-* SMTP not configured (or no valid Default From) -> nothing is sent, nothing is
-  stamped, nothing is reported as an error: the in-app notification is the
-  product, email is the extra. A row left unsent that way is picked up once
-  SMTP is configured, bounded by the lookbacks below.
+``send_notification_emails`` handles instant emails (enqueued on commit plus a
+per-minute sweep); ``send_notification_digest`` sends daily or weekly digests
+grouped by ``(user, organization)`` through each organization's relay. Mentions
+and project-add notices email immediately when ``mentions_email`` is on and never
+when it is off; other kinds follow ``email_mode``.
+Send-time guards enforce active organization, project membership, and non-demo
+projects. Rows are claimed by committing ``emailed_at`` (``WHERE emailed_at IS
+NULL``) before sending and released on send failure. Without SMTP nothing is
+stamped, so a later run within the lookback sends the rows once it is configured.
 """
 
 from __future__ import annotations
@@ -156,7 +132,7 @@ def enqueue_notification_emails(notification_ids: Iterable[uuid.UUID]) -> None:
 
 
 class _OrgSenders:
-    """Each organization's relay and From: address, read once per run (F20 PR9)."""
+    """Cache each organization's SMTP relay and From address for one task run."""
 
     def __init__(self, session: Session) -> None:
         self._session = session
@@ -195,9 +171,9 @@ def _deliver(
     rows = _candidates(session, digest=digest, ids=ids, now=now)
     if not rows:
         return {"status": "done", "path": path, "sent": 0, "failed": 0}
-    # The link base is the operator's (one public URL); the relay and its
-    # sender are each project's ORGANIZATION's (F20 PR9), so a digest groups by
-    # (user, organization) and never mixes two organizations' mail in one email.
+    # Use the operator's public ``app_base_url`` for links, and each project's
+    # organization relay for sending; group digests by ``(user, organization)``
+    # so emails never mix two organizations.
     base_url = app_settings_service.get_runtime_config_sync(session).app_base_url
     senders = _OrgSenders(session)
 
@@ -261,7 +237,7 @@ def _candidates(
     conditions = [
         Notification.emailed_at.is_(None),
         Project.is_demo.is_(False),
-        # A suspended organization's mail waits for it to be unsuspended (F20 PR14).
+        # Skip suspended organizations until they become active again.
         project_in_active_org(),
         project_member_clause(Notification.user_id, Notification.project_id),
     ]
@@ -340,12 +316,10 @@ def _candidates(
 def _claim(
     session: Session, row_ids: list[uuid.UUID], *, now: datetime, digest: bool
 ) -> set[uuid.UUID]:
-    """Stamp ``emailed_at`` on the rows still unstamped; the ids this run now owns.
+    """Commit ``emailed_at`` on unstamped rows and return the ids this run claimed.
 
-    One conditional UPDATE per row (``rowcount`` says who won it), committed
-    before anything is sent, so a concurrent run sees the stamp. A digest also
-    re-checks ``read_at``: a row read in the app since it was selected is left
-    out of the email.
+    Uses a conditional UPDATE per row before sending so concurrent runs cannot
+    double-send; digests also re-check ``read_at IS NULL``.
     """
     claimed: set[uuid.UUID] = set()
     for row_id in row_ids:

@@ -60,17 +60,10 @@ class Event(UUIDMixin, TimestampMixin, Base):
         Index("ix_event_project_order", "project_id", "order"),
         Index("ix_event_event_type", "event_type_id"),
         Index("ix_events_last_seen_at", "last_seen_at"),
-        # One event per scan identity, enforced by the schema. An event type
-        # lives on exactly one branch of one project (``uq_event_type_project_name``
-        # is per branch, and a branch copy gets its own types), so
-        # ``event_type_id`` alone scopes the identity the way ``generate_events``
-        # and ``_identities_already_held`` scope their lookups — per project, per
-        # branch, per type — and the key names only the two columns that carry
-        # information. NULL stays free: an event authored outside a scan rule has
-        # no identity yet, and the database treats NULLs as distinct, so any
-        # number of them coexist until a scan adopts a name. This
-        # replaces the plain ``ix_events_source_identity`` index, which promised
-        # nothing and let production hold two rows per identity.
+        # One event per scan identity within an event type, which already belongs to
+        # one project and branch. NULL ``source_name`` is not constrained because SQL
+        # treats NULLs as distinct. ``name`` is deliberately not unique: events of one
+        # type may share it (namesakes), so never identify an event by name alone.
         UniqueConstraint("event_type_id", "source_name", name="uq_event_scan_identity"),
         Index("ix_events_project_branch_status", "project_id", "branch_id", "status"),
     )
@@ -83,21 +76,16 @@ class Event(UUIDMixin, TimestampMixin, Base):
         ForeignKey("event_types.id", ondelete="CASCADE")
     )
     name: Mapped[str] = mapped_column(String(500))
-    # A human label beside the identity — "Tap on a model card" beside
-    # "se:models_guide:tap". Empty by default: the identity IS the name for
-    # every scan-created event, and nothing here ever falls back from one to
-    # the other. Before this column analysts put the label into ``name`` on
-    # branches, where the naming rule did not reach, and the event never
-    # merged with its scanned twin.
+    # Optional human label shown beside ``name``. Empty by default; never falls
+    # back to or overrides scan identity.
     title: Mapped[str] = mapped_column(String(500), default="", server_default="")
-    # Presence rate at or above which a scanned JSON property counts as always
-    # carried by this event (F23, owner decision 6). NULL: the default,
-    # ``core.property_drift.DEFAULT_REQUIRED_PRESENCE``.
+    # Presence rate from which a scanned JSON property is suggested as required.
+    # A required property seen below this rate opens a ``missing_required`` drift.
+    # NULL uses ``core.property_drift.DEFAULT_REQUIRED_PRESENCE``.
     required_presence_threshold: Mapped[float | None] = mapped_column(sa.Float, nullable=True)
-    # Stable scan identity: the name as derived from the source columns named in the
-    # scan's ``event_name_format``. Dedup/metric matching keys on this, NOT on ``name``,
-    # so users can freely rename ``name`` without the next scan creating duplicates.
-    # Null for events created outside a scan (e.g. via the API); backfilled lazily.
+    # Stable scan identity derived from the scan's ``event_name_format``.
+    # Dedup and metric matching key on this (not ``name``) so renames do not
+    # create duplicates. NULL for API-authored events until adopted by a scan.
     source_name: Mapped[str | None] = mapped_column(String(500), nullable=True)
     description: Mapped[str] = mapped_column(Text, default="")
     order: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
@@ -108,44 +96,22 @@ class Event(UUIDMixin, TimestampMixin, Base):
         nullable=False,
     )
     sunset_at: Mapped[datetime | None] = mapped_column(nullable=True)
-    # The event that replaced this one. No matcher reads it, no collector, no
-    # coverage counting; retiring an event answers "what should I send
-    # instead?". The one reader is the lifecycle watch (#258): the daily
-    # ``successor_silent`` finding and the migration progress
-    # (``GET .../events/{id}/migration``) compare the two events' volume.
-    #
-    # SET NULL for the reason ``owner_id`` chose it: deleting the successor
-    # must not delete its predecessor, and a cleared pointer beats a dangling
-    # one. Deliberately no ``relationship()`` — the branch deep copy inserts
-    # events in one flush and this FK is immediate on Postgres, so the ordering
-    # is handled explicitly there rather than left to the unit of work.
+    # Replacement event read by the lifecycle watch and migration endpoint.
+    # Uses SET NULL so deleting a successor keeps the predecessor. No ORM
+    # ``relationship()`` because branch deep-copy orders self-FK writes explicitly.
     superseded_by_event_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("events.id", ondelete="SET NULL"), nullable=True, index=True
     )
-    # The MAIN row this branch copy was made from — stamped by
-    # ``deep_copy_plan_to_branch`` (and by a revert that rebuilds the copy), so
-    # it is NULL on every main row and on every row created on a branch. Events
-    # carry no uniqueness on (type, name), so two main rows can share that key
-    # (namesakes); the natural key cannot say which of them a branch copy came
-    # from, and the diff, merge, revert and the discussion twin all paired by
-    # it, landing a change on whichever namesake sorted last.
-    # They pair by this id first and fall back to the natural
-    # key only for rows without one.
-    #
-    # Deliberately NOT a foreign key. ``ON DELETE SET NULL`` would erase the one
-    # fact the merge needs once main deletes the row: the copy would become
-    # indistinguishable from a row authored on the branch, and merging it would
-    # either bring back what main deleted or fall back to guessing by name. The
-    # base snapshot still records the id, so a dangling origin keeps pairing the
-    # copy with its base row, and the merge sees main's deletion as main's.
+    # Main-branch row id stamped by ``deep_copy_plan_to_branch`` so diff, merge,
+    # revert, and discussions pair namesake events reliably (NULL on main and on
+    # branch-created rows). Intentionally NOT a foreign key: ``ON DELETE SET NULL``
+    # would erase the origin when main deletes the row and break merge detection.
     origin_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True, index=True)
     last_seen_at: Mapped[datetime | None] = mapped_column(nullable=True)
-    # The earliest metric bucket that counted this event (#258). Stamped by the
-    # metrics worker (``metrics.collect._bump_event_last_seen``) and only ever
-    # moved EARLIER, so a replay of an older window corrects it and a fresh
-    # collection never rewrites it. Scans
-    # only see main, so a branch copy keeps NULL and reads its main twin's
-    # value (``event_service._attach_first_seen``).
+    # Earliest metric bucket that counted this event.
+    # ``metrics.collect._bump_event_last_seen`` may only move it to an earlier time.
+    # NULL on branch copies, which read their main twin's value via
+    # ``event_service._attach_first_seen``.
     first_seen_at: Mapped[datetime | None] = mapped_column(nullable=True)
     metric_breakdown_columns: Mapped[list[str]] = mapped_column(
         JSON,

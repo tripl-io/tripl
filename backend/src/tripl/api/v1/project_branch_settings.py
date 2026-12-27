@@ -30,13 +30,12 @@ async def update_project_branch_settings(
     slug: str,
     data: ProjectBranchSettingsUpdate,
 ) -> ProjectBranchSettings:
-    """Owner-only: min_approvals/block_self_approval govern what editors may
-    merge, so editors must not be able to loosen the policy on themselves.
+    """Update the branch review policy (org owner or admin, browser session).
 
-    This protects the merge POLICY, not the plan: editors can still manage
-    event-type owners and write ``main`` directly, so the owner-approval gate
-    is a branch-review convention rather than an access control
-    ."""
+    Editors cannot change it, because it limits what they may merge. It covers
+    merges only: it does not stop an editor from editing ``main`` directly or
+    managing event-type owners.
+    """
     settings = await project_branch_settings_service.update_project_branch_settings(
         session,
         slug,

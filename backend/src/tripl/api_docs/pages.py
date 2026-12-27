@@ -1,23 +1,11 @@
-"""Swagger UI (``/docs``) and ReDoc (``/redoc``), served by this instance itself.
+"""Local Swagger UI (``/docs``) and ReDoc (``/redoc``) viewers.
 
-FastAPI's own pages load their scripts and styles from cdn.jsdelivr.net and
-start Swagger UI from an inline ``<script>``. The policy the API puts on every
-response when it serves the SPA (``script-src 'self'``, see
-:mod:`tripl.middleware.security_headers`) refuses all of that, so both pages
-rendered blank on every production install. These are the same two viewers,
-with:
-
-* every asset served from :data:`ASSETS_PATH`, out of ``static/``: no CDN, so
-  the pages also work on an instance with no route to the internet. Each
-  vendored file is listed with its source, checksum and license in
-  ``static/third-party.json``; to update one, replace the file from the npm
-  tarball named there and update its entry;
-* no inline script: Swagger UI starts from ``static/swagger-init.js``, and
-  ReDoc starts itself from its ``<redoc spec-url>`` element;
-* a policy of their own (:data:`DOCS_CSP`). The middleware never overrides a
-  header a response already carries, so the global policy stays as strict as
-  it is, and an operator's own ``CONTENT_SECURITY_POLICY`` cannot blank these
-  two pages either.
+All assets are vendored and served from :data:`ASSETS_PATH`, so the pages work offline.
+When you replace a file, update its entry in ``static/third-party.json``.
+Keep inline scripts out of the HTML: ``script-src 'self'`` refuses them.
+When security headers are on, each page sets its own :data:`DOCS_CSP`, because ReDoc
+needs a ``blob:`` worker that the SPA policy refuses. ``SecurityHeadersMiddleware``
+keeps a policy already set, so an operator's custom one cannot blank these pages.
 """
 
 from __future__ import annotations

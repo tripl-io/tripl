@@ -1,20 +1,12 @@
-"""Comparable forms of what a snapshot spells by name, for "Update from main".
+"""Normalize name-based snapshot references to slot identities for three-way comparison.
 
-A snapshot names other rows by their display names: an event's values name
-variables as ``${token}``s, a variable's overrides name events by
-``(event type, event name)``, and an event names its successor as
-``"type.name"``. Names move. A rename on one side rewrites every such
-reference on that side, so compared raw, a rename on one side next to an
-unrelated edit on the other reads as both sides editing the same field (a
-false conflict), and a rename alone reads as an edit (a false presence row).
+Snapshots spell references by name: event values name variables as ``${token}``,
+variable overrides name events by ``(event_type, event_name)``, and an event names
+its successor as ``"type.name"``. Rewriting these to one identity per slot prevents
+a rename on one side from creating false conflicts or false presence diffs.
 
-So before three sides are compared, every such reference is rewritten to one
-identity per row, the same on all three sides: the row's name where every side
-spells it alike, else an opaque marker for its slot. The comparable forms are
-used only to decide; what is written and what a conflict row shows stay the
-raw snapshot values.
-
-Pure, like ``plan_branch_three_way``.
+Normalized copies are used only for comparison; conflict rows and writes keep
+raw snapshot values. Pure over dicts.
 """
 
 from __future__ import annotations
@@ -40,10 +32,9 @@ class _SlotLike(Protocol):
 
 
 def retoken_values(values: Sequence[Any], renames: Mapping[str, str]) -> list[dict[str, Any]]:
-    """``values`` with every ``${old}`` in ``renames`` turned into ``${new}``.
+    """Rewrite ``${old}`` tokens in ``values`` to ``${new}`` in a single pass.
 
-    One pass per value, so a swap (``a`` <-> ``b``) never fuses two tokens —
-    the reason the database rewrite goes through parking tokens.
+    A single pass prevents swapping two names from colliding.
     """
     out = [dict(v) for v in values]
     if not renames:
@@ -74,11 +65,11 @@ def _side_items(slot: _SlotLike) -> list[tuple[str, dict[str, Any]]]:
 class References:
     """Per row identities, and each side's payload with references rewritten to them."""
 
-    # id(raw item) -> the row's identity, for events and variables of every side.
+    # Map id(raw item) to the row's slot identity for events and variables.
     ident_of: dict[int, str] = field(default_factory=dict)
-    # id(raw item) -> the comparable copy of that item.
+    # Map id(raw item) to its normalized copy.
     comparable: dict[int, dict[str, Any]] = field(default_factory=dict)
-    # side -> the comparable payload.
+    # Map side name to its normalized payload.
     payloads: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def of(self, item: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -91,13 +82,12 @@ class References:
 def _identities(
     slots: Sequence[_SlotLike], prefix: str, name_of: Any
 ) -> tuple[dict[str, dict[str, str]], dict[int, str]]:
-    """Each side's name -> identity map, and each raw item's identity.
+    """Build per-side name-to-identity maps and ``id(item)``-to-identity map.
 
-    A row's identity is its BASE name where it has a base, so a reference the
-    base spells, and a side that left the name alone, reads exactly as it is
-    written (a dangling ``${token}`` included). A row without a base is its
-    name where both sides spell it alike and no base row owns that name, else
-    an opaque marker for its slot.
+    Uses the base name when present so unchanged references match verbatim.
+    A slot without a base uses its name if every side that holds it spells it alike
+    and no base row has that name, else an opaque slot marker.
+    Namesake collisions on one side stay literal.
     """
     by_side: dict[str, dict[str, list[str]]] = {side: {} for side in SIDES}
     ident_of: dict[int, str] = {}

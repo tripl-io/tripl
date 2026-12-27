@@ -1,17 +1,9 @@
-"""Which scan configs govern an event type, and which columns they name it by.
+"""Single definition of which scan configs govern an event type or block deletions.
 
-There is exactly ONE definition of "a scan config that can produce events for
-this event type" and it lives here. Two copies of that predicate is the same
-defect class as the four copies of the ``{key}`` grammar that took production
-down: ``event_service`` resolves a name format through it and the
-three doors that can delete a FieldDefinition guard themselves with it, and they
-must not be able to disagree.
-
-Those three doors — accepting a ``missing_field`` schema drift, deleting the
-field from the plan UI, and merging a plan branch that removed it — all end in
-the same ``session.delete(field)`` and the same dead scan, so they share this
-module's predicate AND ``name_format_conflict_detail`` below. One rule, one
-sentence, three entry points.
+Shared by ``event_service`` for event name resolution and by the three field
+removal paths (schema drift accept, plan UI delete, branch merge) plus both
+event-type delete paths (CRUD delete, branch merge) so they never disagree on
+which scans are affected or how 409 conflicts are worded.
 """
 
 from __future__ import annotations
@@ -66,45 +58,19 @@ async def load_governing_scan_configs_by_type(
     event_type_ids: Sequence[uuid.UUID],
     require_name_format: bool = True,
 ) -> dict[uuid.UUID, list[ScanConfig]]:
-    """Governing scan configs per event type, in three queries for any number of types.
+    """Load governing scan configs per event type in three queries.
 
-    Three arms, all load-bearing:
+    Matches three arms:
+    - Direct binding: ``ScanConfig.event_type_id == type_id``.
+    - Main counterpart by name: ``ScanConfig`` binds main-branch type ids while
+      working branches deep-copy ``EventType`` under new ids, so matching main's
+      same-named type keeps branch authoring aligned with live scans.
+    - Grouped scans: ``event_type_id IS NULL`` and ``event_type_column IS NOT NULL``.
+      Check both: deleting a bound type sets ``event_type_id`` to NULL, and without an
+      ``event_type_column`` that scan discovers no types and governs none.
 
-    * ``event_type_id == <the type>`` — the single-event-type scan, which
-      produces events for exactly this type.
-    * ``event_type_id == <the type's main counterpart>`` — a scan config binds
-      the MAIN branch's type id (the scan settings page lists main's types and
-      ``ScanConfig`` has no branch column), while a working branch deep-copies
-      every type under a NEW id (``deep_copy_plan_to_branch``). Without this arm
-      the same event type, on the branch where an analyst actually authors,
-      resolved to no naming rule at all: the form let a free-text name through,
-      ``source_name`` stayed NULL, and the event never merged with its
-      scan-generated twin. The counterpart is the type with the
-      same ``name`` on the project's main branch — the pairing the merge and the
-      diff already use (``uq_event_type_project_name`` is per branch, so the
-      pair is unique).
-    * ``event_type_id IS NULL`` — the grouped scan. A config with no bound event
-      type and an ``event_type_column`` discovers its event types from the data,
-      so it can produce events for *any* event type in the project and its
-      ``event_name_format`` governs this one too. BOTH halves are checked, which
-      they were not always: ``scan_configs.event_type_id`` is
-      ``ON DELETE SET NULL``, so deleting a bound event type — or merging a
-      branch that removed it — silently turned that config project-wide. With no
-      ``event_type_column`` it is not a grouped scan, it is an orphan that
-      discovers nothing, and its format went on naming types it had never seen.
-
-    There is still no branch term on the scan config side, and no "branch type
-    binding" is invented here: the branch arm is a NAME lookup on the types
-    table, which is the one relation the branch feature already defines.
-
-    Blank formats are excluded (``"   "`` names nothing), matching what
-    ``event_service._resolve_event_name_format`` has always done.
-    ``require_name_format=False`` keeps them: the question is then which scans
-    READ this type's rows, not which ones name its events
-    (``event_warehouse_sql_service``).
-
-    A type id that does not exist maps to whatever a NULL-bound config governs;
-    the caller that asked about a missing type gets the same answer it always did.
+    Excludes blank ``event_name_format`` when ``require_name_format=True``; pass
+    ``False`` to find scans reading the type regardless of naming format.
     """
     wanted = list(dict.fromkeys(event_type_ids))
     if not wanted:
@@ -167,14 +133,11 @@ async def load_governing_scan_configs_by_type(
 
 
 def governing_name_format(configs: Sequence[ScanConfig]) -> str | None:
-    """The one format that names an event type, out of the configs governing it.
+    """Select the winning ``event_name_format`` from governing ``configs``.
 
-    Policy, not predicate — which configs are in scope is the loader's business.
-    A config BOUND to an event type (its own id or its main counterpart's, which
-    is all the loader ever returns bound) wins over a project-wide config with no
-    binding, and ties break on the most recently updated config. Reading the
-    binding as "is not None" rather than "== this type id" is what lets a branch
-    copy get the same answer as the main type it was copied from.
+    Bound configs (``event_type_id is not None``, including main counterparts
+    for branch copies) beat unbound grouped configs; ties break on latest
+    ``updated_at``.
     """
     config = governing_config(configs)
     return config.event_name_format if config is not None else None
@@ -221,19 +184,11 @@ async def scan_configs_blocking_field_removals(
     project_id: uuid.UUID,
     removals: Sequence[tuple[uuid.UUID, str]],
 ) -> dict[tuple[uuid.UUID, str], list[ScanConfig]]:
-    """The same rule as above, for many fields at once, in three queries total.
+    """Batch version of :func:`scan_configs_blocking_field_removal` in three queries.
 
-    A branch merge deletes a whole SET of fields, and calling the single-field
-    helper per field issues one SELECT each — twenty removed fields, twenty
-    round trips, charged at merge time with the transaction already open.
-    The by-type loader answers every event type in one pass.
-
-    Deliberately here rather than in the merge service: the point of this module
-    is that no caller assembles the predicate itself, and "batch it at the call
-    site" is exactly how a second assembly gets written.
-
-    Keyed by ``(event_type_id, field_name)``; a key is present only when
-    something blocks that removal, so an empty mapping means the merge is clear.
+    Used by branch merge to avoid one query per removed field inside an open
+    transaction. Returns only blocked ``(event_type_id, field_name)`` keys; an
+    empty dict means all removals are clear.
     """
     by_event_type: dict[uuid.UUID, list[str]] = {}
     for event_type_id, field_name in removals:
@@ -260,36 +215,11 @@ async def scan_configs_binding_event_types(
     project_id: uuid.UUID,
     event_type_ids: Sequence[uuid.UUID],
 ) -> dict[uuid.UUID, list[ScanConfig]]:
-    """The scan configs BOUND to each of these event types, by type id.
+    """Return scan configs directly bound to ``event_type_ids`` in ``project_id``.
 
-    A different question from the loader above, which asks what governs a type's
-    names; this asks what would be broken by the type going away.
-    ``scan_configs.event_type_id`` is ``ON DELETE SET NULL``, so deleting a bound
-    type never fails — it silently unbinds every scan that named it, and an
-    unbound config with no ``event_type_column`` discovers no types from the data
-    and so collects nothing, while still reading as a live scan on the settings
-    page. Both doors that can delete an event type — the CRUD
-    delete and a branch merge that removed the type — ask this first.
-
-    Here rather than at either call site for the reason the module docstring
-    gives: two copies of one predicate is the defect class this file exists to
-    prevent. One query for any number of types; a type nothing binds is absent
-    from the mapping, so an empty result means the delete is clear.
-
-    ``project_id`` is required for the reason every other query in this module
-    takes it, and this one specifically because its result is RENDERED: the 409
-    body names each blocking scan, so an unscoped answer shows one project's
-    operator a scan belonging to another project and blocks a delete they have
-    no way to unblock — the remedy the sentence offers (rebind it, give it an
-    Event name column, delete it) is not reachable from the project they are in.
-    Nothing below this layer enforces that a config binds a type from its own
-    project: ``scan_configs.event_type_id`` is a plain single-column FK and
-    ``scan_service`` validates only ``data_source_id`` against the project. So a
-    cross-project binding is invalid data that this query deliberately does not
-    count — and the delete it lets through then empties that binding through the
-    FK. That is the honest trade-off, and the durable fix is validating
-    ``event_type_id`` at scan create/update the way ``_verify_data_source``
-    already validates the source.
+    Called before event-type delete or branch merge because ``ON DELETE SET NULL``
+    leaves bound scans collecting into nothing. Scoped to ``project_id`` so 409
+    details never expose another project's scans; empty dict means clear.
     """
     wanted = list(dict.fromkeys(event_type_ids))
     if not wanted:
@@ -321,13 +251,11 @@ def event_type_binding_conflict_detail(
     lead: str,
     then: str,
 ) -> str:
-    """The 409 body both event-type delete doors share.
+    """Build the shared 409 detail for event-type delete and branch merge.
 
-    Shaped like :func:`name_format_conflict_detail` and holding the same
-    vocabulary rule — **"scan", not "scan config"** —
-    because it is rendered verbatim in the web UI, where
-    ``frontend/src/scan-docs-agreement.test.ts`` cannot see a sentence authored
-    on this side of the wire.
+    Say "scan", not "scan config": the web UI shows this text verbatim.
+    ``frontend/src/scan-docs-agreement.test.ts`` does not read backend strings, so it
+    cannot catch a wrong word here.
     """
     named = "; ".join(f"'{config.name}'" for config in configs)
     one = len(configs) == 1
@@ -355,43 +283,17 @@ def name_format_conflict_detail(
     lead: str,
     then: str,
 ) -> str:
-    """The 409 body every delete door shares, with only its first and last clause differing.
+    """Build the shared 409 detail for field delete, drift accept, and branch merge.
 
-    ``lead`` is a complete sentence naming the refused action; ``then`` completes
-    "…, then <then>." Everything between is identical on purpose: an operator who
-    hits this on the drift badge and again on the plan's Delete button must read
-    one rule, not two similar-sounding ones.
-
-    It names the column, every scan that needs it WITH its format string, the
-    failure they would otherwise hit, and the one edit that unblocks them.
-
-    **It says "scan", not "scan config"**, and spells both plurals out rather
-    than writing "(s)". One sentence for three surfaces means it has
-    to be readable on all three, and the web UI is the strictest: it
-    settled *scan* as its noun and `frontend/src/scan-docs-agreement.test.ts`
-    enforces it — but only over frontend source, so a sentence authored here and
-    rendered verbatim in a ``role="alert"`` walks straight past that guard. The
-    alternatives were worse: a second UI-facing form of the same sentence would
-    need a surface discriminator no request carries — the drift door is posted to
-    by the badge and by ``tripl drifts accept`` through the one route — and would
-    leave two copies of one rule to keep in sync, the defect class this module's
-    own docstring exists to prevent; a frontend that pattern-matched this prose
-    would stop matching, silently, the first reword. "scan" costs the
-    CLI and MCP nothing — ``scan_config`` stays the wire IDENTIFIER, and the two
-    sentences after this one already said "the scan" while the count said "scan
-    config(s)", so this only makes the message agree with itself.
-    ``backend/src/tripl/tests/test_name_format_conflict_vocabulary.py`` holds it
-    there, on this side of the wire, where the string is written.
+    Uses "scan" (never "scan config") with explicit singular/plural agreement to
+    match web UI vocabulary, enforced by
+    ``backend/src/tripl/tests/test_name_format_conflict_vocabulary.py``.
     """
     named = "; ".join(f"'{config.name}' ({config.event_name_format})" for config in configs)
     one = len(configs) == 1
     counted = f"{len(configs)} scan" if one else f"{len(configs)} scans"
-    # The back-references have to agree with the count, or the plural case reads
-    # "the event name format of 2 scans: 'A'; 'B'. Without it THE SCAN cannot
-    # build an event name ... Edit THE SCAN'S Event name format" — a sentence
-    # that names two scans and then instructs the reader about one. Pluralising
-    # only the counted noun is the same defect "(s)" had, moved two clauses
-    # along.
+    # The later clauses must agree with the count too, or a message naming two scans
+    # tells the reader to edit "the scan".
     subject = (
         "the scan cannot build an event name" if one else "those scans cannot build event names"
     )

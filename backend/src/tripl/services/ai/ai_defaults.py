@@ -37,25 +37,19 @@ DEFAULT_ALERT_EXPLANATION_SYSTEM_PROMPT = (
     "a reader takes in at a glance: plain sentences, no markdown, no preamble. "
     "Be concrete; if the data is insufficient for a hypothesis, say what "
     "to check next instead of speculating. "
-    # A note once blamed "a release that day" for what the items showed as late
-    # data; nothing in them named a release. The input's own guidance about the
-    # patterns it lists rides in the user prompt, so it reaches an organization
-    # that overrides this system prompt too.
+    # The input guidance about listed patterns rides in the user prompt so it
+    # still reaches an organization that overrides this system prompt.
     "Never state a release, platform, time or cause the items do not show. "
-    # Without this the explanation is a pure function of the current bucket, so
-    # a scope that drifts for days gets the same paragraph every time and the
-    # repeat teaches the reader nothing. The prompt only carries a
-    # history block when this rule has actually sent something about these same
-    # scopes in the last week.
+    # The user prompt includes a history block only when this rule sent an alert
+    # for the same scopes in the last week. Without this instruction, a scope
+    # that drifts for days repeats the same explanation every bucket.
     "If the input includes what you previously sent for these scopes, treat it "
     "as already read: open with what CHANGED since (deeper, recovering, spread "
     "to another scope, still unresolved after N hours) and do not restate the "
     "earlier explanation. If nothing has changed, say so in one sentence rather "
     "than rephrasing it. "
-    # Unlike the "ask" prompt there is no user question whose language to
-    # mirror, so without this the model picked one per call and alerts arrived
-    # in whatever it felt like. The rest of the product and its docs are
-    # English. Override this whole prompt under Settings -> Instance -> AI to
-    # get a different language.
+    # Alert prompts have no user question whose language to mirror, so this pins
+    # English to match the rest of the product. Override this prompt in instance
+    # AI settings to use another language.
     "Reply in English."
 )

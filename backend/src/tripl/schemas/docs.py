@@ -1,4 +1,4 @@
-"""Docs catalog wire schemas (F22, GH #299).
+"""Docs catalog wire schemas.
 
 Mirrored by hand in ``frontend/src/types/docs.ts``; keep the two in sync.
 """
@@ -18,8 +18,8 @@ from tripl.services.docs.docs_paths import (
 )
 
 DocAudience = Literal["human", "agent", "both"]
-#: What a ``[[kind:...]]`` link points at (F22 plan links, F24 part 2 the rest).
-#: ``doc``, ``alert_rule`` and ``user`` are stored by id; the others by name.
+#: Target kind for ``[[kind:...]]`` links. ``doc``, ``alert_rule``, and ``user``
+#: are stored by id; all other kinds are stored by name.
 DocLinkKind = Literal[
     "event",
     "event_type",
@@ -47,8 +47,8 @@ DocLinkReason = Literal[
 DocRevisionAction = Literal["create", "update", "move", "restore", "import"]
 DocImportMode = Literal["merge", "mirror"]
 DocBundleFormat = Literal["tripl-docs/v1"]
-#: Who may read a note (F24, GH #308): its author only, its author plus the
-#: people and groups it is shared with, or everyone at its level (the default).
+#: Who may read a note: its author only (``private``), author plus shared users
+#: and groups (``restricted``), or everyone at its level (``level``, default).
 DocVisibility = Literal["private", "restricted", "level"]
 #: What a share grants, and what the caller may do with a note.
 DocPermission = Literal["view", "edit"]
@@ -68,9 +68,8 @@ class DocSummary(BaseModel):
     size_bytes: int
     updated_at: datetime
     updated_by_name: str | None = None
-    # F24: the note's effective visibility (its own, or its folder's while it
-    # inherits), what the caller may do with it, and whether it is shared with
-    # anyone. A note the caller cannot see is never listed.
+    # Effective visibility (own or inherited from folder), caller permission,
+    # and whether shared. Notes the caller cannot see are never listed.
     visibility: DocVisibility = "level"
     my_permission: DocPermission = "view"
     shared: bool = False
@@ -176,14 +175,13 @@ class DocFileResponse(DocSummary):
     body: str
     extra_frontmatter: dict[str, Any] = {}
     links: list[DocLinkResolution] = []
-    # "Linked from" (F24 part 2): the notes linking to this one by id
-    # (``[[doc:<id>]]``) that the reader can see. Also ``GET /docs/backlinks``
-    # with ``kind=doc&name=<id>``.
+    # Readable notes linking to this note by id (``[[doc:<id>]]``). Also served
+    # by ``GET /docs/backlinks`` with ``kind=doc&name=<id>``.
     linked_from: list[DocBacklinkItem] = []
     created_at: datetime
     created_by_name: str | None = None
-    # F24: true when an organization owner or admin opened a note hidden from
-    # them (an audited break-glass read); such a read never grants editing.
+    # True when an organization owner or admin opened a hidden note via audited
+    # break-glass read. Never grants editing.
     break_glass: bool = False
     # Translations. ``lang`` is the language served (None: the original);
     # ``content``, ``body``, ``title``, ``description`` and ``links`` are then
@@ -361,7 +359,7 @@ class DocImportResult(BaseModel):
     translations_deleted: list[str] = []
 
 
-# ── Sharing (F24, GH #308) ────────────────────────────────────────────────────
+# ── Sharing ───────────────────────────────────────────────────────────────────
 
 
 class DocShareItem(BaseModel):

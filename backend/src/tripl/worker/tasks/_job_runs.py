@@ -79,12 +79,10 @@ def publish_scan_job_event(session: Session, scan_config_id: str, job_id: str, s
 def _skip_terminal_job(
     task_name: str, job_id: str, status: str, scan_config_id: str
 ) -> dict[str, object]:
-    """The return value for a job somebody else already closed before start.
+    """Return the skip payload for a job already closed before start.
 
-    Same shape and same split as ``collect_metrics``: a user cancel is an
-    expected outcome and reports ``cancelled``; a ``failed`` the stale reaper
-    stamped, or a ``completed`` whose outcome the queue never recorded, is a
-    re-claim worth a warning and reports ``skipped``.
+    Matches ``collect_metrics``: ``cancelled`` reports ``cancelled=True`` while
+    re-claimed ``failed`` or ``completed`` rows log a warning and report ``skipped=True``.
     """
     if status == ScanJobStatus.cancelled.value:
         logger.info("%s %s was cancelled before start; skipping", task_name, job_id)
@@ -141,13 +139,11 @@ def run_scan_job(
     task_id: str | None,
     runs_total: Counter | None = None,
 ) -> dict[str, object]:
-    """Run ``body`` as the job and close the job with what became of it.
+    """Run ``body`` for ``job_id`` and record its final status and summary.
 
-    ``body`` checks its input, calls :func:`mark_running`, commits its work with
-    :func:`commit_unless_cancelled` and returns the job's ``result_summary``.
-    The summary is recorded even when a stop landed after that commit: the
-    work is durable, only the verdict belongs to the closer. ``task_id`` lets
-    ``cancel_scan_job`` cancel the queued job; ``runs_total`` counts final statuses.
+    ``body`` validates input, calls :func:`mark_running`, commits via
+    :func:`commit_unless_cancelled`, and returns ``result_summary``. Preserves
+    a concurrent cancel or reap status while still saving durable summary data.
     """
 
     def count(status: str) -> None:

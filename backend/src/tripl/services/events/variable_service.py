@@ -51,19 +51,12 @@ async def _check_binding_conflicts(
     exclude_variable_id: uuid.UUID | None = None,
     name: str | None = None,
 ) -> None:
-    """409 when a token is already claimed by another variable in the branch.
+    """Raise 409 if another variable on the branch claims a new binding or name.
 
-    A binding conflicts when another variable carries it as its ``name``, in
-    ``bindings`` or as its scan identity (``source_name``): scan adoption matches
-    on all three, and the index hands a contested token to whichever variable
-    sorts first, so a shared token makes attribution ambiguous.
-
-    ``name``, when given, is a name being created or renamed to, and conflicts
-    with another variable's ``bindings`` or ``source_name`` for the same reason.
-    Its clash with another NAME is the caller's plain duplicate check. A
-    variable renamed away keeps its ``source_name``, so without this a new
-    variable could take that token and the scan's ``source_name`` backfill would
-    then violate the unique key on every run.
+    Scan adoption matches ``name``, ``bindings`` and ``source_name``, so a shared
+    token makes attribution ambiguous. A renamed variable keeps its
+    ``source_name``, so that name stays claimed. The new ``name`` is not compared
+    with other names: the caller checks for a duplicate.
     """
     if not bindings and name is None:
         return
@@ -99,22 +92,11 @@ async def list_variables(
     limit: int = DEFAULT_LIST_LIMIT,
     usage: str | None = None,
 ) -> tuple[list[Variable], int]:
-    """One page of the project's variables plus the untruncated total.
+    """Return one page of branch variables and the untruncated total.
 
-    Paging bounds ``attach_variable_summaries`` too: it only ever fans out over
-    the ids on the page, never the whole project.
-
-    ``usage="unused"`` narrows the page to exactly the rows the retirement sweep
-    would take, and ``"used"`` to its complement. It is answered by the shared
-    predicate in ``core.variable_retirement`` rather than by an "``event_count``
-    is zero" filter, and the difference is not cosmetic: a variable can have no
-    observed context and still be named by a live event's field value — that was
-    a real case: eighteen rows on production. A cheap zero-count filter would
-    have offered precisely those for deletion, from a screen that has a
-    select-all checkbox on it.
-
-    The predicate costs one pass over the project's stored field values, so it
-    runs only when the filter is actually asked for.
+    ``attach_variable_summaries`` runs only for the page. ``usage`` uses
+    ``core.variable_retirement`` (not ``event_count == 0``) because unobserved
+    variables can still be referenced by a live event's ``${token}``.
     """
     project_id = await resolve_project_id(session, slug)
     branch_id = await resolve_branch_id(session, project_id, branch_id)
@@ -127,17 +109,9 @@ async def list_variables(
         plan = await variable_retirement_service.plan_project_retirement(
             session, project_id=project_id, branch_id=branch_id
         )
-        # ``in_(())`` and ``not_in(())`` are both well defined on an empty
-        # sequence, so a project with nothing to retire needs no special case:
-        # "unused" correctly returns no rows, "used" correctly returns all.
-        #
-        # This one IS a literal id list, unlike the anti-joins inside
-        # ``plan_project_retirement`` which take a subquery: the retirable set
-        # is computed in Python and has no SQL expression to stand in for it.
-        # The bound is therefore PostgreSQL's 65535 bind parameters against the
-        # project's variable count — comfortable now that the end-of-scan sweep
-        # keeps that count from growing without limit, which is exactly the
-        # property this filter exists to make visible.
+        # An empty retirable set needs no special case in ``in_`` or ``not_in``.
+        # ``plan.retirable`` is computed in Python, so it is a literal id list. The
+        # query fails above asyncpg's limit of 32767 bind parameters.
         scope.append(
             Variable.id.in_(plan.retirable)
             if usage == "unused"
@@ -193,38 +167,11 @@ async def rewrite_variable_token_references(
     old_name: str,
     new_name: str,
 ) -> None:
-    """Re-point every stored ``${old_name}`` in this branch at ``${new_name}``.
+    """Rewrite ``${old_name}`` to ``${new_name}`` across one branch's values.
 
-    Renaming a variable is advertised as carrying through the values that
-    reference it, so this rewrite has to travel with the name wherever the name
-    moves. Two callers move it: ``update_variable`` below, and
-    ``plan_branch_revert_service``'s rename-aware revert, which moves the name
-    BACK. That second direction is why this is a module-level coroutine instead
-    of a few lines inside the update: the revert wrote only ``renamed.name`` and
-    left every value on the branch naming ``${new_name}``, a token no variable
-    answers to, so ``event_service._attach_template_warnings`` stamped "Unknown
-    variable token" on each affected event and a merge carried the broken
-    templates to main — under a confirm dialog promising the variable's
-    "documented values and history are untouched". One
-    implementation for both directions, because two cannot drift.
-
-    BOTH value tables, for the reason ``variable_retirement_service`` spells out
-    on the read side: a ``${token}`` is legal in an event's field values and in
-    its META values. Field values alone left the meta half holding a literal
-    ``${old_name}`` naming nothing anybody can now find by the variable's name.
-
-    No ``is_authored`` test on either pass, and none to add. The column lives
-    only on ``EventFieldValue``, where TRUE marks a value a PERSON typed and a
-    scan must therefore leave alone — ``core.analyzers.event_generator`` only
-    overwrites a value whose flag is false. A rename is not a scan and replaces
-    no value: it re-points a reference inside whatever value is already there,
-    so an authored value must be carried across exactly like a harvested one,
-    and skipping the authored rows is precisely how a hand-typed template would
-    be left naming the old name. ``EventMetaValue`` carries no such column at
-    all, because no scan writes that table.
-
-    Scoped to one branch, like both callers: a branch's rename must not reach
-    main's values.
+    Shared by ``update_variable``, ``plan_branch_revert_service`` and
+    ``plan_branch_update_apply``. Updates both ``EventFieldValue`` and ``EventMetaValue``.
+    Ignores ``is_authored``: a rename must also reach values a person typed.
     """
     old_ref = f"${{{old_name}}}"
     new_ref = f"${{{new_name}}}"
@@ -261,13 +208,10 @@ async def update_variable(
     data: VariableUpdate,
     branch_id: uuid.UUID | None = None,
 ) -> tuple[Variable, str]:
-    """Patch one variable, returning it and the name it had BEFORE the patch.
+    """Patch one variable and return ``(variable, previous_name)``.
 
-    The previous name is returned for the audit trail. A rename is not confined
-    to this row — it rewrites ``${old}`` to ``${new}`` in every event field value
-    on the branch — and the record carried only the new name, so the token that
-    was replaced was not recoverable from the trail. Unchanged
-    when the patch is not a rename, which is how the route tells the two apart.
+    ``previous_name`` lets the router detect renames and record the replaced
+    token name in the audit log.
     """
     project_id = await resolve_project_id(session, slug)
     branch_id = await resolve_branch_id(session, project_id, branch_id)
@@ -346,24 +290,12 @@ async def update_variable(
             new_name=update_data["name"],
         )
 
-    # ``excluded_from_scans`` lands here like any other field, with no purge
-    # beside it. Every scan-side guard asks the FLAG, never the rows —
-    # ``_event_generator_variables.record_variable_contexts`` and
-    # ``normalize_variable_tokens``, ``catalog_sync._unfilled_json_path_candidates``
-    # and both replay accumulators in ``metrics.generation`` — so deleting the
-    # observations bought no extra silence and cost the operator the only copy of
-    # the history, under a button the UI advertises as reversible. It was also
-    # the only setter of this flag that deleted anything: the retirement sweep,
-    # branch merge and branch revert all carry the flag across untouched, so the
-    # same variable could be excluded destructively or harmlessly depending on
-    # which door it came through.
-    #
-    # Readers that must not ACT on an excluded variable filter on the flag too:
-    # ``variable_value_service.attach_variable_summaries`` for the drift badge,
-    # ``worker.tasks.metrics.signals`` for alert candidates.
-    # New bindings point the property at other warehouse paths, so the scan's
-    # one-off type check (``catalog_sync._type_backfill_candidates``) may run
-    # again against them.
+    # ``excluded_from_scans`` preserves ``VariableValue`` rows so exclusion is
+    # reversible: scan guards (``record_variable_contexts``,
+    # ``normalize_variable_tokens``, ``_unfilled_json_path_candidates``, replay
+    # accumulators) and readers (``attach_variable_summaries``,
+    # ``worker.tasks.metrics.signals``) check the flag directly. Changing
+    # bindings resets ``type_checked_at`` for ``_type_backfill_candidates``.
     if "bindings" in update_data and list(update_data["bindings"] or []) != list(
         var.bindings or []
     ):
@@ -405,31 +337,11 @@ async def clear_variable_values(
     branch_id: uuid.UUID | None = None,
     context_id: uuid.UUID | None = None,
 ) -> tuple[str, int]:
-    """Drop this variable's observed contexts, keeping the variable itself.
+    """Delete observed ``VariableValue`` contexts and return ``(name, removed)``.
 
-    The reset that used to require deleting the whole row. Everything a person
-    put on the variable survives — description, documented values, bindings,
-    per-event overrides, the exclusion tombstone — and so does every drift
-    verdict, which is triage no scan can rebuild. Nothing is orphaned by this:
-    no table in the schema carries a foreign key into ``variable_values``, and
-    drift detection reads the run's own in-memory contexts rather than these
-    rows.
-
-    **Repopulation is not a promise this makes.** A scan re-records a context
-    only where a stored field value still names ``${token}``, so a context
-    whose event has moved on is gone for good.
-
-    **It can also cost the variable its place.** ``plan_retirement`` keeps a
-    row it finds in ``VariableValue`` (``KeptReason.OBSERVED``); clear the
-    contexts and that arm stops firing, so a scan-minted variable with no
-    human claim, no drift, no override and no surviving ``${token}`` becomes
-    retirable and the next sweep deletes it. The narrow case where that bites
-    — contexts recorded but the token no longer stored anywhere — is exactly
-    the fossil the sweep exists to collect, so the behaviour is right; the UI
-    says it out loud rather than surprising anyone.
-
-    Returns the variable's name for the audit record and the number of rows
-    removed.
+    Keeps metadata, overrides, and drift verdicts, then reindexes. Contexts
+    repopulate only where a field value still names ``${token}``; clearing drops
+    ``KeptReason.OBSERVED``, so an unreferenced scan variable can become retirable.
     """
     project_id = await resolve_project_id(session, slug)
     branch_id = await resolve_branch_id(session, project_id, branch_id)
@@ -521,12 +433,10 @@ async def bulk_delete_variables(
     data: VariableBulkDelete,
     branch_id: uuid.UUID | None = None,
 ) -> list[tuple[uuid.UUID, str]]:
-    """Delete the named variables, returning the (id, name) of each one deleted.
+    """Delete the named branch variables and return ``(id, name)`` pairs for audit.
 
-    The return value is for the audit trail, and it is what the REQUEST said only
-    by coincidence: ids that name no variable on this branch are silently skipped
-    by ``_load_variables_by_ids``, so recording the request body would file a
-    delete of rows that were never there.
+    ``_load_variables_by_ids`` raises 404 if any requested id is missing from
+    this branch.
     """
     project_id = await resolve_project_id(session, slug)
     branch_id = await resolve_branch_id(session, project_id, branch_id)
@@ -587,12 +497,10 @@ async def upsert_event_override(
     data: VariableEventOverrideUpsert,
     branch_id: uuid.UUID | None = None,
 ) -> tuple[VariableEventValueOverride, str]:
-    """Upsert one event override, returning it and the VARIABLE's own name.
+    """Upsert one per-event override and return ``(override, variable.name)``.
 
-    The name is returned because the audit row this feeds has
-    ``target_type="variable"``: it used to file the EVENT's name against a
-    variable target, so a reader could not tell which variable was overridden.
-    The event name belongs in the payload, not the target.
+    Returns the variable name so the router's audit row (``target_type="variable"``)
+    names the overridden variable rather than the event.
     """
     project_id = await resolve_project_id(session, slug)
     branch_id = await resolve_branch_id(session, project_id, branch_id)
@@ -640,11 +548,10 @@ async def delete_event_override(
     event_id: uuid.UUID,
     branch_id: uuid.UUID | None = None,
 ) -> tuple[str, str]:
-    """Delete one event override, returning the (variable name, event name).
+    """Delete one per-event override and return ``(variable_name, event_name)``.
 
-    Both are read BEFORE the delete: after the commit the row is expired and its
-    ``event`` relationship is no longer loadable on an async session. The audit
-    row this feeds had an EMPTY ``target_name`` and named neither.
+    Reads both names before deletion because the expired row's ``event``
+    relationship cannot be loaded after commit on an async session.
     """
     project_id = await resolve_project_id(session, slug)
     branch_id = await resolve_branch_id(session, project_id, branch_id)

@@ -20,15 +20,9 @@ RELEASE_ANNOTATION_UNIQUE_WHERE = "source = 'release'"
 class ChartAnnotation(UUIDMixin, TimestampMixin, Base):
     """Vertical marker overlaid on metric charts.
 
-    Project-wide markers (scope_type IS NULL) appear on every chart inside
-    the project; scoped markers only show on charts matching the
-    (scope_type, scope_ref) pair — e.g. an outage on a single event_type.
-
-    ``source`` says who drew the marker (see :class:`ChartAnnotationSource`).
-    Release markers are unique per (project, label) for good: two scans of one
-    project, or the same scan re-run, see the same activation and must not draw
-    it twice. API markers are only de-duplicated inside a 24h window, which the
-    service enforces; manual markers are never de-duplicated.
+    ``scope_type`` NULL applies project-wide; otherwise scoped to ``(scope_type,
+    scope_ref)``. Release markers are unique per ``(project_id, label)``. The service
+    de-duplicates API markers within 24 hours and never de-duplicates manual ones.
     """
 
     __tablename__ = "chart_annotations"

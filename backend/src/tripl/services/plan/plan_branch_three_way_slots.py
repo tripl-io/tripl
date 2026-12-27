@@ -69,18 +69,13 @@ def build_slots(
     blockers: list[dict[str, Any]],
     last_namesake: bool = False,
 ) -> list[Slot]:
-    """Every entity of one type, placed on the three sides.
+    """Align all entities of ``entity_type`` across base, main and branch into ``Slot``s.
 
-    Rows the branch's pairing leaves ambiguous (namesakes on a branch opened
-    before origin ids) are left out altogether: nothing says which of them a
-    change of main's belongs to, and the update does not guess. Leaving them
-    out is only safe while main left them alone: the new base is main, so a change of
-    main's that is not applied would read as the branch undoing it, and the
-    next merge would undo it on main. Every such change is appended to
-    ``blockers``, and the caller refuses the update while there is one.
-
-    ``last_namesake`` is the merge's answer instead: the last branch row of an
-    ambiguous name lands on the last base row, and the others are left alone.
+    Omits ambiguous branch namesakes and adds main's changes to them to ``blockers``.
+    The caller must refuse the update while there is one: main becomes the new base,
+    so the next merge would undo a skipped change on main.
+    With ``last_namesake=True`` (merge), the last branch row of an ambiguous name
+    pairs with the last base row and the others are left alone.
     """
     base_items = _items(base, entity_type)
     main_items = _items(main, entity_type)

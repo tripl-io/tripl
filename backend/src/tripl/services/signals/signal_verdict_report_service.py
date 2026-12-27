@@ -1,19 +1,10 @@
-"""Verdict precision report: a summary per project and scope, and an export.
+"""Read-only verdict precision summary and keyset-paged labelled-signal export.
 
-Reads the stored ``SignalTriage`` verdict rows (the same rows the Anomalies page
-writes) and nothing else is written. Two views:
-
-* ``verdict_summary``: verdict counts per kind over a rolling window of signal
-  buckets, the detector's precision (``real_issue / (real_issue +
-  false_positive)``) and the same per scope, worst first.
-* ``list_labelled_signals``: one row per verdict with the signal it answers,
-  keyset-paged, for calibrating the detector on labelled data.
-
-Only verdict rows count. A verdict that exists only on an incident (a status set
-in the inbox, with no row on the signal) is left out: counting it would need the
-list of signals in the window, and that list is not stored. For the same reason
-there is no "signals without a verdict" figure: ``MetricAnomaly`` holds the
-detector's current state, not its history.
+Reads stored ``SignalTriage`` verdict rows for :func:`verdict_summary` (counts
+and ``real_issue / (real_issue + false_positive)`` precision per scope, worst
+first) and :func:`list_labelled_signals`. Excludes incident-only verdicts with
+no ``SignalTriage`` row and omits unlabelled counts because ``MetricAnomaly``
+holds current detector state rather than full signal history.
 """
 
 from __future__ import annotations

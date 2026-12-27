@@ -15,51 +15,20 @@ if TYPE_CHECKING:
     from tripl.models.alert_delivery import AlertDelivery
 
 
-# ``scope_name`` is the human label an alert shows for the thing that fired.
-# Three tables store one and all three declare it VARCHAR(255): this one,
-# ``alert_pending_items`` and ``anomaly_scope_overrides``. Its sources are
-# wider. ``Event.name`` is String(500) and ``schemas/event.py`` admits every
-# character of it, while the drift scopes append ``.{field}`` to an event or
-# event-type name and so overflow 255 even when the name alone does not.
-#
-# Untrimmed that is not cosmetic. Postgres rejects the INSERT with "value too
-# long for type character varying(255)", and ``_prepare_alert_deliveries`` runs
-# inside ``collect_metrics`` with no savepoint — so one long-named event rolled
-# back the anomaly recalculation, the rule and cooldown state and every
-# delivery for every scope of that scan config, and because the cooldown never
-# committed the next tick failed identically for as long as the anomaly stayed
-# active. SQLite ignores VARCHAR(n) entirely, which is why the
-# suite never saw it.
-#
-# Widening the three columns was the alternative and was rejected for the
-# reason ``services/audit/audit_service.py`` already records for this same bug one
-# table over: a migration whose downgrade has to truncate live
-# rows, for a display-only field. Display-only is checkable here — nothing keys
-# on the label. ``dispatch._correlation_group_id`` hashes the scope's PARTITION
-# (its scan config, or a literal for a project-global metric scope) with
-# rule:scope_type:scope_ref:direction, and the false-positive ratchet keys on
-# ``(scan_config_id, scope_type, scope_ref)``.
-#
-# The guard lives on the model rather than beside a writer because the writers
-# sit in two layers with no other way to share one: ``alert_payload`` under
-# ``worker/``, and ``_event_generator_merge`` / ``_event_generator_merge_refs``
-# under ``core/``, which may not import ``tripl.worker`` — a rule stated in
-# ``_event_generator_merge_refs``'s module docstring, with
-# ``MetricDefinition.mark_collection_error`` as the precedent for moving a
-# helper down here to satisfy it. ``alert_templates.trim_alert_text``
-# is the same three lines and deliberately stays separate: it is the generic
-# alert-text trimmer, defaulted to 500, that the live send and the rule replay
-# share, while this one is bound to the column's width.
+# Width of ``scope_name`` in ``alert_delivery_items``, ``alert_pending_items`` and
+# ``anomaly_scope_overrides``. ``Event.name`` (500 characters) and ``{name}.{field}``
+# labels can be longer, so every writer must call ``trim_scope_name``. Postgres rejects
+# a longer value, and in dispatch that rolls back the whole collection transaction.
+# SQLite ignores the length, so tests on SQLite do not catch it. The helper is here
+# because ``core/`` must not import ``worker/``.
 SCOPE_NAME_MAX_LEN = 255
 
 
 def trim_scope_name(value: str) -> str:
-    """Fit a scope's display label into the ``scope_name`` column.
+    """Truncate a scope label to ``SCOPE_NAME_MAX_LEN`` with a ``...`` ellipsis.
 
-    An ellipsis rather than the hard slice ``audit_service`` uses for
-    ``target_name``: that column is read back by machines, this one is read by
-    a person in a Slack message or the Inbox, where a name that simply stops is
-    indistinguishable from one that was authored that way.
+    Display-only: nothing keys on ``scope_name``, and an ellipsis distinguishes
+    truncated labels from authored ones in messages and the inbox.
     """
     if len(value) <= SCOPE_NAME_MAX_LEN:
         return value
@@ -106,69 +75,29 @@ class AlertDeliveryItem(UUIDMixin, Base):
         db_enum(AlertDriftType, "alert_drift_type"), nullable=True
     )
     sample_value: Mapped[str | None] = mapped_column(String(500), nullable=True)
-    # Start of the window this item's comparison was measured over; ``bucket``
-    # is its end. NULL for every scope whose window IS the bucket — only
-    # release regressions, measured over the activation-anchored rollout
-    # overlap, set it. Snapshotted here rather than read back from
-    # ReleaseRegression at render time because those rows are deleted and
-    # rewritten on every scan, so a delivery retried from the Inbox would find
-    # nothing and silently render an unqualified line.
+    # Start of the comparison window (``bucket`` is its end); set only for
+    # release regressions. Snapshotted here because ``ReleaseRegression`` rows
+    # are rewritten on every scan and would be gone on retry.
     window_from: Mapped[datetime | None] = mapped_column(nullable=True)
-    # The handle for one ongoing INCIDENT, and the id the alert inbox acts on
-    # (``POST /alert-inbox/{correlation_group_id}/actions``).
-    #
-    # ``dispatch._correlation_group_id`` owns the key and is the only place it
-    # is derived. It is NAMED here rather than restated because restating it is
-    # how this comment went stale: it described a key with the bucket still in
-    # it, and a column that was NULL for singletons, long after both had stopped
-    # being true. Go and read that function; do not re-copy it into this file.
-    #
-    # Two consequences a reader keeps guessing wrong:
-    #
-    # * It is set on EVERY item, not only on co-fired ones. The inbox lists an
-    #   item only if it has one (``alerting_deliveries._INBOX_GROUP_SELECT``
-    #   filters ``is_not(None)``), so while a group meant "2+ peers" a solitary
-    #   alert never reached the inbox and could not be acknowledged, muted or
-    #   resolved at all — and solitary is the common case.
-    #   "Did this co-fire?" is therefore a peer COUNT within one delivery, which
-    #   is what ``AlertDeliveryRow.buildCorrelationLabels`` counts before it
-    #   letters a row, and never a test for this column being non-NULL.
-    # * The bucket is deliberately absent from the key, so peers inside one
-    #   group are the same scope over time rather than the scopes that fired
-    #   together, and a group outlives the hour that opened it.
-    #
-    # Nullable only for history. Older rows carry none,
-    # and ``alerting_deliveries.list_deliveries(ungrouped=True)`` exists to
-    # give them a section of their own rather than drop them silently. Nothing
-    # writes NULL today: the buffered twin ``AlertPendingItem`` declares the
-    # same column NOT NULL, and ``alert_flush`` copies it straight across onto
-    # the item it mints.
+    # Incident id derived solely by ``dispatch._correlation_group_id`` (bucket
+    # excluded so incidents span buckets). Set on every new item (co-firing is
+    # counted per delivery, not by non-nullness). Nullable only for legacy rows
+    # served by ``list_deliveries(ungrouped=True)``.
     correlation_group_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
 
-    # When the collection that produced these numbers scored them. The anomaly
-    # rows are deleted and rewritten on every collection, so a later re-score
-    # can stop flagging a bucket that was delivered; this column, with the
-    # numbers above, is what the delivery said and when that verdict was
-    # reached. For a digest it is the last collection that updated the
-    # buffered line, not the moment the digest was sent. NULL on rows written
-    # before it existed.
+    # When the collection scored these numbers (or last updated a buffered
+    # digest item). Snapshotted because anomaly rows are rewritten each run.
+    # ``None`` on older rows.
     detected_at: Mapped[datetime | None] = mapped_column(nullable=True)
-    # The incident's history when this item was minted: how many earlier SENT
-    # deliveries carried the same ``correlation_group_id``, and when the first
-    # of them went out. Snapshotted rather than counted at render time so a
-    # retry renders the same "recurring" mark the first attempt did. Both NULL
-    # on rows written before they existed; 0 and NULL for a first delivery.
+    # Prior sent deliveries and first send time for ``correlation_group_id``,
+    # snapshotted so retries render identically. ``None`` on older rows;
+    # ``0`` and ``None`` on a first delivery.
     group_prior_deliveries: Mapped[int | None] = mapped_column(Integer, nullable=True)
     group_first_delivered_at: Mapped[datetime | None] = mapped_column(nullable=True)
-    # How long the incident lasted inside a digest window, snapshotted from the
-    # buffered row (``AlertPendingItem``) when the digest was minted. On such a
-    # row ``bucket`` and the numbers above are the PEAK — the bucket with the
-    # largest move in the row's direction — so a line's time and its numbers
-    # always belong to one bucket. ``span_from`` / ``span_to`` are the first and
-    # last bucket of the latest unbroken run, ``anomalous_buckets`` counts every
-    # anomalous bucket the window saw and ``episodes`` the separate runs they
-    # formed. All NULL on immediate deliveries, which carry one bucket each, and
-    # on rows written before they existed; a NULL span renders as ``bucket``.
+    # Digest window span snapshotted from ``AlertPendingItem``. On digest rows,
+    # ``bucket`` and counts hold the peak bucket, ``span_from``/``span_to``
+    # bound the latest unbroken run, ``anomalous_buckets`` counts all anomalous
+    # buckets, and ``episodes`` counts separate runs. ``None`` on immediate rows.
     span_from: Mapped[datetime | None] = mapped_column(nullable=True)
     span_to: Mapped[datetime | None] = mapped_column(nullable=True)
     anomalous_buckets: Mapped[int | None] = mapped_column(Integer, nullable=True)

@@ -1,14 +1,9 @@
-"""Normalized classification of warehouse column types.
+"""Case-insensitive classification of warehouse column types across dialects.
 
-Each warehouse spells its types differently — and, critically, *cases* them
-differently. ClickHouse reports ``JSON`` / ``Map(String, String)``, BigQuery
-reports ``JSON`` / ``RECORD``, and psycopg reports PostgreSQL's ``json`` / ``jsonb``
-in lowercase. A case-sensitive substring match for ``"JSON"`` therefore silently
-classifies every PostgreSQL JSON column as a plain scalar, which is why JSON
-preview, discovery and path extraction never activated on PostgreSQL at all.
-
-Classification here is case-insensitive, so each dialect's spelling is matched
-explicitly rather than by lucky substring.
+Warehouses differ in both spelling and casing (ClickHouse ``JSON``/``Map``,
+BigQuery ``JSON``/``RECORD``, PostgreSQL lowercase ``json``/``jsonb``). All
+classifiers normalize case and unwrap ClickHouse ``Nullable``/``LowCardinality``
+wrappers before matching.
 """
 
 from __future__ import annotations
@@ -60,32 +55,21 @@ def _normalize(type_name: str) -> str:
 
 
 def _is_array(normalized: str) -> bool:
-    """Whether a NORMALIZED type name names an array rather than one value.
+    """Return whether a normalized type name has PostgreSQL's ``[]`` array suffix.
 
-    PostgreSQL is the only dialect that spells this as a suffix: psycopg reports an
-    array column as ``jsonb[]`` / ``int4[]`` / ``timestamptz[]``. ClickHouse's
-    ``Array(JSON)`` and BigQuery's REPEATED mode are already handled by falling off
-    the ends of both classifiers, so the suffix is all that is missing.
+    The classifiers test prefixes, so ``jsonb[]`` would otherwise pass as ``jsonb``.
+    ClickHouse ``Array(...)`` matches no prefix. BigQuery reports a REPEATED column by
+    its element type, so its adapter must track REPEATED itself.
     """
     return normalized.endswith("[]")
 
 
 def classify_complex(type_name: str) -> ComplexKind | None:
-    """Classify a column as a complex/nested type, or ``None`` if it is scalar.
+    """Classify a column as a complex nested type, or ``None`` if scalar.
 
-    Case-insensitive across every dialect: ClickHouse ``JSON``/``Object(...)``/
-    ``Tuple(...)``/``Map(...)``, BigQuery ``JSON``/``RECORD``/``STRUCT``, and
-    PostgreSQL ``json``/``jsonb``.
-
-    An ARRAY of any of those is NOT complex. Every classifier here is a prefix
-    test, so ``jsonb[]`` would otherwise answer :attr:`ComplexKind.json` and be
-    routed into the JSON path walk, which casts the column ``::jsonb`` — an error
-    Postgres raises for an array, taking the whole scan with it. Treating the
-    array as an opaque scalar is what the other two dialects already do
-    (ClickHouse ``Array(JSON)`` matches no prefix here; BigQuery rejects REPEATED
-    in its own adapter), and it works on Postgres: array types have a default
-    btree opclass, so the column still groups and still renders through
-    ``::text``.
+    Case-insensitive across ClickHouse, BigQuery, PostgreSQL, Databricks,
+    Snowflake, and Trino. Rejects ``[]`` arrays first so PostgreSQL ``jsonb[]``
+    is treated as an opaque scalar instead of failing a ``::jsonb`` path walk.
     """
     name = _normalize(type_name)
     if _is_array(name):
@@ -112,14 +96,11 @@ def is_complex_type(type_name: str) -> bool:
 
 
 def is_string_type(type_name: str) -> bool:
-    """Whether a column holds plain text a scan may be asked to parse as JSON.
+    """Return whether a column holds plain text eligible for ``json_string_columns``.
 
-    ClickHouse ``String`` / ``FixedString(N)`` (under any ``Nullable`` /
-    ``LowCardinality`` wrapper), BigQuery / Databricks / Snowflake ``STRING`` (the
-    Snowflake adapter reports its text columns under that name) and Trino / Athena
-    ``varchar`` / ``varchar(n)``: the dialects whose adapters implement
-    ``json_string_source`` (F23.9, #306). PostgreSQL's ``varchar`` matches too;
-    the db-type gate (``core.json_string_columns``) is what refuses it there.
+    Matches ClickHouse ``String``/``FixedString(N)``, BigQuery/Databricks/Snowflake
+    ``STRING``, and Trino/Athena ``varchar``/``varchar(n)``. PostgreSQL ``varchar``
+    also matches here and is refused by ``core.json_string_columns``.
     """
     name = _normalize(type_name)
     return (
@@ -131,15 +112,11 @@ def is_string_type(type_name: str) -> bool:
 
 
 def classify_time(type_name: str) -> TimeKind:
-    """Classify a column's suitability as a scan/metric time column.
+    """Classify a column's suitability as a scan or metric time column.
 
-    Returns :attr:`TimeKind.unsupported` for anything that cannot carry a date —
-    notably BigQuery ``TIME`` and PostgreSQL ``time``/``timetz``, which have no
-    date part and so cannot be bucketed into a window at all, and an ARRAY of a
-    time type: ``timestamptz[]`` names many instants, so no window bound compares
-    against it and no bucket expression accepts it. The prefix tests below would
-    otherwise read it as a single ``timestamp`` and let it be picked as a scan's
-    time column, which fails inside a worker instead of at configuration time.
+    Returns :attr:`TimeKind.unsupported` for date-less time types (BigQuery
+    ``TIME``, PostgreSQL ``time``/``timetz``) and ``[]`` array types (such as
+    ``timestamptz[]``) so invalid time columns fail at config time, not in a worker.
     """
     name = _normalize(type_name)
     if _is_array(name):

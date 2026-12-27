@@ -103,16 +103,12 @@ def item_template_variables(
     top_movers: str = "",
     attribution: str = "",
 ) -> dict[str, str]:
-    """Every per-item template variable, for the send and for the rule preview.
+    """Build every per-item template variable for live sends and rule previews.
 
-    One function, so a preview promises the message that arrives. The defaulted
-    arguments are what a replayed firing cannot know: it was never delivered, so
-    it has no links, history, span or owners, and the preview runs no query per
-    firing for the trend, movers or attribution. A variable is defined even where
-    it is empty, or the renderer would print the literal ``${name}``.
-
-    ``when`` is the bucket as a clause for the sentence; ``scope_timeline`` is
-    already-escaped markup.
+    Apart from ``metric_unit``, a defaulted argument is a fact the preview does not
+    have, such as links or history, so its default must stay empty. Define every
+    variable even when empty, or the message prints a literal ``${name}``. ``when``
+    is the bucket clause for the sentence. ``scope_timeline`` is already escaped.
     """
     facts = drift_facts(line)
     sentence = summary_sentence(
@@ -190,12 +186,10 @@ def render_firing_item(
     metric_unit: str | None = None,
     clock: BucketClock | None = None,
 ) -> str:
-    """Render a single simulated firing through the rule's items_template.
+    """Render a single simulated firing through ``items_template``.
 
-    ``clock`` writes the bucket's time as the send would; None writes it in UTC,
-    which is also what the send does for an item rendered on its own. The replay
-    does not know a bucket's scan interval, so the sentence says "at 14:00" where
-    the send says "between 14:00 and 15:00".
+    Uses UTC when ``clock`` is ``None``. Because replay does not know the scan
+    interval, ``when`` formats as ``"at 14:00"`` instead of a bucket range.
     """
     item_clock = clock or BucketClock(zone=resolve_timezone(None), with_date=False)
     bucket_label = item_clock.label(firing.bucket)
@@ -562,12 +556,11 @@ def build_items_text(
     timeline_items: list[AlertDeliveryItem] | None = None,
     group_notes: bool = False,
 ) -> str:
-    """Render every item it is given, optionally grouped for a digest.
+    """Render every item in ``items``, optionally grouped for a digest.
 
-    Every item: one left out here would still be stamped as notified. Length limits
-    are met by sending more messages (``split_telegram_messages``).
-
-    ``timeline_items`` is the whole digest when ``items`` is one message's share of it.
+    Never drops items because omitted items would still be stamped as notified;
+    channel length limits are handled by splitting messages (``split_telegram_messages``).
+    Pass the full digest in ``timeline_items`` when ``items`` is one split chunk.
     """
     item_facts = facts or {}
     item_clock = clock or bucket_clock(items, None)

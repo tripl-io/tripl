@@ -1,40 +1,14 @@
-"""Worker-side notification producers (#259): signals, lifecycle findings, property drift.
+"""Worker-side notification producers for signals, lifecycle, drifts, and reviews.
 
-ONE public entry, :func:`produce_notifications` ``(session, source, subject)``,
-called best-effort AFTER the caller's own commit:
+:func:`produce_notifications` runs best-effort after the caller's commit,
+rolling back only its own writes on error. Each source builds :class:`_Draft`
+items sent through ``notification_service.notify_sync`` (membership, mute, and
+throttle filtering).
 
-* ``"signals"`` with a ``ScanConfig`` — from ``metrics.tasks.collect_metrics``
-  once a scheduled collection has written its anomalies;
-* ``"lifecycle"`` with ``[(project_id, event_id, kind), ...]`` — from
-  ``lifecycle.check_lifecycle_findings`` for the findings it opened or reopened;
-* ``"review_reminders"`` with ``now`` — from the daily
-  ``review_reminders.send_review_reminders``: a reminder to each reviewer whose
-  review of a plan branch has waited past ``REVIEW_REMINDER_AFTER``, at most
-  one per branch per ``REVIEW_REMINDER_EVERY``;
-* ``"property_drifts"`` with a ``ScanConfig`` — from the same place as
-  ``"signals"``: the active per-event property drifts (F23, #306) that config
-  detected, one notification per drift per watcher of the event. The drift id
-  rides the URL (``?property_drift=<id>``) and is the dedup key, looked up over
-  the drift retention window, so a drift that stays open is announced once.
-
-Each source only turns its input into :class:`_Draft` rows (who is watching
-what, and the text); every draft goes through the same
-``notification_service.notify_sync`` with a ``kind`` — no per-event helper.
-``notify_sync`` does the shared filtering: never the actor, current project
-members only, muted subscriptions dropped, the signal throttle.
-
-Signals: the open signals of the run (the same "latest active" sets alert
-dispatch reads — event, event type and catalog metric scopes; the project total
-has nobody to watch it). A signal the team triaged — muted scope, acknowledged,
-or any verdict — never notifies. One notification per anomaly per subscriber:
-the anomaly's bucket rides in the notification ``url`` (``?signal=<bucket>``),
-so a signal re-scored by the next run is recognised and not sent again. On top,
-at most one signal notification per entity per subscriber per 6h
-(``notification_service.SIGNAL_THROTTLE``). The per-anomaly dedup looks back
-seven days (``ALREADY_TOLD_WINDOW``).
-
-Nothing here may fail the work that called it: every failure is logged and
-rolled back, and the caller's committed results stand.
+Signals skip muted scopes, and single anomalies with an acknowledgement or verdict.
+A user hears of one anomaly once per ``ALREADY_TOLD_WINDOW`` (``?signal=<bucket>``) and
+of one entity once per ``SIGNAL_THROTTLE``. Property drifts deduplicate per user on
+``?property_drift=<id>``. Review reminders throttle per reviewer and branch.
 """
 
 from __future__ import annotations
@@ -165,7 +139,7 @@ def _write(session: Session, draft: _Draft, source: str) -> int:
 
 
 def _slugs(session: Session, project_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, tuple[str, str]]:
-    """``project_id → (org_slug, project_slug)``: what a notification link names."""
+    """Map each ``project_id`` to ``(org_slug, project_slug)`` for notification links."""
     return project_link_slugs_sync(session, project_ids)
 
 
@@ -240,11 +214,10 @@ def _scope_key(
 
 
 def _url_forms(url: str) -> tuple[str, ...]:
-    """``url`` and its pre-F20-PR8 org-less form (``/o/{org}/p/...`` → ``/p/...``).
+    """Return ``url`` plus its legacy org-less ``/p/...`` path for dedup matching.
 
-    Rows written before org-qualified links still carry ``/p/{slug}/...``
-    (they are not migrated: the frontend redirects them). Matching both keeps
-    the first run after the upgrade from re-announcing every open signal.
+    Older notification rows still store ``/p/{slug}/...`` paths; matching both
+    prevents re-announcing open signals across both URL forms.
     """
     if url.startswith("/o/"):
         _empty, _o, _org, rest = url.split("/", 3)
@@ -262,13 +235,10 @@ def _already_told(
     kind: str = NotificationKind.signal.value,
     window: timedelta = ALREADY_TOLD_WINDOW,
 ) -> frozenset[uuid.UUID]:
-    """Users who already have a notification about exactly this signal.
+    """Return user ids already notified for this entity and URL within ``window``.
 
-    Bounded to the last :data:`ALREADY_TOLD_WINDOW`: an open signal is
-    re-scored every run for as long as it stays open, and the read has to stay
-    an index range (``ix_notification_entity_kind``) rather than grow with the
-    entity's whole notification history. A signal still open after a week is
-    worth one more reminder.
+    Bounded by ``window`` so lookups stay an index range on
+    ``ix_notification_entity_kind`` instead of scanning full entity history.
     """
     rows = session.scalars(
         select(Notification.user_id).where(
@@ -515,14 +485,10 @@ def _property_drift_drafts(session: Session, config: ScanConfig) -> list[_Draft]
 
 
 def _review_reminder_drafts(session: Session, now: datetime) -> list[_Draft]:
-    """One draft per open branch review that has waited past the reminder age.
+    """Build reminder drafts for overdue branch reviews from ``branch_review_queue.due_reviews``.
 
-    Who is due comes from ``branch_review_queue.due_reviews`` (an explicit
-    reviewer of a ready or approved working branch, not its author, not yet
-    approved by them). One draft per branch and waited-days value carries the due reviewers;
-    ``notify_sync`` then drops non-members, muted branches and anyone who heard
-    about the branch within :data:`REVIEW_REMINDER_EVERY`, which is what limits
-    a reviewer to one reminder per period.
+    Groups due reviewers by branch and wait days; ``notify_sync`` filters
+    non-members and mutes and enforces ``REVIEW_REMINDER_EVERY`` throttling.
     """
     due = branch_review_queue.due_reviews(session, now)
     if not due:

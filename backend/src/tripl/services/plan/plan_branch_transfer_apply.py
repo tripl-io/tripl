@@ -63,17 +63,11 @@ def _refusal(op: Op, message: str, *, field: str | None = None) -> _TransferRefu
 
 
 class _TransferApplier(_Applier):
-    """Writes source items onto the target branch.
+    """Write source-branch items onto the target branch.
 
-    * ``create`` refuses where the default writer would silently skip (a
-      parent the target lacks) or drop (a value whose definition it lacks).
-    * ``origin_of`` gives a new event or relation the MAIN origin of the source
-      row — None for one the source itself added — never the source row's id,
-      which main never held and a merge would read as main having deleted it. The
-      item keeps the source id: ``copy_photos``, ``write_successor`` and
-      ``write_overrides`` read the source rows by it.
-    * ``branch_events_for`` maps source event ids to the target's rows: the
-      one this transfer created, else the target copy of the same main row.
+    Refuses missing parents or definitions on create instead of skipping or
+    dropping. Sets ``origin_id`` to the source row's main origin, never the source
+    row's id: a merge would read that as a row main deleted.
     """
 
     def __init__(
@@ -118,12 +112,11 @@ class _TransferApplier(_Applier):
         return uuid.UUID(str(origin)) if origin else None
 
     async def fit_values(self, item: dict[str, Any], event_type_name: str) -> dict[str, Any]:
-        """The default fitting, refusing instead of dropping while an event is created.
+        """Fit event values to target definitions, raising ``_TransferRefusal`` during create.
 
-        Only then: every event write runs through here, whatever keys it
-        carries, and a write of a description must not fail over a value it
-        never writes. A value write the target cannot hold was refused while
-        planning (``plan_branch_transfer_deps._missing_parents``).
+        Only refuses while creating an event, so a description edit does not fail
+        over values it does not write. Any other write drops such values silently:
+        the planner must refuse them (``plan_branch_transfer_deps._missing_parents``).
         """
         fitted = await super().fit_values(item, event_type_name)
         if self._creating is None:
@@ -152,16 +145,12 @@ class _TransferApplier(_Applier):
     async def branch_events_for(
         self, main_event_ids: Iterable[uuid.UUID], *, skip_ambiguous: bool = False
     ) -> dict[uuid.UUID, uuid.UUID]:
-        """The target's rows for the SOURCE events ``main_event_ids``.
+        """Map source event ids (named ``main_event_ids`` per base signature) to target event ids.
 
-        The parameter keeps the default writer's name; here these are source
-        rows' ids. The row this transfer created for it; else the target copy
-        of the main row the source row stands for, by ``origin_id``; by name,
-        among target rows no origin claims, when either branch predates origin
-        ids or the source row is one the source added (an equal copy the
-        target already held, which the transfer skipped). Never a refusal,
-        whatever ``skip_ambiguous`` says: a reference that cannot be placed is
-        left out, as the target would leave out one into a row it does not hold.
+        Checks rows created by this transfer first, then target copies with the source
+        row's ``origin_id``. If no copy has it, uses a unique unclaimed namesake, but
+        only when the source row has no origin or either branch lacks complete origin
+        ids. Omits unplaceable ids, whatever ``skip_ambiguous`` says.
         """
         wanted = set(main_event_ids)
         found = {key: self.created[key].id for key in wanted & self.created.keys()}

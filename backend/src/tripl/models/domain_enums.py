@@ -51,13 +51,7 @@ class SchemaDriftStatus(enum.StrEnum):
 
 
 class EventCommentStatus(enum.StrEnum):
-    """Resolution state of one discussion thread on an event.
-
-    The five columns come from ``SchemaDrift``, but not its vocabulary:
-    ``accepted`` and ``false_positive`` are verdicts a detector's finding earns,
-    and a question someone typed is neither accepted nor false. A thread is
-    open, answered, or deliberately parked.
-    """
+    """Resolution state of a discussion thread on an event."""
 
     open = "open"
     resolved = "resolved"
@@ -108,31 +102,29 @@ class MetricScopeType(enum.StrEnum):
     schema = "schema"
     distribution = "distribution"
     release_regression = "release_regression"
-    # ``metric`` (user-defined MetricDefinition series). Added by the metrics
-    # epic's anomaly-scope ticket via an ALTER TYPE migration.
+    # User-defined catalog metric series.
     metric = "metric"
-    # Observed variable values outside the documented list (S13).
+    # Observed variable values outside the documented list.
     variable_value_drift = "variable_value_drift"
-    # A late or overdue scan source (#269).
+    # Late or overdue scan source.
     source_freshness = "source_freshness"
-    # An open lifecycle finding (#258): sunset overdue or successor silent.
+    # Open lifecycle finding (sunset overdue or successor silent).
     lifecycle = "lifecycle"
-    # An open property drift (F23, #306): an event's property list against
-    # what a scan saw.
+    # Open property drift between an event's property list and scan observations.
     property_drift = "property_drift"
 
 
 class MetricKind(enum.StrEnum):
-    """How a MetricDefinition produces its per-bucket value."""
+    """How a metric produces its per-bucket values."""
 
     sql = "sql"
     event_composition = "event_composition"
-    # ``fact``: aggregation over a separately-defined FactTable (fact-table model).
+    # Aggregation over a fact table.
     fact = "fact"
 
 
 class MetricStatus(enum.StrEnum):
-    """Simple catalog lifecycle for metrics (no dev-implementation states)."""
+    """Lifecycle status of a catalog metric."""
 
     draft = "draft"
     active = "active"
@@ -140,7 +132,7 @@ class MetricStatus(enum.StrEnum):
 
 
 class MetricAggregation(enum.StrEnum):
-    """Aggregation applied by a ``fact`` metric over a FactTable column."""
+    """Aggregation applied by a ``fact`` metric over a fact table column."""
 
     count = "count"  # type: ignore[assignment]  # StrEnum member shadows str.count
     sum = "sum"
@@ -153,9 +145,8 @@ class MetricAggregation(enum.StrEnum):
 class MetricComposition(enum.StrEnum):
     """How an ``event_composition`` or ``fact`` metric combines its series.
 
-    ``event_composition`` uses ``single`` / ``ratio`` / ``per_distinct_user``;
-    ``fact`` uses ``single`` (one operand) and ``ratio`` (numerator / denominator
-    operands, each over a — possibly different — FactTable).
+    ``event_composition`` supports ``single``, ``ratio``, and
+    ``per_distinct_user``. ``fact`` supports ``single`` and ``ratio``.
     """
 
     single = "single"
@@ -171,12 +162,11 @@ class ChartAnnotationScopeType(enum.StrEnum):
 
 
 class ChartAnnotationSource(enum.StrEnum):
-    """Who put a chart annotation there.
+    """Origin of a chart annotation.
 
-    ``manual`` is a person in the UI, ``api`` is a CI/CLI client posting a
-    deploy marker, and ``release`` is the metrics worker marking the bucket an
-    app version activated in. ``release`` is reserved to the worker: the create
-    API refuses it, so every release marker is one the activation gate drew.
+    ``manual`` is created in the UI, ``api`` via an external client, and
+    ``release`` automatically when an app version activates (rejected on API
+    writes).
     """
 
     manual = "manual"
@@ -190,12 +180,10 @@ class AnomalyDirection(enum.StrEnum):
 
 
 class SignalTriageAction(enum.StrEnum):
-    """What a user did about an open signal.
+    """Triage action recorded on an open signal.
 
-    ``acknowledged`` and the four verdicts (``expected``, ``tracking_bug``,
-    ``false_positive``, ``real_issue``) pin ONE bucket (one signal); ``muted``
-    covers the whole scope until ``muted_until`` (NULL = until unmuted). A
-    signal carries at most one verdict at a time (F01, #254).
+    ``acknowledged`` and the four verdicts apply to a single bucket; ``muted``
+    silences the scope until ``muted_until`` (``None`` means until unmuted).
     """
 
     acknowledged = "acknowledged"
@@ -207,11 +195,10 @@ class SignalTriageAction(enum.StrEnum):
 
 
 class AnomalyDryRunStatus(enum.StrEnum):
-    """Lifecycle of an anomaly settings dry run (``AnomalySettingsDryRunJob``).
+    """Lifecycle status of an anomaly settings dry-run job.
 
-    ``partial`` is a finished run whose time budget ran out: it scored the
-    busiest scopes and says how many it left out. ``cancelled`` keeps what was
-    scored before the cancel.
+    ``partial`` means the time budget ran out after scoring the busiest scopes;
+    ``cancelled`` retains scopes scored before cancellation.
     """
 
     pending = "pending"
@@ -222,8 +209,9 @@ class AnomalyDryRunStatus(enum.StrEnum):
     failed = "failed"
 
 
+# Values must match the verdict members of ``SignalTriageAction``.
 class SignalVerdict(enum.StrEnum):
-    """The verdict half of ``SignalTriageAction``: what a signal turned out to be."""
+    """What an open signal turned out to be. A signal has at most one verdict."""
 
     expected = "expected"
     tracking_bug = "tracking_bug"
@@ -261,21 +249,15 @@ class AlertDriftType(enum.StrEnum):
     # from the native enum fails the delivery INSERT and takes the whole
     # collection transaction with it.
     value_drift = "value_drift"
-    # Written by the source-freshness candidate builder (#269): the scan's data
-    # is late (``source_late``) or the scan itself stopped collecting
-    # (``source_overdue``). Prefixed rather than the bare ``late``/``overdue``
-    # freshness statuses so the shared column reads unambiguously.
+    # Written by the source-freshness candidate builder: late source data or an
+    # overdue scan schedule (prefixed to stay distinct on the shared column).
     source_late = "source_late"
     source_overdue = "source_overdue"
-    # Written by the lifecycle candidate builder (#258): the finding kind of a
-    # ``lifecycle`` scope (``LifecycleFindingKind``).
+    # Written by the lifecycle candidate builder (matches ``LifecycleFindingKind``).
     sunset_overdue = "sunset_overdue"
     successor_silent = "successor_silent"
-    # Written by the property-drift candidate builder (F23, #306): the drift
-    # kind of a ``property_drift`` scope, the same values as
-    # ``PropertyDriftKind``. ``type_change`` is a property's type and is not
-    # the schema drift's ``type_changed`` (a meta field's). Added to the type
-    # by c3e5a7b9d1f2.
+    # Written by the property-drift candidate builder (matches ``PropertyDriftKind``).
+    # ``type_change`` is a property type change (distinct from schema ``type_changed``).
     new_property = "new_property"
     missing_required = "missing_required"
     type_change = "type_change"
@@ -286,13 +268,9 @@ class ReleaseRegressionKind(enum.StrEnum):
     volume_drop = "volume_drop"
 
 
+# Must stay in sync with ``REASON_*`` in ``tripl.core.analyzers.release_regression``.
 class ReleaseComparabilityReason(enum.StrEnum):
-    """Why one release-regression pass concluded what it concluded.
-
-    Mirrors the ``REASON_*`` constants in
-    ``tripl.core.analyzers.release_regression``, which is DB-free and so cannot
-    import this; keep the two in step.
-    """
+    """Reason a release-regression check could or could not compare releases."""
 
     comparable = "comparable"
     no_baseline = "no_baseline"
@@ -331,12 +309,10 @@ class AlertMessageFormat(enum.StrEnum):
 
 
 class ProjectGenerationStatus(enum.StrEnum):
-    """Provisioning lifecycle for generated (demo) projects.
+    """Provisioning lifecycle for demo projects.
 
-    Ordinary projects are created ``ready`` in a single step. Demo projects move
-    ``seeding`` -> ``ready`` on success or ``seeding`` -> ``failed`` when
-    provisioning raises; non-``ready`` demos are hidden from normal project lists
-    so a partially built or failed demo never surfaces as a real workspace.
+    Regular projects start ``ready``. Demo projects transition from ``seeding``
+    to ``ready`` or ``failed``, and stay hidden from normal lists until ready.
     """
 
     pending = "pending"
@@ -346,12 +322,12 @@ class ProjectGenerationStatus(enum.StrEnum):
 
 
 class DemoHistoryStatus(enum.StrEnum):
-    """The history fill of a ready demo (``fill_demo_history``).
+    """Background history-fill status of a demo project.
 
-    A demo opens with the last two days of its history replayed and scored; the
-    rest is replayed afterwards: ``filling`` while that runs, then ``complete``,
-    or ``failed`` when it stopped (the demo stays usable on what it holds).
-    NULL on a demo built before the fill existed, and on a real project.
+    ``filling`` while older history is still being added to an open demo, then
+    ``complete``, or ``failed`` if it stopped. A failed demo stays usable with partial
+    history. A demo that needs no fill starts as ``complete``. Null for regular
+    projects and for demos without a recorded fill.
     """
 
     filling = "filling"
@@ -360,13 +336,11 @@ class DemoHistoryStatus(enum.StrEnum):
 
 
 class OrganizationRole(enum.StrEnum):
-    """A user's role in one organization (``organization_members.role``).
+    """A member's role within an organization.
 
-    The source of truth for organization-level rights (F20 PR4). ``owner`` and
-    ``admin`` administer the organization and are the implicit ``owner`` of
-    every project in it; only an ``owner`` can make or unmake another owner.
-    ``member`` holds the role of their ``project_members`` row in a project,
-    or the organization's ``default_project_role`` where they hold none.
+    ``owner`` and ``admin`` manage the organization and have implicit ``owner``
+    access to every project; only an ``owner`` can assign or remove owners.
+    ``member`` uses explicit project memberships or the default project role.
     """
 
     owner = "owner"
@@ -375,18 +349,11 @@ class OrganizationRole(enum.StrEnum):
 
 
 class OrganizationStatus(enum.StrEnum):
-    """Lifecycle of an organization row (``organizations.status``, F20 PR6).
+    """Lifecycle status of an organization.
 
-    ``deleting`` is set the moment an owner asks to delete the organization; a
-    worker job then purges it. From that moment every read of it answers 404
-    (``services.orgs.org_resolution``), so nothing new lands in an organization that
-    is on its way out.
-
-    ``suspended`` is set by a platform admin from the platform console (F20
-    PR14). The organization stays listed for its members, with its status, but
-    every org-scoped request of theirs answers 403 "This organization is
-    suspended", and the scheduled worker jobs skip its projects
-    (``services.orgs.active_org_scope``). Unsuspending restores it untouched.
+    ``deleting``: every request to the organization returns 404 while it is purged.
+    ``suspended``: members still see it listed, but its requests return 403 and
+    scheduled jobs pause until it is unsuspended.
     """
 
     active = "active"
@@ -395,13 +362,12 @@ class OrganizationStatus(enum.StrEnum):
 
 
 class ApiKeyScope(enum.StrEnum):
-    """What an API key may do (``api_keys.scope``).
+    """Permission scope of an API key.
 
-    ``read`` reads; ``write`` does whatever its user's role allows;
-    ``check_upload`` reads like ``read`` and may also record ``tripl check``
-    runs (``POST /projects/{slug}/check-runs``), and nothing else. A
-    ``check_upload`` key is always bound to one project: it is the key a CI
-    job holds.
+    ``read`` allows reads only. ``write`` also allows changes that the user's role
+    permits, except actions that require a browser session, such as managing members,
+    invitations and API keys. ``check_upload`` allows reads and recording
+    ``tripl check`` runs, and is always bound to one project.
     """
 
     read = "read"
@@ -410,18 +376,12 @@ class ApiKeyScope(enum.StrEnum):
 
 
 class ProjectMemberRole(enum.StrEnum):
-    """A user's role inside one project (``project_members.role``).
+    """A member's role inside a project.
 
-    There is no per-project ``owner``: an owner or admin of the project's
-    organization (:class:`OrganizationRole`) sees and manages every project of
-    that organization without a membership row, as project role ``owner``. For
-    everyone else the row is authoritative (``services.projects.project_access``), and
-    a member without a row gets the organization's ``default_project_role``.
-
-    ``none`` is "no access": as a row it opts one organization member out of
-    one project (the project is a 404 for them, whatever the organization
-    default); as ``organizations.default_project_role`` it means members see
-    only the projects they hold a row in.
+    Organization owners and admins have ``owner`` access to every project without a
+    membership. Other members without a project membership get the organization's
+    default project role. ``none`` means no access: the project returns 404. As the
+    default role, it limits members to projects they were added to.
     """
 
     none = "none"

@@ -32,21 +32,14 @@ class BranchKind(enum.StrEnum):
     working = "working"
 
 
+# Internal invariant: the ``main`` branch stores ``status="merged"``, so write
+# guards must check ``kind == BranchKind.main`` BEFORE checking ``status`` or
+# main writes will wrongly return 409.
 class BranchStatus(enum.StrEnum):
-    """Review workflow states for a working branch.
+    """Review status of a working branch.
 
-    The ``main`` branch is stored with ``merged`` here: the migration that added
-    branches, ``default_branch_id`` and
-    ``plan_branch_lookup.ensure_main_branch_id`` all write it so. That status
-    says nothing about main, so code must decide main-ness by ``kind == main``
-    BEFORE it reads the status. The read-only refusal of writes to a merged or
-    closed branch (``api.deps.get_branch_id_override``,
-    ``event_photo_service._get_plan_writable_event``) splits main off first for
-    exactly this reason: a write naming main by its id lands on main, and a
-    photo write on a main event is accepted, because both split main off before
-    they look at the status. Were the status read first, main's stored
-    ``merged`` would refuse them both with a 409 — which is what this field
-    means for a WORKING branch and what it must never be allowed to mean here.
+    The main branch always reports ``merged``, which says nothing about its state:
+    use ``kind`` to recognise it.
     """
 
     draft = "draft"
@@ -60,9 +53,8 @@ class BranchStatus(enum.StrEnum):
 class PlanBranch(UUIDMixin, TimestampMixin, Base):
     """A branch of a project's tracking plan.
 
-    Every project has exactly one ``kind="main"`` row (the live plan); working
-    branches hold isolated copies of the plan entities (``branch_id`` on the
-    design-time tables) and carry the Draft→…→Merged review workflow.
+    Every project has one ``kind="main"`` live plan; working branches hold
+    isolated copies of design-time plan entities for review and merge.
     """
 
     __tablename__ = "plan_branches"
@@ -84,7 +76,8 @@ class PlanBranch(UUIDMixin, TimestampMixin, Base):
         server_default=BranchStatus.draft.value,
     )
     description: Mapped[str] = mapped_column(Text, default="", server_default="")
-    # Snapshot of main captured when the branch was opened — the merge base.
+    # Snapshot of main that a merge compares against. Taken when the branch opens and
+    # replaced by Update from main.
     base_revision_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("plan_revisions.id", ondelete="SET NULL"),
         nullable=True,
@@ -93,14 +86,8 @@ class PlanBranch(UUIDMixin, TimestampMixin, Base):
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
     )
-    # Whether every branch row that stands for a main row records which one
-    # (``Event.origin_id``, ``EventTypeRelation.origin_id``). True for every
-    # branch ``deep_copy_plan_to_branch`` fills; a branch opened before origin
-    # ids is True only when the migration could link every copy. Where it is
-    # True, a base row no copy names was deleted on the branch and a row with no
-    # origin was authored there, so several of them under one name are still
-    # told apart; where it is False, such a name keeps the one-row-per-name
-    # handling it always had.
+    # True when every copied event and relation carries ``origin_id`` so
+    # deletions and namesakes resolve by origin id rather than by natural name.
     origin_ids_complete: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default="false", nullable=False
     )
@@ -121,14 +108,11 @@ class PlanBranch(UUIDMixin, TimestampMixin, Base):
 
 
 def default_branch_id(context: ExecutionContext) -> uuid.UUID | None:
-    """Column default for ``branch_id`` on the top-level plan tables.
+    """Column default resolving (or creating) the project's ``main`` branch id.
 
-    Fires only when an INSERT omits ``branch_id`` — i.e. the worker's scan
-    auto-discovery and raw-ORM test seeds; the API services set it explicitly,
-    so async request paths never hit this. Resolves the project's main branch
-    (creating it on first use) via the active connection, so it works for both
-    sync and async sessions and keeps NOT NULL ``branch_id`` satisfiable from
-    every insert path.
+    Used when an INSERT omits ``branch_id`` (worker scan discovery and test
+    seeds); API services set ``branch_id`` explicitly. Uses the active
+    connection so it works in both sync and async sessions.
     """
     params = context.get_current_parameters()  # type: ignore[attr-defined]
     project_id = params.get("project_id")

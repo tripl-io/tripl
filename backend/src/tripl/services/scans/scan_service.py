@@ -119,16 +119,11 @@ async def _verify_main_event_type(
 async def _ensure_preset_event_type(
     session: AsyncSession, project_id: uuid.UUID
 ) -> tuple[uuid.UUID, bool]:
-    """The event type a preset scan with none chosen files its events under.
+    """Find or create the main-branch event type for an Event + properties preset.
 
-    Found by name on the main plan, or created there, so the saved config is an
-    ordinary single-event-type config and every run, collection, replay and dry
-    run takes the path it already takes. The worker ensures the preset's two
-    fields on it at run time (``worker.utils.scan_preset``), where the columns'
-    warehouse types are known.
-
-    Returns ``(id, created)``; a caller that created it busts the event type
-    caches once its commit has landed (``_bust_event_type_caches``).
+    Keeps the saved scan a standard single-event-type config; ``worker.utils.scan_preset``
+    adds the preset's two fields at run time once warehouse types are known.
+    Caller must call ``_bust_event_type_caches`` after commit when ``created`` is True.
     """
     main_branch_id = await resolve_branch_id(session, project_id, None)
     existing = await session.scalar(
@@ -508,20 +503,12 @@ async def delete_scan_config(session: AsyncSession, slug: str, scan_id: uuid.UUI
 
 
 async def _reject_if_already_running(session: AsyncSession, scan_config_id: uuid.UUID) -> None:
-    """409 rather than a second collection over the same metric windows.
+    """409 when a live job exists: interleaved runs rewrite the same windows and lose rows.
 
-    Locks the ScanConfig row until the caller commits its ScanJob, so two
-    concurrent triggers cannot both see "no live job".
-
-    The scheduler already skips dispatch while a live job exists
-    (worker/tasks/metrics/schedule.py), but the manual trigger had no guard at
-    all: a double-click, or Run pressed during the hourly run, started a second
-    scan on the same config. Collection deletes a chunk window and rewrites it,
-    so two interleaved runs lose rows.
-
-    "Live" uses the same staleness rule as the scheduler: a job whose newest
-    activity marker is older than STALE_ACTIVE_SCAN_JOB_TIMEOUT is a corpse the
-    reaper will clear, and must not block a new run forever.
+    Locks the ``ScanConfig`` row. The caller must not commit before it adds its ``ScanJob``,
+    or two concurrent triggers can both see no live job. Also refuses while a demo fills
+    its history. A job idle for ``STALE_ACTIVE_SCAN_JOB_TIMEOUT`` does not block, as in
+    the scheduler.
     """
     project_id = await session.scalar(
         select(ScanConfig.project_id)
@@ -593,13 +580,9 @@ async def trigger_metrics_replay(
         )
     await _reject_if_already_running(session, config.id)
 
-    # The worker refuses a period reaching into the interval that is still
-    # filling — it holds no complete bucket to replay — and it refuses it AFTER
-    # the job exists, so the caller got a 201 and then an unexplained failed run.
-    # Answer it here instead, before any ScanJob row is created. This is the same
-    # boundary the worker computes: ``floor_to_interval`` is
-    # ``floor_to_bucket``'s grid, and the worker's ``now`` is never earlier than
-    # this one, so a window accepted here cannot be refused there.
+    # Reject windows reaching into the still-filling interval before creating a
+    # ``ScanJob``; ``floor_to_bucket`` matches the worker's boundary so accepted
+    # windows cannot be refused later as incomplete.
     latest_complete = floor_to_bucket(datetime.now(UTC), config.interval)
     if data.time_to > latest_complete:
         raise HTTPException(
@@ -668,23 +651,11 @@ async def cancel_scan_job(
     scan_id: uuid.UUID,
     job_id: uuid.UUID,
 ) -> ScanJob:
-    """Cancel an active (pending/running) scan job.
+    """Cancel an active scan job and best-effort cancel its queued task.
 
-    Marks the job ``cancelled`` and best-effort cancels the queued job. A
-    running task is not killed; it stops cooperatively at its next checkpoint,
-    and every scan task has one: a metrics collection or replay polls this status
-    at each chunk boundary and keeps the points it already wrote, while a catalog
-    run or an event-group apply looks once, immediately before the commit that
-    makes its work durable — stopped THERE it rolls the whole generation back and
-    writes nothing at all.
-
-    How much work survives therefore depends on when the stop lands; what does
-    not depend on it is the status. A catalog run stopped after that commit still
-    finishes its variable sweep and its reindex, and their output stays, but every
-    scan task re-reads the row through the database before its closing write and
-    leaves a terminal status alone. So the job stays ``cancelled`` — it never
-    turns itself back into ``completed``, and never overwrites the cancellation
-    with the ``failed`` of an error the cancel itself provoked.
+    Running tasks stop cooperatively at chunk boundaries (keeping metrics) or
+    before commit (rolling back catalog runs). Tasks re-read status before
+    closing so terminal ``cancelled`` is never overwritten.
     """
     job = await get_scan_job(session, slug, scan_id, job_id)
     if job.status not in (ScanJobStatus.pending.value, ScanJobStatus.running.value):

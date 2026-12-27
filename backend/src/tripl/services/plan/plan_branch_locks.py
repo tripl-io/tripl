@@ -1,78 +1,17 @@
-"""Row locks on ``plan_branches`` that serialise plan writes against a merge.
+"""Row locks on ``plan_branches`` that serialize plan writes (PostgreSQL only).
 
-One mechanism for three merge-time races: the
-``plan_branches`` row of the branch a write lands on is the lock for that
-branch's plan.
+A plan write holds its branch row ``FOR SHARE`` until its transaction ends. A merge or an
+update from main locks the working branch ``FOR UPDATE``, then main, before it reads either
+plan, so no write lands between its conflict check and its apply step. Main's lock is
+``FOR NO KEY UPDATE``: ``FOR UPDATE`` would block the foreign-key check (``FOR KEY SHARE``)
+of every scan insert on main.
 
-* A plan write takes its branch's row ``FOR SHARE`` in the request's own
-  transaction and holds it until that transaction ends. Writes to one branch
-  share the lock, so they never wait for each other.
-* A merge takes the merged branch's row ``FOR UPDATE``
-  (:func:`lock_branch_for_update`) and MAIN's row ``FOR NO KEY UPDATE``
-  (:func:`lock_main_plan_for_merge`) before it reads main for the conflict
-  check, holding both to its commit.
-
-``FOR SHARE`` conflicts with both of the merge's locks, so every plan write is
-ordered wholly before or wholly after a merge of its branch or into main: a
-write that arrives mid-merge waits for the merge to commit and then re-reads the
-row (PostgreSQL returns the newest committed version to a locking read at READ
-COMMITTED), sees ``merged`` and is refused — or, on main, applies on top of the
-merged plan; a merge that arrives mid-write waits for the write to commit and
-then snapshots a plan that includes it.
-
-Why main's lock is ``FOR NO KEY UPDATE`` and not ``FOR UPDATE``: every insert of
-a main-scoped row (an event, a type, a variable) takes ``FOR KEY SHARE`` on
-main's row for its foreign key, and that is compatible with ``NO KEY UPDATE``
-but not with ``UPDATE``. So a scan inserting events on main in a worker is not
-queued behind a merge it has nothing to do with; only the writes that took the
-explicit ``FOR SHARE`` are.
-
-DEADLOCK AUDIT. Two ``FOR SHARE`` holders that both go on to
-UPDATE the same row deadlock. No write path that takes this lock updates the
-``plan_branches`` row: the rows it is written from are the transition route
-(status), the merge (status, ``merged_*``) and branch deletion, and none of
-them resolves its branch through ``?branch=``, the comment path or the photo
-path. The merge and the transition route take ``FOR UPDATE`` up front rather
-than ``FOR SHARE`` and upgrading, so a transition decides on the status a merge
-in flight leaves behind. Anything new that wants to change a branch row inside
-a plan write must take ``FOR UPDATE`` there instead.
-
-Lock order: a merge locks its branch, then main. A plan write takes exactly one
-of these rows. A write that held main's row and then needed a WORKING branch's
-row for a foreign key while a merge of that branch waited on main would
-deadlock. No plan write found in the audit inserts rows pointing at a branch
-other than its own, and PostgreSQL would abort one side with 40P01 rather than
-hang if one ever did.
-
-Moving or copying changes between branches (``plan_branch_transfer_service``)
-is the one plan write that holds TWO branch rows. It takes both ``FOR NO KEY
-UPDATE`` (:func:`hold_branches_for_transfer`), in ascending id order, and
-updates neither. Not ``FOR SHARE`` like an ordinary write: two transfers in
-opposite directions (A→B and B→A) would both get their shared locks, then each
-write the target's entity rows and revert the source's, in opposite order,
-and deadlock on those rows. ``NO KEY UPDATE`` conflicts with itself, so
-transfers touching a common branch run one after the other; it conflicts with
-``FOR SHARE`` too, so an ordinary write to either branch waits for the
-transfer (or the transfer for it), and it does not conflict with the ``FOR KEY
-SHARE`` its own inserts take. A merge takes ``FOR UPDATE`` on its own branch,
-then main, and never a second working branch; a transfer never locks main.
-So no cycle exists: the transfer holds only working-branch rows, taken in a
-fixed order, and waits for nothing else while holding them. Anything new that
-takes a working branch's row while holding another one must take them in the
-same order.
-
-A scan takes none of these rows, so the merge meets it on the plan's own rows.
-In one transaction a collection first updates main's variables, then writes
-events and their values. A merge deletes and rewrites events before variables,
-so it takes the rows of the variables it is about to write first
-(:func:`lock_variables_for_merge`), and waits for a scan while holding no event.
-A scan that inserts the very variable or event a merge creates can still close a
-cycle on the unique index; the merge answers that with a 409 to try again
-(:func:`is_retryable`).
-
-PostgreSQL only: SQLite (the unit suite) has one writer at a time and no row
-locks, so the lock clause is left off there. The row is still read afresh, so
-callers see the same row either way.
+Deadlock rules:
+* A plan write that changes a ``plan_branches`` row takes ``FOR UPDATE``, not ``FOR SHARE``:
+  two ``FOR SHARE`` holders updating one row deadlock.
+* Lock a working branch before main. A transfer locks its branches in id order, never main.
+* A merge calls ``lock_variables_for_merge`` before it writes events, the order scans use.
+  A scan inserting the same new row can still deadlock with it: see ``is_retryable``.
 """
 
 from __future__ import annotations
@@ -120,17 +59,11 @@ def locks_rows(session: AsyncSession) -> bool:
 async def hold_branch_for_plan_write(
     session: AsyncSession, branch_id: uuid.UUID, *, working_only: bool = False
 ) -> PlanBranch | None:
-    """Re-read the branch row, holding it ``FOR SHARE`` to the end of the transaction.
+    """Re-read ``branch_id`` holding ``FOR SHARE`` until transaction end.
 
-    Returns the row as it stands once the lock is granted — after any merge that
-    held it has committed — so the caller decides on the current status, not on
-    one read before the wait. ``populate_existing`` for the same reason
-    ``lock_branch_for_update`` uses it: an instance already in the identity map
-    would otherwise hand back the pre-wait status.
-
-    ``working_only`` skips main (returns ``None`` for it, locking nothing): the
-    comment path locks only a working branch, since only a working branch's
-    threads move in a merge.
+    Uses ``populate_existing`` so callers see the post-wait committed status
+    instead of a cached identity-map instance. When ``working_only`` is true,
+    skips main and returns ``None`` without locking.
     """
     stmt = (
         select(PlanBranch)
@@ -148,12 +81,11 @@ async def hold_branch_for_plan_write(
 async def hold_branches_for_transfer(
     session: AsyncSession, branch_ids: list[uuid.UUID]
 ) -> dict[uuid.UUID, PlanBranch]:
-    """Re-read the branch rows a transfer touches, each ``FOR NO KEY UPDATE``.
+    """Re-read and lock ``branch_ids`` with ``FOR NO KEY UPDATE`` in ascending id order.
 
-    One at a time in ascending id order, so two transfers sharing a branch
-    queue on the same first row instead of each holding one the other wants
-    (see the DEADLOCK AUDIT above). Returns the rows found, keyed by id, as
-    they stand once every lock is granted.
+    Not ``FOR SHARE``: two opposite transfers would both hold it, then deadlock on the
+    entity rows they write. Id order keeps transfers that share a branch from each
+    holding a row the other wants. Returns the rows found, as committed after the wait.
     """
     found: dict[uuid.UUID, PlanBranch] = {}
     for branch_id in sorted(set(branch_ids)):
@@ -171,19 +103,11 @@ async def hold_branches_for_transfer(
 
 
 async def hold_main_plan_for_write(session: AsyncSession, project_id: uuid.UUID) -> None:
-    """Hold the project's main branch row ``FOR SHARE`` for a write to main.
+    """Hold the project's main branch row ``FOR SHARE`` during a write to main.
 
-    The main-side half of the merge-race fix: a main edit either commits before a
-    merge reads main for its conflict check, or waits until the merge has
-    committed and then applies on top of it. It never lands in between, where the
-    merge's apply step would overwrite it without reporting a conflict.
-
-    A no-op off PostgreSQL, where it would only cost a query per write. A
-    project whose main row does not exist yet has no branch that could be
-    merging into it, so there is nothing to wait for.
-
-    Keyed by the project's id, which the caller resolved within its
-    organization (F20 PR3): a slug is unique only inside an organization.
+    Serializes main edits against merges so a write cannot land between a
+    merge's conflict check and its apply step. Keyed by resolved ``project_id``
+    because slugs are only unique within an organization. No-op off PostgreSQL.
     """
     if not locks_rows(session):
         return
@@ -197,14 +121,10 @@ async def hold_main_plan_for_write(session: AsyncSession, project_id: uuid.UUID)
 async def lock_branch_for_update(
     session: AsyncSession, project_id: uuid.UUID, branch_id: uuid.UUID
 ) -> PlanBranch:
-    """Load the branch row ``FOR UPDATE``, to the end of the transaction; 404 if absent.
+    """Load ``branch_id`` ``FOR UPDATE`` for status-checked branch mutations; 404 if absent.
 
-    For whoever decides on the branch's status and then writes the row: merge,
-    update from main, and status transition. A second one blocks until the first
-    commits and then reads the status it left, so its own status check refuses.
-
-    ``populate_existing`` because an instance already in the identity map would
-    otherwise hand back the status read before the wait.
+    Uses ``populate_existing`` so a waiter reads the status committed by a
+    concurrent merge, update or transition instead of a stale cached instance.
     """
     branch: PlanBranch | None = await session.scalar(
         select(PlanBranch)
@@ -234,12 +154,11 @@ async def lock_main_plan_for_merge(session: AsyncSession, main_branch_id: uuid.U
 async def lock_variables_for_merge(
     session: AsyncSession, variable_ids: Collection[uuid.UUID], *, moves_keys: bool
 ) -> None:
-    """Hold main's variables a merge writes, before it writes any of main's events.
+    """Lock main variables a merge writes in id order before writing main events.
 
-    ``moves_keys``: one of them is deleted, renamed or given another scan
-    identity. PostgreSQL then needs the full row lock, and a weaker one taken
-    here would be raised later, with events held. One mode for all of them,
-    because a second statement would break the id order.
+    Pass ``moves_keys=True`` when any variable is deleted, renamed or changes
+    ``source_name`` so PostgreSQL takes ``FOR UPDATE`` upfront instead of
+    upgrading later while event locks are held.
     """
     if not variable_ids or not locks_rows(session):
         return

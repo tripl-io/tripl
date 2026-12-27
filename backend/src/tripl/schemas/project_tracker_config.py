@@ -6,17 +6,14 @@ from pydantic import BaseModel
 
 
 class ProjectTrackerConfigUpdate(BaseModel):
-    """Partial update — every field optional. ``api_token`` is the RAW token on
-    input; it is encrypted at rest and never echoed back. Passing ``""`` clears
-    the stored token; omitting / null leaves it unchanged.
+    """Partial update for a project's Jira or Linear issue-tracker config.
 
-    ``tracker_type`` picks the backend. For ``jira`` the credential is the Jira
-    API token and ``base_url`` / ``auth_email`` / ``project_key`` /
-    ``issue_type`` apply. For ``linear`` ``api_token`` carries the Linear API
-    key (same encryption, same never-echoed rule) and ``team_id`` the Linear
-    team; the Jira-only fields are ignored. Switching ``tracker_type`` clears
-    the stored credential unless the same request supplies a new one, so one
-    vendor's secret is never sent to the other."""
+    ``api_token`` is write-only and holds the API key for ``linear``: ``""``
+    clears it, ``null`` or omission keeps it. ``team_id`` applies only to
+    ``linear``, which ignores ``base_url``, ``auth_email``, ``project_key`` and
+    ``issue_type``. Switching ``tracker_type`` clears the stored token and the
+    project key or team id unless the same request sends new ones.
+    """
 
     enabled: bool | None = None
     tracker_type: Literal["jira", "linear"] | None = None
@@ -44,11 +41,11 @@ class ProjectTrackerConfigResponse(BaseModel):
     # Linear team id; "" unless ``tracker_type`` is ``linear``.
     team_id: str = ""
     api_token_set: bool
-    #: Fields the project leaves empty and takes from its organization's tracker
-    #: defaults (F20 PR12): ``base_url``, ``auth_email``, ``api_token`` and
-    #: ``project_key`` for Jira; ``api_token`` and ``team_id`` for Linear. The
-    #: Jira site, account and token are one unit: a project setting any of them
-    #: inherits none of the three.
+    #: Fields left empty on the project and taken from the organization's tracker
+    #: defaults: ``base_url``, ``auth_email``, ``api_token`` and ``project_key``
+    #: for Jira, ``api_token`` and ``team_id`` for Linear. The Jira site, account
+    #: and token are one unit: a project that sets any of them inherits none of
+    #: the three.
     inherited_fields: list[str] = []
     created_at: datetime | None = None
     updated_at: datetime | None = None

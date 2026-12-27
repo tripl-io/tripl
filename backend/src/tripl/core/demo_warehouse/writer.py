@@ -1,31 +1,15 @@
-"""The writer: keeps the PostgreSQL warehouse filled up to now, and bounded.
+"""Scheduled writer keeping the demo PostgreSQL warehouse current and bounded.
 
-One run (the ``write_demo_warehouse`` scheduled task, every five minutes):
-
-1. takes a session advisory lock IN TRIPL'S MAIN DATABASE, so two runs never
-   interleave (a run that finds it held skips). Not in the warehouse database:
-   the reader role connects there, and a visitor's query could take the same
-   key and stall every run;
-2. ensures the schema and a day partition for every day it will write;
-3. rewrites everything when the model changed (:data:`~.rows.MODEL_VERSION`);
-4. writes every row from where the last run stopped (``written_through``) to
-   the end of the current slice (:func:`~.rows.available_through`), backfilling
-   up to the retention window on the first run or after downtime. Each day is
-   one transaction that also advances ``written_through``, so a crash leaves
-   no duplicates and the next run resumes where the last commit ended;
-5. drops the day partitions older than the retention window, then, while the
-   database is over ``DEMO_WAREHOUSE_MAX_MB``, the oldest days beyond
-   :data:`MIN_RETAINED_DAYS` (logging an error: the cap is a backstop, not the
-   plan);
-6. logs one line.
-
-Its DDL (creating and dropping partitions) waits at most
-:data:`DDL_LOCK_TIMEOUT` for a reader's query to finish: a partition change
-locks the parent table, and every new reader query would queue behind a
-waiting one. A run that times out stops there and the next run retries.
-
-Skips silently (returns ``None``) when the warehouse is not provisioned or not
-reachable: demos then run on the in-memory engine.
+* A run holds a session advisory lock in tripl's MAIN database. In the warehouse
+  database a reader's query could take the same key and stall every run.
+* Each day's rows and its ``written_through`` commit in one transaction. The tables have
+  no unique key, so a crash between the two would duplicate rows on the next run.
+* A partition change locks the parent table, and new reader queries queue behind it while
+  it waits. :data:`DDL_LOCK_TIMEOUT` bounds that wait. A run that times out stops, keeps
+  what it committed, and the next run continues.
+* A changed :data:`~.rows.MODEL_VERSION` rewrites everything. Days beyond retention are
+  dropped, then the oldest over ``DEMO_WAREHOUSE_MAX_MB`` down to :data:`MIN_RETAINED_DAYS`.
+* An unavailable warehouse returns ``None``.
 """
 
 from __future__ import annotations
@@ -49,7 +33,8 @@ ADVISORY_LOCK_KEY = int.from_bytes(b"tripldwh", "big") - 2**63
 #: Days the size cap never drops: a demo replays this much history.
 MIN_RETAINED_DAYS = 23
 CONNECT_TIMEOUT_SECONDS = 5
-#: How long the writer's DDL waits for the parent table's lock.
+#: How long the writer's DDL waits for the parent table's lock. New reader queries
+#: queue behind it for that long.
 DDL_LOCK_TIMEOUT = "5s"
 _DAY = timedelta(days=1)
 _PARTITION_RE = re.compile(r"_p(\d{8})$")
@@ -245,14 +230,11 @@ def _record_error(conn: psycopg.Connection[tuple[object, ...]], exc: Exception) 
 
 
 def write(now: datetime | None = None, *, wait_seconds: int | None = None) -> WriteRun | None:
-    """One writer run; ``None`` when skipped (no warehouse, or another run holds the lock).
+    """Run one warehouse write pass, or return ``None`` if skipped or locked.
 
-    ``wait_seconds`` makes the run WAIT up to that long for a run already in
-    progress (the scheduled backfill, say) instead of skipping, and then bring the
-    warehouse current itself. That is what a demo build needs before it reads:
-    a cold warehouse is still being backfilled, and a skipped run would let the
-    build replay three weeks of empty days. Timing out skips, as a held lock
-    does without it.
+    When ``wait_seconds`` is set (used by demo builds before replaying history),
+    waits up to that many seconds for an active backfill lock before updating
+    the warehouse instead of skipping immediately.
     """
     if settings.demo_warehouse_mode == "memory" or connection.withheld_from_public_demo():
         return None

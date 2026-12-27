@@ -62,8 +62,7 @@ async def list_project_audit(
 # answer 422.
 @router.get("/actions", response_model=AuditActionCatalog)
 async def list_project_audit_actions(slug: str) -> AuditActionCatalog:
-    """Every action the log records, grouped for the filter; see audit_actions.
-    A project's entries carry the ``project`` group's actions."""
+    """Return the grouped catalog of audit actions (project entries use the ``project`` group)."""
     return audit_actions.action_catalog()
 
 

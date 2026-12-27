@@ -1,28 +1,14 @@
-"""Source freshness: is a scan's warehouse data arriving on time? (#269)
+"""Compute whether a scan's warehouse data arrives on time. The status is never stored.
 
-When a warehouse load is delayed every scope of the scan reads as a volume
-drop. Freshness names that situation directly so the detector can HOLD those
-drops and the alerting layer can raise one "data is late" alert instead.
+While a scan is ``late`` or ``overdue`` the detector withholds new volume drops, and
+rules with ``include_source_freshness`` can alert on the source. The first match wins:
+- ``unknown``: no valid ``interval`` or no ``time_column``.
+- ``overdue``: ``now - last_collection_at > 2 * interval``.
+- ``unknown``: no ``last_event_at``.
+- ``late``: ``now - last_event_at >= late_threshold(interval, settling)``.
+- ``fresh``: otherwise.
 
-Freshness is computed, never stored, from two facts the metrics worker records
-on ``ScanConfig`` after each successful collection:
-
-* ``last_event_at`` — the newest event time observed (bucket resolution);
-* ``last_collection_at`` — when that collection finished reading the warehouse.
-
-Rules (``interval`` = the scan's bucket interval):
-
-* ``unknown`` — no interval or no time column (manual-only scan: nothing is
-  expected on a schedule), or nothing recorded yet.
-* ``overdue`` — ``now - last_collection_at > 2 x interval``: the scan itself is
-  not running. Wins over ``late``.
-* ``late`` — ``now - last_event_at >= late_threshold(interval, settling)``,
-  where ``settling`` is the project's ingestion-settling allowance (see
-  ``late_threshold``: the moment the first missing bucket would have been
-  scored, capped at three intervals).
-* ``fresh`` — otherwise.
-
-Everything except ``load_settling_delay`` / ``compute_config_freshness`` is pure.
+Only :func:`load_settling_delay` and :func:`compute_config_freshness` read the database.
 """
 
 from __future__ import annotations
@@ -84,17 +70,12 @@ def interval_delta(interval_code: str | None) -> timedelta | None:
 
 
 def late_threshold(interval: timedelta, settling: timedelta = DEFAULT_SETTLING) -> timedelta:
-    """How old the newest event may get before the source counts as late.
+    """Return the age of ``last_event_at`` at which the source is ``late`` (compare with ``>=``).
 
-    ``min(3 x interval, (k + 2) x interval)`` with ``k`` the detector's own
-    settling withhold in buckets (``settling_buckets_for``). ``last_event_at``
-    is the START of the newest non-empty bucket ``B``; the next bucket closes
-    at ``B + 2 x interval`` and the detector first scores it ``k`` buckets
-    later. A source is therefore late NO LATER than the moment its first
-    missing bucket could be emitted as a drop — which is what lets the hold
-    catch that drop instead of racing it. The three-interval cap keeps a long
-    settling allowance from pushing the alert out indefinitely. Callers compare
-    with ``>=``.
+    ``last_event_at`` is the start of the newest non-empty bucket, so the next bucket
+    closes two intervals after it. The detector scores that bucket ``buckets`` intervals
+    later. A larger threshold would let the first false drop out before the hold starts.
+    The three-interval cap keeps a long settling window from delaying the alert.
     """
     buckets = settling_buckets_for(interval, settling)
     return min(LATE_INTERVALS * interval, (buckets + 2) * interval)
@@ -157,12 +138,10 @@ def compute_freshness(
     *,
     settling: timedelta | None = None,
 ) -> SourceFreshness:
-    """Freshness of one scan config at ``now``.
+    """Compute freshness for ``config`` at ``now`` (``unknown`` if unscheduled).
 
-    ``settling`` is the project's ingestion-settling allowance; ``None`` uses
-    the system default (callers with a session should pass the project's,
-    see ``load_settling_delay`` / ``compute_config_freshness``). A config the
-    scheduler never collects (no interval or no time column) is ``unknown``.
+    Pass the project's settling delay when a session is available (see
+    :func:`compute_config_freshness`); ``None`` falls back to ``DEFAULT_SETTLING``.
     """
     return evaluate_freshness(
         interval_code=config.interval,

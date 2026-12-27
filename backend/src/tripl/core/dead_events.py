@@ -1,16 +1,8 @@
-"""What a dead event is: in the plan as implemented or live, with no data lately.
+"""Canonical SQLAlchemy predicate for dead events (implemented or live, no recent data).
 
-One definition for every reader. Govern -> Reconciliation -> Dead events lists
-them (``reconciliation_service.list_dead_events``, on an ``AsyncSession``) and
-the weekly plan digest counts them as "Missing events (implemented or live, no data)"
-(``worker.tasks.alerts_messages``, on a sync ``Session``). The digest is the
-number a reader is mailed and the page is where they act on it, so the two
-cannot be allowed to disagree. They used to: the digest counted every
-implemented event that had never been seen, so a new project's first digests
-reported events as dead that the page did not list.
-
-The clause is plain SQLAlchemy over ``Event``, so it runs on either session
-kind; callers add their own project and branch scope.
+Shared by ``reconciliation_service.list_dead_events`` (async) and
+``worker.tasks.alerts_messages`` (sync) so the Reconciliation page and weekly plan
+digest always agree. Callers add project and branch scope.
 """
 
 from __future__ import annotations
@@ -32,11 +24,9 @@ _DEAD_CANDIDATE_STATUSES: Final = (EventStatus.implemented.value, EventStatus.li
 def dead_event_clause(cutoff: datetime) -> ColumnElement[bool]:
     """Implemented or live events with no data since ``cutoff``.
 
-    An event that HAS been seen and then went quiet is dead regardless of when
-    its plan row was written. The grace covers only the never-seen case, where
-    a freshly authored event legitimately has no data yet: it counts once its
-    plan row is older than the cutoff. Gating both cases on ``created_at`` would
-    hide a genuinely stale event behind a young plan row.
+    Events seen before ``cutoff`` are dead regardless of ``created_at``. The
+    ``created_at < cutoff`` grace applies only when ``last_seen_at`` is NULL so
+    freshly authored events do not trigger immediately.
     """
     return and_(
         Event.status.in_(_DEAD_CANDIDATE_STATUSES),

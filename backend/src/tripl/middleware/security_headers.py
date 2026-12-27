@@ -23,11 +23,9 @@ _IMG_SRC = "img-src 'self' data: blob:"
 #: The organization an SPA or API URL names (``/o/{org}/...``, ``/api/v1/orgs/{org}/...``).
 _ORG_IN_PATH = re.compile(r"^/(?:o|api/v1/orgs)/([^/]+)(?:/|$)")
 
-# Applied when the API serves the SPA itself (serve_frontend) and no explicit
-# content_security_policy is configured, so the consolidated single container
-# keeps the policy the standalone static tier used to set. Tuned for a Vite
-# React SPA (Radix/Tailwind/recharts/codemirror need inline styles; scripts are
-# bundled and same-origin).
+# Applied when serve_frontend is true and content_security_policy is empty.
+# Allows inline styles for Radix/Tailwind/Recharts/CodeMirror while keeping
+# scripts same-origin.
 _DEFAULT_SPA_CSP = (
     "default-src 'self'; script-src 'self'; "
     "style-src 'self' 'unsafe-inline'; "
@@ -38,21 +36,12 @@ _DEFAULT_SPA_CSP = (
 
 
 def build_security_headers(*, gcs_images: bool = False) -> dict[str, str]:
-    """The baseline header set, resolved from the current settings.
+    """Return baseline security headers from current settings, or ``{}`` if disabled.
 
-    Public because :class:`SecurityHeadersMiddleware` is not the only writer:
-    the app's catch-all ``Exception`` handler answers from Starlette's
-    ServerErrorMiddleware, which sits *outside* the whole user middleware stack,
-    so a 500 never passes back through this middleware and has to attach the
-    same headers itself. Two hand-maintained copies of the list is
-    exactly the drift that bug was — so both callers read this one function.
-
-    Returns an empty mapping when security headers are disabled, so a 500 always
-    carries precisely what a 200 on the same instance would.
-
-    ``gcs_images`` admits GCS photo URLs in the default policy for a request
-    whose organization stores photos in a bucket of its own (F20 PR11); the
-    operator's GCS backend admits them for every request, as before.
+    A response sent from outside :class:`SecurityHeadersMiddleware` must attach
+    these itself, as the unhandled-exception 500 handler and
+    ``NulPathMiddleware`` do. ``gcs_images`` admits GCS photo URLs in the default
+    CSP for an organization with its own bucket.
     """
     if not settings.security_headers_enabled:
         return {}
@@ -82,13 +71,11 @@ def _encoded(headers: dict[str, str]) -> list[tuple[bytes, bytes]]:
 
 
 def wants_gcs_images(scope: Scope) -> bool:
-    """Whether this request's page may show photos from an organization's GCS bucket.
+    """Return whether this response's CSP must allow GCS photo URLs.
 
-    An API request is answered for its organization: the one the auth
-    dependency bound, else the one the URL names. A page of the SPA admits them
-    when ANY organization has its own GCS storage: the SPA moves between
-    organizations without reloading the document, and the document's policy is
-    the one the browser applies to every image it later shows.
+    API responses check the bound or URL organization. SPA documents allow GCS
+    if any organization uses it because client-side navigation switches
+    organizations without reloading the document.
     """
     path = app_path(scope)
     if not path.startswith("/api/"):
@@ -109,11 +96,9 @@ class SecurityHeadersMiddleware:
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
-        # Encode once at construction: the ASGI message carries raw bytes and
-        # the values are settings-derived. Two variants, because whether GCS
-        # photo URLs are admitted depends on the request's organization (F20
-        # PR11); when both are the same (an explicit policy, no policy, or the
-        # operator on GCS) nothing is decided per request.
+        # Encode settings-derived headers once. Keep a second variant when GCS
+        # photo URLs depend on the request's organization; skip per-request
+        # checks when both variants match.
         self._headers = _encoded(build_security_headers())
         self._gcs_headers = _encoded(build_security_headers(gcs_images=True))
         self._per_org = self._headers != self._gcs_headers

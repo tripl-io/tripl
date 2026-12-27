@@ -1,26 +1,15 @@
-"""Which drift rows still count: open, or snoozed until an instant that has passed.
+"""Shared active and retention predicates for schema, value, and property drift rows.
 
-One definition for schema, value and property drift, and for every reader of
-them: the drift lists, the badge counts, the health score, the open-signals
-feed, the rule replay, the live alert dispatch, the weekly digest and the
-retention sweep. They must agree, or a drift shows on one surface and not on
-another, or pages someone about a row the UI has already aged out.
+Used by drift lists, badges, health scores, open signals, alert dispatch, replays,
+digests, and retention sweeps (async or sync). Callers add their own scope.
 
-Two separate rules, applied separately on purpose:
-
-* **Active** (:func:`active_drift_clauses`): status ``open``, or ``snoozed``
-  with the snooze over. Says nothing about age.
-* **Retention** (:func:`retention_cutoff`): a row not refreshed for
-  :data:`DRIFT_RETENTION_DAYS` days is out of view; the writer upserts in place,
-  so a drift that clears on its own simply ages out. The replay and the digest
-  bound rows by their own window instead, so they take only the active clauses.
-
-The alert-scope readiness probe (``services.alerting.alerting_scope_readiness``) takes
-the statuses and the retention but not the snooze expiry: it asks whether a
-scope can ever fire, not whether it fires now.
-
-The clauses are plain SQLAlchemy over the model, so they run on an async or a
-sync session alike; callers add their own scope.
+- Active (:func:`active_drift_clauses`): ``open``, or ``snoozed`` with expired snooze.
+- Retention (:func:`retention_cutoff`): a row whose ``detected_at`` is older than
+  :data:`DRIFT_RETENTION_DAYS` is out of view. Writers refresh ``detected_at`` while the
+  drift is still observed, so only a drift that stopped ages out. Replays and digests apply
+  their own window.
+- ``services.alerting.alerting_scope_readiness`` uses statuses and retention without
+  snooze expiry to check whether a scope can fire at all.
 """
 
 from __future__ import annotations
@@ -56,7 +45,7 @@ def retention_cutoff(now: datetime | None = None) -> datetime:
 def active_drift_clauses(model: DriftModel, now: datetime) -> list[ColumnElement[bool]]:
     """Open, or snoozed until an instant at or before ``now``. Retention is not applied.
 
-    A snoozed row with no ``snoozed_until`` counts as active, as it always has.
+    A snoozed row with NULL ``snoozed_until`` counts as active.
     """
     return [
         model.status.in_(ACTIVE_DRIFT_STATUSES),

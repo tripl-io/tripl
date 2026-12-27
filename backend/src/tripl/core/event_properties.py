@@ -1,15 +1,9 @@
-"""An event's typed properties, read off its JSON field templates (F23, #306).
+"""Typed event properties derived from JSON field templates.
 
-A JSON field of an event stores a template such as
-``{"amount": "${amount}", "cart": {"items": "${cart_items}"}, "v": 2}``. Each
-leaf is a property: a whole ``${token}`` names the variable that types it, any
-other leaf is a literal the event always sends. The property's type is the
-variable's ``variable_type`` refined by its ``json_schema``, and it is required
-when the event's property list marks the variable required.
-
-Pure and shared: the JSON Schema export, the codegen model and ``tripl check``
-all read properties through here, so the three can never disagree about what
-an event carries.
+Each leaf in a JSON field template is either a whole ``${token}`` (typed by the
+variable's ``variable_type`` and ``json_schema``, required if marked on the event),
+a mixed string template, or a literal constant. Shared by JSON Schema export,
+codegen, and ``tripl check`` so all three agree on an event's shape.
 """
 
 from __future__ import annotations
@@ -24,7 +18,7 @@ from typing import Any
 from tripl.core.name_template import VARIABLE_TOKEN_PATTERN
 from tripl.json_paths import flatten_json_paths
 
-# variable token -> (variable_type, json_schema)
+# Mapping of variable token to (variable_type, json_schema).
 TokenTypes = Mapping[str, tuple[str, Mapping[str, Any] | None]]
 
 # The JSON Schema a ``variable_type`` stands for when the variable has none.
@@ -183,7 +177,7 @@ def kind_of(value: object) -> str:
     return "null"
 
 
-# ``variable_type`` -> the payload kinds that satisfy it.
+# Payload kinds accepted by each ``variable_type``.
 _ACCEPTS: dict[str, frozenset[str]] = {
     "string": frozenset({"string"}),
     "number": frozenset({"number"}),

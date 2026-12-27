@@ -1,16 +1,8 @@
-"""Shared ``{key}`` grammar for scan event-name formats.
+"""Shared ``{key}`` and ``${variable}`` template grammars for event naming.
 
-The scan pipeline builds event identities by substituting ``{column}`` /
-``{column.json.path}`` placeholders with row values. The API uses this module to
-generate the same names from manually entered field values so hand-created
-events merge with their scan-generated counterparts.
-
-This is the single definition of that grammar. ``event_generator`` and the
-replay path in ``worker/tasks/metrics/generation.py`` used to re-declare the
-pattern and keep it in step by a comment here telling all three they "MUST stay
-identical"; they now import it (Copilot, PR #74). Keeping one copy is the point
-— a placeholder the scan recognises but the reserved-column logic does not is
-how production lost a scan for 17 hours.
+Single definition shared by the scan pipeline, replay path, API event naming,
+and variable retirement so all callers extract the same placeholders and
+hand-created events match scan-generated identities.
 """
 
 from __future__ import annotations
@@ -23,32 +15,10 @@ from tripl.json_paths import format_json_path_value
 
 NAME_FORMAT_PATTERN = re.compile(r"\{([^}]+)\}")
 
-# The OTHER grammar: ``${variable}`` references inside a stored field value.
-#
-# Distinct from ``NAME_FORMAT_PATTERN`` — that one names a warehouse COLUMN at
-# scan time, this one names a :class:`~tripl.models.variable.Variable` inside a
-# value the catalog stores — but it had drifted into three private capturing
-# copies in two spellings: ``_TOKEN_PATTERN`` (``_event_generator_variables``)
-# and ``_VARIABLE_NAME_PATTERN`` (``worker.tasks.metrics.generation``) at
-# ``[^}]+``, ``_TEMPLATE_TOKEN_PATTERN`` (``event_service``) at ``[^}]*``.
-#
-# The looser spelling wins: a stray ``${}`` should be *seen* and then fail to
-# resolve, not be invisible to the reader that decides whether a variable is
-# still referenced. That decision is what made one copy stop being optional —
-# ``core.variable_retirement`` deletes rows on the strength of "no stored value
-# mentions this token", so it has to extract tokens exactly the way the writers
-# of those values do.
-#
-# Two related patterns are deliberately NOT folded in here, because they answer
-# different questions: ``generation._VARIABLE_TEMPLATE_PATTERN`` is the same
-# grammar without a capture group (it tests whether a value is templated at all,
-# and a capture would change what ``findall`` returns), and
-# ``event_service._JSON_TEMPLATE_VALUE_PATTERN`` narrows this body to
-# ``[^"\\}\x00-\x1f]+`` for two different reasons, which that file spells out:
-# ``}`` is what terminates the token in ``VARIABLE_TOKEN_PATTERN`` here, while a
-# quote, a backslash and the C0 control characters are what would break the JSON
-# text a token is spliced back into VERBATIM after ``json.dumps``. Everything
-# else a scan can write — spaces, commas, non-ASCII — stays saveable.
+# ``${variable}`` references inside stored catalog field values (distinct from
+# ``NAME_FORMAT_PATTERN``, which names warehouse columns at scan time).
+# Allows empty ``${}`` so malformed tokens are visible and fail to resolve
+# rather than being missed by ``core.variable_retirement``.
 VARIABLE_TOKEN_PATTERN = re.compile(r"\$\{([^}]*)\}")
 
 
@@ -67,22 +37,9 @@ def variable_tokens(value: str) -> list[str]:
 class NameFormatError(ValueError):
     """An ``event_name_format`` names a key the row cannot supply.
 
-    Authored by tripl, never a driver string: it carries the format's own
-    placeholder names and the columns that were available, no host, port or
-    library text. ``worker.tasks._errors.user_facing_error`` therefore surfaces
-    it verbatim, the same bargain ``core.adapters.errors.WarehouseCapabilityError``
-    strikes with the data-source sanitiser.
-
-    It exists because raising a bare ``ValueError`` collapsed the one
-    self-diagnosing line ("references unknown keys: action") into "Scan failed
-    due to an internal error." for four days of production collection failures
-    (the root cause of that outage). It lives in ``core`` because ``core``
-    must never import ``worker`` — admitting it to the curated set in
-    ``_errors`` keeps the import direction worker → core and means every caller
-    of the name-format code gets the behaviour without opting in.
-
-    A ``ValueError`` subclass so existing ``except ValueError`` handlers keep
-    working.
+    Authored by tripl with no driver text, so ``worker.tasks._errors.user_facing_error``
+    surfaces it verbatim. Subclasses ``ValueError`` and lives in ``core`` so the
+    import direction stays worker to core.
     """
 
 
@@ -109,13 +66,11 @@ def apply_name_format(fmt: str, values: dict[str, str]) -> tuple[str, list[str]]
 
 
 def resolve_dotted_keys(fmt: str, values_by_field: dict[str, str]) -> dict[str, str]:
-    """Field-name values plus ``{col.path}`` keys walked out of JSON values.
+    """Return ``values_by_field`` plus ``{col.path}`` keys walked out of JSON values.
 
-    A dotted key like ``page_data.extra.variant`` resolves by parsing the
-    ``page_data`` field value as JSON and walking ``extra.variant``, and renders
-    the value found there exactly as the scan does. Paths that are missing, and
-    values that are unparseable (e.g. still templated with ``${var}``), stay
-    unresolved.
+    Walks dotted keys from JSON field strings and renders non-string values with
+    ``format_json_path_value`` so API names match scan names. Missing paths and
+    unparseable values (such as ``${var}`` templates) stay unresolved.
     """
     resolved = dict(values_by_field)
     for key in format_keys(fmt):

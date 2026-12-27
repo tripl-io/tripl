@@ -1,8 +1,7 @@
-"""One property's events, and edits of its entry across many events (F23.8, #306).
+"""Schemas for viewing and bulk-editing a property's per-event entries.
 
-The per-event entry is a ``variable_event_value_overrides`` row (F23.3): these
-schemas read and write that row from the property's side, for the Properties
-catalog page and its bulk edit.
+Reads and updates ``variable_event_value_overrides`` rows from the property
+side for the Properties catalog page.
 """
 
 import uuid
@@ -11,8 +10,9 @@ from pydantic import BaseModel, Field, model_validator
 
 from tripl.schemas.not_null_update import reject_explicit_nulls
 
-# One bulk request's ceiling: the events list pages at 10 000 and a property on
-# more events than that is edited in slices.
+# The most events one bulk request may name; more are edited in several requests.
+# Keep equal to ``PROPERTY_BULK_EVENT_LIMIT`` in
+# ``frontend/src/api/propertyEntries.ts``.
 BULK_EVENT_LIMIT = 5000
 
 

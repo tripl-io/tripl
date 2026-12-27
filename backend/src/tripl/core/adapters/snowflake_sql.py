@@ -51,13 +51,10 @@ def object_name(name: str) -> str:
 
 
 class Params:
-    """The positional parameters of one statement, bound server-side.
+    """Positional server-side parameters (``numeric`` paramstyle, ``:1``, ``:2``...).
 
-    The connection uses the driver's ``numeric`` paramstyle: each value is
-    referenced as ``:N`` and sent separately, so no value from data or from an
-    analyst is ever part of the SQL text, and a ``%`` in a base query needs no
-    escaping. Numbered rather than ``?`` markers because the generated SQL does
-    not reference values in the order they are bound.
+    Numbered markers avoid client-side ``%`` formatting and let generated SQL
+    reference parameters in any order.
     """
 
     def __init__(self) -> None:
@@ -77,11 +74,10 @@ class SnowflakeHost:
 
 
 def resolve_host(host: str) -> SnowflakeHost:
-    """The account identifier and hostname for what the ``host`` field holds.
+    """Resolve ``host`` to an account identifier and a ``*.snowflakecomputing.com[.cn]`` host.
 
-    Refuses anything that is not an account identifier or a Snowflake hostname:
-    the name is handed to the driver as a hostname, and the domain test in
-    :func:`check_account_host` must see the name the connection will use.
+    Rejects anything outside that shape so the driver can only ever connect to
+    Snowflake's own domains.
     """
     name = host.strip().lower().rstrip(".")
     for prefix in ("https://", "http://"):
@@ -170,7 +166,7 @@ _TYPE_NAMES = {"TEXT": "STRING", "REAL": "FLOAT", "TIMESTAMP": "TIMESTAMP_NTZ"}
 
 
 def type_name_of(driver_name: str, precision: int | None, scale: int | None) -> str:
-    """A column's type from the driver's metadata (``FIXED`` -> ``NUMBER(p,s)``)."""
+    """Map driver metadata to a Snowflake SQL type name (e.g. ``FIXED`` to ``NUMBER(p,s)``)."""
     name = driver_name.upper()
     if name == "FIXED":
         if precision is None:

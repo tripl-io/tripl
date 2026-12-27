@@ -1,10 +1,8 @@
-"""One property across the events that carry it (F23.8, #306).
+"""Manage a property across the events that carry it.
 
-The Properties catalog page reads the property's events from here, and its bulk
-edit writes the same ``variable_event_value_overrides`` entries the single
-``upsert_event_override`` does, with the same patch semantics, on the branch
-the request names. Kept apart from ``variable_service`` so the per-event
-writes stay one call each there and the many-event variants live together here.
+Backs the Properties catalog page's event list and bulk edits on
+``variable_event_value_overrides`` with the same branch-scoped patch semantics
+as single-event ``upsert_event_override``.
 """
 
 import uuid

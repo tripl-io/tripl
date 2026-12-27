@@ -1,4 +1,4 @@
-"""The organization management API (F20 PR6, GH #273)."""
+"""Organization management API schemas."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ ORG_SLUG_PATTERN = r"^[a-z0-9]+(?:-[a-z0-9]+)*$"
 
 #: Slugs no organization may take. The project list plus the default
 #: organization's own slug (taken anyway, but refused with a clear message
-#: rather than a 409) and the platform console's future segment.
+#: rather than a 409) and ``platform``, reserved for the platform console.
 RESERVED_ORG_SLUGS: frozenset[str] = RESERVED_PROJECT_SLUGS | {"default", "platform"}
 ORG_NAME_MAX_LENGTH = 255
 ORG_SLUG_MAX_LENGTH = 255
@@ -53,7 +53,7 @@ def check_org_slug(value: str) -> str:
 
 
 class OrgCreate(BaseModel):
-    """A new organization. The slug is permanent (owner decision 6)."""
+    """Create a new organization. The slug is immutable once created."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -127,19 +127,18 @@ class OrgResponse(BaseModel):
     #: The project role a member gets on a project they hold no row in.
     default_project_role: ProjectMemberRole
     created_at: datetime
-    #: Listed because a platform admin has a live read-only step-in to it, not
-    #: a membership (F20 PR14); ``role`` is then ``member``.
+    #: Listed because a platform admin has a live read-only step-in to this
+    #: organization rather than a membership (``role`` is then ``member``).
     step_in: bool = False
 
 
 class OrgMemberRemoved(BaseModel):
-    """What removing a member took away with the membership (critique #28)."""
+    """Resources revoked when a member is removed from an organization."""
 
     user_id: uuid.UUID
     project_memberships_removed: int
     api_keys_revoked: int
-    #: Unused invitations into the organization the member sent, or that were
-    #: addressed to them; each would otherwise have let them back in.
+    #: Unused invitations sent by or addressed to the removed member.
     invitations_revoked: int
-    #: The organization's groups the member was in (F20 groups).
+    #: Organization groups the removed member belonged to.
     group_memberships_removed: int

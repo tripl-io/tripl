@@ -22,8 +22,7 @@ SearchEntityType = Literal[
     # branch's index holds a copy.
     "scan_config",
     "alert_rule",
-    # Docs catalog notes (F22): the project's own and its organization's. Not
-    # branched either, so every branch's index carries a copy.
+    # Docs catalog notes (project and organization): unbranched, copied into each branch index.
     "doc",
 ]
 
@@ -42,13 +41,7 @@ class SearchEventVariableValue(BaseModel):
 
 
 class SearchVariant(BaseModel):
-    """One folded member of a :class:`SearchVariantGroup`.
-
-    Deliberately slim — enough to render and open the event, not a second full
-    :class:`SearchResult`: a group of 40 scan variants would otherwise carry 40
-    copies of snippets, highlights and variable bindings nobody reads until the
-    group is expanded, and then only the name.
-    """
+    """Slim member of a ``SearchVariantGroup`` (enough to render and link)."""
 
     id: uuid.UUID
     entity_id: uuid.UUID
@@ -61,13 +54,11 @@ class SearchVariant(BaseModel):
     confidence: float = 0.0
 
 
+# Grouped by ``search_service.group_event_variants``.
 class SearchVariantGroup(BaseModel):
-    """Event hits folded under their best-ranked member.
+    """Event hits of one event type folded under their top-ranked member.
 
-    Events of ONE event type whose names differ only in the value substituted
-    for ONE naming-rule placeholder — the scan's ``event_name_format``, or the
-    default ``column=value | column=value`` name a scan without one writes.
-    ``search_service.group_event_variants`` owns the rule.
+    Groups events whose names differ only in one naming-rule placeholder value.
     """
 
     # Stable for the same group across two searches: the event type plus the
@@ -101,60 +92,25 @@ class SearchResult(BaseModel):
     snippet: str = ""
     route_path: str
     score: float
-    # How certain this result is, in [0, 1] — an ABSOLUTE property of the
-    # result, NOT a fraction of the top hit of this response.
-    # Surfaced in the UI as a percentage / colored badge, so it has to mean the
-    # same thing across two different searches: a query that matched nothing
-    # well comes back low instead of being 1.0 by construction.
-    # ``search_query.finalize_results`` computes it; see that docstring for the
-    # two certainties it is the maximum of (the absolute score ladder, and — for
-    # a result the semantic leg produced — that leg's cosine similarity).
+    # Absolute certainty in ``[0, 1]`` (not normalized to the top hit), computed
+    # by ``search_query.finalize_results`` from the score ladder and any
+    # semantic cosine similarity.
     confidence: float = 0.0
     highlights: list[str] = []
 
-    # Whether the MEANING LEG is why this row is here — the keyword leg's own
-    # ranked candidate window did not hold it.
-    #
-    # NOT "no keyword matched this", and the difference is reachable: the lexical
-    # leg is itself a ``LIMIT``-ed scan, so a WEAK keyword match — a stem-only
-    # tsquery hit pays the coverage bonus and no boost tier at all — can be
-    # displaced from that leg's window and then re-enter through the vector leg,
-    # which sets this True on a row the keyword index did match. Every consumer
-    # is worded as "the keyword ranking did not surface this" for that reason.
-    # Projecting the lexical predicate back onto the semantic rows would settle
-    # it, at the cost of a second copy of that WHERE clause on every semantic
-    # query — too much for a provenance label.
-    #
-    # Narrower than the envelope's ``SearchResponse.semantic_used``, which says
-    # only that the leg RAN. A hit the lexical ladder produced reads False even
-    # when the vector leg also ranked it and even when its ``confidence`` is then
-    # taken from that leg's cosine — the two are different questions, and the
-    # vector leg is a ``LIMIT``-ed kNN scan that returns rows for any query, so
-    # "the vector leg also listed this row" is a fact about the window rather
-    # than about the row. The palette paints a `semantic` chip from this, which
-    # is a claim about WHY the reader is looking at the row.
-    #
-    # Do NOT "fix" this to track ``_semantic_cosine`` below: that cosine is still
-    # recorded on a hybrid row so ``finalize_results`` can report the stronger of
-    # the two certainties, and the design deliberately lets only an
-    # identity match be painted as certain. Confidence and provenance disagreeing
-    # on one row is the intended shape, not a bug.
+    # True when the semantic leg surfaced a row missing from the lexical
+    # candidate window (narrower than ``SearchResponse.semantic_used``). Weak
+    # keyword hits displaced from the lexical window can still set this True.
+    # Do not couple this to ``_semantic_cosine``: hybrid hits keep cosine for
+    # confidence while reporting ``semantic_used=False``.
     semantic_used: bool = False
-    # Set on the representative of a folded variant group, and only when the
-    # caller asked for grouping (``group_variants=true``); None everywhere else.
+    # Set on the representative of a folded variant group when
+    # ``group_variants=true``; ``None`` otherwise.
     variant_group: SearchVariantGroup | None = None
 
-    # Cosine similarity of the semantic leg for this result in [0, 1], or None
-    # when that leg did not contribute to it.
-    #
-    # PRIVATE, and deliberately NOT a response field: it exists
-    # only so ``finalize_results`` can express a semantic hit's certainty on the
-    # same 0-1 scale as a lexical one. The merged ``score`` cannot carry that
-    # information, because a vector-only hit is scored ``cosine * 2.5`` for
-    # RANKING — read confidence off the score alone and a PERFECT cosine is
-    # reported as 2.5 / 7.0 = 0.357, i.e. a semantic rescue served as
-    # barely-a-guess. Keeping it off the wire means no new field for API clients
-    # or the frontend TS types to track.
+    # Private semantic cosine in ``[0, 1]`` (not serialized). Kept separate from
+    # ``score`` (which scales vector-only hits by 2.5 for ranking) so
+    # ``finalize_results`` can score semantic confidence on the same 0..1 scale.
     _semantic_cosine: float | None = PrivateAttr(default=None)
 
     @property
@@ -166,20 +122,10 @@ class SearchResult(BaseModel):
         """Remember the semantic leg's cosine, clamped into [0, 1]."""
         self._semantic_cosine = max(0.0, min(1.0, cosine))
 
-    # Whether the lexical leg matched this document BY IDENTITY — its title or
-    # its keywords being the query, rather than merely containing it.
-    #
-    # PRIVATE for the same reason as the cosine above: it exists so
-    # ``finalize_results`` can enforce one dialect-independent rule — only an
-    # identity match may be painted as a certain answer — without adding a field
-    # for API clients to track. Each dialect answers the question its own way,
-    # because their ladders are on different scales: Postgres asks whether the
-    # boost tier reached the 4.0 exact-keywords rung, SQLite whether the tier
-    # score reached its own 7.2 equivalent.
-    #
-    # Defaults to False so a result that never went through a lexical ladder at
-    # all — a semantic-only hit — is not silently treated as an identity match.
-    # Its cosine contributes to confidence, subject to the non-identity ceiling.
+    # Private flag (not serialized) recording whether the lexical ladder matched
+    # title or keywords by identity (Postgres boost >= 4.0, SQLite >= 7.2).
+    # Defaults to False so semantic-only hits stay under the non-identity cap
+    # in ``finalize_results``.
     _identity_match: bool = PrivateAttr(default=False)
 
     @property
@@ -194,30 +140,14 @@ class SearchResult(BaseModel):
 
 class SearchResponse(BaseModel):
     items: list[SearchResult]
-    # The number of hits IN THIS RESPONSE, not a catalog-wide count.
-    # ``/search`` takes no ``offset`` and cannot be paged, and a
-    # real count is not definable for a fused retrieval anyway: the retrieved set
-    # is the union of the lexical predicate and every document above the vector
-    # leg's cosine floor, and that second half is a kNN tail that fills its
-    # window for any query — a ``count(*)`` over the union would report roughly
-    # every embedded document as a "match". To see more hits, raise ``limit``.
-    #
-    # With ``group_variants=true`` it counts ROWS — a folded group is one — and
-    # ``limit`` pages rows too, so folded members never eat into the page.
+    # Hits returned in this response, not a catalog-wide count (no offset
+    # paging; fused kNN tails make a global count meaningless). With
+    # ``group_variants=true``, counts rows after folding.
     total: int
-    # True when ranked hits exist that this response does not carry.
-    #
-    # Observed, not guessed: ``search_project`` retrieves one row PAST its
-    # candidate window, so "the window filled" and "that was everything" are
-    # distinguishable and only the first sets this. A full page is
-    # not enough on its own — a query matching exactly ``limit`` documents fills
-    # the page while carrying every hit there is.
-    #
-    # With ``semantic_used: true`` the ranked tail is effectively unbounded, so
-    # this is normally True and it is ``confidence`` — not this flag — that
-    # decides whether the tail is worth fetching. It becomes genuinely
-    # discriminating on a lexical-only answer, which is where "did I see
-    # everything" is answerable at all.
+    # True when ranked hits exist that this response does not carry: cut by
+    # ``limit``, or seen by the one extra row fetched past the candidate window.
+    # A full page alone does not set it. Under semantic search it is usually
+    # True, so judge the tail by ``confidence`` there.
     truncated: bool = False
     # Whether the semantic leg RAN. Deliberately wider than the per-hit
     # ``SearchResult.semantic_used``; the two disagreeing on one response is the

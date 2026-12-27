@@ -56,14 +56,15 @@ _URL_UNSAFE_CHARS = frozenset('"<>\\^`{|}')
 MAX_ATTACHMENTS_PER_EVENT = 50
 MAX_COMMENTS_PER_PHOTO = 500
 
-# Every blob ``upload_photo`` wrote before F20 PR11 lives under this prefix;
-# since then each organization's live under ``orgs/{org_id}/events/``
-# (``photo_storage_service.org_key_prefix``). The orphan sweep lists nothing
-# else: a bucket or directory may be shared with objects tripl did not write.
+# Prefix of legacy keys and of uploads with no organization. An organization's
+# uploads go under ``orgs/{org_id}/events/`` in whichever store it uses, the
+# operator's included (``photo_storage_service.org_key_prefix``). The orphan
+# sweep lists only these prefixes, because a bucket may hold objects tripl did
+# not write.
 PHOTO_KEY_PREFIX = "events/"
 
-#: One stored blob: ``(storage_backend, storage_key, storage_config_id)``. The
-#: config id is ``None`` for the operator's store (F20 PR11).
+#: One stored blob: ``(storage_backend, storage_key, storage_config_id)``.
+#: ``storage_config_id`` is ``None`` for the operator's store.
 BlobRef = tuple[str, str, uuid.UUID | None]
 
 _EXT_BY_MIME = {
@@ -105,9 +106,9 @@ def _policy(policy: PhotoPolicy | None) -> PhotoPolicy:
 
 
 def max_size_mb(policy: PhotoPolicy | None = None) -> int:
-    """The per-file upload limit in MiB, exactly as ``read_upload`` applies it.
+    """Return the per-file upload limit in MiB used by ``read_upload``.
 
-    ``policy`` is the organization's (F20 PR11); omitted, the operator's.
+    Uses ``policy`` when supplied (the organization's policy), else the operator default.
     """
     return _policy(policy).max_size_mb
 
@@ -174,12 +175,10 @@ def detected_image_type(data: bytes) -> str | None:
 
 
 def check_upload_content(data: bytes, content_type: str, policy: PhotoPolicy | None = None) -> str:
-    """The type to store the upload under — or 415 when its bytes are no allowed image.
+    """Return the MIME type to store under, or raise 415 if bytes match no allowed image.
 
-    The declared type is the browser's guess from the file extension, so a real
-    WebP saved as ``shot.jpg`` arrives as ``image/jpeg``. Bytes that are a
-    different image of an allowed type are stored under the type they really
-    are; bytes that are no known image at all are refused.
+    Browsers guess MIME from the file extension, so valid image bytes of a
+    different allowed type are stored under the detected type instead.
     """
     if content_matches_type(data, content_type):
         return content_type
@@ -245,15 +244,10 @@ async def _ensure_quota_room(session: AsyncSession, org_id: uuid.UUID | None, si
 
 
 async def read_upload(file: UploadFile, policy: PhotoPolicy | None = None) -> bytes:
-    """The uploaded file's bytes, refused BEFORE they are buffered when they cannot be kept.
+    """Read uploaded bytes while rejecting disallowed types or oversized files early.
 
-    The route used to call ``await file.read()`` ahead of every check, so a
-    multi-gigabyte upload, or a video dropped on the photo zone, was loaded
-    whole into one worker's memory before the service got to answer 413 or 415.
-    The type is checked first, then the size
-    Starlette counted while spooling the part, and the read itself never asks
-    for more than one byte past the limit — so a file whose size is not known
-    up front still cannot buffer more than that.
+    Validates content type and Starlette's spooled ``file.size`` first, then
+    reads at most ``limit + 1`` bytes so oversized uploads never buffer in memory.
     """
     check_upload_content_type(file.content_type or "", policy)
     limit = _max_size_bytes(policy)
@@ -293,26 +287,11 @@ async def _get_event(session: AsyncSession, slug: str, event_id: uuid.UUID) -> E
 async def _get_plan_writable_event(
     session: AsyncSession, slug: str, event_id: uuid.UUID, actor_id: uuid.UUID | None
 ) -> Event:
-    """The event, or 409 when its branch takes no writes from this caller.
+    """Return the event after locking its branch ``FOR SHARE``, or 409 if read-only.
 
-    That is a merged or closed working branch, or a main an extension's
-    ``direct_edit`` policy protects.
-
-    Photos and Figma frames are plan content: a branch copies them, its merge
-    carries them to main, and approval hashes include them. The ``?branch=``
-    refusal in ``api/deps.py`` never ran here, because these routes address a
-    branch's event by its own id, so a merged branch kept taking screenshots
-    and drifted from the revision it merged. Same statuses and
-    same wording, read off the event's own branch. Main is stored with
-    ``status="merged"``, so it is split off by kind first. Like the ``?branch=``
-    refusal, the branch row is re-read ``FOR SHARE`` and held to the write's
-    commit, main's included: a write arriving during a merge of its branch
-    waits and then sees ``merged``, and one arriving on main
-    during any merge waits and applies after it.
-
-    Comments do not come through here: discussion is not plan content, and
-    approval hashes strip it. The routes' editor gate has already run, so a
-    caller it refuses gets its 403, never this 409.
+    Locks ``event.branch_id`` until commit to serialize plan-content writes
+    against merges. Splits ``main`` by ``BranchKind`` first (main stores
+    ``status="merged"``) for ``main_plan_policy``; merged/closed branches 409.
     """
     event = await _get_event(session, slug, event_id)
     branch = await hold_branch_for_plan_write(session, event.branch_id)
@@ -370,12 +349,11 @@ async def upload_photo(
     uploaded_by_user_id: uuid.UUID | None,
     policy: PhotoPolicy | None = None,
 ) -> EventPhoto:
-    """Store one upload with its organization's storage and limits (F20 PR11).
+    """Store an uploaded photo using its organization's storage and limits.
 
-    ``policy`` is the project's organization's, already resolved by the route
-    (which checked the upload against it while reading); resolved here when
-    omitted. The key is ``orgs/{org_id}/events/{event_id}/{photo_id}{ext}`` and
-    the row records the organization and the storage version it went to.
+    Resolves ``policy`` from ``slug`` when omitted. Writes under
+    ``{policy.key_prefix}{event_id}/{photo_id}{ext}`` and records the
+    organization and storage config version on the row.
     """
     if policy is None:
         policy = await policy_for_slug(session, slug)
@@ -471,14 +449,11 @@ async def _blob_is_referenced(
     storage_config_id: uuid.UUID | None,
     other_than: uuid.UUID | None = None,
 ) -> bool:
-    """Whether any attachment row points at this blob, the row ``other_than`` aside.
+    """Return whether any attachment row (aside from ``other_than``) points at this blob.
 
-    One blob routinely backs several rows: branch creation copies
-    ``storage_key`` onto every branch twin instead of duplicating the object,
-    and a merge copies it back onto main the same way. Deliberately not scoped
-    to the project or the event — any row holding the key keeps the blob. The
-    store is part of the identity (F20 PR11): the same key in another store is
-    another object.
+    Branch copies and merges share blobs without copying objects, so this check
+    is global across projects and events. Keyed by
+    ``(storage_backend, storage_key, storage_config_id)``.
     """
     clauses = [
         EventPhoto.storage_backend == storage_backend,
@@ -502,30 +477,18 @@ async def _blob_referenced_elsewhere(session: AsyncSession, photo: EventPhoto) -
 
 
 async def delete_unreferenced_blobs(session: AsyncSession, blobs: Iterable[BlobRef]) -> None:
-    """Delete each :data:`BlobRef` blob no attachment row points at any more.
+    """Best-effort delete of :data:`BlobRef` blobs no committed row references.
 
-    For a caller that has already COMMITTED the removal of rows holding these
-    keys without going through ``delete_photo`` — today the branch merge, whose
-    bulk delete of the photos a branch removed never touches storage. Deleting a
-    screenshot on a branch leaves the blob to main's row, which still holds it;
-    the merge then deleted that row and the object stayed in
-    the bucket with nothing pointing at it, for good. Each key is checked
-    against the committed rows first, so one a twin on another branch — or a
-    row the same merge inserted — still holds is left where it is.
-
-    Best-effort by contract: the rows are gone and committed, so the worst a
-    failure here can do is leave an object nobody points at. Logged, never
-    raised. A ``delete_photo`` or a branch creation copying the same key at the
-    same moment can still race this check.
+    Called after committed bulk photo deletes (such as branch merge). Re-checks
+    committed rows first so shared blobs survive; logs errors and never raises
+    (concurrent ``delete_photo`` or branch copies can still race).
     """
     released = sorted(set(blobs), key=lambda ref: (ref[0], ref[1], str(ref[2] or "")))
     if not released:
         return
     for storage_backend, storage_key, storage_config_id in released:
-        # Each key in the store it was WRITTEN to. An instance switched between
-        # backends still holds rows from the other one, and the same key there
-        # names a different object, or none; an organization's
-        # blob is in the storage version it was written with (F20 PR11).
+        # Delete from the exact backend and storage version the blob was written
+        # to: the same key in another backend or config names a different object.
         try:
             storage = await driver_for_blob(session, storage_backend, storage_config_id)
         except Exception:
@@ -568,16 +531,10 @@ async def delete_photo(
 ) -> None:
     event = await _get_plan_writable_event(session, slug, event_id, actor_id)
     photo = await _photo_on(session, event, photo_id)
-    # Figma-kind rows have no uploaded blob — skip storage cleanup. An uploaded
-    # blob goes with the LAST row that references it, not the first: deleting a
-    # screenshot on a branch used to delete the object main and every other
-    # branch still pointed at, so their images 404ed on GCS and /file raised
-    # FileNotFoundError on the local backend. This is the only
-    # place a blob is deleted for a row that exists, and the merge's
-    # ``delete_unreferenced_blobs`` the only one for rows already gone; event,
-    # branch and project deletes drop the rows by FK cascade and never touch
-    # storage. Still deleted BEFORE the row, so a failed
-    # delete leaves the row to retry.
+    # Figma rows have no blob. Delete an uploaded blob only when no other row
+    # references it (branch copies share one blob), and delete it before the DB
+    # row so a storage error leaves the row retryable. Event, branch, and
+    # project FK cascades do not touch storage.
     if (
         photo.kind == PHOTO_KIND_PHOTO
         and photo.storage_key
@@ -611,12 +568,11 @@ def _unsafe_url_char(char: str) -> bool:
 
 
 def is_figma_url(url: str) -> bool:
-    """Whether ``url`` is, as a whole, a link to a Figma file, prototype, design or board.
+    """Return whether ``url`` is a valid HTTPS Figma share link.
 
-    ``https://`` on ``figma.com`` or ``www.figma.com`` (no credentials, no
-    port), a path of ``/{file,proto,design,board}/{key}`` or
-    ``/community/file/{key}`` with anything after the key, and any query or
-    fragment (``?node-id=...``): the shapes Figma's share links take.
+    Requires ``https`` on ``figma.com`` or ``www.figma.com`` (no credentials or
+    port) and a ``/{file,proto,design,board}/{key}`` or ``/community/file/{key}``
+    path, allowing any query or fragment.
     """
     if any(_unsafe_url_char(char) for char in url):
         return False
@@ -746,11 +702,10 @@ async def create_comment(
 async def _announce_photo_comment_mentions(
     session: AsyncSession, slug: str, event: Event, comment: EventPhotoComment
 ) -> None:
-    """@mentions in a screenshot's thread (#259): the same pass as an event comment.
+    """Notify @mentions in a screenshot thread.
 
-    Only mentions: a screenshot thread has no watchers of its own. The
-    notification is about the event's discussion home (the main twin of a
-    branch copy), the id an event's subscriptions and mutes are kept under.
+    Screenshot threads have no watchers of their own. Targets the event's
+    canonical discussion home (the main twin of a branch copy).
     """
     if not mentioned_user_ids(comment.body):
         return
@@ -775,14 +730,11 @@ async def _announce_photo_comment_mentions(
 async def ensure_comment_deletable(
     session: AsyncSession, comment: EventPhotoComment, user: User, project_id: uuid.UUID
 ) -> None:
-    """Only the comment's author or an owner of the project may delete it.
+    """Raise 403 unless ``user`` is the comment's author or a project owner.
 
-    "Owner" is project role ``owner``, i.e. an owner/admin of the project's own
-    organization (:func:`project_access.member_role`). The editor gate on the
-    route answers "may this user write to the project"; it does not make another
-    editor's words theirs to remove. A comment whose author was deleted
-    (``user_id`` NULL) is left to owners. Shared by the event and the photo
-    threads, which are the same table.
+    Project ``owner`` means an org owner or admin (``project_access.member_role``);
+    route editor checks alone do not allow deleting another user's comment.
+    Comments with ``user_id=None`` require an owner. Shared by event and photo threads.
     """
     if comment.user_id is not None and comment.user_id == user.id:
         return
@@ -821,10 +773,8 @@ async def reorder_photos(
     *,
     actor_id: uuid.UUID,
 ) -> list[EventPhoto]:
-    # A repeated id passes the set comparison below and then takes the LAST
-    # position it is listed at, so [A, B, A] answered 200 while putting B first
-    # and listing A twice in the response. Checked before the
-    # lookup, like any other malformed body.
+    # Reject duplicates before the set check below, or a repeated id overwrites
+    # its sort_order and appears twice in the response.
     if len(set(photo_ids)) != len(photo_ids):
         raise HTTPException(
             status_code=422,
@@ -866,23 +816,11 @@ def _log_public_url_failure(backend_name: str, exc: Exception) -> None:
 
 
 async def _storage_of(session: AsyncSession | None, photo: EventPhoto) -> PhotoStorage | None:
-    """The driver that can read this row's blob, or ``None`` if none can.
+    """Return the storage driver for ``photo``'s own backend and config, or ``None``.
 
-    ``storage_backend`` is recorded per row for exactly this: it names the store
-    the key was written to, which an instance switched to the other backend can
-    still read as long as it is configured. ``None`` for a row that names
-    neither driver, and for a Figma row, which has no blob at all.
-
-    Every failure to BUILD the driver answers ``None`` too, not an exception:
-    ``GCSPhotoStorage`` raises without a bucket, and its client raises without
-    credentials, so a stray ``gcs`` row on a local instance would otherwise turn
-    every photo list into a 500 — a known failure shape. ``url_for`` then
-    hands back the ``/file`` URL and ``read_blob`` answers a 409 that names the
-    backend, which is a page that loads and an error that explains itself.
-
-    A row written with an organization's own storage (F20 PR11) is read with
-    the storage VERSION it names, whatever the organization uses now; with no
-    ``session`` to load that version it has no driver here either.
+    ``None`` for Figma rows, and for rows with a ``storage_config_id`` when there
+    is no ``session`` to load it. Also ``None`` when the driver cannot be built:
+    ``url_for`` then falls back to ``/file`` and ``read_blob`` answers 409.
     """
     if photo.kind != PHOTO_KIND_PHOTO or not photo.storage_backend:
         return None
@@ -919,11 +857,10 @@ def content_disposition(photo: EventPhoto) -> str:
 
 
 async def read_blob(session: AsyncSession, photo: EventPhoto) -> bytes:
-    """The photo's bytes, read through the backend the ROW names.
+    """Read ``photo``'s bytes from the backend recorded on the row, or raise 409.
 
-    Reading through the process's current driver instead sent every row written
-    before a backend switch to the wrong store, where the key names nothing: a
-    404 for all of them, with no hint that the switch was the cause.
+    Uses the row's own ``storage_backend`` rather than the active upload driver
+    so blobs written before a backend switch remain readable.
     """
     storage = await _storage_of(session, photo)
     if storage is None or not photo.storage_key:
@@ -945,22 +882,11 @@ async def url_for(
     *,
     session: AsyncSession | None = None,
 ) -> str:
-    """Build the URL surfaced to clients for this photo.
+    """Build the client URL for ``photo``: Figma embed, direct URL, or ``/file``.
 
-    GCS returns a signed (or public) URL the browser can fetch directly.
-    Local backend defers to the authenticated download endpoint exposed under
-    the project router. Figma-kind rows simply return the embed URL the
-    frontend iframes.
-
-    The download endpoint is org-qualified — ``/api/v1/orgs/{org}/projects/...``
-    — whenever the organization is known (F20 PR8): a project slug
-    is unique only inside its organization, so the legacy
-    ``/api/v1/projects/{slug}/...`` form resolves in whatever organization the
-    FETCHING request lands in, which for a multi-org user is not necessarily
-    the photo's. The callers pass the organization the listing request itself
-    resolved the slug in, so the URL answers in exactly that organization. The
-    legacy form still works (``OrgPathRewriteMiddleware`` keeps it) and is only
-    emitted when no organization is bound.
+    ``/file`` is used for local storage, an unreachable backend, or credentials
+    that cannot sign. Pass the ``org_slug`` in which ``slug`` was resolved: slugs
+    are unique only per organization, so the URL without it may hit another one.
     """
     if photo.kind == PHOTO_KIND_FIGMA:
         return photo.external_url or ""
@@ -974,15 +900,9 @@ async def url_for(
         try:
             external = await storage.public_url(photo.storage_key, photo.content_type)
         except Exception as exc:  # noqa: BLE001
-            # The /file route below is the documented fallback when a direct URL
-            # cannot be made, but it was only taken for a falsy return, which the
-            # GCS driver never gives. Credentials that cannot sign — ADC on
-            # Compute Engine or workload identity, gcloud user credentials —
-            # raise instead, and that turned every photo list and every upload
-            # response into a 500. /file reads through the
-            # storage client, which those credentials can do. Logged once per
-            # backend and error type: a canvas resolves every photo on every
-            # list, and a traceback per photo per request says nothing new.
+            # Fall back to ``/file`` when signing raises (such as ADC or
+            # workload identity credentials that can read blobs but cannot sign).
+            # Log once per backend and exception type so listings do not spam logs.
             _log_public_url_failure(storage.backend_name, exc)
         else:
             if external:

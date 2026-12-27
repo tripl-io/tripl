@@ -1,4 +1,4 @@
-"""Lifecycle enforcement payloads (#258): findings and successor adoption."""
+"""Lifecycle enforcement payloads: sunset findings and successor adoption."""
 
 import uuid
 from datetime import datetime
@@ -10,13 +10,11 @@ LifecycleFindingKindValue = Literal["sunset_overdue", "successor_silent"]
 
 
 class LifecycleFindingResponse(BaseModel):
-    """One finding of the daily sunset watch.
+    """One sunset-watch finding on a deprecated main-branch event.
 
-    ``event_id`` is the DEPRECATED event (main branch) the finding hangs on;
-    ``related_event_id`` is its successor for ``successor_silent`` and null for
-    ``sunset_overdue``. ``volume_24h`` is set on ``sunset_overdue``,
-    ``successor_volume_7d`` on ``successor_silent``. ``resolved_at`` is null
-    while the condition still holds.
+    ``related_event_id`` and ``successor_volume_7d`` are set for
+    ``successor_silent``. ``volume_24h`` is set for ``sunset_overdue``.
+    ``resolved_at`` is ``None`` while the finding remains open.
     """
 
     id: uuid.UUID
@@ -46,12 +44,11 @@ class EventMigrationSide(BaseModel):
 
 
 class EventMigrationResponse(BaseModel):
-    """Successor adoption for a retired event: "Old 1,240/day → New 3,800/day".
+    """Successor adoption comparing daily volumes of a retired event and its replacement.
 
-    ``ratio`` is ``new / old`` daily volume — how many times the old event's
-    volume the successor now receives (1,240 -> 3,800 is ``3.06``). Above 1 the
-    successor has overtaken the old event. Null when the old event received
-    nothing in the window.
+    ``ratio`` is ``new.daily_avg_7d / old.daily_avg_7d`` (above 1 once the
+    successor overtakes the old event), or ``None`` when the old event had zero
+    volume in the window.
     """
 
     old: EventMigrationSide

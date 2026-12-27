@@ -1,8 +1,7 @@
-"""Dependency graph and impact analysis (GH #257, F04).
+"""Dependency graph and impact analysis payloads.
 
-Read-only shapes: nothing here is persisted and nothing here refuses a change.
-The one blocking check stays ``services.metrics.fact_table_dependents`` (409 on a
-fact-table edit that would strand a metric); these answers only WARN.
+Read-only advisory shapes: nothing here is persisted or blocks a change.
+Blocking fact-table checks live in ``services.metrics.fact_table_dependents``.
 """
 
 import uuid
@@ -60,8 +59,8 @@ class DependencyEdge(BaseModel):
     # A plain sentence fragment, e.g. "metric uses event in its composition".
     relation: str
     certainty: DependencyCertainty
-    # A frontend path (``/o/{org}/p/{slug}/...``, F20 PR8) without ``?branch=``; the caller adds
-    # the branch it is looking at. Null when there is no page to link to.
+    # Frontend path (``/o/{org}/p/{slug}/...``) without ``?branch=``; the caller
+    # appends the active branch. ``None`` when there is no page to link to.
     url_hint: str | None = None
     # 1 for a neighbour of the asked entity, 2 for a neighbour of a neighbour
     # (only present when ``depth=2`` was requested).

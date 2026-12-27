@@ -1,36 +1,14 @@
-"""Worker task that collects per-bucket values for catalog MetricDefinitions.
+"""Worker tasks collecting per-bucket float values for catalog MetricDefinitions.
 
-Mirrors ``collect_metrics`` (event metrics) but writes Float values into
-``metric_values`` / ``metric_value_breakdowns``. Three kinds are supported:
+Supports ``fact`` (batched per fact table via ``collect_fact_metrics_batch``),
+``sql`` (validated SELECT via ``adapter.get_preview_rows``), and
+``event_composition`` (from ``event_metrics`` plus optional ``count_distinct``).
 
-* ``fact`` -- an aggregation over a column of a separately-defined ``FactTable``,
-  collected only by ``collect_fact_metrics_batch``, which shares one warehouse
-  scan between the metrics of a fact table. ``single`` collects
-  one operand series; ``ratio`` divides a numerator series by a denominator
-  series (each operand a — possibly different — FactTable). The base query, time
-  column and data source are taken from the referenced FactTable; a named row
-  filter is resolved to its stored SQL fragment at collection time.
-* ``sql`` -- a user-authored per-bucket SELECT, executed via
-  ``adapter.get_preview_rows`` after a defensive ``validate_select_sql`` that
-  binds the value/time column names.
-* ``event_composition`` -- derived from already-collected ``event_metrics`` on
-  the source scan grid: ``single`` count, ``ratio`` A/B, or
-  ``per_distinct_user`` (numerator / per-bucket distinct-user count, the latter
-  being a fresh warehouse ``count_distinct`` series).
-
-Idempotency: every kind WINDOW-DELETEs the affected ``(definition[, config])``
-rows before UPSERTing, so a re-run overwrites a window instead of duplicating
-it. ``fact`` / ``sql`` write ``scan_config_id = NULL`` rows;
-``event_composition`` writes rows keyed by the source ``scan_config_id`` grid.
-
-NOTE on divide-by-zero: ``metric_values.value`` is NOT NULL (see the M2 model /
-migration), so a ``ratio`` / ``per_distinct_user`` bucket whose denominator is
-zero -- which the pure evaluator maps to ``None`` -- is NOT written. The
-window-delete-then-insert pass means any previously stored value for that bucket
-is cleared, so the bucket reads back as "no value" (absent) rather than a
-misleading ``0``.
-
-Tests monkey-patch ``_resolve_value_window`` as a global of THIS module.
+Idempotency: window-deletes affected ``(definition[, config])`` rows before
+upserting (``fact``/``sql`` use ``scan_config_id = NULL``; ``event_composition``
+uses the source ``scan_config_id``). Divide-by-zero (``None``) buckets are
+omitted (``value`` is NOT NULL), leaving them absent. Tests monkey-patch
+``_resolve_value_window`` as a global of this module.
 """
 
 from __future__ import annotations
@@ -128,31 +106,11 @@ logger = logging.getLogger(__name__)
 
 
 def event_composition_binding_error(definition: MetricDefinition) -> str | None:
-    """Why this metric can never produce a value, or ``None`` if it can.
+    """Return an error string if an ``event_composition`` metric has missing bindings.
 
-    An ``event_composition`` metric reads an already-collected series, which is
-    empty in TWO different situations that the collector then treated identically:
-
-    * the operand is configured and simply has no rows yet — legitimately zero,
-      and it must stay silent;
-    * the metric has no operand AT ALL, both the event ref and the event-type
-      ref being NULL — structurally unable to produce anything, ever.
-
-    Reporting the second as ``{"values": 0, "grids": 0}`` is what made the flatline bug
-    invisible for as long as it was: a SUCCESS with zero rows leaves
-    ``last_collection_status`` green, and ``_event_composition_due`` then reads
-    the same empty series and returns ``False`` forever, so the scheduler stops
-    asking. The metric flatlines and nothing anywhere says why.
-
-    A user cannot reach this state by hand — the schemas require a numerator on
-    create and on update, and a denominator for ``ratio`` — so a NULL operand is
-    ALWAYS the footprint of an ``ondelete="SET NULL"``: a deleted event
-    (now also carried by the group merge) or a deleted event type.
-    Checking the binding rather than the deleting door is the
-    point: one kind-level guard covers every present and future door.
-
-    Returned rather than raised so ``_event_composition_due`` can ask the same
-    question without catching an exception.
+    Distinguishes NULL operand refs (from ``ondelete="SET NULL"``) from a valid
+    operand with zero rows so broken metrics fail loudly instead of succeeding
+    silently. Returned rather than raised so ``_event_composition_due`` can call it.
     """
     if definition.composition is None:
         return "This metric has no composition set, so there is nothing to compute."
@@ -179,19 +137,10 @@ def event_composition_binding_error(definition: MetricDefinition) -> str | None:
 
 
 def mark_collection_error(definition: MetricDefinition, message: str) -> None:
-    """Put one metric into the error state — the only way it is entered.
+    """Put one metric into the error state via ``MetricDefinition.mark_collection_error``.
 
-    The rule itself now lives on ``MetricDefinition.mark_collection_error``;
-    read it there. It moved because the seventh call site is not a worker: the
-    group-rule merge in ``core.analyzers`` has to fail a metric whose two ratio
-    operands have collapsed onto one event, and ``core`` must never import
-    ``worker``. Copying three assignments into a second module was the one
-    option ruled out — that is exactly the drift
-    ``test_no_error_path_can_set_the_status_without_the_timestamp`` exists to
-    catch, and that test now walks the model module too.
-
-    Kept as a delegator so the six existing call sites, and the tests importing
-    it from here, do not move. Does NOT commit.
+    Kept as a delegator so worker call sites and tests share one implementation;
+    does not commit.
     """
     definition.mark_collection_error(message)
 
@@ -210,17 +159,11 @@ _LONG_VALUE_DIGEST_LENGTH = 12
 
 
 def _fact_breakdown_value(raw: object) -> str:
-    """The stored key of one warehouse breakdown value: fits the column, stays distinct.
+    """Fit a breakdown value into ``MAX_BREAKDOWN_VALUE_LENGTH`` without collisions.
 
-    The warehouse groups on the FULL value, so two values that differ only past
-    the column width (long URLs with tracking parameters) come back as two rows
-    of one bucket. Cut to a bare prefix they shared one upsert conflict key:
-    PostgreSQL refused the statement ("cannot affect row a second time") and the
-    metric failed on every run, and SQLite silently kept one of them. A fact
-    value cannot be summed into its twin the way an event count is — an avg,
-    ratio or distinct count does not add — so an over-long value keeps a prefix
-    and ends in a digest of the whole value instead: distinct, and stable from
-    run to run so a bucket's re-collection overwrites the same row.
+    Appends ``~<sha256[:12]>`` to over-long values instead of bare truncation so
+    distinct warehouse strings do not collide in Postgres ``ON CONFLICT`` (fact
+    aggregates like avg/ratio cannot be summed) and remain deterministic on re-runs.
     """
     value = str(raw)
     if len(value) <= MAX_BREAKDOWN_VALUE_LENGTH:
@@ -261,12 +204,11 @@ def _resolve_value_window(
     metric_definition_id: uuid.UUID,
     interval_code: str,
 ) -> tuple[datetime, datetime]:
-    """Resolve the [from, to) collection window for a fact/sql metric.
+    """Resolve ``[time_from, time_to)`` for a fact/sql metric up to the latest boundary.
 
-    Window end is the latest complete interval boundary. Window start resumes one
-    interval before the last stored bucket (so the last bucket is recomputed), or
-    falls back to ``DEFAULT_COLLECTION_BUCKETS`` intervals on first collection.
-    Kept here (not in ``_helpers``) so tests can monkey-patch this module global.
+    Resumes two intervals before ``collection_progress_to`` (clamped to ``time_to``),
+    or ``DEFAULT_COLLECTION_BUCKETS`` back on first run. Kept as a module global
+    so tests can monkey-patch it.
     """
     delta = get_interval(interval_code).delta
     time_to = floor_to_bucket(datetime.now(UTC), interval_code)
@@ -283,8 +225,8 @@ def _resolve_value_window(
         delta=delta,
     )
     if progress_to is not None:
-        # Preserve the historical two-bucket overlap: the latest completed
-        # bucket and the one immediately before it are recomputed for late data.
+        # Overlap by two buckets: the latest completed bucket and the one
+        # before it are recomputed for late data.
         effective_progress_to = min(progress_to, time_to)
         time_from = effective_progress_to - delta * 2
     else:
@@ -300,22 +242,11 @@ def _effective_value_window(
     window_override: tuple[datetime, datetime] | None,
     manual_backfill: bool = False,
 ) -> tuple[datetime, datetime]:
-    """Use an explicit ``window_override`` when given, else the resume window.
+    """Return ``window_override`` when provided, else ``_resolve_value_window``.
 
-    Keeps the override-vs-default choice in one place so every fact/sql
-    collection path honours a manually-requested window identically.
-
-    ``manual_backfill`` marks the bounded window a "collect now" click derives
-    from ``compute_manual_collect_window``. That window is applied to every
-    metric the click sweeps in — the whole fact-table dependency closure, not
-    just the clicked one — so it may only ever reach FURTHER BACK than a metric's
-    own resume point, never ahead of it. A metric lagging by more than the manual
-    window (it had been failing, or was just reactivated) would otherwise collect
-    only the recent slice while ``_stamp_metric_success`` advanced its watermark
-    to the window end, stranding the un-queried buckets in between where no later
-    resume reaches them. A legacy explicit replay window (``window_from`` /
-    ``window_to`` on the task) is a deliberate request for one exact range and is
-    still honoured verbatim.
+    With ``manual_backfill=True``, returns ``(min(manual_from, resume_from), manual_to)``
+    so a manual refresh sweeping in lagging metrics never skips ahead of their
+    backlog when advancing watermarks. Explicit replay windows are honoured verbatim.
     """
     if window_override is None:
         return _resolve_value_window(
@@ -337,11 +268,9 @@ def _effective_value_window(
 def _parse_window_override(
     window_from: str | None, window_to: str | None
 ) -> tuple[datetime, datetime] | None:
-    """Parse the optional manual-collection window passed to the worker tasks.
+    """Parse optional ISO ``window_from``/``window_to`` overrides into aware datetimes.
 
-    Both bounds are required together (mirrors ``collect_metrics`` replay). ISO
-    strings are coerced to aware datetimes; ``None``/``None`` means "no override"
-    (the scheduler's resume window is used).
+    Both bounds are required together; ``None``/``None`` uses the resume window.
     """
     if (window_from is None) != (window_to is None):
         msg = "Both window_from and window_to are required for a manual collection window"
@@ -405,14 +334,10 @@ def _read_event_metric_series(
 def _composition_stored_bounds_by_grid(
     session: Session, *, metric_definition_id: uuid.UUID
 ) -> dict[uuid.UUID, tuple[datetime, datetime]]:
-    """The ``(oldest, newest)`` bucket this composition metric has stored, per grid.
+    """Return ``{scan_config_id: (min_bucket, max_bucket)}`` stored for a composition metric.
 
-    One grouped query rather than a lookup per grid. This is the composition
-    path's equivalent of ``_resolve_value_window``'s ``max(MetricValue.bucket)``:
-    an event_composition metric has no interval and no watermark of its own, so
-    its own stored rows are the only record of how far it has got. The MIN is the
-    other half of that record — the backward frontier
-    ``_composition_backfill_region`` walks down from.
+    One grouped query supplying both the forward resume floor and the backward
+    backfill frontier.
     """
     rows = session.execute(
         select(
@@ -436,23 +361,11 @@ def _composition_stored_bounds_by_grid(
 def _composition_series_floor(
     *, stored_max: datetime | None, head_bucket: datetime, delta: timedelta
 ) -> datetime:
-    """Oldest bucket one event_composition run's RESUME region may reach on a grid.
+    """Return the oldest bucket for a grid's forward resume region.
 
-    Resumes two buckets before the metric's own last stored bucket — the same
-    overlap ``_resolve_value_window`` keeps for late data and for recomputing the
-    most recent bucket — but never reaches further back than
-    ``EVENT_COMPOSITION_BACKFILL_BUCKETS`` from the head of the source series.
-    That outer bound is what makes the never-stored grid (and the grid whose
-    every bucket divides by zero, which therefore never stores anything) safe.
-
-    Clamped to ``head_bucket`` so the newest source bucket is always inside the
-    region: a grid whose stored values run AHEAD of its source — history pruned
-    behind them — would otherwise trim its whole series away and do nothing.
-
-    This bound alone is a ONE-WAY RATCHET: once a value is stored, ``stored_max``
-    only ever moves forward, so the region never widens and pre-history the first
-    run did not reach would be out of reach for good.
-    ``_composition_backfill_region`` is what un-ratchets it.
+    Resumes two buckets before ``stored_max``, at most ``EVENT_COMPOSITION_BACKFILL_BUCKETS``
+    before ``head_bucket``. The final clamp keeps the newest source bucket in the region when
+    stored values run ahead of a pruned source. ``_composition_backfill_region`` goes older.
     """
     cap = head_bucket - delta * EVENT_COMPOSITION_BACKFILL_BUCKETS
     floor = cap if stored_max is None else max(stored_max - delta * 2, cap)
@@ -466,34 +379,11 @@ def _composition_backfill_region(
     oldest_source: datetime,
     delta: timedelta,
 ) -> tuple[datetime, datetime] | None:
-    """One bounded chunk of un-composed pre-history, as ``[floor, ceiling)``.
+    """Return one bounded pre-history chunk ``[floor, ceiling)`` below ``stored_min``, or ``None``.
 
-    ``None`` when there is nothing to do. Why this exists: the resume region is
-    anchored on ``max(MetricValue.bucket)``, which only moves forward, so a grid
-    carrying more history than ``EVENT_COMPOSITION_BACKFILL_BUCKETS`` intervals
-    would be permanently truncated at whatever the first run happened to reach —
-    and because ``_clear_collected_metric_data`` wipes every stored value on any
-    material definition edit, editing such a metric would DESTROY the part of its
-    chart the next run could not re-derive.
-
-    So each run also walks the frontier backwards by one bounded step: at most
-    ``EVENT_COMPOSITION_BACKFILL_BUCKETS`` intervals below the metric's own oldest
-    stored bucket, and never below the oldest bucket the source series actually
-    has. A long history is filled in over successive dispatches instead of being
-    unreachable, while the work per run stays bounded by the same constant that
-    bounds the first run — two bounded regions, never an unbounded re-query.
-
-    The ceiling is clamped to ``resume_floor`` so the chunk cannot overlap the
-    resume region and compose the same buckets twice in one run. Buckets BETWEEN
-    the frontier and the resume floor are already composed and are still not
-    revisited: this fills gaps, it does not repair a stored value whose source
-    changed underneath it.
-
-    One honest limit: the frontier is the stored MIN, and a bucket whose composed
-    value is ``None`` (divide-by-zero) stores no row. A chunk in which every
-    bucket divides by zero therefore leaves the frontier where it was and is
-    retried on the next dispatch. That costs one bounded pass per run and cannot
-    error; it is not a permanent failure.
+    Steps at most ``EVENT_COMPOSITION_BACKFILL_BUCKETS`` below ``min(stored_min,
+    resume_floor)`` down to ``oldest_source`` without overlapping the resume
+    region. Does not revisit middle buckets; all-divide-by-zero chunks retry.
     """
     if stored_min is None:
         # Nothing stored on this grid yet — the first-run cap in
@@ -532,16 +422,10 @@ def _load_fact_table(
 
 
 def _metric_breakdown_columns(definition: MetricDefinition) -> list[str]:
-    """Return the metric's configured breakdown dimensions in collection order.
+    """Return deduplicated breakdown columns (including version/platform) in order.
 
-    Deduplicated, order preserved. The schema now refuses to SAVE a repeated
-    ``breakdown_columns`` entry, but rows stored before it still carry one, and a
-    column listed twice makes assembly emit each ``(bucket, breakdown_value)``
-    row twice inside a single ``INSERT ... ON CONFLICT DO UPDATE``, which
-    Postgres refuses with "command cannot affect row a second time" — the metric
-    then errors on every tick. This guard is what protects the
-    legacy rows; the ``app_version``/``platform`` extras were always deduplicated
-    against the stored list, just never the stored list against itself.
+    Deduplication prevents duplicate ``(bucket, breakdown_value)`` keys inside
+    one Postgres ``ON CONFLICT DO UPDATE`` statement.
     """
     breakdown_columns: list[str] = []
     seen: set[str] = set()
@@ -708,14 +592,10 @@ def _score_collected_metric(session: Session, definition: MetricDefinition) -> N
 
 
 def _stamp_batch_dependency_error(session: Session, definition: MetricDefinition) -> None:
-    """Report a sibling's batch failure on the clicked metric WITHOUT dropping its data.
+    """Mark the clicked metric errored when a batch sibling fails, keeping its committed data.
 
-    The clicked metric is what the UI's collection watcher polls, so a partially
-    failed shared batch has to surface through it. Its own scan succeeded and was
-    already committed by ``_stamp_metric_success``; routing this through
-    ``_stamp_metric_error`` would roll that commit's successor transaction back
-    and discard correct rows because an unrelated metric failed. Overwrite the
-    status only, leaving the collected values and the watermark in place.
+    The UI watcher polls this metric; overwrite only status/error without rolling
+    back its already-committed values or watermark.
     """
     mark_collection_error(
         definition, "One or more dependent metrics failed during the shared collection batch"
@@ -772,15 +652,8 @@ class _FactBatchContext:
     """Lazily-built fact-table / data-source / adapter caches for one batch."""
 
     session: Session
-    #: Fact tables that already passed ``_load_fact_table``'s project scope for
-    #: the metric that resolved them. Keyed by id alone, which is sound only
-    #: because :meth:`resolve` re-applies the scope on every cache HIT: one batch
-    #: mixes projects (``schedule.check_metric_definitions_due`` groups fact
-    #: metrics by interval alone), so an entry cached under project A used to be
-    #: served to project B's metric past the check that would refuse it
-    #:. The out-of-resolve readers in
-    #: ``_run_shared_scans`` only index ids a successful ``resolve``
-    #: registered, so every entry they read has already been scoped.
+    #: Fact tables cleared by ``_load_fact_table``; :meth:`resolve` re-checks
+    #: ``project_id`` on cache hit because one batch can mix projects.
     fact_tables: dict[uuid.UUID, FactTable] = field(default_factory=dict)
     adapters: dict[uuid.UUID, BaseAdapter] = field(default_factory=dict)
     columns: dict[uuid.UUID, set[str]] = field(default_factory=dict)
@@ -788,13 +661,9 @@ class _FactBatchContext:
     #: Why a data source could not be opened: its other metrics fail at once
     #: instead of each waiting out the connect timeout.
     unreachable: dict[uuid.UUID, Exception] = field(default_factory=dict)
-    #: ``(data_source_id, project_id)`` pairs already cleared by
-    #: ``_reject_foreign_data_source``. Keyed by BOTH because one batch mixes
-    #: projects: ``check_metric_definitions_due`` groups the fact metrics it
-    #: dispatches by interval alone, so an adapter this project legitimately
-    #: opened is sitting in ``adapters`` when the next project's metric asks for
-    #: the same source. A per-source-only memo would let that second project
-    #: inherit the first one's verdict.
+    #: ``(data_source_id, project_id)`` pairs cleared by
+    #: ``_reject_foreign_data_source``; keyed by both because one batch can mix
+    #: projects sharing a cached adapter.
     scoped: set[tuple[uuid.UUID, uuid.UUID]] = field(default_factory=set)
 
     def resolve(
@@ -1079,13 +948,11 @@ def _scan_isolating_bad_specs(
     group_columns: int,
     scan: Callable[[list[AggregateSpec]], _ScanResult],
 ) -> list[tuple[object, ...]]:
-    """Run one shared scan, blaming a failure only on the specs that cause it.
+    """Run one shared scan, isolating query failures to the specs that cause them.
 
-    One invalid filter fails the whole statement, so a query error reruns the
-    chunk once per spec. ``errors`` (by spec key) collects the failures; a spec
-    already in it is left out, which keeps the following chunks shared. Rows are
-    ``group_columns`` cells, then one cell per entry of ``specs``, ``None`` for a
-    spec that failed.
+    Reruns per spec on query errors and records failures in ``errors`` (skipped
+    in later chunks so remaining specs stay shared). Returns ``group_columns``
+    plus one cell per spec (``None`` for failed specs).
     """
     live = [spec for spec in specs if spec.key not in errors]
     if not live:
@@ -1361,16 +1228,11 @@ def _run_fact_interval_group(
     completion_metric_id: uuid.UUID | None = None,
     prior_errors: int = 0,
 ) -> dict[str, int]:
-    """Collect every fact metric of one interval group in shared warehouse scans.
+    """Collect one interval group's fact metrics via shared multi-aggregate scans.
 
-    Plans dedup'd aggregates per fact table (and per breakdown dimension), runs ONE
-    multi-aggregate scan per fact table plus one per breakdown scan over a covering
-    window, then writes each metric over its OWN window with isolated per-metric
-    error capture. A scan that one metric's SQL breaks is rerun per aggregate, so
-    the metrics sharing it still collect. ``window_override`` replaces each metric's
-    resume window when set; with ``manual_backfill`` it only widens it (see
-    ``_effective_value_window``), so a swept-in metric that is further behind than
-    the manual window keeps its backlog.
+    Scans once per fact table and breakdown key over a covering window, isolating
+    bad-filter specs per aggregate. Writes each metric over its own window. With
+    ``manual_backfill`` that window never starts later than the metric's resume point.
     """
     context = _FactBatchContext(session=session)
     scans = _GroupScans(interval_code=interval_spec.code)
@@ -1427,33 +1289,11 @@ def _reject_foreign_data_source(
     project_id: uuid.UUID,
     data_source: DataSource,
 ) -> None:
-    """Fail the collection if the stored data source is another project's.
+    """Raise ``CollectionError`` if ``data_source`` is outside ``project_id``'s scope.
 
-    The save door (``data_source_scope.load_project_data_source``, for ``sql``
-    metrics and fact tables alike) is SAVE-time, and rows written before it
-    walked in while it was open: this collector resolves the credential by primary
-    key alone and the scheduler dispatches every active metric with no scoping
-    join, so such a row kept running its project's free-text SELECT under a
-    foreign warehouse credential, unattended, forever.
-
-    Called on EVERY credential this module opens, not just the ``sql`` one: the
-    fact half reaches its warehouse through ``fact_tables.data_source_id``, and
-    ``_load_fact_table`` scopes the fact TABLE to the metric's project while
-    nothing scoped the source behind it. That half needs the guard MORE, because
-    a later change tightened its save door from "a ScanConfig binds this source
-    to this project" to ownership — so a stored binding the save door would now
-    refuse (a workspace-global source this project has since stopped scanning,
-    or one owned by another project) survives untouched in ``fact_tables`` and
-    is honoured on every tick.
-
-    The verdict is the SAME predicate the save doors apply
-    (:func:`data_source_out_of_project_scope`) — one rule, every caller — so a
-    legacy row now fails loudly, with a red metric and a message an owner can
-    act on, instead of quietly succeeding.
-
-    Takes ``project_id`` rather than the metric definition because the batched
-    fact path resolves data sources inside ``_FactBatchContext``, which is keyed
-    by fact table and holds no single definition.
+    Enforces :func:`data_source_out_of_project_scope` at collection time for both
+    ``sql`` and ``fact`` credentials so legacy or cross-project bindings fail
+    loudly instead of running under a foreign credential.
     """
     scanning_project_ids: set[uuid.UUID] = set()
     if data_source.project_id is None:
@@ -1483,20 +1323,11 @@ def _collect_sql(
     window: tuple[datetime, datetime] | None = None,
     manual_backfill: bool = False,
 ) -> dict[str, object]:
-    """Collect a sql metric: execute the user SELECT and bucket its rows.
+    """Execute a validated user SELECT per chunk and upsert bucketed float values.
 
-    The SELECT must project the configured value column (default ``value``)
-    and the configured time column (re-checked here with
-    ``validate_select_sql``). Each returned row is floored to the interval;
-    later rows for the same bucket overwrite earlier ones. A ``NULL`` value
-    cell records that bucket as ABSENT — a gap, the same reading
-    ``_GroupScans.series`` gives a NULL aggregate on the fact path — rather
-    than failing the whole collection; a non-numeric cell is still an error.
-    ``window`` overrides the resume window for a manual backfill; with
-    ``manual_backfill`` that window may only reach FURTHER BACK than the
-    metric's own resume point, never skip ahead of it, so a lagging metric
-    keeps its backlog instead of stranding it (a legacy explicit replay window
-    is still honoured verbatim).
+    Floors timestamps to the interval (later rows overwrite earlier ones);
+    ``NULL`` values leave the bucket absent while non-numeric cells error.
+    Honours ``window`` (widening-only when ``manual_backfill=True``).
     """
     if definition.data_source_id is None or definition.interval is None:
         msg = "sql metric requires a data source and interval"
@@ -1515,11 +1346,9 @@ def _collect_sql(
             metric_sql, value_column=value_column, time_column=time_column
         )
     except ValueError as exc:
-        # The validator's message is tripl-authored English naming the missing
-        # or unsafe part ("SELECT must project a 'value' column", ...). Letting
-        # the bare ValueError escape made ``user_facing_error`` fall back to
-        # "Scan failed due to an internal error." on a mistake the user can
-        # actually fix.
+        # Raise CollectionError so ``user_facing_error`` shows the validator's
+        # message, which names the missing or unsafe part. A bare ValueError
+        # becomes a generic internal error.
         raise CollectionError(str(exc)) from exc
 
     ds = session.get(DataSource, definition.data_source_id)
@@ -1614,16 +1443,11 @@ def _compose_grid_region(
     denominator: Mapping[datetime, float],
     user_id_column: str,
 ) -> tuple[int, bool]:
-    """Evaluate and store ONE bounded region of one source grid.
+    """Evaluate and upsert one bounded region of one source grid.
 
-    Returns ``(rows_written, evaluated)``; ``evaluated`` says whether the region
-    produced any composed bucket at all, which is what makes the grid count toward
-    the task's ``grids`` total even when every bucket divided by zero.
-
-    BOTH operand series must already be cut to the region: the warehouse
-    distinct-user query spans min(numerator)..max(numerator), and the
-    window-delete spans the union of the evaluated buckets, so one bucket outside
-    the region would widen both.
+    Returns ``(rows_written, evaluated)`` where ``evaluated`` is True even if
+    every bucket divided by zero or was dropped. Both operands must already be
+    cut to the region because the distinct-user query and delete span them.
     """
     if not numerator and not denominator:
         return 0, False
@@ -1664,14 +1488,10 @@ def _compose_grid_region(
 
     if not values:
         return 0, False
-    # Derive the delete window from the UNION of both series -- i.e. every
-    # evaluated bucket, including divide-by-zero buckets mapped to None -- not
-    # the numerator alone. A ``ratio`` denominator can carry buckets that
-    # precede min(numerator) or follow max(numerator); ``evaluate_composition``
-    # densifies value rows onto those buckets, so the window cleared before the
-    # UPSERT must cover the full union. A numerator-only window would leave such
-    # a row stranded once its denominator later drops to zero (value -> None,
-    # no UPSERT row), because no future window-delete would ever reach it.
+    # Derive the delete window from the union of all evaluated buckets (including
+    # divide-by-zero None buckets), not numerator alone: a ratio denominator can
+    # extend past numerator, and numerator-only deletes leave stale rows stranded
+    # when the denominator later drops to zero.
     window_from = min(values)
     window_to = max(values) + delta
 
@@ -1700,50 +1520,19 @@ def _collect_event_composition(
     window: tuple[datetime, datetime] | None = None,
     manual_backfill: bool = False,
 ) -> dict[str, object]:
-    """Collect an event_composition metric from already-stored event_metrics.
+    """Compose an ``event_composition`` metric from stored ``event_metrics`` per grid.
 
-    Reads the numerator (and, for ``ratio``, denominator) event-metric series on
-    each source scan grid, evaluates the composition per grid, and writes
-    ``MetricValue`` rows keyed by that ``scan_config_id``. ``per_distinct_user``
-    additionally fetches a warehouse distinct-user denominator per grid.
-
-    Each grid is composed in at most TWO bounded regions per run, never over its
-    full retained history:
-
-    * the RESUME region (``_composition_series_floor``) — two buckets before the
-      metric's own last stored bucket on that grid plus everything newer, or at
-      most ``EVENT_COMPOSITION_BACKFILL_BUCKETS`` back from the head of the source
-      series when it has stored none;
-    * one BACKFILL chunk (``_composition_backfill_region``) — up to
-      ``EVENT_COMPOSITION_BACKFILL_BUCKETS`` intervals below the metric's own
-      OLDEST stored bucket, so pre-history the first run could not reach is filled
-      in over successive dispatches rather than being stranded for good.
-
-    That bound is why: the previous full-history re-derivation meant a
-    ``per_distinct_user`` metric re-queried the warehouse over its entire retained
-    history on EVERY dispatch, and died permanently once that history exceeded
-    ``METRIC_QUERY_ROW_LIMIT`` buckets. Two bounded regions keep that fixed while
-    still reaching the whole series eventually.
-
-    What is still given up: buckets the metric has ALREADY composed, between its
-    oldest stored bucket and the resume floor, are not revisited. A historical
-    event-metric bucket that changes after its composed value has scrolled out of
-    the resume region is therefore not recomputed — the backfill fills gaps, it
-    does not repair a stored value whose source changed underneath it.
-
-    ``window`` and ``manual_backfill`` are accepted for a uniform collector
-    signature but ignored: an event_composition metric has no interval of its
-    own, so there is no grid for the service to compute a window against, and
-    ``trigger_metric_collection`` dispatches it with neither.
+    Runs at most two bounded regions per grid (forward resume and one backward
+    backfill chunk) to stay under ``METRIC_QUERY_ROW_LIMIT``; already-composed
+    middle buckets are not revisited. Ignores ``window`` and ``manual_backfill``.
     """
     binding_error = event_composition_binding_error(definition)
     if binding_error is not None:
         raise CollectionError(binding_error)
     raw_composition = definition.composition
     if raw_composition is None:  # pragma: no cover - the guard above already raised
-        # Unreachable, and kept anyway: the guard owns the rule so that
-        # ``_event_composition_due`` can ask the same question, which leaves the
-        # type checker unable to see the narrowing it used to get here.
+        # Unreachable (already checked by ``event_composition_binding_error``);
+        # kept so the type checker sees ``raw_composition`` narrowed.
         msg = "event_composition metric requires a composition"
         raise CollectionError(msg)
     composition = (
@@ -1780,7 +1569,7 @@ def _collect_event_composition(
     for scan_config_id, bounds in numerator_bounds.items():
         scan_config = session.get(ScanConfig, scan_config_id)
         if scan_config is None or not scan_config.interval:
-            # No interval -> cannot align a delete window for this grid; skip.
+            # No interval: cannot align a delete window for this grid; skip.
             continue
         delta = get_interval(scan_config.interval).delta
 
@@ -1855,27 +1644,11 @@ def collect_metric_definitions(
     force: bool = False,
     manual_backfill: bool = False,
 ) -> dict[str, object]:
-    """Collect one ``sql`` / ``event_composition`` metric into ``metric_values``.
+    """Collect one ``sql`` or ``event_composition`` metric into ``metric_values``.
 
-    Fact metrics go to ``collect_fact_metrics_batch``. Stamps ``last_collected_at`` /
-    ``last_collection_status`` / ``last_collection_error`` inline (success or a
-    sanitized error). The full exception is logged; only a safe summary is
-    persisted. An optional ``window_from`` / ``window_to`` pair (ISO strings)
-    backfills an explicit recent window for a manual "collect now"; omitted, the
-    scheduler's resume window is used. event_composition ignores the window.
-
-    ``force`` is set only by the manual "collect now" trigger: it bypasses the
-    active-status skip so a freshly-created (draft) metric still produces data.
-    The scheduler always dispatches with ``force=False``, so scheduled collection
-    stays active-only.
-
-    ``manual_backfill`` marks the bounded window as one the "collect now" click
-    derived from ``compute_manual_collect_window``, which is a floor the metric
-    may reach past, not a replacement: a metric lagging by more than that window
-    would otherwise collect the recent slice only while its progress jumped to
-    the window end, stranding the buckets in between. The scheduler (no window)
-    and legacy explicit-replay callers pass ``False`` and are unaffected. Mirrors
-    ``manual_backfill_all`` on ``collect_fact_metrics_batch``.
+    Fact metrics use ``collect_fact_metrics_batch``. ``force=True`` also collects non-active
+    metrics; the scheduler must leave it False. ``event_composition`` ignores the ISO window.
+    With ``manual_backfill=True`` the window never starts later than the metric's resume point.
     """
     session = _get_sync_session()
     try:
@@ -1967,14 +1740,9 @@ def _run_fact_metrics_batch(
 ) -> dict[str, int]:
     """Group fact metrics by interval and collect each group in shared scans.
 
-    Metrics dispatched together usually share one interval (the scheduler groups
-    by interval before dispatch), but grouping here as well keeps the collector
-    correct if a caller mixes intervals: each interval has its own bucket grid /
-    ``interval_code``, so it gets its own set of shared scans. ``window_override``
-    is forwarded to every group for legacy explicit-window callers. A manual
-    fact-table refresh sets ``manual_backfill_all`` instead: each interval group
-    receives its own bounded backfill window, so a clicked 1h metric never forces
-    a dependent 1d/1w metric onto the wrong bucket grid.
+    Runs the completion metric's group and metric last. Forwards ``window_override``
+    for explicit callers, or computes a per-interval manual window when
+    ``manual_backfill_all=True`` so dependent intervals stay on their own grid.
     """
     totals = {"metrics": 0, "collected": 0, "errors": 0, "values": 0, "breakdown_values": 0}
     by_interval: dict[str, list[MetricDefinition]] = {}
@@ -2039,21 +1807,9 @@ def collect_fact_metrics_batch(
 ) -> dict[str, int]:
     """Collect a batch of fact metrics, sharing one warehouse scan per fact table.
 
-    Loads the requested metrics, keeps only the active ``fact`` ones, and runs the
-    batched collector. Per-metric ``last_collected_at`` / ``last_collection_status``
-    stamping and error capture happen inside the collector, so one metric failing
-    never aborts the others. What does abort the batch (its soft time limit above
-    all) is stamped here on every metric it left unfinished. An
-    optional ``window_from`` / ``window_to`` pair (ISO strings) backfills an
-    explicit common window for legacy callers. ``manual_backfill_all`` is used
-    when collect-now expands to all fact-table dependants: every compatible
-    interval group computes its own bounded manual window, while all metrics on
-    the same fact table and interval still share one multi-aggregate query.
-
-    ``force`` is set only by the manual "collect now" trigger: it keeps non-active
-    (draft/archived) fact metrics in the batch so a freshly-created metric still
-    produces data. The scheduler always dispatches with ``force=False``, so
-    scheduled collection stays active-only.
+    Filters to active ``fact`` metrics (plus draft/archived if ``force=True``),
+    clears ``running`` markers on skipped ones, and stamps unfinished metrics on
+    batch abort. Supports ISO window overrides and per-interval ``manual_backfill_all``.
     """
     requested = [uuid.UUID(metric_id) for metric_id in metric_ids]
     session = _get_sync_session()

@@ -1,11 +1,7 @@
 """Per-scan run activity for the Scans list, aggregated in SQL.
 
-The list used to derive three figures from a capped page of each scan's jobs —
-the last run, the current failing streak, and the rows read in the last 24 hours
-— so a scan that ran more often than the page held showed the streak and the
-24h total as floors ("failed last 10+ runs", "1.2M+"). Loading every job to make
-them exact is what was capped in the first place, so each figure is
-one grouped query here instead, over every scan config in the project at once.
+Computes latest job, current failing streak, and 24-hour rows read across all
+project scan configs in grouped queries rather than scanning capped job pages.
 """
 
 import uuid
@@ -114,20 +110,12 @@ class _RowsRead:
 async def _rows_read_since(
     session: AsyncSession, scan_ids: list[uuid.UUID], window_from: datetime
 ) -> dict[uuid.UUID, _RowsRead]:
-    """Sum of each job's rows read, for jobs stamped inside the window.
+    """Sum rows read per scan for jobs whose ``completed_at``, else ``started_at``, is in window.
 
-    A job's stamp is ``completed_at``, else ``started_at`` — the one the list
-    used — and its rows are ``query_rows_scanned``, else
-    ``catalog_rows_scanned``, else ``scan_rows_processed`` (``jobRowsScanned``
-    in the frontend). Extracted as floats: the counters are JSON numbers, and a
-    BigQuery run can read past a 32-bit integer.
-
-    The counters are not the same unit: ``query_rows_scanned`` is warehouse
-    rows a metrics run read, ``catalog_rows_scanned`` the warehouse rows behind
-    a catalog run's breakdown (newer runs only), and ``scan_rows_processed`` the
-    GROUP BY ALL combinations a catalog run got back. The mixed total stays for
-    older clients; the split sums name their unit, and a catalog run that
-    reports warehouse rows counts there rather than as combinations.
+    Each job counts ``query_rows_scanned``, else ``catalog_rows_scanned``, else
+    ``scan_rows_processed``, as the frontend's ``jobRowsScanned`` does. The first two are
+    warehouse rows and the last is ``GROUP BY`` combinations, so ``total`` mixes units and
+    the split sums do not. Counters are read as floats because one can exceed 32 bits.
     """
     summary = ScanJob.result_summary
     warehouse = func.coalesce(

@@ -1,39 +1,14 @@
-"""Lifecycle alert candidates (GH #258).
+"""Build ``lifecycle`` alert candidates from open ``lifecycle_findings``.
 
-The daily sunset watch (``lifecycle_findings``) records two event-lifecycle
-problems: a deprecated event still receiving volume past its ``sunset_at``
-(``sunset_overdue``) and a successor receiving no volume in the last 7 days
-(``successor_silent``). This module turns every OPEN finding into one
-``lifecycle`` alert candidate, which the per-run dispatch
-(``dispatch._prepare_alert_deliveries``) routes through the same rule matcher,
-``AlertRuleState`` send gate, cooldown and digest buffer as every other family.
-
-PROJECT-GLOBAL, LIKE A CATALOG METRIC. A finding belongs to an event, not to a
-scan, so EVERY config's run emits the same candidates and their alert states
-live in the project-global partition (``scan_config_id`` NULL —
-``dispatch._scope_partition_id``), exactly as a ``metric`` scope's do. All the
-runs converge on one state row per (rule, finding); ``_claim_rule_state``'s
-converging INSERT lets exactly one of them send, and the rest see a state whose
-bucket is not newer. A multi-scan project therefore alerts once per finding,
-and there is no anchor config whose creation or deletion could move the state
-and re-send it. When a finding resolves it drops out of every run, the state
-closes, and a later recurrence is a new incident.
-
-The query and the mapping are ``services.alerting.candidates
-.load_lifecycle_candidates``, shared with the rule replay.
-
-``bucket`` is the finding's ``first_seen_at``, which does not move while the
-finding stays open: the gate's "newer bucket AND cooldown elapsed" therefore
-sends one alert per finding, never one per scan run.
-
-The shared drift columns carry the context (``alert_templates.lifecycle_line``):
-kind -> ``drift_type`` (``AlertDriftType.sunset_overdue`` / ``successor_silent``,
-added to the native enum — without them the delivery INSERT
-fails, a known trap), the event the message names -> ``drift_field``,
-the rendered "<event> <what is wrong>" clause -> ``sample_value``. The
-candidate's ``event_id`` is always the finding's (the DEPRECATED event), so
-the alert links to the event whose lifecycle is being enforced; a silent
-successor is named only in ``drift_field`` / ``sample_value``.
+Uses ``services.alerting.candidates.load_lifecycle_candidates`` (shared with rule
+replay). Findings are project-global: every scan config emits the same candidates and
+shares the NULL ``scan_config_id`` partition (``dispatch._scope_partition_id``), so
+``_claim_rule_state`` sends once per finding. ``bucket`` is ``first_seen_at`` (constant
+while open), so each finding alerts once. ``event_id`` is always the deprecated event.
+``drift_field`` names the event the message is about: for ``successor_silent`` that is
+the silent successor, so the two differ on purpose. ``sample_value`` holds the rendered
+clause. ``drift_type`` holds the kind, which must exist in ``AlertDriftType`` or the
+delivery insert fails.
 """
 
 from __future__ import annotations
@@ -53,12 +28,11 @@ def _get_lifecycle_candidates(
     session: Session,
     config: ScanConfig,
 ) -> dict[tuple[str, str], DriftAlertCandidate]:
-    """One ``lifecycle`` candidate per open finding of ``config``'s project.
+    """Return one ``lifecycle`` candidate per open finding in ``config``'s project.
 
-    Every config of the project returns the same candidates (see the module
-    docstring for why that alerts once). Read-only. Never raises: a failure here
-    is logged and yields nothing, so the lifecycle family can never sink the
-    collection run that carries every other alert.
+    Every config in the project emits the same candidates (shared project-global
+    state ensures a single alert). Read-only and never raises so lifecycle errors
+    cannot fail the collection run.
     """
     # The caller's pending ORM work is flushed OUTSIDE the guard: the query
     # below would autoflush it anyway, and a failure there is the caller's, not

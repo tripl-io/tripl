@@ -23,13 +23,10 @@ from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob, ScanJobStatus
 
-# Bumped to "5": the demo reads a real warehouse. The plan comes from the shared
-# roster (157 events instead of 18) and every observation from tripl's scan and
-# metrics replay, so a recipe-4 demo is a different product: it gets the Reset
-# banner. This string is also what ``search_embeddings._parse_fixture`` matches
-# the precomputed vector bundle against, so the bundle must be regenerated for
-# the same recipe (``scripts/generate_demo_search_embeddings.py``); until it
-# is, demos fall back to lexical search.
+# Current demo recipe version. Demos stamped with an older version show the
+# reset banner. ``search_embeddings._parse_fixture`` requires an exact match, so
+# regenerate the fixture via ``scripts/generate_demo_search_embeddings.py`` when
+# changing this; otherwise demos fall back to lexical search.
 DEMO_RECIPE_VERSION = "5"
 
 STAGE_PLAN = "plan"
@@ -71,21 +68,11 @@ def history_days() -> int:
 
 
 def history_start(now: datetime) -> datetime:
-    """The first hour the provisioning replay covers.
+    """Return the first UTC hour covered by the provisioning replay.
 
-    :func:`history_days` back from the seed hour, and then, for a history of
-    more than :data:`WHOLE_DAYS_AFTER` days, back to that day's midnight UTC: a
-    full history holds 23 to 24 days. The detector scores no bucket of a series'
-    first ``min_history_buckets`` hours (seven), and for seven build hours of
-    every week a history starting at the hour had a weekly promo send among
-    them: that send got no anomaly and no *expected* verdict, and the three
-    weekly verdicts the planned-window suggestion needs were two. From midnight, the first seven
-    hours are always a night, and every send of the first three weeks is
-    scored.
-
-    Never earlier than the warehouse's retention reaches back, where the
-    collection would clamp it anyway (``DEMO_HISTORY_DAYS`` equal to
-    ``DEMO_WAREHOUSE_RETENTION_DAYS``).
+    For histories past :data:`WHOLE_DAYS_AFTER` days, snaps back to midnight UTC
+    so the first 7 unscored ``min_history_buckets`` hours fall overnight rather
+    than skipping a weekly promo. Clamped to ``demo_warehouse_retention_days``.
     """
     hour = now.replace(minute=0, second=0, microsecond=0)
     days = history_days()
@@ -113,16 +100,12 @@ def history_progress(
     span: timedelta | None = None,
     until: datetime | None = None,
 ) -> int:
-    """0-100 through a replay, from the replay jobs' own progress summaries.
+    """Compute 0-99 replay progress from replay job summaries.
 
-    Each replay job records its window and completed chunks as it goes
-    (``tasks.metrics._heartbeat_replay_progress``); the share of ``span``
-    (default: the whole history, :func:`history_days`) they cover is the
-    progress. ``until`` counts only the jobs that end by it — the history fill's
-    jobs, not the first build's. A window two jobs covered (one left behind by
-    a worker that died, and the one that resumed it) counts once, at the
-    furthest either got. 99 at most: a replay is done only when the
-    provisioning says so.
+    Uses ``span`` (default :func:`history_days`) as 100% and excludes jobs ending
+    after ``until``. Jobs with the same ``(time_from, time_to)`` count once, at the
+    furthest progress; partly overlapping windows would be counted twice.
+    Capped at 99 until provisioning marks completion.
     """
     total = (span or timedelta(days=history_days())).total_seconds()
     if total <= 0:
@@ -236,14 +219,11 @@ async def fill_in_progress(session: AsyncSession, project_id: uuid.UUID) -> bool
 def stalled_fill_action(
     last_activity: datetime, attempts: int, now: datetime
 ) -> Literal["wait", "requeue", "fail"]:
-    """What the stall sweep does with a ``filling`` demo last alive at ``last_activity``.
+    """Decide whether a ``filling`` demo should wait, requeue, or fail.
 
-    ``last_activity`` is the newest of the build and its scan's jobs (as in
-    :func:`fill_in_progress`); ``attempts`` the re-queues already made. Each
-    re-queue waits one :data:`HISTORY_FILL_STALL` longer than the one before,
-    so a fill merely queued behind other work is not queued twice, and one
-    that dies the same way every time is failed after
-    :data:`HISTORY_FILL_MAX_REQUEUES`, not retried forever.
+    Backoff grows by one :data:`HISTORY_FILL_STALL` per prior attempt so queued
+    fills are not double-enqueued, and marks ``fail`` once ``attempts`` reaches
+    :data:`HISTORY_FILL_MAX_REQUEUES`.
     """
     if now - to_utc(last_activity) < HISTORY_FILL_STALL * (attempts + 1):
         return "wait"

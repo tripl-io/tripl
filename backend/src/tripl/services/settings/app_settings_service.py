@@ -1,32 +1,15 @@
-"""Runtime settings stored in the ``app_settings`` table, per scope.
+"""Scoped runtime settings stored in ``app_settings`` (operator and organization).
 
-Two scopes (F20 PR9). The OPERATOR scope (``organization_id IS NULL``) stores
-explicit overrides of the env-based defaults from :class:`tripl.config.Settings`
-for every editable field. An ORGANIZATION scope stores that organization's own
-values of the :data:`ORG_FIELDS` (mail, AI chat, search embeddings, row limits,
-photo storage).
-Resolution:
+Operator scope (``organization_id IS NULL``) overrides env for all editable fields.
+Organization scope overrides ``ORG_FIELDS``, merged with operator settings by
+:mod:`tripl.services.orgs.org_settings_merge`. A self-hosted default organization
+is the operator scope (:func:`settings_scope_for`).
 
-* operator view: operator override -> env;
-* an organization: org override -> operator override -> env, with the
-  credential-group, fallback-policy and ceiling rules of
-  :mod:`tripl.services.orgs.org_settings_merge`. On a self-hosted instance the
-  default organization IS the operator scope (:func:`settings_scope_for`).
-
-Secret overrides are encrypted at rest and never returned to clients; clients
-only see ``*_configured`` booleans.
-
-Both async (API) and sync (worker) accessors are provided. The operator
-scope's sync accessors fall back to environment values on DB errors; an
-organization's fail CLOSED (AI and mail off; row limits re-raise) — env holds
-the operator's keys, not the organization's (critique #19). Every degradation is
-counted in ``tripl_settings_read_failures_total``.
-
-Layout: this module holds the async and sync scope accessors, startup override
-application and override writes. The field catalogue, stored overrides, section
-config builders, resolution and public payload live in the ``app_settings_*``
-siblings (and ``EmailConfig`` / ``email_sender_for`` in ``outbound.smtp``), and
-callers import those names directly from the module that defines them.
+Secrets are encrypted at rest and exposed only as ``*_configured`` booleans. On a DB
+error the sync operator readers fall back to env. Organization readers fail closed
+(AI and mail off, row limits re-raise), because env holds the operator's keys. Both
+increment ``tripl_settings_read_failures_total``. A project whose organization
+cannot be read also gets AI and mail off, but is not counted.
 """
 
 from __future__ import annotations
@@ -156,9 +139,8 @@ def _resolve_sync(session: Session | None, org_id: uuid.UUID | None) -> Resolved
 def get_ai_config_sync(session: Session | None = None, *, org_id: uuid.UUID | None) -> AiConfig:
     """Sync twin of :func:`get_ai_config` for workers.
 
-    On a read failure the operator scope falls back to env (the operator's own
-    configuration either way); an organization scope fails CLOSED with AI off
-    (critique #19) — env holds the operator's key, not the organization's.
+    On DB failure, operator scope falls back to env; org scope fails closed
+    with AI disabled so orgs never borrow the operator's API key.
     """
     try:
         return ai_config_for(_resolve_sync(session, org_id))
@@ -212,13 +194,10 @@ def get_runtime_config_sync(
 
 
 async def get_embedding_config(session: AsyncSession, *, org_id: uuid.UUID | None) -> AiConfig:
-    """The config an organization's search embeddings run with (F20 PR10).
+    """Return the search-embedding config for ``org_id`` (required keyword arg).
 
-    Each organization has its own vector space: its endpoint, provider, model
-    and key (one credential group), stamped on its documents through
-    ``embedding_service.embedding_provenance``. ``org_id`` is required for the
-    same reason as :func:`get_ai_config`. Only the ``search_embedding*``
-    fields of the result may be used.
+    Only ``search_embedding*`` fields should be read by callers; each org owns
+    its vector provenance via ``embedding_service.embedding_provenance``.
     """
     return await get_ai_config(session, org_id=org_id)
 
@@ -249,14 +228,11 @@ async def get_embedding_config_for_project(
 
 
 async def get_search_embedding_config(session: AsyncSession, *, project_id: uuid.UUID) -> AiConfig:
-    """The embedding config a search query in ``project_id`` runs with.
+    """Return the embedding config for ``project_id``'s owning organization.
 
-    Always the PROJECT's organization, read from the database: its key and
-    endpoint embed the query, and its provenance is what the query-time
-    ``embedding_model`` filter compares stored vectors with, so a query never
-    ranks another organization's vector space (F20 PR10). A bound request
-    organization that is not the project's fails closed (semantic search off)
-    rather than spend either organization's key on the other's corpus.
+    Fails closed (semantic search off) if the project is unknown or the bound
+    request org differs from the project's org so queries never cross vector
+    spaces or spend another org's API key.
     """
     org_id = await project_org_id(session, project_id)
     if org_id is None:
@@ -315,23 +291,20 @@ async def get_operator_email_config(session: AsyncSession) -> EmailConfig:
 
 
 async def get_registration_mode(session: AsyncSession) -> str:
-    """Effective self-service registration mode (DB override -> env).
+    """Return effective self-service registration mode (DB override over env).
 
-    Read per request rather than pinned onto ``settings`` at startup, so an
-    owner toggling registration in Settings -> Security closes (or reopens) the
-    door immediately. Returns one of :data:`tripl.config.REGISTRATION_MODES`.
+    Read per request so toggling registration takes effect immediately without
+    restarting. Returns a value from :data:`tripl.config.REGISTRATION_MODES`.
     """
     values = build_service_values(await get_service_overrides(session))
     return str(values["registration_mode"])
 
 
 def _without_refused_photo_mime(overrides: dict[str, Any]) -> dict[str, Any]:
-    """``overrides`` with the non-raster entries of a stored photo allow-list dropped.
+    """Strip non-raster entries from stored ``photo_allowed_mime`` overrides.
 
-    An allow-list saved before only raster image types were accepted may hold
-    SVG or HTML. Left in, it fails the validation below and takes every other
-    startup override (cookie, CORS, CSP, storage) down with it, so only the
-    refused entries go, and the field itself when nothing is left.
+    Prevents legacy unsafe entries (such as SVG or HTML) from failing startup
+    validation and discarding all other startup-applied overrides.
     """
     stored = overrides.get("photo_allowed_mime")
     if not isinstance(stored, str):
@@ -352,17 +325,11 @@ def _without_refused_photo_mime(overrides: dict[str, Any]) -> dict[str, Any]:
 
 
 def apply_startup_service_overrides(session: Session | None = None) -> list[str]:
-    """Apply persisted Security/Storage/Observability overrides onto ``settings``.
+    """Apply persisted Security, Storage, and Observability overrides onto ``settings``.
 
-    Must run at the very top of the API and worker entry modules, before the
-    middleware, rate limiters, logging and metrics route are wired from
-    ``settings`` — those read it once at import, so a later apply would be too
-    late. This is what makes these overrides "take effect on the next deploy",
-    as the admin settings UI states.
-
-    Degrades to a no-op (env-only config) when the DB is unreachable, so simply
-    importing the app never fails because overrides cannot be read. Returns the
-    list of fields actually applied (for logging and tests).
+    Must run at process startup, before middleware, rate limiters, logging and
+    metrics are wired: they read ``settings`` once, so a later apply misses them.
+    Returns the applied fields: none if the DB is unreachable or they are refused.
     """
     try:
         if session is not None:
@@ -399,15 +366,9 @@ def apply_startup_service_overrides(session: Session | None = None) -> list[str]
         setattr(settings, field, getattr(validated, field))
         applied.append(field)
 
-    # A stored override must never be the reason the process cannot boot.
-    #
-    # These fields land on ``settings`` here and ``assert_production_ready`` runs
-    # a few lines later in main.py. Unticking "Secure cookie" (or setting CORS to
-    # "*") under Settings -> Instance -> Security therefore bricked the instance
-    # on the NEXT restart — and because the UI that set it lives in the process
-    # that now refuses to start, the only way out was hand-editing app_settings
-    # in Postgres. Falling back to env-only config keeps the
-    # instance reachable so the operator can undo the change where they made it.
+    # Stored overrides must not prevent boot in production: roll back to env
+    # config if overrides introduce new ``production_problems()`` so the
+    # operator can still start the app and fix them in instance settings.
     if applied and not settings.debug:
         with_overrides = settings.production_problems()
         if with_overrides:
@@ -433,14 +394,10 @@ def apply_startup_service_overrides(session: Session | None = None) -> list[str]
                 return []
 
     if applied:
-        # This apply is permanent for the life of the process — the only restore
-        # is the rollback branch above, which returns [] before reaching here —
-        # so ``settings`` has now lost what the environment delivered for these
-        # fields. Keep it, or clearing the override later reports the deleted
-        # value and badges it "Env".
-        #
-        # ``setdefault``, not ``update``: only the FIRST apply in a process saw
-        # the pre-override value, so a repeat call must not record what it wrote.
+        # The apply lasts for the life of the process: only the rollback above restores
+        # ``settings``, and it returns first. Keep the replaced env values so that
+        # clearing an override later reports the env value, not the deleted override.
+        # ``setdefault``: only the first apply in a process saw the env value.
         for field, env_value in previous.items():
             _ENV_BEFORE_STARTUP_APPLY.setdefault(field, env_value)
         logger.info("Applied %d service override(s) onto settings at startup", len(applied))
@@ -467,8 +424,9 @@ async def update_service_overrides(
 
     _reject_startup_breaking_overrides(overrides)
 
-    # If a partial local DB has the first-cut key="ai" row, make resets behave
-    # predictably by removing touched AI fields from that legacy document.
+    # Remove touched AI fields from the legacy ``key="ai"`` row too. Reads merge that
+    # row under the service row, so a cleared field (an API key included) would
+    # otherwise come back with its legacy value.
     legacy_row = await session.scalar(_operator_setting(AI_SETTINGS_KEY))
     legacy: dict[str, Any] = (
         dict(legacy_row.value)

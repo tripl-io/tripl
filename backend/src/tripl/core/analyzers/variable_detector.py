@@ -1,10 +1,10 @@
 """Detect variable patterns in high-cardinality column values.
 
-Given a sample of values from a high-cardinality column, detects patterns like:
-- JSON objects with mixed high/low cardinality keys → template with ${key} placeholders
-- URL/path segments with variable parts → /users/${user_id}/profile
-- Purely numeric values → ${column_name}
-- Generic strings with variable tokens
+Detects templates from a sample of column values:
+- JSON objects with high-cardinality keys using ``${key}`` placeholders.
+- URL/path segments with variable parts such as ``/users/${user_id}/profile``.
+- Purely numeric or UUID values as ``${column_name}``.
+- Delimited strings with variable tokens.
 """
 
 from __future__ import annotations
@@ -109,7 +109,8 @@ def _detect_json_pattern(
     """Detect patterns in JSON object values.
 
     For each key across all samples, collect values and compute cardinality.
-    High-cardinality keys get ${key_name} placeholder, low-cardinality keys keep values.
+    High-cardinality keys get a ``${key_name}`` placeholder. Each low-cardinality
+    key keeps one representative observed value.
     """
     parsed: list[dict[str, object]] = []
     for v in values:
@@ -139,21 +140,12 @@ def _detect_json_pattern(
     for key, vals in key_values.items():
         unique_count = len(set(vals))
         if unique_count <= cardinality_threshold:
-            # Low cardinality: NOT a variable, so the template carries one of the
-            # observed values literally. It used to carry a ``${_low:<key>}``
-            # token beside a comment promising "these will produce separate
-            # events per value" — an expansion no production code performs.
-            # ``event_plan`` stores ``meta['template']`` verbatim as the field
-            # value and ``normalize_variable_tokens`` leaves an unresolved token
-            # alone, so the token reached the plan as text and
-            # ``event_service._attach_template_warnings`` reported it on every
-            # save, naming a variable that can never exist.
-            # First of the sorted distinct values so two scans over the same
-            # data produce the same template.
+            # Low-cardinality key: store the first sorted distinct value literally
+            # so templates stay deterministic and contain no unresolved token.
             representative = _distinct_values(vals)
             template_obj[key] = representative[0] if representative else ""
         else:
-            # High cardinality → variable
+            # High-cardinality key becomes a variable placeholder.
             var_name = key
             inferred_type = "number" if all(_is_numeric(v) for v in vals) else "string"
             template_obj[key] = f"${{{var_name}}}"
@@ -245,13 +237,10 @@ def _detect_path_pattern(
 
 
 def _position_unique_name(name: str, position: int, taken: list[DetectedVariable]) -> str:
-    """Keep two variable positions of one pattern from sharing a name.
+    """Disambiguate colliding variable names across positions in one pattern.
 
-    ``/users/123/posts/456`` has two numeric positions, and both would be named
-    ``{column}_id``. The planner dedups needs by name, so user ids and post ids
-    became one variable with one merged value list. The first
-    position keeps the plain name, so existing single-position variables are
-    unchanged; a later clash gets its position index.
+    Keeps the plain name for the first position and appends ``_{position}`` on
+    later collisions so distinct slots do not merge into one variable.
     """
     if any(variable.name == name for variable in taken):
         return f"{name}_{position}"

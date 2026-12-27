@@ -1,19 +1,13 @@
-"""Who watches what: one row per (user, entity) for the notification center (#259).
+"""Per-user entity watch subscriptions for the notification center.
 
-``entity_id`` is deliberately not a foreign key: it points at one of four
-tables (``events``, ``event_types``, ``metric_definitions``, ``plan_branches``)
-depending on ``entity_type``. A row that outlives its entity is inert — nothing
-ever notifies about an entity that no longer exists — and the ``project_id``
-cascade removes it with the project.
+``entity_id`` is polymorphic (not a FK) across ``events``, ``event_types``,
+``metric_definitions``, and ``plan_branches``. A row can outlive its entity, so
+readers must tolerate a missing one. Rows are deleted with the project.
+Event subscriptions use the discussion home row (main twin via
+``event_comment_service.event_thread``) so branches share one subscription.
 
-For an event the id is the discussion's HOME row (the main twin of a branch
-copy, ``event_comment_service.event_thread``), so watching an event on a branch
-and on main is one subscription, the same way it is one thread.
-
-``reasons`` records why the row exists (``author``, ``owner``, ``commenter``,
-``reviewer``, ``manual``); auto-subscribe adds a reason to an existing row and
-never flips ``muted``. ``muted`` keeps the row (and the Watch state) but stops
-every notification about the entity except a direct @mention.
+Auto-subscribe appends to ``reasons`` without clearing ``muted``. A muted row
+stops all notifications for that entity except direct ``@mention``s.
 """
 
 from __future__ import annotations

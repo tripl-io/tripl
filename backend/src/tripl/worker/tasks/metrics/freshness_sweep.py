@@ -1,30 +1,15 @@
-"""Periodic "scan overdue" sweep (issue #269).
+"""Periodic sweep alerting on scheduled scans that stopped collecting.
 
-A late warehouse load is reported by the per-run dispatch: the scan still
-collects, ``_prepare_alert_deliveries`` sees the stale ``last_event_at`` and
-emits one ``source_freshness`` candidate. A scan that STOPPED collecting has no
-run to report it — nothing calls the dispatch — so this scheduled task walks every
-scheduled scan config on a timer, and for each overdue one pushes a
-``source_freshness`` candidate through the same rule matcher, the same
-``AlertRuleState`` send gate and the same delivery minting the dispatch uses.
+Routes ``source_freshness`` candidates through ``dispatch.dispatch_candidates_for_rule``
+when no collection run executes per-run dispatch.
 
-What this sweep emits, and what it leaves alone:
-
-* ``overdue`` only. ``late`` stays with the per-run dispatch, and both land on
-  the ONE state key ``(source_freshness, <config id>)``, so a delay that turns
-  into a stopped scan (or back) never doubles.
-* It opens and advances rule states but never CLOSES them. The state's
-  lifecycle belongs to the dispatch: the first successful collection after the
-  outage runs ``_prepare_alert_deliveries``, which closes the state when the
-  scan is fresh again (and keeps it open when it is still merely late, where
-  ``last_event_at`` <= the overdue bucket means no second send). Closing here
-  would race that collection and flap the incident.
-* One outage = one alert. The candidate's ``bucket`` is ``last_collection_at``,
-  which does not move while the scan is stopped, so the gate's "newer bucket
-  AND cooldown elapsed" never re-sends it on later sweeps.
-
-The send gate itself is ``dispatch.dispatch_candidates_for_rule``, the one the
-per-run dispatch uses.
+* Emits ``overdue`` only; ``late`` stays with per-run dispatch. Both use the state
+  key ``(source_freshness, <config id>)``, so they share one incident and cooldown.
+  A late scan that becomes overdue may alert again after the cooldown.
+* Opens and advances rule states but never closes them: closing belongs to
+  per-run dispatch on the next successful collection to avoid racing and flapping.
+* ``bucket`` is ``last_collection_at`` (constant while stopped), so each outage
+  alerts once.
 """
 
 from __future__ import annotations
@@ -72,18 +57,11 @@ _OVERDUE_ONLY: frozenset[str] = frozenset({STATUS_OVERDUE})
 
 
 def _sweep_candidate_configs(session: Session, *, now: datetime) -> list[ScanConfig]:
-    """Scheduled scan configs of projects with a live freshness rule.
+    """Return scheduled scan configs in projects with an active freshness alert rule.
 
-    Scheduled = interval AND time column, the same pair ``check_metrics_due``
-    collects on, so a manual-only scan is never "overdue". The project must
-    have an enabled rule that opted into ``include_source_freshness`` on an
-    enabled destination: without one nothing could be delivered, and skipping
-    here keeps the tick one query on an instance that never opted in.
-
-    Paused demos are skipped: the demo pause gate stops their collection on
-    purpose, which is not an outage. So are demos built by an older recipe (a
-    ``synthetic`` source): the scheduler no longer collects them at all, which
-    the app states on the demo itself rather than as a stream of overdue alerts.
+    Requires ``interval`` and ``time_column`` (matching ``check_metrics_due``)
+    and an enabled ``include_source_freshness`` rule on an enabled destination;
+    skips paused demos and legacy ``synthetic`` demos.
     """
     has_freshness_rule = exists(
         select(AlertRule.id)

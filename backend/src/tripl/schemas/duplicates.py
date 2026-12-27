@@ -1,12 +1,9 @@
-"""Duplicate detection and naming lint (GH #265, F12): request and response shapes.
+"""Duplicate detection and naming lint request and response schemas.
 
-``POST /projects/{slug}/events/duplicate-check`` is read-like: it checks up to
-:data:`MAX_DUPLICATE_CANDIDATES` would-be events against the catalog and
-writes nothing. ``GET /projects/{slug}/duplicates`` lists clusters of existing
-events that look like one event spelled several ways, and
-``POST /projects/{slug}/duplicates/dismiss`` records "these two are not
-duplicates". Merging is NOT an endpoint here: the UI sets the successor and
-deprecates through the existing event update.
+``POST /projects/{slug}/events/duplicate-check`` checks up to
+``MAX_DUPLICATE_CANDIDATES`` candidates without writing.
+``GET /projects/{slug}/duplicates`` lists duplicate clusters, and
+``POST /projects/{slug}/duplicates/dismiss`` marks pairs as non-duplicates.
 """
 
 import uuid

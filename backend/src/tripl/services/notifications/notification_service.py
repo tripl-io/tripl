@@ -1,31 +1,16 @@
-"""The notification center (#259): one ``notify`` for every producer, and the bell's reads.
+"""Notification center producer (:func:`notify` / :func:`notify_sync`) and bell reads.
 
-Every producer — a comment, a reply, a mention, an open question, a signal, a
-branch review step, a lifecycle finding — goes through the same :func:`notify`
-with a ``kind``. There is deliberately no per-event helper: what differs
-between producers is who is addressed and the text, and both are arguments.
+All producers share :func:`notify_sync` (sync worker sessions) and :func:`notify`
+(async request sessions). Recipients are the union of ``user_ids`` and unmuted
+watchers of ``watchers_of``, then filtered in order: drop actor and
+``exclude_user_ids``; keep only users with access to the project now
+(``project_access.members_among_stmt``); drop muted users unless
+``honour_mute=False``; drop users notified of the same ``kind`` and entity within
+``throttle``. The access check stays because a subscription can outlive a role in
+the project, and belonging to its organization is not enough.
 
-Recipients are the union of ``user_ids`` (addressed directly) and the unmuted
-subscribers of ``watchers_of``, then filtered, in this order:
-
-1. ``exclude_user_ids`` and the actor are dropped — nobody hears about their
-   own action;
-2. only CURRENT project members survive (a membership row, or owner/admin of
-   the project's own organization), read at send time, so a grant that
-   outlived a membership never leaks a project and nobody from another
-   organization hears about it;
-3. with ``honour_mute`` (the default) anyone who muted the primary entity is
-   dropped — an @mention passes ``honour_mute=False``;
-4. with ``throttle`` anyone who already got a notification of this ``kind``
-   about this entity within the window is dropped (signals: 6h).
-
-Rows are added to the caller's transaction; ``notify`` never commits. The sync
-core :func:`notify_sync` is what worker tasks call with their ``Session``;
-:func:`notify` runs the same core on the request's ``AsyncSession``.
-
-Email is not sent here. Rows carry ``emailed_at = NULL`` and the email paths
-(instant sweep, daily/weekly digest) pick them up, honouring
-``user_notification_prefs`` and skipping silently without SMTP.
+Never commits; rows join the caller's transaction with ``emailed_at = NULL``
+for asynchronous email delivery according to ``user_notification_prefs``.
 """
 
 from __future__ import annotations
@@ -223,15 +208,9 @@ _REQUIRED_NOTIFY_ARGS = frozenset(
 )
 
 
-# ── the bell ────────────────────────────────────────────────────────────────
-#
-# Organization rule (F20 PR5): the bell is filtered by the REQUEST's
-# organization. ``/me/notifications``, the unread count and mark-read only see
-# notifications about projects of the bound organization (the path's
-# ``/orgs/{org}``, the API key's, else the session's), never another
-# organization's, so a user in two organizations reads each bell under its own
-# prefix. The organization is required: a call with none bound raises instead
-# of spanning every organization.
+# Bell reads and mark-read are scoped strictly to the request's bound
+# organization via ``require_org_id()``; an unbound call raises rather than
+# spanning multiple organizations.
 
 
 async def _bell_project_ids(session: AsyncSession, user: User) -> set[uuid.UUID]:
@@ -352,12 +331,10 @@ async def mark_read(session: AsyncSession, user: User, data: MarkReadRequest) ->
 
 
 async def _email_available(session: AsyncSession, user: User) -> bool:
-    """Whether ANY organization the user belongs to can send them mail.
+    """Return whether any organization the user belongs to can send email.
 
-    The preferences are per user and apply to every organization, while each
-    organization mails through its own relay (F20 PR9, the digest groups by
-    user and organization) — so the card's "email unavailable" notice holds
-    only when none of them can. A boolean only: nothing about any relay leaks.
+    Notification preferences are per user while SMTP relays are per
+    organization. Returns only a boolean so no relay configuration leaks.
     """
     org_ids = (
         await session.scalars(

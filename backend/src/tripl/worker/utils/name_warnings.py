@@ -1,13 +1,9 @@
-"""Name warnings for the scan dry run (GH #265, F12): explosions and duplicates.
+"""Name warnings for the scan dry run: combinatorial explosions and duplicates.
 
-Best-effort by contract: :func:`dry_run_name_warnings` never raises, because
-the dry run's job is to report, and a warning that failed to compute must not
-take the rest of the preview down with it. Lexical only — the dry run runs in
-the sync worker and has no business calling an embedding provider per name.
-
-Uses the same pure engine as the request path
-(``core.analyzers.duplicate_matching`` / ``name_similarity``), so "duplicate"
-means one thing in the create form and in the scan preview.
+Best-effort by contract: :func:`dry_run_name_warnings` never raises, so a
+warning failure does not break the preview. Lexical only: the sync worker must not
+call an embedding provider for every name. Uses the same pure engine as the request
+path (``core.analyzers.duplicate_matching``).
 """
 
 from __future__ import annotations
@@ -147,14 +143,11 @@ def dry_run_name_warnings(
     name_format: str | None,
     cardinality_threshold: int | None = None,
 ) -> list[dict[str, object]]:
-    """Explosion and duplicate warnings for the names a run would CREATE.
+    """Compute explosion and duplicate warnings for would-be-new event names.
 
-    ``new_names_by_type`` maps an event type NAME to the would-be-new event
-    names under it; ``event_type_ids`` maps it to the plan's type id (None when
-    the run would add the type, so there is nothing to compare against).
-    Explosions are looked for only under a naming rule, against the scan's
-    ``cardinality_threshold``. Never raises: a failure (the catalog read
-    included) is logged and whatever was computed before it is returned.
+    ``event_type_ids`` maps each type name to its plan id or ``None`` for new
+    types. Checks explosions against ``name_format`` and ``cardinality_threshold``;
+    never raises, logging failures and returning partial results.
     """
     warnings: list[dict[str, object]] = []
     try:

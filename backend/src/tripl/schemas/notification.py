@@ -1,4 +1,4 @@
-"""Notification center, subscriptions and delivery preferences (#259)."""
+"""Notification center, subscriptions, and delivery preference schemas."""
 
 from __future__ import annotations
 
@@ -9,9 +9,8 @@ from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
 SubscriptionEntityTypeLiteral = Literal["event", "event_type", "metric", "branch"]
-# What a notification may be about: every subscribable entity, plus a docs
-# catalog note (an @mention in a note, F24 part 2), which has no subscriptions,
-# and a project (someone was added to it), which has none either.
+# Subscribable entities plus docs notes (mentions) and projects (member added),
+# neither of which supports subscriptions.
 NotificationEntityTypeLiteral = Literal["event", "event_type", "metric", "branch", "doc", "project"]
 SubscriptionReasonLiteral = Literal["author", "owner", "commenter", "reviewer", "manual"]
 NotificationKindLiteral = Literal[

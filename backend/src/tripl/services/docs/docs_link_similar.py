@@ -1,17 +1,10 @@
-"""Relink suggestions for broken docs catalog links (F24 part 2, GH #308).
+"""In-Python relink suggestions for broken docs catalog links.
 
-A plan link is stored by name, so renaming an event breaks every note that
-names it. The reader then gets up to three current names closest to the stored
-one, ranked in Python (no database extension needed, so SQLite and Postgres
-agree): trigram similarity first, the way ``pg_trgm`` measures it, then the
-Levenshtein distance to break ties and to catch short names that share few
-trigrams (``signup`` -> ``sign_up``).
-
-The cost is bounded, because it runs inside a read request: a :class:`NamePool`
-indexes a kind's current names by trigram ONCE per request, so a broken link
-costs one pass over the names sharing a trigram with it, not a trigram build
-per name; and :class:`SuggestionBudget` caps how many broken links of one
-response get suggestions at all (the rest get none).
+Ranks up to three current names closest to a missing name using ``pg_trgm``-style
+trigram similarity first and Levenshtein distance second (so SQLite and
+PostgreSQL agree without extensions). :class:`NamePool` builds one trigram index
+per kind per request and :class:`SuggestionBudget` caps total broken links
+scored per response to bound read latency.
 """
 
 from __future__ import annotations

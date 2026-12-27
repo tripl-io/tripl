@@ -1,34 +1,13 @@
-"""The demo warehouse's PostgreSQL engine: ``PostgresAdapter`` as the reader role.
+"""PostgreSQL adapter for the shared demo warehouse, running as the reader role.
 
-It connects to the demo database (:mod:`tripl.core.demo_warehouse.connection`)
-as the reader role (:func:`~tripl.core.demo_warehouse.connection.reader_role`), with every
-parameter taken from settings, so the private-address guard has nothing to
-vet: the host is tripl's own database server and no user can change it.
+Connection parameters come from settings, so the host skips the private-address
+check (``registry.vetted_address``). Never pass a ``DataSource`` host here.
 
-The reader role cannot write and can read only the two warehouse tables (see
-:mod:`tripl.core.demo_warehouse.provision`). What it CAN do is change its own
-session settings: ``SELECT set_config('statement_timeout', '0', false)`` is a
-plain query, so a scan's base query could switch off the timeout, the read-only
-default or the quoting rule our literals rely on for every statement after it.
-So this adapter re-arms all of them before EVERY statement it runs: the cursor
-sends the pins and then the statement. A setting changed inside one statement
-therefore cannot outlive it. Besides PostgresAdapter's own pins that includes
-the memory and parallelism limits (:data:`READER_RESOURCE_PINS`): spilling to
-disk is bounded by ``temp_file_limit``, but work done in memory is not, and the
-server tripl's own database lives on is the one that would run out.
-``temp_file_limit`` needs no re-arming: only a superuser may change it, so the
-role's value holds.
-
-It also refuses, before sending, any statement that calls what the shared
-reader must not (``check_demo_warehouse_sql``): another session's queries,
-advisory locks, ``set_config`` and the like.
-
-Both happen in ``Cursor.execute`` only (``postgres.rearming_cursor``, the
-mechanism every PostgreSQL-family adapter re-arms its own pins with), so every
-other way psycopg sends a statement (``executemany``, ``stream``, ``copy``, a
-named server-side cursor) raises instead: a method added to ``PostgresAdapter``
-later that used one would otherwise skip the check and the pins without
-anything noticing.
+Before every ``execute`` the cursor refuses SQL that fails
+``check_demo_warehouse_sql``. It then sends the session pins and
+:data:`READER_RESOURCE_PINS` again, so a setting changed by one query cannot
+reach the next. Other ways to send a statement (``executemany``, ``stream``,
+``copy``, server cursors) raise, because they would skip both steps.
 """
 
 from __future__ import annotations
@@ -41,8 +20,11 @@ from tripl.core.demo_warehouse import schema
 
 #: The reader's statement timeout, also set on the role (provision.py).
 READER_STATEMENT_TIMEOUT_SECONDS = 15
-#: Re-armed before every statement with the session pins. The role carries the
-#: same defaults (provision.py), but a session may change them.
+#: Sent before every statement: a session may change the role's own defaults
+#: (provision.py). ``temp_file_limit`` bounds only spilling to disk. Without the
+#: memory and parallelism limits one demo query could exhaust the server's memory,
+#: and by default that server also holds tripl's own database.
+#: ``temp_file_limit`` is not listed because only a superuser may change it.
 READER_RESOURCE_PINS: tuple[tuple[str, str], ...] = (
     ("work_mem", "16MB"),
     ("hash_mem_multiplier", "1"),

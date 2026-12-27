@@ -1,21 +1,10 @@
-"""Run-time half of the "event + properties" setup preset (F23.4c, #306).
+"""Runtime helpers for the event-plus-properties setup preset.
 
-``core.scan_setup_preset`` maps the preset onto the ordinary config fields, so a
-preset scan runs the single-event-type path every other scan runs. Two things
-can only be settled once the warehouse has answered, and they live here:
-
-* which columns the run reads. The preset needs the event column and the
-  properties column, plus the columns other settings name (app version,
-  platform, breakdowns, drift fields). Every other column of a ``SELECT *``
-  base query is dropped before the breakdown: each one would otherwise be a
-  ``GROUP BY`` key that multiplies the rows without adding anything the preset
-  catalogues — a user id column alone runs a scan into its row cap;
-* that the properties column is JSON, and that the event type carries a field
-  for each of the two columns (``ensure_preset_event_type``). Without the
-  fields the generator would skip both columns and name nothing.
-
-Shared by the manual run (``tasks.scan``), the scheduled collection
-(``tasks.metrics``) and the dry run, which reads the same columns.
+``core.scan_setup_preset`` maps the preset onto ordinary config fields. Once
+the warehouse returns columns, this module drops unconfigured ``SELECT *``
+columns so extra keys do not blow up ``GROUP BY`` row caps, verifies the
+properties column is JSON, and ensures the event type has fields for both
+columns. Shared by ``tasks.scan``, ``tasks.metrics``, and ``tasks.scan_dry_run``.
 """
 
 from __future__ import annotations
@@ -37,8 +26,8 @@ from tripl.worker.utils.reserved_columns import reserved_catalog_columns
 def preset_column_problem(config: ScanConfig, columns: list[ColumnInfo]) -> str | None:
     """Why the preset's two columns cannot be scanned as configured, or None.
 
-    Worded for a person: the run raises it as a ``CollectionError`` (which
-    ``user_facing_error`` shows verbatim) and the dry run lists it as an error.
+    Worded for a person: ``preset_scan_columns`` raises it as a ``CollectionError``,
+    which ``user_facing_error`` shows verbatim. It fails a dry run as it fails a run.
     """
     if not is_event_properties_preset(config.setup_preset):
         return None
@@ -53,10 +42,9 @@ def preset_column_problem(config: ScanConfig, columns: list[ColumnInfo]) -> str 
             )
     assert properties_column is not None
     column = by_name[properties_column]
-    # A String column the config opted into ``json_string_columns`` (F23.9) is
-    # already JSON here: ``columns`` comes from the parsed source
-    # (``core.json_string_columns``). So what reaches this refusal is text the
-    # config did not ask to parse, and the message says how to ask.
+    # String columns opted into ``json_string_columns`` are already typed as
+    # JSON by ``core.json_string_columns``; anything reaching this check is
+    # unparsed text.
     if not _is_json_type(column.type_name):
         hint = (
             f" or tick 'Parse as JSON' for it ({JSON_STRING_ENGINE_NAMES})"

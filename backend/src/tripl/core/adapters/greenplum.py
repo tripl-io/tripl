@@ -1,21 +1,12 @@
-"""Greenplum (6 and 7) and its forks — Cloudberry, Greengage, WarehousePG.
+"""Greenplum (6 and 7) and forks (Cloudberry, Greengage, WarehousePG).
 
-Greenplum speaks the PostgreSQL wire protocol and SQL of the release it forked:
-Greenplum 6 is PostgreSQL 9.4, Greenplum 7 is PostgreSQL 12. Everything
-``PostgresAdapter`` emits runs there unchanged — ``jsonb`` and ``LATERAL`` since 9.4,
-``FILTER (WHERE ...)`` since 9.4, ``GROUPING SETS`` as a Greenplum extension —
-except two things PostgreSQL 14 added, and this class replaces only those:
+Greenplum 6 is based on PostgreSQL 9.4 and Greenplum 7 on PostgreSQL 12, so
+``jsonb``, ``LATERAL`` and ``FILTER`` work as in ``PostgresAdapter``.
+``GROUPING SETS`` works on 6 as a Greenplum extension. ``date_bin`` needs
+PostgreSQL 14, so buckets use ``epoch_bucket_expression`` instead.
 
-* ``date_bin``: buckets come from epoch arithmetic instead
-  (:func:`~tripl.core.adapters.postgres.epoch_bucket_expression`), the same grid
-  ``floor_to_bucket`` draws.
-* ``'Infinity'::numeric``: the range contract no longer casts an infinity at all,
-  on any server of the family (see ``PostgresAdapter._out_of_range``).
-
-Greenplum 6's regex engine also lacks lookbehind, which needs nothing here: a
-pattern the server refuses is dropped per expectation by the regex probe every
-adapter puts in front of a regex contract. Verified against the
-``woblerr/greenplum`` 6.27.1 and 7.1.0 images.
+Greenplum 6 has no regex lookbehind. ``_probe_contract_regex`` fails on such a
+pattern, and that one contract is skipped.
 """
 
 from __future__ import annotations

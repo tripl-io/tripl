@@ -62,14 +62,9 @@ def _validate_host_format(value: str | None) -> str | None:
     return trimmed
 
 
-# The write-side union: the request models' type, and so the OpenAPI shape of
-# ``connection_settings``. The settings a request sends are never validated as
-# the union, though: pydantic answers a union that matches no member with every
-# member's errors, so one dotted schema name came back as twenty-odd complaints
-# about ClickHouse and PostgreSQL settings. ``_request_settings`` validates
-# against the one model the request is for instead, and refuses with one
-# sentence. The service then checks the parsed settings against the row's
-# db_type (a BigQuery key on a PostgreSQL source is a 422, not a silent drop).
+# OpenAPI union for request bodies. Incoming dicts are validated against one
+# warehouse model by ``_request_settings`` instead of the union so errors stay
+# concise. The service then verifies the parsed settings match the row's db_type.
 ConnectionSettings = (
     ClickHouseSettings
     | PostgresSettings
@@ -140,15 +135,11 @@ _DB_TYPE_OF_MODEL: dict[type[_ConnectionSettingsBase], str] = {
 
 
 def infer_connection_settings(raw: Mapping[str, object]) -> _ConnectionSettingsBase:
-    """Validate ``raw`` for a request that does not say which warehouse it is for.
+    """Validate ``raw`` when a request omits ``db_type`` (such as a PATCH).
 
-    A PATCH that leaves ``db_type`` alone carries settings only, and the row's
-    type is the service's to read. The candidates are the models that take
-    every key sent: every model forbids extras, so the payload the form builds
-    for a warehouse fits that warehouse's model alone. A payload several models
-    take (``{"schema_name": ...}`` alone) is answered by the first that accepts
-    it, or else in the words of the one it came closest to, the fewest errors.
-    The service validates the result against the row's type afterwards.
+    Matches models whose fields are a superset of ``raw``'s keys, returning the
+    first that validates or raising the error from the closest match. The
+    service checks the result against the stored row's ``db_type`` afterwards.
     """
     keys = set(raw)
     candidates = [model for model in _DB_TYPE_OF_MODEL if keys <= set(model.model_fields)]
@@ -286,15 +277,11 @@ class DataSourceCreate(BaseModel):
     host: str = Field(min_length=1, max_length=500)
     port: int = Field(default=8123, ge=1, le=65535)
     database_name: str = Field(min_length=1, max_length=255)
-    # Bounded like its neighbours, to the width of ``data_sources.username``
-    # (String(255)). It was the one connection field left unbounded, so an
-    # overlong username was a 500 out of the INSERT instead of a 422 naming the
-    # field. ``password`` needs no bound: it is stored
-    # encrypted, in a Text column.
+    # Matches ``data_sources.username`` (``String(255)``). ``password`` is stored
+    # encrypted in a ``Text`` column and has no length cap here.
     username: str = Field("", max_length=255)
     password: str = ""
-    # Capped at what ``data_sources.timeout_seconds`` (an INTEGER) can store, so
-    # an overlong value is a 422 naming the field, not a 500 out of the INSERT.
+    # Matches ``data_sources.timeout_seconds`` (32-bit integer).
     timeout_seconds: int | None = Field(None, ge=1, le=INT32_MAX)
     json_path_discovery: JsonPathDiscovery | None = None
     connection_settings: ConnectionSettings | None = None
@@ -315,14 +302,10 @@ class DataSourceCreate(BaseModel):
         return _request_settings(value, handler, info.data.get("db_type"))
 
 
-# The update fields whose DataSource column is NOT NULL, so an explicit ``null``
-# is a 422 naming the field and not a DB-level 500 out of
-# ``update_data_source``'s generic ``setattr`` loop — see
-# ``schemas/not_null_update``. ``password`` and
-# ``connection_settings`` are handled before that loop and each reads a null as
-# "leave the stored secret / clear the blob"; ``timeout_seconds`` and
-# ``json_path_discovery`` are nullable columns where a null means "the
-# connection default".
+# NOT NULL columns on ``DataSource`` where explicit ``null`` in PATCH must 422
+# (see ``schemas/not_null_update``). ``password`` null leaves the secret intact,
+# ``connection_settings`` null clears the blob, and ``timeout_seconds`` /
+# ``json_path_discovery`` null resets to connection defaults.
 _DATA_SOURCE_NOT_NULL_UPDATE_FIELDS = frozenset(
     {"name", "db_type", "host", "port", "database_name", "username"}
 )
@@ -408,24 +391,15 @@ class DataSourceResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
 
-    # What depends on this source: the scans reading it and the runs
-    # they logged — both deleted with the source. Counted over the projects the
-    # caller is a member of (every project for an instance owner), so a shared
-    # source never reveals a project the caller cannot see. Merged in per
-    # request, never served from the list cache, so a scan created a moment ago
-    # is counted.
+    # Dependent scans and runs deleted on cascade, scoped to the caller's
+    # visible projects (all organization projects for org owners and admins).
+    # Computed per request rather than cached with the source list.
     scan_count: int = 0
     scan_run_count: int = 0
-    # When a scan that reads this source last completed (over the same scans as
-    # ``scan_count``); None when none has. With ``last_test_at`` it gives "last
-    # seen working", so a source whose scans succeed is not reported stale just
-    # because nobody pressed Test. Only scans in the caller's projects count, so
-    # the same source can read stale for one member and healthy for another.
+    # Latest completed scan across the same visible scans, or ``None``.
     last_successful_scan_at: datetime | None = None
-    # The scans behind ``scan_count``, for the card's "Used by" links: ids and
-    # names only, capped at ``DATA_SOURCE_SCAN_REFS_LIMIT`` (``scan_count``
-    # keeps the total). Only scans in projects the caller is a member of; a
-    # project-bound API key never reaches this route.
+    # Visible scans reading this source, capped at ``DATA_SOURCE_SCAN_REFS_LIMIT``
+    # while ``scan_count`` holds the full total.
     scans: list[DataSourceScanRef] = Field(default_factory=list)
 
     model_config = {"from_attributes": True}
@@ -439,12 +413,10 @@ class DataSourceTestResponse(BaseModel):
 
 
 class DataSourceConnectionTest(DataSourceCreate):
-    """An unsaved data-source config to test a connection with.
+    """Unsaved data-source configuration to test before creating it.
 
-    The create body, validated the same way (host format included), so a form
-    can test exactly what Create would store. ``name`` is optional because the
-    test does not store anything. Every secret the probe needs travels in this
-    request; nothing is read from or written to a stored source.
+    Validated like ``DataSourceCreate`` with ``name`` optional. All credentials
+    must be supplied in the request; nothing is read from or written to storage.
     """
 
     name: str = Field("", max_length=255)

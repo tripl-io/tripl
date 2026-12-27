@@ -31,16 +31,10 @@ router = APIRouter(
     tags=["data-sources"],
 )
 _owner_required = [Depends(get_owner_user)]
-# Reading the warehouse's table and column names is an AUTHORING capability, so
-# it stops at editor rather than at "any authenticated user". Three editor
-# surfaces genuinely need it — the scan form, the metric form and the fact-table
-# form all drive column pickers off it — but a viewer edits none of those, and
-# the response is a map of the customer's warehouse. That made it
-# a wider disclosure than the host/port this router already redacts, and it is
-# reachable by anyone who can register once the instance is in "open" mode.
-# Project-owned sources also require membership with edit rights in their owning
-# project (a non-member gets 404, as on every other surface of that project);
-# workspace-global sources remain available to all editors.
+# Schema inspection exposes the warehouse's table and column names, so viewers
+# must not reach it. Without a ``slug`` in the path this gate checks only write
+# scope and organization membership. ``authorize_schema_access`` in the route
+# checks for an editor, so do not drop that call as redundant.
 _editor_required = [Depends(get_editor_user)]
 
 # A visitor to a public demo explores the synthetic source the demo generator
@@ -48,35 +42,11 @@ _editor_required = [Depends(get_editor_user)]
 _own_warehouses_refused = Depends(refuse_on_public_demo("connect to warehouses of your own"))
 
 
-# What a non-admin legitimately needs from a data source, and nothing else.
-#
-# Data sources are org-owned and managed by the organization's owners and admins
-# (create / update / delete / test are all org owner/admin-only), but the READ
-# side was open to every authenticated user — viewers
-# included — and handed out the full warehouse connection: host, port, database,
-# username, whether a password is stored, TLS material and the last connection
-# error. That is an internal network map plus a credential
-# inventory, and nothing outside the org-admin Data Sources settings form
-# consumes it.
-#
-# What the rest of the product actually reads off a data source is the *identity*
-# of the warehouse a scan or metric points at:
-#   id            — the join key from ScanConfig.data_source_id / MetricDefinition
-#   project_id    — lets project surfaces hide sources owned by other projects
-#                   (sources bound to a project the caller is not a member of
-#                   never reach the response at all)
-#   name          — the label in the scan/metric pickers and cards
-#   db_type       — selects the SQL dialect for the measure/filter editors
-#   is_synthetic  — badges a demo's source
-#   last_test_*   — the health pill (status/timestamp only, never the message,
-#                   which quotes hosts, ports and driver errors verbatim)
-#   created_at / updated_at — ordering and "last changed" labels
-#
-# Everything else is blanked for everyone who is not an owner or admin of the
-# request's organization — a platform admin included, since the operator flag
-# grants nothing inside an organization. The response *schema* is unchanged
-# on purpose so this is a pure authorization narrowing: no OpenAPI/TS churn, and
-# a client that reads a redacted field gets an empty value rather than a crash.
+# Redact connection details and ``last_test_message`` (which quotes hosts and
+# driver errors) for anyone who is not an org owner or admin, including
+# platform admins. Keep identity fields (id, project_id, name, db_type,
+# is_synthetic, last_test status/time, timestamps) and the response schema so
+# pickers work without leaking internal network topology or credentials.
 def _redact_connection(ds: DataSourceResponse) -> DataSourceResponse:
     """Strip warehouse connection metadata from a data source for non-admins."""
     return ds.model_copy(
@@ -141,18 +111,11 @@ async def create_data_source(
 async def test_unsaved_data_source_connection(
     data: DataSourceConnectionTest,
 ) -> DataSourceConnectionTestResponse:
-    """Test a connection before it is saved.
+    """Test unsaved warehouse connection settings without storing credentials.
 
-    The create gate (org owner/admin, browser session) and the create body's validation,
-    host format included; nothing is stored and no stored secret is read.
-
-    A config Create would refuse is a 422, as it is on Create: invalid
-    ``connection_settings``, a missing Databricks ``http_path`` or Snowflake
-    ``warehouse``, an empty user name (Trino, Snowflake, Athena, and Databricks
-    with ``oauth_m2m`` sign-in), a Trino password over ``http``, or the
-    ``synthetic`` type. A valid config is always 200, with ``success`` false when
-    the warehouse cannot be reached or refuses the sign-in: that is the answer the
-    caller asked for.
+    Requires an org owner or admin browser session. Returns 422 for invalid
+    configurations (matching create validation). Valid configurations return 200
+    with ``success: false`` when the warehouse is unreachable or rejects login.
     """
     return await datasource_service.test_unsaved_connection(data)
 

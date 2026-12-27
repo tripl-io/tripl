@@ -19,13 +19,10 @@ from tripl.models.base import Base, UUIDMixin
 
 
 class MetricValueBreakdown(UUIDMixin, Base):
-    """A per-dimension slice of a collected catalog metric value.
+    """Per-dimension float breakdown of a collected catalog metric bucket.
 
-    Mirrors ``EventMetricBreakdown`` but is keyed by ``MetricDefinition`` and
-    stores a Float ``value``. The metric itself IS the scope, so the
-    event/event-type scope columns carried by ``EventMetricBreakdown`` are
-    dropped. ``scan_config_id`` is an optional FK used to align
-    ``event_composition`` metrics onto the source scan grid.
+    ``scan_config_id`` aligns ``event_composition`` metrics to a source scan
+    grid and is NULL for ``sql`` and ``fact`` metrics.
     """
 
     __tablename__ = "metric_value_breakdowns"

@@ -1,40 +1,14 @@
-"""Demo runtime: keep demo projects' OWN history bounded.
+"""Daily retention pruning for demo projects' observed history.
 
-A demo is advanced the way any project is: its scan config reads the shared
-demo warehouse (:mod:`tripl.core.demo_warehouse`) and the ordinary scheduled
-collection (``metrics.schedule.check_metrics_due``) collects it, subject to the
-demo's idle pause and collection cooldown. Nothing here writes a metric.
+Demo collections read the shared demo warehouse and run through ordinary
+scheduled collection. :func:`prune_demo_history` deletes observed rows older
+than ``demo_warehouse_retention_days`` so tripl's database stays bounded by
+demos times retention and matches ``metrics.demo_window.clamp_demo_window_start``.
 
-What a live warehouse does not do for tripl is forget. The warehouse keeps
-``DEMO_WAREHOUSE_RETENTION_DAYS`` and drops older day partitions; a demo
-project would otherwise keep every collected hour forever, and a public demo
-creates demos by the hundred. :func:`prune_demo_history` (daily) deletes a demo
-project's OBSERVED rows that fall behind the same horizon, so tripl's own
-database stays bounded by "demos x retention" rather than by age. The authored
-plan (events, fields, variables, branches, comments, rules) is never touched.
-
-"Observed" covers more than the series: everything a running demo writes per
-incident or per visitor click and that nothing else ever deletes goes behind
-the same horizon. That is catalog-metric anomalies, bell notifications, triage
-that pins a pruned signal, release chart markers, scan previews and dry runs,
-and the inbox rows of incidents whose every delivery is gone. What a person
-decided and what still applies stays: an inbox decision or a mute in force,
-and a chart marker someone drew.
-
-The horizon is the warehouse's retention on purpose: a row older than it can
-never be collected again, and keeping a demo's series longer than the warehouse
-can reproduce it is what let an old resume window score a gap as zeros. The
-collector clamps a demo window to the same horizon
-(``metrics.demo_window.clamp_demo_window_start``).
-
-Legacy demos
-------------
-A demo built by recipe 4 reads a per-demo ``synthetic`` source whose history
-was seeded into tripl and advanced by a synthetic tick that no longer exists.
-It is frozen: the scheduler skips it (``metrics.schedule``), the app shows a
-"built by an older version" banner with Reset, and this prune still bounds it.
-
-Tests pass an explicit ``now`` (fake clock).
+Prunes series, anomalies, drifts, deliveries, release markers, previews,
+notifications, and orphaned inbox/triage rows while keeping the authored plan,
+user-drawn markers, and active mutes or inbox decisions. Also bounds frozen
+legacy synthetic-source demos.
 """
 
 from __future__ import annotations
@@ -106,12 +80,10 @@ def demo_retention_cutoff(now: datetime) -> datetime:
 
 @worker_task(PRUNE_DEMO_HISTORY)
 def prune_demo_history(now: datetime | None = None) -> dict[str, object]:
-    """Delete every demo project's observed rows older than the retention horizon.
+    """Delete observed rows older than demo retention for every ready demo project.
 
-    Selector: ``is_demo AND generation_status='ready'`` (a demo still seeding is
-    the seeder's; a failed shell is swept by ``demo_service``). Paused demos are
-    pruned too: being idle is exactly when a demo's history has stopped growing
-    and only ages. ``now`` is injectable for tests.
+    Includes paused demos (skipping seeding or failed shells). Accepts ``now``
+    for test clocks.
     """
     tick_now = to_utc(now) if now is not None else datetime.now(UTC)
     cutoff = demo_retention_cutoff(tick_now)
@@ -294,14 +266,11 @@ def _prune_retention(session: Session, project_id: uuid.UUID, cutoff: datetime) 
 def _prune_metric_scope_anomalies(
     session: Session, project_id: uuid.UUID, cutoff: datetime
 ) -> None:
-    """Catalog-metric anomalies older than the horizon, with their attributions.
+    """Delete project-global ``metric`` anomalies and attributions older than ``cutoff``.
 
-    They hang off no scan config: ``detect`` writes them with a NULL
-    ``scan_config_id``, ``scope_type='metric'`` and the metric's id as TEXT in
-    ``scope_ref`` (the same gap ``project_service.purge_project_rows`` closes on
-    a project delete), so the scan-scoped sweep above never reaches them. The
-    ids are matched as Python strings rather than by a SQL CAST: SQLite stores
-    a UUID as 32 hex digits, PostgreSQL's text form has dashes.
+    Metric-scope anomalies store ``scan_config_id=NULL`` and ``scope_ref`` as
+    metric UUID text, so scan-scoped pruning skips them. Compares Python strings
+    rather than SQL CAST because SQLite stores UUIDs without dashes.
     """
     metric_refs = [
         str(metric_id)
@@ -328,24 +297,11 @@ def _prune_metric_scope_anomalies(
 
 
 def _prune_inbox_leftovers(session: Session, project_id: uuid.UUID, cutoff: datetime) -> None:
-    """Incident rows whose every delivery item the prune has already deleted.
+    """Delete inbox states and cached summaries whose every delivery is pruned.
 
-    An incident is a virtual group of delivery items (``correlation_group_id``);
-    its ``alert_correlation_states`` row holds the inbox decision and its
-    ``incident_summaries`` row the cached summary. Once the group's last item is
-    gone the inbox cannot list it and the summary endpoint 404s it, so both
-    rows describe nothing. Runs after the delivery prune above.
-
-    A correlation state is deleted only when it holds no decision in force.
-    Its id is stable per (rule, scope, direction), not per incident, and
-    ``dispatch._suppressed_correlation_group_ids`` enforces an acknowledged,
-    resolved, false-positive or muted state with no time bound: a suppressed
-    incident writes no deliveries, so "no items left" is exactly what a
-    long-silenced one looks like, and deleting its state would page the
-    visitor again. So only ``open`` states and mutes that lapsed before the
-    horizon go; the rest are bounded by the plan's rules and scopes, not by age.
-    ``last_seen_at`` is checked as well as ``updated_at`` because the firing
-    path moves only the former.
+    Run after delivery pruning. Delete only ``open`` states and mutes lapsed before
+    ``cutoff``. An acknowledged, resolved, false-positive or active muted state blocks
+    deliveries, so it only looks orphaned. Deleting it pages the visitor again.
     """
     live_groups = (
         select(AlertDeliveryItem.correlation_group_id)
@@ -384,15 +340,10 @@ def _prune_inbox_leftovers(session: Session, project_id: uuid.UUID, cutoff: date
 
 
 def _prune_signal_triage(session: Session, project_id: uuid.UUID, cutoff: datetime) -> None:
-    """Triage that answers a signal the prune has deleted, and long-lapsed mutes.
+    """Delete signal triage for pruned buckets and mutes lapsed before ``cutoff``.
 
-    An acknowledgement or a verdict pins ONE signal by its ``bucket``; the
-    anomaly at that bucket is gone once it is older than the horizon, so the
-    row answers nothing. Its ``expected`` chart marker is the visitor's own and
-    stays (the FK sets ``annotation_id`` NULL on the way). A mute carries no
-    bucket and covers its scope until ``muted_until``: one with no end, or one
-    still to lapse, is a decision in force and stays; one that lapsed before
-    the horizon hides nothing and goes.
+    Preserves indefinite or active mutes and leaves visitor chart markers intact
+    (their foreign key sets ``annotation_id`` to NULL).
     """
     session.execute(
         delete(SignalTriage).where(

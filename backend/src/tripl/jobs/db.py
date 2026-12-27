@@ -44,20 +44,11 @@ def _ensure_initialized() -> sessionmaker[Session]:
 
 
 def dispose_engine() -> None:
-    """Drop the inherited engine + pool so the current process rebuilds its own.
+    """Drop the inherited engine and pool so a forked child rebuilds its own.
 
-    Fork-safety: the supervisor may initialize ``_engine`` before it forks the
-    worker children (e.g. a startup read through ``SyncSessionLocal``). Forked
-    children inherit that engine and its live TCP socket, so tasks running in
-    different children would interleave protocol traffic on ONE shared Postgres
-    connection and read each other's results. Each forked child calls this from
-    ``supervisor._child_main`` to discard the inherited pool; the next
-    ``SyncSessionLocal`` then lazily rebuilds a fresh engine+pool owned by the
-    current process.
-
-    ``dispose(close=False)`` releases the pool's references WITHOUT closing the
-    inherited fd — the parent still owns that socket, so we must not close it
-    from a child. A no-op when the engine was never initialized.
+    Forked children inherit any live PostgreSQL socket from the supervisor and
+    would interleave protocol traffic across processes. ``dispose(close=False)``
+    releases pool references without closing the parent's file descriptor.
     """
     global _engine, _session_local
     if _engine is not None:

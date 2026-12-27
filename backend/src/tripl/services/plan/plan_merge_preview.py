@@ -1,17 +1,9 @@
-"""One event as main will hold it after the merge: a pure projection, no I/O.
+"""Pure projection of one event as main will hold it after merging a branch.
 
-A reviewer reads a branch as field-level rows — the event's own attributes in
-its row, its properties in the variables' ``event_value_overrides`` rows — and
-"Show full event" shows the branch copy, which is stale once main has moved.
-This puts the pieces back together the way the merge would.
-
-* **Whether it merges** is the merge's own gate (the plan's open conflict rows
-  and ``merge_refusals``), passed in as ``blocking``. Nothing here decides a
-  conflict on its own; the per-key ``conflicting_fields`` only says WHICH keys
-  of a gated event clash.
-* **What it merges to** is the merge's own ops (``plan_merge``) played onto
-  main's snapshot (``apply_ops``), and the rows are the slots those ops were
-  planned from.
+Combines the event's own fields with variable overrides into one preview using
+the merge engine's own ops (``plan_merge`` + ``apply_ops``). Conflict gating is
+supplied by the caller via ``blocking``; ``conflicting_fields`` only identifies
+which keys clash on an already gated entity.
 """
 
 from __future__ import annotations
@@ -173,7 +165,7 @@ def _main_moved(
 
 
 def _members(key: str, value: Any) -> dict[str, Any]:
-    """A collection-valued key as ``member -> value``, for display only."""
+    """Map each collection member key to its display value."""
     items = value or []
     if key == "tags":
         return {str(tag): str(tag) for tag in items}

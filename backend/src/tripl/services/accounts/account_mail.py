@@ -1,14 +1,9 @@
-"""Account mail: what tripl sends a person about their own account.
+"""Account mail: password reset, email verification, and invitation links.
 
-Password reset and email verification links (sent from ``api/v1/auth.py``) and
-invitation links (:mod:`tripl.services.accounts.invitation_email`). All of it goes
-through the OPERATOR's relay (F20 PR9, owner decision 3), never an
-organization's: the recipient may not be a member of that organization yet, and
-whether someone can get into their account must not depend on what an
-organization configured.
-
-Every caller checks :attr:`OperatorMail.can_send` before it issues a token or
-queues a message, so nothing here checks the relay configuration again.
+All account mail uses the operator's SMTP relay, never an organization's: the
+recipient may not be a member yet, and account access cannot depend on tenant
+configuration. Callers check :attr:`OperatorMail.can_send` before issuing tokens
+or queuing mail.
 """
 
 from __future__ import annotations
@@ -64,13 +59,11 @@ def send(
     body: str,
     what: str,
 ) -> None:
-    """Send one account mail. Best-effort: a failure is logged and swallowed.
+    """Send one account email on a best-effort basis; log and swallow errors.
 
-    The routes queue account mail as a FastAPI ``BackgroundTask``, so this runs
-    after the response: a slow or failing relay neither blocks nor fails the
-    request, and the response time does not show whether an account exists.
-    Each kind of mail has its own way to ask again. ``what`` names the mail in
-    the log.
+    Routes schedule this in a FastAPI ``BackgroundTask`` after answering so a
+    slow or failing relay neither blocks requests nor leaks account existence
+    through response timing. ``what`` labels the email in logs.
     """
     try:
         smtp.send(

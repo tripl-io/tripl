@@ -12,16 +12,12 @@ from tripl.schemas.organization import (
     clean_org_name,
 )
 
-# The role vocabulary of the users API and ``/auth/me``: the ORGANIZATION role
-# (owner | admin | member) since F20 PR4, which replaced the instance role
-# (owner | editor | viewer, since dropped); what a member may do inside a
-# project is their project role.
+# Organization role vocabulary (``owner``, ``admin``, ``member``) used by the
+# users API and ``/auth/me``. Project-level permissions use project roles.
 Role = OrganizationRole
 
-# Single source of truth for the password policy. Enforced authoritatively here
-# (the schema is the only place a new password is validated before it is stored).
-# frontend/src/lib/passwordPolicy.ts mirrors it, so the sign-up, reset and
-# invitation forms state and check the same rule before anything is sent.
+# Single source of truth for password validation before storage.
+# ``frontend/src/lib/passwordPolicy.ts`` mirrors these rules.
 PASSWORD_MIN_LENGTH = 12
 PASSWORD_MAX_LENGTH = 255
 PASSWORD_POLICY_MESSAGE = (
@@ -30,13 +26,11 @@ PASSWORD_POLICY_MESSAGE = (
 
 
 def validate_password_strength(value: str) -> str:
-    """Enforce the shared password policy at set-password time.
+    """Enforce the password policy when setting a password.
 
-    Policy: at least ``PASSWORD_MIN_LENGTH`` characters, with at least one digit
-    and one symbol (any non-alphanumeric, non-whitespace character). Applied
-    wherever a password is set: registration, a password reset and accepting an
-    invitation. NOT on login, which takes any password so accounts created under
-    an older rule can still authenticate.
+    Requires at least ``PASSWORD_MIN_LENGTH`` characters, one digit, and one
+    non-alphanumeric, non-whitespace symbol. Not applied on login so accounts
+    with older passwords can still sign in.
     """
     has_digit = any(char.isdigit() for char in value)
     # A whitespace char is not a "symbol" — the user-facing copy promises a real
@@ -48,16 +42,14 @@ def validate_password_strength(value: str) -> str:
 
 
 class RegisterRequest(BaseModel):
-    # EmailStr enforces RFC syntax + normalizes the address (IDN, casing) so
-    # we don't accept e.g. "abc" past the old min_length=3 floor.
+    # EmailStr checks RFC syntax and lowercases only the domain. ``auth_service``
+    # must apply ``normalize_email`` before it looks up or stores the address.
     email: EmailStr
     password: str = Field(max_length=PASSWORD_MAX_LENGTH)
     name: str | None = Field(default=None, min_length=1, max_length=255)
-    # Hosted sign-up (F20): the organization the new account creates and owns.
-    # Both required when DEPLOYMENT_MODE=hosted (422 otherwise), under the same
-    # rules as ``OrgCreate`` (length included, checked in the validator below).
-    # A self-hosted instance ignores them — whatever is sent is dropped
-    # unvalidated, and the account joins the default organization as before.
+    # Required on hosted instances (``DEPLOYMENT_MODE=hosted``) to create the
+    # caller's initial organization. Ignored and cleared on self-hosted
+    # instances, where the user joins the default organization.
     org_name: str | None = None
     org_slug: str | None = None
 
@@ -90,60 +82,40 @@ class VerifyEmailConfirmRequest(BaseModel):
 
 
 class LoginRequest(BaseModel):
-    # Lenient on purpose: the DB is the source of truth on login, so even an
-    # already-stored "weird" email (legacy / pre-EmailStr) can still sign in.
-    # The password has no floor at all: the policy is enforced at set-password
-    # time, and a wrong password of any length gets the one neutral 401. A
-    # minimum here answered a short one with a 422 naming the rule instead.
+    # Lenient so legacy email formats can still sign in and any wrong password
+    # gets a uniform 401 instead of a 422 revealing password length rules.
     email: str = Field(min_length=3, max_length=320)
     password: str = Field(max_length=PASSWORD_MAX_LENGTH)
 
 
 class AuthStatusResponse(BaseModel):
-    # Unauthenticated bootstrap signal: lets the auth screen tell a brand-new
-    # instance (no users yet) apart from a provisioned one.
+    # True once at least one user exists (always true on hosted instances).
     has_users: bool
-    # Whether POST /auth/register would be accepted right now, so the auth screen
-    # can hide the sign-up form instead of walking the visitor into a 403. This
-    # is an instance-wide fact (identical for every caller), so exposing it
-    # unauthenticated leaks nothing about individual accounts. True on an empty
-    # instance regardless of policy — the first owner must always be able to
-    # claim it.
+    # Whether ``POST /auth/register`` is open. Always true on an empty
+    # self-hosted instance so the first owner can claim it.
     registration_enabled: bool = True
-    # Whether the instance can send mail (SMTP host AND From: address), so the
-    # forgot-password form can say up front that no email will come instead of
-    # after the request. Instance-wide, and already returned by the
-    # unauthenticated reset request, so exposing it here leaks nothing new.
+    # Whether SMTP host and From address are both configured.
     email_configured: bool = False
-    # ``self_hosted`` or ``hosted`` (DEPLOYMENT_MODE). On a hosted instance the
-    # sign-up form also asks for the new organization, ``has_users`` is always
-    # true (no first-account note, and it does not reveal an empty instance),
-    # and ``registration_enabled`` has no first-user bootstrap.
+    # ``self_hosted`` or ``hosted`` (from ``DEPLOYMENT_MODE``).
     deployment_mode: Literal["self_hosted", "hosted"] = "self_hosted"
-    # Whether a signed-in account must verify its address before using the
-    # app: true exactly when hosted.
+    # True on hosted instances where accounts must verify email before use.
     email_verification_required: bool = False
-    # Whether "Sign in with Google" is offered (GOOGLE_CLIENT_ID and
-    # GOOGLE_CLIENT_SECRET set).
+    # True when ``GOOGLE_CLIENT_ID`` and ``GOOGLE_CLIENT_SECRET`` are set.
     google_sign_in: bool = False
-    # Whether "Sign in with <provider>" is offered for the instance's OpenID
-    # Connect provider (OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET set),
-    # and its button's text (OIDC_BUTTON_LABEL); null when it is not.
+    # True when OIDC issuer, client id, and secret are set.
     oidc_sign_in: bool = False
     oidc_button_label: str | None = None
-    # A public demo instance (PUBLIC_DEMO): the app says so, signs up with
-    # Google only, and hides what it refuses.
+    # True on public demo instances (``PUBLIC_DEMO``).
     public_demo: bool = False
-    # Whether this edition creates more than one organization
-    # (``tenancy.TenancyPolicy.multi_org``): Community runs one, the default.
+    # True when this edition supports multiple organizations.
     multi_org: bool = False
 
 
 class OrgMembershipOut(BaseModel):
     """One organization the signed-in user belongs to, with their role there.
 
-    ``status`` is ``active`` or ``suspended`` (F20 PR14): a suspended
-    organization stays listed so the UI can explain why it is closed.
+    Suspended organizations remain listed with ``status="suspended"`` so
+    clients can explain why access is blocked.
     """
 
     slug: str
@@ -153,20 +125,22 @@ class OrgMembershipOut(BaseModel):
 
 
 class ActiveStepInOut(BaseModel):
-    """A platform admin's live read-only step-in (F20 PR14), for the UI banner."""
+    """Active read-only platform-admin step-in session."""
 
     id: uuid.UUID
     org_slug: str
     expires_at: datetime
 
 
+# Built by ``auth_service.build_auth_user_response``.
 class AuthUserResponse(BaseModel):
-    """The signed-in account. Built by ``auth_service.build_auth_user_response``.
+    """The signed-in account and its organization memberships.
 
-    ``role`` is the organization role in the organization the request acts in
-    (``None`` when the user belongs to none that applies); ``orgs`` lists every
-    membership. ``is_platform_admin`` is the operator flag, which grants the
-    operator settings and nothing inside any organization.
+    ``role`` is the role in the organization the request acts in (``org``). When
+    ``org`` is ``None``, it is the role in the default organization, else in the
+    user's only active one. It is ``None`` when no such membership exists.
+    ``is_platform_admin`` grants operator settings only, not membership inside any
+    organization.
     """
 
     id: uuid.UUID
@@ -174,30 +148,23 @@ class AuthUserResponse(BaseModel):
     name: str | None
     role: Role | None
     is_platform_admin: bool = False
-    # Whether the account proved it owns ``email`` (``users.email_verified_at``).
-    # Enforced only on a hosted instance; see ``AuthStatusResponse``.
+    # True when ``users.email_verified_at`` is set (enforced on hosted instances).
     email_verified: bool = False
     orgs: list[OrgMembershipOut] = Field(default_factory=list)
-    # The slug of the organization this request acts in, when one is bound: an
-    # API key's own organization. ``None`` for a browser session on
-    # ``/auth/me``, which acts in no organization (F20 PR6, ``tripl whoami``).
+    # Active organization slug when bound (for example an API key's org), or
+    # ``None`` for browser sessions on ``/auth/me``.
     org: str | None = None
-    # ``read`` or ``write`` when the caller authenticated with an API key;
-    # ``None`` for a browser session.
+    # ``read`` or ``write`` for API key auth, or ``None`` for browser sessions.
     api_key_scope: ApiKeyScope | None = None
-    # A platform admin's live read-only step-ins (F20 PR14); empty for everyone
-    # else and for an API key.
+    # Active read-only platform-admin step-ins; empty for other users and API keys.
     active_step_ins: list[ActiveStepInOut] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 
 
+# Built by ``user_service`` from the organization membership row.
 class UserListItem(BaseModel):
-    """A member of the request's organization, with their organization role.
-
-    Built explicitly by ``user_service`` from the membership row, never
-    validated from a ``User`` (whose ``role`` is the unread legacy column).
-    """
+    """A member of the active organization and their organization role."""
 
     id: uuid.UUID
     email: str
@@ -207,11 +174,11 @@ class UserListItem(BaseModel):
 
 
 class MemberPasswordResetLink(BaseModel):
-    """``POST /orgs/{org}/members/{id}/password-reset-link``: a link to hand over.
+    """One-time password reset link returned for an organization member.
 
-    ``reset_path`` goes on the app's address (``/auth?reset_token=...``). It is
-    returned here once and stored nowhere in the clear: the token works a
-    single time, until ``expires_at``, and a newer link replaces it.
+    ``reset_path`` is relative to the app base URL (``/auth?reset_token=...``).
+    The raw token is returned once, expires at ``expires_at``, and is
+    invalidated if a newer link is generated.
     """
 
     user_id: uuid.UUID
@@ -221,12 +188,9 @@ class MemberPasswordResetLink(BaseModel):
 
 
 class UserRoleUpdate(BaseModel):
-    """``PATCH /users/{id}``: the target's new ORGANIZATION role.
+    """New organization role (``owner``, ``admin``, or ``member``) for ``PATCH /users/{id}``.
 
-    The vocabulary is the organization's: ``owner``, ``admin`` or ``member``.
-    The instance-era values map as ``owner`` -> ``owner`` and ``editor`` /
-    ``viewer`` -> ``member`` (write rights inside a project are the project
-    role's business); they are not accepted here any more (422).
+    Project write permissions are managed separately through project roles.
     """
 
     role: Role

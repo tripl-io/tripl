@@ -29,11 +29,10 @@ from tripl.services.projects.project_member_service import NOT_A_MEMBER_DETAIL
 async def _resolve_main_event_type(
     session: AsyncSession, slug: str, event_type_id: uuid.UUID
 ) -> EventType:
-    """Look up an event type by id and confirm it lives on the live main branch.
+    """Look up an event type by id and confirm it lives on the main branch.
 
-    Owners only attach to the live plan, so trying to manage owners on a
-    working-branch deep-copy is rejected with 404 (the id resolves but does not
-    point at a main row in this project).
+    Owners attach only to the live plan. Requests targeting a working-branch
+    copy are rejected with 400.
     """
     row = await session.execute(
         select(EventType, PlanBranch, Project)
@@ -79,12 +78,10 @@ async def list_owners(
 
 
 async def list_project_owners(session: AsyncSession, slug: str) -> list[EventTypeOwnerResponse]:
-    """Every owner of every live event type in the project, in ONE query.
+    """Return every owner of every live event type in the project in one query.
 
-    The event-type list shows each type's owners and derives its merge-gate
-    status from them; asking ``list_owners`` once per type made that page one
-    request per event type. Grouped by event type, then oldest grant
-    first, the order ``list_owners`` returns one type's owners in.
+    Results are ordered by ``event_type_id`` and then oldest grant first,
+    matching ``list_owners``.
     """
     project_id = await resolve_project_id(session, slug)  # 404 for an unknown project
     rows = await session.execute(
@@ -128,7 +125,7 @@ async def add_owner(
         granted_by=granted_by,
     )
     session.add(owner)
-    # An owner hears about their type's events: open questions, signals (#259).
+    # Subscribe owners to open questions and signals for their event type.
     await subscription_service.subscribe(
         session,
         user_id=user_id,
@@ -166,10 +163,10 @@ async def remove_owner(
 async def load_owner_user_ids(
     session: AsyncSession, event_type_ids: list[uuid.UUID]
 ) -> dict[uuid.UUID, set[uuid.UUID]]:
-    """Bulk lookup: event_type_id → set of owner user_ids.
+    """Map each main ``event_type_id`` to its set of owner user ids.
 
-    Returns empty dict if no ids given. Used by merge gating to find owners of
-    every event type touched by the branch (matched live rows on main).
+    Returns an empty dict when ``event_type_ids`` is empty. Used by merge
+    gating to look up owners of touched event types.
     """
     if not event_type_ids:
         return {}

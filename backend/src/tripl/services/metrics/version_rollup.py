@@ -37,12 +37,11 @@ def _retained_versions(
     released: set[str],
     keep: int,
 ) -> set[str]:
-    """The ``keep`` versions shown as their own series, of ``ordered_versions``
-    (newest first).
+    """Select ``keep`` versions from ``ordered_versions`` (newest first).
 
-    Slots go to released active versions, then released inactive ones, then
-    prereleases, so a higher-SemVer dev build that never took real traffic
-    cannot push a shipped release into "Other".
+    Prioritizes released active versions, then released inactive, then
+    prereleases so a higher-SemVer dev build cannot push a shipped release into
+    "Other".
     """
     if keep <= 0:
         return set()
@@ -59,16 +58,11 @@ def rollup_versions(
     share_min: float,
     count_shaped: bool,
 ) -> VersionRollup:
-    """Fold ``rows`` into the versions to display and pick the latest release.
+    """Fold ``rows`` into displayed version lines and select the latest release.
 
-    Retention is decided once over the whole requested window, so a version
-    cannot flip in and out of "Other" between collection chunks.
-
-    ``maturity_rows`` are the project-total version rows: a rare event or a
-    ratio then agrees with every other view on which release is mature. Without
-    them the series' own rows are used, except for a fractional metric, whose
-    ratios cannot say how much traffic a release carries: every released version
-    is active there.
+    Decides retention once over the window so versions do not flip into "Other".
+    Uses ``maturity_rows`` (project totals) for maturity; otherwise uses ``rows``
+    for counts, or treats all released versions as active for ratios/averages.
     """
     explicit = {version for version, is_other in rows if not is_other}
     # Prereleases stay visible but are never active or latest.

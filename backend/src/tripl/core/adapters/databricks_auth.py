@@ -1,18 +1,9 @@
-"""Databricks credentials and the outbound rule for a workspace host.
+"""Databricks authentication helpers and workspace host validation.
 
-Two ways to authenticate, both stored in the data source's encrypted
-``password`` column like every other warehouse secret:
-
-* ``pat`` — a personal access token (or a service principal's token). The
-  driver sends it as a bearer token.
-* ``oauth_m2m`` — a service principal's OAuth client ID (the source's
-  ``username``) and secret (its ``password``). The client-credentials exchange
-  is done here rather than through ``databricks-sdk`` so it adds no
-  dependency, and so that it goes through :mod:`tripl.core.safe_http`
-  like every other request tripl makes to a host a user typed: on an instance
-  that only reaches public hosts the token endpoint is resolved, vetted and
-  connected to at the vetted address, redirects are refused, and the whole
-  exchange has a deadline.
+Supports ``pat`` (bearer token) and ``oauth_m2m`` (client-credentials flow).
+OAuth exchanges run directly over :mod:`tripl.core.safe_http` without
+``databricks-sdk`` so public-host vetting, address pinning, no-redirect
+enforcement, and timeouts apply uniformly.
 """
 
 from __future__ import annotations
@@ -61,20 +52,11 @@ _HOSTNAME_RE = re.compile(
 
 
 def check_workspace_host(host: str) -> None:
-    """Refuse a workspace host outside Databricks' domains, when hosts must be public.
+    """Validate ``host`` as a bare DNS name and, under ``public_hosts_only``, a Databricks domain.
 
-    The adapter cannot pin the driver's connection to a vetted address: the
-    connector builds its own urllib3 connection pools from the hostname, with
-    no hook for the address to dial while keeping the TLS name. So the address
-    is vetted right before the connection is opened (``registry.vetted_address``)
-    and the driver then resolves the name again — a gap a short-TTL name could
-    use to answer publicly for the check and privately for the connection.
-
-    Requiring a Databricks-owned domain closes that gap the way BigQuery's key
-    is limited to Google's token endpoint: the name's answers are controlled by
-    Databricks, not by whoever configured the source. Without
-    ``public_hosts_only`` an operator may point at any host (a private-link
-    workspace, a proxy) on purpose.
+    The Databricks connector builds its own urllib3 pools from the hostname and
+    re-resolves DNS after ``registry.vetted_address``. Requiring a Databricks-owned
+    suffix prevents DNS rebinding between the check and the connection.
     """
     name = host.strip().lower().rstrip(".")
     # A bare DNS name, always: the host is spliced into the token URL and handed
@@ -97,13 +79,10 @@ def check_workspace_host(host: str) -> None:
 
 
 class ServicePrincipalCredentials:
-    """A ``credentials_provider`` for the Databricks SQL connector (OAuth M2M).
+    """OAuth M2M ``credentials_provider`` for the Databricks SQL connector.
 
-    The connector calls the provider once and then the returned header factory
-    before each request; the token is fetched on first use and refreshed shortly
-    before it expires. The connector's own ``CredentialsProvider`` base class is
-    not subclassed: it only declares these two methods, and importing it would
-    import the whole driver wherever this class is.
+    Fetches a token lazily and refreshes before expiry. Avoids subclassing the
+    connector's base class so importing this module does not load the driver.
     """
 
     def __init__(self, host: str, client_id: str, client_secret: str, *, timeout: float) -> None:

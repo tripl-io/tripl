@@ -1,15 +1,10 @@
-"""Daily plan health snapshot (F15, #268).
+"""Daily plan health snapshots and retention pruning.
 
-``snapshot_project_health`` scores every project's main plan once a day and
-upserts one ``project_health_snapshots`` row per (project, UTC day). The
-Overview trend and the weekly digest's "Plan health" line read those rows; the
-digest never scores inline. Rows older than ``SNAPSHOT_RETENTION_DAYS`` are
-deleted in the same run; a demo project's, past ``DEMO_WAREHOUSE_RETENTION_DAYS``.
-
-Scoring reuses the async ``event_health_service``, so the task runs it through
-``run_in_worker_session`` (a throwaway NullPool engine per invocation).
-Each project is isolated: one failing project is logged and skipped, the rest
-still get their row. Demo projects are included — the task has no egress.
+``snapshot_project_health`` scores every project's main plan once a day into
+``project_health_snapshots`` for the Overview trend and weekly digest. Prunes
+rows past ``SNAPSHOT_RETENTION_DAYS`` (or ``demo_warehouse_retention_days`` for
+demos). Runs async ``event_health_service`` via ``run_in_worker_session``,
+isolating per-project failures; includes demos because there is no egress.
 """
 
 from __future__ import annotations
@@ -104,4 +99,5 @@ async def snapshot_all_projects(session: AsyncSession, now: datetime) -> dict[st
 
 @worker_task(SNAPSHOT_PROJECT_HEALTH)
 def snapshot_project_health() -> dict[str, int]:
+    """Compute daily plan health snapshots for all active projects and prune old rows."""
     return run_in_worker_session(lambda session: snapshot_all_projects(session, datetime.now(UTC)))

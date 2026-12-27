@@ -1,18 +1,10 @@
-"""Lightweight Redis cache wrapper for read-heavy endpoints.
+"""Redis JSON cache wrapper for read-heavy endpoints.
 
-Design choices:
-- Graceful degradation: if Redis is down or ``REDIS_URL`` is empty, every cache
-  call is a no-op miss. Callers never see a Redis exception, they see an empty
-  cache. This means the app still works with Redis off.
-- JSON codec by default (Pydantic-dumpable payloads); callers pass a dumped
-  ``str`` or dict and get a ``dict``/``list``/``None`` back.
-- Namespaced keys: callers always pass a full key built by a ``key_*`` helper below.
-  Invalidation helpers use ``delete_prefix`` which scans via SCAN (not KEYS)
-  so it's safe for production-sized keyspaces.
-
-Testing:
-- Unit tests (sqlite fixture) do NOT use Redis. Leave ``redis_url`` empty in
-  the test Settings and calls become no-ops.
+When Redis is unreachable or ``REDIS_URL`` is empty, every call is a no-op miss
+and never raises. Build all keys through the ``key_*`` helpers below so
+invalidation prefixes match reads. ``delete_prefix`` uses ``SCAN`` instead of
+blocking ``KEYS``. Unit tests leave ``redis_url`` empty so cache calls are
+no-ops.
 """
 
 from __future__ import annotations
@@ -62,14 +54,11 @@ def _get_client() -> redis_asyncio.Redis | None:
 
 
 def _get_pubsub_client() -> redis_asyncio.Redis | None:
-    """Async client dedicated to the realtime pub/sub bus.
+    """Async Redis client dedicated to the realtime pub/sub bus.
 
-    Deliberately WITHOUT ``socket_timeout``. Pub/sub does long *blocking* reads
-    while waiting for the next published event; a ``socket_timeout`` (right for
-    short cache GET/SET on the shared client) would make an idle read raise
-    ``redis.TimeoutError`` every timeout window and tear the SSE stream down. The
-    subscriber bounds each read itself with an explicit ``get_message(timeout=…)``,
-    so only a connect timeout is needed here.
+    Sets no ``socket_timeout``: pub/sub waits on long blocking reads, so a
+    socket timeout would raise ``redis.TimeoutError`` when idle and drop SSE
+    streams. Subscribers bound each read via ``get_message(timeout=...)``.
     """
     global _pubsub_client, _pubsub_client_failed
     if _pubsub_client_failed or not settings.redis_url or redis_asyncio is None:
@@ -222,14 +211,10 @@ def get_sync_client() -> redis_sync.Redis | None:
     return _get_sync_client()
 
 
-# ── Key-schema conventions ───────────────────────────────────────────────
-# Put all cache keys through these helpers so invalidation prefixes stay
-# aligned with reads. Never hand-roll a key at a call site.
-#
-# Project-scoped keys are built from the project's id, never its slug: a slug
-# names a project only inside its organization (F20), so two organizations may
-# each own a project ``web`` and must never share a cache entry. Instance-level
-# lists are keyed by organization for the same reason.
+# Key-schema helpers: build every cache key here so invalidation prefixes stay
+# aligned with reads. Project-scoped keys use project ID, never slug: slugs are
+# unique only inside an organization, so keying by slug would leak entries
+# across tenants. Instance-level lists are keyed by organization ID.
 
 # Project-scoped key families (the second segment of every key).
 _SIGNALS = "signals"
@@ -299,12 +284,12 @@ def prefix_meta_fields(project_id: uuid.UUID | None = None) -> str:
 
 
 def key_project_health(project_id: uuid.UUID, trend_days: int) -> str:
-    """``GET /projects/{slug}/health`` (F15): short-TTL, never invalidated."""
+    """``GET /projects/{slug}/health``: short TTL, cleared early only on project purge."""
     return f"{_project_prefix(_HEALTH, project_id)}project:{trend_days}"
 
 
 def key_health_sort(project_id: uuid.UUID, filter_digest: str) -> str:
-    """Catalog ``order_by=health`` id order (F15) per project and filter; short TTL."""
+    """Catalog ``order_by=health`` id order per project and filter; short TTL."""
     return f"tripl:health_sort:{project_id}:{filter_digest}"
 
 

@@ -1,32 +1,13 @@
-"""Property drift as an alert candidate (F23, #306): the one mapping.
+"""Map ``PropertyDrift`` rows to ``DriftAlertCandidate`` for live dispatch and simulation.
 
-``services.alerting.candidates`` loads the rows for the live dispatch and for the
-in-UI replay; both turn them into ``DriftAlertCandidate``s here.
-
-The mapping rides the shared drift columns:
-
-* ``drift_field``  — the property (variable) name;
-* ``drift_type``   — the drift kind (``AlertDriftType.new_property`` /
-  ``missing_required`` / ``type_change``, the ``PropertyDriftKind`` values);
-* ``sample_value`` — what the scan saw, as a short clause. A type change adds
-  " in 3 of 7 scans" when only some scans disagreed, an object property
-  names the keys that changed instead of "observed json, typed json", and a
-  property that scans saw as several types names all of them ("observed string
-  and boolean, typed number");
-* ``scope_ref``    — the row id, which is stable: a type change keeps one row
-  across scans;
-* ``event_id``     — the event, so event and event-type filters apply. NULL for
-  a type change, which is per property: such a candidate passes an event
-  filter like the event-less schema drift does;
-* ``actual_count`` / ``expected_count`` — the presence rate and the event's
-  threshold in percent for the two per-event kinds, ``1`` vs ``0`` for a type
-  change. The drift scopes bypass the numeric thresholds, so these only make
-  the audit row readable.
-
-The rows a loader may choose are the "active" ones by the rule every drift
-shares (``core.drift_activity``: open, or snoozed until a past instant) whose
-property is still scanned — :func:`active_property_drift_filters` — within the
-drift retention.
+- ``drift_field`` is the variable name and ``drift_type`` the ``PropertyDriftKind``.
+- ``sample_value``: observed types or changed nested keys for ``type_change``, plus
+  "in 3 of 7 scans" when only some disagreed. Other kinds: the share of rows with it.
+- ``scope_ref``: stable row id (a ``type_change`` keeps one row across scans).
+- ``event_id``: event id, or ``None`` for per-property ``type_change`` (passes event filters).
+- ``actual_count`` / ``expected_count``: presence rate and threshold in percent for
+  ``missing_required``, presence rate and 0 for ``new_property``, 1 and 0 for ``type_change``.
+Drift scopes bypass numeric thresholds, so counts only make the audit row readable.
 """
 
 from __future__ import annotations
@@ -47,9 +28,9 @@ from tripl.core.drift_activity import active_drift_clauses
 from tripl.models.property_drift import PropertyDrift, PropertyDriftKind
 from tripl.models.variable import Variable
 
-# Property drift is always reported as a spike: "something the plan did not
-# say", like the other drift scopes, so a rule's direction toggle reads the
-# same for all of them.
+# A placeholder: a drift has no direction. It is "spike" like the schema, value
+# and distribution drifts, so a ``direction`` rule filter treats all four alike.
+# The Spikes and Drops toggles do not apply to drifts.
 PROPERTY_DRIFT_DIRECTION = "spike"
 
 # Keys an alert names for a nested change; the rest are counted.
@@ -57,12 +38,11 @@ _NESTED_NAMED = 3
 
 
 def active_property_drift_filters(now: datetime) -> list[ColumnElement[bool]]:
-    """Open, or snoozed until an instant that has passed, on a scanned property.
+    """SQL predicates for active drift rows on properties still included in scans.
 
-    Needs ``Variable`` joined on ``PropertyDrift.variable_id``. Excluding a
-    property from scans stops new drift being detected, but the rows it already
-    had outlive the exclusion; the flag is asked here so nobody keeps being
-    paged — or counted against — about a property they took out of scanning.
+    Requires ``Variable`` joined on ``PropertyDrift.variable_id``. Existing
+    drift rows outlive setting ``excluded_from_scans``, so filtering here keeps
+    excluded properties from paging or counting as open.
     """
     return [
         *active_drift_clauses(PropertyDrift, now),

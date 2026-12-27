@@ -1,54 +1,15 @@
-"""Create the demo warehouse database, its reader role and its schema (idempotent).
+"""Idempotent provisioning of the demo warehouse database, reader role, and schema.
 
-``python -m tripl.migrate`` runs :func:`provision` after the core migrations.
-It never fails the migration: a step tripl's role is not allowed to take is
-logged as a warning naming what an administrator must do, and every demo then
-runs on the in-memory engine until it is done.
-
-What it takes, and why:
-
-* ``CREATE DATABASE <main>_demo`` needs CREATEDB (the compose superuser has it).
-  The database uses the ``C`` collation, so PostgreSQL sorts text by code point
-  exactly as Python does (the in-memory engine's JSON key lists agree with it).
-  Skipped when ``DEMO_WAREHOUSE_URL`` names a database provisioned by hand.
-* The reader role (``<warehouse database>_reader``) needs CREATEROLE. It logs
-  in, owns nothing, holds at most 10 connections (the server's
-  ``max_connections`` is shared with tripl's own pool), and its defaults are
-  read-only with a 15 s statement timeout, a 30 s idle-in-transaction timeout,
-  16 MB of work memory, no parallel workers and 256 MB of temporary files.
-  ``temp_file_limit`` is superuser-only, which is the point: the session
-  cannot lift it, and without a superuser it is skipped with a warning (the
-  status then says the reader runs without it). The other defaults a session
-  CAN change; the adapter re-applies them before every statement
-  (:mod:`tripl.core.adapters.demo_postgres`). The password is sent as a
-  SCRAM-SHA-256 verifier, never in plain text. Skipped entirely when
-  ``DEMO_WAREHOUSE_READER_PASSWORD`` says the role was provisioned by hand.
-* In the demo database: CONNECT and TEMPORARY are revoked from PUBLIC and
-  CONNECT granted to the reader alone; ``public`` loses its PUBLIC privileges
-  (checked afterwards: on PostgreSQL 14 a non-owner's REVOKE only warns); the
-  reader gets USAGE on the ``warehouse`` schema and SELECT on its two tables,
-  nothing else (not their partitions, so the SQL editor's table list stays at
-  two; reading through the parent checks only the parent's grant). PUBLIC
-  loses EXECUTE on the functions that reach other sessions — cancelling or
-  terminating a backend, advisory locks — and SELECT on ``pg_stat_activity``,
-  inside the demo database only: every visitor shares the one reader role, and
-  sessions of one role may see and cancel each other's queries. PUBLIC loses
-  EXECUTE on ``set_config``, ``pg_sleep*``, the functions that run a query
-  given as text, the large-object functions and ``pg_logical_emit_message``
-  (it writes WAL from a read-only transaction) there too
-  (:data:`REVOKED_FUNCTION_PATTERNS`). That needs a superuser (the functions
-  belong to the bootstrap superuser), and a REVOKE without one only warns, so
-  the reader's privileges are checked
-  afterwards: whatever it can still use is a warning naming it, the warehouse
-  status lists it (``reader_limits_missing``), and the adapter's own denylist
-  still refuses those calls.
-
-Nothing is granted or revoked in tripl's own database. The reader can open a
-connection there (PostgreSQL grants CONNECT to PUBLIC by default) but reads
-nothing: tripl grants no table privilege to PUBLIC. Revoking PUBLIC's CONNECT
-on the main database would also lock out every role an operator created for
-their own purposes (a backup user, a read replica's monitor), so it is left
-alone on purpose.
+``python -m tripl.migrate`` calls it, and a failure here never fails the migration.
+* ``<main>_demo`` uses the ``C`` collation so PostgreSQL sorts text by code point, as the
+  in-memory engine does. ``DEMO_WAREHOUSE_URL`` skips only the database creation.
+* ``<db>_reader`` may only read the two ``warehouse`` parent tables.
+  ``DEMO_WAREHOUSE_READER_PASSWORD`` skips only the role's creation and settings.
+* PUBLIC loses its access in the demo database, checked afterwards because a REVOKE by a
+  non-owner only warns. Never revoke PUBLIC's CONNECT on tripl's main database: that locks out
+  other roles the operator created. The reader can connect there but has no table privilege.
+* Without the database, role or schema, demos stay in memory in ``auto`` mode. A failed REVOKE or
+  reader limit only warns. The status lists the limits and functions (``reader_limits_missing``).
 """
 
 from __future__ import annotations
@@ -77,21 +38,14 @@ READER_ROLE_SETTINGS: tuple[tuple[str, str], ...] = (
     ("search_path", schema.WAREHOUSE_SCHEMA),
     ("temp_file_limit", "256MB"),
 )
+#: Kept low: by default the server's ``max_connections`` is shared with tripl's own pool.
 READER_CONNECTION_LIMIT = 10
-#: Functions PUBLIC may not execute in the demo database, as anchored POSIX
-#: regular expressions over ``pg_proc.proname`` in ``pg_catalog`` (every
-#: overload). Each one either acts on OTHER sessions of the shared reader role
-#: (cancel, terminate, read their activity, statistics, progress or locks, hold
-#: or wait on advisory locks, sleep on a connection: the views over them,
-#: ``pg_locks`` and the ``pg_stat_*`` family, call them as the reader and are
-#: refused with them), changes the session's settings (``set_config``),
-#: runs a query given as text, which no check of the statement's own text can
-#: see into (the ``*_to_xml`` family, ``ts_stat``, ``ts_rewrite``), reaches
-#: large objects, or writes to the server despite the read-only transaction
-#: (``pg_logical_emit_message`` puts up to a gigabyte a call into the WAL).
-#: The adapter's SQL check refuses the same names; this is the layer that
-#: holds for whatever text reaches the server. The adapter's ``SET``
-#: pins need none of these: ``SET`` is a statement, not a call.
+#: ``pg_catalog`` functions revoked from PUBLIC in the demo database: they reach other
+#: sessions, take advisory locks, sleep, change settings, run a query given as text, use
+#: large objects, or write WAL from a read-only transaction. Each pattern must match the
+#: whole function name. Add a new name to
+#: ``measure_validator._DEMO_FORBIDDEN_SQL_FUNCTION_PATTERNS`` too: without a superuser the
+#: REVOKE only warns, and that check is then the only protection.
 REVOKED_FUNCTION_PATTERNS: tuple[str, ...] = (
     "set_config",
     "pg_cancel_backend",
@@ -334,16 +288,11 @@ def _revoke_session_functions(
 def reader_reachable_session_functions(
     conn: psycopg.Connection[tuple[object, ...]], reader: str
 ) -> tuple[str, ...]:
-    """What of :data:`REVOKED_FUNCTION_PATTERNS` and :data:`REVOKED_VIEWS` ``reader`` can use.
+    """List revoked catalog functions, views, and non-catalog functions ``reader`` can still use.
 
-    Also every function outside the catalog it can call: the warehouse defines
-    none, so one there is an extension's (``dblink``, ``pg_stat_statements``),
-    installed after provisioning and listed nowhere else.
-
-    ``conn`` is on the demo database (privileges on the catalog are per
-    database). Signatures for functions, qualified names for views; empty when
-    the role does not exist (it is joined, not cast, so a missing role is no
-    error).
+    ``conn`` must target the demo database. Non-catalog functions catch
+    extensions (like ``dblink``) installed after provisioning. Returns an empty
+    tuple when ``reader`` does not exist.
     """
     rows = conn.execute(
         "SELECT p.oid::regprocedure::text FROM pg_proc p "

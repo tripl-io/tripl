@@ -15,13 +15,10 @@ logger = logging.getLogger(__name__)
 
 
 def reindex_main_branch_from_worker(session: Session, project_id: uuid.UUID) -> None:
-    """Rebuild the project's MAIN branch index, as every scan and collection does.
+    """Rebuild the project's main branch search index after a scan or collection.
 
-    This is the path that makes main self-healing: because it runs after each
-    catalog refresh, a change to how documents are BUILT reaches main within the
-    hour without anybody asking for it. Working branches have no equivalent
-    trigger, which is what :func:`reindex_branch_from_worker` and the staleness
-    sweep in ``worker/tasks/search.py`` exist to cover.
+    Working branches have no scan trigger and rely on
+    :func:`reindex_branch_from_worker` and the sweep in ``worker/tasks/search.py``.
     """
     branch_id = main_branch_id(session, project_id)
     if branch_id is None:

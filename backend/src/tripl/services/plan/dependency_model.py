@@ -1,7 +1,7 @@
 """The value types of the dependency graph and the words it is described in.
 
-Split out of ``dependency_service`` so the resolvers (``dependency_edges``) and
-the entry points share one definition of an edge, a link and a summary.
+The resolvers (``dependency_edges``, ``dependency_columns``) and the entry points
+(``dependency_service``) share this one definition of an edge, a link and a summary.
 """
 
 from __future__ import annotations
@@ -90,7 +90,7 @@ class Dependencies:
 
 
 def parse_entity_ref(raw: str) -> EntityRef:
-    """``"event:<uuid>"`` → ``EntityRef``; ``ValueError`` on anything else."""
+    """Parse ``"<kind>:<uuid>"`` into an ``EntityRef``, raising ``ValueError`` otherwise."""
     kind, sep, raw_id = raw.partition(":")
     if not sep or kind not in ENTITY_KINDS:
         raise ValueError(f"entity must be '<kind>:<id>' with kind one of {sorted(ENTITY_KINDS)}")
@@ -110,10 +110,10 @@ def url_for(
     event_type_name: str | None = None,
     event_type_id: uuid.UUID | None = None,
 ) -> str | None:
-    """The page an edge links to, org-qualified (``/o/{org}/p/{slug}/...``, F20 PR8).
+    """Return the org-qualified page URL (``/o/{org}/p/{slug}/...``) for an edge.
 
-    Mirrors ``search_documents``' route paths. ``None`` without both slugs: a
-    project slug alone names a project only inside one organization.
+    Returns ``None`` without both slugs, because a project slug is unique only inside
+    its organization. Also returns ``None`` for a kind that has no page.
     """
     if not slug or not org_slug:
         return None

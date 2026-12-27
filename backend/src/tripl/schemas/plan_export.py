@@ -1,24 +1,13 @@
-"""Responses of ``GET /projects/{slug}/plan/export`` (GH #262, F09).
+"""Responses for ``GET /projects/{slug}/plan/export``.
 
-Two shapes of the same branch of the plan:
+Two formats of a plan branch: ``jsonschema`` (JSON Schema draft 2020-12 per
+non-archived event) and ``codegen_model`` (event types, fields, events, and
+variables for ``tripl codegen``).
 
-* ``jsonschema`` - one JSON Schema (draft 2020-12) per non-archived event,
-  keyed ``<event_type>/<identity>``: the event's fields as properties, the
-  required ones listed, enums from variables' allowed values and field enum
-  options, ``pattern`` / ``minimum`` / ``maximum`` from the field contracts.
-* ``codegen_model`` - the plan shaped for ``tripl codegen``: event types with
-  their naming rule and fields (each with the closed list of values the plan
-  allows, or ``null`` when free), their events, and the variables.
-
-Both carry the plan revision and branch they were read from, and a
-``plan_hash`` over the content, so generated code can name what it was built
-from and a CI drift check can compare cheaply. Neither carries a timestamp:
-the same plan exports byte-identical.
-
-``?merge_with_main=true`` with a branch exports the branch merged into main as
-main is now (``plan_branch_merged_plan_service``); ``merged_with_main`` then
-says whether it was, why not, and which fields both sides changed, exactly as
-``POST /plan/validate`` does. Without the parameter the key is left out.
+Both include the revision, branch, and a deterministic ``plan_hash`` with no
+timestamp so identical plans export byte-identically. Passing
+``?merge_with_main=true`` populates ``merged_with_main`` via
+``plan_branch_merged_plan_service``; otherwise the key is omitted.
 """
 
 import uuid
@@ -42,11 +31,10 @@ class PlanExportMeta(BaseModel):
     branch_id: uuid.UUID
     # sha256 over the exported content; changes whenever the export would.
     plan_hash: str
-    # What ``?merge_with_main=true`` did; left out of the answer when it was not
-    # asked, so an export without it is byte-identical to one from before the
-    # parameter existed, and a caller tells "not merged, and why" from an older
-    # server that ignored it. Not part of ``plan_hash``: the same content hashes
-    # alike however it was read.
+    # What ``?merge_with_main=true`` did. Omitted when the parameter was not sent.
+    # When it was sent, a missing key tells the caller that the server does not
+    # support it. Not part of ``plan_hash``: equal content hashes alike however it
+    # was read.
     merged_with_main: PlanMergedWithMain | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -54,7 +42,7 @@ class PlanExportMeta(BaseModel):
 
 class PlanExportJsonSchemaBundle(PlanExportMeta):
     format: Literal["jsonschema"] = "jsonschema"
-    # ``<event_type>/<identity>`` -> a JSON Schema draft 2020-12 document.
+    # Maps ``<event_type>/<identity>`` to a JSON Schema draft 2020-12 document.
     schemas: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
 
@@ -74,7 +62,7 @@ class CodegenField(BaseModel):
 
 
 class CodegenProperty(BaseModel):
-    """One typed property of an event: a leaf of one of its JSON fields (F23)."""
+    """One typed property of an event: a leaf of one of its JSON fields."""
 
     # The JSON field and the dotted path inside it (``properties`` / ``cart.total``).
     field: str
@@ -98,15 +86,14 @@ class CodegenEvent(BaseModel):
     name: str
     description: str = ""
     status: str
-    # Field name -> the stored plan value (a literal or a ``${token}`` template).
+    # Maps field name to stored plan value (a literal or ``${token}`` template).
     field_values: dict[str, str] = Field(default_factory=dict)
-    # ``${token}`` -> this event's override list for the variable, which
-    # REPLACES the variable's global ``allowed_values`` for this event only.
-    # Keyed by every token spelling of the variable; tokens sorted, values in
-    # plan order. Empty when the event overrides nothing.
+    # Maps each ``${token}`` spelling of an overridden variable to this event's
+    # allowed-value list (replacing the variable's global list). Tokens are
+    # sorted and values stay in plan order.
     overrides: dict[str, list[str]] = Field(default_factory=dict)
     deprecated: bool = False
-    # The event's typed JSON properties (F23), by field then path.
+    # Typed JSON properties ordered by field then path.
     properties: list[CodegenProperty] = Field(default_factory=list)
 
 

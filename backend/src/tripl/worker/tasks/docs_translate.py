@@ -39,6 +39,7 @@ def _org_of(session: Session, doc: DocFile) -> uuid.UUID | None:
 
 @worker_task(TRANSLATE_DOC)
 def translate_doc(translation_id: str) -> str:
+    """Translate a pending doc note using the organization's AI model."""
     tid = uuid.UUID(translation_id)
     with _get_sync_session() as session:
         translation = session.get(DocTranslation, tid)

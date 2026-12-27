@@ -1,21 +1,10 @@
-"""@mentions in docs catalog notes (F24 part 2, GH #308).
+"""``@mention`` notifications (``[[user:<id>]]``) when the editor or the API saves a note.
 
-The editor's people picker inserts ``[[user:<id>]]``, rendered ``@Name``. When a
-note is SAVED through the editor or the API (``PUT /docs/file``), every person
-mentioned in the new body but not in the previous one is told, once, through the
-F06 notification center (kind ``mention``, about the note).
-
-Only people who could open the link are told:
-
-* a member of the note's project organization (a mention of anyone else is a
-  broken link);
-* who may READ the note (``docs_access.readers_among``): mentioning someone in
-  a private note never tells them the note exists;
-* and, as for every notification, a member of the path's project
-  (``notification_service.notify``); the actor never notifies themselves.
-
-An import, a mirror, a restore and a move never notify: they replay text, they
-do not write a new mention.
+On ``PUT /docs/file``, notifies users newly mentioned in the body who are
+members of the organization, can read the note (``docs_access.readers_among``),
+and belong to the project (enforced by ``notification_service.notify``); never
+notifies the actor or reveals private notes. Imports, mirrors, restores, and
+moves do not trigger mention notifications.
 """
 
 from __future__ import annotations

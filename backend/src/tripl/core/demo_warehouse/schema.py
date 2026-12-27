@@ -1,20 +1,10 @@
-"""The warehouse tables: their columns, as both engines report them, and their DDL.
+"""Demo warehouse table schemas, psycopg type names, and PostgreSQL DDL.
 
-Two tables in the ``warehouse`` schema of the demo database, both partitioned by
-UTC day on their time column:
-
-* ``events``: one row per tracked event, with a ``properties`` JSON document;
-* ``orders``: one row per charge, derived from the purchase events that carry an
-  amount (a completed purchase, a converted trial, a renewal) and from failed
-  payments.
-
-The type names are what psycopg reports for the PostgreSQL columns
-(``PostgresAdapter._type_name``), so the in-memory engine describes the tables
-exactly as the real one does and a scan of either sees the same schema.
-
-The writer's bookkeeping lives in a separate ``warehouse_meta`` schema the
-reader role cannot see, so the SQL editor's table list and a user's
-``SELECT *`` show only the two tables of the story.
+Defines ``warehouse.events`` and ``warehouse.orders`` (partitioned by UTC day)
+using the exact type names ``PostgresAdapter._type_name`` reports so the
+PostgreSQL and in-memory engines expose identical schemas. Writer state lives in
+``warehouse_meta`` (hidden from the reader role) so autocomplete shows only the
+two story tables.
 """
 
 from __future__ import annotations

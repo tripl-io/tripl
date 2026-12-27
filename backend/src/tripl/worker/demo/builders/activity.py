@@ -1,18 +1,9 @@
-"""Activity builder: edit history, external design specs and discussion.
+"""Activity builder: event change history, Figma embed spec, and discussion threads.
 
-Seeds the ``created`` first row of every authored event plus a small, realistic
-``EventChange`` edit history (both reachable via
-``/events/{id}/history``), one ``EventPhoto`` of kind ``figma`` that embeds an
-external design URL with no stored bytes — the no-secret embed path, so the demo
-needs no storage backend — and the team's discussion: a few event-anchored
-comment threads and one comment pinned on the figma spec. All of it is
-reachable through the events API.
-
-The history is also what the audit builder derives the demo's ``event.update``
-rows from, so the two surfaces cannot disagree about an edit they both describe.
-That is why the retirements below live HERE rather than being invented there: a
-real PATCH writes both surfaces, and an audit row for an edit with no history
-behind it would be a shape production never produces.
+Seeds the initial ``created`` ``EventChange`` for every authored event, a small
+edit history (from which the audit builder derives ``event.update`` rows so both
+surfaces agree), one external-URL Figma ``EventPhoto`` with no blob storage, and
+event/spec comment threads.
 """
 
 from __future__ import annotations
@@ -32,22 +23,11 @@ from tripl.worker.demo.context import DemoContext
 _FIGMA_URL = "https://www.figma.com/file/DEMO0paywall/Paywall-Spec?node-id=0-1"
 
 # (event name, days ago, ((field, old value, new value), ...)).
-#
-# Edits sharing one entry are ONE request: the events API writes an EventChange
-# per field but a single audit row per PATCH, so anything grouped here stays
-# grouped there.
-#
-# Only fields ``event_service._TRACKED_FIELDS`` records may appear here — seven
-# of them: status, name, title, description, required_presence_threshold,
-# sunset_at and superseded_by_event_id. (Earlier versions of this comment gave
-# four, then six; the count went stale, not the rule.) The history used to carry a
-# ``metric_breakdown_columns`` edit, which is a row the product cannot produce,
-# so the demo was teaching a capability that does not exist. Harmless while it
-# sat on one page; not harmless once the audit builder began deriving
-# ``event.update`` payloads from these rows and carrying the invented field onto
-# a second surface.
+# Fields grouped in one entry represent one PATCH (one audit row, multiple
+# EventChange rows). Restrict fields to ``event_service._TRACKED_FIELDS`` so
+# history and derived audit payloads never contain untracked fields.
 _EDITS: tuple[tuple[str, int, tuple[tuple[str, str | None, str | None], ...]], ...] = (
-    # Home Screen View: reviewed -> shipped -> renamed to the convention.
+    # Home Screen View: reviewed, shipped, and renamed to the convention.
     ("Home Screen View", 5, (("status", "in_review", "live"),)),
     (
         "Home Screen View",
@@ -71,13 +51,7 @@ _DERIVED_FROM_EVENT = "sunset_at"
 
 
 def _edit_instant(now: datetime, days_ago: int, created_at: datetime) -> datetime:
-    """An edit instant that cannot precede the event it edits.
-
-    ``plan.staggered_created_ats`` spreads creation across ~3 weeks and keeps
-    every event at least ~2 days old, so these offsets sit safely inside that
-    window today — but a recipe change that made one event younger would
-    otherwise seed an edit dated before the event existed.
-    """
+    """Return an edit timestamp clamped to at least one hour after ``created_at``."""
     return max(now - timedelta(days=days_ago), created_at + timedelta(hours=1))
 
 
@@ -120,20 +94,10 @@ async def build_activity(session: AsyncSession, ctx: DemoContext) -> None:
 
 
 async def _build_creation_history(session: AsyncSession, ctx: DemoContext) -> None:
-    """The first history row of EVERY authored event, the way a real create writes it.
+    """Insert ``EventChange(field="created")`` for every authored event.
 
-    ``event_service.create_event`` and ``bulk_create_events`` both file
-    ``EventChange(field="created", new_value=event.name)`` as an event's first
-    history row, so "who created this and when" is answered by the same list as
-    every later edit. The demo seeder writes its events directly, so until
-    that was fixed only the three events the ``_EDITS`` table touches had ANY
-    history at all and the other fifteen opened on an empty History tab — on a
-    project whose whole point is to look lived-in.
-
-    Dated from the event's own ``created_at``, which is the column the detail
-    page reads "first seen" from, so the first history row and the headline date
-    cannot disagree. ``_edit_instant`` already keeps every seeded EDIT at least
-    an hour after that instant, so the creation row stays first.
+    Matches ``event_service.create_event`` and dates each row from
+    ``event.created_at`` so creation always precedes ``_edit_instant`` edits.
     """
     if not ctx.event_ids:
         return

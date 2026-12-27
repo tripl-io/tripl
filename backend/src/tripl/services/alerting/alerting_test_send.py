@@ -1,25 +1,12 @@
-"""Test send — prove a destination actually reaches its channel.
+"""Send a test message through a saved or draft alert destination.
 
-"bot token set" and "chat -100..." say a value is STORED, not that anything
-arrives: a revoked token, a webhook whose channel was archived and a healthy
-destination all render identically in the form. This module
-sends one fixed, clearly-marked message through the destination's real channel
-so the two can be told apart.
+Sends a fixed, clearly marked test message via ``outbound.plain.send_plain_message``
+so channel request shapes match live deliveries.
 
-No ``AlertDelivery`` row is written for a test. That is a deliberate choice
-rather than a shortcut: ``AlertDelivery.rule_id`` and ``.scan_config_id`` are
-both NOT NULL, so a test row could only exist by borrowing a real rule and a
-real scan and claiming they fired — which is precisely the lie the Delivery log
-must not tell, and it would also stamp ``AlertRuleState.last_notified_at`` and
-silence the next genuine alert through that rule's cooldown. The operator action
-is recorded where operator actions belong, in the audit log, by the route.
-
-The actual sending is ``outbound.plain.send_plain_message``, which goes through
-the same ``outbound`` functions ``send_alert_delivery`` calls, so a destination
-that passes here passes for the same reasons a real delivery would, and there is
-only one place where a channel's request shape is defined. This module owns what
-is the test's own: the draft's settings merged with the stored secrets, and the
-message itself.
+Writes no ``AlertDelivery`` row: ``rule_id`` and ``scan_config_id`` are NOT NULL,
+so recording a test there would falsify the delivery log ("an alert fired") and
+stamp ``AlertRuleState.last_notified_at``, silencing real alerts on cooldown.
+The route records the action in the audit log instead.
 """
 
 from __future__ import annotations
@@ -105,18 +92,10 @@ def _test_message(*, project_name: str, destination_name: str) -> PlainMessage:
 
 @dataclass(frozen=True)
 class DestinationTestOutcome:
-    """The test result plus the destination's name, from the one load that ran.
+    """Test response plus ``destination_name`` and ``target_origin`` for audit logging.
 
-    The route has to name the destination in the audit entry, and used to get
-    that name by calling the service's ``get_destination`` first — which is
-    ``get_destination_response``, so naming a destination cost the four
-    delete-impact aggregates of ``load_destination_health`` and a second load of
-    the row this function already holds. Nine queries to send one message, on a
-    path that then blocks on a 10s network call.
-
-    A wrapper rather than a field on ``AlertDestinationTestResponse``: the name
-    is something the caller already knows and no client asked for it, so it stays
-    out of the public contract.
+    Returns audit fields from the single destination load without extra health
+    queries or adding internal fields to ``AlertDestinationTestResponse``.
     """
 
     response: AlertDestinationTestResponse
@@ -135,15 +114,11 @@ class _SecretBorrowRefused(ValueError):
 def _check_secret_stays_home(
     draft: AlertDestinationDraftTestRequest, stored: AlertDestination
 ) -> None:
-    """Refuse to lend a stored secret to a draft aimed at a different host.
+    """Refuse to send a stored Jira token or webhook header secret to a new host.
 
-    A blank secret in an edit dialog means "the one on file", but that secret
-    was entrusted to one Jira site or one webhook host. A draft that changes the
-    host and leaves the secret blank would send the stored credential to
-    wherever the caller typed — and a test persists nothing, so the audit trail
-    would be all that is left of it. The operator re-types the secret to test a
-    new host, exactly as they would have to know it to point a real destination
-    there.
+    In an edit draft a blank secret reuses the stored credential; allowing a
+    different host without re-entering the secret would exfiltrate it via an
+    unpersisted test send.
     """
     if draft.type == AlertDestinationType.jira and secret_would_move(
         secret_stored=bool(stored.jira_api_token_encrypted),
@@ -196,19 +171,11 @@ def _build_draft_target(
     *,
     destination_name: str,
 ) -> ChannelTarget:
-    """A test target from the dialog's settings, secrets filled from ``stored``.
+    """Build a ``ChannelTarget`` from draft fields, filling blank secrets from ``stored``.
 
-    Only the write-only fields fall back, because they are the only ones the
-    dialog cannot show: a blank token in an edit dialog means "keep the one on
-    file", which is what the PATCH reads it as, so the test must send with it.
-    Every other field is the form's — it was loaded from the row and is what
-    Save would write, so testing the stored value instead would test something
-    the operator is about to replace.
-
-    The header secret follows its name, as on update: a header the form removed
-    goes out with neither half, and a kept name with a blank value sends the
-    stored value — but only to the host it was stored for, and the Jira token
-    only to its own site (``_check_secret_stays_home``).
+    Only write-only secret fields fall back to ``stored`` (guarded by
+    :func:`_check_secret_stays_home`); non-secret fields always come from the
+    draft. Clearing ``webhook_header_name`` drops ``webhook_header_value``.
     """
     if stored is not None:
         _check_secret_stays_home(draft, stored)
@@ -225,12 +192,10 @@ def _build_draft_target(
 
 
 def _exception_chain(exc: BaseException) -> list[BaseException]:
-    """``exc`` and every exception it was raised from, outermost first.
+    """Return ``exc`` and its cause chain outermost-first, walking ``URLError.reason``.
 
-    The channel clients wrap transport errors in a readable ``ValueError``
-    (``raise ValueError(...) from exc``), so the type that says what went wrong
-    sits on ``__cause__``. A URLError's ``reason`` is walked too: it is where
-    urllib keeps the socket or TLS error.
+    Channel clients wrap transport failures in ``ValueError``, so the underlying
+    HTTP, TLS, DNS, or socket error sits on ``__cause__`` or ``reason``.
     """
     chain: list[BaseException] = []
     current: BaseException | None = exc
@@ -311,13 +276,10 @@ async def send_draft_destination_test(
     slug: str,
     draft: AlertDestinationDraftTestRequest,
 ) -> DestinationTestOutcome:
-    """Test the settings a destination dialog holds, before they are saved.
+    """Test unsaved destination settings without writing to the database.
 
-    The same send, the same checks and the same answer as a saved destination's
-    Test: the demo zero-egress predicate, the channel validators and, for the
-    free-form URLs (webhook, Jira, Teams), the private-host refusal the plain
-    send runs immediately before the request. Nothing is written — the point is
-    to learn a webhook is wrong BEFORE it is a stored destination.
+    Applies the same demo zero-egress check, channel validators, and SSRF
+    private-host guard as saved destination tests.
     """
     project = await _get_project(session, slug)
     stored: AlertDestination | None = None
@@ -434,13 +396,9 @@ async def _run_test_send(
         # request's event loop.
         await asyncio.to_thread(_send_blocking, target, message, project.organization_id)
     except Exception as exc:
-        # Deliberately broad, and deliberately not a 5xx. What comes back from a
-        # channel is a ValueError from our own validators, a urllib/socket error,
-        # an smtplib error or whatever a third-party client raises — enumerating
-        # that set would mean a NEW channel's failure becomes a 500 the day it is
-        # added, and a 500 tells the operator "Tripl is broken" when the correct
-        # reading is "your token is". The message is already secret-safe:
-        # _safe_url_for_error strips everything but scheme+host.
+        # Catch all channel and transport errors so bad credentials or new
+        # channel failures return ``ok=False`` instead of 500; error strings
+        # are already secret-safe via ``_safe_url_for_error``.
         logger.warning(
             "Destination test send failed for %s (%s)",
             log_ref,

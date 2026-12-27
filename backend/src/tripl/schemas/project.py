@@ -18,12 +18,9 @@ from tripl.semver import (
     MAX_APP_VERSION_KEEP_RELEASES,
 )
 
-#: Project slugs no project may take (F20 PR5). Each is a path segment that
-#: routes, or will route, as something other than a project: ``/projects/demo``
-#: is the demo API, ``/orgs/{org}`` the organization prefix, ``/p/{slug}`` and
-#: ``/o/{org}`` the web app's project and organization routes, and the rest are
-#: top-level web or API sections a project slug would shadow. Exact matches only:
-#: ``demo-3f2a1c`` (a generated demo) and ``newsletter`` are fine.
+#: Reserved exact project slugs that collide with top-level web or API path
+#: segments (such as ``/projects/demo``, ``/orgs/{org}``, ``/p/{slug}``, and
+#: ``/o/{org}``). Prefixed slugs like ``demo-3f2a1c`` remain allowed.
 RESERVED_PROJECT_SLUGS: frozenset[str] = frozenset(
     {
         "account",
@@ -55,12 +52,10 @@ def reject_reserved_slug(value: str | None) -> str | None:
 
 
 def _check_timezone(value: str) -> str:
-    """Strip, then reject a zone ``zoneinfo`` cannot resolve.
+    """Strip whitespace and validate an IANA timezone resolvable by ``zoneinfo``.
 
-    The alert flusher degrades to UTC on an unresolvable zone so one bad project
-    cannot stop every other project's digest, so such a zone must never be
-    storable. Stripped because a pasted " Europe/Moscow " is an ordinary copy,
-    and so that two projects cannot hold one zone under two spellings.
+    Invalid zones must be rejected at write time because the alert flusher
+    silently falls back to UTC on unresolvable zones.
     """
     return validate_timezone(value.strip())
 
@@ -78,13 +73,10 @@ class ProjectCreate(BaseModel):
         ge=1,
         le=MAX_APP_VERSION_KEEP_RELEASES,
     )
-    # IANA zone every wall-clock schedule in this project is read in —
-    # today, alert digest cadences. 'UTC' is what every project had
-    # implicitly before the column existed.
+    # IANA zone for project schedules (such as alert digests). Defaults to UTC.
     timezone: Timezone = "UTC"
-    # A built-in template (``GET /project-templates``) whose starter plan is
-    # seeded onto a draft branch for review; main stays empty (F21, GH #274).
-    # Not a Project column: ``create_project`` excludes it from the ORM kwargs.
+    # Optional template id (``GET /project-templates``) seeded onto a draft
+    # branch while main stays empty. Excluded from Project ORM kwargs.
     template_id: str | None = Field(None, min_length=1, max_length=64)
 
     @field_validator("slug")
@@ -136,12 +128,8 @@ class ProjectUpdate(BaseModel):
 class DetectionResetPeriod(BaseModel):
     """Optional half-open window (``after <= t < before``) for a danger-zone reset.
 
-    Both bounds are optional; omitting both clears the whole project.
-
-    ``dry_run`` returns the counts the reset WOULD delete and deletes nothing, so
-    the confirm dialog can name them. It defaults to false, unlike
-    ``VariableRetirementRequest``: this body predates it, and a client that
-    omits it has always meant "delete".
+    Omit both bounds to clear the whole project. ``dry_run`` defaults to
+    ``False``; when ``True``, returns deletion counts without modifying data.
     """
 
     before: datetime | None = None
@@ -150,17 +138,11 @@ class DetectionResetPeriod(BaseModel):
 
 
 class DemoCancelResponse(BaseModel):
-    """Outcome of asking an in-flight demo provision to abandon itself.
+    """Outcome of cancelling an in-flight demo project provision.
 
-    ``cancelled`` is only true when a still-seeding shell was found and flagged;
-    the provision then deletes itself instead of promoting.
-
-    When it is false there was nothing to stop, and ``state`` says which of two
-    very different things that means: ``finished`` — a demo of this
-    user's became ready moments ago, so it WILL be in their projects list and
-    the caller should say so — or ``none`` — no recent demo exists, the create
-    never got far enough (or failed on its own), and the caller must not promise
-    anything will appear. ``stopped`` always pairs with ``cancelled=true``.
+    ``state`` is ``stopped`` when ``cancelled`` is true, ``finished`` when the
+    demo became ready before cancellation, or ``none`` when no active demo was
+    found.
     """
 
     cancelled: bool
@@ -191,14 +173,10 @@ class VariableRetirementRequest(BaseModel):
     dry_run: bool = True
 
 
+# ``kept_*`` fields mirror ``core.variable_retirement.KeptReason`` one-for-one
+# (verified by tests) so no skip reason is dropped from previews.
 class VariableRetirementCounts(BaseModel):
-    """What a retirement pass did, and why it spared everything it spared.
-
-    The ``kept_*`` fields mirror ``core.variable_retirement.KeptReason`` one for
-    one, and a test pins that agreement: a reason the core can emit but this
-    schema cannot name would be dropped silently from the operator's preview,
-    which is the one number they are being asked to trust.
-    """
+    """Summary of a variable retirement pass, including counts kept by reason."""
 
     scanned: int
     retirable: int
@@ -257,18 +235,13 @@ class ProjectSummary(BaseModel):
     # deliver nothing either.
     alert_rule_count: int = 0
     monitoring_signal_count: int = 0
-    # Open property drifts (F23, #306): new properties, missing required ones
-    # and type changes nobody has triaged. Kept apart from
-    # ``monitoring_signal_count``, which must equal the Anomalies page; both
-    # this and the health score read ``open_signals.open_property_drift_counts``.
+    # Open property drifts (new, missing required, or type changes). Kept
+    # separate from ``monitoring_signal_count``; populated via
+    # ``open_signals.open_property_drift_counts``.
     open_property_drift_count: int = 0
     firing_monitor_count: int = 0
-    # Incidents in the Alerting Inbox whose effective status is `open`. The
-    # sidebar used to badge Alerting with ``alert_destination_count``, so it read
-    # "Alerting 1" while 52 incidents sat open. A badge that
-    # disagrees with the page it labels is worse than no badge — this one is
-    # computed by ``_populate_open_incident_counts``, which shares the inbox's
-    # own window and status rules rather than approximating them.
+    # Open Alerting Inbox incidents, computed by ``_populate_open_incident_counts``
+    # using the inbox's window and effective status rules.
     open_incident_count: int = 0
     # Number of scan configs whose *latest* run failed. Distinct from
     # ``latest_scan_job`` (the single newest job across the whole project): a
@@ -345,12 +318,9 @@ class ProjectResponse(BaseModel):
 
 
 class ProjectCreateResponse(ProjectResponse):
-    """``POST /projects``: the project plus the template branch it opened, if any.
+    """Response for ``POST /projects``, including the starter template branch if created.
 
-    ``template_branch_id`` is the draft branch holding a template's starter plan
-    (F21, GH #274); null when the project was created blank. Only the create
-    route returns it, so the shared ``ProjectResponse`` and the cached project
-    list stay untouched.
+    ``template_branch_id`` is ``None`` when the project was created blank.
     """
 
     template_branch_id: uuid.UUID | None = None

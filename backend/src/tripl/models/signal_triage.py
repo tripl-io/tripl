@@ -12,21 +12,14 @@ from tripl.models.enum_types import db_enum
 
 
 class SignalTriage(UUIDMixin, TimestampMixin, Base):
-    """A user's triage of an open signal (F01 #254).
+    """A user's acknowledgement, mute or verdict on open signals.
 
-    ``acknowledged`` / ``muted`` apply only to signals NOT routed to an
-    incident. The verdicts (``expected``, ``tracking_bug``, ``false_positive``,
-    ``real_issue``) apply to every signal; on a routed one the incident stays
-    the source of truth and the row only refines what its status means.
-
-    Keyed the way a signal keys itself — ``(scan_config_id, scope_type,
-    scope_ref)`` like ``MetricAnomaly``, with a NULL ``scan_config_id`` for
-    project-global ``metric`` scopes. ``acknowledged`` and the verdict rows also
-    carry the ``bucket`` of the one signal they answer; a ``muted`` row carries
-    no bucket because it hides every signal on the scope until ``muted_until``
-    (NULL = until someone unmutes it). The check constraint pins that pairing.
-
-    Deleting the row is the undo.
+    A mute is one row per scope with NULL ``bucket``. Every other action is one row per
+    scope, action and ``bucket``. A signal has at most one verdict:
+    ``signal_verdict_service`` keeps that rule, the unique keys do not. For a signal
+    routed to an incident, the incident's status prevails, except over an earlier verdict
+    while the incident is untouched (``signal_verdict_read.record_prevails``).
+    Deleting the row undoes it.
     """
 
     __tablename__ = "signal_triage"
@@ -92,7 +85,7 @@ class SignalTriage(UUIDMixin, TimestampMixin, Base):
     scope_type: Mapped[str] = mapped_column(db_enum(MetricScopeType, "metric_scope_type"))
     scope_ref: Mapped[str] = mapped_column(String(64))
     action: Mapped[str] = mapped_column(db_enum(SignalTriageAction, "signal_triage_action"))
-    # The signal's bucket for ``acknowledged`` / ``expected``; NULL for ``muted``.
+    # Signal bucket for non-mute actions; NULL for ``muted``.
     bucket: Mapped[datetime | None] = mapped_column(nullable=True)
     # ``muted`` only: when the mute lapses. NULL means until unmuted.
     muted_until: Mapped[datetime | None] = mapped_column(nullable=True)

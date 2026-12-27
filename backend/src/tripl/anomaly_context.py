@@ -31,7 +31,7 @@ _MAX_MOVER_VALUE_LEN = 24
 
 
 def build_sparkline(values: Iterable[float | int], width: int = SPARKLINE_WIDTH) -> str:
-    """Render an 8-level unicode sparkline. Empty input → empty string."""
+    """Render an 8-level unicode sparkline. Returns an empty string for empty input."""
     points = [float(v) for v in values]
     if not points:
         return ""
@@ -41,7 +41,7 @@ def build_sparkline(values: Iterable[float | int], width: int = SPARKLINE_WIDTH)
     lo = min(points)
     hi = max(points)
     if hi == lo:
-        # All identical → render mid-level so receivers see "no change".
+        # Render mid-level for flat series so receivers see no change.
         return _SPARK_BLOCKS[len(_SPARK_BLOCKS) // 2] * len(points)
     span = hi - lo
     chars: list[str] = []
@@ -137,32 +137,11 @@ def load_recent_metric_points(
             return []
         scope_filters = [EventMetric.event_id == event_id]
     else:
-        # EventMetric is keyed only by the three scopes above, and this branch
-        # used to fall through to the event query regardless of scope_type.
-        #
-        # For release_regression that fall-through resolved: the scope_ref of a
-        # ReleaseRegression is the event id (or, for event-type-scoped rows, the
-        # event type id — see _recalculate_release_regressions, which persists
-        # both). So an event-scoped regression got a real series and an
-        # event-type-scoped one got an empty string, from the same branch.
-        #
-        # The series it did return was the wrong one. Delivery d4d8cf9e plotted
-        # event 204494b8 across ALL app versions over the last 24 hourly buckets,
-        # under a headline (actual 15403 vs expected 32048, "dropped 51.9%")
-        # computed from the 15.7.4 cohort alone over window_from → window_to —
-        # 42 hours on the current live row. Different series, different scale,
-        # different window: the printed glyphs peaked at the series maximum (█)
-        # directly beneath the 51.9% drop.
-        #
-        # The alternative was to plot the real cohort from EventMetricBreakdown,
-        # which does carry per-version counts. Rejected: a new release's raw
-        # hourly volume tracks its adoption ramp, so that line climbs while the
-        # composition-normalized deficit in the headline widens — the same
-        # contradiction in a new disguise. An honest release-regression trend is
-        # the per-bucket observed/expected ratio, which has to be computed rather
-        # than looked up, and is a detection-side change. Until it exists, show
-        # nothing: _build_ai_explanation already omits the trend for this scope,
-        # so this makes the human template agree with the model's view.
+        # EventMetric is keyed only by project_total, event_type, and event.
+        # Other scopes (such as release_regression) have no matching series:
+        # plotting all-version volume or raw per-version adoption ramp would
+        # contradict a composition-normalized regression drop. Return empty so
+        # the alert omits the sparkline.
         return []
 
     filters = [
@@ -205,10 +184,9 @@ def build_alert_item_context(
 ) -> tuple[str, str]:
     """Return (sparkline, top_movers_text) for a single alert item.
 
-    Both reads run inside ``session.no_autoflush`` so the surrounding render
-    pipeline (which may have pending writes on ``delivery.payload_snapshot``)
-    isn't autoflushed mid-build — that flush would lock in the JSON column
-    against later in-place mutations of the same dict.
+    Runs inside ``session.no_autoflush`` so pending edits on
+    ``delivery.payload_snapshot`` do not flush mid-build and freeze the JSON
+    column against later in-place dict mutations.
     """
     with session.no_autoflush:
         movers = load_top_movers(

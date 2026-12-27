@@ -1,14 +1,14 @@
 """Send one plan change feed message (a merged branch's changelog).
 
-Every send goes through the alert machinery's guarded senders
-(``tripl.worker.tasks.alerts``): the same URL validation, the send-time
-private-address check, the demo zero-egress guard and the same HTTP client.
-No second client lives here.
+Messages go out through ``tripl.outbound.channels``, which neither validates the
+configured URL nor refuses demo projects. This module must validate the URL, call
+``http.reject_private_target`` before each send and call ``assert_egress_allowed``.
 
 The unit of work is a ``plan_change_deliveries`` row, one per (merge revision,
-destination). A row already ``sent`` is a no-op, and the row is claimed with a
-lease before anything leaves the process, so a re-claimed or duplicated job
-cannot send twice from this side.
+destination). A row already ``sent`` is a no-op, and a committed lease keeps two running
+jobs off one row. A worker that dies after the send but before the commit leaves the row
+``pending``, so it is sent again once the lease expires. Webhook receivers need
+``idempotency_key`` to drop that repeat.
 """
 
 from __future__ import annotations
@@ -199,6 +199,7 @@ def _check_still_allowed(destination: AlertDestination, project: Project) -> Non
 
 @worker_task(SEND_PLAN_CHANGE_DELIVERY, bind=True)
 def send_plan_change_delivery(self: object, delivery_id: str) -> dict[str, object]:
+    """Deliver one merged-branch plan changelog to Slack or a webhook."""
     session = _get_sync_session()
     try:
         row_id = uuid.UUID(delivery_id)

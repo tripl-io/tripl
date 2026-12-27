@@ -1,30 +1,13 @@
-"""Introspect a fact-table SQL: bucketed columns and identifier candidates.
+"""Introspect fact-table SQL for bucketed columns and identifier candidates.
 
-This powers the FactTable create/edit "Preview columns" surface. Given a
-project, a data source, and a read-only ``SELECT``, it opens a warehouse
-adapter, asks it for the query's output columns (warehouse type names), then
-returns:
+Opens a warehouse adapter to read query column shapes without fetching rows,
+returning bucketed ``columns`` (``number``, ``string``, ``bool``,
+``timestamp``) and ``identifier_candidates`` (:func:`is_identifier_column`,
+excluding the timestamp column).
 
-* ``columns`` with each warehouse type bucketed to one of
-  ``number`` / ``string`` / ``bool`` / ``timestamp``, and
-* ``identifier_candidates`` (string-typed columns whose name or declared
-  warehouse type carries an identifier signal — see
-  :func:`is_identifier_column` — excluding the timestamp column).
-
-It reads the query's SHAPE and never its rows. The response used to carry up
-to twenty raw warehouse rows as ``sample_rows``, which nothing in the product
-displayed; see :func:`_run_introspection`.
-
-Scope: a data source is global in this schema, and which project may use it is
-decided by OWNERSHIP — see ``services/scans/data_source_scope``, whose rule this door
-shares with the fact-table save door and both ``sql``-metric doors. The
-introspection refuses any data source that is identifiably another project's.
-
-Security: the SQL is re-validated as a safe read-only ``SELECT`` before any
-warehouse call (defense in depth — the request schemas validate it too), and the
-adapter runs it as a bounded, read-only subquery with its own identifier-allowlist
-/ literal-escaping. This module adds no other SQL string handling; beyond that it
-only buckets type names and coerces scalars.
+Data-source ownership is enforced via ``services/scans/data_source_scope``
+(shared with fact-table saves and SQL metrics). SQL is re-validated as a safe
+read-only ``SELECT`` before any warehouse call.
 """
 
 from __future__ import annotations
@@ -47,9 +30,9 @@ from tripl.services.scans.data_source_scope import load_project_data_source
 
 logger = logging.getLogger(__name__)
 
-# User-safe message for any adapter failure (bad SQL, connection, timeout). The
-# underlying exception is logged server-side; its text is never surfaced so a
-# warehouse error string cannot leak host/credentials into an API response.
+# User-safe message for a driver failure (bad SQL, connection, timeout). The driver's
+# text is only logged, because it can hold the host or credentials. A
+# ``WarehouseCapabilityError`` from building the adapter is tripl's own text and is shown.
 _PREVIEW_FAILED_MESSAGE = (
     "Could not read columns from the data source. "
     "Check the SQL statement and the data source connection."
@@ -103,14 +86,10 @@ _NON_NUMBER_EXACT: frozenset[str] = frozenset({"interval"})
 # ClickHouse type wrappers stripped before bucketing the inner type.
 _TYPE_WRAPPERS: tuple[str, ...] = ("nullable(", "lowcardinality(")
 
-# --- Identifier-candidate detection -----------------------------------------
-# A column is only suggested as an identifier when its NAME (or declared
-# warehouse type) carries a standard identifier signal. Being string-typed is
-# necessary (count_distinct contract) but no longer sufficient: with the old
-# "every string column" rule, ordinary dimensions like ``country`` or
-# ``platform`` — and every other string column — were suggested and then
-# persisted wholesale by the edit UI's pre-selection.
-#
+# --- Identifier-candidate detection ---
+# A string column is suggested only when its name or declared warehouse type looks
+# like an identifier. Otherwise dimensions such as ``country`` would be suggested too.
+
 # Bare names that are identifiers on their own, matched case-insensitively.
 _IDENTIFIER_EXACT_NAMES: frozenset[str] = frozenset({"id", "uuid", "guid"})
 # snake_case suffixes, matched case-insensitively (``user_id``, ``DEVICE_UUID``).
@@ -126,14 +105,11 @@ _IDENTIFIER_TYPE_TOKENS: frozenset[str] = frozenset({"uuid", "uniqueidentifier"}
 
 
 def is_identifier_column(name: str, type_name: str = "") -> bool:
-    """Whether a column looks like an identifier (by name, or by declared type).
+    """Return whether a column looks like an identifier by name or declared type.
 
-    Name signals: exact ``id``/``uuid``/``guid`` (any case), a ``_id``/``_uuid``/
-    ``_guid`` snake_case suffix (any case), or a camelCase ``Id``/``ID``/
-    ``Uuid``/... suffix preceded by a lowercase letter or digit. Type signal: a
-    declared ``UUID`` warehouse type. Deliberately conservative — words that
-    merely end in "id" (``paid``, ``valid``, ``android``) do not match, and no
-    data is scanned.
+    Matches exact ``id``/``uuid``/``guid``, ``_id``/``_uuid``/``_guid`` suffixes,
+    camelCase ``Id``/``ID``/``Uuid``/``Guid`` after a lower/digit char (excluding
+    words like ``paid`` or ``android``), or a declared ``UUID`` warehouse type.
     """
     lowered = name.strip().lower()
     if lowered in _IDENTIFIER_EXACT_NAMES:
@@ -194,7 +170,7 @@ def _unwrap_type(normalized: str) -> str:
 
 
 def _leading_token(normalized: str) -> str:
-    """Leading identifier token of a type name (``decimal(18,2)`` -> ``decimal``)."""
+    """Return the leading identifier token of a type name (``decimal(18,2)`` gives ``decimal``)."""
     token: list[str] = []
     for char in normalized:
         if char.isalnum() or char == "_":
@@ -205,16 +181,11 @@ def _leading_token(normalized: str) -> str:
 
 
 def bucket_warehouse_type(type_name: str) -> str:
-    """Map a warehouse type name to a bucketed FactTable column type.
+    """Map a warehouse type name to ``number``, ``string``, ``bool``, or ``timestamp``.
 
-    Returns one of ``"number"``, ``"string"``, ``"bool"``, ``"timestamp"``.
-    Handles ClickHouse (``Int64``, ``Float64``, ``DateTime64(3)``, ``Bool``,
-    ``Nullable(...)``, ``LowCardinality(...)``), Postgres (``integer``,
-    ``double precision``, ``timestamp with time zone``, ``boolean``), and
-    BigQuery (``INT64``, ``FLOAT64``, ``TIMESTAMP``, ``BOOL``) spellings.
-    Unknown or complex types (``Array(...)``, ``JSON``, ``UUID``) default to
-    ``"string"`` so the column stays selectable but is never mistaken for a
-    numeric measure.
+    Accepts the type spellings of every supported warehouse and unwraps ClickHouse
+    ``Nullable`` and ``LowCardinality``.
+    Unknown or complex types default to ``string`` (never numeric measures).
     """
     if not type_name:
         return _STRING
@@ -239,20 +210,11 @@ def _close_adapter(adapter: BaseAdapter) -> None:
 
 
 def _run_introspection(data_source: DataSource, sql: str) -> list[ColumnInfo]:
-    """Open a sync adapter, read the column shape, always close.
+    """Read query column shapes via a sync adapter and always close it.
 
-    Wraps every adapter failure (build, query, connection) in a
-    ``FactTableIntrospectionError`` carrying only the user-safe message; the
-    original exception is logged server-side and chained for diagnostics.
-
-    It reads the SHAPE and never the rows. There used to be a second query here
-    whose rows were returned to the caller as ``sample_rows``; nothing in the
-    product ever displayed them — not the fact-table form, not the CLI, not the
-    MCP server — so the route answered a question nobody asked with up to twenty
-    raw warehouse rows. Dropping it removes both the disclosure and a warehouse
-    query per preview. Column discovery never depended on it: ``get_columns``
-    reads the projection's declared types by itself, which is also why a query
-    matching no rows still previews correctly.
+    Reads projection metadata only (no row sampling, so empty-result queries
+    still preview). Wraps adapter errors in ``FactTableIntrospectionError`` with a
+    user-safe message. Logs the exception class at WARNING and its text only at DEBUG.
     """
     try:
         adapter = adapter_registry.build_adapter(data_source)
@@ -290,19 +252,11 @@ async def introspect_fact_table(
     sql: str,
     timestamp_column: str | None = None,
 ) -> FactTableIntrospection:
-    """Introspect a fact-table SQL and return columns, identifiers, and samples.
+    """Introspect fact-table SQL for bucketed columns and identifier candidates.
 
-    Loads and scope-checks the data source, then runs the adapter on a worker
-    thread (the adapters are synchronous). Each warehouse column type is bucketed
-    via :func:`bucket_warehouse_type`; ``identifier_candidates`` are the
-    string-typed columns that also pass :func:`is_identifier_column` (id-like
-    name or UUID-declared type), excluding ``timestamp_column``, in projection
-    order.
-
-    Raises a 404 when the data source is missing or out of scope, and
-    ``FactTableIntrospectionError`` (a 400) when no
-    data source was named, the SQL is not a safe read-only ``SELECT``, or the
-    adapter cannot read the query.
+    ``timestamp_column`` stays in ``columns`` but is left out of ``identifier_candidates``.
+    Raises 404 when the data source is missing or out of scope, and 400 when none is given,
+    the SQL is not a safe read-only ``SELECT``, or the adapter cannot read it.
     """
     # Defense in depth: the request schemas already gate ``sql`` via the same
     # validator, but re-check here so any direct (non-HTTP) caller cannot reach

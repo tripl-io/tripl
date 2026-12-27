@@ -50,27 +50,18 @@ from tripl.services.scans.warehouse_failure import probe_failure_kind
 from tripl.services.search.search_service import reindex_main_branch
 from tripl.services.settings.secret_origin import normalize_host, secret_would_move
 
-# Defensive cap on ``GET /data-sources``, per organization (it was one global
-# LIMIT before F20 PR3; with one organization the two are the same).
+# Defensive cap on ``GET /data-sources``, per organization.
 _LIST_LIMIT_PER_ORG = 1000
 
 
 async def list_data_sources(
     session: AsyncSession, *, visible_project_ids: set[uuid.UUID] | None
 ) -> list[DataSourceResponse]:
-    """Every data source the caller may see, with usage counted over the same set.
+    """List the bound organization's visible data sources with live usage counts.
 
-    ``visible_project_ids`` is ``project_access.member_project_ids`` for the
-    caller (``None`` = every project, for scripts; a request always passes the
-    caller's set, which for an organization owner/admin is every project of
-    that organization). A workspace-global
-    source (``project_id`` NULL) is listed for everyone; a source bound to a
-    project the caller is not a member of is left out entirely, since a
-    non-member must not learn the project exists. The cached list is
-    per organization and filtered after the read, so one entry serves every user
-    of an organization; the entry is keyed by the bound organization (F20 PR3) so
-    no two organizations share it. Only the bound organization's sources are
-    read (F20 PR4): another organization's warehouses do not exist here.
+    Caches per organization and filters after reading: ``project_id IS NULL``
+    sources are visible to all org members, while project-owned sources are
+    hidden from non-members. ``visible_project_ids=None`` returns all org sources.
     """
     list_key = cache.key_data_sources_list(owning_org_id())
     cached = await cache.get_json(list_key)
@@ -133,23 +124,12 @@ async def _with_usage(
     *,
     visible_project_ids: set[uuid.UUID] | None,
 ) -> list[DataSourceResponse]:
-    """Merge each source's scan and scan-run counts, and its scans, in.
+    """Attach scan counts, run counts, last success and capped scan refs.
 
-    Every path that hands a source back goes through here, not only list and
-    get: the page writes the create / update / test responses straight into its
-    list cache, and ``DataSourceResponse`` defaults both counts to 0, so a bare
-    ``_to_response`` there would tell the delete confirm that a source with
-    scans has none.
-
-    Two grouped queries over the listed ids, run on every read rather than
-    cached with the list: scans are created and deleted in projects, and no
-    project path invalidates the data-source cache.
-
-    Counts and refs cover only scans in ``visible_project_ids`` (``None`` = all,
-    for the org-admin write paths, which answer about one of their
-    organization's sources). A shared source read
-    by a project the caller is not a member of must not reveal that project's
-    name, slug or even its scan volume.
+    Every path that returns a source must call this: a bare ``_to_response`` reports zero
+    scans, and the UI writes these responses into its list cache. Do not cache the counts:
+    project scan writes do not invalidate the data-source cache. ``visible_project_ids``
+    hides scans of projects the caller cannot see (``None`` on org-admin writes).
     """
     if not sources:
         return sources
@@ -266,15 +246,11 @@ _UNSET = object()
 
 
 def _validated_settings(db_type: str, raw: object) -> BaseModel | None:
-    """Validate a raw settings payload against the warehouse it is destined for.
+    """Validate raw ``connection_settings`` against the row's target ``db_type``.
 
-    ``raw`` is the dict of keys the client actually sent. The request model has
-    validated it already, for the db_type the request names or, for a PATCH
-    that names none, for the warehouse its keys fit
-    (``schemas.data_source._request_settings``). This is the check against the
-    db_type the row will have: where a setting that exists but does not apply
-    to *this* db_type — a BigQuery ``location`` on a PostgreSQL source — becomes
-    a 422 instead of a silently stored no-op.
+    Rejects settings that belong to a different warehouse type with 422 instead
+    of storing a silent no-op (needed on PATCH when ``db_type`` is omitted or
+    changed).
     """
     if raw is None:
         return None
@@ -381,19 +357,11 @@ _HOST_AND_PORT_TYPES = frozenset(
 
 
 def _credential_origin(db_type: str, host: str, port: int) -> tuple[str, ...]:
-    """Where a source's stored password is sent, as the adapters reach it.
+    """Return the credential destination key used to detect host changes on PATCH.
 
-    * ClickHouse, the PostgreSQL family and Trino connect to ``host:port``.
-    * Databricks connects to the workspace ``host`` on 443 whatever the row's
-      port says, so the port is pinned rather than read.
-    * Snowflake turns ``host`` (the account) into its
-      ``*.snowflakecomputing.com`` name on 443: a different account is a
-      different recipient even though the domain is fixed.
-    * Athena signs requests with the secret key (it is never sent) and only ever
-      reaches AWS; ``host`` is just the region. BigQuery's service-account key
-      names its own token endpoint, and ``host`` is the GCP project id. Neither
-      field decides who receives the credential, so neither moves it.
-    * The demo types ignore the row's connection columns altogether.
+    ClickHouse, PostgreSQL-family, and Trino key on ``host:port``; Databricks
+    pins port 443; Snowflake keys on account ``host``; Athena, BigQuery, and
+    demo types have a fixed recipient so host edits do not move credentials.
     """
     if db_type in _HOST_AND_PORT_TYPES:
         return ("net", normalize_host(host), str(port))
@@ -408,12 +376,10 @@ def _credential_origin(db_type: str, host: str, port: int) -> tuple[str, ...]:
 def _settings_to_storage(
     settings: BaseModel | None, *, previous: dict[str, Any] | None
 ) -> dict[str, Any] | None:
-    """Serialize validated settings for the ``extra_params`` JSON column.
+    """Serialize validated settings for ``extra_params``, encrypting ``sslkey``.
 
-    The private key never lands in the column as plaintext: it is Fernet-encrypted
-    under ``sslkey_encrypted``, exactly like ``password_encrypted``. An omitted
-    ``sslkey`` keeps the stored key (same UX as an omitted password); an explicit
-    empty string clears it.
+    Stores the client private key under ``sslkey_encrypted`` via Fernet. An
+    omitted ``sslkey`` preserves the stored key; an explicit empty string clears it.
     """
     if settings is None:
         return None
@@ -442,8 +408,7 @@ async def create_data_source(session: AsyncSession, data: DataSourceCreate) -> D
             detail="Synthetic data sources are created only by demo projects, not directly.",
         )
 
-    # The bound organization owns the source; with none bound this raises rather
-    # than defaulting (F20 PR5). Names are unique per organization.
+    # The bound organization owns the source; raises if none is bound.
     organization_id = require_org_id()
     if await _name_taken(session, organization_id, data.name):
         raise HTTPException(status_code=409, detail="Data source with this name already exists")
@@ -573,9 +538,9 @@ async def _name_taken(
     *,
     exclude_id: uuid.UUID | None = None,
 ) -> bool:
-    """Whether ``name`` names a source of ``organization_id`` (other than ``exclude_id``).
+    """Return whether ``name`` is taken in ``organization_id`` (excluding ``exclude_id``).
 
-    Per organization since F20 PR5, like ``uq_data_sources_organization_name``.
+    Matches the per-organization unique constraint ``uq_data_sources_organization_name``.
     """
     statement = select(DataSource.id).where(
         DataSource.organization_id == organization_id, DataSource.name == name
@@ -586,32 +551,19 @@ async def _name_taken(
 
 
 async def _refresh_main_search_indexes(session: AsyncSession, project_ids: list[uuid.UUID]) -> None:
-    """Refresh the MAIN search index of every project a deleted source touched.
+    """Refresh the main-branch search index for every project a deleted source touched.
 
-    ``search_service.reindex_main_branch`` per project: scan configs are
-    project-global rather than branch-scoped, so only the MAIN branch is
-    refreshed eagerly and feature-branch indexes pick the change up on their next
-    rebuild.
-
-    Plural, and driven by the doomed scan configs rather than by ``ds.project_id``,
-    because a data source is workspace-global by default — ``DataSource.project_id``
-    is NULL for a shared source and names no project at all — so the configs that
-    cascade away with it can belong to several projects at once. No slug is passed
-    because the data-source routes are workspace-level and carry none; the
-    reindexer resolves it from the project id.
+    Driven by doomed ``scan_configs`` rather than ``ds.project_id`` because
+    shared sources have ``project_id IS NULL`` and span multiple projects. Only
+    the main branch is reindexed eagerly; feature branches rebuild on next pass.
     """
     for project_id in project_ids:
         try:
             await reindex_main_branch(session, project_id)
         except Exception:
             await session.rollback()
-            # Fault-isolated per project, because this runs AFTER the destructive
-            # commit: the source is already gone, nothing will retry, and one
-            # project's rebuild failing must not strand the projects behind it in
-            # the loop nor turn a delete that already succeeded into a 500. Same
-            # treatment the worker path gives this call (worker/search_reindex.py).
-            # A stale index is a search result that 404s on click; a swallowed
-            # delete would be worse.
+            # Fault-isolated per project after the delete commits so one failure
+            # does not strand remaining projects or turn a committed delete into 500.
             logger.exception(
                 "Search reindex failed for project %s after a data-source delete", project_id
             )
@@ -670,22 +622,14 @@ async def delete_data_source(session: AsyncSession, ds_id: uuid.UUID) -> str:
     """Returns the deleted row's name, for the audit trail."""
     ds = await _fetch_data_source(session, ds_id, with_scan_configs=True)
     await _reject_delete_that_strands_a_metric(session, ds.id)
-    # Deleting a source takes its scan configs with it (``DataSource.scan_configs``
-    # is delete-orphan), which never passes through ``delete_scan_config`` and so
-    # never reached the unbind step. The FK is ON DELETE SET NULL and NULL means
-    # "every scan in the project", so a rule someone had narrowed to a scan of
-    # this source would silently re-widen and start paging on every OTHER scan —
-    # the exact failure the scan-delete path exists to prevent.
+    # The ORM cascade deletes the scan configs without calling ``delete_scan_config``, so
+    # disable their alert rules here. The rule's scan FK is ON DELETE SET NULL, and NULL
+    # means every scan in the project: the rule would start alerting on all other scans.
     doomed_configs = list(ds.scan_configs)
     for config in doomed_configs:
         await disable_rules_bound_to_scan(session, config.id)
-    # Read the owning projects BEFORE the delete: the delete evicts these instances
-    # from the identity map and marks them deleted, so afterwards they no longer
-    # stand for live rows and must not be read. NOT because the read would raise —
-    # both session factories are ``expire_on_commit=False`` (database.py,
-    # tests/conftest.py), so ``project_id`` would in fact still answer off the
-    # loaded ``__dict__``, exactly as ``event_service`` spells out one door over.
-    # The ordering is the discipline, and it survives a flip of that flag.
+    # Read affected project ids before ``session.delete`` evicts the ORM instances
+    # so this does not depend on ``expire_on_commit=False``.
     affected_projects = list(dict.fromkeys(config.project_id for config in doomed_configs))
     name = ds.name
     await session.delete(ds)
@@ -694,12 +638,8 @@ async def delete_data_source(session: AsyncSession, ds_id: uuid.UUID) -> str:
     # The cached event type lists carry the deleted scans' ``event_name_format``.
     for project_id in affected_projects:
         await cache.delete(cache.key_event_types_list(project_id))
-    # The same cascade that skipped the unbind above also skipped the index
-    # refresh ``delete_scan_config`` does, so a deleted scan stayed findable in
-    # the command palette and /search. One whole-branch reindex per
-    # project covers both document kinds this delete moved: the ``scan_config``
-    # documents are gone, and the alert rules just unbound above are rebuilt
-    # without the scan name their subtitle used to carry.
+    # Reindex each affected project's main branch so deleted ``scan_config``
+    # documents disappear and unbound alert rules drop their scan subtitle.
     await _refresh_main_search_indexes(session, affected_projects)
     return name
 
@@ -707,9 +647,8 @@ async def delete_data_source(session: AsyncSession, ds_id: uuid.UUID) -> str:
 async def _fetch_data_source(
     session: AsyncSession, ds_id: uuid.UUID, *, with_scan_configs: bool = False
 ) -> DataSource:
-    # Fenced to the bound organization (F20 PR4): another organization's source
-    # is "not found", the same 404 an unknown id gets, for every caller —
-    # get, update, delete, test and schema introspection.
+    # Fenced to the bound organization so another organization's source returns
+    # the same 404 as an unknown id across get, update, delete, test, and schema.
     query = select(DataSource).where(
         DataSource.id == ds_id, DataSource.organization_id == owning_org_id()
     )
@@ -723,13 +662,10 @@ async def _fetch_data_source(
 
 
 def _reject_synthetic_conversion(ds: DataSource, update_dict: dict[str, object]) -> None:
-    """Guard synthetic-source identity on update.
+    """Reject converting between synthetic/demo and real warehouse data sources.
 
-    A synthetic or demo-warehouse source cannot be edited into another db_type or
-    pointed at a real host / given real credentials, and a real source cannot be
-    converted into either. Everything else (rename, timeout) is allowed. The demo
-    warehouse's connection comes from settings and ignores these columns anyway;
-    refusing the edit keeps the row from claiming a connection it does not use.
+    Allows rename and timeout edits on synthetic/demo sources, while blocking
+    type changes or real host/credential fields that demo warehouses ignore.
     """
     new_db_type = update_dict.get("db_type")
     if ds.db_type in DEMO_DB_TYPES:
@@ -798,21 +734,17 @@ def _to_response(ds: DataSource) -> DataSourceResponse:
 logger = logging.getLogger(__name__)
 
 
-# Every message below opens with this. A connection probe is not a scan:
-# ``worker.tasks._errors.user_facing_error`` GUARANTEES a "Scan failed" prefix
-# because ``frontend/src/lib/scanError.ts`` keys on it, which reads as nonsense
-# under a data source's Test connection button (that prefix is a
-# contract rather than an accident, so the mismatch is now written down).
+# Every ``_friendly_test_error`` message opens with this. Do not reuse
+# ``worker.tasks._errors.user_facing_error``: it adds the "Scan failed" prefix that
+# ``frontend/src/lib/scanError.ts`` relies on, and a connection test is not a scan.
 _TEST_FAILED = "Connection test failed"
 
 
 def _friendly_test_error(exc: Exception) -> str:
-    """Map a raw connection-probe exception to a safe, user-facing message.
+    """Map a connection-probe exception to safe ``last_test_message`` wording.
 
-    THE owner of ``DataSource.last_test_message`` wording for the in-request
-    connection probe.
-
-    Never echoes host/port/driver/credential internals — those go to logs only.
+    Never echoes host, port, driver, or credential internals (logged only).
+    Surfaces ``WarehouseCapabilityError`` verbatim because it is authored by tripl.
     """
     # A capability error is a message tripl authored about a configuration the
     # operator can act on ("PostgreSQL 13 is too old: date_bin() needs 14",
@@ -891,12 +823,10 @@ async def test_data_source_connection(
 async def test_unsaved_connection(
     data: DataSourceConnectionTest,
 ) -> DataSourceConnectionTestResponse:
-    """Probe a config that has not been saved, and store nothing.
+    """Probe an unsaved data source configuration without writing to the database.
 
-    The same adapter probe and the same safe wording as a saved source's test.
-    The source is a TRANSIENT row built from the request alone — never added to
-    a session — so a failed probe leaves no half-made source behind, and no
-    stored secret can be borrowed by naming one.
+    Builds a transient ``DataSource`` purely from request fields so failed probes
+    leave no row behind and cannot borrow stored secrets.
     """
     if data.db_type in DEMO_DB_TYPES:
         raise HTTPException(

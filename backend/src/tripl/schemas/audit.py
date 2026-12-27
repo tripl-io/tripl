@@ -8,19 +8,11 @@ from pydantic import BaseModel
 
 
 class AuditEntryResponse(BaseModel):
-    """One row of the audit list — everything the row itself renders.
+    """Summary of one audit log entry, without the request ``payload``.
 
-    Deliberately WITHOUT ``payload``. The tab renders a payload only for the
-    rows the reader expanded (AuditTab.tsx), so shipping one per row sent a page
-    of JSON blobs across the wire to be displayed nowhere: on the only project
-    with real audit history, ``/p/*/audit`` had the slowest first
-    content of the 75 routes in the 2026-08-17 walk. The payload now travels one
-    row at a time, as ``AuditEntryDetailResponse``.
-
-    ``branch_id`` / ``branch_name`` are the plan branch the write was scoped to.
-    Null and empty mean the write was not made through a branch-scoped request —
-    main, or an action with no plan-branch dimension (alerting, scans, users) —
-    so a reader must not render them as "main".
+    ``branch_id`` is ``None`` and ``branch_name`` is empty when the write was
+    not scoped to a plan branch (for example writes on main or non-branch
+    resources such as alerting, scans, or users).
     """
 
     id: uuid.UUID
@@ -39,13 +31,12 @@ class AuditEntryResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+# ``payload`` can include warehouse hosts and ``base_query`` SQL, so the audit
+# router is restricted to organization owners and admins.
 class AuditEntryDetailResponse(AuditEntryResponse):
-    """One entry WITH the request payload that produced it.
+    """One audit entry including the request ``payload`` that produced it.
 
-    ``payload`` is the half of an audit entry that carries warehouse hosts and
-    ``base_query`` SQL, which is why the whole router is owner-only — see the
-    gate write-up in api/v1/project_audit.py. Secrets are already masked at write time
-    by ``audit_service._redact``.
+    Stored secrets are redacted before persistence.
     """
 
     payload: dict[str, Any]
@@ -64,12 +55,11 @@ class AuditActionGroup(BaseModel):
 
 
 class AuditActionCatalog(BaseModel):
-    """Every action the audit log records, grouped for the filter.
+    """All recorded audit actions grouped for filtering.
 
-    ``project`` holds the actions recorded WITH a project — the only ones a
-    project-scoped query can match. ``workspace`` holds those recorded with no
-    project (data sources, users, instance settings, a deleted project), which
-    only the organization-wide feed (Enterprise) can match. An action is in exactly one.
+    ``project`` lists actions tied to a project. ``workspace`` lists actions
+    without a project (such as data sources, users, instance settings, or
+    deleted projects). Each action appears in exactly one group.
     """
 
     project: list[AuditActionGroup]

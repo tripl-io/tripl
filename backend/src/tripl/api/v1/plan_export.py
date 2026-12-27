@@ -1,14 +1,9 @@
-"""Plan export route (GH #262, F09): the plan as JSON Schema or a codegen model.
+"""Plan export route: export a plan as JSON Schema or a codegen model.
 
-A read: no write gate, so a viewer member and a ``read``-scope API key (what a
-CI job running ``tripl codegen --check`` should hold) may call it, and the
-membership gate mounted in ``api.v1.router`` answers 404 to a non-member.
-``?branch=`` exports a plan branch instead of main; a merged or closed branch
-is still readable. Archived events are left out, deprecated ones are flagged.
-``?merge_with_main=true`` with a branch exports the branch merged into main as
-main is now (``plan_branch_merged_plan_service``), as ``POST /plan/validate``
-reads it: what codegen generates from an open branch then holds what main
-gained since the branch opened. Still a read: nothing is written.
+Read-only (viewers and ``read``-scope API keys allowed; non-members get 404).
+Supports ``?branch=`` (including merged/closed branches) and
+``?merge_with_main=true`` (branch merged into current main, read-only).
+Archived events are omitted; deprecated events are flagged.
 """
 
 from typing import Annotated
@@ -47,12 +42,10 @@ async def export_plan(
     ] = "jsonschema",
     merge_with_main: MergeWithMainDep = False,
 ) -> PlanExportJsonSchemaBundle | PlanExportCodegenModel:
-    """The plan of main (or ``?branch=``) as a schema bundle or a codegen model.
+    """Export main (or ``?branch=``) deterministically as JSON Schema or codegen model.
 
-    Deterministic: the same plan exports byte-identical, with the plan
-    revision, the branch and a content hash. Changes nothing. With
-    ``merge_with_main``, ``merged_with_main`` says whether the branch was
-    merged with main, why not, and which fields both sides changed.
+    Read-only; includes plan revision, branch, and content hash. With
+    ``merge_with_main=true``, reports merge status and conflicting fields.
     """
     project_id = await resolve_project_id(session, slug)
     return await plan_export_service.export_plan(

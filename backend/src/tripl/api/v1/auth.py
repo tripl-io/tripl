@@ -145,18 +145,10 @@ class _StatusFacts:
     email_configured: bool
 
 
-# The database-read part of ``/auth/status``, kept per worker for a few seconds
-# so a crowd loading the sign-in page costs one round of queries per worker per
-# window instead of one per visitor. Safe to share: the handler reads nothing
-# of the request (no cookie, header, user or organization) and the queries hit
-# the user count and the OPERATOR-scope settings row only. The rest of the
-# response comes from in-process settings and is built fresh every time.
-# Staleness: an empty instance is never cached (``has_users`` false is not
-# stored), so the first account is never told it is not the first and the
-# next visitor never sees the first-account note once it is taken. A
-# registration-mode or mail-relay change in Settings shows on the sign-in page
-# up to this many seconds late on each worker; harmless, as the register and
-# password-reset routes read those settings fresh and decide by them.
+# Short per-worker cache for the DB-backed part of ``/auth/status`` (unauthenticated,
+# reads only user count and operator settings). Empty instances (``has_users=False``)
+# are never cached so first-owner bootstrap stays accurate. Up to 5s UI staleness
+# on settings changes is harmless because register and reset read fresh.
 _STATUS_CACHE_SECONDS = 5.0
 _status_cache: tuple[float, _StatusFacts] | None = None
 
@@ -232,15 +224,11 @@ async def register(
     data: RegisterRequest,
     background_tasks: BackgroundTasks,
 ) -> AuthUserResponse:
-    """Self-service sign-up.
+    """Register a new account and sign it in (201).
 
-    Self-hosted: into the default organization (the first account owns it and
-    is a platform admin); ``org_name`` / ``org_slug`` are ignored.
-
-    Hosted: ``org_name`` and ``org_slug`` are required and the account creates
-    and owns that organization. It starts unverified — the verification link
-    is mailed through the operator relay after the commit (a failed send is
-    logged; the user can resend) — so 503 up front when that relay cannot send.
+    Self-hosted joins the default org (first user owns it and is platform
+    admin). Hosted requires ``org_name`` and ``org_slug``, creates that org,
+    mails a verification link, and returns 503 if the mail relay cannot send.
     """
     policy = tenancy.policy()
     if not policy.multi_tenant:
@@ -263,19 +251,9 @@ async def register(
     dependencies=[Depends(enforce(status_rate_limiter))],
 )
 async def preview_invitation(session: SessionDep, token: str) -> InvitationPreview:
-    """Show who an invitation is for, before the invitee has an account.
+    """Preview an invitation's email, role, sender, organization, and optional project.
 
-    Unauthenticated by necessity — the whole point is that this person cannot
-    sign in yet. It discloses nothing the token holder does not already have:
-    the address it was issued to, the organization role it grants, when it lapses,
-    and who sent it to which organization (the invitation email says both), and
-    when the invitation names a project, that project's name and the inviter's
-    note, nothing else about the project. It does not reveal whether the
-    instance has other users, or who they are.
-
-    Shares the cheap /status bucket rather than the redeem bucket: previewing
-    is a read, and it must not consume the quota the invitee needs to actually
-    redeem. Unknown, expired and used tokens all return the same 400.
+    Unauthenticated. Returns 400 for unknown, expired, or already-used tokens.
     """
     invitation = await invitation_service.get_valid_invitation(session, token)
     inviter_name, organization_name = await invitation_service.invitation_sender(
@@ -307,39 +285,15 @@ async def accept_invitation(
     data: InvitationAcceptRequest,
     background_tasks: BackgroundTasks,
 ) -> InvitationAcceptResponse:
-    """Redeem an invitation: into a new account, or into the signed-in one.
+    """Accept an invitation into the signed-in account (200) or a new account (201).
 
-    When the invitation names a project the account is added to it at the
-    invitation's role, if the inviter still manages that project's members, and
-    ``project_path`` is that project's Home for the app to open.
-
-    Signed in (a browser session cookie): the invitation adds a membership of
-    its organization to THIS account, but only when the account's email is the
-    invitation's (case-insensitive) — else 403 and the invitation stays unused;
-    on a hosted instance the account must also have verified its address (403);
-    409 when the account is already a member. Answers 200 and leaves the
-    session as it is (F20 PR6).
-
-    Not signed in: the new-account path. ``password`` is required, the account
-    is created with the invitation's address and the new user is signed
-    straight in (201). Self-hosted the account counts as email-verified. Hosted
-    it starts unverified — the inviter was handed the raw link, so redeeming it
-    proves nothing about the address — and a verification link is mailed
-    through the operator relay after the commit (a failed send is logged; the
-    user can resend).
-    Reachable regardless of ``registration_mode`` —
-    an owner-issued, single-use, expiring, address-bound invitation is a
-    different mechanism from the instance-wide door, so a closed instance can
-    still onboard exactly the people its owner named.
-
-    On the register rate-limit bucket, so guessing tokens costs the same as
-    hammering signup.
-
-    Public demos require an already signed-in, verified account matching the
-    invitation. Anonymous password redemption is refused with 403, without
-    creating an account or sending verification mail. Acceptance grants the
-    member organization role and viewer access to its existing ready demos;
-    existing project grants are preserved. A full demo organization returns 409.
+    Signed in: 403 if the email differs, or is unverified on a hosted or demo
+    instance, and the invitation stays usable. 409 if already a member, or if a
+    public demo organization is full.
+    Signed out: works when sign-up is closed, but not on public demos (403).
+    ``password`` is required (422), and 409 if the email already has an account.
+    400 for an invalid, expired or used token. ``project_path`` is the home of the
+    invited project, or null if there is none the account can open.
     """
     cookie = request.cookies.get(settings.session_cookie_name)
     signed_in = await auth_service.get_user_by_session_token(session, cookie) if cookie else None
@@ -501,8 +455,8 @@ async def request_password_reset(
 async def confirm_password_reset(
     session: SessionDep, data: PasswordResetConfirmBody
 ) -> PasswordResetConfirmResponse:
-    # Password strength is enforced on PasswordResetConfirmBody (422); the service
-    # validates the token (invalid/expired/used → 400) and applies the change.
+    # Password strength is enforced on PasswordResetConfirmBody (422); invalid,
+    # expired, or used tokens return 400 from the service.
     await auth_service.confirm_password_reset(session, data.token, data.new_password)
     return PasswordResetConfirmResponse(
         message="Your password has been reset. You can now sign in with your new password."
@@ -520,13 +474,11 @@ async def request_email_verification(
     current_user: CurrentUserDep,
     background_tasks: BackgroundTasks,
 ) -> None:
-    """Mail the signed-in account a fresh verification link (a resend).
+    """Send a fresh email verification link to the signed-in user (204).
 
-    A browser session only (an API key is 403). 204 without doing anything
-    when the address is already verified or the instance does not require
-    verification (self-hosted); 503 when the operator relay cannot send.
-    Otherwise every earlier link of the account stops working and the new one
-    goes out after the response (a failed send is logged).
+    Requires a browser session (403 for API keys). Invalidates earlier links.
+    No-op 204 if already verified or verification is not required; returns 503
+    if the operator mail relay cannot send.
     """
     require_browser_session(request)
     if (
@@ -553,16 +505,11 @@ async def request_email_verification(
 async def confirm_email_verification(
     request: Request, session: SessionDep, data: VerifyEmailConfirmRequest
 ) -> None:
-    """Redeem a verification link, signed in as the account it was issued to.
+    """Confirm an email verification token for the signed-in browser session (204).
 
-    Needs a browser session (401 without one): the link alone proves only that
-    someone read the mail, the session proves it is the account holder who
-    did. A session of a different account gets the same 400 as an unknown,
-    expired or used token, and the token stays usable. On success every other
-    session of the account is signed out, and on a hosted instance an address
-    listed in ``PLATFORM_ADMIN_EMAILS`` becomes a platform admin — the only
-    place that grant happens. On its own per-IP bucket, sized like
-    the login one, so guessing tokens costs what guessing passwords does.
+    Requires a browser session (401 without one). Returns 400 for unknown,
+    expired, used, or other-account tokens. Signs out all other sessions of the
+    account on success.
     """
     cookie = request.cookies.get(settings.session_cookie_name)
     signed_in = await auth_service.get_user_by_session_token(session, cookie) if cookie else None

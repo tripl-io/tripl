@@ -1,4 +1,4 @@
-"""Organization groups: ``/api/v1/orgs/{org}/groups`` (F20, GH #273)."""
+"""Organization group schemas for ``/api/v1/orgs/{org}/groups``."""
 
 from __future__ import annotations
 
@@ -91,8 +91,8 @@ class OrgGroupResponse(BaseModel):
     name: str
     description: str
     member_count: int
-    #: Managed by the organization's SCIM provisioning (F20): its name and
-    #: members change through the identity provider only.
+    #: Managed by SCIM provisioning: name and membership change only via the
+    #: identity provider.
     managed_by_scim: bool = False
     created_at: datetime
     updated_at: datetime

@@ -1,10 +1,8 @@
-"""Building blocks every SQL adapter shares, whatever its dialect.
+"""Shared dialect-independent building blocks for all SQL adapters.
 
-The identifier grammar, the log cap, the catalog-browse budget and the result
-decoders used to be copied into each adapter (and the Trino and Snowflake
-adapters imported theirs from a Databricks module). They live here once, so a
-change to any of them is one change. Nothing here imports a driver or knows a
-dialect's spelling; that stays in each engine's own ``*_sql`` module.
+Holds the identifier grammar, log truncation cap, catalog-browse limits, time
+window helpers, and result decoders without importing any warehouse driver.
+Dialect-specific SQL stays in each engine's own module.
 """
 
 from __future__ import annotations
@@ -103,13 +101,10 @@ def is_array_type(type_name: str) -> bool:
 
 
 def as_utc_bucket(value: object) -> object:
-    """One ``_bucket`` cell as an aware UTC ``datetime``.
+    """Convert a ``_bucket`` cell into an aware UTC ``datetime``.
 
-    Every bucket expression returns a zone-less timestamp holding the UTC wall
-    clock (or a timestamp computed in a session pinned to UTC), which the
-    drivers hand back naive, and pyathena may hand back as text; it is stamped
-    as UTC. ``datetime`` is tested before ``date`` because it is a subclass of
-    it.
+    Parses ISO strings (pyathena), normalizes naive UTC timestamps, and converts
+    ``date`` values to UTC midnight (testing ``datetime`` before ``date``).
     """
     if isinstance(value, str):
         try:

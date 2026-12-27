@@ -1,36 +1,13 @@
-"""Keyless semantic search for the demo project.
+"""Keyless semantic search for demo projects via precomputed ``.npz`` fixtures.
 
-The demo's searchable text is fully deterministic, so its embeddings can be
-precomputed once (by a maintainer running
-``scripts/generate_demo_search_embeddings.py`` with a real OpenAI key) and
-shipped as a compressed ``.npz`` fixture. At demo (re)index time the fixture
-vectors are stamped onto matching search documents; at query time a small set
-of canned query vectors stands in for the live embedding call. No API key is
-ever needed at runtime.
+Generated offline with ``scripts/generate_demo_search_embeddings.py`` so demos
+need no API key at runtime. Documents are keyed by ``sha256(embed_text)`` rather
+than ``content_hash`` (which includes per-install demo slugs and entity IDs).
 
-The fixture keys documents by ``sha256(embed_text)`` — NOT by ``content_hash``,
-which mixes in the per-install random demo slug and entity ids and is therefore
-not install-stable.
-
-Identity fallback
------------------------------------
-Keying by embed text alone is fragile: the demo runs the REAL scan/collection
-pipeline, and that pipeline rewrites the very text the key is derived from
-(observed field values replace ``${product_id}`` templates, catalog sync appends
-auto-created field descriptors, variable contexts are re-recorded). One scan —
-step 1 of the coached "Run the live loop" chapter — therefore missed every key
-and left the whole index ``embedding_status='disabled'`` with no provider to
-re-embed it, so semantic search died permanently on the demo's own showcase
-query.
-
-So each vector also carries a CONTENT-INDEPENDENT identity key,
-``entity_type \x1f title \x1f subtitle`` (a variable's subtitle, its inferred
-type, left empty), in the JSON sidecar next to the
-archive. A document whose descriptive text a scan has changed still resolves to
-the vector generated for that same entity. The sidecar is derived, not embedded:
-regenerate it by rebuilding a pristine demo, computing
-``embed_text_key(embed_text_for(...))`` per search document and mapping the
-identity key onto it — no embedding API call is involved.
+Because live demo scans rewrite searchable text, a derived JSON sidecar maps a
+content-independent identity key (``entity_type \\x1f title \\x1f subtitle``,
+with variable subtitles omitted) to the embed-text key so scanned documents keep
+their vectors without re-embedding.
 """
 
 from __future__ import annotations
@@ -62,9 +39,8 @@ DEFAULT_FIXTURE_PATH = Path(__file__).resolve().parent / "fixtures" / "search_em
 # Module attribute (not inlined) so tests can monkeypatch the location.
 _FIXTURE_PATH = DEFAULT_FIXTURE_PATH
 
-# Sidecar mapping ``identity key -> embed-text key`` for the same fixture. Kept
-# beside the archive (and derived from it) so the content-independent fallback
-# needs no re-embedding and stays reviewable as plain text.
+# Sidecar mapping identity keys to embed-text keys for the same fixture so the
+# content-independent fallback needs no re-embedding.
 IDENTITY_SIDECAR_SUFFIX = ".identity.json"
 
 # Field separator for the identity key. A unit separator can never occur in a
@@ -92,20 +68,11 @@ def identity_sidecar_path(fixture_path: Path) -> Path:
 
 
 def identity_key(entity_type: str, title: str, subtitle: str) -> str:
-    """Content-INDEPENDENT fixture key for one search document.
+    """Return the content-independent fallback key for a search document.
 
-    Built from what the document *is* rather than what it currently says, so a
-    scan that rewrites a document's body/keywords cannot orphan its vector.
-
-    A variable's subtitle is left out. It is the variable's type, and that is
-    something a scan says, not what the variable is: type inference rewrites
-    it from a sample of rows, so the type a demo indexes depends on the hour it
-    was built (``${results_count}`` is ``number`` or ``string`` with the
-    calendar's type change, and others flip as their samples do). Keyed on
-    the type, every such flip orphaned the variable's vector. Its title is
-    ``${name}``, and a variable's name is unique on its branch, so the title
-    alone still names one variable. The type stays in the embed text, so an
-    exact embed-text hit still wins; this key is only the fallback.
+    Omits variable subtitles (inferred types) because scan type inference can
+    flip across samples and orphan vectors; variable titles (``${name}``) are
+    unique per branch, and exact embed-text lookup still includes the type.
     """
     if entity_type in _SUBTITLE_INFERRED_BY_SCAN:
         subtitle = ""
@@ -226,11 +193,10 @@ def _parse_fixture(path: Path) -> DemoEmbeddingFixture | None:
 def _load_identity_vectors(
     path: Path, doc_vectors: dict[str, list[float]]
 ) -> dict[str, list[float]]:
-    """Resolve the ``identity key -> embed-text key`` sidecar into vectors.
+    """Resolve the identity-to-embed-text sidecar into vectors.
 
-    Absent, unreadable or stale entries are skipped silently (one INFO log at
-    most): the fallback is an enhancement, and losing it only takes the demo back
-    to matching on exact embed text.
+    Missing, unreadable, or stale entries are skipped with at most one INFO log
+    so search degrades cleanly to exact embed-text matching.
     """
     sidecar = identity_sidecar_path(path)
     if not sidecar.is_file():
@@ -268,11 +234,9 @@ async def apply_demo_embedding_fixture(
 ) -> int:
     """Stamp fixture vectors onto this branch's search documents; return count.
 
-    Postgres-only (the caller guards the dialect and ``project.is_demo``);
-    reuses the worker task's ``CAST(:embedding AS vector)`` UPDATE idiom.
-    Idempotent: rows already ``ready`` are left alone, unmatched rows are left
-    untouched, and a demo reset simply re-runs the whole thing on the freshly
-    re-seeded rows. Does not commit — the caller owns the transaction.
+    PostgreSQL-only (caller checks dialect and ``project.is_demo``). Idempotent:
+    skips ``ready`` and unmatched rows. Does not commit; caller owns the
+    transaction.
     """
     fixture = load_demo_embedding_fixture()
     if fixture is None:

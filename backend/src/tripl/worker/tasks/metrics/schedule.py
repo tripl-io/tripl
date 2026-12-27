@@ -2,7 +2,7 @@
 
 ``check_metrics_due`` scans all configured scan configs and dispatches
 ``collect_metrics`` for every config with a newly completed interval bucket.
-The task name is kept identical via the explicit ``name=`` string.
+Task names come from ``tripl.jobs.catalog``.
 
 Tests monkey-patch the helper globals of THIS module.
 """
@@ -70,49 +70,22 @@ from tripl.worker.utils.advisory_lock import release_advisory_lock, try_acquire_
 
 logger = logging.getLogger(__name__)
 
-# How rarely a DEMO project's scheduled collection may run.
-#
-# A demo's collection is a real one against the shared demo warehouse, and most
-# of its cost is per-scope MSTL(24,168) detection (~1 s a scope; a demo carries
-# dozens of event scopes plus their breakdown and parity scopes). Every live demo
-# on a deployment paying that every hour is the bill a public demo cannot carry,
-# and nothing a visitor looks at needs hourly freshness: the warehouse's daily
-# incident is detected on the next run within a few hours, and "Run now" /
-# "Replay" collect on demand. So a demo collects at most four times a day.
-#
-# The cooldown runs from the newest scheduled collection OR from the demo's
-# seeding, whichever is later: provisioning ends with a full replay up to the
-# current hour, so a dispatch straight after it would re-collect the same hours.
-#
-# Deliberately NOT implemented by lengthening ``ScanConfig.interval``: that is
-# the BUCKET size, and the demo's whole seasonality story (periods 24 and 168 in
-# hourly buckets, 23 days of history) is built on it being 1h.
+# Collect a demo on schedule at most once every 6 hours: every live demo pays for
+# per-scope MSTL detection in the worker, which is most of the cost. "Run now" and
+# "Replay" stay on demand. The cooldown runs from the later of the last scheduled
+# collection and ``demo_seeded_at``. Do not lengthen ``ScanConfig.interval``
+# instead: it is the bucket size, and the 24/168 seasonality needs hourly buckets.
 DEMO_COLLECTION_COOLDOWN_HOURS = 6
 
 
 def _hours_since_last_scheduled_collection(
     session: Session, scan_config_id: uuid.UUID, *, now: datetime
 ) -> float | None:
-    """Age of the newest job THIS dispatcher created for metrics collection.
+    """Return hours since the newest dispatcher-created collection job, or ``None``.
 
-    ``None`` when the recent history holds none. Manual catalog scans, metrics
-    replays and event-group applies all share ``scan_config_id`` with a
-    scheduled collection and must not restart the cooldown — only the ``mode``
-    stamp, written at job creation, identifies one. Identified by that stamp
-    rather than by excluding the other kinds: exclusion counted every foreign
-    job, so exercising Run scan or Replay on a demo deferred the scheduled
-    collection — the only producer of breakdown anomalies and
-    distribution drift — for up to six hours.
-
-    Status is deliberately not filtered: a dispatcher job that failed still
-    consumed the slot this cooldown rations, and repeated failure is the failure
-    backoff's job, not this one's.
-
-    ``RECENT_JOB_SCAN_LIMIT`` bounds ROWS, and the stricter filter skips more of
-    them, so a demo with a long run of manual scans can bury its dispatcher job
-    and read as "no recent collection". That errs toward collecting, which is the
-    safe direction and the same one the CLI's ``scan_history_window_full``
-    finding reports.
+    Matches only ``is_dispatcher_collection_job`` rows (ignoring manual scans,
+    replays, and group applies), including failed jobs. Bounded to
+    ``RECENT_JOB_SCAN_LIMIT`` rows (overflow errs toward collecting).
     """
     rows = session.execute(
         select(ScanJob.created_at, ScanJob.result_summary)
@@ -138,18 +111,11 @@ _FAILURE_STREAK_SCAN_LIMIT = RECENT_JOB_SCAN_LIMIT
 def _consecutive_failure_streak(
     session: Session, scan_config_id: uuid.UUID
 ) -> tuple[int, datetime | None]:
-    """Length of the run of failed jobs at the head of a config's history.
+    """Return ``(streak, last_failure_at)`` of leading failed dispatcher jobs.
 
-    Returns ``(streak, last_failure_at)``, or ``(0, None)`` when the newest job
-    did not fail — the healthy case, and the only one that matters for cost since
-    this is only ever called for a config that is already about to dispatch.
-
-    Only this dispatcher's own collection jobs are considered. A manual scan or a
-    replay on the same config is neither counted as a failure nor
-    treated as the success that ends a streak, so a user pressing "Run now" can
-    neither trigger the backoff nor clear it. Pending/running rows cannot appear
-    here — the caller has already ``continue``d on a live job and reaped the
-    stale ones into ``failed`` — so any non-failed head row is a genuine success.
+    Considers only dispatcher collection jobs so manual scans and replays neither
+    trigger nor reset backoff. Caller already skips live jobs and reaps stale
+    ones, so any non-failed head job ends the streak.
     """
     rows = session.execute(
         select(ScanJob.status, ScanJob.completed_at, ScanJob.created_at, ScanJob.result_summary)
@@ -182,13 +148,11 @@ def _scan_config_collection_due(
     delta: timedelta,
     now: datetime,
 ) -> bool:
-    """Whether a config has a complete interval bucket nobody has collected yet.
+    """Return whether a complete interval bucket has not been collected yet.
 
-    Answers it through ``collection_progress_to``, the one definition the
-    catalog-metric scheduler, the collection worker and the API's
-    ``next_collection_at`` already share: progress is the LATER of the newest
-    stored bucket's exclusive end and the last completed collection's window end,
-    never the stored buckets alone.
+    Uses ``collection_progress_to`` (later of newest stored bucket end and last
+    completed collection window end), matching the catalog-metric scheduler,
+    worker, and API.
     """
 
     def _due(watermark: datetime | None) -> bool:
@@ -204,15 +168,9 @@ def _scan_config_collection_due(
     return _due(None) and _due(_last_collected_window_to(session, scan_config_id))
 
 
-# A single Postgres session-level advisory lock serialises the whole dispatcher
-# across worker processes. With concurrency=N, a backlog of queued
-# ``check_metrics_due`` messages (e.g. accumulated while the worker was busy or
-# after a restart) used to be drained in parallel; the per-config "one active
-# job" guard is not atomic, so overlapping runs each created a job for the same
-# config in the same instant — duplicate pending/running rows plus duplicate-key
-# crashes downstream in anomaly writes. Holding this lock for the duration of a
-# run makes any overlapping run a no-op instead. No-op on non-Postgres backends
-# (e.g. SQLite in tests).
+# Session-level Postgres advisory lock serializing ``check_metrics_due`` across
+# workers because the per-config active-job guard is not atomic; overlapping
+# runs become no-ops instead of creating duplicate jobs. No-op on SQLite.
 _DISPATCH_ADVISORY_LOCK_KEY = 4_021_968_017
 
 
@@ -236,7 +194,7 @@ def check_metrics_due() -> dict[str, int]:
             .where(
                 ScanConfig.interval.isnot(None),
                 ScanConfig.time_column.isnot(None),
-                # A suspended or deleting organization gets no new work (F20 PR14).
+                # A suspended or deleting organization gets no new work.
                 project_in_active_org(),
             )
         ).all()
@@ -401,17 +359,14 @@ def check_metrics_due() -> dict[str, int]:
 
 
 def _sweep_stalled_history_fills(session: Session, *, now: datetime) -> None:
-    """Re-queue a demo's history fill that stopped without ending; fail it after a few.
+    """Re-queue demo history fills stalled in ``filling``, or mark ``failed`` past max attempts.
 
-    A fill marks itself ``failed`` on any error, but a worker that dies (killed,
-    out of memory, a deploy) leaves it ``filling``, and the demo would wait for
-    it forever: its scheduled collections and catalog metrics are held while it
-    fills. ``demo_status.stalled_fill_action`` decides from the fill's
-    last sign of life; a re-queued task that finds the fill alive after all
-    leaves it to its holder (the fill lock).
+    ``filling`` holds scheduled collections and catalog metrics indefinitely if a
+    worker dies. ``demo_status.stalled_fill_action`` decides from the last job or
+    seed timestamp; a live holder's fill lock guards against duplicate execution.
     """
-    # Package-init cycle: demo_provision -> demo.pipeline -> metrics/__init__.py
-    # imports this module.
+    # Avoid package-init cycle: demo_provision imports demo.pipeline, which
+    # imports metrics/__init__.py and this module.
     from tripl.worker.tasks.demo_provision import fill_demo_history
 
     filling = session.execute(
@@ -496,11 +451,9 @@ def _event_composition_due(session: Session, definition: MetricDefinition) -> bo
     event_metrics, so "due" means the newest numerator event-metric bucket is
     ahead of the newest value we have composed.
     """
-    # A structurally unconfigured metric is ALWAYS due, so the collector gets to
-    # say so. Without this the guard would be inert: both refs NULL means no
-    # source bucket, ``source_max`` is None, and this returns False forever —
-    # which is exactly the half of the flatline bug that made the flatline permanent.
-    # The hourly post-error backoff keeps it from becoming a storm.
+    # Treat structurally unconfigured metrics as due so the collector records
+    # the error (otherwise NULL refs yield source_max=None and skip forever).
+    # Hourly post-error backoff prevents loops.
     if event_composition_binding_error(definition) is not None:
         return True
 
@@ -552,14 +505,10 @@ def _metric_definition_due(
 def _demo_projects_held(
     session: Session, project_ids: set[uuid.UUID], *, now: datetime
 ) -> set[uuid.UUID]:
-    """Demo projects collected by neither dispatcher on this tick.
+    """Return demo project IDs neither dispatcher should collect on this tick.
 
-    Every demo while ``DEMO_RUNTIME_ENABLED`` is off (demos keep what
-    provisioning built), one still seeding or filling its history (the build
-    collects it itself), a paused one (nobody is looking, and the shared
-    warehouse keeps the gap for the first collection after an access), and a
-    legacy demo, frozen until someone resets it (nothing serves its
-    ``synthetic`` source).
+    Holds all demos when ``DEMO_RUNTIME_ENABLED`` is off, plus demos still
+    seeding or filling history, paused demos, and legacy ``synthetic`` demos.
     """
     if not project_ids:
         return set()
@@ -596,12 +545,10 @@ def _demo_projects_held(
 
 @worker_task(CHECK_METRIC_DEFINITIONS_DUE)
 def check_metric_definitions_due() -> dict[str, int]:
-    """Dispatch ``collect_metric_definitions`` for every active metric that is due.
+    """Dispatch collection tasks for every active catalog metric that is due.
 
-    Mirrors ``check_metrics_due``: a single advisory lock (distinct key)
-    serialises the dispatcher across workers, and the per-metric
-    ``last_collection_status`` marker prevents double-dispatching a metric whose
-    collection is already running (stale ``running`` markers are reclaimed).
+    Serialized across workers by a distinct advisory lock; ``last_collection_status``
+    prevents double-dispatch and reclaims stale ``running`` markers.
     """
     session = _get_sync_session()
     lock_conn = None

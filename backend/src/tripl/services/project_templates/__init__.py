@@ -1,4 +1,4 @@
-"""Built-in project templates (F21, GH #274), in display order."""
+"""Built-in project templates in display order."""
 
 from __future__ import annotations
 

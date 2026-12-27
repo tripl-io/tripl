@@ -1,20 +1,11 @@
-"""Name similarity and naming-convention lint for event names (GH #265, F12).
+"""Pure event-name similarity scoring and naming-convention lint.
 
-Pure: no database, no network, no LLM. Everything here works on plain strings
-so the request path (``services.events.duplicate_service``) and the sync scan dry run
-(``worker.tasks.scan_dry_run``) share one definition of "these two names are
-the same event" and "this name breaks the project's convention".
-
-Three layers:
-
-* :func:`normalise` — split a name into lowercase tokens across every spelling
-  the product meets: ``snake_case``, ``kebab-case``, ``camelCase``,
-  ``PascalCase``, ``Title Case``, rule-shaped ``category:action:label`` and any
-  script (``str`` methods are Unicode-aware; nothing assumes ASCII).
-* :func:`prepared_score` / :func:`combined_score` — similarity in ``0..1``.
-* :func:`infer_convention` / :func:`lint_name` / :func:`suggest` — the naming
-  convention a catalog already follows, and what a new name would have to
-  change to follow it.
+Shared by ``services.events.duplicate_service`` and ``worker.tasks.scan_dry_run``.
+- :func:`normalise`: Unicode-aware tokenization across snake, kebab, camel,
+  Pascal, space, and rule-separated names.
+- :func:`prepared_score` / :func:`combined_score`: similarity in ``0..1``.
+- :func:`infer_convention` / :func:`lint_name` / :func:`suggest`: catalog
+  convention inference and rewrite suggestions.
 """
 
 from __future__ import annotations
@@ -44,7 +35,7 @@ RULE_SEPARATORS: tuple[str, ...] = (":", ".", "/", "|")
 
 #: Words that pad a name without changing which event it is. They are KEPT by
 #: :func:`normalise` — every token counts for the plain Jaccard and trigram
-#: legs — and set aside only by the filler leg of :func:`_token_score`, which
+#: legs — and set aside by the filler leg of :func:`_token_score`, which
 #: makes "Paywall View" and "Paywall Screen View" the same event (filler
 #: ADDED) but not "Paywall Screen View" and "Paywall Button View" (swapped).
 FILLER_TOKENS: frozenset[str] = frozenset(
@@ -66,7 +57,8 @@ ORDER_CAP = 0.75
 #: Weight of the embedding cosine in :func:`combined_score`.
 EMBEDDING_WEIGHT = 0.5
 
-#: Convention inference needs this many names before it says anything.
+#: Below this many names no case or prefix is inferred and nothing is linted.
+#: ``separator`` and ``verb_position`` can still be set from fewer names.
 MIN_CONVENTION_SAMPLE = 5
 #: The dominant style must hold this share of the voting names.
 MIN_STYLE_SHARE = 0.6
@@ -87,9 +79,8 @@ def _nfkc(value: str) -> str:
 def _split_chunk(chunk: str) -> list[str]:
     """Split one separator-free chunk on case and letter/digit boundaries.
 
-    ``paywallView`` -> ``paywall``, ``View``; ``HTTPServer`` -> ``HTTP``,
-    ``Server``; ``step1`` -> ``step``, ``1``. Uses ``str.isupper``/``islower``
-    so Cyrillic or Greek camel case splits the same way.
+    Examples: ``paywallView`` splits to ``paywall`` and ``View``, ``HTTPServer``
+    to ``HTTP`` and ``Server``, ``step1`` to ``step`` and ``1``. Unicode-aware.
     """
     parts: list[str] = []
     current = ""
@@ -208,12 +199,11 @@ def prepare(tokens: Sequence[str]) -> Prepared:
 
 
 def _token_score(a: Prepared, b: Prepared) -> float:
-    """Similarity of two token lists in ``0..1``.
+    """Score two prepared token lists in ``0..1``.
 
-    The max of three legs: token Jaccard, character-trigram Dice (typos, plurals,
-    run-together words) and a filler leg (:data:`FILLER_LEG_CAP`). Then two caps:
-    the same words in another order (:data:`ORDER_CAP`, unless only an action verb
-    moved) and a number differing on both sides (:data:`NUMERIC_SUBSTITUTION_CAP`).
+    Takes max of token Jaccard, trigram Dice, and additive-filler match
+    (:data:`FILLER_LEG_CAP`), then caps reordered core tokens (:data:`ORDER_CAP`,
+    ignoring moved action verbs) and differing numbers (:data:`NUMERIC_SUBSTITUTION_CAP`).
     """
     if not a.tokens and not b.tokens:
         return 1.0
@@ -258,12 +248,10 @@ def prepare_name(name: str, rule: NameRule | None = None) -> PreparedName:
 
 
 def prepared_score(a: PreparedName, b: PreparedName) -> float:
-    """Similarity of two names, slot by slot when both follow one rule.
+    """Score two prepared names, comparing slot by slot when both follow one rule.
 
-    Under a naming rule every slot is part of the identity: ``shop:tap:hat``
-    and ``shop:tap:scarf`` are two events that differ in one value, not one
-    event spelled twice. So the score is the WEAKEST slot's similarity; when
-    either name does not follow the rule the whole names are compared.
+    Under a rule, returns the weakest slot's similarity so differing values stay
+    distinct; falls back to whole-name scoring if either name does not match.
     """
     if a.slots is not None and b.slots is not None and len(a.slots) == len(b.slots):
         return round(min(_token_score(x, y) for x, y in zip(a.slots, b.slots, strict=True)), 4)
@@ -279,12 +267,10 @@ def split_slots(name: str, separators: Sequence[str]) -> list[str]:
 
 
 def combined_score(lexical: float, embedding: float | None) -> float:
-    """Blend lexical similarity with an embedding cosine when there is one.
+    """Blend lexical similarity with an optional embedding cosine.
 
-    ``0.5 * lexical + 0.5 * cosine``, but never below ``lexical``: the stored
-    vectors embed a whole search document (name, type, description, fields)
-    while a candidate is often a bare name, so the cosine can only ADD
-    evidence of a semantic duplicate, never hide a lexical one.
+    Computes ``max(lexical, 0.5 * lexical + 0.5 * cosine)`` so document-level
+    embeddings can add semantic duplicate evidence but never lower a lexical match.
     """
     if embedding is None:
         return round(lexical, 4)
@@ -389,13 +375,13 @@ def _dominant[T](votes: Iterable[T]) -> tuple[T | None, float, int]:
 
 
 def infer_convention(names: Sequence[str]) -> Convention:
-    """The naming convention ``names`` follow, with a confidence in ``0..1``.
+    """Infer the naming convention that ``names`` follow.
 
-    ``confidence`` is the dominant case's share of the names that could vote;
-    below :data:`MIN_STYLE_SHARE` the case is ``mixed`` and nothing is linted
-    for case. ``prefix`` is the first rule part (or first word) that at least
-    :data:`MIN_PREFIX_SHARE` of the names share — call this with one event
-    type's names for a per-type prefix.
+    ``confidence`` is the dominant case's share of the names that show a case, or the
+    all-lowercase share when that fallback sets the case. ``case`` is ``mixed`` when
+    neither share is high enough or there are too few names. ``prefix`` is the first
+    part shared by at least :data:`MIN_PREFIX_SHARE` of ``names``. For a per-type
+    prefix, the caller must pass only that event type's names.
     """
     names = [n for n in names if n and n.strip()]
     sample = len(names)
@@ -522,12 +508,10 @@ def _target_case(name: str, convention: Convention) -> tuple[CaseStyle, SpaceSty
 
 
 def _movable_verb_position(tokens: Sequence[str]) -> VerbPosition | None:
-    """Where the verb of ``tokens`` sits, when the lint may MOVE it.
+    """Return the verb position when safe to reorder, else ``None``.
 
-    Stricter than :func:`_verb_position`: the verb must be unambiguous (not in
-    :data:`AMBIGUOUS_VERBS`) and not a participle, and the word at the other
-    end must be neither a verb nor a participle — "Signup Done" and "Tutorial
-    Completed" describe states, and flipping them helps nobody.
+    Requires an unambiguous non-participle verb (excluding :data:`AMBIGUOUS_VERBS`)
+    at one end and a non-verb/non-participle at the other so state names stay put.
     """
     if len(tokens) < 2:
         return None

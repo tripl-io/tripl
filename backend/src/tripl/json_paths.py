@@ -71,48 +71,16 @@ def decode_json_path_value(raw_value: object) -> object:
 
 
 def json_safe(value: object) -> object:
-    """Rebuild a warehouse value as JSON-native data, all the way down.
+    """Recursively convert warehouse driver values into JSON-native types.
 
-    Adapters hand back raw driver values and a container hides them from every
-    top-level type check: a ClickHouse ``Array(DateTime)`` arrives as a list of
-    ``datetime``, a ``Map(Date, String)`` as a dict with ``date`` keys, a
-    BigQuery ``STRUCT<ARRAY<TIMESTAMP>>`` as nested lists. Anything that then
-    reaches ``json.dumps`` — this module's renderer below, or SQLAlchemy
-    serialising a preview payload into ``ScanPreviewJob.result_summary`` —
-    raised ``TypeError`` and the operator was told "Scan failed due to an
-    internal error."
-
-    ``json.dumps(..., default=str)`` is the obvious cheaper fix and it does not
-    work: ``default`` is consulted for values only, never for dict KEYS, so a
-    ``Map(Date, String)`` keeps raising. Rebuilding the tree covers both halves
-    with one rule.
-
-    Keys become ``str``. For int and finite float keys that is byte-identical
-    to the coercion ``json.dumps`` already applied; what changes is their ORDER
-    under ``sort_keys=True`` (``"1", "10", "2"`` rather than ``1, 2, 10``), and
-    that ordering is NOT confined to display text. :func:`format_json_path_value`
-    below is what ``catalog_sync._formatted_samples`` renders into the strings a
-    variable context stores (``VariableValue.values``), what
-    ``event_plan.raw_values_from_row`` feeds into the kwargs an event name is
-    built from — and that name is the ``Event.source_name`` a series is filed
-    under — and what a preview payload keeps as a path's sample values in
-    ``ScanPreviewJob.result_summary``. A reordering here is therefore a change to
-    stored data, and through the name format a change to event identity.
-
-    No reachable input is known to move today: every container we have traced to
-    that renderer is decoded from JSON text (``decode_json_path_value``'s
-    ``json.loads``, or a ``toJSONString`` column), so its keys are strings
-    already and sorting them changes nothing. That is a precondition, not a
-    guarantee — nothing enforces it, and a driver-native mapping with non-string
-    keys (the ``Map(Date, String)`` above) reaching the renderer would re-order
-    one and mint a new identity from it. In exchange ``sort_keys=True`` stops
-    being a second latent ``TypeError``: keys of mixed types are not orderable.
+    ``json.dumps(..., default=str)`` is not enough: ``default`` is never applied to
+    dict keys, so a driver ``Map(Date, String)`` still raises ``TypeError``.
+    Keys become ``str``, which also lets ``sort_keys=True`` order keys of mixed types.
     """
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     if isinstance(value, datetime):
-        # Matches what the preview payload has always emitted for a top-level
-        # datetime; ``str()`` would spell the same instant with a space.
+        # Match preview isoformat for datetimes; ``str()`` separates date and time with a space.
         return value.isoformat()
     if isinstance(value, (list, tuple)):
         return [json_safe(item) for item in value]
@@ -133,16 +101,10 @@ def format_json_path_value(raw_value: object) -> str:
         if isinstance(value, float) and value.is_integer():
             return str(int(value))
         return str(value)
-    # Only a list or a dict can reach here: every branch above and
-    # ``decode_json_path_value``'s trailing ``str()`` have taken the rest. Its
-    # LEAVES, though, are still raw driver values, which is why the container
-    # goes through ``json_safe`` first.
-    #
-    # Deliberate asymmetry: a scalar datetime is stringified by
-    # ``decode_json_path_value`` ("2026-04-12 10:30:00") while one nested in a
-    # container renders as isoformat. Unifying them would move sample-value and
-    # variable-value strings that the drift detector compares across runs, for
-    # no gain — this function's output is display text and a dedup key.
+    # Only a list or dict reaches here. Its leaves are raw driver values, so run ``json_safe``.
+    # Do not change this rendering, including key order: event names are built from it,
+    # so existing events would get a new identity. Drift also compares stored samples.
+    # For the same reason a scalar datetime keeps ``str()`` while a nested one uses isoformat.
     return json.dumps(json_safe(value), ensure_ascii=False, sort_keys=True)
 
 
@@ -152,31 +114,11 @@ def object_property_paths(
     pinned: Collection[str] = (),
     documented: Collection[str] = (),
 ) -> dict[str, str]:
-    """Which leaf paths of one JSON column belong to an object property (F23).
+    """Map each leaf path to its enclosing object property path (column-relative).
 
-    A nested object is ONE property with a sub-schema, not a set of dotted
-    leaves (owner decision 5). The warehouse reports leaf paths only
-    (``JSONAllPaths``, the PostgreSQL walk, the flattening fallback), so the
-    objects are read off their shape: a key with a path below it is an object.
-
-    Returns ``leaf path -> property path`` for every leaf that folds into an
-    object property; a leaf missing from the result stays its own property.
-    The SHALLOWEST prefix that can fold wins, and a prefix folds when
-
-    * some observed path lies below it (it is an object at all);
-    * no observed path IS it (a key that is a scalar on some rows and an object
-      on others keeps its dotted leaves — one type per property);
-    * no ``pinned`` path lies at or below it. A pinned path is one whose value
-      something reads on its own — a kept ``json_value_paths`` entry, a
-      name-format placeholder — and it stays a dotted leaf. Its parent unfolds
-      one level, so the pin's siblings can still fold into objects of their own.
-
-    ``documented`` are the paths of properties a person has made their own. A
-    documented LEAF is pinned like the above; a documented OBJECT is where its
-    subtree folds, never a shallower ancestor, so the documented property keeps
-    being the one the template names.
-
-    Paths are relative to the column.
+    Omitted leaves stay standalone. The shallowest prefix folds if it has child
+    paths, is not itself a leaf, and has no ``pinned`` path at or below it.
+    ``documented`` leaves act as pins; ``documented`` objects are exact fold points.
     """
     leaves = sorted(set(paths))
     leaf_set = set(leaves)
@@ -221,12 +163,11 @@ def build_json_value(
     preserved_values: dict[str, object] | None = None,
     property_paths: Mapping[str, str] | None = None,
 ) -> str:
-    """The JSON template of one row: every path a ``${column.path}`` token.
+    """Build the JSON template replacing paths with ``${column.path}`` tokens.
 
-    ``property_paths`` (``object_property_paths``' result) folds the leaves of
-    a nested object into one token for the whole object:
-    ``{"user": "${props.user}"}`` instead of ``{"user": {"id": "${props.user.id}"}}``.
-    A preserved (kept) value is never folded.
+    ``property_paths`` folds nested object leaves into one object token
+    (``{"user": "${props.user}"}``). Entries in ``preserved_values`` are never
+    folded.
     """
     json_obj: dict[str, object] = {}
     preserved_values = preserved_values or {}
@@ -246,10 +187,10 @@ def build_json_value(
 def flatten_json_paths(
     value: object, *, prefix: str = "", include_objects: bool = False
 ) -> list[tuple[str, object]]:
-    """``(dotted path, value)`` for every leaf of *value*.
+    """Return ``(dotted path, value)`` for every leaf of ``value``.
 
-    ``include_objects`` also reports every non-empty nested object at its own
-    path, before its leaves — what an object property is sampled from (F23).
+    When ``include_objects`` is true, also emit each non-empty nested dict at
+    its own path before its leaves for object-property sampling.
     """
     if isinstance(value, dict):
         flattened: list[tuple[str, object]] = []
@@ -269,13 +210,10 @@ def flatten_json_paths(
 
 
 def split_property_field(entry: str) -> tuple[str, str] | None:
-    """``(json_column, path)`` of a property entry, ``None`` for a scalar column.
+    """Split ``<json_column>.<path>`` into ``(column, path)``, or ``None`` for scalars.
 
-    A property entry is ``<json_column>.<path>`` — the ``json_value_paths``
-    format — naming one JSON path of a nested column; anything without a dot is
-    a plain column. Raises ``ValueError`` for a dotted entry that breaks the
-    grammar (an empty segment, or one that is not an identifier), so no caller
-    can hand a warehouse a segment it would have to quote.
+    Raises ``ValueError`` if any segment is empty or not an identifier so no
+    unvalidated segment is interpolated into warehouse SQL.
     """
     if "." not in entry:
         return None

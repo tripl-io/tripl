@@ -77,16 +77,11 @@ def check_scalar_columns_unreserved(
     app_version_column: str | None = None,
     platform_column: str | None = None,
 ) -> None:
-    """Reject selections that overlap reserved time/grouping/version/platform columns.
+    """Reject breakdown or drift columns that overlap reserved scan roles.
 
-    Used by both ScanConfigCreate (full payload) and the scan service
-    update path (merged payload). Raises ValueError so pydantic surfaces it
-    as 422 directly; the service-layer catches it to convert to HTTPException.
-
-    ``app_version_column`` and ``platform_column`` are reserved because, when set,
-    each is collected on its own path; letting either double as a generic
-    breakdown or drift column would collect it twice. The platform column is also
-    barred from coinciding with the other reserved roles.
+    Shared by ``ScanConfigCreate`` and scan update validation (raises
+    ``ValueError`` for 422). ``app_version_column`` and ``platform_column`` are
+    collected on dedicated paths and cannot double as generic breakdown fields.
     """
     reserved = {
         column
@@ -148,12 +143,11 @@ def _apply_preset_to_model(model: BaseModel) -> None:
 
 
 def _normalize_scalar_columns(value: list[str], info: ValidationInfo) -> list[str]:
-    """Trim and dedupe a breakdown / distribution-drift selection.
+    """Trim and deduplicate breakdown or distribution-drift column selections.
 
-    An entry is a scalar column or a property: ``<json_column>.<path>``, the
-    ``json_value_paths`` format (F23, #306). A property must follow the path
-    grammar every adapter extracts safely, and at most ``MAX_PROPERTY_FIELDS``
-    of them may be listed, since each one parses the JSON document per row.
+    Entries may be scalar columns or ``<json_column>.<path>`` properties.
+    Properties must satisfy the path grammar and are capped at
+    ``MAX_PROPERTY_FIELDS`` because each parses JSON per row.
     """
     normalized: list[str] = []
     seen: set[str] = set()
@@ -202,11 +196,7 @@ class ScanConfigCreate(BaseModel):
     base_query: SafeSelect
     event_type_column: str | None = Field(None, max_length=255)
     time_column: str | None = Field(None, max_length=255)
-    # Bounded to the width of ``scan_configs.event_name_format`` (String(500)).
-    # A format is a short template like ``${action}_${object}``, but nothing was
-    # enforcing that, so a long one passed validation here and failed in the
-    # INSERT as a Postgres StringDataRightTruncation — a generic 500 for a body
-    # this layer had already accepted.
+    # Matches ``scan_configs.event_name_format`` (``String(500)``).
     event_name_format: str | None = Field(None, max_length=500)
     json_value_paths: JsonValuePaths = Field(default_factory=list)
     event_group_rules: list[EventGroupRule] = Field(default_factory=list)
@@ -271,13 +261,11 @@ class ScanConfigCreate(BaseModel):
         return self
 
 
-# The update fields whose ScanConfig column is NOT NULL, so an explicit ``null``
-# is a 422 naming the field and not a DB-level 500 out of
-# ``update_scan_config``'s generic ``setattr`` loop — see
-# ``schemas/not_null_update``. The four JSON list columns are in
-# the set because they are NOT NULL with a ``[]`` server default: "no columns" is
-# spelled ``[]``, never ``null``. ``event_type_id`` and every other field here is
-# nullable, where a null unbinds or clears the setting.
+# NOT NULL ``ScanConfig`` columns where explicit ``null`` in PATCH must 422
+# (see ``schemas/not_null_update``). The JSON list columns default to ``[]``
+# and reject ``null``. Every other field clears on ``null``, except
+# ``auto_create_events``: its column is NOT NULL too, and
+# ``scan_service.update_scan_config`` ignores a ``null`` for it.
 _SCAN_CONFIG_NOT_NULL_UPDATE_FIELDS = frozenset(
     {
         "name",
@@ -337,17 +325,13 @@ SourceFreshnessStatus = Literal["fresh", "late", "overdue", "unknown"]
 
 
 class SourceFreshness(BaseModel):
-    """How current a scan's source data is (#269). Computed, never stored.
+    """Computed freshness of a scan's source data.
 
-    ``fresh`` — events are arriving and the scan is running on schedule.
-    ``late`` — the newest event is older than the scan's lateness allowance
-    (``max(3 x interval, settling window + interval)``).
-    ``overdue`` — the scan itself has not completed a collection within
-    ``2 x interval``; wins over ``late``.
-    ``unknown`` — the scan has no schedule (manual only) or nothing recorded yet.
-
-    ``lag_seconds`` is ``now - last_event_at``; ``expected_by`` the moment the
-    source counts (or counted) as late: ``last_event_at`` plus the allowance.
+    ``late``: the newest event is at least three intervals old, or two when the
+    project's settling wait is 0. ``overdue``: the last completed collection is over
+    two intervals old (wins over ``late``). ``unknown``: no interval or time column, or
+    no events yet. ``lag_seconds`` is the age of ``last_event_at``. ``expected_by`` is
+    when the scan turns ``late`` without newer events.
     """
 
     status: SourceFreshnessStatus
@@ -410,11 +394,9 @@ class ScanConfigResponse(BaseModel):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def monitoring_enabled(self) -> bool:
-        """Whether the scheduler collects metrics for this scan.
+        """Whether the scan has a collection interval.
 
-        Derived, never stored: the scheduler and every monitoring read path
-        select on ``interval IS NOT NULL``, so this is that test said out loud
-        rather than a second switch that could disagree with it.
+        Scheduled metrics collection also needs ``time_column``.
         """
         return self.interval is not None
 
@@ -422,12 +404,10 @@ class ScanConfigResponse(BaseModel):
 class ScanConfigDetailResponse(ScanConfigResponse):
     """One scan config with its metrics schedule.
 
-    Only ``GET /scans/{id}`` computes these, so they are not on the list rows.
-    ``last_metrics_run_at`` is when the newest scheduled metrics collection
-    finished; ``next_metrics_run_at`` the earliest moment the scheduler
-    considers the config due again (``now`` when it is due already). Both are
-    null for a scan the scheduler never collects (no interval or no time
-    column), and ``last_metrics_run_at`` also before its first collection.
+    ``last_metrics_run_at`` is when the latest scheduled metrics collection completed,
+    or ``None`` before the first one. ``next_metrics_run_at`` is the earliest time the
+    next one is due (the current time when already due), or ``None`` without an
+    interval or time column.
     """
 
     last_metrics_run_at: datetime | None = None
@@ -510,15 +490,10 @@ class ScanConfigPreviewResponse(BaseModel):
 
 
 class ScanDryRunRequest(BaseModel):
-    """Inputs for "what would this scan create?".
+    """Request to preview what events and fields a scan would create.
 
-    Two shapes, and exactly one of them must be supplied. The scan form has no
-    saved config, so it sends the draft — that is the only shape the UI sends.
-    ``scan_config_id`` is the API/agent shape (``integrate/agent-api-guide.md``):
-    a caller that already has a stored config asks about it by id instead of
-    re-serialising twenty fields it did not author, and every draft field below
-    is then ignored. Nothing in the frontend uses it today; it is a documented
-    capability of the HTTP API, not unfinished UI.
+    Provide either ``scan_config_id`` (ignores draft fields) or a draft with
+    ``data_source_id`` and ``base_query``.
     """
 
     scan_config_id: uuid.UUID | None = None
@@ -568,17 +543,10 @@ class ScanDryRunRequest(BaseModel):
         # event type or the one it creates.
         if self.setup_preset == "event_properties":
             return self
-        # A draft that names neither is unanswerable, not merely empty: the
-        # planner resolves event types exactly the way a real run does, and both
-        # abort on this. Rejecting it here turns what was a dispatched job that
-        # failed with the worker's internal precondition into a 422 the caller
-        # can act on before any warehouse query is issued.
+        # Reject drafts that name neither an event type nor a type column so
+        # callers get a 422 before any warehouse query runs.
         if self.event_type_id is None and not self.event_type_column:
-            # Named after the CONTROLS, not the columns behind them. The worker's
-            # sibling message (``_errors.NO_EVENT_NAMING_MSG``) was rewritten the
-            # same way in this change, and a 422 body is read by a person — the
-            # agent API and the CLI surface it verbatim. "event_type_id" is the
-            # exact vocabulary this epic exists to keep off a user's screen.
+            # Message uses UI control names, matching ``_errors.NO_EVENT_NAMING_MSG``.
             raise ValueError(
                 "set either Event type or Event name column, so the preview "
                 "knows how this scan names its events"
@@ -587,39 +555,26 @@ class ScanDryRunRequest(BaseModel):
 
 
 class ScanDryRunEvent(BaseModel):
-    """One event the config would produce, and how much of the sample it is.
+    """One event a scan would produce, keyed by ``(event_type, source_name)``.
 
-    An event is identified by ``(event_type, source_name)``, not by the name
-    alone: a run writes one Event per event type, so a grouped scan whose name
-    format collapses to the same string under two event types creates two
-    Events. Listing them as one would undercount the answer this panel exists to
-    give.
+    Two event types sharing the same name produce separate rows. ``status`` is
+    ``new`` or ``existing``; rule-grouped events also set ``grouped_by_rule``.
     """
 
     name: str
     source_name: str
-    # The event type this event would be written under. On the grouped
-    # (``event_type_column``) path this is the group value; with an explicit
-    # ``event_type_id`` every row shares the one event type's name.
+    # Group value on grouped scans, or the selected event type's name.
     event_type: str
     approx_row_count: int
     share_of_sample: float
-    # Only two values are emitted. "merged" is carried by ``grouped_by_rule``
-    # instead: a grouped event is ALSO either new or already in the plan, and a
-    # three-way status would make "N new · M already in your plan" fail to
-    # account for every event in the list.
+    # ``new`` or ``existing``; grouping is tracked separately in ``grouped_by_rule``.
     status: Literal["new", "existing"]
     grouped_by_rule: str | None = None
     count_confidence: Literal["exact", "sampled"]
 
 
 class ScanDryRunField(BaseModel):
-    """A field the config would add to the plan.
-
-    ``type`` is "json" or "string" and nothing else — that is the ENTIRE
-    inference the scan performs (``worker.tasks.metrics.generation``). Promising
-    integer/timestamp here would be a lie about what the scan creates.
-    """
+    """A field a scan would add to the plan (inferred only as ``json`` or ``string``)."""
 
     name: str
     type: Literal["json", "string"]
@@ -648,14 +603,11 @@ class ScanDryRunDuplicateOf(BaseModel):
 
 
 class ScanDryRunNameWarning(BaseModel):
-    """A problem with the NAMES a run would create (GH #265).
+    """Best-effort warning about event names a scan would create.
 
-    ``combinatorial_explosion``: more than 50 new names under one event type
-    differ only in one slot (``slot`` / ``slot_label``; ``pattern`` shows the
-    fixed parts with ``*``), i.e. a high-cardinality value is part of the name.
-    ``duplicate``: the new event ``name`` looks like ``duplicate_of`` already in
-    the plan. Best-effort; an empty list never means "checked and clean" when
-    the check could not run.
+    ``combinatorial_explosion`` flags over 50 new names differing in one slot
+    (``pattern`` marks that slot with ``*``). ``duplicate`` flags a new name
+    similar to an existing event in ``duplicate_of``.
     """
 
     code: Literal["combinatorial_explosion", "duplicate"]
@@ -671,16 +623,11 @@ class ScanDryRunNameWarning(BaseModel):
 
 
 class ScanDryRunResponse(BaseModel):
-    """What a scan would create, bounded by three separate partialities.
+    """Preview of what a scan would create within its lookback, sample, and event cap.
 
-    1. the lookback window (``window_from`` / ``window_to``) — an event absent
-       from 24h is not an event that will not be created;
-    2. the sample (``sample_is_complete``) — when false the caller must say
-       "at least N", never "N";
-    3. the event cap (``max_events_reached``) — the real scan stops there too.
-
-    Never extrapolate any of these to a table-wide total. ``share_of_sample``
-    exists so the caller does not have to invent one.
+    Bounded by ``window_from``/``window_to``, ``sample_is_complete`` (when
+    false, counts are lower bounds), and ``max_events_reached`` (same cap as a
+    real scan). Use ``share_of_sample`` rather than extrapolating totals.
     """
 
     window_from: datetime | None = None
@@ -700,9 +647,8 @@ class ScanDryRunResponse(BaseModel):
     reserved_columns: list[str] = Field(default_factory=list)
     unmapped_columns: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
-    # Name-format failures land here rather than failing the job: catching an
-    # unknown-key format in a dry-run, instead of after 200 failed production
-    # runs, is the single highest-value thing this endpoint does.
+    # Name-format failures land here instead of failing the job, so the caller
+    # sees them together with the rest of the preview.
     errors: list[str] = Field(default_factory=list)
     name_warnings: list[ScanDryRunNameWarning] = Field(default_factory=list)
 

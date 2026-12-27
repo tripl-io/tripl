@@ -5,12 +5,10 @@ from pydantic import BaseModel
 
 
 class ImplementationTicketResponse(BaseModel):
-    """One tracker ticket opened for a merged plan branch (read-only surface).
+    """Read-only tracker ticket created for a merged plan branch.
 
-    Everything here is written by the merge/poll worker; the API never accepts
-    a ticket from a client. ``external_url`` is ``""`` when the tracker replied
-    without an issue key, so the UI must fall back to plain text rather than
-    render a link to nowhere.
+    ``external_url`` is empty when the tracker did not return an issue key, so
+    clients should render plain text instead of a link.
     """
 
     id: uuid.UUID

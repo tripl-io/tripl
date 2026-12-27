@@ -26,12 +26,10 @@ SHADOW_SAMPLE_LIMIT = 5
 
 
 class ShadowEventCandidate(UUIDMixin, Base):
-    """An event identity observed in warehouse data with no matching plan event.
+    """Warehouse event identity observed with no matching plan event.
 
-    Rows are upserted by the metrics collector whenever a built event name
-    misses ``events_by_name``. ``event_name`` is the stable scan identity (the
-    same string ``Event.source_name`` would carry), so accepting a candidate
-    creates an event that matches on the next collection.
+    Upserted by the metrics collector; ``event_name`` matches ``Event.source_name``
+    so accepting creates an event that matches on subsequent collections.
     """
 
     __tablename__ = "shadow_event_candidates"
@@ -59,10 +57,8 @@ class ShadowEventCandidate(UUIDMixin, Base):
     # across runs — collection windows are re-collected, so summing would
     # double-count). A run collected in several chunks adds its chunks up.
     observed_count: Mapped[int] = mapped_column(BigInteger, default=0)
-    # Up to ``SHADOW_SAMPLE_LIMIT`` property dicts (column -> value) from the rows
-    # that produced this identity in the most recent collection window, so the
-    # shadow inbox can show what the event looks like before it is accepted.
-    # Replaced, not merged, like ``observed_count``.
+    # Up to ``SHADOW_SAMPLE_LIMIT`` column-to-value property dicts from the
+    # latest collection window (replaced, not merged, like ``observed_count``).
     sample_properties: Mapped[list[dict[str, str]]] = mapped_column(
         JSON, default=list, server_default="[]"
     )

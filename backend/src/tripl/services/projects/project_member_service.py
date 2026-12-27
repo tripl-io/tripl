@@ -1,20 +1,12 @@
-"""Project membership: who may see (and, with ``editor``, change) one project.
+"""Project membership row management (list, add, update, remove, demo carry-over).
 
-Non-members do not see a project at all; the gate that enforces that lives in
-``api.deps`` / ``services.projects.project_access``. This module owns the rows: the
-member-management API (list, add, change role, remove) and the grants the
-creation paths write — a project's creator becomes an ``editor`` member, and a
-demo reset carries the previous members over onto the re-created row.
+Access enforcement lives in ``project_access`` and ``api.deps``. Only org
+owners/admins (project role ``owner``) and the project creator may manage
+members, and only members of the project's organization may be added.
 
-Managing members is reserved to the owners and admins of the project's
-organization (project role ``owner``) and the project's creator, the same
-"project manager" set that may rename or re-slug a project. Only members of the
-project's organization can be added.
-
-A row with role ``none`` opts one organization member out of the project: it
-wins over the organization's ``default_project_role`` (F20). An owner or admin
-of the organization always reaches every project, so a ``none`` row for one is
-refused (422) rather than stored as a rule that would not hold.
+A ``none`` row explicitly opts an org member out, overriding
+``default_project_role``. Setting ``none`` for an org owner/admin returns 422
+because they always have access to every project in the organization.
 """
 
 from __future__ import annotations
@@ -64,14 +56,10 @@ MEMBER_MANAGER_REQUIRED = "Only the project creator or an owner can manage membe
 
 
 def is_member_manager(project_role: str | None, user: User, project: Project) -> bool:
-    """An owner/admin of the project's organization, or whoever created this project.
+    """Return whether ``user`` is an org owner/admin (``project_role == owner``) or creator.
 
-    ``project_role`` is the caller's role in ``project`` as
-    :func:`tripl.services.projects.project_access.member_role` answers it (``"owner"``
-    exactly for owners/admins of the project's own organization). The same set
-    renames or re-slugs a project and resets or deletes a demo; deleting a real
-    project is the organization's owners and admins only (``OwnerUserDep``). A
-    project with no recorded creator has only its owners and admins.
+    Covers member management, project rename/re-slug, and demo reset/delete;
+    deleting a real project requires org owner/admin only (``OwnerUserDep``).
     """
     return project_role == project_access.OWNER or (
         project.created_by_user_id is not None and project.created_by_user_id == user.id
@@ -241,9 +229,9 @@ async def add_member(
     added_by: uuid.UUID | None,
     subscribe_event_type_ids: Sequence[uuid.UUID] = (),
 ) -> ProjectMemberResponse:
-    # The lock a removal from the organization holds (``org_service.remove_member``),
-    # so the membership read below still stands at the insert: a removal landing
-    # between the two left a row for someone outside the organization.
+    # Take the lock a removal from the organization holds (``org_service.remove_member``)
+    # before reading the membership: a removal between that read and the insert
+    # would leave a row for someone outside the organization.
     await auth_service.acquire_owner_set_xact_lock(session, project.organization_id)
     # The caller's right to manage members, read again under that lock: a
     # manager removed from the organization while this request waited on it
@@ -339,14 +327,10 @@ async def _announce_added(
     user_id: uuid.UUID,
     added_by: uuid.UUID | None,
 ) -> None:
-    """Tell ``user_id`` in the bell (and by email) that they were added. No commit.
+    """Notify ``user_id`` (in-app and direct email) that they were added. No commit.
 
-    The person often did not choose tripl: the notice names the project and the
-    role, says in one sentence what tripl is, and links to the project's Home.
-    It is emailed as directly as an @mention is (``notification_email``), since
-    nobody would wait for a digest to learn they can now open a project. Adding
-    oneself announces nothing. The role named is the one the person now holds
-    there: an organization owner or admin is ``owner`` whatever the row says.
+    Announces the effective role (org owners/admins show as ``owner``), skips
+    self-adds, and ignores mute preferences so recipients know immediately.
     """
     role = await project_access._member_role(session, user_id, project.id, fenced=False)
     if role is None:  # pragma: no cover - add_member announces only rows that grant access
@@ -397,21 +381,11 @@ async def update_member(
 async def remove_member(
     session: AsyncSession, project: Project, *, user_id: uuid.UUID
 ) -> ProjectMemberResponse:
-    """Delete a membership. Returns what was removed, for the audit row.
+    """Delete a membership row, drop orphaned grants if access ended, and commit.
 
-    Removing the last editor is allowed: the organization's owners always reach
-    the project, so it can never become unmanageable. Removing a row puts the
-    member back on the organization's ``default_project_role``: removing a
-    ``none`` row may give them access, removing an ``editor`` row under an
-    ``editor`` default changes nothing. To take a member out of a project whose
-    organization default admits them, set ``none`` instead.
-
-    In the same transaction, drop the per-project grants the membership carried
-    if the user no longer reaches the project: their ownership of this
-    project's event types (which would otherwise keep gating merges on an
-    approval they can no longer give) and their reviewer assignments on this
-    project's branches. An owner/admin of the project's organization, or a
-    member the organization default admits, keeps them.
+    Removing the last editor is allowed (org owners always keep access);
+    deletion falls back to ``default_project_role`` (set ``none`` to opt out).
+    Drops event-type ownerships and reviewer seats if access is lost.
     """
     member = await _get_member_or_404(session, project.id, user_id)
     user = await session.get(User, user_id)

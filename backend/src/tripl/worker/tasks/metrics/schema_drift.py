@@ -76,12 +76,10 @@ def _truncate_sample_value(value: object | None) -> str | None:
 
 
 def _truncate_observed_type(value: object | None) -> str | None:
-    """Fit a warehouse type name into `schema_drifts.observed_type`.
+    """Truncate a warehouse type name to fit ``schema_drifts.observed_type``.
 
-    Truncate from the tail: the head carries the outer constructor (`Nullable(`,
-    `Map(`, `Tuple(`, `Enum8(`), which is exactly what
-    `schema_drift_service._logical_type_from_observed` substring-matches when a
-    user accepts the drift into a FieldDefinition.
+    Truncates from the tail so outer constructors (``Nullable(``, ``Map(``,
+    ``Tuple(``, ``Enum8(``) stay intact for ``_logical_type_from_observed``.
     """
     if value is None:
         return None
@@ -92,21 +90,11 @@ def _truncate_observed_type(value: object | None) -> str | None:
 
 
 def _carries_no_data(name: str, results: dict[str, CardinalityResult]) -> bool:
-    """Whether this column held nothing at all for the event type being diffed.
+    """Return True when ``name`` has zero non-NULL values for this event type.
 
-    A grouped scan reads ONE flat table and hands every event type the same
-    global column list, while the cardinality results it also passes are already
-    scoped to that type's rows. Without this check each type reports `new_field`
-    for every column it never populates — so a purchase-only ``amount`` becomes
-    drift on Screen View and on Click, and the demo alone produced ~24 such rows
-    per scan. That is noise, not drift: the column is not new,
-    this event simply does not use it.
-
-    ``count`` is a distinct count built with NULLs excluded
-    (``cardinality._build_analysis``), so 0 means "no value in any row of this
-    group". Absent from ``results`` is treated as "we have no evidence" and left
-    alone, which keeps the ungrouped path — where callers may pass no results at
-    all — reporting exactly as before.
+    Grouped scans pass the table's full column list with per-type cardinality
+    (``count`` excludes NULLs), so ``count == 0`` avoids false ``new_field`` drift.
+    Missing entries mean no evidence and keep ungrouped callers unchanged.
     """
     result = results.get(name)
     return result is not None and result.count == 0
@@ -118,14 +106,11 @@ def _diff_event_type_schema(
     skip_columns: set[str],
     cardinality_results: dict[str, CardinalityResult] | None = None,
 ) -> list[dict[str, object]]:
-    """Return drift items comparing observed columns vs declared FieldDefinitions.
+    """Diff observed columns against declared ``FieldDefinition``s, ignoring ``skip_columns``.
 
-    drift_type ∈ {new_field, missing_field, type_changed}. Skip columns
-    (event_type_column, time_column) are excluded from comparison.
-
-    When ``cardinality_results`` is supplied, new_field / type_changed
-    entries get a ``sample_value`` for the catalog UI; missing_field stays
-    null (we have no observed data for a vanished column).
+    Emits ``new_field``, ``missing_field``, and ``type_changed``. When
+    ``cardinality_results`` is given, populates ``sample_value`` for ``new_field``
+    and ``type_changed``; ``missing_field`` stays ``None``.
     """
     observed = {col.name: col for col in columns if col.name not in skip_columns}
     declared = {fd.name: fd for fd in event_type.field_definitions}
@@ -150,14 +135,9 @@ def _diff_event_type_schema(
     for name, fd in declared.items():
         if name in observed:
             continue
-        # A RESERVED column is not missing — it is simply not catalog-managed.
-        # ``observed`` has skip_columns filtered out above, so without this a
-        # declared field whose column is reserved reads as "the warehouse stopped
-        # sending it". Latent until reserving put event-group-rule columns in
-        # the reserved set: event_type/time columns are essentially never also
-        # declared as fields, but a grouping column very often is — production
-        # groups on ``action`` and declares ``action`` on the same event type,
-        # which fired a false "missing_field action" alert straight after deploy.
+        # Skip reserved columns (such as event-group-rule columns) here too:
+        # they are filtered out of ``observed`` above and would otherwise be
+        # reported as ``missing_field`` when also declared on the event type.
         if name in skip_columns:
             continue
         drift_items.append(
@@ -256,12 +236,10 @@ def _property_contract_expectations(
     columns: list[ColumnInfo],
     skip_columns: set[str],
 ) -> list[FieldContractExpectation]:
-    """The contracts the type's typed properties imply (F23, #306).
+    """Return contracts implied by the event type's typed properties.
 
-    Keyed on the property's path (``<json_column>.<path>``) rather than a
-    column, and only for paths of the JSON columns this run observed; see
-    ``core.property_contracts``. A run that read no JSON column has no
-    property to check and touches no table for them.
+    Keyed on ``<json_column>.<path>`` for JSON columns observed in this run (see
+    ``core.property_contracts``). Skips querying when no JSON column is present.
     """
     json_columns = {
         col.name for col in columns if col.name not in skip_columns and _is_json_type(col.type_name)
@@ -382,22 +360,11 @@ def _detect_event_type_drift(
 
 @dataclass(frozen=True)
 class FieldContractOutcome:
-    """What one event type's contract check produced — including whether it ran.
+    """Outcome of one event type's contract check, separating clean runs from failures.
 
-    Three numbers rather than one because "checked, found nothing" and "could not
-    check" are different answers that both used to report 0 violations, and the
-    second one is the one an operator has to be told about: a contract that
-    silently stops being evaluated looks exactly like a contract that is being
-    met.
-
-    "Could not check" comes in two units, and they are kept apart rather than
-    summed. ``checks_failed`` is 0 or 1: the whole check for this event type
-    raised and nothing was evaluated. ``expectations_skipped`` counts single
-    expectations the adapter declined while it evaluated the rest — a pattern
-    the engine's regex library refuses, a REPEATED column BigQuery cannot render,
-    a non-finite range bound — which used to leave nothing but a worker log line.
-    Folding them into ``checks_failed`` would
-    make one refused pattern read as a whole event type going unchecked.
+    ``checks_failed`` (0 or 1) means the whole check raised and nothing ran.
+    ``expectations_skipped`` counts individual expectations declined by the adapter
+    (unsupported regex, BigQuery REPEATED column, non-finite bound) while others ran.
     """
 
     violations_detected: int = 0
@@ -434,49 +401,11 @@ def _detect_field_contract_violations(
     group_value: str | None = None,
     limit: int = 50000,
 ) -> FieldContractOutcome:
-    """Validate declared field contracts against warehouse data, write drifts.
+    """Validate field and property contracts against warehouse data and upsert drifts.
 
-    A failure here costs this run its contract check and nothing more. That is a
-    deliberate swallow, and it is the narrowest one that fixes what it has to:
-    contract evaluation is ONE part of a catalog sync, this function is called
-    once per event-type group inside ``catalog_sync``'s loop, and neither it nor
-    the loop caught anything — so a single expectation the warehouse would not
-    accept ended the whole collection, the config stayed due, and it failed again
-    on every retry with ``"Scan failed due to an internal error."`` The
-    expectations are replayed from contracts a user declared long ago and a
-    column can change type or a pattern can stop compiling under them, so a
-    permanently-wedged config was reachable without anyone touching the config.
-
-    An ``except Exception`` is the thing to distrust in a change like this, so it
-    carries all three of the guarantees that make it legible rather than
-    convenient:
-
-    * curated errors are re-raised. ``CollectionError`` / ``NameFormatError`` /
-      ``WarehouseCapabilityError`` carry an author-written sentence naming the
-      setting to change, and ``user_facing_error`` surfaces it verbatim. Those
-      the operator can act on; hiding one behind a counter would trade a
-      diagnosable failure for an undiagnosable success.
-    * the traceback is logged (``logger.exception``, not a message), because the
-      class of thing being swallowed includes genuine adapter bugs and the log is
-      then the only record of one.
-    * the failure is COUNTED and reaches the job summary as
-      ``contract_checks_failed`` (see ``CatalogSyncResult`` and the summary in
-      ``tasks``). A swallow that reports nothing is the anti-pattern; this one
-      reports every time it fires.
-
-    ``contract_checks_failed`` counts only that whole-check failure. A single
-    expectation the adapter declined while the rest ran is not an exception and
-    never reaches the ``except``; it is read back from the adapter and reported
-    separately as ``contract_expectations_skipped`` (see ``FieldContractOutcome``).
-
-    The ``try`` wraps the warehouse call ONLY. A failure writing the drift rows
-    belongs to the session, and the task's rollback has to see it: swallowing
-    that would report violations the database does not hold.
-
-    What a failed check leaves behind is what a passing one would have: nothing
-    on this path ever resolves a drift row — ``_upsert_schema_drifts`` only
-    inserts and refreshes — so an open contract drift stays open either way. That
-    is the right reading: "we could not check" must not become "it is clean now".
+    Wraps only the adapter call so DB errors roll back, re-raises ``_CURATED_ERRORS``,
+    and turns other adapter errors into ``checks_failed=1`` with a logged traceback.
+    Drains adapter skips into ``expectations_skipped``; never resolves open drifts.
     """
     if event_type is None:
         return FieldContractOutcome()

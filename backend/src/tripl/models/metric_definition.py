@@ -25,35 +25,19 @@ from tripl.models.domain_enums import (
 )
 from tripl.models.enum_types import db_enum
 
-# Persisted ``last_collection_status`` markers (String(32) below).
-#
-# Here rather than in the collector because ``mark_collection_error`` is here,
-# and a status constant that lived one import away from the only method that
-# writes it would be the same split this relocation exists to close.
+# Persisted ``last_collection_status`` values shared by ``mark_collection_error``
+# and the metrics collector.
 COLLECTION_STATUS_RUNNING = "running"
 COLLECTION_STATUS_SUCCESS = "success"
 COLLECTION_STATUS_ERROR = "error"
 
 
 class MetricDefinition(UUIDMixin, TimestampMixin, Base):
-    """A user-defined metric in the catalog, monitored alongside events.
+    """Project-scoped catalog metric (not plan-branched).
 
-    Metrics are a GLOBAL, project-scoped layer (NOT plan-branched): they carry
-    ``project_id`` only and are excluded from branch deep-copy/merge. An
-    ``event_composition`` metric references canonical (main-branch) events via the
-    numerator/denominator FKs; those ids are taken from main and may drift if the
-    referenced rows are replaced by a branch merge (an accepted trade-off of the
-    global model).
-
-    A metric is defined in one of three ``kind``s:
-    - ``fact``: an aggregation over a column of a separately-defined ``FactTable``
-      (referenced by ``fact_table_id``); the column/aggregation/filter (and any
-      ratio numerator/denominator) live in ``config``.
-    - ``sql``: a user-authored SELECT returning a per-bucket measure (config:
-      ``metric_sql``, ``time_column``).
-    - ``event_composition``: derived from already-collected ``event_metrics`` —
-      ``single`` count, ``ratio`` A/B, or ``per_distinct_user`` (``composition``
-      + numerator/denominator refs).
+    Supports three ``kind`` values: ``fact`` (aggregates a ``FactTable`` via
+    ``fact_table_id`` and ``config``), ``sql`` (custom SELECT in ``config``),
+    and ``event_composition`` (derived from main-branch ``event_metrics``).
     """
 
     __tablename__ = "metric_definitions"
@@ -74,7 +58,7 @@ class MetricDefinition(UUIDMixin, TimestampMixin, Base):
     # Display unit hint, e.g. "count", "%", "ms", "users". NULL = unitless.
     unit: Mapped[str | None] = mapped_column(String(50), nullable=True)
 
-    # --- Lifecycle (SIMPLE: no 7-state machine, no merge-rank) ---
+    # --- Lifecycle ---
     status: Mapped[str] = mapped_column(
         db_enum(MetricStatus, "metric_status"),
         default=MetricStatus.draft,
@@ -156,7 +140,7 @@ class MetricDefinition(UUIDMixin, TimestampMixin, Base):
         Boolean, default=True, server_default="true", nullable=False
     )
 
-    # --- Collection status (inline for v1; a job table can come later) ---
+    # --- Collection status ---
     last_collected_at: Mapped[datetime | None] = mapped_column(nullable=True)
     # Exclusive upper bound of the latest successfully processed collection
     # window. Unlike ``last_collected_at`` this is source-grid progress, so a
@@ -164,37 +148,18 @@ class MetricDefinition(UUIDMixin, TimestampMixin, Base):
     last_collection_window_to: Mapped[datetime | None] = mapped_column(nullable=True)
     last_collection_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
     last_collection_error: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # When the newest failure was stamped. Symmetric with ``last_collected_at``,
-    # and written ONLY by the collection cycle — which is the whole point. The
-    # dispatcher's post-error cooldown used to measure from ``updated_at``, and
-    # ``TimestampMixin`` sets ``onupdate=func.now()``, so an operator editing a
-    # broken metric in order to fix it restarted the very cooldown they were
-    # waiting out.
+    # Time of the latest collection failure, set by ``mark_collection_error`` and
+    # cleared when the collected data is reset. The retry cooldown uses it instead of
+    # ``updated_at``, which every edit of the metric would move.
     last_collection_failed_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
     def mark_collection_error(self, message: str) -> None:
-        """Put this metric into the error state — the only way it is entered.
+        """Put the metric into the error state; never set that status directly.
 
-        Stamps the timestamp alongside the status because the dispatcher's
-        post-error cooldown measures from it: a site that set the status alone
-        would leave the metric cooling down from whenever it last failed, or —
-        on a first failure — not cooling down at all, which is the retry storm
-        the backoff exists to stop. That exact shape has taken this repository's
-        production down twice.
-
-        It lives on the MODEL rather than in ``worker.tasks.metrics.metric_collect``
-        where it was written, because the seventh caller is not a worker: the
-        group-rule merge in ``core.analyzers`` has to fail a metric whose two
-        ratio operands have just collapsed onto one event, and ``core`` must
-        never import ``worker``. The old home's own docstring named the hazard —
-        "a rule six call sites must remember is one the seventh forgets" — so
-        the rule moved somewhere every caller can reach rather than being
-        copied. ``metric_collect.mark_collection_error`` delegates here, so no
-        existing import site changed.
-
-        Does NOT commit. The callers differ on that — one rolls a partial write
-        back first, another must preserve an earlier commit — and folding a
-        commit in here would take the decision away from them.
+        The retry cooldown is measured from ``last_collection_failed_at``, so a stale
+        timestamp lets the dispatcher retry at once. Lives on the model because
+        ``core`` must not import ``worker``. Does not commit: the caller owns the
+        transaction.
         """
         self.last_collection_status = COLLECTION_STATUS_ERROR
         self.last_collection_error = message

@@ -2,10 +2,7 @@
 
 Converts every project entity kind in ``SearchEntityType``
 (``schemas/search.py``) into ``BuiltDocument`` instances ready to be stored as
-``SearchDocument`` rows — one ``_<kind>_document`` builder per kind.
-
-Stated as a reference rather than a list on purpose: the previous wording named
-eight of the eleven kinds, having gone stale twice as kinds were added.
+``SearchDocument`` rows, with one ``_<kind>_document`` builder per kind.
 """
 
 from __future__ import annotations
@@ -46,62 +43,20 @@ def _is_sensitive(sensitivity: str | None) -> bool:
     return (sensitivity or "none") != "none"
 
 
-#: Which generation of the document builders produced a stored row.
-#:
-#: BUMP THIS whenever a change to this module alters the TEXT a document is built
-#: from — a new field folded into ``body``, a keyword rule, a title format. Do not
-#: bump it for a change that cannot move any document's text (a refactor, a type
-#: annotation, a docstring).
-#:
-#: WHY ``content_hash`` CANNOT ANSWER THIS
-#: ---------------------------------------
-#: ``content_hash`` is a sha256 over the document's own fields, so it detects that
-#: a rebuilt document DIFFERS from the stored one — but only once the rebuild has
-#: happened. It says nothing about whether a branch has been through the current
-#: builders at all, and that is the question the sweep asks.
-#:
-#: Main branches self-heal: the worker reindexes main after every scan and every
-#: metrics collection, so they pick up a builder change within the hour. Working
-#: branches have no such path — they are rebuilt only when somebody edits them.
-#: Measured on production on 2026-08-16, eight days after the keywords fix
-#: shipped: all three main branches were correct, and eight acme-ios working
-#: branches still held 7117 documents built by the previous generation.
-#:
-#: HISTORY
-#: 1 — first stamped generation. Everything written before this column existed is
-#:     0, which is what makes those eight branches visible to the sweep.
-#: 2 — scan configurations and alert rules became searchable. Every
-#:     branch gains documents it did not have, which no content_hash comparison
-#:     could have discovered, so this is exactly the case the stamp exists for.
-#: 3 — generated titles and subtitles are capped to their storage column width.
-#: 4 — docs catalog notes (project + organization) became searchable (F22).
+#: Generation stamp for documents produced by these builders.
+#: Bump whenever a change alters indexed document text or adds/removes
+#: searchable entity kinds. Do not bump for text-preserving refactors.
+#: The staleness sweep uses this to find working branches not yet rebuilt
+#: (``content_hash`` only detects diffs once a rebuild runs).
 DOCUMENT_BUILDER_VERSION = 4
 
 
-# Every caller reindexes inside its OWN transaction, right after mutating the
-# rows it is about to index, so ``build_documents`` shares the writer's identity
-# map. Without ``populate_existing`` the ORM hands back the objects already in
-# that map and a ``selectinload`` does NOT overwrite a collection that is
-# already loaded — so an event whose tags/field values/meta values were replaced
-# by a bulk ``delete()`` plus FK-only ``add_all`` (``event_service.update_event``)
-# still carries the OLD children in memory, and a field created or deleted
-# through ``field_service`` is missing from or still present in
-# ``EventType.field_definitions``. The rebuilt text then matches the stored
-# ``content_hash``, the row is KEPT, and the index sits exactly one write behind
-# until some later reindex runs from a fresh session. Reading
-# with ``populate_existing`` costs the same query and returns what the
-# transaction actually holds.
-#
-# Where it is and is not, and why — a loaded COLLECTION is what a ``selectinload``
-# will not overwrite, so the option goes on exactly the four reads that load one:
-# ``EventType``, ``Event``, ``VariableValue`` and ``EventTypeRelation``. The
-# plain-column reads below (``MetaFieldDefinition``, ``MetricDefinition``,
-# ``FactTable``, ``ScanConfig``, ``AlertRule``) need nothing: a scalar edit is
-# already on the identity-map object the query hands back, so they are current
-# without it. The one read where it would be actively WRONG is ``Variable``,
-# whose ``value_contexts`` a caller may have loaded: refreshing there would
-# unload a collection the caller may still touch, and a lazy load on this async
-# session raises.
+# Callers reindex inside their own transaction, sharing the ORM identity map
+# where ``selectinload`` will not overwrite already-loaded collections. Pass
+# ``populate_existing=True`` on the four collection-loading queries
+# (``EventType``, ``Event``, ``VariableValue``, ``EventTypeRelation``) so
+# bulk-replaced children are seen, but NOT on ``Variable`` (refreshing it
+# expires caller-loaded ``value_contexts`` and triggers async lazy-load errors).
 async def build_documents(
     session: AsyncSession,
     project_id: uuid.UUID,
@@ -263,7 +218,7 @@ async def build_documents(
     for alert_rule in alert_rules:
         documents.append(_alert_rule_document(alert_rule, slug, scan_config_names))
 
-    # Docs catalog notes: global too, the project's own and its organization's (F22).
+    # Docs catalog notes are project- and org-scoped, not plan-branched.
     documents.extend(await build_doc_documents(session, project_id, slug))
 
     return documents
@@ -379,58 +334,10 @@ def _event_document(
 ) -> BuiltDocument:
     """Build the search document for one event.
 
-    OBSERVED VALUES ARE BODY TEXT HERE TOO
-    ---------------------------------------------------
-    ``_variable_document`` stopped joining harvested values into ``keywords``
-    for the same reason; this builder was missed, and it feeds the SAME column that
-    two ranking tiers read — the 3.5 literal keyword-token tier and the 3.25
-    stemmed-identity tier. Both rest on ``keywords`` carrying an entity's
-    IDENTITY and no observed value, the premise stated on the 3.25 tier in
-    ``search_query.postgres_lexical_search``. It was not true for events:
-    every ``VariableValue.values`` entry a bound variable had harvested reached
-    an EVENT's keywords through
-    ``_variable_context_text(..., include_values=True)``.
-
-    MEASURED ON THE RELEVANCE CORPUS, WHICH IS WHAT MAKES THIS A DEFECT AND NOT A
-    PREFERENCE: ``${property.screen_name}`` harvests the plurals ``purchases``,
-    ``spots`` and ``уловы`` on the ``view_id`` field of ``app_open``,
-    ``screen_home`` and ``screen_settings``. So ``q='purchases'`` paid those
-    three unrelated pageview events ``keywords ~* '\\mpurchases\\M'`` = 3.5 while
-    ``purchase_completed`` — the entity the query is about — reached only the
-    3.25 stemmed tier. The stemming work built that ladder to say "a stemmed match on
-    the entity's own name outranks the literal token appearing somewhere in its
-    body"; for those three the order was inverted, and ``purchase-plural`` was
-    green only because the trigram leg covered the 0.25 the ladder gave away.
-
-    So ``keywords`` gets ``authored_values`` and the VALUES-FREE context text,
-    while ``body`` keeps ``safe_values`` and the full context text unchanged —
-    harvested values are real evidence about the event and stay searchable, they
-    are simply not part of its identity.
-
-    WHY ``is_authored`` AND NOT "no values at all"
-    ----------------------------------------------
-    An ``EventFieldValue`` is not a ``VariableValue``: when a person types a
-    field's example value into the spec, ``event_service`` records
-    ``is_authored=True`` (:540/:635/:954), and a scan writes ``is_authored=False``
-    (``core/analyzers/event_generator.py``:395). That flag IS the curation line,
-    and dropping every value instead would demote a hand-typed value from the
-    3.5 keyword-token tier to the 3.0 body tier — a user-visible routing change
-    pinned by ``tests/test_search.py::test_global_search_matches_multilingual_plan_content``,
-    which asserts ``q='завершение покупки'`` is served at ``_SQLITE_KEYWORD_TOKEN``.
-
-    KNOWN HAZARD, WRITTEN DOWN RATHER THAN DISCOVERED LATER: the flag is not
-    immutable. ``core/analyzers/_event_generator_merge.py``:304 recomputes it as
-    ``fv.is_authored and value == fv.value``, and
-    ``plan_branch_revert_service.py``:400 restores it from a snapshot, so a scan
-    that observes a different value for a hand-typed field silently demotes that
-    value out of ``keywords`` on the next reindex. That is a demotion of a
-    curated string to body text, never a promotion of harvested text into
-    keywords, so it cannot re-break the premise above — but it does mean a
-    ranking can move without anyone editing search code.
-
-    The sensitivity guard is unchanged and still the outer condition: an authored
-    value on a ``sensitivity != 'none'`` field must not reach the index at all,
-    and nesting the new append inside it is what keeps that true.
+    ``keywords`` holds identity text, ``is_authored`` values and value-free bindings:
+    the 3.5 and 3.25 tiers of ``search_query.BOOST_LADDER_EXPRESSION`` rely on it.
+    ``body`` holds all non-sensitive values. A scan merge that changes a value clears
+    ``is_authored``, so the value leaves ``keywords`` on the next reindex.
     """
     field_names: list[str] = []
     safe_values: list[str] = []
@@ -506,15 +413,9 @@ def _event_document(
                 " ".join(tag_names),
             ]
         ),
-        # IDENTITY text only — deliberately not "curated", see
-        # `_spaced_identifiers` and the 3.25-tier bullet in
-        # `search_query.postgres_lexical_search` for why that word is wrong
-        # here. The event's name, its type, its tags, its breakdown columns, the
-        # values a person AUTHORED, and the bindings — but not a single observed
-        # value. `safe_values` and the values-carrying `variable_context_text`
-        # above stay in `body`, which is what the 3.0 body-token tier reads.
-        # Read the docstring before putting either of them back: two tiers rest
-        # on this column being identity rather than harvested values.
+        # Identity, authored values, and value-free bindings only. Keep
+        # observed values (``safe_values``, full ``variable_context_text``) in
+        # ``body`` so the 3.5 and 3.25 tiers never fire on harvested values.
         keywords=_join(
             [
                 event.name,
@@ -522,11 +423,8 @@ def _event_document(
                 event.source_name,
                 " ".join(event_type_names),
                 " ".join(tag_names),
-                # ``or []`` matches the two readers in ``event_service.update_event``.
-                # The column is NOT NULL and the PATCH schema now turns an explicit
-                # null into ``[]``, so nothing can write None here
-                # — but a legacy row that did would take out the reindex of the
-                # WHOLE branch with a TypeError, where this makes it a blank keyword.
+                # Guard against NULL in legacy rows so a single bad row cannot
+                # break the whole branch reindex with a TypeError.
                 " ".join(event.metric_breakdown_columns or []),
                 " ".join(authored_values),
                 " ".join(variable_context_keywords),
@@ -576,41 +474,9 @@ def _variable_document(
 ) -> BuiltDocument:
     """Build the search document for one variable.
 
-    HARVESTED VALUES ARE BODY TEXT, NOT KEYWORDS
-    ---------------------------------------------------------
-    A variable is bound to many (event, field) contexts, and every context
-    repeats the variable name, the event name, the source column AND all of its
-    observed values. This document used to put that text into ``body`` and into
-    ``keywords``, and then append a deduplicated copy of the values on top — so
-    a value appeared roughly ``2 * contexts + 1`` times in the indexed text of a
-    single document, while the entity actually named after it appeared once.
-
-    That is what an unbounded ``ts_rank_cd`` was multiplying (see
-    ``search_query.postgres_lexical_search``). Measured: one production project
-    holds 1526 auto-detected "variables" that are really harvested field values,
-    and ``q='spot'`` returned ``${property.spot_id}`` at 73.69 and
-    ``${property.cube}`` at 55.68 — the latter only because one harvested value
-    is ``spot:reload:bento`` — while the events named ``spot`` and
-    ``screen_spot`` did not appear at all.
-
-    Keywords are the high-weight field, and a value someone's app happened to
-    emit is not a keyword of the variable: the variable's own name, the columns
-    it comes from and the events it is bound to are. So the values stay in
-    ``body`` — searching a concrete observed value still finds both the variable
-    and its owning event, which is behaviour the product documents — and they
-    are simply no longer joined into ``keywords``. Both halves of that fix had
-    to land together: the measured 73.69-vs-4.55 gap was the duplication and the
-    missing normalization compounding.
-
-    THIS RULE IS NOW SYMMETRIC
-    ---------------------------------------
-    That fix drew the line here and nowhere else, so ``_event_document`` went
-    on joining the SAME harvested values — the ones it picks up through the
-    contexts bound to its own fields — into an EVENT's ``keywords``. The two
-    builders now draw the identical line, which is what lets the 3.5 and 3.25
-    tiers say anything about the column at all. If you add a third builder that
-    reads ``_variable_context_text``, decide which column its values belong in
-    before writing the join, not after the harness disagrees with you.
+    Observed values stay in ``body`` so concrete values remain searchable, while
+    ``keywords`` holds only the variable's identity and value-free bindings
+    (matching ``_event_document`` for the 3.5 and 3.25 ranking tiers).
     """
     context_text = _variable_context_text(contexts, include_event_names=True)
     context_keywords = _variable_context_text(
@@ -646,22 +512,9 @@ def _variable_context_text(
 ) -> str:
     """Flatten a variable's bindings into indexable text.
 
-    ``include_values=False`` yields the same text without the observed values,
-    which is what a variable's ``keywords`` is built from and, since
-    then, an EVENT's keywords too: the binding is a keyword of both, the
-    harvested value is a keyword of neither. Sensitive fields never contribute
-    values under either setting.
-
-    WHAT ``include_values=False`` STILL LETS THROUGH, SAID PLAINLY
-    --------------------------------------------------------------
-    ``context.value_kind`` and ``str(context.observed_count)`` below are written
-    by the scanner, not by a person, and they reach ``keywords`` under BOTH
-    settings. So "keywords holds only text a human wrote" is false even after
-    that change, and ``postgres_lexical_search``'s docstring says the narrower
-    true thing instead of the tidy one. Removing them is a separate change with
-    its own blast radius — it moves every variable document's keywords, which
-    the relevance harness ranks — and it was not folded in here so that this
-    commit's effect on the harness stays attributable.
+    With ``include_values=False`` (used for event and variable ``keywords``),
+    observed values are omitted, though ``value_kind`` and ``observed_count``
+    remain. Sensitive fields never contribute values under either setting.
     """
     parts: list[str] = []
     for context in contexts:
@@ -758,16 +611,11 @@ def _alert_rule_document(
     slug: str,
     scan_config_names: dict[uuid.UUID, str],
 ) -> BuiltDocument:
-    """An alert rule, findable by name and by the wording of its templates.
+    """Build the search document for an alert rule.
 
-    The templates are the part worth indexing beyond the name: they are text a
-    human wrote, so "which rule says 'investigate immediately'" is answerable.
-    The include_* flags are deliberately NOT folded in — they are booleans whose
-    field names would match every rule equally and add no discrimination.
-
-    A disabled rule is still indexed and NOT marked archived: "why am I not
-    getting alerts about X" is exactly when someone searches for it, and marking
-    it archived would hide it from the default search that person runs.
+    Indexes the name and message templates, omitting ``include_*`` booleans that
+    would match every rule equally. Disabled rules remain indexed with
+    ``archived=False`` so default search still finds them.
     """
     return BuiltDocument(
         entity_type="alert_rule",

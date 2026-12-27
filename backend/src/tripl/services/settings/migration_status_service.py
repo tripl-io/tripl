@@ -1,14 +1,11 @@
-"""Which alembic revision this instance's database is actually stamped with.
+"""Which alembic revision this instance's database is stamped with.
 
-The deployment is safe by construction — compose runs a ``migrate`` one-shot and
-the app waits on ``service_completed_successfully`` — but that is an INFERENCE
-drawn from the compose file, not an observation of the database. A
-constraint-only migration changes nothing a probe can see, so a hand-rolled
-deploy that skipped ``alembic upgrade head`` looked exactly like a correct one.
+Compose runs ``migrate`` before the app, but a manual deploy can skip
+``alembic upgrade head``, and a constraint-only migration changes nothing a probe
+can see. So the revision is read from the database.
 
-Every read here degrades to an honest unknown instead of raising, in the spirit
-of ``apply_startup_service_overrides``: this backs the owner-only System panel,
-and the settings page must never 500 because a revision could not be read.
+Every read returns unknown instead of raising: the platform-admin settings page
+must not answer 500 because a revision could not be read.
 """
 
 from __future__ import annotations
@@ -28,12 +25,9 @@ import tripl
 
 logger = logging.getLogger(__name__)
 
-#: ``backend/alembic`` — src/tripl/__init__.py -> src/tripl -> src -> backend.
-#: Derived package-relatively, the same way ``tests/relevance/conftest.py`` does
-#: it, and deliberately NOT from alembic.ini's ``script_location = alembic``:
-#: that path resolves against the process's cwd, which only happens to be /app
-#: under the container's entry command. The runtime image carries the directory
-#: (backend/Dockerfile copies ``alembic/`` into the runtime stage).
+#: Package-relative ``backend/alembic`` directory (matching ``tests/relevance/conftest.py``)
+#: instead of ``alembic.ini``'s cwd-relative ``script_location``. Copied into the
+#: runtime image by ``backend/Dockerfile``.
 _ALEMBIC_DIR = Path(tripl.__file__).resolve().parents[2] / "alembic"
 
 
@@ -60,21 +54,11 @@ def _status(applied: str | None, head: str | None) -> MigrationStatus:
 
 @functools.cache
 def head_revision() -> str | None:
-    """The migration head this BUILD ships, read once per process.
+    """Return the single migration head shipped by this build, cached per process.
 
-    Cached because it is a property of the build and not of the instance:
-    walking every file under ``alembic/versions`` on each settings request would
-    be pure waste. The cost of that choice is local — a dev server with
-    ``--reload`` that gains a new migration keeps reporting the old head until
-    the process restarts.
-
-    Lazy rather than computed at import: worker processes import this package and
-    never ask the question, and an import-time raise is precisely the failure
-    mode ``apply_startup_service_overrides`` exists to avoid.
-
-    Built by constructing :class:`ScriptDirectory` directly rather than through
-    ``Config(alembic.ini)``, so the serving process neither depends on its cwd
-    nor parses the ini (whose ``fileConfig`` would reconfigure logging).
+    Lazy so worker imports never touch disk or raise. Uses :class:`ScriptDirectory`
+    directly instead of ``Config(alembic.ini)`` so it does not depend on cwd or
+    reconfigure logging via ``fileConfig``.
     """
     try:
         heads = ScriptDirectory(str(_ALEMBIC_DIR)).get_heads()
@@ -84,8 +68,8 @@ def head_revision() -> str | None:
         )
         return None
     if len(heads) != 1:
-        # test_alembic_revision_graph_has_single_head pins one head, so this is a
-        # build carrying an unmerged branch. Reporting either head would be a guess.
+        # ``test_alembic_revisions.py::test_alembic_chain_starts_at_the_baseline_and_has_one_head``
+        # enforces a single head; multiple heads cannot be reported unambiguously.
         logger.warning("Expected exactly one alembic head, found %d", len(heads))
         return None
     return heads[0]

@@ -1,22 +1,13 @@
-"""The project an invitation may carry: who may name it, and what accepting grants.
+"""Optional project assignment carried on an organization invitation.
 
-An invitation admits one person to an organization (:mod:`invitation_service`).
-It may also name one project of that organization and a role there
-(``viewer`` or ``editor``), so the person lands in the project they were asked
-to look at instead of an empty workspace. The rules:
-
-* naming a project takes someone who may manage that project's members
-  (:func:`project_member_service.is_member_manager`), and the role never goes
-  above the inviter's own role in it;
-* a project of another organization, or one that does not exist, answers the
-  same 404, so the endpoint is no oracle for projects elsewhere;
-* at acceptance the grant is read again: the project must still exist in the
-  invitation's organization, and the inviter must still manage its members at
-  a role not below the one granted. Otherwise the person joins the
-  organization only, which is what the invitation granted on its own;
-* naming a project only ever adds access: when the organization's default
-  already gives the person that role or more there, no row is written, since
-  a row would decide over the wider default.
+Rules:
+- Only a project member manager (:func:`project_member_service.is_member_manager`)
+  may name a project, and the granted role cannot exceed the inviter's own role.
+- Unknown and cross-organization projects return the same 404 to avoid probing.
+- Acceptance re-checks project existence and inviter authority; if either no
+  longer holds, the invitee joins the organization only.
+- Additive only: if the org default already grants an equal or higher role, no
+  explicit row is written so the default is never narrowed.
 """
 
 from __future__ import annotations
@@ -110,12 +101,11 @@ async def project_name(session: AsyncSession, invitation: Invitation) -> str | N
 async def grant_invited_project(
     session: AsyncSession, invitation: Invitation, user: User
 ) -> uuid.UUID | None:
-    """Add ``user`` to the invitation's project at its role. No commit.
+    """Add ``user`` to the invitation's project at its role without committing.
 
-    Called once ``user`` is a member of the invitation's organization. Answers
-    the project's id when the grant stands, ``None`` when the invitation names
-    no project or the grant no longer holds (see the module docstring). An
-    existing row of ``user`` in the project is left as it is.
+    Call after ``user`` joins the organization. Returns the project ID if the
+    grant still holds, else ``None`` (see module docstring). Leaves any existing
+    project membership untouched.
     """
     if invitation.project_id is None or invitation.project_role is None:
         return None

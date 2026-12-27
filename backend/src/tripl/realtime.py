@@ -1,34 +1,14 @@
-"""Project-scoped one-way realtime bus.
+"""Project-scoped one-way server-to-client realtime SSE bus over Redis pub/sub.
 
-A completed scan / metric collection / demo tick publishes a small named event to
-a per-project Redis channel; the SSE endpoint (``GET /projects/{slug}/events/stream``)
-resolves the slug to the project's id within the request's organization,
-subscribes to that channel and relays events to the browser, which invalidates the
-affected React-Query keys. This replaces most component-local polling; adaptive
-polling remains a resilient fallback.
+Callers publish after committing state so subscribers never see uncommitted
+data. When ``REDIS_URL`` is empty or Redis is down, publishes are no-ops and
+the SSE stream stays open in ``backend="degraded"`` heartbeat mode so clients
+keep polling.
 
-Design choices mirror :mod:`tripl.cache`:
-
-- **Graceful degradation.** Every publish is a no-op when ``REDIS_URL`` is empty
-  or Redis is down (tests, single-container dev without Redis). The SSE endpoint
-  still connects and heartbeats in that case — clients see ``backend="degraded"``
-  on the ``hello`` event and keep polling.
-- **One-way only.** Server → client. There is no client → server path over the
-  stream.
-- **Publish after commit.** Callers publish only once the state change is
-  committed, so a subscriber never sees an event for uncommitted state.
-- **Keyed by project id.** Channel, replay buffer, sequence and epoch keys are
-  built from the project's id, never its slug: a slug names a project only inside
-  its organization (F20), so two organizations' ``web`` projects never share a
-  stream.
-- **Bounded buffering + monotonic ids.** Each project channel keeps a capped
-  ring buffer (``LPUSH`` + ``LTRIM``) keyed by a per-project ``INCR`` sequence so
-  a reconnecting client can replay events it missed via the ``Last-Event-ID``
-  cursor. Invalidation is idempotent, so a duplicated replay is harmless.
-
-Testing: with Redis off the pub/sub calls no-op. The SSE generator
-(:func:`sse_response_stream`) takes an injectable async message iterator, so
-delivery + heartbeat + degraded behaviour are unit-testable without a live Redis.
+All Redis keys (channel, sequence, epoch, bounded replay ring) use project ID,
+never slug, because slugs are unique only within an organization. Reconnecting
+clients replay missed events via ``Last-Event-ID``; duplicate replays are safe
+because client query invalidation is idempotent.
 """
 
 from __future__ import annotations
@@ -118,12 +98,10 @@ def _envelope(seq: int, event_type: str, slug: str, payload: dict[str, Any]) -> 
 def publish_project_event(
     project_id: uuid.UUID, slug: str, event_type: str, payload: dict[str, Any]
 ) -> None:
-    """Publish an event to a project's channel (SYNC — worker tasks).
+    """Publish an event to a project's channel synchronously (for worker tasks).
 
-    ``project_id`` keys the channel, ring and sequence; ``slug`` is only the
-    envelope's ``project_slug``.
-    No-op when Redis is off. Never raises: a realtime failure must not fail the
-    task that produced the (already-committed) state change.
+    ``project_id`` keys Redis state; ``slug`` is only for the payload. No-op
+    when Redis is off and never raises so committed tasks do not fail.
     """
     client = cache.get_sync_client()
     if client is None:
@@ -140,14 +118,11 @@ def publish_project_event(
 
 @dataclass(frozen=True)
 class ResumePoint:
-    """Where a (re)connecting stream starts, read in ONE Redis transaction.
+    """Atomic reconnect state read in one Redis transaction.
 
-    ``seq`` is the project's sequence number and ``epoch`` the identity of the
-    sequence itself: it is created with the counter's first read and lost with
-    it, so a Redis restart without persistence shows up as a new epoch even once
-    the restarted sequence has climbed back past the client's cursor. ``replay``
-    is the buffered events past the cursor, ascending. ``seq`` and ``epoch`` are
-    ``None`` when they could not be read — the client must then resync.
+    ``epoch`` identifies the sequence lifetime so a non-persistent Redis
+    restart is detected even after the counter passes the client's cursor.
+    ``None`` for ``seq`` or ``epoch`` tells the client to refetch everything.
     """
 
     seq: int | None
@@ -157,7 +132,7 @@ class ResumePoint:
 
 def _parse_replay(raw_items: Sequence[Any], after_id: int) -> list[dict[str, Any]]:
     events: list[dict[str, Any]] = []
-    for raw in raw_items:  # newest → oldest (LPUSH order)
+    for raw in raw_items:  # newest to oldest (LPUSH order)
         try:
             envelope = json.loads(raw)
         except ValueError, TypeError:
@@ -175,13 +150,11 @@ def _decode(value: Any) -> str | None:
 
 
 async def read_resume_point(project_id: uuid.UUID, after_id: int | None) -> ResumePoint:
-    """The sequence number, its epoch and the replay past ``after_id``, atomically.
+    """Read sequence, epoch, and replay past ``after_id`` in one ``MULTI``.
 
-    One ``MULTI``: the sequence and the ring are read at the same instant, so no
-    event published in between can trim a missed id out of the ring after the
-    sequence number has promised it. A failed read reports
-    ``seq=None`` rather than a sequence number with an empty replay, which the
-    client would take for "nothing missed".
+    Reading atomically prevents a concurrent publish from trimming a promised
+    id out of the ring. On error, returns ``seq=None`` so the client resyncs
+    instead of treating an empty replay as up to date.
     """
     client = cache.get_async_client()
     if client is None:
@@ -204,15 +177,11 @@ async def read_resume_point(project_id: uuid.UUID, after_id: int | None) -> Resu
 def hello_payload(
     slug: str, *, backend: str, seq: int | None, epoch: str | None = None
 ) -> dict[str, Any]:
-    """The ``hello`` event body.
+    """Build the ``hello`` event body.
 
-    ``seq`` is the project's sequence number when the stream opened, ``epoch``
-    the identity of that sequence, and ``buffer_size`` how many events the
-    replay ring holds. A reconnecting client compares them with what it saw: a
-    gap the ring covers, in the same epoch, arrives as replay right after this
-    event, and the client still checks those ids arrive without a hole. Anything
-    else — a wider gap, a new epoch, a sequence below its cursor, ``seq`` null —
-    calls for refetching everything.
+    Clients compare ``seq``, ``epoch``, and ``buffer_size`` with their cursor.
+    A gap within ``buffer_size`` in the same epoch is replayed next; any wider
+    gap, epoch change, lower sequence, or null ``seq`` requires a full refetch.
     """
     return {
         "project_slug": slug,
@@ -227,19 +196,13 @@ def hello_payload(
 async def subscribed_messages(
     project_id: uuid.UUID,
 ) -> AsyncIterator[AsyncIterator[dict[str, Any] | None] | None]:
-    """Subscribe to a project's channel and yield its live message iterator.
+    """Subscribe to a project's Redis channel and yield its live message iterator.
 
-    The subscription is open on entry, so a caller that reads the replay inside
-    the block misses nothing published in between. Yields ``None`` when Redis is
-    off or the subscribe fails.
-
-    The iterator reads via the dedicated pub/sub client (no ``socket_timeout``)
-    and bounds each read with ``get_message(timeout=HEARTBEAT_SECONDS)``. An idle
-    poll yields ``None`` (a heartbeat tick, so the caller keeps the stream open)
-    and a published message yields its envelope. A Redis error ends the iterator
-    *cleanly* — the caller drops to degraded mode — rather than raising and
-    tearing the response down mid-flight (which the edge surfaces as
-    ``ERR_HTTP2_PROTOCOL_ERROR`` / ``ERR_QUIC_PROTOCOL_ERROR``).
+    The subscription is open on entry, so a replay read inside the block misses nothing.
+    The context value is ``None`` when Redis is off or the subscribe fails.
+    The iterator yields ``None`` after each idle timeout, as a heartbeat.
+    On ``RedisError`` it ends instead of raising, so the caller can switch to degraded
+    mode without breaking the open HTTP response.
     """
     client = cache.get_async_pubsub_client()
     if client is None:
@@ -359,15 +322,11 @@ async def sse_response_stream(
     is_disconnected: Callable[[], Awaitable[bool]] | None = None,
     max_messages: int | None = None,
 ) -> AsyncIterator[str]:
-    """Core SSE generator: hello → replay → live events interleaved with heartbeats.
+    """Yield SSE frames: hello, replay, then live events with heartbeats.
 
-    ``messages`` is an async iterator that yields envelope dicts *and* ``None``
-    heartbeat ticks (Redis, or a fake in tests); pass ``None`` for the Redis-off /
-    degraded case (heartbeat only). The iterator bounds its own reads, so we never
-    wrap ``__anext__`` in ``asyncio.wait_for`` — cancelling that on timeout would
-    finalize the async generator and kill the stream. ``max_messages`` bounds the
-    loop for tests. Never raises on a disconnected client — it returns, letting
-    ``StreamingResponse`` finish cleanly.
+    Pass ``messages=None`` for degraded heartbeat-only mode. Never wrap
+    ``__anext__`` in ``asyncio.wait_for``: cancelling on timeout finalizes the
+    async generator and kills the stream. Returns cleanly on disconnect.
     """
     yield format_sse_event({"id": 0, "type": EVENT_HELLO, "data": hello_payload})
     for envelope in replay:

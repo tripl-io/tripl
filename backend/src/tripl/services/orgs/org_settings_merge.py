@@ -1,36 +1,16 @@
-"""How an organization's own settings combine with the operator's (F20 PR9-PR11).
+"""Pure merge rules combining operator effective settings with organization overrides.
 
-Pure: no database, no ``settings`` singleton. ``app_settings_service`` reads the
-two override documents and hands this module the operator's EFFECTIVE values
-(env with the operator's overrides on top) plus the organization's decrypted
-overrides; this decides, field by field, what the organization runs with.
-
-The rules (design section 5, critique #13 and #15):
-
-* A field the organization set is the organization's.
-* A field it did not set is inherited from the operator — except inside a
-  **credential group**. An endpoint and the credential it is sent to are one
-  unit: an organization that sets ``ai_base_url`` (or ``smtp_host``) without its
-  own key must never have the operator's key sent to ITS server. So when an
-  organization sets ANY field of a group, the whole group is the organization's
-  and an unset member takes its built-in default (a secret: empty), never the
-  operator's value. A group the organization did not touch is inherited as a
-  whole, or — under ``ORG_SETTINGS_OPERATOR_FALLBACK=none`` — not at all, which
-  leaves the feature off for that organization.
-* Non-secret scalars (row limits, timeouts, prompts, the AI switch) always fall
-  back to the operator, whatever the fallback policy says — except a group's
-  switch (:data:`GROUP_SWITCHES`, the search-embeddings switch), which is off
-  while the policy withholds its group.
-* The **ceiling** fields protect worker memory and the process: an organization
-  may lower them, never raise them above the operator's effective value.
-* The **narrowing** fields are allow-lists (F20 PR11, critique #15): the
-  organization's list is intersected with the operator's, so it can drop a
-  content type the operator allows but never add one (SVG, HTML).
-* The storage group (F20 PR11) is a credential group that the fallback policy
-  never withholds: an organization without storage of its own keeps the
-  operator's (under its own ``orgs/{id}/`` key prefix), because photos off is
-  not a safe default the way "AI off" is — nothing of the operator's is sent to
-  a server the organization chose.
+- Credential groups (AI, SMTP, embeddings, storage) are atomic. Once an org sets
+  any member, its unset members take built-in defaults (empty for secrets), never
+  the operator's values: the operator's key must not reach the org's server.
+- Untouched groups inherit from the operator unless
+  ``ORG_SETTINGS_OPERATOR_FALLBACK=none`` disables them (and forces
+  :data:`GROUP_SWITCHES` off); ``STORAGE_GROUP`` always inherits under an
+  org-isolated ``orgs/{id}/`` prefix.
+- Other unset fields inherit from the operator whatever the fallback policy, except
+  that switch.
+- :data:`CEILING_FIELDS` clamp org values to the operator's effective limit.
+- :data:`NARROWING_FIELDS` intersect org allow-lists with the operator's list.
 """
 
 from __future__ import annotations
@@ -51,23 +31,18 @@ SMTP_GROUP: tuple[str, ...] = (
     "smtp_password",
     "smtp_from_address",
 )
-#: The search-embedding endpoint (F20 PR10): where indexed plan text is sent,
-#: the key it is sent with, and the provider/model that define the vector space
-#: (``embedding_service.embedding_provenance``). One unit for the same reason as
-#: the AI endpoint: an organization that points embeddings at its own server
-#: never has the operator's key sent there.
+#: Search-embedding endpoint, key, and model defining the vector space
+#: (``embedding_service.embedding_provenance``). Grouped so an org pointing
+#: embeddings at its own server never receives the operator's key.
 EMBEDDING_GROUP: tuple[str, ...] = (
     "search_embedding_provider",
     "search_embedding_model",
     "search_embedding_base_url",
     "search_embedding_api_key",
 )
-#: Where an organization's photo blobs are written (F20 PR11): the backend, the
-#: bucket, the service-account JSON that writes to it and how URLs are made.
-#: One unit: an organization naming its own bucket never has the operator's
-#: credentials (the server's credential file or its ambient identity) used on
-#: it. The server paths (``photo_local_dir``, ``gcs_photo_credentials_path``)
-#: are operator-only and not part of it (critique #12).
+#: Photo storage backend, GCS bucket, service-account JSON, and URL settings.
+#: Grouped so an org naming its own bucket never uses the operator's credentials.
+#: Server paths (``photo_local_dir``, ``gcs_photo_credentials_path``) are operator-only.
 STORAGE_GROUP: tuple[str, ...] = (
     "photo_storage_backend",
     "gcs_photo_bucket",
@@ -82,6 +57,8 @@ CREDENTIAL_GROUPS: tuple[tuple[str, ...], ...] = (
     STORAGE_GROUP,
 )
 #: Groups inherited whole whatever ``ORG_SETTINGS_OPERATOR_FALLBACK`` says.
+#: Withholding storage would leave an organization without photos. Inheriting it
+#: sends no operator credential to a server the organization chose.
 POLICY_EXEMPT_GROUPS: frozenset[tuple[str, ...]] = frozenset({STORAGE_GROUP})
 
 #: A group's on/off switch, forced off when the fallback policy withholds the
@@ -100,8 +77,7 @@ CEILING_FIELDS: tuple[str, ...] = (
     "photo_max_size_mb",
 )
 
-#: Comma-separated allow-lists: an organization's value is narrowed to the
-#: operator's (F20 PR11). Matching is case-insensitive.
+#: Comma-separated allow-lists intersected with the operator's list (case-insensitive).
 NARROWING_FIELDS: tuple[str, ...] = ("photo_allowed_mime",)
 
 #: Hosts an organization can point tripl at. An organization-set value (every
@@ -134,7 +110,7 @@ class OrgMerge:
 
 
 def split_list(value: Any) -> list[str]:
-    """``"a, B,,c"`` -> ``["a", "b", "c"]``: a comma-separated allow-list, normalised."""
+    """Normalize a comma-separated allow-list to lowercase non-empty items."""
     return [item.strip().lower() for item in str(value or "").split(",") if item.strip()]
 
 

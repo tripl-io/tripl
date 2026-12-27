@@ -1,21 +1,11 @@
-"""Typed, per-warehouse connection settings models and defaults.
+"""Typed per-warehouse connection settings models and defaults.
 
-These used to ride in an untyped ``extra_params`` dict: unvalidated, invisible
-in the UI, and silently ignored by the adapter factory for everything except
-BigQuery's ``location``. They are now a strict Pydantic model per warehouse.
+Persisted in ``data_sources.extra_params`` JSON and validated on every write
+against the model for ``db_type`` with ``extra="forbid"`` so unknown or
+inapplicable keys return 422.
 
-Storage: still the existing ``data_sources.extra_params`` JSON column (no
-migration). What changes is that its contents are validated against the model
-for the row's ``db_type`` on every write, so a setting that does not apply to
-the warehouse is REJECTED (422) instead of being silently persisted and
-dropped. ``extra="forbid"`` on every model turns an unknown key into an error
-too.
-
-Secrets: ``PostgresSettings.sslkey`` is a private key. It is a ``SecretStr``
-(so it can never be echoed by a ``model_dump``/audit payload), is stored
-Fernet-encrypted under the ``sslkey_encrypted`` storage key exactly like
-``password_encrypted``, and is never part of a response model — the response
-only carries ``sslkey_set: bool``.
+``PostgresSettings.sslkey`` is a ``SecretStr`` stored Fernet-encrypted under
+``sslkey_encrypted`` and omitted from responses (which expose ``sslkey_set``).
 """
 
 from __future__ import annotations
@@ -101,14 +91,9 @@ DEFAULT_TIMEOUT_SECONDS = 300
 # by BigQuery before it runs, so a stray cross join cannot quietly burn a budget.
 DEFAULT_BIGQUERY_MAXIMUM_BYTES_BILLED = 100 * 1024**3
 
-# How many datasets ONE BigQuery schema browse may span. Each dataset costs its own
-# billed catalog job (``INFORMATION_SCHEMA.COLUMNS`` is dataset-qualified), so the
-# browse is bounded; ``core.adapters.bigquery._schema_datasets`` enforces it by
-# truncating. The number is declared here, next to the write path that accepts the
-# allowlist, because the two were separate literals (50 here, 20 there) and a save
-# path that accepts a list the read path then silently drops is a defect
-# once filed: the operator configured 50 datasets, 30 never appeared, and
-# nothing said so.
+# Max datasets one BigQuery schema browse spans. Each dataset runs its own
+# billed INFORMATION_SCHEMA job, so this shared constant bounds both
+# ``bigquery._schema_datasets`` and the write-side allowlist validation.
 MAX_SCHEMA_DATASETS = 20
 
 # Databricks authentication: a personal access token, or a service principal's
@@ -146,14 +131,9 @@ _SEARCH_PATH_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*(\s*,\s*[A-Za-z_][A-Za-z0
 _TRINO_OBJECT_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_-]{0,127}$")
 # An S3 location for Athena query results: ``s3://bucket/prefix/``.
 _S3_URI_RE = re.compile(r"^s3://[a-z0-9][a-z0-9.\-]{1,61}[a-z0-9](/[^\s'\"\\]{0,900})?$")
-# One slot short of the browse budget, because the connection's own default dataset
-# always takes the first one (``bigquery._schema_datasets`` puts it there and never
-# lets the allowlist squeeze it out). Flat rather than conditional on "is a default
-# dataset configured": this model is validated standalone by
-# ``parse_connection_settings(db_type, raw)``, which never sees the DataSource row
-# and therefore cannot know whether ``database_name`` is set. The cost of the flat
-# rule is one wasted slot for a source with no default dataset; the benefit is a
-# bound that is one sentence long and true wherever it is quoted.
+# One slot below MAX_SCHEMA_DATASETS because the default dataset takes the
+# first slot in ``bigquery._schema_datasets``. Kept flat because standalone
+# validation does not see ``DataSource.database_name``.
 _MAX_DATASET_ALLOWLIST = MAX_SCHEMA_DATASETS - 1
 
 
@@ -242,8 +222,8 @@ class BigQuerySettings(_ConnectionSettingsBase):
     location: str | None = Field(default=None, max_length=40)
     # Cost guard: BigQuery refuses a job whose dry-run estimate exceeds this.
     maximum_bytes_billed: int | None = Field(default=None, ge=1)
-    # Datasets the schema browser may enumerate. Empty/unset = the default
-    # dataset only (today's behavior).
+    # Datasets the schema browser may enumerate besides the default one. Empty or
+    # unset means the default dataset only.
     dataset_allowlist: list[str] | None = None
 
     @field_validator("location")
@@ -269,9 +249,7 @@ class BigQuerySettings(_ConnectionSettingsBase):
             label="dataset_allowlist",
             kind="BigQuery dataset id",
             limit=_MAX_DATASET_ALLOWLIST,
-            # The reason travels with the limit: the previous message named a number
-            # (50) that the schema browser would never honour, so an operator who
-            # trimmed to exactly 50 still lost 30 datasets with no further word.
+            # Explain the cap in terms of MAX_SCHEMA_DATASETS plus the default dataset.
             too_many=(
                 f"dataset_allowlist accepts at most {_MAX_DATASET_ALLOWLIST} datasets — "
                 f"a schema browse covers {MAX_SCHEMA_DATASETS} and the connection's "

@@ -1,29 +1,14 @@
-"""Serve ``/api/v1/orgs/{org}/<rest>`` by the legacy ``/api/v1/<rest>`` routes.
+"""Rewrite ``/api/v1/orgs/{org}/<rest>`` to ``/api/v1/<rest>`` before routing.
 
-Every project-scoped route is reachable under an org-qualified URL without a
-second copy of the route table: this pure ASGI middleware rewrites the path
-before routing and leaves the org slug in ``scope["state"]`` for the auth
-dependency, which resolves and checks it (see
-:mod:`tripl.middleware.org_context`). OpenAPI and the route count are unchanged;
-the rewrite is transparent.
+Only prefixes in :data:`ORG_REWRITE_PREFIXES` are rewritten; other ``/orgs/``
+routes (such as ``settings``) pass through untouched. Leaves the org slug in
+``scope["state"]`` and fences the org contextvar per request.
 
-Only the prefixes in :data:`~tripl.middleware.org_context.ORG_REWRITE_PREFIXES`
-are rewritten. Anything else under ``/api/v1/orgs/`` — ``settings`` and any real
-``/orgs`` route added later — passes through untouched and gets the router's
-own answer.
-
-A redirect the router answers for a rewritten request (``redirect_slashes``:
-``/api/v1/orgs/acme/projects/`` -> 307) is built from the rewritten scope, so its
-``Location`` would be the legacy path and lose the org. :func:`_org_location`
-puts ``/orgs/{org}`` back, so the client stays in the organization it named.
-
-The org is deliberately NOT checked here: an unknown slug answers 404 from the
-auth dependency after authentication, so an anonymous caller gets 401 like on
-any other protected route and cannot probe which organizations exist.
-
-Registered between ``BodyLimitMiddleware`` and ``CORSMiddleware`` in
-``tripl.main`` so that BodyLimit's upload-path match and Brotli's
-``excluded_handlers`` (the SSE stream) both see the rewritten path.
+Does not validate org existence here: auth dependencies return 404 after
+authentication so unauthenticated callers get 401 and cannot probe org slugs.
+:func:`_org_location` restores ``/orgs/{org}`` in 3xx ``Location`` headers.
+Mounted outside ``BodyLimitMiddleware`` and ``BrotliMiddleware`` so both match
+the rewritten path.
 """
 
 from __future__ import annotations
@@ -53,7 +38,7 @@ _ORG_RAW_PATH = re.compile(
 
 
 def rewrite_org_path(path: str) -> tuple[str, str] | None:
-    """``(org_slug, legacy_path)`` for an org-qualified path, else ``None``."""
+    """Return ``(org_slug, rewritten_path)`` for an org-qualified path, else ``None``."""
     match = _ORG_PATH.match(path)
     if match is None:
         return None

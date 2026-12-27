@@ -1,11 +1,9 @@
-"""Who is a platform admin: the ``tripl-admin`` console script's grants.
+"""Platform-admin grants and revocations for the ``tripl-admin`` console script.
 
-The flag is the operator's: it opens Settings → Instance and, with the
-Enterprise platform console, every organization on the instance. The console
-grants and revokes it in a browser; the server's own shell does it here
-(``tripl.admin_cli``). Both refuse to revoke the last platform admin and write
-the same ``platform.admin_grant`` / ``platform.admin_revoke`` rows, which have
-no organization (platform scope).
+Platform admins access instance settings and, with the Enterprise console,
+every organization. Both the browser console and ``tripl.admin_cli`` refuse to
+revoke the last platform admin and record platform-scope
+``platform.admin_grant`` / ``platform.admin_revoke`` audit rows.
 """
 
 from __future__ import annotations
@@ -54,13 +52,10 @@ def admin_ids_for_update() -> Select[uuid.UUID]:
 def platform_audit_row(
     target: User, *, action: str, actor: User | None, payload: dict[str, object]
 ) -> AuditLog:
-    """A platform-scope audit row about ``target`` (``organization_id`` NULL).
+    """Build a platform-scope ``AuditLog`` row (NULL ``organization_id``) for ``target``.
 
-    Built here instead of through ``audit_service.record``. Used by the
-    ``tripl-admin`` shell, a sync session where ``actor`` is ``None`` because
-    the shell is not an account, and by ``admin_audit_row``, which also builds
-    the Enterprise console's grant/revoke row with the acting admin as
-    ``actor``.
+    Used by synchronous ``tripl-admin`` commands (``actor=None``) and by
+    :func:`admin_audit_row` for Enterprise console grant/revoke events.
     """
     entry = AuditLog(
         user_id=actor.id if actor else None,
@@ -95,17 +90,12 @@ def admin_audit_row(
 
 
 def set_platform_admin_sync(session: Session, email: str, *, grant: bool) -> AdminChange:
-    """Grant or revoke the flag for the ``tripl-admin`` console script. Commits.
+    """Grant or revoke ``is_platform_admin`` synchronously for ``tripl-admin``. Commits.
 
-    Keyed by email; the operator at the shell is not an account, so the audit
-    row has no user. The last platform admin cannot be revoked here either.
-
-    A grant also marks the address verified when it is not yet: the operator
-    controls the instance and vouches for the account (hosted sign-in may
-    require a verified address). The audit row says so
-    (``{"marked_verified": true}``). An account that is already a platform
-    admin but unverified is only marked verified: no grant row, since nothing
-    was granted.
+    Locks admin rows via :func:`admin_ids_for_update` so concurrent revokes
+    cannot remove the last admin. A grant also marks an unverified email verified,
+    because the operator vouches for it, and the audit row says so. An account that is
+    already an admin is only marked verified, without an audit row.
     """
     target: User | None = session.scalar(select(User).where(User.email == email))
     if target is None:

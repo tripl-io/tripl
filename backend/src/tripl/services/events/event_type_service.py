@@ -95,12 +95,10 @@ async def read_event_type(
 async def attach_event_name_formats(
     session: AsyncSession, *, project_id: uuid.UUID, event_types: list[EventType]
 ) -> None:
-    """Set ``event_name_format`` on each ORM row the way ``event.warnings`` is set.
+    """Attach ``event_name_format`` on each ORM row from governing scan configs.
 
-    The rule is resolved server-side — through the type's main counterpart for a
-    branch copy — so every client reads ONE answer instead of re-deriving it
-    from the scan config list, which is how the authoring form silently lost
-    the rule on branches.
+    Resolves the rule through the main counterpart for branch copies so every
+    caller sees one server-side answer.
     """
     if not event_types:
         return
@@ -194,20 +192,11 @@ async def delete_event_type(
     et = await get_event_type(session, slug, event_type_id, branch_id)
     project_id = et.project_id
     resolved_branch_id = et.branch_id
-    # Refused rather than repaired: the FK is ON DELETE SET NULL, so this delete
-    # would succeed and leave every scan that named the type bound to nothing —
-    # a scan that still lists and still runs and collects no events at all.
-    # ScanConfig has no disabled flag to set the way
-    # ``delete_scan_config`` disables its rules, and only the operator knows
-    # whether the scan should be rebound, made grouped, or deleted.
-    #
-    # In practice this fires on a MAIN type, because the scan settings form only
-    # offers main's types — but that is a fact about the form, not an invariant:
-    # ``scan_configs.event_type_id`` is a plain FK with no branch or project
-    # term, so a config pointed at a branch copy's id refuses that copy's delete
-    # too. Correctly, for the same reason: the binding would be emptied either
-    # way. Scoped to THIS project (see the helper's docstring) so the 409 can
-    # never name a scan the reader cannot see, let alone edit.
+    # Refuse deletion while any scan binds this type: the FK is ON DELETE SET NULL,
+    # so allowing it would leave those scans running unbound and collecting nothing.
+    # ScanConfig has no disabled flag, so the operator must rebind or delete them.
+    # Checked for any branch copy id too, and scoped to ``project_id`` so the 409
+    # never names a scan outside this project.
     binding = await scan_configs_binding_event_types(
         session, project_id=project_id, event_type_ids=[et.id]
     )

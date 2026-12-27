@@ -1,25 +1,12 @@
-"""What an extension's plan policies are asked, and what they answer.
+"""Data contract for extension plan policies (``Extension.plan_policy_violations``).
 
-The core has its own per-project gates (minimum approvals, self-approval,
-event-type owners, reviewers). An extension may add rules of its own through
-:meth:`tripl.extensions.Extension.plan_policy_violations`, which the core asks
-at three points, each a :data:`PolicyPhase`:
+Core invokes extension policies at three :data:`PolicyPhase` points:
+- ``validate``: ``POST /projects/{slug}/plan/validate`` (violations missing ``item_ref`` drop).
+- ``merge``: branch merge after core gates, given merge-base and branch snapshots
+  (``plan_revision_service.build_plan_snapshot``); blocking violations return 409.
+- ``direct_edit``: writes to main (no ``?branch=``); blocking violations return 409.
 
-* ``validate`` — ``POST /projects/{slug}/plan/validate``, the route ``tripl
-  check`` and CI call. The context carries the batch's calls; every violation
-  names the call it is about by ``item_ref`` and is reported as a
-  ``policy_violation`` finding on that call. One that names no call is dropped.
-* ``merge`` — a branch merge, after the core's own gates passed. The context
-  carries the branch's merge base and its current plan as plan snapshots
-  (``plan_revision_service.build_plan_snapshot``) and who approved the
-  branch's current content. A blocking violation refuses the merge with 409
-  ``policy_violations``.
-* ``direct_edit`` — a write to the main plan (a plan write route called
-  without ``?branch=``). A blocking violation refuses the write with 409
-  ``policy_violations``; writes to a branch are never asked about.
-
-Plain data only, so a policy is testable without a database and the core never
-imports an extension's types.
+Plain data only so core never imports extension types.
 """
 
 from __future__ import annotations
@@ -35,12 +22,11 @@ PolicySeverity = Literal["error", "warning"]
 
 @dataclass(frozen=True)
 class PolicyViolation:
-    """One rule broken. ``error`` blocks; ``warning`` is only reported.
+    """One broken policy rule. ``error`` blocks a merge or main write; ``warning`` never does.
 
-    ``rule`` is a stable machine name (``naming.event``, say) and ``message``
-    the sentence a person reads. ``approver_ids`` lists the users whose
-    approval of the branch would clear the violation, when it is the kind an
-    approval clears; the core only passes it on.
+    ``rule`` is a stable machine key and ``message`` is user-facing text. ``approver_ids`` lists
+    users whose branch approval would clear the violation. The core only passes it on: the policy
+    must check ``PlanPolicyContext.approver_ids`` itself and stop returning the violation.
     """
 
     rule: str
@@ -70,14 +56,11 @@ class PolicyViolation:
 
 @dataclass(frozen=True)
 class PolicyCall:
-    """One call of a ``validate`` batch, as the plan resolved it.
+    """One call in a ``validate`` batch after plan resolution.
 
-    ``event_type`` is the plan's event type name when the call resolved to one,
-    else what the call sent. ``name`` is the call's own name or identity, with
-    ``${...}`` holes for parts only known at runtime. ``field_names`` are the
-    keys the call sends, its ``fields`` and its ``properties`` together.
-    ``complete`` is true when the call is a whole captured payload, so a key it
-    lacks is really absent.
+    ``event_type`` is the resolved plan name or the raw input. ``name`` may hold
+    ``${...}`` runtime holes. ``field_names`` combines fields and properties;
+    ``complete`` is true for a whole captured payload where absence is real.
     """
 
     ref: str
@@ -91,12 +74,10 @@ class PolicyCall:
 
 @dataclass(frozen=True)
 class PlanPolicyContext:
-    """Where the question is asked. Fields a phase does not fill stay empty.
+    """Policy evaluation context; fields unused by a phase stay empty.
 
-    ``branch_id`` is ``None`` for main. ``actor_id`` is the user asking (the
-    merger, the editor, the caller of ``validate``). For ``merge``,
-    ``author_id`` is who opened the branch and ``approver_ids`` who approved its
-    current content (approvals of earlier content do not count).
+    ``branch_id`` is ``None`` on main. For ``merge``, ``approver_ids`` contains
+    only approvals of the branch's current content, not earlier revisions.
     """
 
     phase: PolicyPhase

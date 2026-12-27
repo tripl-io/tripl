@@ -12,19 +12,11 @@ from tripl.models.domain_enums import AnomalyDryRunStatus
 
 
 class AnomalySettingsDryRunJob(UUIDMixin, TimestampMixin, Base):
-    """A "what would these detector settings change?" pass (tripl-1m41).
+    """Dry-run job comparing saved vs draft detector settings over ``weeks``.
 
-    Scores the last ``weeks`` once, as of now, under the project's saved settings
-    and again under a draft, and keeps the signals that differ. It writes nothing
-    to the detection tables and sends nothing: the row is the whole answer.
-
-    Both settings sets are snapshotted here, so the result stays reproducible and
-    ``stale`` can tell when the saved settings or the per-scope overrides moved
-    afterwards. The draft is never saved.
-
-    ``status`` is a plain string column holding an :class:`AnomalyDryRunStatus`
-    value; a native database enum would need a baseline-schema entry for a table
-    this small and short-lived.
+    The run writes no detection rows and sends no alerts. The row snapshots both sets
+    and hashes the overrides, so a later change to saved settings or overrides marks it
+    stale. ``status`` is an ``AnomalyDryRunStatus`` string, not a native enum.
     """
 
     __tablename__ = "anomaly_settings_dry_run_jobs"
@@ -42,7 +34,7 @@ class AnomalySettingsDryRunJob(UUIDMixin, TimestampMixin, Base):
     window_start: Mapped[datetime]
     window_end: Mapped[datetime]
 
-    # The v1 knobs in force on each side, and a hash of the stored per-scope
+    # The detector settings in force on each side, and a hash of the stored per-scope
     # overrides at the time of the request.
     saved_settings: Mapped[dict[str, object]] = mapped_column(sa.JSON, default=dict)
     draft_settings: Mapped[dict[str, object]] = mapped_column(sa.JSON, default=dict)

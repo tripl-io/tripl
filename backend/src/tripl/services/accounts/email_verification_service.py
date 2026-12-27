@@ -1,37 +1,14 @@
-"""Email verification (F20 hosted sign-up, GH #273).
+"""Email verification and proof-of-ownership rules.
 
-An account proves it owns its address by opening a single-use, expiring link
-(:func:`issue_token` / :func:`confirm`) while signed in as that account, or by
-a confirmed password reset: a mailed link reached the address, a link an
-organization owner or admin hands over is only issued to an account already
-verified, and one printed by ``tripl-admin password-reset-link`` is the server
-operator vouching for the address (``password_reset_links``). A
-self-hosted instance records every new account as verified at creation: it
-enforces nothing, and may have no SMTP to verify with. Every path goes through
-:func:`mark_verified`.
+``users.email_verified_at`` is enforced only when ``DEPLOYMENT_MODE=hosted``
+(:func:`verification_required`), blocking unverified sessions outside
+``/api/v1/auth/*``; self-hosted accounts start verified.
 
-Being verified is not the same as having PROVEN the address
-(``users.email_proven_at``): a self-hosted sign-up, an invitation redeemed into
-a new account and a reset link an owner or admin handed over are verified
-without proof. Proof is a provider-verified sign-in, a confirmed verification
-link, or a confirmed reset link that was mailed (or printed by ``tripl-admin``).
-Self-hosted, an account never proven is taken over clean by the first
-provider-verified sign-in for its address (``oidc.accounts.is_unproven``).
-
-``users.email_verified_at`` is stored in both deployment modes but ENFORCED only
-when ``DEPLOYMENT_MODE=hosted`` (:func:`verification_required`): there a
-session whose address is unverified is refused everywhere except
-``/api/v1/auth/*`` (``api.deps.get_current_user``). Self-hosted instances keep
-working exactly as before.
-
-On a hosted instance, the address owner's own proof is what grants
-``is_platform_admin`` to an address listed in ``PLATFORM_ADMIN_EMAILS``
-(:func:`grant_listed_platform_admin`): a verification link confirmed from a
-session of the same account (:func:`confirm`), or a sign-in through an identity
-provider that vouches for the address (``instance_login.sign_in_verified``).
-Sign-up, invitation redemption and password reset never do. A reset link or an
-invitation link can reach someone other than the address owner (an inviter
-receives the raw invitation link), so neither is trusted with that grant.
+``users.email_proven_at`` records that someone showed they read the address: a
+verification link, a provider sign-in, or a mailed or ``tripl-admin`` reset link.
+Self-hosted, the first provider sign-in for an address never proven takes the
+account over, unless it is a platform admin (``oidc.accounts.is_unproven``).
+Hosted, that check reads ``email_verified_at`` instead.
 """
 
 from __future__ import annotations
@@ -83,18 +60,11 @@ def build_verification_link(app_base_url: str, raw_token: str) -> str:
 
 
 def mark_verified(user: User, *, now: datetime | None = None, proven: bool = True) -> bool:
-    """Record that ``user`` owns their address, if not already recorded. No flush.
+    """Mark ``user`` verified (and proven when ``proven=True``) without flushing.
 
-    ``proven`` also records that someone showed they read the address
-    (``users.email_proven_at``). Pass ``proven=False`` where the address is
-    only taken on trust: a self-hosted sign-up, an invitation redeemed into a
-    new account (the inviter holds the link), or a reset link an owner or admin
-    handed over. An address never proven is taken over by the first
-    provider-verified sign-in for it (``oidc.accounts.is_unproven``).
-
-    Grants nothing else: ``PLATFORM_ADMIN_EMAILS`` is honoured only where the
-    address owner proved the address (see :func:`grant_listed_platform_admin`).
-    Returns whether the account changed from unverified to verified.
+    Pass ``proven=False`` when ownership was not proved (self-hosted sign-up,
+    invitation, or hand-delivered reset) so provider sign-in can reclaim it.
+    Never grants platform admin. Returns whether ``email_verified_at`` changed.
     """
     at = now or datetime.now(UTC)
     if proven and user.email_proven_at is None:
@@ -106,13 +76,12 @@ def mark_verified(user: User, *, now: datetime | None = None, proven: bool = Tru
 
 
 def grant_listed_platform_admin(user: User) -> bool:
-    """On a hosted instance, make ``user`` a platform admin if its address is listed.
+    """Grant ``is_platform_admin`` in hosted mode if ``user.email`` is configured.
 
-    Called only where the address owner proved the address: from
-    :func:`confirm`, once a verification link was redeemed from a session of
-    this very account, and from ``instance_login.sign_in_verified``, once an
-    identity provider vouched for it (``email_verified``). Never from sign-up,
-    invitation redemption or password reset. Returns whether the flag changed.
+    Call only after the owner proves the address (:func:`confirm` or
+    ``instance_login.sign_in_verified``). Never call it from sign-up, invitation
+    redemption or password reset: someone else can type the address or hold the link
+    (an inviter receives the raw invitation link). Returns whether the flag changed.
     """
     if not verification_required() or user.is_platform_admin:
         return False
@@ -161,16 +130,12 @@ async def confirm(
     session_user: User,
     session_token_hash: str,
 ) -> User:
-    """Consume a verification token for the signed-in ``session_user``. Commits.
+    """Consume a verification token for ``session_user`` and commit.
 
-    Unknown, expired and already-used tokens are the same 400, and so is a
-    token of ANOTHER account — which is left unconsumed, so its owner can
-    still use it. On success the user is marked verified, a listed
-    ``PLATFORM_ADMIN_EMAILS`` address becomes a platform admin (hosted), the
-    token is marked used, every other token of the user is dropped, and every
-    other session of the user is signed out (the one identified by
-    ``session_token_hash`` stays): the address owner has now proved control,
-    so whoever else signed in with that address before is dropped.
+    Unknown, expired, used, or foreign tokens raise the same 400. A foreign token
+    stays usable for its owner. On success, marks verified, grants hosted
+    ``PLATFORM_ADMIN_EMAILS`` and drops sibling tokens. Every other session is signed
+    out, because someone else may have signed in before the owner proved the address.
     """
     invalid = HTTPException(
         status_code=status.HTTP_400_BAD_REQUEST, detail=INVALID_VERIFICATION_MESSAGE

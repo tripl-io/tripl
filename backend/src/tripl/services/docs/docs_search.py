@@ -1,15 +1,9 @@
-"""Search over the docs catalog (F22, GH #299).
+"""Search over docs catalog notes via the project's hybrid search index.
 
-No ranking of its own: notes are ``doc`` documents in the project's hybrid
-search index (``services/search/search_doc_documents.py``), so this asks
-``search_service.search_project`` for that one kind on the MAIN branch and maps
-the hits back to notes. A hit whose note has gone since the index was built is
-dropped rather than served.
-
-Notes hidden from the caller (F24) are filtered out INSIDE the ranking query
-(``search_project(viewer=...)``), before the candidate window and the page cut,
-so neither the hits nor ``total``/``truncated`` betray them. A ``scope`` filter
-excludes the other scope's notes there too.
+Queries ``search_service.search_project`` for ``entity_types=["doc"]`` on the
+main branch (``services/search/search_doc_documents.py``) and drops stale hits
+whose note was deleted. Hidden notes and excluded scopes are filtered inside
+the ranking query so totals and truncation never leak hidden documents.
 """
 
 from __future__ import annotations

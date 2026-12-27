@@ -41,7 +41,7 @@ async def get_project_anomaly_settings(
 
 @router.get("/holiday-countries", response_model=list[str])
 async def list_holiday_countries(slug: str) -> list[str]:
-    """ISO 3166-1 alpha-2 codes ``holiday_country`` accepts (F18)."""
+    """List ISO 3166-1 alpha-2 country codes accepted by ``holiday_country``."""
     return list(supported_countries())
 
 
@@ -104,12 +104,12 @@ async def start_anomaly_settings_dry_run(
     current_user: EditorUserDep,
     audit: AuditDep,
 ) -> AnomalySettingsDryRunJobResponse:
-    """Score the last 1, 2 or 4 weeks under the saved and a draft setting; saves nothing.
+    """Queue an anomaly-settings dry run over 1, 2, or 4 weeks without saving (202).
 
-    202 and the job to poll. 422 when detection is off, the project has no scan
-    with an interval, the draft equals the saved settings (with overrides
-    applied) or a real save would refuse it. 409, with the running job's id in
-    ``detail.job_id``, while the project already has a preview pending or running.
+    Requires editor access. Returns 422 if detection is off, no scan has an
+    interval, the draft is invalid, or the draft equals the saved settings and
+    ``ignore_overrides`` is false. Returns 409, with the job's id in
+    ``detail.job_id``, while this project has a dry run pending or running.
     """
     job = await anomaly_settings_dry_run_service.start_dry_run(
         session, slug, data, requested_by=current_user.id

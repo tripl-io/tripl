@@ -1,39 +1,16 @@
-"""Outbound HTTPS to an address an organization typed (F20: SSO, audit webhook).
+"""Hardened outbound HTTPS for tenant-supplied URLs (SSO, LLM, embeddings, webhooks).
 
-Alert channels and issue trackers (``outbound.http``) send through
-:func:`send_pinned` when outbound hosts must be public, and keep their own
-redirect-following urllib opener otherwise. ``llm_service`` and
-``embedding_service`` choose with ``pinned``: an organization's own endpoint is
-always pinned, whatever the deployment; the operator's never is.
-
-The rules every such request shares, in one place:
-
-* when outbound hosts must be public (``Settings.public_hosts_only``:
-  ``OUTBOUND_PUBLIC_HOSTS_ONLY``, always on a hosted instance) the host must
-  be public (``reject_private_host``) and it is re-resolved right before
-  EVERY request, so a name that pointed somewhere public when it was saved
-  and at a private address now is refused.
-  The connection then goes to the very address that was vetted (the TLS name
-  and ``Host`` stay the hostname), so a short-TTL name cannot answer publicly
-  for the check and privately for the connection (DNS rebinding);
-* redirects are never followed: ``http.client`` does not follow them, and the
-  self-hosted path uses a no-redirect opener, so a 3xx comes back as a
-  response the caller refuses;
-* a per-operation ``timeout`` AND a wall-clock ``deadline`` for the whole
-  request: the name lookup, the connect, the TLS handshake, the status line,
-  the headers and the body read all fit in it. A peer that drips one byte
-  every few seconds keeps each socket operation under the timeout, so the
-  deadline is enforced by a watchdog that shuts the socket down when it
-  passes (:class:`_Watchdog`); the call then raises ``TimeoutError``;
-* a cap on how much of the response is read; ``max_response_bytes=0`` reads
-  none of it (the audit webhook only needs the status).
-
-Without that setting there is no private-host rule (an operator may point at an
-internal host on purpose) and keep their proxy settings (urllib).
-
-Blocking: call through ``asyncio.to_thread`` from async code. Callers keep
-their own seam over :func:`send` for tests (``idp_http._send``,
-``audit_webhook_delivery._send``).
+Rules:
+- Public-host pinning applies when ``pinned`` is true, or when it is ``None`` and
+  ``Settings.public_hosts_only`` is on. It resolves DNS per request, rejects private IPs and
+  connects to the vetted IP with SNI/``Host`` on the hostname, which stops DNS rebinding.
+- Unpinned requests may reach a private host and use the operator's proxy settings, on purpose.
+- No redirects: 3xx responses return to the caller instead of being followed.
+- Total wall-clock ``deadline``: :class:`_Watchdog` shuts the socket down once connected, so it
+  covers TLS, headers and body. Pinned requests also bound the DNS lookup. An unpinned lookup
+  cannot be interrupted, so its overrun is noticed only after connect.
+- Bounded body read: reads up to ``max_response_bytes + 1`` bytes (0 reads none).
+Blocking: call via ``asyncio.to_thread`` from async code.
 """
 
 from __future__ import annotations
@@ -63,12 +40,10 @@ _RESOLVER = concurrent.futures.ThreadPoolExecutor(max_workers=8, thread_name_pre
 
 
 class RefuseRedirects(urllib.request.HTTPRedirectHandler):
-    """Never follow a redirect: the 3xx surfaces as an ``HTTPError``.
+    """Refuse all redirects so 3xx responses surface as ``HTTPError``.
 
-    urllib's default handler turns a 301/302/303 answer to a POST into a GET to
-    any host, carrying the ``Authorization`` header along, so a public address
-    answering ``302 -> 169.254.169.254`` would reach the internal network past a
-    check of the configured host.
+    Prevents urllib from following a 3xx to an internal IP or forwarding
+    ``Authorization`` headers past the initial host check.
     """
 
     def redirect_request(
@@ -84,7 +59,7 @@ class RefuseRedirects(urllib.request.HTTPRedirectHandler):
 
 
 class PrivateHostError(ValueError):
-    """The host is, or resolves to, a private or internal address (hosted)."""
+    """The host is, or resolves to, a private or internal address."""
 
 
 @dataclass(frozen=True)
@@ -107,12 +82,10 @@ class Deadline:
 
 
 class _Watchdog:
-    """Shuts a connection's socket down when the deadline passes.
+    """Shut down a connection's socket when ``deadline`` expires.
 
-    It watches a DUPLICATE of the TCP socket's descriptor, taken right after
-    the connect: ``shutdown`` acts on the connection, not the descriptor, so
-    it also ends a TLS handshake or a read blocked on the wrapped socket, and
-    the duplicate is never reused for something else while it is watched.
+    Duplicates the TCP socket after connect so ``shutdown`` interrupts blocked
+    TLS handshakes or reads without risking descriptor reuse.
     """
 
     def __init__(self, deadline: Deadline) -> None:
@@ -270,7 +243,7 @@ def send_pinned(
     max_response_bytes: int,
     deadline: float | None = None,
 ) -> HttpResponse:
-    """A hosted instance's request: resolved once, vetted, connected to that address.
+    """Resolve the host once, vet it, and send the request to the vetted address.
 
     At most ``max_response_bytes + 1`` bytes of the body are read, so the
     caller can tell "too much" from "exactly the cap". ``deadline`` (seconds,
@@ -335,14 +308,12 @@ def send(
     deadline: float | None = None,
     pinned: bool | None = None,
 ) -> HttpResponse:
-    """:func:`send_pinned` when ``pinned``, else a no-redirect urllib opener.
+    """Send via :func:`send_pinned` when pinned, else a no-redirect urllib opener.
 
-    ``None`` pins when outbound hosts must be public
-    (``Settings.public_hosts_only``).
-    A non-2xx answer (a 3xx included) is returned, not raised. Network
-    failures raise ``OSError``; a request past ``deadline`` (seconds, default
-    ``timeout``) ``TimeoutError``; a private host (pinned)
-    :class:`PrivateHostError`.
+    ``pinned=None`` follows ``Settings.public_hosts_only``. Non-2xx responses
+    (including 3xx) are returned. Network errors raise ``OSError``. A ``deadline`` that
+    expires once connected raises ``TimeoutError``. A private host raises
+    :class:`PrivateHostError` only when pinned.
     """
     if settings.public_hosts_only if pinned is None else pinned:
         return send_pinned(
@@ -385,12 +356,11 @@ def send(
 
 
 def check_https_url(url: str, *, field: str, deadline: Deadline | None = None) -> str:
-    """``https`` with a host (public, on a hosted instance); the hostname.
+    """Validate an ``https`` URL and return its hostname.
 
-    Raises ``ValueError`` for a URL that is not https, and
-    :class:`PrivateHostError` for a private host when hosted. Blocking (DNS)
-    on a hosted instance; with a ``deadline`` the lookup is abandoned
-    (``TimeoutError``) once it is spent.
+    Raises ``ValueError`` for non-https URLs. When ``Settings.public_hosts_only`` is on,
+    raises :class:`PrivateHostError` for private hosts and ``TimeoutError`` if DNS
+    exceeds ``deadline``.
     """
     parsed = urlparse(url)
     if parsed.scheme != "https" or not parsed.hostname:

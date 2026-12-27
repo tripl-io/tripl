@@ -1,22 +1,12 @@
-"""Small Trino SQL building blocks shared by the Trino and Athena adapters and their tests.
+"""Driver-free Trino SQL helpers shared by Trino and Athena adapters.
 
-Kept apart from ``trino.py`` so that nothing here imports a driver: the
-``trino`` client and ``pyathena`` are imported lazily (:func:`import_trino`,
-``athena_sql.import_driver``), the way the registry imports every adapter, so a
-process that never builds one never loads them.
+Loads ``trino.dbapi`` lazily via :func:`import_trino`.
 
-**Values are rendered as quoted literals, never bound.** That is a decision,
-not an omission. Trino's client does take ``?`` parameters, but it binds them by
-rendering each value as a quoted literal into an ``EXECUTE ... USING`` clause
-(``trino.dbapi.Cursor._format_prepared_param``: ``"'%s'" % value.replace("'",
-"''")``), which is exactly :func:`quote_literal` below with an extra round trip
-and positional markers that must be consumed in the order they appear, while
-the generated SQL reuses one expression in several places. Athena's
-``ExecutionParameters`` likewise take each value as SQL literal TEXT, quotes
-included. So both engines end at the same literal, and rendering it here keeps
-one spelling for both. The rendering is complete for Trino SQL: a string
-literal has no escape sequences at all, a backslash is data, and a single quote
-is written twice — there is nothing else a value could use to leave the literal.
+Values are rendered as quoted literals (:func:`quote_literal`) instead of bound
+parameters: Trino's DB-API client formats ``?`` parameters as ``'...'`` literals
+into ``EXECUTE ... USING`` (requiring positional ordering and an extra round
+trip), and Athena's ``ExecutionParameters`` also take literal SQL text. Trino
+string literals have no escape sequences, so doubling ``'`` is complete.
 """
 
 from __future__ import annotations

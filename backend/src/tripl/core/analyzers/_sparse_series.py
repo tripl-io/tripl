@@ -1,41 +1,14 @@
-"""Recognising a sparse, bursty count series from its own history.
+"""Identify sparse, bursty count series from prior history and bound normal idle runs/bursts.
 
-Some events are emitted by a handful of devices at a time, each of which sends
-a burst of rows within seconds (a slider that reports every value it passes
-through, say). Bucketed by the hour, such a series is either empty or a burst of
-hundreds, and which one an hour gets is close to a coin toss: it has nothing to
-do with the hour of the day or of the week. The phase baseline cannot model
-that. Its median of a few same-phase factors lands on a burst, so an ordinary
-empty hour reads as "0 vs 520, down 100%" and an ordinary burst as a spike, every
-day.
+A series is sparse only when:
+- Both halves of its history open empty runs at normally-busy phases (runs, not
+  buckets, so one past outage counts once, and quiet nights/weekends are excluded).
+- Enough non-empty busy buckets fall below ``_LOW_RATIO`` of their phase median
+  (excludes dense series with occasional dropouts).
 
-This module decides, from the history before the bucket being judged, whether a
-series behaves like that, and what is ordinary for it:
-
-* A series is SPARSE when it keeps coming up empty at phases that are normally
-  busy, in the older half of its history and in the newer half alike, AND its
-  non-empty buckets are themselves widely spread (a fair share of them sit under
-  half of their phase's typical value). Empty stretches are counted as runs, not
-  buckets, so one long outage in the past counts once, and a phase that is
-  quiet every night or every weekend is not "normally busy" and does not count
-  at all. The spread test keeps out a dense series that merely drops out for an
-  hour now and then: its non-empty buckets all sit close to their phase's
-  typical value, so a fall to half of it is still news there.
-* A bucket below what the series usually sends when it sends anything at all
-  (the low end of its past non-empty buckets) counts as EMPTY. A series that
-  stops bursting and keeps sending a row or two an hour is as good as silent,
-  and is judged by the same empty-run rule as one that sends nothing.
-* For a sparse series, a run of empty buckets is ordinary while it is no longer
-  (in normally-busy buckets) than the empty runs the series has had before, and
-  a burst is ordinary while it is no larger than the bursts it has produced
-  before. Both limits are a high percentile rather than the maximum, so one past
-  incident cannot raise them on its own.
-
-It is deliberately conservative. A dense series never qualifies, because its
-non-empty buckets are not spread out like bursts; a series that only recently
-started coming up empty (a real outage, or one that is still in its first few
-buckets) does not qualify either, because the older half of its history has to
-show the same behaviour.
+Buckets below ``near_empty_below`` count as empty. Normal idle-run length and
+burst size are the ``_USUAL_PERCENTILE`` of past values.
+A dense series or a brand-new outage does not qualify.
 """
 
 from __future__ import annotations
@@ -51,43 +24,34 @@ from statistics import median
 SPARSE_LOW = "sparse_low"
 USUAL_BURST = "usual_burst"
 
-# A series is sparse when, in each half of its history, at least this share of
-# its normally-busy buckets opened an empty run: on an hourly series with about
-# twenty busy hours a day, an empty run every day and a half or so. A dense
-# series is never empty at its busy phases, so it would need a separate outage
-# that often, in both halves, to qualify. Simulated 0-or-burst series of a few
-# devices an hour sit at 0.05-0.13; one averaging eight devices an hour, which
-# is empty in 4% of its hours, sits right at this line.
+# Minimum empty-run start rate per busy bucket in each half of history. Lowering
+# risks classifying dense series with occasional dropouts as sparse; raising
+# misses bursty series empty in ~4% of busy hours.
 _MIN_EMPTY_RUN_RATE = 0.03
-# ...and when each half has at least this many such runs, so that two or three
-# unlucky buckets in a short history do not make a series sparse.
+# Minimum empty runs in each half so a few unlucky buckets in short history do
+# not mark a series sparse.
 _MIN_EMPTY_RUNS_PER_HALF = 3
-# ...and when at least this share of its non-empty buckets at busy phases sit
-# under ``_LOW_RATIO`` of their phase's typical value. Simulated 0-or-burst
-# series sit at 0.12-0.19; a dense series, even one that drops out for an hour
-# every day, sits at 0.00, because its non-empty values stay within a few
-# percent of the phase's typical value.
+# Minimum share of non-empty busy buckets below ``_LOW_RATIO`` of phase median.
+# Dense series with brief dropouts sit near 0; bursty series sit well above 0.08.
 _MIN_LOW_SHARE = 0.08
 _LOW_RATIO = 0.5
-# A bucket under this percentile of the series' past non-empty buckets at busy
-# phases counts as empty: on the simulated bursty series, a bucket of under
-# 30-50 rows where a single device's burst is usually around 85.
+# Percentile of past non-empty busy buckets below which a bucket counts as empty
+# (treats trickle traffic far below a single device burst as idle).
 _NEAR_EMPTY_PERCENTILE = 0.05
-# Percentile of the past empty-run lengths and burst sizes that still counts as
-# "usual". Below 1.0 so that a single past incident (a real outage, a one-off
-# flood of rows) does not widen what is ordinary for the weeks it stays in the
-# history.
+# Percentile of past empty-run lengths and burst sizes that still counts as usual.
+# From 100 values up it leaves out the largest, so one huge bucket does not raise
+# the burst limit. With fewer values it is the maximum: one past outage then
+# raises the usual empty-run length while it stays in the history.
 _USUAL_PERCENTILE = 0.99
 
 
 @dataclass(frozen=True)
 class SparseProfile:
-    """What is ordinary for a series that the history says is sparse.
+    """Normal bounds for a sparse series.
 
-    ``busy_phases`` are the phases (positions in ``period``) whose typical value
-    reaches the busy floor. A bucket below ``near_empty_below`` counts as empty.
-    ``longest_usual_empty_run`` counts busy buckets only: an empty night is not
-    part of how long the series was unexpectedly empty.
+    ``busy_phases`` are phases whose median reaches the busy floor. Counts under
+    ``near_empty_below`` count as empty. ``longest_usual_empty_run`` counts busy
+    buckets only (excluding quiet nights).
     """
 
     period: int
@@ -117,11 +81,10 @@ def _empty_runs(
     busy: frozenset[int],
     near_empty_below: float,
 ) -> list[tuple[int, int]]:
-    """Runs of empty buckets (below ``near_empty_below``) before ``cut`` that reach a busy phase.
+    """Return runs of empty buckets (``< near_empty_below``) before ``cut`` hitting a busy phase.
 
-    Each run is ``(index of its first busy bucket, number of busy buckets)``.
-    Runs are contiguous in the analysed series, as in the outage collapse: a
-    bucket the scan never covered is absent and does not split a run.
+    Each tuple is ``(first_busy_index, busy_bucket_count)``. Runs are contiguous
+    in the analyzed series so uncovered absent buckets do not split a run.
     """
     runs: list[tuple[int, int]] = []
     index = 0
@@ -150,11 +113,10 @@ def sparse_profile(
     period: int,
     busy_floor: float,
 ) -> SparseProfile | None:
-    """The sparse profile of ``counts[:cut]``, or ``None`` when it is not sparse.
+    """Return the :class:`SparseProfile` of ``counts[:cut]``, or ``None`` if not sparse.
 
-    ``period`` is the phase period the detector itself uses at ``cut`` and
-    ``busy_floor`` the volume a phase's median must reach to count as normally
-    busy (the detector's ``min_expected_count``, at least 1).
+    ``period`` is the detector's phase period at ``cut`` and ``busy_floor`` is
+    the median volume required for a phase to count as normally busy.
     """
     if cut <= 0:
         return None

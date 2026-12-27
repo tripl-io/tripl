@@ -1,8 +1,7 @@
-"""Built-in project templates (F21, GH #274).
+"""Built-in project templates.
 
-Its own prefix, not ``/projects/templates``: that path would collide with
-``GET /projects/{slug}`` for a project slugged ``templates``. Authenticated but
-not project-scoped; the membership gate lets slug-less routes through.
+Mounted at ``/project-templates`` (not ``/projects/templates``) to avoid
+colliding with ``GET /projects/{slug}``. Authenticated and not project-scoped.
 """
 
 from fastapi import APIRouter

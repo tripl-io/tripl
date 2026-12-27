@@ -1,17 +1,9 @@
-"""Naming rules as slot parsers (GH #265, F12).
+"""Compile ``event_name_format`` naming rules into slot-splitting parsers.
 
-A scan's ``event_name_format`` (``{category}:{action}:{label}``,
-``{screen}_{element}_tap``, ``{a} - {b}``) spells event names from warehouse
-values. To compare two names under one rule VALUE BY VALUE, a name has to be
-split back into those values. The rule itself says how: every non-empty
-literal between two placeholders is a separator, whatever it is — ``:``,
-``_``, ``-``, a space or a longer string — and matching the whole format as a
-regular expression with one non-greedy group per placeholder recovers the
-slots. A value that contains the separator itself lands in the LAST slot
-(non-greedy groups before it stop at the first separator), which is at least
-the same for every name of the rule.
-
-Pure: no database, no network.
+Treats every literal between placeholders as a separator and matches the format
+with non-greedy capture groups to recover per-slot values. If a value contains
+the separator that follows its slot, the group stops at the first one and the
+extra text lands in a later slot. Pure: no database or network access.
 """
 
 from __future__ import annotations
@@ -44,12 +36,10 @@ class NameRule:
         return tuple(text for is_slot, text in self.parts if is_slot)
 
     def split(self, name: str) -> tuple[str, ...] | None:
-        """The slot values of ``name``, or None when it does not follow the rule.
+        """Return the slot values of ``name``, or ``None`` if it does not match.
 
-        The lazy slot groups backtrack polynomially on a name in which the
-        separators recur (``{a}_{b}_{c}_tap`` against a long run of ``x_``), and
-        names come from warehouse data; a name that cannot be split in time is
-        treated as not following the rule.
+        Runs under ``safe_regex.fullmatch`` so polynomial backtracking on
+        repeated separators times out cleanly and returns ``None``.
         """
         try:
             match = safe_regex.fullmatch(self.pattern, name or "")

@@ -13,17 +13,11 @@ PLANNED_EVENT_SOURCE_HOLIDAY = "holiday"
 
 
 class PlannedEvent(UUIDMixin, TimestampMixin, Base):
-    """A window in which the project expects its numbers to move (F18, #271).
+    """Time window ``[starts_at, ends_at)`` in which metric movement is expected.
 
-    A campaign, a sale, a holiday. An anomaly whose bucket falls inside
-    ``[starts_at, ends_at)`` and whose direction matches is still detected,
-    stored and drawn, but carries this event in ``MetricAnomaly.planned_event_id``
-    and raises no alert, notification or open signal. ``direction`` NULL expects
-    either way; ``spike`` or ``drop`` expects only that one, so a sale that
-    brings a drop is still news.
-
-    The scope works like a chart annotation's: both NULL covers every series in
-    the project, a (scope_type, scope_ref) pair only the series it names.
+    Matching anomalies get ``MetricAnomaly.planned_event_id`` and skip alerts,
+    notifications, and open counts. NULL ``direction`` matches either direction;
+    NULL ``scope_type`` and ``scope_ref`` cover the whole project.
     """
 
     __tablename__ = "planned_events"

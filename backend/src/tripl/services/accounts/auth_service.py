@@ -72,11 +72,8 @@ PASSWORD_RESET_NEUTRAL_MESSAGE = (
 # never leaks which of those a rejected token hit.
 _PASSWORD_RESET_INVALID_MESSAGE = "This password reset link is invalid or has expired."
 
-# Tag mixed into every owner-set advisory-lock key. The key is per organization
-# (F20 PR4): who owns org A has nothing to do with who owns org B, so their
-# owner changes need not wait for each other. Hashed with a fixed tag so the
-# keys are stable across releases and unlikely to collide with other advisory
-# locks.
+# Fixed tag mixed into per-organization owner-set advisory-lock keys so keys
+# stay stable across releases and separate from other advisory locks.
 _OWNER_SET_LOCK_TAG = b"trplown1"
 _DUMMY_PASSWORD_HASH = hash_password(secrets.token_urlsafe(32))
 
@@ -138,14 +135,12 @@ async def _create_user_session(
 async def create_session_for_user(
     session: AsyncSession, user_id: uuid.UUID, *, sso_organization_id: uuid.UUID | None = None
 ) -> str:
-    """Issue a session token for an existing user, for flows outside this module.
+    """Issue a session token for an existing user without committing.
 
-    Exists so ``invitation_service`` can log the invitee straight in after
-    redeeming, and the SSO sign-in (``sso_login_service``) can issue a session
-    of ``auth_method='sso'`` for the organization it signed in to, without
-    reaching across a module boundary into a private helper or growing a second
-    copy of the TTL and hashing rules. Does not commit — the caller owns the
-    transaction.
+    For sign-in flows outside this module, so the TTL and token hashing stay in one
+    place. Pass ``sso_organization_id`` only for that organization's own SSO: it sets
+    ``auth_method='sso'``, which satisfies the organization's "SSO required" rule.
+    Instance-wide Google or OIDC sign-in must not pass it.
     """
     return await _create_user_session(session, user_id, sso_organization_id=sso_organization_id)
 
@@ -157,34 +152,20 @@ def owner_set_lock_key(org_id: uuid.UUID) -> int:
 
 
 async def acquire_owner_set_xact_lock(session: AsyncSession, org_id: uuid.UUID) -> None:
-    """Serialise every change to who owns ``org_id``: entry to the set, and exit.
+    """Serialize changes to ``org_id``'s owners and members until the transaction ends.
 
-    Registration takes the default organization's lock BEFORE the
-    ``has_any_users`` check so two concurrent first registrations can't both
-    observe an empty users table and both become owner (TOCTOU). The same key
-    guards the demotion side in ``user_service.update_org_role``, where two
-    concurrent demotions of an organization's last two owners would otherwise
-    each see the other as the survivor and leave it with none. One invariant per
-    organization, one lock per organization.
+    Take it before reading the state it guards. Two first sign-ups could otherwise
+    both become owner, and two concurrent demotions could leave no owner.
 
-    Lock order, which is what keeps these locks deadlock-free:
+    Lock order, which prevents deadlocks:
+    - Hold at most one owner-set lock. A path that needs two must first define a
+      global order (sort by key) and state it here.
+    - While holding it, take no other advisory lock except the inviter's mint lock
+      (``invitation_service.demo_mint_lock_key``). Take nothing after that one.
+    - It may be taken while other locks are already held, because its holders never
+      wait for those locks.
 
-    * a transaction holds at most ONE owner-set lock;
-    * while holding it, the only advisory lock it may still take is the
-      public-demo inviter mint lock (``invitation_service.acquire_demo_mint_locks``),
-      and that one is a leaf: nothing is acquired while holding it.
-
-    Taking an owner-set lock while already holding some other lock is allowed
-    (a demo's promotion takes it at the end of a seed that took search-index
-    locks, ``invitation_service.share_demo_with_colleagues``): no holder of an
-    owner-set lock ever waits for anything but a mint lock, so no cycle can
-    form. A new path that needs two organizations' locks at once must define a
-    global order first (sort by key) and say so here.
-
-    PostgreSQL-only: SQLite (tests) has no advisory
-    locks, so this is a no-op there — the suite runs on a single in-memory
-    connection where the race cannot occur, so tests are unaffected. The lock
-    auto-releases when the surrounding transaction commits or rolls back.
+    PostgreSQL only: a no-op on SQLite.
     """
     bind = session.get_bind()
     if bind.dialect.name != "postgresql":
@@ -196,12 +177,11 @@ async def acquire_owner_set_xact_lock(session: AsyncSession, org_id: uuid.UUID) 
 
 
 async def is_registration_allowed(session: AsyncSession, *, is_first_user: bool) -> bool:
-    """Whether POST /auth/register would be accepted right now.
+    """Return whether ``POST /auth/register`` is currently allowed.
 
-    The first-owner bootstrap on an empty instance is always allowed — otherwise
-    an instance whose owner had closed registration could never be re-claimed
-    after a reset. Every later signup needs the instance to be in "open" mode
-    (the shipped default; see ``Settings.registration_mode``).
+    The first user on an empty instance is always allowed so a reset instance
+    can be claimed even if registration is closed. Later sign-ups require
+    ``REGISTRATION_OPEN``.
     """
     if is_first_user:
         return True
@@ -215,11 +195,11 @@ def add_organization_membership(
     organization_id: uuid.UUID,
     org_role: OrganizationRole,
 ) -> OrganizationMember:
-    """Stage ``user``'s membership row; the caller flushes and commits.
+    """Stage ``user``'s organization membership row; caller flushes and commits.
 
-    Every user creation writes one: the membership is the user's only source of
-    rights (F20 PR4), and without it they would get 404 on every
-    ``/api/v1/orgs/{org}/...`` URL (and 400 on a hosted instance).
+    Every new user needs one. On a multi-tenant instance, a user without it gets 404
+    on ``/api/v1/orgs/{org}/...`` and 400 on a URL that names no organization. Only a
+    platform admin's step-in reaches an organization without a membership.
     """
     member = OrganizationMember(
         organization_id=organization_id,
@@ -231,22 +211,11 @@ def add_organization_membership(
 
 
 async def register_user(session: AsyncSession, data: RegisterRequest) -> tuple[User, str]:
-    """Self-hosted self-service sign-up into the default organization.
+    """Self-hosted sign-up into the default org (hosted uses ``TenancyPolicy.register``).
 
-    A multi-tenant instance signs up through its tenancy policy instead
-    (``tenancy.TenancyPolicy.register``).
-
-    The first user becomes the default organization's owner AND a platform
-    admin, so the instance always has someone who can manage members and the
-    operator settings. Every later user joins as ``member``. Every account is
-    recorded as email-verified at creation: there may be no SMTP to verify
-    with, and nothing enforces it self-hosted anyway. It is not recorded as
-    PROVEN (``users.email_proven_at``), so the first provider-verified sign-in
-    for the address takes a non-admin account over (``oidc.accounts``).
-
-    The advisory lock closes the TOCTOU window: taken before the empty-table
-    check and held until this registration's commit, so a concurrent first
-    registration waits and then observes this user — exactly one owner.
+    Acquires the default org's owner-set lock before ``has_any_users`` so
+    concurrent sign-ups cannot mint two owners. First user becomes owner and
+    platform admin; later users join as ``member``. Leaves ``email_proven_at`` NULL.
     """
     email = normalize_email(data.email)
 
@@ -297,10 +266,10 @@ async def register_user(session: AsyncSession, data: RegisterRequest) -> tuple[U
 async def _membership_rows(
     session: AsyncSession, user_id: uuid.UUID
 ) -> list[tuple[uuid.UUID, str, str, str, str]]:
-    """``(org id, slug, name, role, status)`` for every membership of ``user_id``.
+    """Return ``(org_id, slug, name, role, status)`` for all memberships of ``user_id``.
 
-    A ``deleting`` organization is gone for every read (F20 PR6); a
-    ``suspended`` one is listed with its status (F20 PR14).
+    Excludes ``deleting`` organizations and includes ``suspended`` ones with
+    their status.
     """
     rows = await session.execute(
         select(
@@ -324,7 +293,7 @@ async def _membership_rows(
 
 
 async def _active_step_ins(session: AsyncSession, user: User) -> list[ActiveStepInOut]:
-    """A platform admin's live read-only step-ins (F20 PR14), soonest to end first."""
+    """Return a platform admin's live read-only step-ins, soonest expiry first."""
     if not user.is_platform_admin:
         return []
     # Record the natural end of any step-in that ran out since it was last seen.
@@ -349,14 +318,11 @@ async def _active_step_ins(session: AsyncSession, user: User) -> list[ActiveStep
 async def build_auth_user_response(
     session: AsyncSession, user: User, *, api_key_scope: str | None = None
 ) -> AuthUserResponse:
-    """``/auth/me`` (and the login/register answers) for ``user``.
+    """Build the ``/auth/me``, login, and register user payload.
 
-    ``role`` is the user's role in the organization the request acts in: the
-    bound one, else the default organization, else the user's only one; ``None``
-    when none of those applies. ``orgs`` lists every membership so the UI can
-    tell the roles apart once a user belongs to several. ``active_step_ins``
-    lists a platform admin's live read-only step-ins (a browser session only),
-    for the step-in banner.
+    Resolves ``role`` from the bound organization, else the default org, else
+    the user's sole active org. Includes all memberships in ``orgs`` and, for
+    browser sessions of platform admins, active read-only step-ins.
     """
     rows = await _membership_rows(session, user.id)
     by_id = {org_id: role for org_id, _slug, _name, role, _status in rows}
@@ -452,12 +418,10 @@ async def credential_still_live(
     user_session_id: uuid.UUID | None = None,
     api_key_id: uuid.UUID | None = None,
 ) -> bool:
-    """Whether the session or API key a request authenticated with still signs it in.
+    """Check whether a session or API key is still valid, using a fresh DB session.
 
-    For a response that outlives its request (the project event stream): a
-    sign-out or a password reset deletes the session, a revocation or a reset
-    revokes the key, and either may run out. Opens (and closes) its own
-    short-lived session. Checks only the credentials given.
+    Used by long-lived responses (such as event streams) to detect sign-out,
+    password reset (epoch bump), revocation, or expiry. Checks only the given IDs.
     """
     now = datetime.now(UTC)
     async with session_factory() as session:
@@ -552,15 +516,11 @@ def password_reset_path(raw_token: str) -> str:
 def stage_password_reset_token(
     session: Session, user_id: uuid.UUID, *, issued_by_id: uuid.UUID | None = None
 ) -> tuple[str, datetime]:
-    """Stage a new single-use reset token for ``user_id``. No commit.
+    """Stage a single-use reset token for ``user_id`` without committing.
 
-    Returns the raw token and when it expires. Every reset token is minted
-    here, whether its link is mailed (:func:`request_password_reset`) or handed
-    over (``password_reset_links``), so all of them live
-    ``PASSWORD_RESET_TTL_HOURS``, work once, and replace any earlier link of
-    the account. Sync so the ``tripl-admin`` shell tool, which has no event
-    loop, mints through it too; async callers go through
-    ``AsyncSession.run_sync``.
+    Replaces any earlier reset token for the user and returns
+    ``(raw_token, expires_at)``. Synchronous so ``tripl-admin`` can call it
+    directly; async callers invoke it via ``AsyncSession.run_sync``.
     """
     session.execute(_reset_tokens_of(user_id))
     raw_token = secrets.token_urlsafe(PASSWORD_RESET_TOKEN_BYTES)
@@ -577,13 +537,10 @@ def stage_password_reset_token(
 
 
 async def request_password_reset(session: AsyncSession, email: str) -> tuple[User, str] | None:
-    """Issue a single-use reset token for ``email`` when a user exists.
+    """Issue a single-use reset token for ``email``, or return ``None`` if unknown.
 
-    Returns ``(user, raw_token)`` when an account matches — the caller emails the
-    raw token — or ``None`` when no account matches. The caller responds
-    identically either way, so this never reveals whether an address is
-    registered. Any earlier outstanding token for the user is invalidated so only
-    the newest link works.
+    Invalidates any prior reset token for the user. Callers must return a
+    neutral response in both cases to prevent email enumeration.
     """
     user = await _get_user_by_email(session, normalize_email(email))
     if user is None:
@@ -633,22 +590,12 @@ async def revoke_all_credentials(
 
 
 async def confirm_password_reset(session: AsyncSession, raw_token: str, new_password: str) -> None:
-    """Consume a reset token and set the user's new password.
+    """Consume a single-use reset token, replace the password, and revoke credentials. Commits.
 
-    The token must exist, be unexpired and unused. On success the password is
-    re-hashed with the shared policy-enforced hasher, the token is marked used
-    (single-use), every other outstanding token for the user is dropped, all
-    active sessions are cleared so a reset always ends other logins, and every
-    live API key of the user is revoked (a reset is what an owner does when the
-    account may be compromised). The address counts as verified: a mailed link
-    reached it, an organization owner's or admin's link is only ever issued to
-    an account already verified, and ``tripl-admin``'s operator vouches for it
-    (``password_reset_links``). A mailed or ``tripl-admin`` link also records
-    the address as proven (``users.email_proven_at``); an owner's or admin's
-    does not. That grants nothing further (no
-    ``PLATFORM_ADMIN_EMAILS`` promotion: see ``email_verification_service``).
-    Password strength is enforced upstream at the schema boundary (same policy
-    as register), so an invalid password never reaches here.
+    Deletes all sessions, revokes API keys and drops sibling tokens. A link handed
+    over by an owner or admin is refused when ``still_vouched_for`` no longer holds.
+    The address becomes verified, but it counts as proven only for a mailed or
+    ``tripl-admin`` link. Never grants platform admin.
     """
     row = await session.scalar(
         select(PasswordResetToken).where(
@@ -700,10 +647,11 @@ async def confirm_password_reset(session: AsyncSession, raw_token: str, new_pass
         now=now,
         keep_reset_token_id=fresh_row.id,
     )
-    # The address is proven or vouched for (see the docstring). No
-    # platform-admin grant here: only a confirmed verification link does that.
-    # A link an owner or admin handed over reached whoever they gave it to,
-    # not necessarily the address, so it proves nothing about the address.
+    # Verified for every kind of link: a mailed one reached the address, an owner or
+    # admin may hand one over only for an already verified account, and the operator
+    # vouches for a ``tripl-admin`` one. A handed-over link proves nothing about who
+    # reads the address, so it is not recorded as proof. No platform-admin grant here:
+    # see ``email_verification_service.grant_listed_platform_admin``.
     email_verification_service.mark_verified(user, now=now, proven=row.issued_by_id is None)
     fresh_row.used_at = now
     await session.commit()

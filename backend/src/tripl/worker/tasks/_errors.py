@@ -1,33 +1,10 @@
-"""Shared error sanitisation for worker tasks.
+"""Error sanitization for user-facing worker fields.
 
-Worker tasks run against external data warehouses (ClickHouse, Postgres, ...)
-through SQLAlchemy and driver libraries. When something fails, the raw exception
-text routinely embeds hostnames, ports, driver/library names, and SQLAlchemy
-hints. Those details belong in the logs only — they must never reach a
-user-facing field (a scan/metrics job's ``error_message``, a data source's
-``last_test_message``).
-
-``user_facing_error`` maps any exception to a short, category-specific summary
-that is safe to persist verbatim, while the caller logs the full exception
-separately. ``core.errors.CollectionError`` opts a message *into* verbatim surfacing for
-controlled, user-actionable conditions (a configuration problem, a row-limit
-hit, ...).
-
-A second exception is admitted to that curated set: ``core.name_template
-.NameFormatError``. It is a separate ``core`` exception, not a
-``CollectionError``; admitting it by type here rather than wrapping it at each
-call site means every caller of the name-format code surfaces the real reason
-without opting in.
-
-A third is ``core.adapters.errors.WarehouseCapabilityError``, on the identical
-bargain and for the identical reason. It also lives in ``core``, documented
-at its definition as a message tripl authored about a configuration the operator
-can act on, and ``datasource_service`` and ``metric_preview_service`` already
-surface it verbatim on their own paths — the worker was the one consumer that
-flattened it. What the operator saw instead was "Scan failed due to an internal
-error." on every tick, forever, for conditions like a DATE time column configured
-at a 1h interval or a PostgreSQL server too old for ``date_bin`` — each of which
-names the setting to change in its own text.
+Raw driver and SQLAlchemy errors often include hostnames, ports, and library
+internals that belong only in logs. :func:`user_facing_error` maps unknown
+exceptions to safe summaries while passing curated, operator-actionable errors
+(``CollectionError``, ``NameFormatError``, and ``WarehouseCapabilityError``)
+through verbatim.
 """
 
 from __future__ import annotations
@@ -48,31 +25,14 @@ _CURATED_ERRORS = (CollectionError, NameFormatError, WarehouseCapabilityError)
 # source's ``last_test_message`` stays short and displayable).
 _MAX_CURATED_LEN = 500
 
-# Every string this module returns starts with this, and that is a CONTRACT
-# rather than a house style: ``frontend/src/lib/scanError.ts`` shows a backend
-# message verbatim ONLY when it starts with "scan failed", and collapses
-# everything else to a bare "Scan failed."
-#
-# The generic branches below always satisfied it and the curated branch never
-# did, so until the prefix fix every author-written ``CollectionError`` in this repository
-# — some sixty of them, the entire reason the curated set exists — was discarded
-# by the UI and rendered as the one message it was written to replace. One raise
-# site worked, ``_apply_name_format``, and only because it spells the prefix
-# inline.
-#
-# Guaranteeing it HERE rather than at each raise site is the point: a convention
-# sixty call sites must remember is one the sixty-first forgets, and this
-# function is the funnel every one of them already passes through.
+# Contract with ``frontend/src/lib/scanError.ts``: the UI shows a backend message
+# verbatim only when it starts with "scan failed" and holds no raw-error marker such
+# as ``host=`` or ``errno``. Any other text becomes a generic message, sometimes with
+# the wrong cause. The prefix is added here so that no raise site can forget it.
 SCAN_FAILED_PREFIX = "Scan failed"
 
-# A scan names its events one of two ways: one event type for every row, or the
-# values of one column. With neither there is nothing to name anything after, so
-# no run of the config can create a single event.
-#
-# Surfaced verbatim, which is why it is written in the vocabulary of the scan
-# form's own controls. It used to read "Either event_type_id or
-# event_type_column must be specified" — two database columns no screen in the
-# product shows, in a run report whose reader is looking for something to click.
+# Surfaced verbatim, so it uses the scan form's UI labels rather than database
+# column names.
 NO_EVENT_NAMING_MSG = (
     "This scan has no Event type and no Event name column, so it cannot name "
     "any events. Set one under the scan's Configuration tab."
@@ -105,13 +65,10 @@ _CONNECTION_HINTS = (
 
 
 def is_transient_send_error(text: str | None) -> bool:
-    """Whether persisted error text describes a transient network failure.
+    """Return whether persisted error text indicates a transient network failure.
 
-    Decides retry eligibility: an alert or plan change send job retries itself
-    only when the error looks like an egress blip that a later attempt can outlive.
-    Deliberately matches the same substrings that categorize scan failures
-    above — a delivery send and a scan reach the outside world through the
-    same egress, so the texts describing its momentary absence are the same.
+    Controls retry eligibility for alert and plan-change delivery jobs. Reuses
+    the timeout and connection substrings that categorize scan failures.
     """
     if text is None:
         return False
@@ -120,16 +77,10 @@ def is_transient_send_error(text: str | None) -> bool:
 
 
 def _as_scan_failure(message: str) -> str:
-    """A curated message, carrying ``SCAN_FAILED_PREFIX`` whether or not it said so.
+    """Ensure ``message`` starts with ``SCAN_FAILED_PREFIX`` and fits ``_MAX_CURATED_LEN``.
 
-    Idempotent, so a raise site that spells the prefix itself is not doubled.
-    ``_apply_name_format`` is the one that does, deliberately: it budgets its
-    "Available keys" list against the 500-char cap and that arithmetic has to
-    include the prefix, which it can only do by owning it (``core`` cannot
-    import ``worker``).
-
-    The cap lands last. It exists to bound what a UI row renders, and that is
-    this string — not the body it was assembled from.
+    Idempotent so raise sites like ``_apply_name_format`` can include the prefix
+    when budgeting their own 500-character output. Truncates last to bound UI rows.
     """
     text = message.strip()
     if not text.lower().startswith(SCAN_FAILED_PREFIX.lower()):
@@ -138,15 +89,11 @@ def _as_scan_failure(message: str) -> str:
 
 
 def user_facing_error(exc: Exception) -> str:
-    """Map an exception to a message safe to persist on a user-facing field.
+    """Map an exception to a safe user-facing message starting with ``SCAN_FAILED_PREFIX``.
 
-    ``_CURATED_ERRORS`` messages are author-curated and surfaced verbatim. For
-    every other exception the raw text is dropped (it carries hostnames, ports,
-    driver names, or ORM autoflush hints — log the full exception separately) and
-    replaced with a generic, categorized summary.
-
-    Every branch returns a string starting with ``SCAN_FAILED_PREFIX``; see the
-    constant for why that is load-bearing rather than cosmetic.
+    Curated exceptions in ``_CURATED_ERRORS`` pass through verbatim. All other
+    exceptions drop raw text (log the full exception separately) and return a
+    categorized summary.
     """
     if isinstance(exc, _CURATED_ERRORS):
         return _as_scan_failure(str(exc))

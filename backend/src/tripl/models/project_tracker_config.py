@@ -10,14 +10,10 @@ from tripl.models.base import Base, UUIDMixin
 
 
 class ProjectTrackerConfig(UUIDMixin, Base):
-    """Per-project issue-tracker integration (Jira for v1).
+    """Per-project Jira or Linear issue-tracker config for branch merge tickets.
 
-    Kept separate from the alerting destinations so a project can wire branch →
-    implementation-ticket automation without touching its alert channels.
-    ``tracker_type`` is retained for a future Linear backend. Owner-gated because
-    it stores an API token and drives outbound ticket creation. Like
-    ``ProjectBranchSettings`` the row is only materialized on the first PATCH, so
-    a project without a config simply rides the defaults.
+    Separate from alert destinations; materialized on the first PATCH (reads
+    fall back to defaults). For Linear, ``project_key`` stores the team id.
     """
 
     __tablename__ = "project_tracker_configs"

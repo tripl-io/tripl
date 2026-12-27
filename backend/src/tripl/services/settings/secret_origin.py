@@ -1,18 +1,12 @@
-"""Where a stored credential is sent, so it is never sent anywhere else.
+"""Origin checks preventing stored write-only secrets from moving to a new host.
 
-A write-only secret — a Jira API token, a webhook's secret header, a warehouse
-password — was entrusted to one endpoint. Every edit form reads a blank secret
-as "keep the one on file", which is right while the endpoint stays put and
-wrong the moment it moves: whoever may edit the endpoint would then have the
-stored secret delivered to a host of their choosing without ever knowing it.
-So a save, or a draft test, that moves a secret's endpoint has to carry the
-secret again, exactly as anyone pointing a new destination there would have to
-know it.
+Edit forms treat a blank secret as "keep the stored value", which would let an
+editor redirect a stored secret (API token, webhook header, password) to an
+attacker-controlled host without knowing it. Saves and draft tests that change
+the endpoint origin must re-supply the secret.
 
-Only the ORIGIN is compared — scheme, host and port, the way the network sees
-them. Another path on the same host reaches the same recipient, and
-``https://Acme.atlassian.net.:443/`` is ``https://acme.atlassian.net``, so
-neither asks for the secret again.
+Comparison uses normalized origin (scheme, host without trailing dot, non-default
+port), so path changes or redundant default ports do not require re-entry.
 """
 
 from __future__ import annotations

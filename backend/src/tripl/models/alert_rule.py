@@ -15,22 +15,12 @@ if TYPE_CHECKING:
     from tripl.models.alert_destination import AlertDestination
     from tripl.models.alert_rule_filter import AlertRuleFilter
 
-# Percent gap between observed and expected below which a VOLUME anomaly is not
-# worth a message. Drift and release-regression scopes return before the numeric
-# thresholds in ``alerting_matching.rule_matches_anomaly`` and are unaffected.
-#
-# The gate is |actual - expected| / expected * 100, and it is asymmetric: a
-# SPIKE reaches 100 at double the expectation, but a DROP reaches 100 only when
-# volume falls to zero. The earlier default of 100 was measured on volume
-# (replaying 24 hours of live iOS collections gave 436 items in 54 deliveries at
-# 0, 267/32 at 50 and 37/7 at 100), but it also meant the obvious "tell me when
-# X drops" rule ignored a 50 % or a 90 % fall. 30 is a move worth hearing
-# about in either direction, and the rule editor starts new rules there too
-# (``DEFAULT_RULE_MIN_PERCENT_DELTA`` in the frontend). Stored rows
-# keep the value they were saved with.
-#
-# A scope going dark still passes: actual 0 against any positive expectation is
-# exactly 100%, and the comparison is strict.
+# Default minimum ``|actual - expected| / |expected| * 100`` for volume and catalog
+# metric anomalies. Other scopes return before this gate in
+# ``alerting_matching.rule_matches_anomaly``, and a zero expectation skips it. A drop in
+# a count never exceeds 100, so a default near 100 hides all but total outages. A lower
+# default sends many more messages. Keep equal to the frontend
+# ``DEFAULT_RULE_MIN_PERCENT_DELTA``.
 DEFAULT_MIN_PERCENT_DELTA = 30.0
 
 
@@ -44,26 +34,10 @@ class AlertRule(UUIDMixin, TimestampMixin, Base):
     destination_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("alert_destinations.id", ondelete="CASCADE"),
     )
-    # Narrow the rule to ONE scan. NULL — the default, and what every rule
-    # created before this column carries — means the whole project, which is the
-    # behaviour rules have always had: a rule hangs off a destination, a
-    # destination off a project, and ``_prepare_alert_deliveries`` runs once per
-    # scan config, so one rule fired for every scan there is. On the live
-    # instance a single low-value legacy scan contributed 82% of the alert
-    # stream and there was no way to exclude it — ``AlertRuleFilterField`` has
-    # exactly three values (event_type, event, direction) and
-    # ``filter_matches_anomaly`` passes anything else through, so no filter could
-    # name a scan.
-    #
-    # ondelete is SET NULL and NOT the obvious CASCADE: deleting a scan would
-    # otherwise delete the rule outright — name, thresholds, templates, filters
-    # — and take its delivery history with it through ``AlertDelivery.rule_id``,
-    # including deliveries the rule produced for OTHER scans while it was still
-    # project-wide. A bare SET NULL is not enough on its own either, because a
-    # rule narrowed to the noisiest scan would silently re-widen to the whole
-    # project the moment that scan is deleted and start paging on every other
-    # one. ``scan_service.delete_scan_config`` therefore also DISABLES the rules
-    # it unbinds, so the orphan is visible in the UI and inert until re-aimed.
+    # Optional scan binding; ``None`` covers every scan in the project. Uses
+    # SET NULL (not CASCADE) so deleting a scan keeps the rule and delivery
+    # history, and ``scan_service.delete_scan_config`` disables unbound rules
+    # so they do not widen silently to the whole project.
     scan_config_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("scan_configs.id", ondelete="SET NULL"),
         nullable=True,
@@ -113,43 +87,36 @@ class AlertRule(UUIDMixin, TimestampMixin, Base):
         default=False,
         server_default="false",
     )
-    # Opt-in to "data is late" alerts: one ``source_freshness`` candidate per
-    # late or overdue scan (#269). Off by default like the other families.
+    # Opt-in to late or overdue scan alerts (one ``source_freshness`` candidate
+    # per scan).
     include_source_freshness: Mapped[bool] = mapped_column(
         Boolean,
         default=False,
         server_default="false",
     )
-    # Opt-in to lifecycle findings (#258): one ``lifecycle`` candidate per open
-    # ``LifecycleFinding`` — a deprecated event past its sunset that still
-    # receives data, or a successor nobody sends. Off by default like the other
-    # families.
+    # Opt-in to open ``LifecycleFinding`` alerts (sunset overdue or silent
+    # successor).
     include_lifecycle: Mapped[bool] = mapped_column(
         Boolean,
         default=False,
         server_default="false",
     )
-    # Opt-in to property drift (F23, #306): one ``property_drift`` candidate per
-    # open ``PropertyDrift`` — a new property, a missing required one, or a
-    # type change. Off by default like the other drift families.
+    # Opt-in to open ``PropertyDrift`` alerts (new, missing required, or type
+    # change).
     include_property_drifts: Mapped[bool] = mapped_column(
         Boolean,
         default=False,
         server_default="false",
     )
-    # Append an LLM-generated explanation paragraph to delivered alert
-    # messages. Off by default; a no-op unless AI features are enabled in
-    # instance settings.
-    # Also email the owners of every event type / catalog metric a delivery of
-    # this rule touches (F07, #260), after the rule's own destination has the
-    # message. Off by default; unowned scopes behave exactly as without it. The
-    # follow-up is ``worker.tasks.alert_owner_notify.notify_owners``, and a
-    # failure there never fails the rule's own delivery.
+    # Email owners of affected event types and catalog metrics via
+    # ``worker.tasks.alert_owner_notify.notify_owners`` after delivery.
+    # Failures there never fail the main delivery.
     notify_owners: Mapped[bool] = mapped_column(
         Boolean,
         default=False,
         server_default="false",
     )
+    # Append an LLM explanation to delivered alerts when AI features are enabled.
     ai_explanation_enabled: Mapped[bool] = mapped_column(
         Boolean,
         default=False,
@@ -175,29 +142,12 @@ class AlertRule(UUIDMixin, TimestampMixin, Base):
         default=AlertMessageFormat.plain.value,
         server_default=AlertMessageFormat.plain.value,
     )
-    # Manual snooze for a monitor: while ``muted_until`` is in the future the
-    # monitor is muted and delivers nothing. NULL means NOT MUTED — it is what
-    # every rule ever created carries, and a rule has no status column to tell
-    # "never muted" from "muted forever". Same shape as
-    # ``AlertCorrelationState.muted_until`` but read the OPPOSITE way: on an
-    # inbox incident a NULL is the INDEFINITE mute. The two checks
-    # look alike and must not be unified — see
-    # ``AlertInboxActionRequest.validate_action``.
-    #
-    # Timed-only, and deliberately NOT like the inbox mute action this was
-    # modelled on: ``MonitorMuteRequest.muted_until`` is required, non-null and
-    # must be in the future, because accepting a null HERE would mute the whole
-    # fleet at once. A rule's permanent lever is ``enabled``.
-    #
-    # Every send checks the mute. ``metrics.dispatch.dispatch_candidates_for_rule``
-    # (collections and the source-freshness sweep) mints and buffers nothing for a
-    # muted rule; ``alert_flush._build_digest`` drops items buffered before the
-    # mute; ``guards.assert_rule_still_active`` re-checks just before the send.
-    # ``alert_owner_notify._rule_is_muted`` (owner email routing, #260) skips
-    # emailing the owners of a muted rule's event types. The rule's
-    # open/close state is updated before the dispatch check, deliberately, so a
-    # mute does not leave the monitor stuck "firing" on a stale scope. The
-    # API-side predicate is ``alerting_monitors.is_rule_muted``.
+    # Timed monitor snooze: muted while in the future; ``None`` means NOT muted
+    # (opposite of ``AlertCorrelationState.muted_until``; use ``enabled`` to
+    # disable permanently). Checked in ``dispatch_candidates_for_rule``,
+    # ``alert_flush._build_digest``, ``guards.assert_rule_still_active``,
+    # ``alert_owner_notify._rule_is_muted``, and ``alerting_monitors.is_rule_muted``.
+    # Rule state updates still run before dispatch so firing scopes clear normally.
     muted_until: Mapped[datetime | None] = mapped_column(nullable=True)
 
     destination: Mapped[AlertDestination] = relationship(back_populates="rules")

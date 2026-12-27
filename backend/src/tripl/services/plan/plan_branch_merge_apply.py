@@ -43,13 +43,11 @@ from tripl.services.scans.scan_config_lookup import (
 
 
 class _MergeApplier(_Applier):
-    """Writes the branch's items onto main.
+    """Apply branch changes onto main, tracking landed event ids and released blobs.
 
-    ``landed`` maps each branch event to the main row it is, paired or created:
-    successors, overrides, threads and watchers all follow it, so none of them
-    can pick another namesake than the fields did. ``deleted`` are the main
-    events the merge removed, ``released_blobs`` the uploads their photos and
-    the photos dropped from kept events pointed at.
+    ``landed`` maps paired or created branch event ids to main rows so
+    successors, overrides, threads and subscriptions match field writes.
+    ``deleted`` holds removed main event ids. ``released_blobs`` holds dropped uploads.
     """
 
     def __init__(
@@ -281,13 +279,11 @@ async def _reject_removals_a_scan_names_events_by(
     project_id: uuid.UUID,
     removals: Sequence[tuple[uuid.UUID, str, str]],
 ) -> None:
-    """Refuse a merge that would delete a field a scan names events by.
+    """Refuse a merge that deletes a field used in a scan config's name format.
 
-    Every collection of that scan would fail afterwards. ``removals`` are
-    (main's event type id, its name, the field's name). The whole merge is
-    refused rather than the one deletion skipped: main would otherwise keep a
-    field the merged branch says is gone, and every later merge would compare
-    against a base that never described that state.
+    Every collection of that scan would fail afterwards. ``removals`` contains
+    ``(main_event_type_id, type_name, field_name)``. Skipping only the deletion
+    would leave main different from what the merged branch records.
     """
     naming = await scan_configs_blocking_field_removals(
         session,

@@ -29,8 +29,11 @@ async def update_project_tracker_config(
     slug: str,
     data: ProjectTrackerConfigUpdate,
 ) -> ProjectTrackerConfigResponse:
-    """Owner-only: the tracker config stores an API token and drives outbound
-    ticket creation, so editors must not be able to point it at their own Jira."""
+    """Update the project's issue-tracker settings (org owner or admin, browser session).
+
+    Editors cannot change them, because they hold an API token and decide where
+    tickets are filed.
+    """
     config = await project_tracker_config_service.update_project_tracker_config(
         session,
         slug,

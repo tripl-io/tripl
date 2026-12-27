@@ -1,15 +1,9 @@
-"""The notification center, delivery preferences and Watch/Unwatch/Mute (#259).
+"""Notification center, delivery preferences, and entity watch/mute routes.
 
-One router for both halves so ``api.v1.router`` mounts it with one line:
-
-* ``/me/notifications...`` and ``/me/notification-prefs`` are the caller's own
-  and span every project they are a member of; they carry no ``slug``, so the
-  membership gate passes them and the service filters by membership itself;
-* ``/projects/{slug}/subscriptions/{entity_type}/{entity_id}`` is slug-scoped
-  and behind the membership gate like every other project route.
-
-Watching is personal, not plan editing: a viewer may watch, mute and read.
-Only a ``read``-scope API key is refused the writes.
+``/me/notifications*`` and ``/me/notification-prefs`` span all projects the
+caller belongs to (filtered in the service). ``/projects/{slug}/subscriptions``
+is behind project membership. Watching is personal, so viewers may write; only
+API keys without the ``write`` scope are refused (403).
 """
 
 from __future__ import annotations

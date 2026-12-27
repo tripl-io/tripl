@@ -1,32 +1,13 @@
-"""Email the owners of what a sent delivery was about (F07, #260).
+"""Email owners of signals in a sent alert delivery.
 
-Enqueued by the two send paths — ``alerts.send_alert_delivery`` and
-``alert_digest_send.send_alert_digest`` — AFTER the delivery is committed as
-``sent`` and only when its rule has ``notify_owners`` on — and again from their
-``already_sent`` early returns, so a worker killed between the delivery's commit
-and this enqueue still gets its owners told when the send job is re-claimed (the
-claim below makes the repeat harmless). It never touches the delivery row:
-whatever happens here, the rule's own delivery stays sent.
-
-One email per owner per delivery, carrying the delivery's items that owner owns
-(plain text, the same item lines the plain email template renders). A digest
-member is its own delivery, so an owner whose items sit in several rules' parts
-of one digest message gets one email per rule delivery — accepted, and
-documented, rather than merging follow-ups across rules.
-
-The claim: a row in ``alert_owner_notifications`` is inserted as ``pending``
-BEFORE the send and committed, and the ``(delivery_id, user_id)`` unique key
-makes that insert the claim. Only a ``sent`` row and a ``pending`` row younger
-than ``OWNER_NOTIFICATION_PENDING_LEASE`` (15 minutes) count as claimed; a later
-run — a re-claimed job, the send task's already-sent re-run — re-claims a
-``skipped`` (SMTP configured since), ``failed`` or stale ``pending`` row in
-place with a conditional UPDATE, and sends.
-
-When owner email cannot go out at all (SMTP unset, no Default From, a demo
-project) each owner still gets a row, as ``skipped`` with the reason, so the
-delivery detail says why nobody was emailed. An exception for one owner — a
-render, the SMTP call, a database write — marks that owner ``failed`` and the
-run moves on to the next owner.
+Enqueued by ``alerts.send_alert_delivery`` and ``alert_digest_send.send_alert_digest``
+after committing ``status=sent`` (and on ``already_sent`` re-runs) when
+``rule.notify_owners`` is enabled. Sends one plain-text email per owner per
+delivery without modifying the delivery row.
+Each owner is claimed before sending via ``alert_owner_notifications``
+``(delivery_id, user_id)`` insert or conditional update on ``skipped``,
+``failed``, or ``pending`` past ``OWNER_NOTIFICATION_PENDING_LEASE`` (15 min).
+Demo projects or missing SMTP record ``skipped``; errors mark that owner ``failed``.
 """
 
 from __future__ import annotations
@@ -67,6 +48,7 @@ logger = logging.getLogger(__name__)
 
 @worker_task(NOTIFY_OWNERS, bind=True)
 def notify_owners(self: object, delivery_id: str) -> dict[str, object]:
+    """Email owners of signals included in a sent alert delivery."""
     session = _get_sync_session()
     try:
         return _notify_owners(session, uuid.UUID(delivery_id))
@@ -176,14 +158,11 @@ def _claim(
     skip_reason: str | None,
     now: datetime,
 ) -> uuid.UUID | None:
-    """Take (or re-take) this owner's row; the row id, or None when another run holds it.
+    """Claim or re-claim an owner's row, returning its id or ``None`` if held.
 
-    A new owner is an INSERT whose unique key is the claim. A ``skipped``,
-    ``failed`` or stale ``pending`` row is re-claimed in place by a conditional
-    UPDATE that also requires the status it was read with, so of two runs
-    re-claiming the same row only one sees ``rowcount == 1``. Either way the
-    claim is committed before anything is sent: an uncommitted claim is
-    invisible to the other run.
+    Inserts new owners under ``(delivery_id, user_id)`` or re-claims ``skipped``,
+    ``failed``, or expired ``pending`` rows via conditional UPDATE. Commits
+    before sending so concurrent runs observe the claim.
     """
     status = (
         AlertOwnerNotificationStatus.skipped.value

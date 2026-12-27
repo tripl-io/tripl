@@ -1,15 +1,14 @@
-"""A platform admin's read-only step-in to one organization (F20 PR14, GH #273).
+"""Platform admin read-only step-in sessions for an organization.
 
-A support tool with guard rails (owner decision): read-only, a mandatory
-reason, a time limit, and an audit trail in the TARGET organization. While a
-row is live — ``ended_at`` is NULL and ``expires_at`` is in the future — the
-admin acts in that organization as a ``member`` whose project role is
-``viewer`` on every project (``services.orgs.org_resolution`` binds it,
-``services.projects.project_access`` reads it), and every write of theirs there is
-refused (``api.deps``). A browser session only: an API key never steps in.
+While active (``ended_at`` is NULL and ``expires_at`` is in the future), the
+admin reads the organization as a ``member`` with ``viewer`` access on every
+project (``services.orgs.org_resolution``, ``services.projects.project_access``).
+The roles are not what makes it read-only: ``api.deps.refuse_step_in_writes``
+refuses writes by HTTP method, so a route without a write gate is closed too.
+Browser sessions only, never an API key.
 
-Rows are kept after they end or expire, as the record of who looked and why;
-they go with their user or their organization (``ON DELETE CASCADE``).
+Rows are retained after ending or expiring as an audit trail and cascade on
+user or organization delete.
 """
 
 from __future__ import annotations

@@ -1,29 +1,13 @@
-"""A plan branch as it will be once it merges into main as main is NOW (tripl-cr5l.49).
+"""Project a working branch as if merged into current main for read-only validation.
 
-A branch is a copy of main taken when it opened. Checked as it stands, it
-lacks everything main gained since — events, fields, enum values — so code
-that uses them reads as wrong on the branch while it is fine on main and will
-be fine after the merge. ``merged_plan`` answers with the plan a check should
-read instead: what the branch changed comes from the branch, everything else
-from current main.
+Reuses ``plan_three_way`` and ``plan_branch_three_way_apply.apply_ops`` on
+snapshots (no DB writes, no locks). Branch values win on conflicts unless a
+current stored resolution chooses main; overlaps are still reported.
 
-It reuses "Update from main" end to end: ``plan_three_way`` decides what main
-brings and where both sides changed the same field, and
-``plan_branch_three_way_apply.apply_ops`` plays those ops onto the branch's
-snapshot (not its rows). Where both sides changed a field, the branch's value
-is used unless a current choice is stored on the branch (the one the merge itself
-and the update read), and every such overlap is reported so it is settled before
-the branch merges.
-
-One rule follows the merge rather than the update: an event's status. A
-merge never archives main's event because the branch did, and keeps the
-higher of two other statuses (``merged_status``), so the
-merged plan's statuses are the ones main will hold after the merge.
-
-Read-only: no lock is taken and nothing is written. On PostgreSQL the three
-snapshots are read in one REPEATABLE READ transaction of their own, so the
-base, main and the branch describe one moment (READ COMMITTED would let a
-commit between the reads show as a change nobody made).
+Event statuses follow merge rules via ``merged_status`` (never archive main's
+event, keep the higher status). On PostgreSQL, snapshots are read inside a
+dedicated ``REPEATABLE READ`` transaction so base, main and branch match one
+point in time.
 """
 
 from __future__ import annotations
@@ -130,12 +114,10 @@ def affects_check(entity_type: str, field_name: str) -> bool:
 
 
 def _taken(row: Mapping[str, Any], choice: str | None) -> str:
-    """The side whose value the merged plan holds for one overlap.
+    """Return which side (``"main"`` or ``"branch"``) the merged plan uses for an overlap.
 
-    The branch's unless main's is chosen on the branch, with one exception the
-    merge itself makes: an event's status. ``merge_statuses`` keeps main's
-    where the branch archived the event or set a status ranked below main's,
-    so the note names main's then, as the merged plan holds it.
+    Defaults to ``"branch"`` unless ``choice == "ours"``, or the row is an event
+    status where ``merged_status`` keeps main's status over the branch's.
     """
     if choice == "ours":
         return "main"
@@ -215,27 +197,18 @@ def merge_statuses(merged: dict[str, Any], main: Mapping[str, Any]) -> dict[str,
 
 @asynccontextmanager
 async def _consistent_reader(session: AsyncSession) -> AsyncIterator[AsyncSession]:
-    """A session whose reads share one state: its own on PostgreSQL, else ``session``.
+    """Yield a session with consistent-read isolation (new session on PostgreSQL).
 
-    The request's session has already begun its transaction (auth read the
-    user through it), and PostgreSQL fixes the isolation level at the first
-    statement, so the consistent read needs a session of its own — the one
-    ``create_branch`` takes for the same reason, also after committing the
-    request's, so one request never holds two pooled connections. A database
-    without such a level (SQLite, the test suite) reads on the request's
-    session.
+    PostgreSQL fixes isolation at the first statement, and the request session
+    already started a transaction during auth. Commits the request session first
+    so one request never holds two pooled connections. Yields ``session`` on SQLite.
     """
     if _CONSISTENT_READ_ISOLATION.get(session.get_bind().dialect.name) is None:
         yield session
         return
-    # End the request's transaction first, as ``create_branch`` does, so its
-    # connection goes back to the pool before the reader takes one: a request
-    # holding one connection while it waits for a second would, with enough
-    # checks running at once, leave the whole pool held by requests that all
-    # wait. That transaction holds only reads (the auth dependency commits its
-    # own write) plus, at most, a lazily created main branch; the request's
-    # objects stay loaded (``expire_on_commit=False``) and its next statement
-    # begins a new transaction once the reader has given its connection back.
+    # Commit the request session first so its connection returns to the pool
+    # before opening the reader; holding two connections per request can exhaust
+    # the pool under concurrent checks. Objects stay loaded (expire_on_commit=False).
     await session.commit()
     async with AsyncSession(session.bind, expire_on_commit=False) as reader:
         await _begin_consistent_read(reader)

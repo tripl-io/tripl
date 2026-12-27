@@ -22,23 +22,20 @@ _MAX_ERROR_BODY_CHARS = 2000
 
 
 def is_enabled(config: AiConfig) -> bool:
-    """Whether ``config`` can make a completion.
+    """Return whether ``config`` can make a completion.
 
-    ``config`` is required (F20 PR9): there is no env default any more, because
-    env holds the OPERATOR's key and a caller that forgot its organization's
-    config would otherwise quietly send that organization's text on it.
+    ``config`` is required so callers cannot fall back to environment variables
+    and send an organization's text using the operator's API key.
     """
     return config.ai_enabled and bool(config.ai_api_key)
 
 
 def _host_allowed(cfg: AiConfig) -> bool:
-    """Whether an organization's endpoint may be sent to at all.
+    """Check whether an organization's AI endpoint URL is allowed.
 
-    Only for a config that says so (``host_guard``: the ``ai_base_url`` came
-    from an organization). Such an endpoint must be https: its request goes
-    through ``safe_http.send_pinned``, which resolves the name right before the
-    request, refuses a private address and connects to the vetted one, and only
-    speaks TLS, which also keeps the key off the wire.
+    When ``host_guard`` is true, the endpoint came from an organization and must
+    use HTTPS. Requests then go through ``safe_http.send_pinned``, which refuses
+    private addresses, connects to the vetted address, and keeps the key on TLS.
     """
     if not cfg.host_guard:
         return True
@@ -99,12 +96,11 @@ def _parsed_provider_error(error_body: str) -> dict[str, Any]:
 def _post_chat_completions(
     url: str, payload: dict[str, Any], api_key: str, timeout: float, *, pinned: bool
 ) -> tuple[str | None, dict[str, Any] | None]:
-    """POST the payload; return (response_body, None) or (None, provider_error).
+    """POST the payload and return ``(body, None)`` or ``(None, provider_error)``.
 
-    provider_error is the parsed ``error`` object from a non-2xx answer (empty
-    dict when the body is missing or not JSON). A failure to get an answer
-    returns (None, None) after logging. ``pinned`` is for an organization's
-    endpoint; the operator's may be private.
+    ``provider_error`` is the parsed ``error`` object on non-2xx (``{}`` if not
+    JSON); transport errors log and return ``(None, None)``. Pass ``pinned=True``
+    for org endpoints; operator endpoints may be private.
     """
     try:
         answer = safe_http.send(
@@ -174,12 +170,11 @@ def _param_named_in_message(error: dict[str, Any], payload: dict[str, Any]) -> s
 
 
 def _adjust_payload_for_error(payload: dict[str, Any], error: dict[str, Any]) -> bool:
-    """Mutate payload to work around an unsupported-parameter error.
+    """Mutate ``payload`` to work around an unsupported-parameter error.
 
-    Newer OpenAI models (gpt-5.x, o-series) reject ``max_tokens`` in favor of
-    ``max_completion_tokens`` and only allow the default ``temperature``; some
-    OpenAI-compatible servers do not support ``response_format``.
-    Returns True when the payload changed and the request is worth retrying.
+    Some models require ``max_completion_tokens`` instead of ``max_tokens``,
+    reject non-default ``temperature``, or do not support ``response_format``.
+    Returns True if the payload changed and should be retried.
     """
     if error.get("code") in {"unsupported_parameter", "unsupported_value"}:
         param = error.get("param")

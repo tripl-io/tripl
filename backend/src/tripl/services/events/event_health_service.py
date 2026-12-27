@@ -1,18 +1,13 @@
-"""Event health: batched fact loading and aggregation (F15, #268).
+"""Batched fact loading and aggregation for event health scores.
 
-The scored population is the MAIN plan's events whose status is not
-``archived``: scans write metrics, drifts and lifecycle findings only for main
-rows, so a branch copy has nothing of its own to score.
+The scored population is non-archived events on the main branch: scans write
+metrics, drifts, and lifecycle findings only on main.
 
 ``load_facts`` builds :class:`~tripl.services.events.health_score.EventHealthFacts`
-for any number of events in a fixed number of flat queries (ids chunked per
-``IN`` list), and ``score_event`` turns each into a score. Everything else here
-is lookup and aggregation for the routes, the catalog sort and the daily
-snapshot.
-
-"Covering scan configs" of an event, shared by freshness, drifts and signals:
-the configs that wrote a metric for it in the last ``COVERAGE_LOOKBACK_DAYS``
-days, plus the configs bound to its event type.
+with a fixed set of batched queries, never one query per event. Long event id
+lists are split into chunks. ``score_event`` then scores each event.
+Covering scan configs for an event are those with metrics in the last
+``COVERAGE_LOOKBACK_DAYS`` days plus configs bound to its event type.
 """
 
 from __future__ import annotations
@@ -215,7 +210,7 @@ async def load_facts(
     events: Sequence[EventHealthRow],
     now: datetime,
 ) -> dict[uuid.UUID, EventHealthFacts]:
-    """Facts for every event in ``events``, in a fixed number of batched queries."""
+    """Facts for every event in ``events``, in batched queries, never one per event."""
     if not events:
         return {}
     now = to_utc(now)

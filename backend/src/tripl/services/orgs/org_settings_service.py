@@ -1,30 +1,13 @@
-"""An organization's own settings: the view, the write and its checks (F20 PR9-PR11).
+"""Organization-facing settings view, validation, and writes.
 
-Resolution itself lives in :mod:`tripl.services.settings.app_settings_service`
-(``resolve_for_org`` and the ``get_*_config`` getters); this module is the
-organization-facing surface over it:
-
-* :func:`org_settings_payload` — what ``GET /orgs/{org}/settings`` answers: the
-  effective values, where each came from, what the organization would inherit
-  with nothing of its own, and the operator's ceilings.
-* :func:`write_org_changes` — the save, with the checks that only apply to an
-  ORGANIZATION's values: an organization's hosts must be public
-  (critique #14; every organization scope, hosted or self-hosted), its
-  limits may not exceed the operator's (critique #15), and its own embedding
-  model must answer with vectors the index can store (F20 PR10: a test
-  embedding of ``search_embedding_dimensions`` values, else 422). A save that
-  moves an organization's embedding identity enqueues a reindex of that
-  organization's projects only. Its own photo storage (F20 PR11) must be a
-  GCS bucket with a service-account JSON of its own (on a self-hosted instance
-  the local backend too), and its content types a subset of the operator's.
-
-On a self-hosted instance the default organization is an alias of the operator
-scope (critique #17), so its writes land in the operator document and its
-checks are the operator's (none of the above) — except that the credential
-groups there (SMTP relay, AI endpoint and key) carry every user's account mail
-and, under ``ORG_SETTINGS_OPERATOR_FALLBACK=all``, every other organization's AI
-traffic, so writing them still needs a platform admin
-(:func:`require_operator_credential_writer`).
+- :func:`org_settings_payload` returns effective values, provenance, inherited
+  baseline, and operator ceilings (with inherited operator identifiers redacted).
+- :func:`write_org_changes` validates org writes: public hosts (https for AI and
+  embedding endpoints), operator ceilings, narrowed MIME types, GCS service-account
+  pinning, and live embedding-dimension probing (queuing an org-only reindex if
+  identity changes).
+- Self-hosted default org writes target the operator document; credential
+  groups and photo ceilings still require a platform admin.
 """
 
 from __future__ import annotations
@@ -106,19 +89,15 @@ CREDENTIAL_FIELDS: frozenset[str] = frozenset(
     }
 )
 
-#: What only a platform admin may write in the OPERATOR scope, reached through
-#: a self-hosted default organization: the credential groups (storage among
-#: them, F20 PR11: the operator's bucket holds every inheriting organization's
-#: photos) and the operator's photo ceilings — the upload size cap is the
-#: request-body limit of every organization, and the content-type list is the
-#: allow-list every organization's own list is narrowed to.
+#: Fields requiring a platform admin when writing the operator scope via a
+#: self-hosted default org: credential groups (shared relays/endpoints/buckets)
+#: plus photo size and MIME ceilings that bound every tenant.
 OPERATOR_ALIAS_PLATFORM_FIELDS: frozenset[str] = CREDENTIAL_FIELDS | {
     "photo_max_size_mb",
     "photo_allowed_mime",
 }
 
-#: The service-account JSON is an organization's own; the operator's GCS
-#: credentials are a server path or the server's identity (critique #12).
+#: Service-account JSON is org-only; operator GCS uses a path or ambient identity.
 OPERATOR_GCS_CREDENTIALS_READ_ONLY = (
     "The operator's GCS credentials are set by GCS_PHOTO_CREDENTIALS_PATH (or the "
     "server's identity), not in settings."
@@ -144,13 +123,11 @@ PLATFORM_ADMIN_REQUIRED = "Platform admin required"
 
 #: The operator's identifiers an organization admin is not shown when it merely
 #: INHERITS the group: some providers use a key id as the SMTP username, and the
-#: embedding endpoint is the operator's infrastructure (the legacy view has
-#: always withheld it from organization admins).
+#: embedding endpoint is the operator's infrastructure.
 _REDACTED_INHERITED_FIELDS: tuple[str, ...] = (
     "smtp_username",
     "search_embedding_base_url",
-    # The operator's bucket (F20 PR11): an organization is told it uses the
-    # platform's storage, not where that is.
+    # Hide the operator's GCS bucket name when inherited.
     "gcs_photo_bucket",
 )
 
@@ -158,19 +135,17 @@ _REDACTED_INHERITED_FIELDS: tuple[str, ...] = (
 def require_operator_credential_writer(
     changes: Mapping[str, Any], *, is_platform_admin: bool
 ) -> None:
-    """403 unless a platform admin writes the OPERATOR scope's credential groups.
+    """Raise 403 unless a platform admin writes operator credential or ceiling fields.
 
-    Reached through a self-hosted default organization (the operator alias): an
-    owner/admin of that organization may change the
-    operator's limits and prompts, but not the relay that carries every user's
-    password-reset mail nor the endpoint other organizations' AI text goes to.
+    Applies to self-hosted default org writes (the operator alias) so org admins
+    cannot alter instance-wide mail relays, shared AI endpoints, or photo limits.
     """
     if not is_platform_admin and not OPERATOR_ALIAS_PLATFORM_FIELDS.isdisjoint(changes):
         raise HTTPException(status_code=403, detail=PLATFORM_ADMIN_REQUIRED)
 
 
 def flatten_changes(sections: Mapping[str, Any]) -> dict[str, Any]:
-    """``{"email": {"smtp_host": ...}}`` -> ``{"smtp_host": ...}`` (explicitly set keys only)."""
+    """Flatten sectioned org settings updates into a single key-value dict."""
     changes: dict[str, Any] = {}
     for value in sections.values():
         if isinstance(value, dict):
@@ -301,11 +276,10 @@ def _check_ceilings(changes: Mapping[str, Any], operator: ResolvedSettings) -> N
 
 
 def local_backend_allowed(scope: uuid.UUID | None) -> bool:
-    """Whether this scope may keep photos on the server's disk.
+    """Return whether ``scope`` may use local disk photo storage.
 
-    The operator scope may (its own server); an organization only on a
-    single-team instance (design section 4): on a multi-tenant one the disk is the
-    operator's, shared by tenants, and outside any organization's control.
+    Allowed for operator scope and single-team instances; forbidden for hosted
+    organizations because server disk is shared across tenants.
     """
     return scope is None or not tenancy.multi_tenant()
 
@@ -335,9 +309,7 @@ def _check_service_account(raw: str) -> None:
         raise HTTPException(
             status_code=422, detail="GCS credentials must be a service-account key."
         )
-    # google-auth POSTs to the key's token_uri on every refresh: an
-    # organization's key may only name Google's (critique #14, the egress rule
-    # every other organization-controlled endpoint follows).
+    # Pin ``token_uri`` to Google because google-auth POSTs to it on refresh.
     if info.get("token_uri") not in (None, "", GOOGLE_TOKEN_URI):
         raise HTTPException(
             status_code=422,
@@ -437,12 +409,11 @@ async def _check_storage(
 async def validate_org_changes(
     session: AsyncSession, scope: uuid.UUID, changes: Mapping[str, Any]
 ) -> None:
-    """The save-time checks of an ORGANIZATION scope write (not the operator alias).
+    """Run save-time validation for an organization scope (not the operator alias).
 
-    Hosts must be public in every organization scope, whatever the deployment
-    mode: on a self-hosted instance only the default organization is the
-    operator's own team (and it is the operator scope, never checked here); any
-    other organization is a tenant as on a hosted instance.
+    Hosts must be public in every deployment mode, because every organization scope
+    is a tenant. AI and embedding endpoints must also be https. Ceilings, MIME
+    allow-lists, storage and embedding dimensions are checked too.
     """
     operator = app_settings_sources.resolve_settings(
         await app_settings_core.get_service_overrides(session), None
@@ -467,17 +438,11 @@ async def validate_org_changes(
 async def _check_embedding_dimensions(
     session: AsyncSession, scope: uuid.UUID, changes: Mapping[str, Any]
 ) -> None:
-    """422 unless the organization's own embedding model fits the index (F20 PR10).
+    """Raise 422 if the prospective embedding config cannot produce index-width vectors.
 
-    Resolves what the organization WOULD run with after this save and, when
-    that is its own endpoint with embeddings on, embeds one short text with it.
-    ``search_embedding_dimensions`` is the operator's (vector(1536) for
-    everyone): a model answering with another width, or not answering, would
-    leave every document ``failed``. An organization with embeddings off is not
-    checked. One that inherits the operator's endpoint is not probed over HTTP
-    (the operator's infrastructure), but switching embeddings on still needs a
-    config that can embed at all — a supported provider and a key — or its
-    whole corpus would go ``pending`` and be chased on every tick for nothing.
+    Probes an org's own endpoint against ``search_embedding_dimensions`` when
+    embeddings are enabled so misconfigured models do not fail every document.
+    Inherited endpoints are not probed, but enabling requires ``can_embed``.
     """
     prospective = app_settings_core.apply_org_override_changes(
         await app_settings_core.get_org_overrides(session, scope), changes
@@ -545,12 +510,12 @@ async def write_org_changes(
     *,
     is_platform_admin: bool,
 ) -> uuid.UUID | None:
-    """Save ``changes`` (ORG_FIELDS only) for ``org_id``; returns the scope written.
+    """Save ``ORG_FIELDS`` changes for ``org_id`` and return the written scope.
 
-    ``None`` means the operator document: a self-hosted default organization,
-    whose credential groups only a platform admin may write, and whose embedding
-    endpoint is ``SEARCH_EMBEDDING_BASE_URL`` (422). A save that moves the
-    organization's embedding identity queues the reindex of its projects.
+    ``None`` means the operator document (self-hosted default org). There, credential
+    groups and photo ceilings require a platform admin. The embedding endpoint and the
+    GCS key raise 422, because the operator sets them in the server's environment.
+    Enqueues an org search reindex if embedding identity changed.
     """
     unknown = sorted(set(changes) - ORG_FIELDS)
     if unknown:

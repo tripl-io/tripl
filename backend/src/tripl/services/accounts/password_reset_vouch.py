@@ -51,15 +51,12 @@ def _manages_everywhere(
 async def still_vouched_for(
     session: AsyncSession, *, issued_by_id: uuid.UUID, user_id: uuid.UUID
 ) -> bool:
-    """Whether ``issued_by_id`` may still hand ``user_id`` a reset link. No commit.
+    """Re-verify at redemption that ``issued_by_id`` still manages ``user_id``. No commit.
 
-    The confirm asks this of a link minted from the Members page: the rules of
-    :func:`~tripl.services.accounts.password_reset_links.issue_for_member` held when it
-    was minted, but within the link's hour the minter may have been removed or
-    demoted, or the account promoted to owner, made a platform admin or added to
-    an organization the minter does not manage. Any of those and the link no
-    longer vouches for the account. (Never their own account, and a verified
-    address stays verified.)
+    Ensures a hand-delivered reset link cannot be redeemed if the issuer was
+    removed or demoted, or if the target became an owner, platform admin, or
+    member of an unmanaged organization after the link was minted. The own-account
+    and unverified-address rules need no re-check: neither can change after minting.
     """
     actor_roles, target_roles = await _roles(session, issued_by_id, user_id)
     if not target_roles or not _manages_everywhere(actor_roles, target_roles):

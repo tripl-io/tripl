@@ -8,13 +8,10 @@ from sqlalchemy.types import TypeDecorator
 
 
 class UtcDateTime(TypeDecorator[datetime]):
-    """Timezone-aware UTC datetime that survives backends without tz support.
+    """Aware UTC datetime column type that preserves UTC across backends.
 
-    Backends such as SQLite drop tzinfo on storage and hand back naive
-    datetimes even for ``DateTime(timezone=True)`` columns, which then cannot
-    be compared against an aware ``datetime.now(UTC)``. This decorator coerces
-    every bound value to UTC and re-attaches UTC tzinfo on the way out, so
-    application code can always assume aware-UTC datetimes.
+    Coerces bound values to UTC and re-attaches UTC tzinfo on read so backends
+    like SQLite (which drop tzinfo) still return aware UTC datetimes.
     """
 
     impl = DateTime(timezone=True)

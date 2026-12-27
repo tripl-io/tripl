@@ -1,24 +1,14 @@
-"""Stored translations of docs catalog notes: asking for one, editing, serving.
+"""Stored translations of docs catalog notes: queueing, editing, and serving.
 
-A translation is asked for once (:func:`request_translation`): the language
-the person typed is turned into a tag (by the model when it is a name), a
-``pending`` row is written and a worker task (``worker/tasks/docs_translate``)
-makes the text with the organization's AI key. From then on it is stored text:
-people edit it (:func:`write_translation`), every save is a revision, and it
-never follows the original by itself. Reading it is :func:`served`, which picks
-what a read of a note returns:
+:func:`request_translation` creates a ``pending`` row and enqueues
+``worker/tasks/docs_translate`` using the organization's AI key. Once saved,
+translations are versioned text that do not auto-follow source edits and inherit
+the parent note's access rules.
 
-* a read that names a language gets that translation, even when it is behind
-  the original (``translation_outdated``), or the original with
-  ``translation_fallback`` saying why;
-* a read that names none gets the project's AGENT default
-  (``projects.docs_agent_lang``) when it is up to date, else the original;
-* ``original`` is the original.
-
-The app always names what it shows (the person's choice, or the project's
-human default), so "names none" is an agent's read. A translation has no
-access of its own: whoever may read (or edit) the note may read (or edit) its
-translations.
+:func:`served` selects the response text: explicit ``lang`` returns that
+translation (even if outdated) or falls back to original; omitted ``lang``
+(agent reads) uses ``projects.docs_agent_lang`` only when up to date;
+``original`` always returns the source note.
 """
 
 from __future__ import annotations

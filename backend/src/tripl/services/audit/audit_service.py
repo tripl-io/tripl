@@ -46,16 +46,9 @@ _REDACTED_KEYS = frozenset(
     }
 )
 
-# ``audit_log.target_name`` is String(255) and no call site truncated. Every
-# target that existed before events fits by construction — event_type, field,
-# variable and meta_field names are String(100), plan_branch is String(255) —
-# but ``Event.name`` is String(500), so a 300-character event name would make
-# the audit INSERT fail with "value too long for character varying(255)" AFTER
-# the event itself was already committed: a 500 response with the write applied
-# and no audit row. The guard lives here, not at the six event call sites, so
-# the next long-named target cannot reintroduce it. Widening the column was the
-# alternative and was rejected: a migration whose downgrade has to truncate
-# rows, for a display-only field.
+# ``audit_log.target_name`` is ``String(255)`` while ``Event.name`` is
+# ``String(500)``. Truncate centrally here so long event names cannot fail the
+# audit INSERT after the write itself has already committed.
 _TARGET_NAME_MAX = 255
 
 
@@ -91,12 +84,12 @@ def bulk_payload(
     names: Sequence[str] | None = None,
     extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """The payload of the ONE row a bulk request files.
+    """Build the single audit payload for a bulk request.
 
-    ``count`` is the true number of targets; ``<noun>_ids`` and ``<noun>_names``
-    are samples of it. Pass the ids actually touched, without duplicates, not
-    the request's list. A delete passes ``names`` too: afterwards nothing else
-    says what the ids were. The fixed keys win over ``extra``.
+    Pass every ID actually touched, without duplicates, not the raw request list:
+    ``count`` is the true number of targets, while the ID and name lists are samples
+    of at most ``_BULK_SAMPLE``. Deletes must also pass ``names`` because the deleted
+    rows no longer exist. Fixed keys override ``extra``.
     """
     return {
         **(extra or {}),
@@ -121,35 +114,13 @@ async def record(
     commit: bool = True,
     organization_id: uuid.UUID | None | Literal[BoundOrg.token] = BOUND_ORG,
 ) -> AuditLog:
-    """Write one audit row.
+    """Write one audit row, truncating ``target_name`` and masking secret payload keys.
 
-    ``commit`` exists for the one caller that writes a BATCH of rows for a single
-    user action: the inbox bulk route files one row per incident, and committing
-    inside that loop made a 200-incident mute 200 separate transactions, any of
-    which could fail after the earlier ones were already durable — leaving
-    incidents silenced with no record of who silenced them. Passing
-    ``commit=False`` and committing once after the loop makes the batch atomic.
-
-    It defaults to True because every other caller writes exactly one row and
-    relies on this function to land it; flipping that default would silently
-    leave audit rows uncommitted across the whole API.
-
-    ``target_name`` is truncated to the column width — see ``_TARGET_NAME_MAX``
-    for why that is a guard and not a formality.
-
-    The branch is NOT a parameter. It is read off the request-scoped contextvar
-    that ``api.deps.get_branch_id_override`` — the one function that resolves
-    ``?branch=`` — binds, so EVERY branch-scoped route handler records it
-    without a single call-site edit and the next one cannot forget to.
-    Deliberately not a census: this sentence used to say "all 21
-    ... and the 22nd", which was already off by one when it was written and is
-    off by six now that the six event routes record. Universal quantification is
-    what the mechanism guarantees, and it cannot go stale.
-    A NULL ``branch_id`` with an empty ``branch_name`` means "not written through
-    a branch-scoped request": either main, or an action with no plan-branch
-    dimension at all (alerting, scans, data sources, users, API keys). It does
-    not assert "main", which is why the audit tab shows a chip only when
-    ``branch_name`` is non-empty.
+    Only top-level keys in ``_REDACTED_KEYS`` are masked: a nested secret must be a
+    ``SecretStr`` or be removed by the caller.
+    ``commit=True`` serves single-row callers; batch callers pass ``commit=False``
+    and commit once for atomicity. Branch comes from ``current_branch()`` (empty
+    does not imply ``main``); pass ``organization_id=None`` for platform scope.
     """
     project_id: uuid.UUID | None
     slug = ""
@@ -210,19 +181,11 @@ async def record(
 
 
 async def _project_scope(session: AsyncSession, project_slug: str) -> ColumnElement[bool]:
-    """The rows of the project ``project_slug`` names in the bound organization.
+    """Build a predicate matching ``project_slug`` in the bound organization.
 
-    Resolve the slug to a project and filter on the ID. ``project_slug`` on a
-    row is DENORMALIZED — the slug the project answered to when the row was
-    written — so matching the label means a rename splits a trail in two and a
-    slug re-used by a later project makes it inherit its predecessor's history.
-
-    The fallback is the other half of the same idea: when NOTHING live answers
-    to this slug, the label is all there is and no live project can be confused
-    by it. That is what keeps a deleted project's rows reachable — including its
-    ``project.delete`` row, which is born with a NULL project id because it is
-    written after its subject is gone. Callers fence the label fallback to the
-    bound organization: a deleted project's slug names nothing outside it.
+    Matches resolved ``Project.id`` when live so renames or reused slugs never
+    split or leak history. Falls back to denormalized ``project_slug`` only
+    when deleted (including ``project.delete``); callers must filter by org.
     """
     owner_id: uuid.UUID | None = await session.scalar(
         select(Project.id).where(project_slug_clause(project_slug))
@@ -246,8 +209,8 @@ async def list_entries(
     limit: int = 50,
     offset: int = 0,
 ) -> AuditListResponse:
-    # Only the bound organization's feed (F20 PR4): an organization admin must
-    # not read another organization's payloads (warehouse details, scan SQL).
+    # Restrict to the bound organization so one tenant never reads another's
+    # audit payloads (warehouse details, scan SQL).
     conditions = [AuditLog.organization_id == owning_org_id()]
     if project_slug:
         conditions.append(await _project_scope(session, project_slug))
@@ -262,14 +225,9 @@ async def list_entries(
     if until:
         conditions.append(AuditLog.created_at < until)
 
-    # `created_at` alone is NOT a total order here. It is `server_default=now()`,
-    # i.e. Postgres `transaction_timestamp()`, so every row a batch writes shares
-    # one byte-identical value — the inbox bulk route (`record(..., commit=False)`
-    # in a loop) files up to 200 of them per click. LIMIT/OFFSET runs each page as
-    # its own top-N sort with a different bound, so ties are free to come out in a
-    # different order per page: paging through a tie group repeated some rows and
-    # made others unreachable. The primary key is unique, so appending it makes
-    # the order total and every page a slice of one sequence.
+    # ``created_at`` uses Postgres ``transaction_timestamp()``, so rows written
+    # in one batch share an identical timestamp. Append ``AuditLog.id`` so
+    # ``LIMIT``/``OFFSET`` pagination has a deterministic total order.
     rows = (
         (
             await session.execute(
@@ -295,12 +253,10 @@ async def list_entries(
 async def get_entry(
     session: AsyncSession, entry_id: uuid.UUID, *, project_slug: str | None = None
 ) -> AuditEntryDetailResponse | None:
-    """One entry with the payload the list rows deliberately leave out.
+    """Return one audit entry with its payload, or ``None`` if absent or outside scope.
 
-    ``None`` for an id that is not in the log, so the router can answer 404
-    rather than an empty body — and for another organization's entry, which
-    does not exist for the caller. With ``project_slug``, also for an entry of
-    another project or of none.
+    Entries of another organization, and with ``project_slug`` those of another
+    project or of none, return ``None`` so callers answer 404 without leaking existence.
     """
     query = select(AuditLog).where(
         AuditLog.id == entry_id, AuditLog.organization_id == owning_org_id()

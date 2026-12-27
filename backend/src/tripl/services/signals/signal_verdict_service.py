@@ -1,29 +1,14 @@
-"""Signal verdicts: set / clear, with the incident as source of truth (F01, #254).
+"""Set and clear per-bucket signal verdicts on ``SignalTriage`` (at most one per signal).
 
-A verdict says what a signal turned out to be — ``expected`` (with an optional
-reason), ``tracking_bug``, ``false_positive`` or ``real_issue`` — plus a free-text
-note, its author and when it was set. It extends the signal triage table
-(``SignalTriage``) rather than adding a parallel one: a verdict is one more
-per-bucket action, and a signal carries at most one of them.
+- ``expected`` adds an ``Expected`` chart annotation and hides the signal.
+- ``false_positive`` ratchets scopes via ``alerting_deliveries.tune_false_positive_scopes``.
+- ``tracking_bug`` and ``real_issue`` do not change detection or hide the signal.
 
-* ``expected`` keeps what "mark as expected" always did: a chart annotation on
-  the bucket and the one signal hidden. The reason only documents; it does not
-  suppress later buckets.
-* ``false_positive`` makes detection stricter on the signal's scope through the
-  same ratchet an incident marked false positive uses
-  (``alerting_deliveries.tune_false_positive_scopes``).
-* ``tracking_bug`` / ``real_issue`` record the call and change nothing else.
-
-When the signal was routed to an incident, the incident is the source of truth:
-the verdict writes through to it (false_positive -> false_positive, real_issue
-and tracking_bug -> acknowledged, expected -> resolved, clearing -> reopened),
-the false-positive tuning is the incident's (its delivered scopes), and the
-signal's own row only refines how that status reads (``signal_verdict_read``).
-An incident moved in the inbox reflects onto its signals at read time.
-
-Every change writes an ``EventChange`` (``field="signal_verdict"``) for an
-event-scope signal, so it shows in the event's activity feed; the route writes
-the audit row.
+For routed signals, the incident is source of truth and the signal row only refines
+how its status reads. ``false_positive`` marks the incident and tunes its delivered
+scopes, ``real_issue`` and ``tracking_bug`` acknowledge it, ``expected`` resolves it.
+Clearing the verdict reopens it. Writes ``EventChange(field="signal_verdict")`` for
+event signals; routes write audit rows.
 """
 
 from __future__ import annotations
@@ -390,13 +375,11 @@ async def clear_verdict(
     bucket: datetime,
     user_id: uuid.UUID,
 ) -> VerdictClear:
-    """Take the signal's verdict away. Idempotent.
+    """Clear the signal's verdict (idempotent).
 
-    On a routed signal whose incident status IS a verdict (acknowledged,
-    resolved, false positive), the incident is reopened: otherwise the verdict
-    would keep reading off it. Detection tuning a false positive did is not
-    undone, as with reopening in the inbox; the override is deleted from
-    Detection settings.
+    Reopens a routed incident whose status encodes a verdict (``acknowledged``,
+    ``resolved``, ``false_positive``) so the verdict stops reading off it. Does
+    not undo false-positive scope overrides (delete those in Detection settings).
     """
     project = await resolve_project(session, slug)
     project_id = project.id

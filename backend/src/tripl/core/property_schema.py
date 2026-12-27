@@ -1,21 +1,10 @@
-"""JSON Schema fragments on variables (F23, #306).
+"""JSON Schema fragments and scan-time type inference for variables.
 
-A variable's ``variable_type`` is the coarse kind every reader already knows;
-``json_schema`` refines it the way JSON Schema spells a property: an integer
-instead of a number, a date-time format, the item type of an array, the
-sub-schema of an object. Nested objects are one variable with a sub-schema,
-never dotted variables (owner decision 5).
-
-Only a subset of JSON Schema is accepted, and anything outside it is refused
-by name rather than stored and ignored: no ``$ref``, no combinators, one
-``type`` per node (one type per property, owner decision 4). Documented values
-are not part of the fragment at the top level — they stay in
-``allowed_values`` and the per-event overrides, and an export emits them as
-``enum``, so the list is never kept twice. A nested node has no such list of
-its own and may carry ``enum``.
-
-Pure functions, no I/O: the request schemas validate the shape, the variable
-service checks the fragment against the type the row will end up with.
+Refines a variable's coarse ``variable_type`` with a strict JSON Schema subset:
+one ``type`` per node, no ``$ref`` or combinators, and nested objects stay as one
+variable with a sub-schema. Top-level ``enum`` is rejected because documented
+values live in ``allowed_values`` and per-event overrides; nested nodes may use
+``enum``. Pure functions used by request schemas and the variable service.
 """
 
 from __future__ import annotations
@@ -189,13 +178,11 @@ def validate_property_schema(schema: object) -> dict[str, Any]:
 
 
 def check_schema_matches_type(variable_type: str, schema: Mapping[str, Any] | None) -> None:
-    """Refuse a fragment that says something other than ``variable_type``.
+    """Refuse a ``json_schema`` fragment that conflicts with ``variable_type``.
 
-    ``variable_type`` stays the coarse kind, so the pair must agree: a
-    ``number`` may narrow to ``integer``, a ``json`` is an object or an array,
-    the array types pin their item type, and the date types pin their format.
-    A plain ``string`` may not use a date format — that is what the date types
-    are for, and two spellings of one type would split every reader.
+    ``number`` admits ``integer``, ``json`` admits ``object`` or ``array``, array
+    types pin item types, and date types pin formats. Plain ``string`` rejects date
+    formats so there is only one spelling per date type.
     """
     if schema is None:
         return
@@ -233,27 +220,24 @@ def check_schema_matches_type(variable_type: str, schema: Mapping[str, Any] | No
         )
 
 
-# --- Scan-time inference (F23.4) ---------------------------------------------
+# --- Scan-time inference -----------------------------------------------------
 
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _DATETIME_RE = re.compile(
     r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$"
 )
 
-# Every fragment ``infer_property_type`` can write. A scan-minted variable whose
-# schema is one of these still carries only what the scan said, so the
-# retirement sweep and diff housekeeping do not read it as a person's edit. A
-# person who types exactly one of them by hand is indistinguishable — the same
-# one-directional approximation the display-name check accepts.
+# The fixed fragments ``infer_property_type`` can write. It also writes object sub-schemas,
+# so call ``is_scan_inferred_schema`` instead of testing membership here. A person who types
+# exactly one of these fragments is indistinguishable from the scan.
 SCAN_INFERRED_SCHEMAS: tuple[dict[str, Any], ...] = (
     {"type": "array"},
     {"type": "object"},
 )
 
 
-# The only keywords an inferred object sub-schema uses (F23.4e). A schema using
-# anything else — a description, an enum, a bound, a pattern — has a person's
-# hand in it.
+# The only keywords an inferred object sub-schema uses. Any other keyword
+# (description, enum, bound, pattern) marks the schema as user-edited.
 _INFERRED_KEYWORDS = frozenset({"type", "format", "items", "properties", "required"})
 
 
@@ -278,15 +262,11 @@ def _is_inference_shaped(node: object) -> bool:
 
 
 def is_scan_inferred_schema(schema: Mapping[str, Any] | None) -> bool:
-    """Whether *schema* says only what a scan could have inferred.
+    """Return whether ``schema`` contains only scan-inferable structure.
 
-    Besides the fixed fragments, an object schema built from the grammar
-    ``infer_property_type`` writes for sampled objects — types, date formats,
-    item types, properties, ``required`` — reads as the scan's. The
-    approximation is one-directional, like the fixed fragments: a person who
-    only retyped a nested key or edited ``required`` is not told apart, and such
-    a property counts as the scan's in the retirement sweep. What a person
-    usually adds to a schema (a description, an enum, a bound) marks it theirs.
+    Matches :data:`SCAN_INFERRED_SCHEMAS` or an object sub-schema using only
+    ``_INFERRED_KEYWORDS``. A user edit that only retypes a nested key or edits
+    ``required`` is not distinguished and stays eligible for retirement.
     """
     if schema is None or dict(schema) in SCAN_INFERRED_SCHEMAS:
         return True
@@ -345,17 +325,11 @@ def _array_type(arrays: Sequence[list[Any]]) -> tuple[str, dict[str, Any] | None
 
 
 def infer_property_type(values: Sequence[object]) -> tuple[str, dict[str, Any] | None] | None:
-    """The ``(variable_type, json_schema)`` a sample of JSON values supports.
+    """Infer ``(variable_type, json_schema)`` from decoded JSON values, or ``None``.
 
-    ``values`` are decoded JSON (``decode_json_path_value``), so a number is
-    still a number here — the one place the kind survives, since a context
-    stores every value as text. Nulls say nothing and are skipped. ``None``
-    when nothing typed was seen or the kinds disagree (a string beside a
-    number): one type per property, so a mixed sample is a conflict to report,
-    never something to guess (owner decision 4).
-
-    Dates are recognised by their ISO shape; a sample mixing dates and
-    date-times reads as ``datetime``, and either beside free text as ``string``.
+    Skips nulls and returns ``None`` on empty input or mixed incompatible kinds
+    (one type per property). Dates with datetimes widen to ``datetime``, and
+    either with free text widens to ``string``.
     """
     present = [value for value in values if value is not None]
     kind = _common_kind({_kind(value) for value in present})
@@ -375,13 +349,9 @@ def infer_property_type(values: Sequence[object]) -> tuple[str, dict[str, Any] |
     return None
 
 
-# --- Object sub-schemas (F23.4e) ----------------------------------------------
-#
-# A nested object is one property whose sub-schema is inferred from sampled
-# objects: every key a sample carried, each typed from its values the way a
-# top-level property is, and ``required`` naming the keys EVERY sample carried
-# with a value. A key whose values disagree about their kind (or are all null)
-# is left out rather than guessed, the rule a top-level property follows too.
+# --- Object sub-schemas -------------------------------------------------------
+# Infer keys from sampled objects; ``required`` lists keys present and non-null
+# in every sample. Keys with mixed kinds or all nulls are omitted.
 
 _NODE_BY_KIND: dict[str, dict[str, Any]] = {
     "number": {"type": "number"},
@@ -465,22 +435,11 @@ def _node_at(schema: dict[str, Any], path: _SchemaPath) -> dict[str, Any] | None
 def object_schema_changes(  # noqa: C901
     schema: Mapping[str, Any], samples: Sequence[object]
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Key drift of sampled objects against an object property's sub-schema.
+    """Compare decoded object ``samples`` against ``schema``; return ``(changes, merged)``.
 
-    Returns ``(changes, merged)``. Each change is ``{"path", "change"}`` (plus
-    ``expected_type`` and ``observed_type`` for a type change), where
-    ``change`` is
-
-    * ``new_key`` — a sample carried a key its object lists no property for (an
-      object node without ``properties`` describes nothing, so admits any key);
-    * ``missing_required`` — a sample lacked a key its object's ``required``
-      names, or carried it as null;
-    * ``type_change`` — a value of a kind its node does not admit.
-
-    ``merged`` is *schema* with the changes applied — a new key typed from its
-    values, a changed node retyped, a missing key no longer required — and is
-    what accepting the finding writes, so a person's other annotations survive.
-    Pure; ``samples`` are decoded JSON values.
+    Detects ``new_key`` (only when ``properties`` is declared), ``missing_required``
+    (absent or null), and ``type_change`` (unadmitted value kind). ``merged``
+    applies those changes to ``schema`` so Accept preserves user annotations.
     """
     found: dict[tuple[_SchemaPath, str], list[object]] = {}
     expected_at: dict[_SchemaPath, str] = {}
@@ -616,18 +575,12 @@ def _union_node(stored: Mapping[str, Any], observed: Mapping[str, Any]) -> dict[
 def union_object_schemas(
     stored: Mapping[str, Any] | None, observed: Mapping[str, Any] | None
 ) -> dict[str, Any] | None:
-    """One schema that admits what both scans' schemas admit, where one can.
+    """Merge two object schemas into one that admits both, where one type can.
 
-    Properties are merged (a key either side lists is kept), ``required`` is
-    narrowed to the keys both require, and nested objects and array items are
-    merged the same way. A date beside a date-time widens to a date-time and
-    either beside a string to a string. A key seen as two kinds no one type
-    covers (a number and a string) keeps *observed*'s node, so such a key goes
-    on disagreeing with one scan or the other. An object or array one side
-    leaves open stays open, and a keyword stays only where both sides agree.
-    When the two are not both objects the whole schema is *observed*'s; when
-    the union outgrows ``SCHEMA_MAX_BYTES`` it is a bare object, as inference
-    falls back. ``None`` only when *observed* is. Pure.
+    Properties are united, ``required`` is intersected, and compatible scalar kinds are widened.
+    A key with incompatible kinds keeps the ``observed`` node. Other keywords stay only when
+    both sides agree. If either side is not an object schema, the result is ``observed``.
+    If the union exceeds ``SCHEMA_MAX_BYTES``, the result is a bare object schema.
     """
     if observed is None:
         return None
@@ -648,12 +601,10 @@ def merge_nested_changes(
     new: Sequence[Mapping[str, Any]],
     limit: int = NESTED_CHANGES_MAX,
 ) -> list[dict[str, Any]]:
-    """The union of two scans' ``nested_changes``, one entry per (path, change).
+    """Union ``old`` and ``new`` ``nested_changes`` keyed by ``(path, change)``.
 
-    A pair both scans saw takes *new*'s entry, so a type change names the
-    latest observed type. Entries already kept come first when the list is cut
-    at *limit*, so the evidence does not churn; the result is ordered the way
-    ``object_schema_changes`` orders it. Pure.
+    ``new`` overwrites matching pairs so type changes reflect the latest scan.
+    Existing keys take priority at ``limit`` to avoid churn.
     """
     merged: dict[tuple[str, str], dict[str, Any]] = {}
     for entry in (*old, *new):

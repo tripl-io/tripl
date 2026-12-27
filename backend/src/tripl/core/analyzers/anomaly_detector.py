@@ -34,11 +34,10 @@ _SEASONAL_PERIODS_BY_INTERVAL_SECONDS: dict[int, tuple[int, ...]] = {
     24 * 60 * 60: (7,),
 }
 _MIN_CYCLES_PER_PERIOD = 2
-# Phase (seasonal) baseline periods in *descending* length order. Each bucket is
-# compared against the same position in the longest cycle we have enough history
-# for — hour-of-week first, then hour-of-day. This judges a sharp seasonal trough
-# against past troughs (not against a smoothed fit or a flat rolling mean), which
-# is what kills the phase-locked false positives the old STL/rolling paths emit.
+# Phase (seasonal) baseline periods in descending length order. Each bucket is
+# compared against the same position in the longest cycle with enough history
+# (hour-of-week, then hour-of-day) so recurring seasonal troughs match past
+# troughs instead of firing phase-locked false positives.
 _PHASE_PERIODS_BY_INTERVAL_SECONDS: dict[int, tuple[int, ...]] = {
     15 * 60: (96 * 7, 96),
     60 * 60: (24 * 7, 24),
@@ -57,69 +56,43 @@ _RELATIVE_STDDEV_FLOOR_RATIO = 0.03
 # Per-bucket phase baseline is noisier (single point vs a cycle median), so it
 # uses a wider relative floor than the rolling baseline.
 _PHASE_STDDEV_FLOOR_RATIO = 0.05
-# The trend-shift detector compares deseasonalized levels averaged over a full
-# cycle. Its stddev floor is aligned with the per-bucket phase floor (0.05) so a
-# tight residual scale can't inflate small level wobble into a multi-sigma shift.
-# The separate _TREND_MIN_RELATIVE_SHIFT gate below enforces a visible effect
-# size; the old 0.01 floor (with no effect-size gate) flagged 8-49% of buckets on
-# smooth seasonal series that never visibly drifted.
+# Stddev floor for deseasonalized trend shifts, matching the 0.05 phase floor
+# so tight residuals do not inflate small level wobble into multi-sigma shifts.
+# Paired with ``_TREND_MIN_RELATIVE_SHIFT`` to enforce a visible effect size.
 _TREND_STDDEV_FLOOR_RATIO = 0.05
-# Minimum fractional trend-level change (relative to the larger of the pre-shift
-# and current trend levels) required before the trend-shift detector flags a
-# bucket. This is ANDed with the sigma threshold: a shift must be BOTH
-# statistically significant AND a visible fraction of the level. Without it, a
-# few-percent daily sinusoid tripped a flood of "trend shift" rows that deviated
-# <10% from expected.
+# Minimum fractional level change (relative to max of pre-shift and current
+# levels) ANDed with sigma so minor sinusoidal wobble under 15% does not alert.
 _TREND_MIN_RELATIVE_SHIFT = 0.15
-# A run's raw moves fit a shape (``_raw_level_shift``) when they scatter around
-# it by no more than this many units of their own noise. A clean step scatters
-# by under one; a launch from a trickle, read as a flat addition because no
-# pre-launch count clears the volume floor, scatters by 14, since its seasonal
-# profile itself is left over. Past this the shape gives no size: the misfit's
-# scatter, as the band's floor, widened a x3 spike's band past the spike.
+# Max noise-normalized scatter for a raw level shift shape (``_raw_level_shift``).
+# Clean steps sit below 1; misfits (such as a seasonal launch read as a flat
+# addition) scatter much higher and would widen bands past real spikes if used.
 _SHAPE_FIT_MAX_SCATTER = 3.0
-# How many days back a bucket's own hour is read for the move it has kept
-# (``PhaseShift``): three consecutive days always hold a weekday, and few
-# enough follow a ramp.
+# Days back to read a bucket's own hour for ``PhaseShift``: 3 consecutive days
+# always include a weekday while staying short enough to follow a ramp.
 _PHASE_SHIFT_MAX_DAYS = 3
-# How far past its nearest prediction, as a factor, a bucket can sit and still
-# be the run's own change (``_explained_by_phase``), unless the prediction's
-# own noise at the sigma bar is wider. It holds a ramp's next day, a weekday's
-# own weight against the other weekdays, and week-on-week noise on an
-# overdispersed series; a x2 spike or an outage clears it.
+# Multiplicative tolerance around a ``PhaseShift`` prediction (when wider than
+# sigma * counting noise). Absorbs weekday weight and ramp variance while
+# letting 2x spikes or outages clear the bar.
 _PHASE_SHIFT_ALLOWANCE = 1.5
-# How many units of their joint counting noise a pair one period apart must
-# move by before it reads as a change rather than noise (``_phase_shift``). The
-# trend path's 15% bar alone is a 1.5-sigma wobble at a count of 200: a quiet
-# night hour's noise read as a settled pair, and a first-period pair whose
-# partner predates the step counted the step twice.
+# Min joint counting-noise sigmas for a one-period pair move to count as real
+# in ``_phase_shift``: prevents quiet-hour noise from looking settled or
+# double-counting a first-period step.
 _PHASE_SHIFT_MOVE_SIGMA = 3.0
-# A row its run's change cannot explain keeps its own row only when the bucket
-# also stands out from the hours just before it (``_standout``): its move
-# against the same bucket one period earlier (a week, for hourly data), less
-# the median such move of the ``_STANDOUT_HOURS`` buckets before it, must
-# reach this many times the series' own day-to-day scatter at that phase.
-# Replayed on production hourly series, the rows a held change left
-# unexplained (a series wandering by 40% a day, a second step days after a
-# launch, a launch's own hours) stood at most 4 such units out; the demo's
-# x3 incident heads stood at least 5.8 out, a one-hour x30 burst 14.
+# Min day-to-day scatter units a bucket must stand out from the prior
+# ``_STANDOUT_HOURS`` buckets (``_standout``) to keep its own row inside a
+# trend run. Ordinary wander and second steps reach about 4. The first hours of
+# a x3 incident start near 5.8, so a bar above that folds them.
 _STANDOUT_MIN_SPREAD = 4.5
 _STANDOUT_HOURS = 6
-# The scatter is read off pairs one shortest cycle apart, over this many
-# cycles back, at the bucket's own phase and this many buckets either side of
-# it, ...
+# Cycle-to-cycle scatter window: ``_SPREAD_CYCLES`` cycles back within
+# +/- ``_SPREAD_REACH`` buckets of the phase, requiring >= ``_SPREAD_MIN_PAIRS``
+# pairs above the volume floor so newly launched series fold instead of firing.
 _SPREAD_CYCLES = 14
 _SPREAD_REACH = 2
-# ... and only once this many pairs clear the volume floor: a series a day or
-# two past its launch has no scatter to read yet, and its rows fold.
 _SPREAD_MIN_PAIRS = 10
-# Fractional series derive their absolute stddev floor from the series' own
-# robust magnitude instead of the count-shaped 1.0: a ratio living around 0.5
-# gets a ~0.02 floor, so a 0.5 -> 0.8 movement scores as the multi-sigma event
-# it is, while micro-wobble below a few percent of the level stays suppressed.
-# Widened from 0.01 -> 0.04: a 1% floor still let Poisson-like
-# jitter on ratios trip the sigma bar; ~4% of the level is a better "noticeable
-# fractional change" anchor for averages/ratios/sql levels.
+# Relative stddev floor for fractional series (ratios, averages, SQL levels):
+# 4% of robust magnitude suppresses Poisson-like ratio jitter while keeping
+# real fractional moves multi-sigma (count series use an absolute 1.0 floor).
 _FRACTIONAL_STDDEV_FLOOR_RATIO = 0.04
 _FRACTIONAL_STDDEV_FLOOR_EPSILON = 1e-9
 # Minimum length of a strictly monotonic run (ending at the evaluated bucket)
@@ -133,12 +106,8 @@ _MONOTONIC_TREND_MIN_RUN = 4
 def settling_buckets_for(interval: timedelta, delay: timedelta) -> int:
     """Trailing buckets to withhold from anomaly emission for an ingestion ``delay``.
 
-    A warehouse keeps delivering rows for a bucket well after that bucket's clock
-    interval closes, so the newest bucket(s) of a freshly collected series read
-    low purely because the scan ran early. ``delay`` is the
-    wall-clock allowance the operator gives ingestion; this converts it to whole
-    buckets of the series' own grid (rounding up, so any positive allowance
-    withholds at least one bucket).
+    Converts wall-clock ingestion ``delay`` into whole buckets on ``interval``
+    (rounding up so any positive delay withholds at least one bucket).
     """
     if delay <= timedelta(0) or interval <= timedelta(0):
         return 0
@@ -152,14 +121,9 @@ def _fractional_stddev_floor(counts: Sequence[float]) -> float:
         return _FRACTIONAL_STDDEV_FLOOR_EPSILON
     magnitude = median(magnitudes)
     if magnitude == 0.0:
-        # More than half the history is zero. A platform-parity ratio for an
-        # event that only fires on one platform looks exactly like this, and the
-        # parity path deliberately runs with min_expected_count=0, so nothing
-        # else gates it. Taking the median literally collapsed the floor to
-        # 1e-9, and any bucket where the other platform emitted even once scored
-        # z ~ 1e8 — a flood of false parity anomalies on a routine tracking plan.
-        # Fall back to the series' own peak so the floor still
-        # reflects its scale instead of machine epsilon.
+        # When >50% of history is zero (such as single-platform parity with
+        # min_expected_count=0), fall back to peak magnitude so the floor does
+        # not collapse to machine epsilon and fire on a single non-zero bucket.
         magnitude = max(magnitudes)
     return max(magnitude * _FRACTIONAL_STDDEV_FLOOR_RATIO, _FRACTIONAL_STDDEV_FLOOR_EPSILON)
 
@@ -190,12 +154,10 @@ class DetectedAnomaly:
     stddev: float
     z_score: float
     direction: str
-    # The FLOORED stddev actually used in the z denominator (not the raw
-    # ``stddev`` scale). The chart band = expected +- sigma_threshold *
-    # effective_stddev, so "outside the band" equals "flagged" (contract C1/C4).
+    # Floored stddev used in the z denominator; chart band is
+    # ``expected +- sigma_threshold * effective_stddev`` so outside-band equals flagged.
     effective_stddev: float = 0.0
-    # Which detection path produced this row: one of
-    # "phase" | "rolling" | "trend" | "fractional" (contract C1).
+    # Detection path that produced this row: "phase", "rolling", "trend", or "fractional".
     kind: str = "phase"
 
 
@@ -208,12 +170,10 @@ class ForecastPoint:
 
 @dataclass(frozen=True)
 class SuppressedRange:
-    """A half-open bucket range this pass deliberately declined to score.
+    """Half-open bucket range this pass declined to score because an earlier pass owns it.
 
-    Not "nothing was found here" — "an earlier pass already had its say here and
-    this one is not entitled to overwrite it". A caller that rewrites a window by
-    DELETE-then-INSERT must exclude these ranges from the DELETE, or it destroys
-    the earlier verdict and replaces it with nothing.
+    Callers rewriting a window via DELETE-then-INSERT must exclude these ranges
+    from the DELETE or they erase the earlier outage announcement.
     """
 
     start: datetime
@@ -242,24 +202,18 @@ class BaselinePoint:
 
 @dataclass(frozen=True)
 class DetectionResult:
-    """What one detection pass has to say about its evaluation window.
+    """Output of one detection pass over its evaluation window.
 
-    ``anomalies`` are the rows to store. ``suppressed_ranges`` are the parts of
-    the window whose stored rows must be left alone (see ``SuppressedRange``);
-    they are deliberately NOT derivable from ``anomalies``, since the whole point
-    is that the pass emits nothing there.
+    ``suppressed_ranges`` names intervals whose existing stored rows must not be
+    deleted when replacing window anomalies (not derivable from ``anomalies``).
     """
 
     anomalies: list[DetectedAnomaly]
     suppressed_ranges: tuple[SuppressedRange, ...] = ()
-    # The per-bucket (phase / rolling / fractional) baseline of every bucket
-    # this pass SCORED — cleared the volume gate inside the emission window —
-    # whether or not it was flagged, so the chart can draw a continuous band.
-    # Buckets the pass skipped (history too short, below the
-    # volume floor, settling, a fractional ramp, a provably silent series)
-    # carry none, and so do buckets whose own flag was dropped in favour of the
-    # one row reporting a trend shift or outage (see ``_drawable_baselines``).
-    # Trend rows keep their own expectation on the anomaly row.
+    # Per-bucket baselines for every scored bucket in the emission window so the
+    # chart draws a continuous band. Excludes skipped buckets (short history,
+    # below floor, settling, fractional ramps, silent series) and buckets whose
+    # per-bucket flag was folded into a trend shift or outage (see ``_drawable_baselines``).
     baselines: tuple[BaselinePoint, ...] = ()
 
 
@@ -270,19 +224,11 @@ def expand_series(
     end_exclusive: datetime,
     covered_buckets: set[datetime] | None = None,
 ) -> list[SeriesPoint]:
-    """Zero-fill missing buckets onto the interval grid.
+    """Zero-fill missing buckets onto the interval grid up to ``end_exclusive``.
 
-    ``covered_buckets`` (contract C2) marks the buckets a scan
-    actually observed. When provided, a bucket NOT in the set is EXCLUDED from
-    the expanded series entirely rather than zero-filled, so a collection gap no
-    longer reads as a real drop to zero (fake ``z << -3`` "drop" anomalies). A
-    covered bucket with no data point is still zero-filled — that is a genuine
-    "scan ran, zero events" observation. When ``None`` the behavior is
-    byte-identical to the historical unconditional zero-fill.
-
-    A NaN or infinite point is EXCLUDED the same way an uncovered bucket is —
-    neither zero-filled nor kept — so it can neither become a fake zero nor
-    poison every mean, band and z-score it touches.
+    When ``covered_buckets`` is provided, uncovered buckets are excluded rather
+    than zero-filled so collection gaps do not read as drops to zero. NaN and
+    infinite points are excluded the same way.
     """
     if not points:
         return []
@@ -336,23 +282,11 @@ def _effective_stddev(
     absolute_floor: float = 1.0,
     poisson: bool = False,
 ) -> float:
-    """Stddev clamped from below so flat baselines don't produce huge z-scores.
+    """Clamp ``stddev`` from below so flat baselines do not produce huge z-scores.
 
-    The floor is the larger of (``absolute_floor``, ``ratio`` * expected_count).
-    Count-shaped series keep the historical 1.0 absolute floor (sub-unit
-    deviations on volumes are noise); fractional series pass a floor derived
-    from their own magnitude, otherwise a 1.0 floor would flatten every
-    sub-unit ratio movement to z~0. ``ratio`` lets each detector
-    pick its own tightness (wider for the noisy per-bucket phase baseline,
-    tighter for the averaged trend).
-
-    ``poisson`` (COUNT-shaped per-bucket detection only) adds a
-    ``sqrt(expected_count)`` term to the floor: a count process of rate N has
-    natural spread ~sqrt(N), so a flat baseline of N needs ~sigma*sqrt(N)
-    deviation to flag regardless of ``min_expected_count``. This kills
-    Poisson-noise flags on low-volume events (e.g. 10 -> 14) that a fixed 1.0
-    floor turned into a 4-sigma "spike". It is NOT applied to the averaged
-    trend path, which has its own relative effect-size gate.
+    The floor is the largest of ``absolute_floor``, ``abs(expected_count) * ratio`` and, with
+    ``poisson=True``, ``sqrt(expected_count)``. Pass ``poisson`` only on count-shaped per-bucket
+    paths, to suppress counting noise. The averaged trend path has an effect-size gate instead.
     """
     relative_floor = max(abs(expected_count) * ratio, absolute_floor)
     if poisson and expected_count > 0:
@@ -366,31 +300,19 @@ def _clears_volume_gate(
     *,
     signed: bool,
 ) -> bool:
-    """Whether an expectation is substantial enough for this series to be scored.
+    """Return whether ``expected`` clears ``settings.min_expected_count``.
 
-    ``min_expected_count`` is a floor on VOLUME, and for a series that can go
-    negative volume is the MAGNITUDE: a level of -100 is exactly as substantial
-    as one of +100. Comparing the signed value against a non-negative floor
-    rejected that whole class on every scoring path, so a ``fact`` sum/avg/min/max
-    over a signed column, or any ``sql`` metric sitting below zero, stayed listed
-    as monitored and could never signal.
-
-    A series that never goes negative keeps the historical signed comparison
-    verbatim, so no count-shaped behaviour moves — which is why ``signed`` is
-    decided once, from the series itself, in :func:`detect_anomalies`.
+    Uses ``abs(expected)`` when ``signed=True`` so negative-valued fact/SQL
+    metrics are judged by magnitude, and signed ``expected`` otherwise.
     """
     return (abs(expected) if signed else expected) >= settings.min_expected_count
 
 
 def _continues_monotonic_trend(counts: Sequence[float], idx: int) -> bool:
-    """True when ``counts[idx]`` extends a strictly monotonic run of at least
-    ``_MONOTONIC_TREND_MIN_RUN`` buckets ending at ``idx``.
+    """Return True if ``counts[idx]`` ends a strict monotonic run of ``_MONOTONIC_TREND_MIN_RUN``.
 
-    Used only by the fractional per-bucket path: a bucket riding a smooth,
-    sustained ramp is part of a *trend*, not a point anomaly, so it is deferred
-    to the trend-shift detector instead of being flagged on
-    every rung. A flat baseline with a single jump is NOT monotonic here (equal
-    neighbours break the strict run), so genuine step spikes still flag.
+    Fractional per-bucket path only: defers smooth ramps to the trend-shift
+    detector instead of flagging every step, while single jumps still flag.
     """
     if idx < _MONOTONIC_TREND_MIN_RUN:
         return False
@@ -400,19 +322,9 @@ def _continues_monotonic_trend(counts: Sequence[float], idx: int) -> bool:
     return increasing or decreasing
 
 
-# The robust MSTL fit below is the single most expensive thing a metrics scan
-# does: ~1.4s per scope over the ~530-bucket history an hourly grid loads, and it
-# is 97% of the wall time of a collection once the provably-silent scopes are
-# skipped (measured on the demo's in-memory warehouse). It is also
-# a PURE function of (series, grid) — and identical series are routine on real
-# projects: a scan whose platform column carries a single value (an iOS-only or
-# Android-only scan) produces a platform-parity ratio of exactly
-# 1.0 for EVERY scope, and the parity path has no volume gate to skip them, so
-# the same fit was recomputed once per scope per run. Memoizing on the full
-# series makes those runs collapse to one fit while staying byte-identical to the
-# uncached path: a series that differs anywhere is a different key.
-#
-# 64 entries of three ~530-float tuples is well under a megabyte.
+# Memoize STL/MSTL fits on ``(counts, interval)``: the robust fit dominates scan
+# time, and scopes can share an identical series. 64 entries of ~530-float
+# triples take a few MB.
 _FIT_CACHE_MAX_ENTRIES = 64
 
 _FitComponents = tuple[tuple[float, ...], tuple[float, ...], tuple[float, ...]]
@@ -427,14 +339,8 @@ def _fit_components_cached(
     if not periods:
         return None
 
-    # A FLAT series decomposes exactly: LOESS reproduces a constant, so STL on
-    # ``y == c`` gives trend == c, seasonal == 0, residuals == 0 analytically.
-    # statsmodels computes that same answer to ~1e-13 by running fifteen robust
-    # iterations of three LOESS passes per period, at ~1.4s a go. Flat series are
-    # routine here rather than a curiosity: a scan whose platform column carries
-    # a single value gives EVERY scope a platform-parity ratio of exactly 1.0.
-    # This is a shortcut, not an approximation — and a flat trend
-    # can never trip the shift detector either way (level change is 0).
+    # Constant series decomposes analytically (trend=c, seasonal=0, resid=0),
+    # skipping iterative LOESS fits on flat series like single-platform parity.
     if len(set(counts)) == 1:
         level = float(counts[0])
         flat = (0.0,) * len(counts)
@@ -467,39 +373,20 @@ def _fit_components(
     *,
     interval: timedelta,
 ) -> _FitComponents | None:
-    """STL/MSTL decomposition returning (trend, seasonal, residuals).
+    """Return cached STL/MSTL ``(trend, seasonal, residuals)`` tuples, or ``None``.
 
-    Used only by the trend-shift detector and to reconstruct the pre-shift
-    expected level. Returns None when there isn't enough history to fit.
-
-    The components are immutable tuples because they are shared out of a cache
-    keyed on the exact input series (see ``_fit_components_cached``); callers
-    read and slice them, never mutate.
+    Used by the trend-shift detector. Returned tuples are shared from
+    ``_fit_components_cached`` and must never be mutated by callers.
     """
     return _fit_components_cached(tuple(counts), interval)
 
 
 def _grid_slots(points: Sequence[SeriesPoint], interval: timedelta) -> list[int]:
-    """Position of each point on the interval grid, counted from the first point.
+    """Return each point's integer slot on ``interval`` relative to ``points[0]``.
 
-    The analyzed list is NOT the grid: ``expand_series`` omits buckets a scan
-    never covered and ``_present_series`` omits buckets that carry no value, so
-    the list index of a bucket shifts by one for every hole before it. Phase
-    (same hour-of-day / hour-of-week) partners must be selected on the grid
-    position, never on the list index — with one hourly collection missing, an
-    index-keyed baseline compares 05:00 against the previous day's 04:00 and
-    scores the resulting mismatch as a real event. Replayed over the real
-    acme-ios project_total series with that project's live settings, marking a
-    single bucket uncovered turned 0 anomalies into 2 spikes (08-04 04:00 z=+4.2,
-    08-04 05:00 z=+4.8) — the same two rows for every one of five hole positions
-    between 4h and 100h before the window, because what fires is the phase
-    rotation, not the hole.
-
-    Slots are relative to the first analyzed bucket rather than to an absolute
-    epoch: a phase partner is any bucket whose slot distance is a multiple of
-    the period, which is the same set whatever origin is chosen, and the count
-    of elapsed cycles (``slot // period``) stays meaningful. On a contiguous
-    grid ``slots[i] == i``, so nothing about today's behavior changes.
+    Phase matching and cycle counts must use grid slots rather than list indices
+    because ``expand_series`` and ``_present_series`` omit uncovered or missing
+    buckets; list indexing would rotate phases across holes.
     """
     origin = points[0].bucket
     return [(point.bucket - origin) // interval for point in points]
@@ -547,8 +434,7 @@ def _score_against_baseline(
     kind: str,
 ) -> DetectedAnomaly | None:
     z_score = (point.count - baseline.expected_count) / baseline.effective_stddev
-    # ``abs(nan) < sigma`` is False, so without the finiteness test a NaN z
-    # slipped through as an "anomaly".
+    # ``abs(nan) < sigma`` is False, so guard finiteness before flagging.
     if not isfinite(z_score) or abs(z_score) < settings.sigma_threshold:
         return None
 
@@ -591,16 +477,11 @@ def _rolling_baseline_at(
 
 
 def _phase_level_window(interval: timedelta, period: int) -> int:
-    """Trailing window (in buckets) whose mean defines "the current level".
+    """Trailing bucket count whose mean defines the current level for phase re-leveling.
 
-    The re-leveled phase expectation is ``median(factors) * current_level``. When
-    ``current_level`` averages the FULL phase period, an hour-of-week baseline
-    (period 168) anchors the expectation to a 7-DAY trailing mean, so a step
-    change takes ~a week to be absorbed and the same incident is re-announced
-    every hour for days. Averaging over the SHORTEST seasonal
-    cycle instead (a day, for hourly data) keeps the level phase-independent — it
-    still spans one whole cycle, so every phase sees the same level — while
-    converging on a sustained shift within that single cycle.
+    Uses the shortest seasonal cycle (such as 1 day for hourly data) rather than
+    the full week period so expectations stay phase-independent while absorbing
+    a sustained level shift within one day instead of a full week.
     """
     candidates = _PHASE_PERIODS_BY_INTERVAL_SECONDS.get(int(interval.total_seconds()), ())
     return min(period, min(candidates)) if candidates else period
@@ -632,33 +513,11 @@ def _seasonal_factors(
     *,
     signed: bool = False,
 ) -> tuple[list[float], float]:
-    """Level-normalized seasonal factors for ``idx``'s phase, and the current level.
+    """Compute level-normalized seasonal factors for ``idx``'s phase and current level.
 
-    Each prior same-phase count is divided by the mean level of its own trailing
-    ``level_window`` buckets, yielding a factor that captures the seasonal SHAPE
-    at this phase independent of the overall level. ``current_level`` is the mean
-    of the trailing ``level_window`` buckets immediately before ``idx`` — the
-    same window, so numerator and denominator stay consistent. Multiplying the
-    median factor by ``current_level`` gives a seasonal expectation that tracks a
-    sustained level shift instead of lagging it; see
-    ``_phase_level_window`` for why the window is one SHORT cycle rather than the
-    full phase period. Cycles whose level is 0 (all-zero history) contribute no
-    factor.
-
-    ``signed`` short-circuits the whole normalization to the degenerate
-    fallback below — the raw same-phase median, a correct if less adaptive
-    baseline — and leaves sustained level shifts to the trend path.
-    The per-cycle ``level > 0`` test cannot stand in for it: it
-    only excludes a partner whose trailing mean is non-POSITIVE, and a series
-    that straddles zero (small positive buckets plus one deep negative one) keeps
-    every trailing mean positive-but-tiny, so ``counts[j] / level`` explodes.
-    That produced an expectation of -726 on a series whose observed range was
-    [-220, +11], which the magnitude gate in :func:`_clears_volume_gate` then
-    admitted as a 6.4-sigma "spike". The divisor has to be far from zero, not
-    merely above it, and on a signed series nothing bounds it away.
-
-    Both the partner selection and the two level windows are keyed on the grid
-    slot (``_grid_slots``), so a missing bucket cannot rotate the phase.
+    Normalizes same-phase counts by trailing ``level_window`` means on grid slots
+    so holes never rotate phases. Returns ``([], 0.0)`` when ``signed=True`` so
+    signed series use the raw same-phase median instead of dividing near zero.
     """
     if signed:
         return [], 0.0
@@ -719,38 +578,12 @@ def _phase_baseline_at(
 
 
 class LevelShift(NamedTuple):
-    """How far a trend run had moved one bucket's level, and how much of that
-    move the bucket's own expectation already carries.
+    """Size of a trend run's change at one bucket: scaled (``ratio``) or added (``delta``).
 
-    A level change can scale every bucket alike (a product growing) or add a
-    flat amount to each (a bot, a new integration, a backfill). On a seasonal
-    series the two disagree most in the quiet hours, where a flat addition is
-    many times the scaled share. ``ratio`` is the scaled shape and ``delta`` the
-    added one, in the series' own units; ``None`` is a shape that has nothing to
-    say about this bucket.
-
-    Once nearly the whole shortest cycle (a day, for hourly data) before the
-    bucket has moved the run's way, the size and the one shape that fits come
-    from those buckets' raw moves (``_raw_level_shift``), and ``level`` is that
-    cycle's mean. The per-bucket expectation is re-levelled to that same
-    trailing cycle (``_phase_level_window``), so it already carries the change:
-    a scaled one in full, an added one in proportion to the bucket's own share
-    of the level (``_explained_by_shift``). Moving the expectation by the whole
-    shift again counted it twice: three days after a x2 step, a x3 spike at
-    night read as the step raised once more by the run's median move.
-    ``scatter`` is how far those moves scatter around the shape, in units of
-    their noise. ``floor`` is the series' absolute noise floor (1 on counts).
-    ``standout`` is how far the bucket stands out from the hours before it,
-    in units of the series' own day-to-day scatter (``_standout``); ``None``
-    where the history is too short to say.
-
-    Before that, ``level`` is 0: the raw moves of a change's first hours look
-    exactly like an incident of a few hours, and measured there a three-hour x3
-    spike explained itself away. The size comes from the trend's own move
-    (``_trend_level_shifts``) under both shapes, and it is applied in full: STL's
-    smooth trend registers only part of a sharp step and the trailing cycle has
-    taken in only part of it, so the two are added together and the more
-    lenient shape is taken.
+    With ``level > 0`` (the prior cycle's mean) only the share the expectation lacks applies.
+    With ``level == 0`` both apply in full, since the trend registers only part of a sharp step.
+    ``scatter`` is in units of counting noise. ``floor`` is the series' absolute noise floor.
+    ``standout`` comes from ``_standout`` and is ``None`` when the history is too short.
     """
 
     ratio: float | None
@@ -772,15 +605,11 @@ class Unsized(NamedTuple):
 
 
 class PhaseShift(NamedTuple):
-    """Where a bucket's own raw counts say the run's change put it.
+    """Raw-count shift predictions ``(value, noise)`` for one bucket from ``_phase_shift``.
 
-    Each prediction is ``(value, noise)`` in the series' own units: the
-    bucket's partner one period earlier (the same hour of the week), moved by
-    what a reference pair in the same regime of the change moved by (see
-    ``_phase_shift``), with the counting noise of the counts it was read from.
-    ``scaled`` applies the reference's ratio and ``added`` its added amount.
-    ``floor`` is the series' absolute noise floor (1 on counts), and
-    ``standout`` as on ``LevelShift``.
+    Moves the bucket's one-period-earlier partner by reference pairs' ratios
+    (``scaled``) or additions (``added``) with propagated counting noise.
+    ``floor`` and ``standout`` are as on ``LevelShift``.
     """
 
     scaled: tuple[tuple[float, float], ...]
@@ -808,21 +637,11 @@ def _trend_level_shifts(
     rising: bool,
     min_level: float,
 ) -> dict[int, LevelShift]:
-    """For each bucket of one direction of a run, the trend's move at the run's
-    furthest point in that direction among its EARLIER buckets; see
-    ``LevelShift``.
+    """Compute furthest earlier trend shift in ``side`` for each bucket.
 
-    The bucket under test is left out: STL's trend at the series' newest edge is
-    lifted by a spike there, and measured with it a spike explains part of
-    itself. So is every bucket after it, except at the run's first bucket:
-    taking in the run's growth past a bucket let a later scan fold a row an
-    earlier one had alerted on. This narrows that drift, it does not remove it:
-    the run's first bucket still takes in the rest of the run, and a refit
-    moves the trend, the run's bounds and its first bucket. It is the size of
-    last resort for that reason (``PhaseShift`` reads raw counts alone). A
-    ratio means nothing over a pre-shift level below the volume floor (a
-    trickle before a launch read as a x200 move and widened the band by as
-    much), so only levels at or above it give one.
+    Excludes the bucket itself and later buckets (except at the run's first
+    bucket) so edge spikes do not explain themselves and later growth does not
+    fold earlier rows. Omits ratios when ``pre_shift_level < min_level``.
     """
     ratios = sorted(
         (
@@ -858,24 +677,11 @@ def _trend_level_shifts(
 def _raw_level_shift(
     moves: Sequence[tuple[float, float]], *, min_level: float, level: float
 ) -> LevelShift:
-    """The one shape of shift that fits a run's raw moves.
+    """Fit one shift shape (scaled ratio or flat delta) to a prior cycle's raw moves.
 
-    ``moves`` pairs each bucket of the cycle before the one under test with its
-    own count one period earlier, which is what the run measured against. A x2
-    step doubles every pair, a flat +80/h adds 80 to each: whichever shape
-    leaves the smaller median residual over that cycle, quiet hours and busy
-    ones alike, is the run's shape, and the other one is not used. Taking the
-    more lenient of the two for each bucket let a x2 step explain a x3 spike at
-    night, where the added shape (the median move, mostly busy hours) is several
-    times the night's own level.
-
-    Each residual is taken in units of its own noise, which grows about with
-    the square root of the count and is the sum of both counts' noise. In plain
-    units the busy hours' residuals outweigh the quiet ones, and the scatter of
-    a pair of counts is wider than a bucket's own, so either would widen a
-    quiet hour's band enough to hold an outage there. A ratio comes only from
-    pairs whose earlier count clears the volume floor (a trickle before a
-    launch reads as a x100 move), and from at least half the cycle.
+    Picks whichever shape minimizes median noise-normalized residual across both
+    quiet and busy hours. Computes a ratio only when at least half of pairs have
+    ``before >= min_level``.
     """
 
     def scatter(
@@ -923,37 +729,12 @@ def _standout(
     earliest_slot: int,
     partner: float | None = None,
 ) -> float | None:
-    """How far a bucket stands out, the run's way, from the hours just before
-    it, in units of how far the series wanders from one shortest cycle to the
-    next.
+    """Measure how far ``idx`` stands out in the run's direction from recent buckets.
 
-    Each move is a log move (``_log_move``) against the same bucket one
-    period earlier (the same hour of the week, for hourly data), so a change
-    held over the hours before the bucket moves them too, and drops out: the
-    bucket's own move is taken less the median move of the
-    ``_STANDOUT_HOURS`` buckets before it. Against the day before, a
-    Saturday's spike read as half of what it was, beside Friday's busier
-    hours. The scatter is the median absolute
-    move of pairs one cycle apart at the bucket's own phase and
-    ``_SPREAD_REACH`` buckets either side of it, over the ``_SPREAD_CYCLES``
-    cycles before it, where either count clears the volume floor: an
-    overdispersed series wanders far, and a series days past a launch from
-    nothing counts the launch's own pairs, so neither reads an ordinary hour
-    as standing out.
-
-    ``partner``, when given, stands in for the bucket's own partner in its own
-    move (the hours before it keep theirs): ``_standout_partner`` for an
-    ``Unsized`` bucket. Against a partner that held an outage (on a rise) or
-    a spike (on a fall), an ordinary hour of the change moves far further
-    than the hours before it, and read as standing out.
-
-    Only counts at or before the bucket are read, and none before
-    ``earliest_slot`` (the history every scan that judges the bucket loads),
-    so every scan reads the same value: on daily data the scatter's 14 cycles
-    reach past that history, and how many pairs a scan found would otherwise
-    shrink as the bucket aged through the window. ``None`` when any count it
-    needs is missing or fewer than ``_SPREAD_MIN_PAIRS`` pairs give the
-    scatter."""
+    Divides ``idx``'s period-over-period log move (minus median of prior
+    ``_STANDOUT_HOURS`` moves) by cycle-to-cycle scatter over ``_SPREAD_CYCLES``
+    from ``earliest_slot`` onward. Returns ``None`` below ``_SPREAD_MIN_PAIRS``.
+    """
     here = slots[idx]
 
     def move(slot: int) -> float | None:
@@ -1012,32 +793,22 @@ def _partner_weeks(
 
 
 def _typical_partner(partner: float, weeks: Sequence[float], *, rising: bool) -> float:
-    """What stands for a bucket's hour before the run's change: its partner,
-    unless the same hour a period or two before it sits further the run's way
-    (the lowest on a fall, the highest on a rise) by the trend path's effect
-    size. A one-off against the run's way on the partner day (a promo a week
-    before a drop) put a normal hour of the drop 60% too high, and a median of
-    the three weeks still carried a two-week campaign. The swap only ever
-    moves a prediction towards folding."""
+    """Return the pre-shift partner count, swapping out a partner one-off if present.
+
+    Replaces ``partner`` with the furthest value in ``weeks`` in the run's
+    direction when that value departs by ``_TREND_MIN_RELATIVE_SHIFT``.
+    """
     furthest = (max if rising else min)((partner, *weeks))
     return furthest if _departs_from_pre_shift(furthest, partner) else partner
 
 
 def _standout_partner(partner: float, weeks: Sequence[float], *, rising: bool) -> float:
-    """What an ``Unsized`` bucket's own move is measured against in
-    ``_standout``: the median of its partner and its own hour in the two
-    periods before, but never further against the run's way than the partner.
+    """Return the partner count used by ``_standout`` for an ``Unsized`` bucket.
 
-    A one-off on the partner itself (an outage a week before a rise, a spike
-    a week before a fall) is the odd one out of the three and drops out, so
-    an ordinary hour of the change moves as far as the hours before it. A
-    noisy week two or three periods back, which is what makes a partner on a
-    series that wanders read as having held a one-off, drops out too, and
-    the bucket is measured against its partner much as before; the furthest
-    of the three (``_typical_partner``) cut a genuine burst's lift by the
-    whole of that noise. With fewer than two earlier periods to tell which
-    one is odd, ``_typical_partner`` is taken. Either way the bucket's
-    standout is only ever lowered."""
+    Takes the median of ``partner`` and the two earlier periods, so a single odd week
+    drops out. With fewer than two it uses ``_typical_partner``. The result is never below
+    ``partner`` on a rise or above it on a fall, so it can only lower the standout.
+    """
     if len(weeks) < 2:
         return _typical_partner(partner, weeks, rising=rising)
     return (max if rising else min)(partner, median((partner, *weeks)))
@@ -1046,11 +817,11 @@ def _standout_partner(partner: float, weeks: Sequence[float], *, rising: bool) -
 def _held_a_one_off(
     partner: float, weeks: Sequence[float], *, rising: bool, noise_floor: float, poisson: bool
 ) -> bool:
-    """Whether a bucket's partner held a one-off against the run's way: the
-    same hour a period or two before sits further the run's way, beyond the
-    counting noise of the two (``_PHASE_SHIFT_MOVE_SIGMA``). Then the run's
-    trend, which compares the level with the one a period earlier, carries
-    that one-off too, and a normal hour of the change read as an incident."""
+    """Return whether ``partner`` held a one-off against the run's direction.
+
+    True when ``_typical_partner`` differs from ``partner`` by more than
+    ``_PHASE_SHIFT_MOVE_SIGMA`` times their joint noise.
+    """
     typical = _typical_partner(partner, weeks, rising=rising)
     noise = sqrt(
         sum((max(value, 0.0) if poisson else 0.0) + noise_floor**2 for value in (partner, typical))
@@ -1071,43 +842,12 @@ def _phase_shift(
     noise_floor: float,
     poisson: bool,
 ) -> PhaseShift | None:
-    """What the run's change predicts for one bucket, from raw counts at or
-    before it alone; see ``PhaseShift``.
+    """Predict one bucket's shifted level from raw counts at or before ``idx``.
 
-    A bucket's move is taken against its partner one period earlier, the same
-    hour of the same weekday, and so is every reference's. The references for
-    the change's FIRST period (the bucket has moved and its partner has not:
-    a launch three days ago, today's hour against the same hour last week)
-    are the bucket's own hour on each of the days before, back to where that
-    hour stops moving the run's way: a part-day change moves only its hours,
-    and once a pair's partner carries the change it stops moving too. On a
-    rise each is read both as a ratio and as an added amount, and a bucket
-    either one explains is the change: a flat +400/h lifts a weekend night,
-    whose level is lower, by a larger ratio than the weekday nights it is read
-    from. On a fall only the ratio is read where there is one: an added amount
-    carries the partner's whole noise, at the pre-change level, and at the
-    sigma bar it held a second 60% drop riding a busy-hours drop.
-
-    The bucket is SETTLED instead when its partner had already moved the
-    run's way against its own partner, beyond the counting noise of the two
-    and by at least half as far, in log terms, as those references moved
-    (with no references, the hour has stopped moving and any such move
-    will do): the change is more than a period old, and applying a
-    first-period move to a partner that carries it counted the change twice
-    (a x2 spike a week after a x2 step read as the step). A settled bucket
-    has no size, and its row folds, as every same-way row did before. Read
-    off counts at or before it, a second change the same way a week or so
-    after the first (a staged rollout) and an incident riding the first
-    depart from the first's settled pairs alike in their first hours, and
-    judged against them the second step alerted for half a day.
-
-    In the first period the partner stands for the bucket before the change,
-    unless it held a one-off against the run's way (``_typical_partner``).
-
-    A ratio is only read over counts that clear the volume floor. A launch
-    from a trickle gives added amounts alone, from neighbouring days whose
-    weekday weight may differ from the bucket's: all
-    ``_PHASE_SHIFT_MAX_DAYS`` of them are needed, so that one is a weekday.
+    Returns ``PhaseShift(())`` (settled) when the bucket's partner already moved beyond noise and
+    at least half as far as the references (the same hour on the days before). A settled bucket
+    folds, because a second step and an incident look alike in their first hours.
+    Falls use added amounts only without a ratio: their noise would hide a second drop.
     """
     partner_idx = index_by_slot.get(slots[idx] - period)
     if cycle >= period or partner_idx is None:
@@ -1163,21 +903,16 @@ def _phase_shift(
         change = median(_log_move(earlier, before, noise_floor) for earlier, before in references)
         settled = own_partner_move is not None and 2 * abs(own_partner_move) >= abs(change)
     else:
-        # The bucket's own hour has stopped moving on the days before, and its
-        # partner moved: the change is over a period old. Its own move is not
-        # a measure of the change, since it carries whatever the bucket holds
-        # on top: a 70% drop a week after a halving read as unsettled.
+        # The bucket's hour shows no move on the day before, but its partner
+        # moved, so the change is over a period old. Do not compare with the
+        # bucket's own move: it includes any incident on top of the change.
         settled = own_partner_move is not None
 
     if settled:
-        # The change is over a period old. Read off counts at or before the
-        # bucket, a second change the same way a week or so after the first
-        # and an incident riding the first look alike in their first hours,
-        # so the row folds, as every same-way row did before.
+        # Change is over one period old; fold same-direction rows.
         return PhaseShift(())
 
-    # The partner stands for the bucket's hour before the change, unless it
-    # held a one-off against the run's way (``_typical_partner``).
+    # Use partner as pre-change base unless it held a one-off against the run.
     base = _typical_partner(
         partner,
         [count for back in (2, 3) if (count := count_at(here - back * period)) is not None],
@@ -1196,29 +931,11 @@ def _phase_shift(
 
 @dataclass(frozen=True)
 class TrendShiftResult:
-    """Trend-shift rows to persist, plus every bucket the shift spans.
+    """Trend-shift anomalies plus per-bucket claim metadata for suppression.
 
-    ``shifted_buckets`` covers the whole contiguous run — including the buckets
-    no row is emitted for — of every run that OWNS a trend row (emitted now, by
-    an earlier scan, or once it settles); a run whose row is gated out claims
-    nothing. ``detect_anomalies`` uses it to suppress the
-    per-bucket rows that would otherwise re-announce one level change bucket
-    after bucket.
-
-    ``shift_directions`` says, for each of those buckets, which way the trend
-    moved there (``"spike"`` up, ``"drop"`` down): only a per-bucket row moving
-    the same way re-announces the shift. A row moving AGAINST it is another
-    incident inside the run, and keeps its row.
-
-    ``shift_sizes`` says, for each of those buckets inside the evaluation
-    window, where its run's change puts it: from its own raw counts
-    (``PhaseShift``) when they say, else from the run's raw moves over the day
-    before or the trend's move (``LevelShift``). A per-bucket row only
-    re-announces the shift when that explains it (``_explained_by_shift``). A
-    bucket nothing trustworthy sizes is ``Unsized``, and its same-direction row
-    is taken as the shift unless it stands out (``_stands_out``). A signed
-    series has no sizes at all, since neither shape means anything across
-    zero, and every same-direction row is taken as the shift, as before.
+    ``shifted_buckets`` and ``shift_directions`` cover owned runs so only
+    same-direction rows fold. ``shift_sizes`` holds ``PhaseShift``, ``LevelShift``,
+    or ``Unsized`` per bucket (empty on signed series, where all same-direction fold).
     """
 
     anomalies: list[DetectedAnomaly]
@@ -1230,20 +947,11 @@ class TrendShiftResult:
 def _explained_by_phase(
     anomaly: DetectedAnomaly, phase: PhaseShift, settings: AnomalyDetectionSettings
 ) -> bool:
-    """Whether a bucket sits where one of its predictions puts it (``PhaseShift``).
+    """Return whether ``anomaly`` fits any ``PhaseShift`` prediction.
 
-    It does when it is within the prediction's own counting noise at the sigma
-    bar, or within ``_PHASE_SHIFT_ALLOWANCE`` of it as a factor, whichever is
-    wider. Nothing here comes from the per-bucket baseline, which moves as the
-    history slides, so a later scan reads the same counts and, on a count
-    series, the same verdict (a fractional series' noise floor is taken from
-    the whole history, and can drift a little). A bucket left with nothing
-    is explained only by a scaled prediction under the volume floor or
-    within the series' absolute noise floor of zero at the sigma bar (a lane
-    with no volume floor, where ``0 < 0`` never held; a prediction's own
-    counting noise is too wide near zero, and held a night outage): an added
-    amount cannot take away more than the bucket had. With no prediction at
-    all the bucket folds, as every same-way row did before.
+    Accepts within ``_PHASE_SHIFT_ALLOWANCE`` factor or ``sigma * noise`` (wider).
+    Zero actuals need a scaled prediction below ``min_expected_count`` or within
+    ``sigma * floor`` of zero. Empty predictions (settled) fold the row.
     """
     actual = anomaly.actual_count
     if not phase.scaled and not phase.added:
@@ -1270,39 +978,11 @@ def _explained_by_shift(
     shift: LevelShift | PhaseShift | Unsized | None,
     settings: AnomalyDetectionSettings,
 ) -> bool:
-    """Whether a per-bucket row inside a same-direction trend run is that run's
-    level change re-announced, rather than another incident riding on it.
+    """Return whether a same-direction per-bucket row is explained by its trend run.
 
-    The row is scored again with its expectation moved by the part of the run's
-    shift it does not carry yet (``shift``, see ``LevelShift``), and it is
-    explained if that accounts for it. A bucket the per-bucket path flags only
-    because its level has not caught up with the shift no longer clears the
-    bar; a spike to three times its expectation, on a level that rose a fifth,
-    still does. Without this, a gentle week-on-week rise claimed every bucket of
-    its run, a fresh spike at the series' newest edge among them, and the spike
-    was left with no row at all: the run's one trend row is dated where the
-    rise began, a day or more earlier, and the dispatcher alerts only on a
-    series' newest bucket.
-
-    The band is never narrowed. A scaled shift widens it by as much as it lifts
-    the expectation, since noise grows with the level; an added one does not,
-    since a flat amount on top does not scale the noise of what was there. It
-    is also never narrower than the run's own moves scatter around the shift: a
-    bucket inside that scatter is the shift, whatever its own band says.
-
-    A flat drop cannot take away more than a bucket had, and what it leaves is
-    whatever the bucket had beyond that amount, so a bucket left with nothing is
-    explained only by an expectation moved under the volume floor. With
-    ``max(expected + delta, 0)`` a
-    quiet-hour outage inside a run that fell by more than that hour's level
-    read as the drop itself and never reached ``_collapse_outage_runs``; and in
-    a run's first day, when the lenient trend-based shift is used, a fall from
-    26 to 0 read as a flat drop of 15 inside a band of 5.
-
-    An ``Unsized`` bucket has nothing to score the row against, and the
-    standout gate alone decides: folding every such row folded a one-hour
-    burst to many times its level whenever its partner, on a series that
-    wanders, read as having held a one-off.
+    Scores against ``PhaseShift`` or ``LevelShift`` (never narrowing bands; zero
+    actuals need moved expectation below volume/noise floor) and folds unless
+    ``_stands_out`` holds. ``Unsized`` buckets depend solely on ``_stands_out``.
     """
     if shift is None or anomaly.effective_stddev <= 0:
         return True
@@ -1316,20 +996,11 @@ def _explained_by_shift(
 
 
 def _stands_out(shift: LevelShift | PhaseShift | Unsized) -> bool:
-    """Whether a row its run's change does not explain is another incident:
-    the bucket stands out from the hours just before it by
-    ``_STANDOUT_MIN_SPREAD`` times the series' own day-to-day scatter
-    (``_standout``). With too little history to say, it does not.
+    """Return whether ``shift.standout`` clears ``_STANDOUT_MIN_SPREAD``.
 
-    Each size's band knows only counting noise and the run's own moves. On
-    production series that was not enough: a series whose same hour wanders
-    by 40% from day to day, a second step days after a launch, an hour a few
-    days past a launch from nothing, all read as incidents riding their own
-    change, hour after hour of it, while the hours before them had moved just
-    as far. For a sized bucket the bar is only ever raised here, so a row this
-    keeps is one the size alone kept too; for an ``Unsized`` one this is the
-    whole test. It reads only counts at or before the bucket, so a later scan
-    reaches the same verdict."""
+    Requires the bucket to stand out from prior hours relative to day-to-day
+    scatter; returns ``False`` when history is too short (``None``).
+    """
     return shift.standout is not None and shift.standout >= _STANDOUT_MIN_SPREAD
 
 
@@ -1359,10 +1030,10 @@ def _explained_by_level(
         (moved, max(band, 1.4826 * shift.scatter * sqrt(max(moved, 1.0)))) for moved, band in judged
     ]
     if anomaly.actual_count <= 0:
-        # With no volume floor (min_expected_count 0: platform parity), an
-        # expectation within the series' absolute noise floor of zero at the
-        # sigma bar explains a zero too: ``0 < 0`` never held. Not the band,
-        # which near zero is wide enough to hold a night outage.
+        # With ``min_expected_count`` 0 (platform parity) the first test never
+        # passes, so an expectation within ``sigma * floor`` of zero also
+        # explains a zero. Do not use the band here: near zero it is wide
+        # enough to hide a night outage.
         return any(
             moved < settings.min_expected_count or moved <= settings.sigma_threshold * shift.floor
             for moved, _ in bands
@@ -1475,13 +1146,9 @@ def _detect_trend_shift(  # noqa: C901
                     for other in range(start, member.idx)
                     if (partner := index_by_slot.get(slots[other] - period)) is not None
                 ]
-                # Read off the raw moves only once nearly that whole cycle has
-                # moved this way, quiet hours and busy ones alike. Before that,
-                # the raw moves of a change's first hours look exactly like an
-                # incident of a few hours. Counted on the raw buckets, not run
-                # membership: STL's trend dips under the bar for a few hours on
-                # a flat step, and measured from the resumed run alone a +50/h
-                # step's night three days on read as a new incident.
+                # Fit raw moves only once >=75% of the prior cycle departed in
+                # the run's direction (tested on raw counts, not STL run
+                # membership); earlier hours look identical to short spikes.
                 departed = sum(
                     (count > before) == rising and _departs_from_pre_shift(count, before)
                     for count, before in prior
@@ -1496,13 +1163,9 @@ def _detect_trend_shift(  # noqa: C901
                     if whole_day
                     else None
                 )
-                # A partner that held a one-off against the run's way (a promo
-                # a week before a drop) is carried by the per-bucket baseline
-                # and by the run's trend alike, and a normal hour of the change
-                # read as an incident: such a bucket has no size. An unsized
-                # bucket's standout is measured against ``_standout_partner``,
-                # or a normal hour a week after a one-hour blip stood out from
-                # the hours before.
+                # A partner holding a one-off against the run biases both the
+                # baseline and trend, so mark the bucket ``Unsized`` and score
+                # standout against ``_standout_partner``.
                 weeks = _partner_weeks(expanded, slots, index_by_slot, member.idx, period)
                 unsized = Unsized(
                     standout
@@ -1527,36 +1190,19 @@ def _detect_trend_shift(  # noqa: C901
                         floor=stddev_absolute_floor, standout=standout
                     )
                 else:
-                    # No size is trusted: the trend gave no ratio over a level
-                    # that clears the volume floor, or the bucket's own partner
-                    # is under it (a launch's first day). The trend's added
-                    # amount lags a launch by hours, and a normal launch hour
-                    # read as a spike. The row folds unless it stands out.
+                    # No size is trusted: the trend gave no ratio, or the
+                    # bucket's partner is missing or under the volume floor (a
+                    # launch's first day). Do not use the trend's added amount:
+                    # it lags a launch by hours, so normal launch hours would
+                    # look like spikes. The row folds unless it stands out.
                     shift_sizes[member.point.bucket] = unsized
 
-    # A sustained shift spans many buckets; we collapse each contiguous shifted
-    # run into a SINGLE row, and a run whose anchor lies before
-    # ``evaluation_start`` is not re-emitted at all. Anchoring at a fixed point of
-    # the incident is what makes the collapse survive ACROSS scans: the
-    # evaluation window slides forward one bucket per run and ``_replace_scope_
-    # anomalies`` only deletes inside it, so a window-anchored row landed one
-    # bucket further along every run and the incident accumulated one row per
-    # scan.
-    #
-    # The anchor is the run's first bucket whose RAW value actually left its
-    # pre-shift expectation, not the run's first shifted TREND bucket. The STL
-    # trend is centred, so it starts bending hours before the change; anchored
-    # at the bend, a run could date its row on a bucket that was inside normal
-    # noise, and that start moved with every refit — one scan replaced an
-    # incident's drop rows with a single misdated row and the next reverted it.
-    # The raw departure does not move between refits.
-    #
-    # A run only suppresses its buckets' per-bucket rows when it owns the trend
-    # row: it emitted one now, its anchor sits before the window (a previous
-    # scan owned the emission), or its anchor is still settling (a later scan
-    # will). A run whose anchor is gated out, or which never
-    # departs at all, leaves its per-bucket rows alone instead of silencing the
-    # incident with nothing written in its place.
+    # Collapse each contiguous shifted run into one row, anchored at the first bucket whose RAW
+    # value departs from its pre-shift expectation. The centered STL bend moves on every refit.
+    # Never re-anchor a run anchored before ``evaluation_start``: callers clear only the window, so
+    # each scan would add a row. That run and one still settling claim their buckets without a row
+    # here, because another scan emits it. A run whose anchor is gated out claims nothing, or its
+    # per-bucket rows would fold with no row in their place.
     runs: list[list[_RunMember]] = []
     current_run: list[_RunMember] = []
     for idx, point in enumerate(expanded):
@@ -1644,29 +1290,10 @@ def _detect_trend_shift(  # noqa: C901
         # min_expected_count. Gate the reported value too.
         if not _clears_volume_gate(expected_count, settings, signed=signed):
             continue
-        # ...and a reconstruction that lands AT zero says something else again.
-        # The clamp above turns a negative reconstruction into exactly 0.0 and the
-        # direction line below then reads ``0 >= 0`` as a SPIKE — a row stating,
-        # in the two numbers a reader is shown, that nothing happened. That is
-        # what minted the "spike, 0 actual vs 0 expected" rows production carried
-        # on a project running ``min_expected_count = 0``, the one floor that lets
-        # a zero expectation past the gate above (making
-        # those rows closable came first, this stops them being written). Only the PAIR is
-        # degenerate, never one half of it: traffic against a zero expectation is
-        # a real spike from nothing and still emits, and an empty bucket against a
-        # real expectation is still a drop. ``== 0.0`` rather than ``<= 0.0`` on
-        # the actual is the conservative spelling, not a live distinction: every
-        # series that can reach this line today is non-negative, so the two agree.
-        # The only lane running at ``min_expected_count = 0`` on a FRACTIONAL
-        # series is platform parity, and its value is a breakdown count over a
-        # scope total — two event counts, so it lands in [0, 1]. The fractional
-        # series that CAN go negative (a catalog ``fact`` sum/avg/min/max or a
-        # ``sql`` metric, i.e. a level over a possibly-signed column) DO reach
-        # this line now that the gates above measure magnitude,
-        # and they are exactly why the expectation half is ``== 0.0`` rather than
-        # ``<= 0.0``: an empty bucket against an expectation of -100 is a real
-        # move, and ``<=`` would swallow it. The two spellings agree for every
-        # non-negative series, so nothing on the count path changes.
+        # Skip degenerate 0-vs-0 rows (possible when ``min_expected_count == 0``
+        # and a negative reconstruction clamps to 0.0, which ``>=`` would label
+        # a spike). Test ``== 0.0`` (not ``<= 0.0``) so a 0 actual against a
+        # negative signed expectation still flags.
         if expected_count == 0.0 and point.count == 0.0:
             continue
         # Direction is derived from the ACTUAL point vs the reconstructed
@@ -1778,13 +1405,10 @@ def _small_count_drop(
 def _silent_run_baseline(
     counts: Sequence[float], slots: Sequence[int], idx: int, settings: AnomalyDetectionSettings
 ) -> _Baseline | None:
-    """Score a sustained hourly zero against prior totals for the same hours.
+    """Score a 2-to-6-hour consecutive zero run against prior totals for the same hours.
 
-    At zero, both the observed hourly rate and the mean of the silent run
-    are exactly zero. Express the sum's band in hourly units. A single
-    small count may be ordinary, while several consecutive zeros are not.
-    Use only the first six hours, with an observed, continuously active day
-    before the run. Never bridge a collection hole or an ordinary weekly pause.
+    Expresses the sum's band in hourly units. Requires a continuously active
+    24-hour day before the run and no grid holes across the prior 168 hours.
     """
     if idx < 1 or counts[idx] != 0 or counts[idx - 1] != 0:
         return None
@@ -1818,58 +1442,11 @@ def _collapse_outage_runs(
     interval: timedelta,
     evaluation_start: datetime,
 ) -> tuple[list[DetectedAnomaly], tuple[SuppressedRange, ...]]:
-    """One row per outage: the bucket where the scope stopped behaving normally.
+    """Collapse each contiguous zero run (count-shaped only) to one outage row.
 
-    A scope that has gone silent stays silent, and every silent bucket scores the
-    same way forever, so the per-bucket path re-announces one incident once per
-    bucket per scan. Measured at production geometry (hourly, sigma 4.0,
-    min_expected_count 50, 504 buckets of history, 30-bucket re-evaluation
-    window, 2 settling buckets) one dead event produced 28 rows at 48h of death,
-    0 at 72-96h and 28 again at 120-168h, most at z=-20.00 — the exact z the 5%
-    relative stddev floor pins a drop-to-zero at. The non-monotonicity is the
-    trend-shift detector claiming the run only while the deseasonalized trend
-    still clears ``min_expected_count`` and dropping the claim once it decays
-    below (and, on a hard death, overshoots negative), so suppression that hangs
-    off the live trend level switches itself off exactly as the outage ages.
-
-    The anchor is the first ANOMALOUS bucket of each run of zeros, NOT the first
-    zero. That distinction is the whole correctness of this function. Anchoring
-    on the first zero is right only for a scope whose baseline never sits at
-    zero; for anything nightly-quiet, business-hours or regionally-quiet the run
-    begins at a NORMAL zero, which is never anomalous — so the filter would drop
-    every anomalous bucket in the run and emit nothing at any scan age, and a
-    whole class of events would die silently. That is strictly worse than the
-    duplicate rows this replaces, and it is what the first version of this patch
-    did.
-
-    Anchoring on the first anomalous bucket also survives the fit: it does not
-    ask whether the trend detector still claims the run, so a run is announced
-    once no matter how the decomposition drifts as the outage ages. Later scans
-    re-derive the same anchor, find it outside their window, and write nothing.
-
-    That last step is why the second return value exists. The anchor is gated on,
-    but the announcement is made at the first FLAGGED bucket at or after it,
-    which can be strictly LATER — a scope whose anchor phase sits below
-    ``min_expected_count`` announces several buckets downstream. The evaluation
-    window then advances one bucket per collection, so there is always a pass
-    whose window starts after the anchor but still CONTAINS the announced row: it
-    skips the run, emits nothing, and a caller that clears its whole window would
-    delete the only row the outage ever had, with no replacement and no later
-    pass willing to write one. Every run skipped here is therefore reported as a
-    ``SuppressedRange`` covering its buckets, and callers must exclude those
-    ranges when they clear the window.
-
-    Runs are contiguous in the ANALYZED series, not on the clock: a bucket the
-    scan never covered is absent from the list, and an unobserved bucket is not
-    evidence the scope came back, so a collection gap cannot split one outage
-    into two announcements. An outage older than the loaded history does lose
-    sight of its own anchor and re-announces once — that history is 504 buckets
-    on the hourly grid, so it takes a three-week outage.
-
-    COUNT-shaped series only. A count of 0 is an unambiguous "emitted nothing";
-    for a fractional series 0.0 is a value (a ratio that happens to be zero, and
-    possibly not even its minimum), so "the same incident" needs another
-    definition there.
+    Anchors at the first normally-busy bucket (:func:`_outage_anchor`) and keeps
+    the first flagged bucket at or after it (gaps do not split runs). Runs
+    anchored before ``evaluation_start`` return a :class:`SuppressedRange`.
     """
     counts = [point.count for point in expanded]
     runs: list[tuple[int, int]] = []
@@ -1895,20 +1472,12 @@ def _collapse_outage_runs(
         in_a_run |= run_buckets
         anchor = _outage_anchor(expanded, counts, slots, interval, start=start, end=end)
         if anchor < evaluation_start:
-            # The announcement belongs to the pass whose window contained the
-            # anchor. Writing another one here — at whatever this window happens
-            # to start on — is exactly how one outage becomes a row per scan.
-            # But the earlier pass may well have announced at a bucket LATER
-            # than the anchor (see the docstring), so that row can still be
-            # inside this window: hand it back as a range the caller must not
-            # clear, or declining to announce silently erases the announcement.
+            # Owned by an earlier pass; protect the run if it overlaps this
+            # window because the earlier announcement may sit after ``anchor``.
             run_end = expanded[end - 1].bucket + interval
             if run_end > evaluation_start:
-                # Runs that end before the window are already safe (a caller only
-                # clears from ``evaluation_start``), and reporting them would put
-                # one range per nightly-quiet gap in the history on every scan —
-                # dozens of clauses that also make stale rows in those gaps
-                # unclearable. Only overlapping runs need protecting.
+                # Report only overlapping runs so old quiet gaps do not emit
+                # extra delete-exclusion clauses.
                 suppressed.append(SuppressedRange(start=expanded[start].bucket, end=run_end))
             continue
         # The anchor is where the scope stopped behaving normally, which is not
@@ -1942,21 +1511,11 @@ def _outage_anchor(
     start: int,
     end: int,
 ) -> datetime:
-    """The bucket in ``[start, end)`` where this scope stopped behaving normally.
+    """Return the first bucket in ``[start, end)`` whose pre-run same-phase median > 0.
 
-    The first bucket of the run whose OWN phase was usually non-empty before the
-    run began: for a business-hours event the run opens on an ordinary evening
-    zero and this walks forward to the first working hour, which is the bucket a
-    reader would call the outage.
-
-    Derived from the series, deliberately, and never from the anomaly list. The
-    anomalies a pass produces exist only inside its evaluation window, and that
-    window slides one bucket per collection — so an anomaly-derived anchor moves
-    with it, the previous anchor sits outside the rewritten range and survives,
-    and the outage accumulates one row per scan instead of announcing once. That
-    is the same weekly pile-up this function exists to remove, only rearranged.
-    Same-phase partners are taken from BEFORE the run for the same reason: a long
-    outage's own zeros would otherwise vote on whether it is normal to be empty.
+    Computed from pre-run raw counts (never from window-dependent anomalies) so
+    the anchor stays fixed as the evaluation window slides. Falls back to
+    ``expanded[start].bucket`` when no phase has positive pre-run median.
     """
     for position in range(start, end):
         period = _select_phase_period(interval, slots[position])
@@ -2007,28 +1566,11 @@ def _spare_ordinary_sparse_points(
     interval: timedelta,
     settings: AnomalyDetectionSettings,
 ) -> tuple[list[DetectedAnomaly], dict[datetime, str]]:
-    """Drop the per-bucket rows that a sparse, bursty series' history calls ordinary.
+    """Drop count-shaped per-bucket rows that a sparse series' prior history calls ordinary.
 
-    Returns the rows to keep and, for each row dropped, why (the reason is
-    stored with the bucket's baseline so the chart and the API can show it).
-    COUNT-shaped per-bucket rows only; the trend path is left alone. See
-    ``_sparse_series`` for what makes a series sparse.
-
-    Each row is judged against the history BEFORE it, and an empty bucket
-    against the history before the empty run it belongs to, so an outage's own
-    empty buckets never argue that being empty is normal. "Empty" includes a
-    bucket below what the series usually sends when it sends anything at all,
-    so a series that dies to a trickle is judged like one that dies to zero:
-
-    * a drop to an empty bucket is ordinary while the run of empty buckets it
-      belongs to is no longer, in normally-busy buckets, than the series' usual
-      empty runs. Past that, it is flagged, and the outage collapse announces
-      the run once;
-    * a drop to a value within the series' usual non-empty range is ordinary
-      for a sparse series, which is often lower than that (it is often empty);
-    * a spike is ordinary while it is no larger than the series' usual bursts.
-
-    A dense series is never sparse, so every row on it is kept unchanged.
+    Evaluates each row against history before it (and empty runs against history
+    before the run start) so outages never train the profile. Drops usual empty
+    runs, ordinary non-empty lows, and usual bursts; returns ``(kept, reasons)``.
     """
     profiles: dict[int, SparseProfile | None] = {}
     busy_floor = max(settings.min_expected_count, 1.0)
@@ -2072,43 +1614,27 @@ def _merge_anomalies(*anomaly_lists: list[DetectedAnomaly]) -> list[DetectedAnom
     return [anomalies_by_bucket[bucket] for bucket in sorted(anomalies_by_bucket)]
 
 
-# Headroom for the silent-series early exit. The trend-shift gate compares the
-# STL trend of the DESEASONALIZED series against ``min_expected_count``, and a
-# deseasonalized value is ``y - seasonal`` with ``|seasonal|`` bounded by the
-# series amplitude, so the trend can exceed max(counts) — up to ~2x in the
-# adversarial case (day/night series whose troughs vanish: raw max 45 produced
-# a trend of ~54.6 in review). The 2x headroom makes the trend path safe by
-# construction: skipping requires 2*max <= threshold, and trend <= ~2*max.
+# Headroom for the silent-series early exit: deseasonalized STL trend
+# (``y - seasonal``) can exceed ``max(counts)`` up to ~2x on deep-trough
+# seasonal series, so 2.0 bounds both rolling and trend gates safely.
 _SILENT_SERIES_HEADROOM = 2.0
 
 
 def is_provably_silent(max_count: float, min_expected_count: float) -> bool:
-    """Whether a count series can be skipped without consulting the detector.
+    """Return whether a count series is too quiet to be worth scoring.
 
-    True when even ``_SILENT_SERIES_HEADROOM * max_count`` stays below the
-    ``min_expected_count`` gate that every emission path checks: the rolling
-    expectation is a window mean (<= max), the trend gate needs the
-    deseasonalized STL trend (<= ~2x max, hence the headroom) to reach the
-    threshold, and a spike additionally needs actual > expected. The one known
-    loss is the re-leveled phase expectation, ``median(factors) *
-    current_level``, which is a *projection* and can exceed any observed count
-    by up to the period length on a spike-shaped history — suppressing that
-    also suppresses the drop-vs-projection flags it generates, which on a
-    series this quiet are noise, not signal (per review).
-
-    A ``min_expected_count`` of 0 disables the skip entirely (counts are
-    non-negative, so the strict inequality can never hold).
+    Requires ``2 * max_count < min_expected_count``, so a floor of 0 disables the skip.
+    The rolling and trend gates cannot pass under that bound. The re-leveled phase projection
+    still can, but the drops it would flag on so quiet a series are noise: that loss is accepted.
     """
     return max_count * _SILENT_SERIES_HEADROOM < min_expected_count
 
 
 def required_history_buckets(interval: timedelta, settings: AnomalyDetectionSettings) -> int:
-    """Number of buckets to load before the evaluation window.
+    """Buckets to load before ``evaluation_start`` so seasonal phase baselines work.
 
-    The phase baseline needs `_MIN_PHASE_CYCLES` full cycles of the longest
-    seasonal period to compare like-with-like, which is far more than the
-    rolling baseline window. Callers must load this much history or the detector
-    silently degrades to the seasonality-blind rolling fallback.
+    Requires ``_MIN_PHASE_CYCLES`` full cycles of the longest seasonal period;
+    loading less degrades to the seasonality-blind rolling baseline.
     """
     periods = _PHASE_PERIODS_BY_INTERVAL_SECONDS.get(int(interval.total_seconds()), ())
     seasonal = max(periods) * _MIN_PHASE_CYCLES if periods else 0
@@ -2120,12 +1646,10 @@ def _present_series(
     *,
     end_exclusive: datetime,
 ) -> list[SeriesPoint]:
-    """Sorted, de-duplicated points strictly before ``end_exclusive``.
+    """Return sorted, deduplicated finite points strictly before ``end_exclusive``.
 
-    Used instead of ``expand_series`` when gaps must NOT be zero-filled (e.g.
-    fractional metric series, where a missing bucket means "no data" rather than
-    "the value dropped to zero"). Later points win on duplicate buckets. A NaN
-    or infinite value is "no data" too and is dropped.
+    Used instead of ``expand_series`` for fractional series where missing
+    buckets mean absent data rather than zero. Later points win on duplicates.
     """
     counts_by_bucket = {
         point.bucket: point.count for point in points if point.bucket < end_exclusive
@@ -2145,14 +1669,10 @@ def _emission_end(
     evaluation_end: datetime,
     settling_buckets: int,
 ) -> datetime:
-    """First bucket that is still settling; rows at or after it are held back.
+    """Return the first settling bucket; anomalies at or after it are held back.
 
-    Indexed off the END OF THE ANALYZED SERIES rather than off the grid slot
-    ``evaluation_end - settling * interval``. The two agree for a zero-filled
-    count series, but a sparse fractional series (e.g. a 1d ratio whose newest
-    bucket is still missing the inputs that define it) has its
-    newest PRESENT bucket held back even when that bucket already sits several
-    slots behind the grid's last one.
+    Indexed off the end of ``expanded`` (not the grid clock) so sparse fractional
+    series still withhold their newest present bucket(s).
     """
     if settling_buckets <= 0:
         return evaluation_end
@@ -2168,36 +1688,12 @@ def _excursion_free_counts(
     excursion_at: Callable[[int], DetectedAnomaly | None],
     expected_at: Callable[[list[float], int], float | None],
 ) -> list[float] | None:
-    """``counts`` with the level window's opposite-direction excursions replaced
-    by what was expected of them, or ``None`` when the window holds none.
+    """Replace opposite-direction excursions in ``level_indices``; ``None`` if there are none.
 
-    The per-bucket expectation scales with a trailing MEAN level, so a
-    multi-hour spike inflates the level of every bucket scored in the cycle
-    after it, and an ordinary return to normal then reads as a drop: replayed at
-    production geometry (hourly, sigma 4, min_expected_count 50, 504 buckets of
-    history, a 30-bucket window sliding one bucket per collection, 2 settling
-    buckets), a six-hour spike at 3x was followed by a "drop" row nearly every
-    hour of the next day. An outage deflates the level the same way and makes a
-    false spike of the recovery.
-
-    Only excursions in the direction OPPOSITE to the bucket being judged are
-    replaced, and only in the buckets that set its level. A bucket that keeps
-    moving the same way is a sustained shift the mean is meant to absorb within
-    one short cycle (``_phase_level_window``); replacing those would stop it ever
-    re-leveling. A genuine drop after a spike still clears the bar against the
-    pre-spike level, so it is still reported.
-
-    An excursion is what the detector itself makes of a bucket
-    (``excursion_at``), judged the same way, including buckets before the
-    evaluation window: the last pass to rewrite a bucket is the one where it is
-    the OLDEST in the window, with the spike that preceded it already outside.
-    Read from the raw scores instead, the ordinary hours after an earlier spike
-    would count as drops when a second spike that day is judged, and replacing
-    them by expectations that first spike inflated would raise the level the
-    second is judged against, hiding it. They are replaced oldest first, each
-    by its expectation on the series cleaned so far (``expected_at``), so the
-    late hours of a long spike are not replaced by an expectation its early
-    hours had already inflated.
+    Left in, a spike or outage distorts the mean level and its recovery is flagged. Keep
+    same-direction ones so the baseline absorbs a real shift. Replace oldest first: a spike's
+    early hours would inflate the expectation of its late ones. ``excursion_at`` must return the
+    cleaned verdict: raw scores call hours after a spike drops, which hides a second spike.
     """
     cleaned: list[float] | None = None
     for position in level_indices:
@@ -2222,42 +1718,12 @@ def detect_anomalies(  # noqa: C901, PLR0915
     covered_buckets: set[datetime] | None = None,
     settling_buckets: int = 0,
 ) -> DetectionResult:
-    """Hybrid detector.
+    """Run hybrid phase/rolling + STL trend detection over ``[evaluation_start, evaluation_end)``.
 
-    Primary signal: a per-bucket phase (seasonal) baseline — each bucket judged
-    against the robust distribution of the same phase in prior cycles. This is
-    what eliminates the phase-locked false positives (recurring troughs/peaks).
-    Buckets without enough same-phase history fall back to a rolling baseline.
-
-    Secondary signal: a deseasonalized STL trend-shift detector for slow level
-    drifts the per-bucket band would absorb. Merged by larger |z|.
-
-    ``fill_gaps`` (default ``True``) zero-fills missing buckets onto the interval
-    grid — correct for count-shaped series. Set it ``False`` for fractional
-    series (ratios/averages), where a missing bucket means "no data" and must
-    not read as a drop to zero. Fractional series also swap the 1.0 absolute
-    stddev floor for one derived from their own magnitude, so sub-unit
-    movements stay detectable.
-
-    ``covered_buckets`` (contract C2) is threaded into the zero-fill grid: when
-    provided, buckets a scan never observed are excluded from evaluation instead
-    of zero-filled, so a collection gap does not manufacture a "drop" (only
-    meaningful for the ``fill_gaps`` count path). When ``None`` the behavior is
-    unchanged.
-
-    ``settling_buckets`` withholds the newest N buckets of the
-    series from EMISSION. They stay in the series — baselines, charts and the
-    stored metric values are unaffected — only their scoring is deferred to the
-    next scan, by which time the warehouse has finished delivering them. Without
-    it a bucket that is merely half-delivered reads as a drop that disappears 40
-    minutes later. Use ``settling_buckets_for`` to convert an operator's
-    wall-clock ingestion allowance into a bucket count.
-
-    Returns a ``DetectionResult``, not a bare list: a pass can also report parts
-    of its window that it declined to score and whose stored rows a caller must
-    therefore NOT clear (``suppressed_ranges``, see ``_collapse_outage_runs``).
-    Callers that only display or count anomalies can ignore that field; callers
-    that PERSIST by clearing the window and re-inserting cannot.
+    ``fill_gaps=False`` is for fractional series: no zero-fill, magnitude-based stddev floor.
+    ``covered_buckets`` excludes uncollected buckets. ``settling_buckets`` keeps the newest N
+    buckets in the series but emits nothing for them: rows still arriving look like a drop.
+    Callers must not delete stored rows inside ``suppressed_ranges``.
     """
     if fill_gaps:
         expanded = expand_series(
@@ -2276,35 +1742,21 @@ def detect_anomalies(  # noqa: C901, PLR0915
     )
     is_count_shaped = fill_gaps
     counts = [point.count for point in expanded]
-    # Only a fractional lane can carry negative values (a catalog ``fact``
-    # sum/avg/min/max or a ``sql`` level over a signed column). A count series is
-    # non-negative by construction and a parity ratio lands in [0, 1], so this is
-    # False for every count-shaped scope and the volume gates below keep their
-    # historical signed comparison there.
+    # Only a fractional series can be negative (a catalog ``fact`` or ``sql``
+    # metric over a signed column). Counts are non-negative and parity ratios
+    # lie in [0, 1], so for them the volume gates compare the plain value.
     signed = min(counts) < 0.0
     slots = _grid_slots(expanded, interval)
 
-    # Silent-series early exit: when no gate can realistically be
-    # cleared, skip the per-bucket loop and the ~1s robust MSTL fit below — on
-    # real projects tracking hundreds of low-volume events that fit was the
-    # dominant scan cost (~1s per scope per run). See is_provably_silent for
-    # the exact bound and the one acknowledged loss class. Count path only:
-    # fractional series carry their own magnitude-derived floors.
+    # Skip scoring and MSTL fitting when the count series is far under the volume
+    # floor. The bound does not hold for fractional series, which can be negative.
     if is_count_shaped and is_provably_silent(max(counts), settings.min_expected_count):
         return DetectionResult(anomalies=[])
 
     stddev_absolute_floor = 1.0 if is_count_shaped else _fractional_stddev_floor(counts)
-    # Poisson-aware floor (~sqrt(N)) applies to BOTH count-shaped per-bucket
-    # paths. A flat/degenerate baseline's stddev
-    # collapses to ~0, so a fixed 1.0 floor turns Poisson jitter (e.g. 10 -> 14)
-    # into a 4-sigma flag. The phase path's same-phase MAD was assumed to carry
-    # Poisson-scale spread empirically, but low-count seasonal series with few
-    # cycles produce a MAD far below sqrt(N) (real production events flagged a +3
-    # count wobble every hour), so it now gets the sqrt(N) floor too. High-volume
-    # series are unaffected: sqrt(N) sits well below their real spread. The
-    # averaged trend path keeps its own relative effect-size gate and is not
-    # Poisson-floored. The fractional path keeps its magnitude floor and instead
-    # exempts sustained monotonic ramps below.
+    # Apply the Poisson ``sqrt(N)`` floor to both count-shaped per-bucket paths
+    # so low-count or flat seasonal MADs do not flag normal counting jitter.
+    # Averaged trend uses its relative shift gate; fractional uses magnitude floor.
     per_bucket_kind = "phase" if is_count_shaped else "fractional"
     rolling_kind = "rolling" if is_count_shaped else "fractional"
 
@@ -2368,14 +1820,12 @@ def detect_anomalies(  # noqa: C901, PLR0915
         return None if judgement is None else judgement.anomaly
 
     def judged_at(target: int) -> _Judgement:
-        """The per-bucket verdict on ``target``, whether or not it is in this
-        pass's window: a bucket the series as observed flags is judged again
-        against the level without the opposite excursions, and those are read
-        from this same verdict on the buckets setting its level (see
-        ``_excursion_free_counts``). Memoized, and worked out with an explicit
-        stack, oldest dependency first, since a chain of flagged buckets can run
-        back through the whole history; buckets the series as observed does not
-        flag never need it."""
+        """Memoized excursion-cleaned per-bucket verdict for ``target``.
+
+        Each flagged bucket is rescored on ``_excursion_free_counts`` after the flagged
+        buckets it depends on. Uses an explicit stack, not recursion: a chain of flagged
+        buckets can run back through the whole history.
+        """
         stack = [target]
         while stack:
             idx = stack[-1]
@@ -2511,17 +1961,9 @@ def detect_anomalies(  # noqa: C901, PLR0915
             poisson=is_count_shaped,
             emission_end=emission_end,
         )
-        # Every bucket inside a shifted run describes the SAME incident as the
-        # single trend row anchored at that run's start, so its per-bucket row is
-        # dropped rather than merged. Without this a sustained
-        # level change keeps clearing the per-bucket sigma bar for as long as the
-        # baseline takes to re-level, and the incident re-enters the signal list
-        # every scan. Same incident means same direction: a bucket that DROPS
-        # inside a run the trend reads as a rise (a three-hour outage on a series
-        # whose fitted trend is climbing) is not the rise re-announced, and
-        # dropping its row left the outage with no row at all. Nor is a bucket
-        # the shift cannot account for: a spike far beyond a gentle rise is
-        # another incident riding on it (``_explained_by_shift``).
+        # Drop same-direction per-bucket rows explained by an owned trend run so
+        # one level change is not re-announced each bucket; keep opposite-direction
+        # rows and unexplained spikes/drops (``_explained_by_shift``).
         settled_primary = [
             anomaly
             for anomaly in primary
@@ -2559,16 +2001,11 @@ def _drawable_baselines(
     primary: Sequence[DetectedAnomaly],
     emitted: Sequence[DetectedAnomaly],
 ) -> tuple[BaselinePoint, ...]:
-    """The baselines the chart may draw without contradicting the stored rows.
+    """Withhold baselines whose per-bucket anomaly was folded into a trend or outage row.
 
-    The chart's contract is "outside the band == flagged". A bucket whose own
-    per-bucket anomaly was dropped because it belongs to a reported trend shift
-    (``shifted_buckets``) or was folded into an outage's single announcement
-    (``_collapse_outage_runs``) sits outside its band with no row of its own, so
-    its baseline is withheld: the incident is reported once, by the row the
-    pass kept, and the buckets it swallowed show no band. Every other scored
-    bucket keeps its band — flagged buckets still carry a row, and unflagged
-    ones sit inside the band by construction.
+    Such a bucket sits outside its band but has no row of its own, so drawing the
+    band would contradict the stored rows. Buckets with an ``unflagged_reason`` keep
+    their band: they are outside it on purpose, and the reason is shown.
     """
     emitted_buckets = {anomaly.bucket for anomaly in emitted}
     silenced = {anomaly.bucket for anomaly in primary} - emitted_buckets
@@ -2583,22 +2020,11 @@ def forecast_next_buckets(
     interval: timedelta,
     horizon: int = 1,
 ) -> list[ForecastPoint]:
-    """One-step (or N-step) seasonal-naive + trend forecast.
+    """Extrapolate ``horizon`` future buckets using a fresh STL/MSTL fit.
 
-    Fits its OWN STL/MSTL decomposition — the same KIND the anomaly detector
-    fits, but a separate model: it calls ``STL(...).fit()`` / ``MSTL(...).fit()``
-    directly rather than going through ``_fit_components_cached``, so it shares
-    neither that cache nor its flat-series shortcut. A caller on the request path
-    must therefore bound the series it hands in and expect to pay for a real fit;
-    callers that do not read the result should not ask for one at all.
-
-    It then extrapolates: trend continues with the slope of the last full
-    seasonal period, and the seasonal component repeats the most recent cycle
-    at the matching phase. Stddev
-    comes from the robust scale of residuals so the UI can render a band of the
-    same width as the historical anomaly band.
-
-    Returns an empty list when there isn't enough history to fit a model.
+    Calls ``STL``/``MSTL`` directly (no ``_fit_components_cached``), projects
+    slope over the last surviving period plus latest seasonal cycle, and uses
+    robust residual scale for ``stddev``. Returns ``[]`` on insufficient history.
     """
     if not points or horizon < 1:
         return []

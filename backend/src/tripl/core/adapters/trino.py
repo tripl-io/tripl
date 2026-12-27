@@ -16,50 +16,20 @@ _TIME_LIMIT_ERRORS = frozenset({"EXCEEDED_TIME_LIMIT", "USER_CANCELED"})
 
 
 class TrinoAdapter(TrinoExpressions):
-    """Trino (and Starburst) adapter, over the ``trino`` client's DB-API.
+    """Trino / Starburst adapter over :class:`TrinoExpressions` and ``trino.dbapi``.
 
-    Connection: ``host`` and ``port`` reach the coordinator, ``database_name``
-    is the catalog, ``username`` the user. The secret is the user's password
-    (HTTP basic auth, over HTTPS only); an empty one connects without
-    authentication, which a local or in-cluster coordinator often runs with.
-    The scheme, default schema and schema allowlist are connection settings.
+    Uses ``host``/``port`` for the coordinator, ``database`` as catalog, and
+    ``password`` for HTTPS-only basic auth (empty connects unauthenticated).
+    Renders values as quoted literals (see ``trino_sql``); only validated
+    ``AggregateSpec.filter_sql`` is injected raw. Pins session timezone to UTC.
 
-    The statements are :class:`~tripl.core.adapters.dialect_sql_adapter.DialectSqlAdapter`'s,
-    spelled in Trino SQL (``trino_expr``):
-      - toStartOfInterval → ``date_trunc`` of the UTC wall clock for 1h/1d, and
-                            whole-second epoch arithmetic (``date_diff`` /
-                            ``date_add``) for 15m/6h and weeks (anchored at a
-                            Monday); every bucket is a ``timestamp(3)`` UTC wall
-                            clock, independent of the session zone
-      - JSONAllPaths      → the sorted TOP-LEVEL keys of a ``json`` document
-                            (``map_keys(CAST(doc AS map(varchar, json)))``)
-      - GROUPING SETS     → native syntax (grouped by subquery column or
-                            ordinal: Trino refuses an output alias in GROUP BY)
-      - LIMIT n BY col    → row_number() OVER (PARTITION BY ...) wrapper
-      - countIf / anyIf   → ``count_if`` / ``min(IF(...))``
-      - toFloat64OrNull   → ``try_cast(... AS double)``
-
-    Every value that comes from data or from an analyst is a quoted literal
-    (see ``trino_sql`` for why that, and not a bound parameter). Identifiers are
-    double-quoted. ``AggregateSpec.filter_sql`` is the one exception, as on every
-    engine: a validated boolean fragment injected as-is.
-
-    **Declared divergences.**
-
-    * Scan-time JSON shapes are top-level keys only, the trade PostgreSQL and
-      Snowflake make. Nested paths are discovered for the path picker from
-      sampled rows (``BaseAdapter.get_json_path_samples``), and any nested path
-      can be extracted.
-    * Contract regexes are Java-style (Trino's default joni library), run as an
-      unanchored find (``regexp_like``, like ``re.search``). Lookaround is
-      accepted; Python's ``(?P<name>...)`` is not, and a refused pattern is
-      probed and dropped like on every engine.
-    * ``json`` and ``map`` columns are path-expanded (a map through its JSON
-      cast, so its keys are properties, as on ClickHouse and Databricks), and
-      so are varchar columns parsed as JSON. A ``row`` or ``array`` column is
-      read as a value, rendered as JSON text. Athena reports a map column's
-      type as a bare ``map``, which names no key type, so there a map is read
-      as a value too.
+    Declared divergences:
+    * Scan JSON shapes use top-level keys only; nested discovery uses
+      ``BaseAdapter.get_json_path_samples``.
+    * Regex contracts use Java-style ``regexp_like`` (rejects ``(?P<name>...)``).
+    * ``json`` and ``map`` columns expand paths (Athena reports bare ``map``
+      without a key type, so it stays a value); ``row`` and ``array`` render as
+      JSON text.
     """
 
     # Class-level defaults, for the same reason BigQueryAdapter has them: the unit
@@ -160,16 +130,11 @@ class TrinoAdapter(TrinoExpressions):
     def _run(
         self, sql: str, params: ValueBinder | None = None, *, timeout_cap: float | None = None
     ) -> tuple[list[str], list[tuple[object, ...]]]:
-        """Execute one statement under the deadline; every statement goes through here.
+        """Execute one statement under both ``query_max_run_time`` and client deadline.
 
-        Both halves of the deadline stop the statement: the coordinator cancels
-        it past ``query_max_run_time`` (the source's timeout), and the timer of
-        ``_cursor_under_deadline`` cancels it at the deadline of THIS call, which
-        a ``timeout_cap`` can make shorter than the source's (the schema browse
-        has one). A statement that ran out of time surfaces as
-        a ``TimeoutError`` with a message the operator can act on, never as the
-        driver's text. ``params`` carries nothing to send: every value is
-        already a literal in ``sql`` (see ``trino_sql``).
+        ``_cursor_under_deadline`` enforces per-call ``timeout_cap`` and turns
+        timeouts into ``TimeoutError``. ``params`` is unused because values are
+        inlined as literals (see ``trino_sql``).
         """
         del params
         with self._cursor_under_deadline(self._query_deadline(timeout_cap)) as cursor:

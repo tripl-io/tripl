@@ -1,33 +1,14 @@
-"""Export one branch of the plan as JSON Schema or as a codegen model (GH #262, F09).
+"""Export a tracking-plan branch as JSON Schema or a codegen model.
 
-The plan is read exactly the way ``POST /plan/validate`` reads it
-(``plan_validation_service.pinned_plan_snapshot``), plus every non-archived
-event's stored field values and per-event variable overrides. The payload it is
-read from is the branch's live rows or, with ``merge_with_main``, the branch
-merged into main as main is now, which exists only as a payload. Both hold the
-presentation columns the snapshot leaves out (display names, descriptions,
-field order), and rows at one ``order`` go by name in both, so an unchanged
-branch exports what main does, with the same ``plan_hash``.
+The payload is the branch's live rows, or the branch merged into main when
+``merge_with_main`` is set and a merge is available. ``pinned_plan_snapshot`` reads
+either one. Read-only. The pure builders run in a worker thread.
 
-The shaping is pure (``build_json_schemas`` / ``build_codegen_model``) and runs
-in a worker thread. Read-only; nothing is written and no lock is taken.
-
-How a stored field value becomes a constraint, per event:
-
-* a literal (``home``, ``9.99``) is the event's value: ``const``, typed by the
-  field type (a number field's ``"9.99"`` is the number ``9.99``);
-* a whole ``${token}`` is the variable's allowed values (the event's override
-  list when it has one, which REPLACES the global list, as in validation):
-  ``enum``; no allowed values means free;
-* a template with holes (``item_${kind}``) on a string field is an anchored
-  ``pattern`` with each hole an alternation of allowed values, or ``.*``.
-
-Field contracts apply on top: ``enum_options`` (``enum``), ``contract_regex``
-(``pattern``: JSON Schema's ``pattern`` is unanchored, the same partial-match
-semantics validation and the drift job use) and ``contract_min_value`` /
-``contract_max_value`` (``minimum`` / ``maximum``, number fields only: JSON
-Schema ignores them on strings). When the plan value and a contract both want
-the same keyword, the contract's copy goes into ``allOf`` so both hold.
+A literal field value becomes ``const``, a whole ``${token}`` becomes ``enum``, and a
+string template becomes an anchored ``pattern``. An event's override list replaces the
+variable's global list. ``contract_regex`` stays unanchored because validation and the
+drift job match it partially. When a plan value and a field contract use the same
+keyword, the contract's copy goes into ``allOf`` so both apply.
 """
 
 from __future__ import annotations
@@ -131,7 +112,7 @@ def regex_escape(text: str) -> str:
 
 
 def template_pattern(template: str, allowed: Mapping[str, tuple[str, ...]]) -> str:
-    """``item_${kind}`` -> ``^item_(?:hat|car)$``; a hole with no list is ``.*``."""
+    """Compile a template like ``item_${kind}`` to an anchored regex; open holes become ``.*``."""
     parts: list[str] = []
     cursor = 0
     for match in VARIABLE_TOKEN_PATTERN.finditer(template):
@@ -235,8 +216,7 @@ def event_schema(plan: ExportPlan, event_type: PlanEventType, event: PlanEvent) 
     for fd in plan.ordered_fields(event_type):
         meta = type_meta.fields.get(fd.name, FieldMeta())
         if fd.name in by_field:
-            # A JSON field whose template is an object: its keys are typed
-            # properties, not a free value (F23).
+            # JSON object templates expose typed nested properties instead of a free value.
             properties[fd.name] = {
                 **({"title": meta.display_name} if meta.display_name else {}),
                 **({"description": meta.description} if meta.description else {}),
@@ -278,10 +258,9 @@ def _unique_key(key: str, taken: set[str]) -> str:
 
 
 def build_json_schemas(plan: ExportPlan) -> dict[str, dict[str, Any]]:
-    """``<event_type>/<identity>`` -> schema, in plan order, archived excluded.
+    """Map ``<event_type>/<identity>`` to its JSON Schema in plan order, excluding archived.
 
-    Two events of a type sharing an identity (a plan the scan would flag) keep
-    both, the later one keyed ``…#2``.
+    Duplicate identities under one type are kept with a ``#2``, ``#3`` suffix.
     """
     schemas: dict[str, dict[str, Any]] = {}
     taken: set[str] = set()
@@ -305,9 +284,9 @@ MAX_TEMPLATE_EXPANSION = 1000
 def expand_template(
     template: str, allowed: Mapping[str, tuple[str, ...]], *, limit: int = MAX_TEMPLATE_EXPANSION
 ) -> list[str] | None:
-    """``item_${kind}`` with ``kind`` in (hat, car) -> ``[item_hat, item_car]``.
+    """Expand a templated string across allowed token values.
 
-    ``None`` when a hole has no allowed values or the product exceeds ``limit``.
+    Returns ``None`` if any hole has no allowed values or expansion exceeds ``limit``.
     """
     results = [""]
     cursor = 0
@@ -330,15 +309,11 @@ def _type_field(
     token_names: Mapping[str, str],
     values_by_event: Mapping[uuid.UUID, Mapping[str, str]],
 ) -> CodegenField:
-    """One field of a type: the union of what its events allow, or free.
+    """Build a ``CodegenField`` with closed values only when every event constrains it.
 
-    Closed only when it is safe to generate an enum from it: a string-like
-    field that EVERY exported event of the type fills with a literal, a
-    variable with allowed values or a template whose holes all have them. An
-    event that leaves the field unset says nothing about its value, so the
-    field is free (``None``); so is a number, boolean or json field. A free
-    enum field falls back to its ``enum_options``; a closed one is narrowed to
-    them, as validation checks both.
+    Requires a string-like field where every exported event provides a literal,
+    constrained variable or bounded template. Enum fields fall back to or are
+    intersected with ``enum_options``; other unconstrained fields use ``None``.
     """
     collected: list[str] = []
     free = fd.field_type not in _STRINGISH or not events

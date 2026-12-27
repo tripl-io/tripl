@@ -1,17 +1,9 @@
-"""Monitoring builder: how the demo team configured detection.
+"""Monitoring builder: anomaly detection settings, scope override, and field contract.
 
-Authors the project's anomaly settings (detection on, the demo thresholds, no
-ingestion settling, a two-day open-signal window), one per-scope override a team
-would set on a noisy series, and the field contract that makes the warehouse's
-zero-amount purchases a schema finding.
-
-No holiday calendar, deliberately: a calendar's holidays are project-wide
-expected windows, so on a holiday the day's incident would be tagged planned and
-a demo created that day would open with an empty alert inbox. The Detection
-settings page still offers one to pick.
-
-The anomalies, drifts and regressions these settings produce are not written
-here: the provisioning pipeline's replay detects them from the warehouse.
+Configures ``ProjectAnomalySettings``, one per-scope override on a noisy event,
+and ``contract_min_value`` on ``amount`` for zero-amount purchase findings.
+Intentionally sets no holiday calendar so holiday expected windows do not empty
+the demo alert inbox. Observed signals are detected later by the replay pipeline.
 """
 
 from __future__ import annotations

@@ -26,10 +26,8 @@ def _build_adapter(ds: DataSource) -> BaseAdapter:
 def run_in_worker_session[T](fn: Callable[[AsyncSession], Awaitable[T]]) -> T:
     """Run an async service from a sync worker task and return its value.
 
-    Builds a THROWAWAY ``NullPool`` async engine that lives and dies inside this
-    call's event loop: asyncpg binds each connection to the loop that opened it,
-    so a pooled module-global engine cannot be reused across the fresh
-    ``asyncio.run`` loop each task invocation creates.
+    Creates and disposes a ``NullPool`` engine inside ``asyncio.run`` because
+    asyncpg binds connections to the event loop that opened them.
     """
 
     async def _run() -> T:

@@ -1,15 +1,9 @@
-"""Which projects the scheduled worker jobs may touch (F20 PR14).
+"""SQL predicates restricting scheduled worker queries to ``active`` organizations.
 
-A project belongs to exactly one organization, and only an ``active`` one is
-worked on by scheduled tasks: scan and metric collection, the freshness
-sweep, alert digests and redeliveries, the weekly plan digest, the sunset
-alert, lifecycle findings, health snapshots, tracker syncs, notification
-emails, demo ticks and the search/embedding sweeps. A ``suspended``
-organization is paused, not purged — everything resumes on unsuspend — and a
-``deleting`` one is on its way out, so neither gets new work.
-
-One helper for every scheduler query, so "active" cannot mean two things.
-Models only: the worker imports it without the request stack.
+Scheduled tasks skip ``suspended`` organizations (paused until unsuspended) and
+``deleting`` organizations (being purged). Keep all scheduler queries on these
+helpers so "active" has one definition. Imports models only so workers can use
+it without the request stack.
 """
 
 from __future__ import annotations

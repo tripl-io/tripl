@@ -188,34 +188,11 @@ _OPENAPI_TAGS = [
     {"name": "project-templates", "description": "Starter plans a new project can be made from."},
 ]
 
-# No `servers=` here, and none injected per request either — this instance never
-# tells a client where it lives. An OpenAPI document with no `servers` defaults to
-# `[{"url": "/"}]` resolved against the URL the document was fetched from (OpenAPI
-# 3.1, OpenAPI Object), so generated clients and the /docs "Try it out" panel use the
-# origin they already reached this instance on. That is right for every origin the
-# instance answers on — public hostname, internal address, localhost in dev — and
-# needs no configuration to stay right.
-#
-# The alternative, advertising `app_base_url`, shipped and then failed in
-# production: the spec was served over https and advertised the plaintext internal
-# address the deployment happened to have in APP_BASE_URL, so "Try it out" issued a
-# cross-origin request the browser blocked as mixed content and CORS would have
-# refused anyway — `Settings.cors_origins()` derives the allow-list from that same
-# value, so a wrong `app_base_url` breaks both halves in the same direction.
-# Resolving it per request from the Settings -> Runtime override only
-# made the wrong value correctable without a restart; no single
-# absolute URL is right for an instance reachable at several origins.
-#
-# It also keeps the served document identical to the committed backend/openapi.json
-# that bin/sync-api-types.sh writes and test_openapi_contract pins, instead of a
-# second, near-identical spelling of the same spec that only exists over HTTP.
-# FastAPI's own /openapi.json handler adds the --root-path prefix and nothing else,
-# and only when the app is mounted under one.
-#
-# FastAPI's own /docs and /redoc are off: they load their scripts from a CDN and
-# start from an inline script, which the policy this app sets when it serves the
-# SPA refuses, so both rendered blank in production. tripl.api_docs serves the
-# same two pages from this instance instead.
+# Omit ``servers=`` so OpenAPI defaults to "/" on the fetched origin: works across
+# public, internal, and localhost origins and keeps the served spec identical to
+# backend/openapi.json (pinned by test_openapi_contract). FastAPI's /docs and
+# /redoc are off because their CDN/inline scripts violate the SPA CSP;
+# tripl.api_docs serves both locally instead.
 app = FastAPI(
     title="tripl",
     version=__version__,
@@ -236,32 +213,17 @@ from tripl.observability.tracing import setup_api_tracing  # noqa: E402
 
 setup_api_tracing(app)
 
-# The last add_middleware call is outermost. The effective user-middleware order
-# is CORS -> NulPath -> OrgRewrite -> BodyLimit -> Brotli -> RequestID ->
-# StaticCache -> SecurityHeaders.
-# - NulPath answers 404 to a path with a NUL in it before anything reads the
-#   path: no route can name one, and PostgreSQL refuses it as a parameter.
-# - OrgRewrite serves /api/v1/orgs/{org}/<rest> by the legacy /api/v1/<rest>
-#   routes and fences the request's organization contextvar. It sits outside
-#   BodyLimit and Brotli because both match on the path (the photo-upload limit,
-#   the SSE stream exclusion) and must see the rewritten one.
-# - RequestID assigns/propagates the id for requests that reach the router.
-# - SecurityHeaders wraps router responses, including HTTPException and
-#   validation errors. CORS preflights and early body-limit 413s skip it.
-#   Unhandled 500s are another gap:
-#   Starlette writes those above this entire stack, so unhandled_exception_handler
-#   re-attaches the same headers itself from build_security_headers.
-# - CORS is outermost so preflight requests skip the other middleware.
-# - Brotli compresses the final response body (≥1KB), except the project SSE
-#   stream where compression adds buffering risk to latency-sensitive chunks.
+# Last add_middleware call is outermost: CORS, NulPath, OrgRewrite, BodyLimit,
+# Brotli, RequestID, StaticCache, SecurityHeaders. Unhandled 500s bypass this
+# stack (see unhandled_exception_handler).
+# SecurityHeaders wraps router responses (not preflights or early 413s).
 if settings.security_headers_enabled:
     app.add_middleware(SecurityHeadersMiddleware)
-# Cache-Control for the SPA build. app.frontend() sets etag/last-modified but no
-# freshness, which lets a browser keep serving a stale index.html for hours after
-# a deploy and then 404 on chunk names the new build no longer has. No-op unless
-# serve_frontend is on.
+# Cache-Control for SPA assets so browsers do not serve stale index.html after
+# deploys. No-op unless serve_frontend is true.
 app.add_middleware(StaticCacheMiddleware)
 app.add_middleware(RequestIDMiddleware)
+# Compress responses >= 1 KB; exclude SSE stream to avoid chunk buffering.
 app.add_middleware(
     BrotliMiddleware,
     quality=4,
@@ -270,12 +232,14 @@ app.add_middleware(
     excluded_handlers=[r"/api/v1/projects/[^/]+/events/stream$"],
 )
 app.add_middleware(BodyLimitMiddleware)
+# Outside BodyLimit and Brotli so both match on the rewritten path.
 app.add_middleware(OrgPathRewriteMiddleware)
+# Reject NUL bytes in paths early (404) before any route or PostgreSQL query.
 app.add_middleware(NulPathMiddleware)
 
 _cors_origins = settings.cors_origins()
-# allow_credentials=True with "*" is rejected by browsers; fall back to no
-# credentials in that case so the dev server still works.
+# Outermost so preflights skip inner middleware. Browsers reject credentials
+# with "*", so disable credentials when wildcard is active.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
@@ -295,28 +259,17 @@ for _extension in extensions.extensions():
 tenancy.check_deployment_mode()
 
 
-# Serve the built SPA from this same process when enabled — a single-container
-# production deploy (no separate static/nginx tier). app.frontend() (FastAPI
-# 0.138+) registers low-priority routes: the path operations above are matched
-# first, so /api/v1/*, /health, /metrics, and /docs keep precedence; only
-# unmatched paths fall through to the SPA, with fallback="index.html" serving
-# client-side routes. Since FastAPI 0.139.1 that fallback applies only to
-# navigation requests (Accept admits text/html), so browser deep links still
-# resolve while a fetch/XHR or mistyped asset URL gets a real 404 instead of the
-# SPA shell under a 200. The SPA responses pass through SecurityHeadersMiddleware
-# and BrotliMiddleware like any other, except that StaticCacheMiddleware answers
-# an asset with the build's .br/.gz copy, which BrotliMiddleware then leaves alone.
-# Off in dev (Vite serves the SPA with HMR).
+# Serve the built SPA as low-priority fallback routes after API, /health,
+# /metrics, and /docs. ``fallback="index.html"`` applies only to text/html
+# navigation requests (XHR/missing assets get 404). StaticCacheMiddleware serves
+# precompressed .br/.gz assets so BrotliMiddleware skips them. Off in dev.
 if settings.serve_frontend and settings.frontend_dist_dir:
     app.frontend("/", directory=settings.frontend_dist_dir, fallback="index.html")
 
 
 @app.exception_handler(extensions.GateRefused)
 async def gate_refused_handler(request: Request, exc: extensions.GateRefused) -> JSONResponse:
-    """An extension's gate refused the request: its detail, plus how to get through.
-
-    An organization requiring SSO (F20) names where to sign in (``sso_start``).
-    """
+    """Return an extension gate's refusal detail and extra fields (such as ``sso_start``)."""
     return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail, **exc.extra})
 
 
@@ -349,21 +302,11 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
 
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
-    """Catch-all for unhandled exceptions: log with the request id and return a
-    generic 500 so internal details never leak to the client.
+    """Log unhandled exceptions with request id and return a generic 500.
 
-    FastAPI handles ``HTTPException`` and validation errors before this; only
-    truly unexpected errors reach here. The request id (set by
-    ``RequestIDMiddleware``) is attached to the structured log line and echoed
-    in the body so an operator can correlate the report with the logs.
-
-    Everything below exists because this handler runs from Starlette's
-    ServerErrorMiddleware, which wraps the app from *outside* every middleware
-    added above — the 500 never travels back through them, so whatever they add
-    on the way out has to be reproduced here. Concretely: the id is
-    recovered from the ASGI scope because ``RequestIDMiddleware`` has already
-    reset its contextvar by now, and the security headers come from the same
-    builder that middleware uses so the two lists cannot drift apart.
+    Runs from Starlette's ``ServerErrorMiddleware`` outside all app middleware,
+    so the 500 bypasses ``RequestIDMiddleware`` and ``SecurityHeadersMiddleware``.
+    Recovers the request id from ASGI scope and attaches security headers here.
     """
     request_id = request_id_from_scope(request.scope)
     log_id = request_id or "-"

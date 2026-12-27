@@ -1,31 +1,14 @@
-"""Detection of observed variable values outside the documented lists.
+"""Detect observed variable values outside documented allowed-value lists.
 
-Runs inside the scan's ``generate_events`` right after variable contexts are
-rebuilt. Purely additive to the plan: rows are upserted on
-``(variable_id, event_id)`` refreshing ``observed_values``/``detected_at``.
+Runs inside ``generate_events`` after variable contexts are saved, upserting
+``VariableValueDrift`` rows keyed on ``(variable_id, event_id)``.
 
-Because the key is the (variable, event) pair and the evidence is a mutable
-payload, a resolved row would otherwise absorb every future novel value while
-staying resolved — unlike ``SchemaDrift``, which keys on content and so gets a
-fresh row per distinct finding. ``accepted`` rows therefore freeze: scans stop
-refreshing them, and a scan reopens the row as soon as it observes a value
-outside the resolved set.
-
-The resolved set is ``observed_values`` INTERSECTED with what is documented,
-not ``observed_values`` alone. Acceptance documents the values it accepts, and
-absorption never did — so on any instance that ran an older build, the stored
-evidence holds values nobody accepted, and reading the column at face value
-would keep suppressing exactly the rows this freeze exists to fix. The
-intersection is against the pair's documented list UNION the variable's global
-list, because accepting globally on a pair that has an override writes to
-``allowed_values`` while the override still decides what counts as novel.
-Consequence worth stating: a value removed from the documented list by hand
-comes back as a drift, which is the honest reading — a row cannot claim to be
-resolved while holding a value the plan does not document.
-
-``snoozed`` (time-boxed, expires on its own) and ``false_positive`` ("this
-detector is wrong for this pair") stay as they were: refreshed in place,
-never reopened by a scan.
+``accepted`` rows freeze so new novel values cannot be silently absorbed: a scan
+reopens the row if any novel value falls outside ``observed_values`` intersected
+with the documented values (per-event override union global ``allowed_values``,
+so a global accept on an overridden pair stays resolved, while manually removed
+values resurface). ``snoozed`` and ``false_positive`` rows refresh in place and
+are never reopened by a scan.
 """
 
 from __future__ import annotations
@@ -55,14 +38,11 @@ _MAX_PLAIN_EXPONENT = 100
 
 
 def canonical_value(value: str, kind: str | None) -> str:
-    """``value`` in the one spelling a ``number`` or ``boolean`` comparison uses.
+    """Canonicalize ``value`` for ``number`` or ``boolean`` drift comparison.
 
-    A scan formats a warehouse value as Python prints it — a PostgreSQL boolean
-    is ``True``, a ``numeric(10,2)`` is ``10.00`` — while an author documents
-    ``true`` and ``10``. Compared as text, every one of those is a "novel"
-    value and the drift is noise. Anything the kind cannot parse is returned
-    as given, so it still reads as novel; so is a number too large or too
-    small to write out (:data:`_MAX_PLAIN_EXPONENT`).
+    Maps warehouse spellings (``True``, ``10.00``) to documented forms (``true``,
+    ``10``). Unparseable values and exponents beyond :data:`_MAX_PLAIN_EXPONENT`
+    return unchanged so they remain detectable as novel.
     """
     if kind == "boolean":
         folded = value.strip().lower()
@@ -82,9 +62,8 @@ def canonical_value(value: str, kind: str | None) -> str:
             return "0"
         if abs(number.adjusted()) > _MAX_PLAIN_EXPONENT:
             return value
-        # ``normalize`` drops trailing zeros (``10.00`` -> ``10``) and ``f``
-        # keeps it out of exponent notation. Its context is as precise as the
-        # number itself, so a long id is never rounded to the default 28 digits.
+        # ``normalize`` drops trailing zeros (``10.00`` becomes ``10``) and ``f``
+        # avoids exponent notation; precision matches digit length to avoid rounding ids.
         exact = Context(prec=max(1, len(number.as_tuple().digits)))
         try:
             return format(number.normalize(exact), "f")
@@ -133,13 +112,9 @@ def detect_variable_value_drifts(
 ) -> int:
     """Upsert drift rows for observed values missing from documented lists.
 
-    ``contexts`` is the in-memory (variable_id, event_id, field_definition_id)
-    → facts map that ``generate_events`` just persisted. The documented list
-    for a (variable, event) pair is the per-event override when one exists,
-    else the variable's global ``allowed_values``; an empty documented list
-    means "no contract" and produces no drift. Returns the number of
-    (variable, event) pairs recorded this run — pairs whose novel values are
-    all covered by an existing acceptance are skipped and not counted.
+    Uses per-event override when set, else global ``allowed_values`` (empty means
+    unconstrained). Returns written ``(variable, event)`` pair count, skipping
+    pairs fully covered by an existing acceptance.
     """
     if not contexts:
         return 0
@@ -213,16 +188,8 @@ def detect_variable_value_drifts(
         accepted = accepted_by_pair.get((variable_id, event_id))
         if accepted is not None:
             drift_id, accepted_values = accepted
-            # An accepted row's stored evidence only stands for "the set the user
-            # accepted" once it is intersected with what the acceptance actually
-            # documented. Builds before this guard existed refreshed
-            # ``observed_values`` on accepted rows, so rows already on disk carry
-            # values nobody ever accepted — silently absorbed, never documented,
-            # never alerted. Those are documented nowhere, so the intersection
-            # drops them and the row reopens, which is the whole point of the
-            # fix. Without this the fix would be inert for exactly the population
-            # the bug corrupted, and no migration can tell the two apart after
-            # the fact: acceptance documents, absorption does not.
+            # Intersect stored accepted values with documented values so any
+            # undocumented or later-removed value reopens the drift row.
             pair_kind = kind_by_pair.get((variable_id, event_id))
             accepted_values = {
                 canonical_value(value, pair_kind) for value in accepted_values

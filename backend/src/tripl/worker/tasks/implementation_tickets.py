@@ -1,14 +1,10 @@
-"""Worker tasks for branch → implementation ticket automation.
+"""Worker tasks for branch-to-implementation ticket automation.
 
-``create_implementation_ticket`` opens one Jira or Linear ticket (GH #258) for a
-merged branch, covering its added/changed events. ``sync_implementation_tickets``
-polls open tickets and, when the tracker reports the issue done (Jira status
-category ``done``, Linear state type ``completed``), flips the ticket closed and
-marks its covered events ``implemented``. ``comment_seen_in_data`` posts the
-auto-live "Seen in production data" comment the scan publishes.
-
-The real logic lives in the ``_create_ticket`` / ``_sync_tickets`` coroutines so
-tests can drive them against a supplied session without spinning an engine.
+``create_implementation_ticket`` opens one Jira or Linear ticket for a merged
+branch. ``sync_implementation_tickets`` polls open tickets and marks covered
+events ``implemented`` when the tracker closes them (Jira category ``done``,
+Linear state type ``completed``). ``comment_seen_in_data`` posts the auto-live
+comment published by scans. Core coroutines take a session directly for tests.
 """
 
 from __future__ import annotations
@@ -110,13 +106,10 @@ def _branch_marker(branch_uuid: uuid.UUID) -> str:
 def _find_existing_issue(
     *, base_url: str, auth_email: str, api_token: str, label: str
 ) -> tuple[str | None, str | None]:
-    """Look for an issue this task already created, tolerating a failed search.
+    """Search Jira for an already-created branch ticket, returning ``(None, None)`` on error.
 
-    A search error leaves the question unanswered, and the two ways to be wrong
-    are not equal: creating a second issue is visible to a human and closable in
-    a click, while refusing to create leaves a merged branch with no ticket and
-    nothing on any screen to say why. So a failed lookup falls through to the
-    create — the behaviour that shipped before this check existed.
+    Falls through to create on search failure so a transient lookup error does
+    not silently leave a merged branch without a ticket.
     """
     try:
         return trackers.find_jira_issue_by_label(
@@ -183,13 +176,9 @@ async def _create_ticket(
     except HostResolutionError as exc:
         raise TransientTrackerError("Temporary Jira host resolution failure") from exc
 
-    # ASK BEFORE CREATING. The row is committed after the POST,
-    # and a child that dies in between loses its lease, so the job is re-claimed
-    # (up to ``max_lost_leases``), finds no row, and
-    # used to open a SECOND Jira issue. Jira's create takes no idempotency key,
-    # so nothing local can close that window: the only durable record of the
-    # first attempt is the issue itself, and the only way to recognise it is to
-    # have labelled it.
+    # Search Jira by branch label before creating: Jira has no idempotency key,
+    # so a worker crash between POST and DB commit would otherwise re-claim and
+    # create a duplicate ticket.
     marker = _branch_marker(branch_uuid)
     issue_id, issue_key = _find_existing_issue(
         base_url=base_url, auth_email=auth_email, api_token=api_token, label=marker
@@ -242,13 +231,11 @@ async def _create_linear_ticket(
     event_ids: list[str],
     summary: str,
 ) -> None:
-    """The Linear arm of ``_create_ticket``: same claim, same ask-before-create.
+    """Linear arm of ``_create_ticket`` with the same search-before-create guard.
 
-    The endpoint is Linear's fixed public GraphQL host, so there is no
-    operator-supplied URL to SSRF-check. The branch marker goes into the
-    description (Linear labels are workspace objects that would have to be
-    created first), and ``find_linear_issue_by_marker`` looks it up on a
-    re-claim exactly as the Jira arm looks up its label.
+    Uses Linear's fixed public GraphQL endpoint (no SSRF check needed) and puts
+    the branch marker in the description so ``find_linear_issue_by_marker`` can
+    adopt an existing issue after a crash.
     """
     resolved = resolve_linear_config(config, defaults)
     if resolved is None:
@@ -335,13 +322,9 @@ async def _persist_ticket(
     try:
         await session.commit()
     except IntegrityError:
-        # uq_implementation_ticket_branch. The check at the top is a
-        # check-then-act, so a delivery that enqueued concurrently can insert
-        # between it and here; the constraint is what actually holds
-        # one-ticket-per-branch. Both tracker issues exist by then — closing that
-        # window needs tracker-side idempotency, which Jira's create does not
-        # offer — but the loser must not also fail the merge that
-        # enqueued it.
+        # ``uq_implementation_ticket_branch`` enforces one ticket per branch
+        # when concurrent deliveries race past the initial check; roll back so
+        # the loser does not fail the job.
         await session.rollback()
         logger.warning(
             "Implementation ticket for branch %s was created concurrently; keeping the first",
@@ -428,21 +411,11 @@ async def _linear_ticket_done(
 
 
 async def _sync_tickets(session: AsyncSession) -> None:
-    """Poll every open ticket, isolating failures to the ticket that caused them.
+    """Poll open tickets, isolating failures per ticket.
 
-    IDS, not ORM objects — and that is the whole fix.
-    ``rollback()`` expires every persistent instance in the identity map;
-    ``expire_on_commit=False`` suppresses expiry on COMMIT and says nothing about
-    rollback. So a loop holding loaded tickets across the handler below had the
-    exact opposite of its stated effect: the first tracker failure expired all of
-    them, the next iteration's ``ticket.external_key`` became a lazy refresh —
-    synchronous IO inside a coroutine, which asyncio SQLAlchemy raises
-    MissingGreenlet for — and the exception escaped the per-ticket handler that
-    existed to contain it. Ten open tickets and a 500 on the first meant the other
-    nine went unpolled, that run and every run after it.
-
-    A uuid cannot expire. Each ticket is loaded inside its own try, after any
-    rollback the previous iteration performed.
+    Loads UUIDs up front and fetches each ORM row inside its own ``try``:
+    ``rollback()`` expires loaded instances even with ``expire_on_commit=False``,
+    which would otherwise trigger sync lazy loads (``MissingGreenlet``) on later rows.
     """
     ticket_ids = (
         (
@@ -477,6 +450,7 @@ def create_implementation_ticket(
     event_ids: list[str],
     summary: str,
 ) -> None:
+    """Open a Jira or Linear implementation ticket for a merged branch."""
     run_in_worker_session(
         lambda session: _create_ticket(session, project_id, branch_id, event_ids, summary)
     )
@@ -484,6 +458,7 @@ def create_implementation_ticket(
 
 @worker_task(SYNC_IMPLEMENTATION_TICKETS)
 def sync_implementation_tickets() -> None:
+    """Poll open implementation tickets and mark completed events implemented."""
     run_in_worker_session(_sync_tickets)
 
 
@@ -491,7 +466,7 @@ SEEN_IN_DATA_COMMENT = "Seen in production data at {seen_at}; marked live."
 
 
 def _format_seen_at(seen_at_iso: str) -> str:
-    """``2026-09-27T10:05:00+00:00`` -> ``2026-09-27 10:05 UTC``; the raw value if unparsable."""
+    """Format an ISO timestamp as ``YYYY-MM-DD HH:MM UTC``, or return the raw text."""
     try:
         parsed = datetime.fromisoformat(seen_at_iso)
     except ValueError, TypeError:
@@ -513,12 +488,10 @@ async def _comment_seen_in_data(
     event_ids: list[str],
     seen_at_iso: str,
 ) -> bool:
-    """Post the "seen in data" comment on one ticket; True when the tracker took it.
+    """Post a "seen in data" comment on one ticket; return ``True`` if accepted.
 
-    Published by the scan (``metrics.collect._queue_seen_in_data_comments``)
-    AFTER the auto-live transition committed, so there is nothing here to roll
-    back: the comment is best effort and never raises for a tracker failure
-    (``implementation_ticket_service.add_ticket_comment_async``).
+    Enqueued by ``metrics.collect._queue_seen_in_data_comments`` after the
+    auto-live commit; best effort and never raises on tracker errors.
     """
     try:
         ticket_uuid = uuid.UUID(str(ticket_id))
@@ -535,10 +508,10 @@ async def _comment_seen_in_data(
 
 @worker_task(COMMENT_SEEN_IN_DATA)
 def comment_seen_in_data(ticket_id: str, event_ids: list[str], seen_at_iso: str) -> None:
-    """Worker task for the auto-live ticket comment (GH #258).
+    """Post an auto-live comment on a branch's implementation ticket.
 
-    NOT auto-retried: the trackers take no idempotency key for a comment, so a
-    retry after a create that actually landed would post it twice.
+    Not auto-retried because tracker comment APIs lack idempotency keys and a
+    retry after a timeout could post duplicate comments.
     """
     run_in_worker_session(
         lambda session: _comment_seen_in_data(session, ticket_id, event_ids, seen_at_iso)

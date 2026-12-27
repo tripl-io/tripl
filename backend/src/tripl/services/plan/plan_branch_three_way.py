@@ -1,26 +1,12 @@
-"""Base, main and one branch lined up entity by entity, for "Update from main".
+"""Pure three-way planner aligning base, main and branch into conflicts and write ops.
 
-The merge reads the three sides in one direction: what the BRANCH changed since
-the base goes onto main. "Update from main" reads them in the other: what MAIN
-changed since the base comes onto the branch, and where both sides changed the
-same field the user picks the value to keep. This module is the pure half of
-that — snapshot dicts in, conflict rows and write operations out — so the
-conflicts endpoint, the update preview and the update itself share one answer
-to "what overlaps" and "what would be written".
+Plans "Update from main" (pulling main changes onto the branch) and feeds
+conflict checks, update previews and merges. ``ours`` is main and ``theirs`` is
+the branch; resolutions name the side to keep.
 
-Identity is the merge's own (design §1):
-
-* event types, fields and meta fields by name — the name is the identity;
-* variables by ``source_name`` where one side carries it, else by name, so a
-  rename on either side is one row, not a removal beside an addition;
-* events and relations by id: main's rows by their own ids, which the base
-  recorded, the branch's by ``origin_id`` (``pair_rows``).
-
-``ours`` is main and ``theirs`` the branch throughout, as in the merge engine,
-and a stored resolution names the value to END with: ``ours`` takes main's,
-``theirs`` keeps the branch's.
-
-Pure: no I/O and no ORM, so every rule here can be tested without a database.
+Row identity matches the merge engine: event types, fields and meta fields by
+name; variables by ``source_name`` then name; events and relations by id on
+main and ``origin_id`` on the branch. Pure over snapshot dicts.
 """
 
 from __future__ import annotations
@@ -110,17 +96,10 @@ class _Planner:
         # kept against main's deletion) or ``drop`` (gone from the branch).
         # Keyed ``("field", event_type, name)`` / ``("meta", name)``.
         self.def_fate: dict[tuple[str, ...], str] = {}
-        # Variable names that differ between main and the branch once the
-        # update is done, for the ``${token}``s in values that are copied from
-        # a snapshot rather than rewritten in place. ``branch_renames``: the
-        # branch's old name -> main's, a rename the update applies (the branch's
-        # values, rewritten in the database by step 2 of the apply, would
-        # otherwise be written back from the snapshot with the old token).
-        # ``main_renames``: main's name -> the branch's, where the branch's
-        # name stays (main's values would otherwise name a token no branch
-        # variable answers to).
-        # Seeded from the first pass, so an event created while event types
-        # are visited — before any variable — is re-tokened too.
+        # Variable rename maps seeded from pass 1 so events created before
+        # variables are visited get re-tokenized. ``branch_renames`` maps old
+        # branch names to main names when update renames the variable;
+        # ``main_renames`` maps main names to branch names when branch keeps its name.
         self.branch_renames: dict[str, str] = dict(branch_renames or {})
         self.main_renames: dict[str, str] = dict(main_renames or {})
         # Events rebuilt from main where the branch had deleted them: the
@@ -193,15 +172,11 @@ class _Planner:
     def _event_values(
         self, slot: Slot, f: str
     ) -> tuple[dict[str, str], Callable[[Mapping[str, Any] | None], Any]]:
-        """The definitions spliced out of ``f`` for this event, and the stripper.
+        """Return ``(fates, strip_fn)`` for definitions spliced out of event collection ``f``.
 
-        A definition one side deleted or added cascades into every event's
-        values. Compared whole, that reads as an edit of every event: main's
-        deletion of a field the branch kept would write main's collection and
-        wipe the kept values (and raise a false conflict where the branch also
-        edited the event); a field recreated from main would come back with no
-        values. So those definitions are compared out of the collection, and
-        put back afterwards from the side their fate names.
+        Definitions whose existence differs between sides are excluded during
+        comparison so a deleted or added field does not trigger false conflicts
+        on every event, then merged back in ``_final_values`` according to fate.
         """
         item = slot.main or slot.branch or slot.base or {}
         fates = self._fates_for(f, str(item.get("event_type_name") or ""))
@@ -372,13 +347,11 @@ class _Planner:
         return bool(_value(cb, f) == _value(cm, f))
 
     def restore_references(self) -> None:
-        """Put back what pointed into an event the update rebuilt from main.
+        """Emit ``link`` ops restoring overrides and successors into recreated main events.
 
-        Deleting an event on the branch dropped the references other rows held
-        to it — a variable's override on it, another event's successor. Main
-        still has them, and the new base is main, so left alone they would read
-        as the branch removing them, and the next merge would remove them on
-        main. A row whose field the update writes whole already gets main's.
+        Branch deletion dropped references to those events. Because the new base
+        is main, leaving them missing would read as branch deletions on the
+        next merge. Skips rows already rewritten whole by the update.
         """
         if not self.recreated_events:
             return
@@ -459,13 +432,13 @@ class _Planner:
             self._nothing_asked.append(slot)
 
     def note_merge_only_overlaps(self) -> None:
-        """Record the rows whose two sides' edits the merge's own writes cannot combine.
+        """Record rows whose edits the update can combine but a direct merge cannot.
 
-        Compared raw: a rename that respells a reference on one side makes the
-        merge write that whole field from the branch, over main's edit of it.
-        Not where a choice answers for it: a row with conflict rows of its own,
-        or a reference respelled only by a name that is asked about. Choices
-        land through the update's writes, which do combine the rest.
+        The merge writes a whole field from the branch, so a rename that respells a
+        reference in it would overwrite main's edit. References are therefore compared
+        as spelled. Nor does the merge follow a variable main renamed.
+        Rows with their own conflict rows, and references to rows whose name was asked
+        about, are exempt: choices land through the update, which combines the rest.
         """
         asked = {
             entity_type: [slot for slot in self._name_asked if slot.entity_type == entity_type]
@@ -699,17 +672,12 @@ def plan_three_way(
     resolutions: Mapping[tuple[str, str, str], str] | None = None,
     default_choice: Choice | None = None,
 ) -> ThreeWay:
-    """Conflict rows and the branch writes an update from main makes.
+    """Compute three-way conflict rows, blockers and branch update ``Op``s.
 
-    ``resolutions`` maps ``(entity_type, name, field)`` to ``"ours"`` (take
-    main's) or ``"theirs"`` (keep the branch's). A row without one is listed in
-    ``unresolved`` and contributes no write — the caller refuses to apply a
-    plan with unresolved rows, so a partial plan is never written.
-
-    ``default_choice`` settles every row ``resolutions`` leaves open, so none
-    is unresolved: the merged plan a branch check reads
-    (``plan_branch_merged_plan_service``) keeps the branch's side of every
-    overlap nobody decided. ``rows`` lists every overlap either way.
+    ``resolutions`` maps ``(entity_type, name, field)`` to ``"ours"`` (take main's)
+    or ``"theirs"`` (keep the branch's). ``default_choice`` settles the rows it omits.
+    Without one they enter ``unresolved`` and get no write, so the caller must refuse
+    to apply a plan with unresolved rows. ``rows`` lists every overlap either way.
     """
     chosen = resolutions or {}
 
@@ -752,12 +720,9 @@ def plan_three_way(
                 planner.visit(slot)
         return planner
 
-    # Two passes. Some decisions need what is decided later in visiting
-    # order: an event created with its type (visited first) takes the variable
-    # renames, and a variable's overrides (visited before events) must know
-    # which events are kept against main's deletion. Neither input depends on
-    # those later decisions, so the first pass finds them and the second, the
-    # one returned, uses them from the start.
+    # Two passes: pass 1 collects variable renames and events kept against main
+    # deletion, which pass 2 needs earlier in entity visiting order. Neither
+    # depends on the later decisions it feeds.
     planner = run(run(None))
     planner.restore_references()
     planner.note_merge_only_overlaps()

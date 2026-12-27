@@ -1,23 +1,12 @@
-"""Pure rule/anomaly matching helpers shared by live and simulated paths.
+"""Pure, stateless rule-matching helpers shared by live dispatch and simulation.
 
-The live alert pipeline (worker/tasks/metrics/dispatch.py) and the in-UI rule
-simulator both apply the SAME predicates to anomalies — extracting them here
-guarantees the simulator never diverges from production about WHICH signals a
-rule admits.
+``worker/tasks/metrics/dispatch.py``, ``worker/tasks/alert_flush.py``, and
+``services/alerting/alerting_service.py`` all call :func:`rule_matches_anomaly`
+so production and simulator agree on which signals a rule admits.
 
-That is the whole of the promise, and the limit is deliberate rather than an
-omission. The predicate half is shared CODE: ``rule_matches_anomaly`` is the one
-function both callers run, and it takes no destination because no destination
-can change whether a signal matches. The RATE LIMITER is not shared —
-``simulate_rule_firings`` below re-implements the live cooldown in memory — and
-there is one destination class it gets wrong, because dispatch switches the
-cooldown off for a destination carrying a ``delivery_schedule_cron`` (its
-cadence is its rate limiter) and nothing in this module is handed a destination
-to notice. The argument lives on ``simulate_rule_firings`` and on
-``services.alerting.alerting_service.simulate_rule``, where the gate is actually applied,
-so there is one copy of it to keep true rather than three.
-
-These functions never touch the session and never mutate state.
+Rate limiting is not shared: :func:`simulate_rule_firings` models immediate
+per-scope cooldown in memory and does not model scheduled digest cadences
+(``delivery_schedule_cron``), where live dispatch disables cooldown.
 """
 
 from __future__ import annotations
@@ -39,21 +28,15 @@ SCOPE_DISTRIBUTION_DRIFT = MetricScopeType.distribution.value
 SCOPE_RELEASE_REGRESSION = MetricScopeType.release_regression.value
 SCOPE_METRIC = MetricScopeType.metric.value
 SCOPE_VARIABLE_VALUE_DRIFT = MetricScopeType.variable_value_drift.value
-# One candidate per late/overdue scan config (issue #269): ``scope_ref`` is the
-# scan config id, so the scope is already partitioned by scan like
-# ``project_total`` and the ordinary per-config AlertRuleState gives it one
-# cooldown clock per scan.
+# One candidate per late or overdue scan config: ``scope_ref`` is the scan
+# config id, so per-config ``AlertRuleState`` gives one cooldown per scan.
 SCOPE_SOURCE_FRESHNESS = MetricScopeType.source_freshness.value
-# Event lifecycle findings (GH #258): a deprecated event still receiving volume
-# past its ``sunset_at``, or its successor receiving none. One candidate per
-# open ``lifecycle_findings`` row, ``scope_ref`` = ``"<kind>:<event id hex>"``.
+# Event lifecycle findings: deprecated event still receiving traffic past
+# ``sunset_at`` or silent successor. ``scope_ref`` is ``"<kind>:<event id hex>"``.
 SCOPE_LIFECYCLE = MetricScopeType.lifecycle.value
-# Property drift (F23, #306): an event's property list against what a scan
-# saw. One candidate per open ``property_drifts`` row, ``scope_ref`` = the row
-# id, partitioned by the scan that detected it like value drift
-# (``alerting_property_drift`` holds the mapping). A type change keeps its one
-# row across scans, even while samples flap, so the row id stays a stable
-# identity for the alert's cooldown and incident.
+# Property drift: one candidate per open ``property_drifts`` row
+# (``alerting_property_drift``). ``scope_ref`` is the row id, which stays stable
+# across scans for a ``type_change`` row so cooldown and incident identity hold.
 SCOPE_PROPERTY_DRIFT = MetricScopeType.property_drift.value
 # Scopes that belong to the PROJECT rather than to the scan that observed them.
 # Their alert state, digest buffer row and incident handle carry a NULL scan
@@ -71,10 +54,9 @@ def is_project_global_scope(scope_type: str) -> bool:
 
 class AlertMatchCandidate(Protocol):
     id: uuid.UUID
-    # The scan this signal came from, or NULL when it is project-global
-    # (``metric`` scope). ``rule_matches_anomaly`` needs it to honour a
-    # scan-bound rule, so EVERY candidate type has to carry it — the dataclass
-    # ones below included, or a drift candidate would slip past the gate.
+    # The scan this signal came from, or NULL for a project-global scope
+    # (``metric``, ``lifecycle``). Every candidate type must carry it because
+    # ``rule_matches_anomaly`` reads it to honour a scan-bound rule.
     scan_config_id: uuid.UUID | None
     scope_type: str
     scope_ref: str
@@ -89,11 +71,11 @@ class AlertMatchCandidate(Protocol):
 
 @dataclass
 class DriftAlertCandidate:
-    """Anomaly candidate carrying drift metadata (schema or distribution).
+    """Candidate for every signal family except volume and catalog-metric anomalies.
 
-    Schema drift and distribution drift produce structurally identical candidate
-    rows, so they share this one dataclass. The aliases below preserve the two
-    domain-specific names used at call sites.
+    Digest flush also rebuilds buffered rows of any family as this type. Each
+    family gives ``drift_field``, ``drift_type`` and ``sample_value`` its own
+    meaning (see ``alert_templates.drift_statement``).
     """
 
     id: uuid.UUID
@@ -141,18 +123,11 @@ def filter_matches_anomaly(
     *,
     event_type_by_event_id: Mapping[uuid.UUID, uuid.UUID] | None = None,
 ) -> bool:
-    """Does this one filter admit this candidate?
+    """Return whether one rule filter admits ``anomaly``.
 
-    ``event_type_by_event_id`` resolves the type of an EVENT-ANCHORED candidate
-    that carries no ``event_type_id`` of its own — event-scope anomalies,
-    variable-value drifts and event-scope release regressions all store NULL
-    there on purpose (stamping the column would leak those rows into the
-    event-TYPE series several read paths select by it alone). Without the map
-    their type reads as "field absent" and the ``actual is None`` passthrough
-    below admits every signal an ``event_type`` filter was written to narrow, in
-    both directions. BOTH production call sites must supply it —
-    ``dispatch._prepare_alert_deliveries`` and ``alerting_service.simulate_rule``
-    — or that bypass comes straight back.
+    Event-anchored candidates store NULL ``event_type_id`` to stay out of
+    event-type queries. Callers (dispatch, alert flush, simulation) must pass
+    ``event_type_by_event_id`` or ``actual is None`` bypasses ``event_type`` filters.
     """
     if filter_row.field == "event_type":
         event_type_id = anomaly.event_type_id
@@ -192,39 +167,17 @@ def rule_matches_anomaly(  # noqa: C901
     min_expected_count_override: float | None = None,
     event_type_by_event_id: Mapping[uuid.UUID, uuid.UUID] | None = None,
 ) -> bool:
-    """Would this rule deliver this signal?
+    """Return whether ``rule`` matches ``anomaly``.
 
-    The two overrides exist for the in-UI replay and are ``None`` on every live
-    path, which then reads the rule exactly as before. They are keyword-only and
-    named like ``simulate_rule_firings``' ``cooldown_minutes_override`` for the
-    same reason it exists: answering "would min_percent_delta 300 have cut these
-    incidents" must not require SAVING 300 onto a rule that is live-routing to a
-    real channel and waiting to find out.
-
-    ``event_type_by_event_id`` is forwarded whole to
-    :func:`filter_matches_anomaly`; every PRODUCTION caller must supply it, and
-    omitting it restores the pre-fix ``event_type``-filter passthrough for
-    event-anchored signals.
+    Threshold overrides exist for in-UI simulation without mutating a live rule;
+    live paths leave them ``None``. Production callers must pass
+    ``event_type_by_event_id`` (see :func:`filter_matches_anomaly`).
     """
-    # Scan gate. NULL on the rule means the whole project — the behaviour every
-    # rule had before the column existed, so the migration is a no-op.
-    #
-    # It lives HERE rather than in ``dispatch._prepare_alert_deliveries`` on
-    # purpose. Dispatch already runs per scan config, so an early ``continue``
-    # there would be enough for production and invisible to the in-UI simulator,
-    # which replays a whole project's anomalies through this function in one
-    # pass — the simulator would then over-report a scan-bound rule, which is
-    # exactly the drift this module exists to prevent.
-    #
-    # A ``metric``-scope anomaly is project-global and carries NULL here, so it
-    # never equals a bound scan: ``include_metrics`` goes inert on a scan-bound
-    # rule, deliberately. A rule that says "this one scan" has nothing to say
-    # about a project-wide catalog series.
-    #
-    # A ``lifecycle`` finding is about an EVENT, not about any scan: its
-    # candidate borrows one anchor scan config only because a delivery row needs
-    # one (``lifecycle_alerts``), so a scan-bound rule that opted into
-    # ``include_lifecycle`` receives it whichever scan it is bound to.
+    # The scan gate lives here so the project-wide simulator matches per-scan
+    # dispatch. NULL on the rule means the whole project. ``metric`` and
+    # ``lifecycle`` candidates both carry a NULL scan. A scan-bound rule rejects
+    # ``metric`` on purpose. ``lifecycle`` is exempt because a finding belongs to
+    # an event, so a scan-bound rule with ``include_lifecycle`` must receive it.
     if (
         rule.scan_config_id is not None
         and anomaly.scan_config_id != rule.scan_config_id
@@ -249,8 +202,7 @@ def rule_matches_anomaly(  # noqa: C901
         return False
     if anomaly.scope_type == SCOPE_PROPERTY_DRIFT and not rule.include_property_drifts:
         return False
-    # "Data is late" alerts are opt-in like the drift families: a rule that
-    # never asked for them keeps delivering exactly what it did before.
+    # "Data is late" alerts are opt-in like the drift families.
     if anomaly.scope_type == SCOPE_SOURCE_FRESHNESS and not rule.include_source_freshness:
         return False
     # Lifecycle findings are opt-in too, and they bypass the direction and
@@ -284,12 +236,9 @@ def rule_matches_anomaly(  # noqa: C901
         # about counts and would silently gate a delay on its hour figures.
         SCOPE_SOURCE_FRESHNESS,
     }:
-        # Ahead of the direction gates on purpose. These kinds have no real
-        # direction: signals.py stores schema, value and distribution drifts as
-        # "spike" and release regressions and late sources as "drop" only
-        # because the column is NOT NULL. Gating them on Spikes/Drops meant a
-        # rule that ticked a drift family and turned the matching direction off
-        # never received it, with nothing in the editor saying so.
+        # Ahead of the direction gates on purpose. These kinds store a fixed
+        # direction only because the column is NOT NULL. Gating them on Spikes or
+        # Drops would silently drop a family the rule opted into.
         return all(
             filter_matches_anomaly(
                 filter_row, anomaly, event_type_by_event_id=event_type_by_event_id
@@ -313,35 +262,17 @@ def rule_matches_anomaly(  # noqa: C901
     min_percent_delta = (
         rule.min_percent_delta if min_percent_delta_override is None else min_percent_delta_override
     )
-    # Magnitude, not sign: a catalog metric whose level legitimately sits below
-    # zero is as substantial as the same level above it, and the rule's floor is
-    # ``ge=0`` by schema, so a signed expectation failed every rule there was.
-    # Identity for every non-negative expectation.
+    # Magnitude, not sign: a catalog metric may sit below zero and the rule's
+    # floor is never negative, so a signed comparison would reject it.
     if abs(anomaly.expected_count) < min_expected_count:
         return False
     absolute_delta = abs(anomaly.actual_count - anomaly.expected_count)
     if absolute_delta < rule.min_absolute_delta:
         return False
-    # A relative threshold has nothing to divide by when the baseline is zero,
-    # and the old fallback answered 0.0 — reporting the largest possible relative
-    # move as the smallest. It cost nothing while min_percent_delta defaulted to
-    # 0 (``0 < 0`` is false, so such a candidate passed anyway); at the measured
-    # default of 100 it silences the whole class, so a scope resuming after an
-    # outage, or an event firing for the first time, would match no rule carrying
-    # a percent threshold. The asymmetry is what gives it away: the mirror case,
-    # actual 0 against a positive expectation, is exactly 100% and alerts.
-    #
-    # Deliberately NOT scored against ``max(expected, 1)`` the way the UI's
-    # relative effect is. That divisor assumes counts, and catalog metrics arrive
-    # here with fractional values gated only at 1e-6: a ratio expected 0.2 and
-    # observed 0.9 scores 350% today and would score 70% under a floor of one,
-    # dropping below the very threshold this is about.
-    #
-    # The divisor is the MAGNITUDE for the same reason the gate above is: a
-    # negative expectation is a real baseline, and keeping the old
-    # ``expected_count > 0`` test would have dropped the whole signed class
-    # through to the no-baseline branch, skipping the percent gate entirely — a
-    # second hole opened by closing the first.
+    # Zero baseline skips the percent gate (requiring only ``absolute_delta > 0``)
+    # so resuming or first-time events are not silenced. Do not floor the divisor
+    # at 1 because fractional catalog metrics sit below 1. Divide by ``abs`` so
+    # negative catalog metrics still face the percent gate.
     if anomaly.expected_count != 0:
         if absolute_delta / abs(anomaly.expected_count) * 100 < min_percent_delta:
             return False
@@ -361,21 +292,11 @@ def rule_covers_event(
     event_id: uuid.UUID,
     event_type_id: uuid.UUID,
 ) -> bool:
-    """Whether an enabled rule *monitors* this event — coverage, not firing.
+    """Return whether an enabled rule statically covers this event for the catalog.
 
-    Coverage answers "is this event watched by an alert rule at all", a static
-    property of the event's identity, as opposed to :func:`rule_matches_anomaly`
-    which answers whether a *live anomaly* would deliver. It therefore gates only
-    on the event scope toggle (``include_events``) and the identity filters
-    (``event`` / ``event_type``); the direction and numeric-threshold gates
-    depend on an anomaly's counts, which are not a property of the event, so they
-    are deliberately ignored here. Non-identity filters (e.g. ``direction``) are
-    firing-time gates and never narrow coverage.
-
-    ``rule.scan_config_id`` is ignored for the same reason: an event belongs to
-    a project, not to a scan, and several scans can observe the same one. A
-    scan-bound rule still watches the event — just in one scan — so the catalog's
-    Monitor column stays truthful.
+    Direction and numeric thresholds are ignored because they depend on an anomaly,
+    not on the event. ``scan_config_id`` is ignored because a scan-bound rule still
+    watches the event, in one scan.
     """
     if not rule.enabled or not rule.include_events:
         return False
@@ -403,78 +324,17 @@ def simulate_rule_firings(
     min_expected_count_override: float | None = None,
     event_type_by_event_id: Mapping[uuid.UUID, uuid.UUID] | None = None,
 ) -> list[AlertMatchCandidate]:
-    """Replay anomalies through a rule with in-memory cooldown gating.
+    """Replay anomalies in send-time order with in-memory cooldown gating.
 
-    Returns the subset that would have triggered a delivery, in bucket order.
+    Cooldown keys on ``(scope_type, scope_ref, scan_partition)`` with ``None``
+    for project-global scopes (``metric``, ``lifecycle``), matching
+    ``AlertRuleState``. Matching runs before cooldown so rejected signals and
+    what-if threshold or ``event_type_by_event_id`` misses never burn a slot.
 
-    Cooldown is applied per (scope_type, scope_ref, scan config) — the partition
-    ``uq_alert_rule_state_scope`` gives AlertRuleState, which is the clock the
-    live pipeline gates on for a destination that delivers IMMEDIATELY. (For one
-    that does not, see the last two paragraphs: it gates on no clock at all.)
-    Keying it on (scope_type, scope_ref) alone was ONE place this module's
-    no-divergence promise was false:
-    ``dispatch._prepare_alert_deliveries`` runs once per scan
-    config and loads only THAT config's states, while the replay hands a whole
-    project's anomalies through in a single pass, and a rule is project-wide
-    unless deliberately bound to one scan. An event that is anomalous in scan A
-    at 09:00 and in scan B at 09:30 therefore has two live clocks and sends
-    twice; the scan-blind key collapsed both onto one and reported a single
-    firing, so the what-if under-counted the rule it was asked about. Which
-    scopes this moves is decided by the scope_ref: ``event`` and ``event_type``
-    refs are the bare entity id and genuinely repeat across configs, whereas
-    ``project_total`` (the config id) and schema drift (the drift row id) are
-    already partitioned inside the ref and are unaffected either way.
-
-    ``metric`` is the deliberate exception and stays project-global: a catalog
-    metric is not a per-scan series, so its live state carries NO scan config at
-    all — ``AlertRuleState.scan_config_id`` is NULL for a metric scope, and a
-    partial unique index over that NULL space is what gives it one clock per
-    (rule, scope) for the whole project. The branch below reads
-    the scope rather than the candidate's ``scan_config_id`` anyway: metric
-    candidates carry NULL there too, so the two agree, and keying on the scope
-    says what the partition IS rather than what one candidate happens to hold.
-
-    When ``cooldown_minutes_override`` is set, that value is used in place of
-    ``rule.cooldown_minutes`` so the simulator can A/B different cooldowns
-    without writing back to the rule.
-
-    The two threshold overrides do the same for the numeric gates, and are
-    forwarded whole to ``rule_matches_anomaly`` — the gate has to move INSIDE the
-    replay, not after it, because a signal the stricter rule would never have
-    matched must not consume the cooldown slot that then hides the next one.
-    ``event_type_by_event_id`` is forwarded for exactly that reason too: a
-    candidate the ``event_type`` filter rejects must not burn the cooldown slot.
-
-    THE COOLDOWN IS THE IMMEDIATE PATH'S LIMITER AND THIS FUNCTION APPLIES IT TO
-    EVERY REPLAY, INCLUDING ONES LIVE DOES NOT APPLY IT TO.
-    ``dispatch.dispatch_candidates_for_rule`` computes ``cooldown_applies =
-    destination.delivery_schedule_cron is None`` and both of its send gates read
-    ``not cooldown_applies or _cooldown_elapsed(...)``, so a destination holding
-    its alerts for a digest never consults ``cooldown_minutes`` at all. The clock
-    is not absent — ``alert_digest_send`` runs ``alerts._stamp_rule_state`` for
-    every member of a sent digest, exactly as the immediate path does, and a
-    scope no digest has carried yet simply still holds NULL — it is just never
-    read while the cadence is set. What limits that destination instead is the
-    buffer's unique key ``uq_alert_pending_item_scope``: one row per
-    (destination, rule, scan config, scope, direction), so a scope re-firing all
-    day occupies one digest line per direction per cron window
-    (``dispatch._buffer_pending_items``).
-
-    This function is handed no destination and models no cron window, so for a
-    cadence destination it answers the immediate-delivery question, and it is off
-    in whichever direction the two periods differ: hourly digests under the
-    default 1440-minute cooldown UNDER-count (one firing a day per scope against
-    up to 24 digest lines), a daily digest under a 60-minute cooldown
-    OVER-counts. Mirroring ``cooldown_applies`` here — just skipping the gate
-    when a cadence is set — would be worse than either, because with no limiter
-    every matched bucket becomes a firing (~2000 a week per scope at five-minute
-    collections, against a digest that ships one line) and ``noisy`` would trip
-    for every cadence destination in the deployment. A faithful mirror has to
-    replay the cron windows (``core.alert_schedule``) and collapse per (scope,
-    direction) inside each, which reports digest LINES rather than rule firings
-    and leaves ``cooldown_minutes_override`` — the knob the replay dialog exists
-    to A/B — with nothing to vary. That is a different feature, so the gap is
-    stated here and on ``simulate_rule`` rather than half-closed.
+    Always models immediate ``cooldown_minutes``, not ``delivery_schedule_cron``
+    cadences (where live dispatch disables cooldown and deduplicates per
+    ``(scope, direction)`` per window). Skipping cooldown without window
+    deduplication would count every matched bucket as a firing.
     """
     effective_cooldown = (
         cooldown_minutes_override

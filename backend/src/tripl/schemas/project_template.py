@@ -1,8 +1,7 @@
-"""Wire shape of the built-in project templates (F21, GH #274).
+"""Wire schemas for built-in project templates.
 
-Suggestions are informational: the backend never creates a metric or an alert
-rule from them (a metric needs a data source or scan, an alert rule needs a
-destination), so they carry what to set up, never an id.
+Suggestions are informational only: the backend does not create metrics or
+alert rules from them because those require a data source, scan, or destination.
 """
 
 from typing import Literal

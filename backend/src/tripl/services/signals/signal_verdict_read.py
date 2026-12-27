@@ -1,26 +1,13 @@
-"""How a signal's verdict reads (F01, #254) — shared by the lists, the badge and the charts.
+"""Shared signal verdict resolution for lists, badge, and charts.
 
-A signal's verdict comes from one of two places:
-
-* its own ``SignalTriage`` verdict row, when no rule routed it to an incident;
-* the incident, when one did. The incident is the source of truth: its status
-  IS the verdict (acknowledged -> ``real_issue``, resolved -> ``expected``,
-  false_positive -> ``false_positive``; open and muted -> none). A verdict row
-  on the signal that agrees with that status refines it — ``tracking_bug``
-  rather than ``real_issue`` on an acknowledged incident, a reason and note on
-  an ``expected`` one — and one the incident has since moved away from (someone
-  reopened it in the inbox) is ignored, so the two surfaces cannot disagree.
-  The inbox also deletes such a row when it moves the incident
-  (``alerting_deliveries.prune_disagreeing_signal_verdicts``), so a later move
-  back cannot resurrect it.
-
-One exception: a verdict set on the signal BEFORE a rule routed it keeps
-winning while the incident is still open and nobody has acted on it
-(``acted_at IS NULL``) — routing must not silently discard a call someone
-already made (``record_prevails``).
-
-Kept apart from ``signal_triage_service`` so the write-side verdict service and
-the read-side triage index can both import it without a cycle.
+Kept separate from ``signal_triage_service`` so write and read paths avoid an
+import cycle. Unrouted signals read their own ``SignalTriage`` verdict row.
+Routed signals use their incident status (``acknowledged`` as ``real_issue``,
+``resolved`` as ``expected``, ``false_positive`` as ``false_positive``,
+``open``/``muted`` as none), refined by an agreeing signal row while disagreeing
+rows are ignored and pruned by ``alerting_deliveries.prune_disagreeing_signal_verdicts``.
+Exception: a signal verdict set before routing prevails while the incident is
+still ``open`` with ``acted_at IS NULL`` (:func:`record_prevails`).
 """
 
 from __future__ import annotations

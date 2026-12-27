@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from tripl.models.user import User
 
 
-#: How a browser session signed in (F20 SSO).
+#: How a browser session authenticated.
 AUTH_METHOD_PASSWORD = "password"
 AUTH_METHOD_SSO = "sso"
 
@@ -29,9 +29,8 @@ class UserSession(UUIDMixin, TimestampMixin, Base):
     )
     session_token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     expires_at: Mapped[datetime] = mapped_column(index=True)
-    # ``sso`` when the session came out of an organization's OIDC sign-in, and
-    # ``sso_organization_id`` names that organization: the session satisfies
-    # that organization's "SSO required" and no other's (F20).
+    # ``sso`` when created via an organization's OIDC sign-in;
+    # ``sso_organization_id`` scopes "SSO required" satisfaction to that org only.
     auth_method: Mapped[str] = mapped_column(
         String(16), default=AUTH_METHOD_PASSWORD, server_default=AUTH_METHOD_PASSWORD
     )

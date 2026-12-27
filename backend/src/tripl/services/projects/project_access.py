@@ -1,69 +1,17 @@
-"""Per-project membership: who may SEE a project, and who may EDIT inside it.
+"""Per-project access control: who may see a project and who may edit inside it.
 
-The one place that turns a user plus a project into a project role. Every other
-surface asks this module rather than reading ``project_members`` or
-``organization_members`` itself, so the rules below cannot drift between the
-route gate, the ``can_mutate`` flag, the project list and the data-source
-catalog (F20 PR4: organization roles are the source of truth):
-
-* an ``owner`` or ``admin`` of the project's OWN organization
-  (``organization_members``) is ``"owner"`` in every project of that
-  organization, with no membership row. The organization is always joined from
-  the project row, never taken from the caller, so an admin of one organization
-  holds nothing in another (critique #4);
-* any other member of that organization with a ``project_members`` row holds
-  exactly the role it says (``editor`` or ``viewer``), and a ``none`` row is no
-  access at all. The row is authoritative, below the organization default as
-  well as above it: a member opted out with ``none``, or held to ``viewer``
-  under an ``editor`` default, stays there. A row held by someone who is not a
-  member of the project's organization counts for nothing: adding a member
-  refuses one, and removing a member drops their rows, but a row that outlived
-  either (a project moved to another organization, say) must not let a
-  stranger in, or list them on the project;
-* an organization ``member`` with no row gets the organization's
-  ``default_project_role`` (``none``, ``viewer`` or ``editor``; F20). ``none``
-  — the default — keeps projects invisible to members without a row. Someone
-  who is not a member of the project's organization gets nothing from it;
-* no role means ``None``: the project does not exist for that user. Callers turn
-  that into the same 404 an unknown slug gets, never a 403, so a non-member
-  cannot even learn that the slug is taken. A project-bound API key hitting
-  another project's slug gets that same 404 (``api.deps._enforce_project_scope``);
-* a platform admin (``users.is_platform_admin``) gets nothing from that flag
-  here: it is an operator role, not an organization or project one. The one
-  exception is a live read-only step-in (F20 PR14), which
-  ``services.orgs.org_resolution`` records on the bound organization: there, and
-  only for that user in that organization, a non-member answers organization
-  role ``member`` and project role ``viewer`` on every project
-  (:func:`_step_in_role`). Writes are refused before any of this is asked
-  (``api.deps``);
-* inside a request the bound organization fences every answer: a project of
-  another organization is ``None`` for everyone, so an id taken from a resource
-  (a photo, a comment, a reviewer) cannot reach across organizations.
-  There is no instance-wide role to consult;
-* an installed extension may grant project roles on top
-  (``Extension.project_grants``, e.g. to an organization group): ``editor`` or
-  ``viewer``, never ``owner``, and only to a member of the project's own
-  organization through a grant row of that same organization. The higher of
-  the grant and the role above wins; a grant never touches an organization
-  role (:func:`org_role_of` does not read grants). With no extension there are
-  no grants and every answer is exactly the four arms above.
-
-Two helpers carry the rule, and every surface goes through one of them:
-:func:`effective_role` (Python, over the rows :func:`_role_rows` reads) and
-:func:`project_member_clause` (SQL, for the lists and fan-outs). They state the
-same rule; change them together.
-
-The one known exception: creating or re-slugging a project onto a slug that is
-already taken in the same organization answers 409, member or not. Slugs are
-unique per organization (F20 PR5) and the create/rename path has to refuse the
-collision, so that response does reveal that the slug exists in that
-organization — never in another one, where the same slug is free. It only
-leaks the slug, never the project's contents.
-
-Editing inside a project takes an :data:`EDITING_ROLES` role. This module
-imports models only, never another service — apart from
-:mod:`tripl.services.projects.project_lookup`, itself models-only, for the org-scoped slug
-clause — so any service can import it at module level.
+Every surface resolves project roles here (never querying ``project_members`` directly):
+- An ``owner``/``admin`` of the project's own org (joined from the project row)
+  is ``owner`` in every project of that org without a membership row.
+- Another org member with a ``project_members`` row holds its exact role
+  (``editor``, ``viewer``, ``none``), overriding ``default_project_role`` in both
+  directions; rows for non-org members grant nothing.
+- An org ``member`` without a row gets ``default_project_role``. No role (``None``)
+  hides the project: callers return 404, never 403, to prevent slug enumeration.
+- ``is_platform_admin`` grants no access except via a live read-only step-in;
+  bound org fences cross-org resource IDs. ``Extension.project_grants`` may lift
+  an org member to ``editor``/``viewer`` via a same-org grant.
+:func:`effective_role` and :func:`project_member_clause` must stay in sync.
 """
 
 import uuid
@@ -99,9 +47,9 @@ VIEWER: ProjectRole = "viewer"
 EDITING_ROLES: frozenset[str] = frozenset({OWNER, EDITOR})
 
 # The organization roles that own every project of their organization and
-# administer the organization itself. ``owner`` differs from ``admin`` only on
-# owner management (``user_service.update_org_role``) and, later, SSO and
-# deletion.
+# administer the organization itself. The two are not equal: only an ``owner``
+# may manage owners (``user_service.update_org_role``) or pass the owner-only
+# gates ``api.deps.get_path_org_owner_user`` and ``api.deps.get_org_owner_user``.
 ORG_ADMIN_ROLES: frozenset[str] = frozenset(
     {OrganizationRole.owner.value, OrganizationRole.admin.value}
 )
@@ -126,16 +74,11 @@ def can_edit(role: str | None) -> bool:
 
 @dataclass(frozen=True)
 class ProjectMutationScope:
-    """The caller's standing in one project, as the mutation gate reads it.
+    """Caller's standing in one project for the mutation gate.
 
-    ``role`` is the caller's project role from
-    :func:`tripl.services.projects.project_access.member_role`: ``"owner"`` for an
-    owner/admin of the project's organization, the membership row's role for
-    anyone else, ``None`` for a non-member. Mutating a project's contents takes
-    an editing role, the same rule ``api.deps.require_project_mutation_access``
-    enforces on the routes; project-identity edits (rename, reset, delete) are
-    narrower and stay with project role ``owner`` and the project's creator
-    (``project_member_service.is_member_manager``).
+    ``role`` is the resolved :func:`member_role`; content mutations need an editing role.
+    Renaming a project and resetting or deleting a demo need ``is_member_manager``.
+    Only organization owners and admins, not the creator, may delete a real project.
     """
 
     project_id: uuid.UUID
@@ -198,23 +141,11 @@ def effective_role(
     default_role: object | None,
     granted: object | None = None,
 ) -> ProjectRole | None:
-    """The project role from the caller's org role, membership row and org default.
+    """Compute project role from org role, membership row, org default, and grant.
 
-    Pure. ``org_role`` MUST be the caller's role in the project's OWN
-    organization (the callers here join it from the project row); ``None`` for
-    a non-member. ``membership_role`` is the raw ``project_members.role`` (a
-    ``ProjectMemberRole`` or its string value), ``None`` for no row.
-    ``default_role`` is that organization's ``default_project_role``.
-
-    In order: someone who is not a member of the organization gets nothing,
-    whatever row or grant they hold; an org owner/admin is ``owner``; a row
-    decides (``none`` is no access, even under a wider default); an org member
-    without a row gets the default. :func:`project_member_clause` is the SQL
-    twin.
-
-    ``granted`` is an extension's grant (``"editor"``/``"viewer"``, anything
-    else counts for nothing): it lifts the role above to itself, never to
-    ``owner``.
+    Pure twin of :func:`project_member_clause`. ``org_role`` must be from the
+    project's own org (``None`` returns ``None``). Org admins return ``owner``;
+    explicit rows (including ``none``) beat ``default_role``; grants only lift.
     """
     if org_role is None:
         return None
@@ -227,10 +158,9 @@ def effective_role(
 def _step_in_role(
     user_id: uuid.UUID, org_id: uuid.UUID, role: ProjectRole | None
 ) -> ProjectRole | None:
-    """The step-in arm of every project answer: ``viewer`` where there was none.
+    """Return ``viewer`` if ``role`` is ``None`` and ``user_id`` has a live step-in.
 
-    Only when the bound organization is a live step-in of ``user_id``'s and the
-    project belongs to it (F20 PR14). A real role always wins.
+    Applies only to the bound organization; a real membership role always wins.
     """
     if role is None and stepped_in(user_id, org_id):
         return VIEWER
@@ -312,14 +242,11 @@ def _grant_role(value: object | None) -> ProjectRole | None:
 
 
 def _role_rows(user_id: uuid.UUID, *, with_grants: bool = True) -> Select[*tuple[Any, ...]]:
-    """``(project id, org role, membership role, project org id, org default, grant)``.
+    """Select ``(project_id, org_role, membership_role, project_org_id, default, grant)``.
 
-    One row per project, for one user. The org role and the default are joined
-    from the PROJECT's organization, never from the request, so an admin of
-    another organization contributes nothing. Feed ``row[1]``, ``row[2]``,
-    ``row[4]`` and ``_grant_role(row[5])`` to :func:`effective_role`
-    (:func:`_row_role`). ``with_grants=False`` leaves the extension grants out
-    (``grant`` is NULL).
+    Joins org role and default from the project's own organization so admins of
+    other orgs contribute nothing. Feed into :func:`_row_role`; pass
+    ``with_grants=False`` to omit extension grants.
     """
     return (
         select(
@@ -383,11 +310,10 @@ async def _member_role(
 async def member_role(
     session: AsyncSession, user: User, project_id: uuid.UUID
 ) -> ProjectRole | None:
-    """``user``'s role in the project with ``project_id``; ``None`` for a non-member.
+    """Return ``user``'s role in ``project_id``, or ``None`` if absent or outside bound org.
 
-    Always reads the project row: a missing project, or one outside the bound
-    organization, is ``None`` whatever the caller's organization role
-    (critique #4 — callers pass ids taken from resources).
+    Always loads the project row so missing projects and cross-org resource IDs
+    return ``None`` regardless of the caller's org role.
     """
     return await _member_role(session, user.id, project_id, fenced=True)
 
@@ -428,17 +354,11 @@ def project_member_clause(
     user_id: _UuidOperand,
     project_id: _UuidOperand,
 ) -> ColumnElement[bool]:
-    """SQL: ``user_id`` holds a role in ``project_id``; :func:`effective_role`'s twin.
+    """SQL twin of :func:`effective_role`: ``user_id`` has access to ``project_id``.
 
-    A membership of the organization that owns the project, and either an
-    owner/admin role in it or a project role other than ``none``: the
-    ``project_members`` row's when there is one, else the organization's
-    ``default_project_role``; OR an extension grant that counts
-    (:func:`_grant_match`).
-    Built on aliases so the subqueries never correlate with a
-    ``project_members``/``projects``/``organizations`` table of the enclosing
-    query; the arguments may be columns of that query (for fan-out joins) or
-    plain values.
+    Requires membership in the project's own org plus admin role, non-``none``
+    ``COALESCE(row.role, org.default_project_role)``, or a same-org extension
+    grant. Uses table aliases so subqueries never correlate with outer tables.
     """
     grants = _extension_grants()
     granted: ColumnElement[bool] = false()
@@ -484,14 +404,11 @@ def members_among_stmt(project_id: uuid.UUID, user_ids: Collection[uuid.UUID]) -
 async def members_among(
     session: AsyncSession, project_id: uuid.UUID, user_ids: Iterable[uuid.UUID]
 ) -> set[uuid.UUID]:
-    """The subset of ``user_ids`` that has a role in ``project_id``.
+    """Return the subset of existing ``user_ids`` holding any role in ``project_id``.
 
-    :func:`member_role` for many users in one query: owners and admins of the
-    project's organization (no row needed), its members holding a membership
-    row other than ``none``, and its members without a row when its
-    ``default_project_role`` grants access.
-    A deleted user drops out. Used to ignore per-project grants (event type
-    ownership, reviewer assignments) that outlived their holder's membership.
+    Unlike :func:`member_role`, it is not fenced to the bound organization, and a
+    platform admin's step-in does not count as a role. Deleted users drop out, so
+    stale ownerships and reviewer assignments are ignored.
     """
     ids = set(user_ids)
     if not ids:
@@ -503,14 +420,10 @@ async def members_among(
 async def editors_among(
     session: AsyncSession, project_id: uuid.UUID, user_ids: Iterable[uuid.UUID]
 ) -> set[uuid.UUID]:
-    """The subset of ``user_ids`` that may write to ``project_id`` right now.
+    """Return the subset of ``user_ids`` that currently hold an editing role in ``project_id``.
 
-    :func:`members_among` narrowed to :func:`can_edit` roles, unfenced like it.
-    The merge gates use it: approving a branch takes editor access, so an
-    approval or an ownership whose holder has since been removed or demoted to
-    viewer must neither count toward a quota nor demand an approval its holder
-    can no longer give. One role query per user — callers pass a branch's
-    approvers or a type's owners, a handful at most.
+    Unfenced; used by merge gates so removed or demoted approvers and owners do
+    not count toward quotas or block merges. Queries per user for small sets.
     """
     editors: set[uuid.UUID] = set()
     for user_id in set(user_ids):
@@ -523,12 +436,10 @@ async def editors_among(
 async def member_project_ids(
     session: AsyncSession, user: User, org_id: uuid.UUID | None = None
 ) -> set[uuid.UUID]:
-    """Ids of every project ``user`` may see in organization ``org_id``.
+    """Return IDs of all projects ``user`` may see in ``org_id`` (default: bound org).
 
-    ``org_id`` defaults to the bound organization; with none bound (a worker)
-    it spans every organization, each project answered by the caller's role in
-    its own org. Never ``None`` any more: an org owner/admin gets the ids of
-    every project of that organization, not "everything on the instance".
+    With no ``org_id`` and no bound organization (a worker), the result spans every
+    organization, each project judged by the user's role in its own organization.
     """
     target = org_id if org_id is not None else current_org_id()
     if target is not None and stepped_in(user.id, target):
@@ -556,16 +467,11 @@ async def member_role_by_slug(session: AsyncSession, user: User, slug: str) -> P
 async def require_project_access(
     request: Request, session: AsyncSession, user: User
 ) -> ProjectRole | None:
-    """Admit only members to a ``/projects/{slug}/...`` route; 404 everyone else.
+    """Admit only members to ``/projects/{slug}/...`` routes; raise 404 otherwise.
 
-    Reads the path's ``slug``; a route without one is not project-scoped and
-    passes with ``None``. The resolved role is stashed on
-    ``request.state.project_role`` so the write gate (and anything else later in
-    the request) reads it instead of querying again.
-
-    A missing project and a project the caller holds no role in are the same
-    404 with the same detail, for everyone (organization owners included), so
-    the response is no oracle for which slugs exist.
+    Passes routes without ``slug`` as ``None``. Stores the resolved role on
+    ``request.state.project_role`` for downstream gates. Missing and forbidden
+    projects return the identical 404 to prevent slug enumeration.
     """
     slug = request.path_params.get("slug")
     if not slug:
@@ -583,24 +489,11 @@ async def still_member(
     user_id: uuid.UUID,
     project_id: uuid.UUID,
 ) -> bool:
-    """Whether ``user_id`` still has a role in ``project_id``, read afresh.
+    """Whether ``user_id`` can still stream ``project_id``.
 
-    Opens (and closes) its own short-lived session, so the stream holds no
-    pooled connection between checks. The user row is re-read too: a deleted
-    user, an org admin demoted to a member without a row (under a ``none``
-    default), a member opted out with a ``none`` row, or a member whose access
-    came from a default that was since lowered to ``none``, loses the stream.
-
-    A project that no longer exists ends the stream for everyone. A demo reset
-    re-creates the project under the same slug with a new id, so a stream left
-    on the old id's channel would never see another event; ending it lets the
-    client reconnect and resolve the new id. Not fenced by the bound
-    organization: the stream's project was resolved in it when it opened, and
-    the role is always read against the project's own organization.
-
-    A member's stream also ends once that organization is no longer
-    ``active`` (suspended or being deleted); a platform admin's step-in stream
-    survives a suspension (a step-in reads one) but not a deletion.
+    Opens its own session so a stream holds no pooled connection between checks. A
+    missing project ends it: after a demo reset the old id's channel stays silent. A member
+    needs an ``active`` organization; a live step-in survives suspension, never deletion.
     """
     async with session_factory() as session:
         user = await session.get(User, user_id)

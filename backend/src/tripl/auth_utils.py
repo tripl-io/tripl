@@ -7,11 +7,10 @@ import secrets
 
 from tripl.config import settings
 
-# scrypt cost (CPU/memory) parameter. Memory cost ≈ 128 * N * r * p bytes, so at
-# r=8, p=1: 2**14 ≈ 16MB, 2**16 ≈ 64MB, 2**17 ≈ 128MB per hash. This service runs
-# on a constrained ARM SBC; 2**16 is a balanced 4x hardening over the old 2**14
-# without the 128MB-per-hash spike of 2**17. Login rehashes stale hashes up to
-# this value (see auth_service.authenticate_user).
+# scrypt cost parameter. Memory cost is about 128 * N * r * p bytes (~64 MB at
+# N=2**16, r=8, p=1), balancing brute-force resistance against memory spikes
+# (2**17 uses ~128 MB per hash). Login rehashes hashes below SCRYPT_N (see
+# ``auth_service.authenticate_user``).
 SCRYPT_N = 2**16
 SCRYPT_R = 8
 SCRYPT_P = 1
@@ -19,11 +18,9 @@ SCRYPT_SALT_BYTES = 16
 SESSION_TOKEN_BYTES = 32
 
 
-# OpenSSL caps scrypt memory at ~32MB when maxmem is left at its default (0),
-# which rejects N=2**16 (needs ~64MB: 128 * N * r * p). Grant the exact
-# requirement plus headroom so the hardened parameters actually run instead of
-# raising "memory limit exceeded". A stored hash's own (possibly larger) N is
-# honoured in verify_password, so size from the max of the two.
+# OpenSSL caps scrypt memory at ~32 MB when maxmem is 0, which rejects N=2**16
+# (~64 MB). Grant 128 * n * r * p plus 20% headroom so hashing and verification
+# against a stored hash's own (n, r, p) do not raise memory limit exceeded.
 def _scrypt_maxmem(n: int, r: int, p: int) -> int:
     return int(128 * n * r * p * 1.2)
 
@@ -103,11 +100,9 @@ def new_session_token() -> str:
 
 
 def hash_session_token(session_token: str) -> str:
-    # HMAC-SHA256 keyed by the app secret rather than a bare SHA-256 digest: a
-    # leaked session-token-hash column is then useless without the secret_key,
-    # and tokens can't be precomputed/rainbow-tabled. NOTE: rotating secret_key
-    # (or deploying it for the first time) invalidates all existing session
-    # hashes — users simply re-login once.
+    # HMAC-SHA256 keyed by secret_key prevents offline precomputation if the
+    # token hash column leaks. Rotating secret_key invalidates all existing
+    # sessions so users must sign in again.
     return hmac.new(
         settings.secret_key.encode("utf-8"),
         session_token.encode("utf-8"),

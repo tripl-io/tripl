@@ -95,11 +95,8 @@ def public_service_settings(
         sections[section] = section_payload(section_fields, values)
         for field in section_fields:
             sources[f"{section}.{field}"] = resolved.sources[field]
-    # No operator override can exist for these — they are outside EDITABLE_FIELDS
-    # — so for the operator the only question they can answer is delivered-
-    # versus-default, which is exactly the one an operator verifying
-    # SEARCH_EMBEDDING_BASE_URL is asking. An organization's own endpoint
-    # (F20 PR10) reads "org" from the resolution.
+    # Operator-read-only fields still report ``sources`` (env vs default); an
+    # organization's own embedding endpoint reports ``org`` from resolution.
     for field in READ_ONLY_ENV_FIELDS:
         sources[f"ai.{field}"] = resolved.sources.get(
             field, _setting_source(field, getattr(settings, field), {})

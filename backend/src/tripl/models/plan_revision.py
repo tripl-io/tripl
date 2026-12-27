@@ -13,12 +13,11 @@ from tripl.models.enum_types import db_enum
 
 
 class PlanRevisionKind(enum.StrEnum):
-    """What produced a revision.
+    """Origin of a plan revision.
 
-    ``snapshot`` is a user-taken one (``POST /plan-revisions``); ``branch_base``
-    is the merge base captured when a branch opens; ``merge`` is the live plan
-    right after a branch merged into it. Stored rather than parsed back out of
-    ``summary``, which is free text a user can also write.
+    ``snapshot`` is a manual snapshot, ``branch_base`` is the merge base captured
+    when a branch opens or is updated from main, and ``merge`` is the live plan
+    after a merge.
     """
 
     snapshot = "snapshot"

@@ -13,9 +13,8 @@ from tripl.schemas.event_photo import (
 )
 from tripl.services.events import event_comment_service
 
-# A sibling of the photo threads under the same event prefix, not a nested
-# resource of one: this discussion is about the event, and having to attach a
-# photo before you could raise anything is what put it out of reach.
+# A sibling of the photo threads under the same event prefix, not nested under
+# a photo: this discussion is about the event and must work without a photo.
 router = APIRouter(
     prefix="/projects/{slug}/events/{event_id}/comments",
     tags=["event-comments"],
@@ -63,12 +62,7 @@ async def apply_event_comment_action(
     current_user: EditorUserDep,
     audit: AuditDep,
 ) -> EventPhotoCommentResponse:
-    """Resolve, snooze or reopen one thread.
-
-    An ``/actions`` sub-resource, not a PATCH on the comment: the body names an
-    intent and the service decides which of the five resolution columns move —
-    the shape every other resolvable thing here already uses.
-    """
+    """Resolve, snooze, or reopen an event comment thread. Requires editor access."""
     comment = await event_comment_service.apply_comment_action(
         session,
         slug,

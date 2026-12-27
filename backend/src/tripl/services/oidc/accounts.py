@@ -22,14 +22,11 @@ from tripl.services.oidc.flow import unusable_password_hash
 
 
 def is_unproven(user: User) -> bool:
-    """An account nobody proved the address of, whichever provider vouches for it now.
+    """Return whether no one has ever proved ownership of ``user``'s email.
 
-    A platform admin never is. Hosted: one still unverified, since only proof
-    verifies an account there. Self-hosted every account is verified
-    at creation, so it is one whose address was never proven
-    (``users.email_proven_at``): a password sign-up or an invitation redeemed
-    into a new account, until a provider sign-in, a verification link or a
-    mailed password reset shows someone read the address.
+    Platform admins are never unproven. In multi-tenant mode, unproven means
+    ``email_verified_at`` is None. In self-hosted mode every account starts
+    verified, so unproven means ``email_proven_at`` is None.
     """
     if user.is_platform_admin:
         return False

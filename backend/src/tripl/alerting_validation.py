@@ -85,20 +85,12 @@ def _embedded_ipv4(ip: ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
 
 
 def _is_blocked_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    """True for any address not on the public internet, where an SSRF attacker
-    would reach internal services: loopback, RFC1918 private ranges, link-local
-    (incl. the 169.254.169.254 cloud-metadata endpoint), reserved, multicast,
-    unspecified, and shared address space 100.64.0.0/10 (carrier-grade NAT,
-    Tailscale, Alibaba Cloud's metadata at 100.100.100.200).
+    """Return True for any non-public IP address, to block SSRF to internal hosts.
 
-    An allow-list (``is_global``) rather than a list of what to block, which
-    missed 100.64.0.0/10: it is neither private nor global. An IPv6 address
-    carrying an IPv4 one is judged by that IPv4 address too, and IPv6
-    site-local fec0::/10 and reserved space (``is_reserved``: ::/8, 4000::/2
-    and other IETF-reserved blocks) are refused although Python counts much of
-    it global. The 6to4 (2002::/16) and Teredo (2001::/32) ranges are not
-    global at all, so they are refused whatever they carry; the embedded check
-    still runs first so that stays true if a later Python counts them global.
+    ``is_global`` is an allowlist, so it also refuses 100.64.0.0/10, which is not
+    ``is_private``. The site-local, reserved and multicast checks stay because
+    Python counts some of those ranges as global. Keep the embedded IPv4 check
+    though it looks redundant: a later Python may count a wrapper range as global.
     """
     if isinstance(ip, ipaddress.IPv6Address):
         embedded = _embedded_ipv4(ip)
@@ -114,12 +106,11 @@ class HostResolutionError(ValueError):
 
 
 def reject_private_host(hostname: str, *, field: str) -> None:
-    """SSRF guard: reject a destination host that is — or resolves to — a
-    private/internal address. Defends both validation time (config save) and
-    send time (DNS-rebinding re-check) against blind SSRF/exfiltration.
+    """Reject a host that is or resolves to a private or internal IP address.
 
-    Fails closed: a literal internal IP, *any* resolved address being internal,
-    or a DNS lookup that errors out all raise ValueError.
+    Called at config save time and again at send time against DNS rebinding.
+    Fails closed on a literal internal IP, any internal resolved address, or DNS
+    resolution failure.
     """
     # Literal IP (IPv4/IPv6, possibly bracketed) — no DNS needed.
     try:
@@ -154,7 +145,7 @@ def _validate_https_url(
     strip_trailing_slash: bool = False,
     block_private_hosts: bool = False,
 ) -> str:
-    """https-only URL validator shared by Slack/Webhook/Jira."""
+    """https-only URL validator shared by Slack, Teams, webhook and Jira."""
     normalized = _require_clean(value, field=field)
     parsed = urlparse(normalized)
     if parsed.scheme != "https" or not parsed.netloc:
@@ -162,8 +153,8 @@ def _validate_https_url(
     if allowed_hosts is not None and parsed.hostname not in allowed_hosts:
         hosts = ", ".join(sorted(allowed_hosts))
         raise ValueError(f"{field} must point to one of: {hosts}")
-    # SSRF guard for free-form destinations (webhook/Jira). Allowlisted channels
-    # (Slack) are already constrained to known public hosts.
+    # SSRF guard for destinations without a host allowlist (webhook, Teams, Jira).
+    # Slack is already limited to known public hosts.
     if block_private_hosts:
         if not parsed.hostname:
             raise ValueError(f"{field} must be a valid https URL")
@@ -305,47 +296,12 @@ def validate_email_address(value: str | None) -> str:
 
 
 def validate_sender_address(value: str) -> str:
-    """Check a From: address the way the SEND PATH will use it, and return it intact.
+    """Validate the address part of ``From:`` and return the original string intact.
 
-    Not ``validate_email_address``: that one refuses a display name, while
-    ``EmailMessage`` accepts ``Tripl Alerts <no-reply@example.com>`` without
-    complaint — and every caller below hands the configured string to that
-    header untouched, so the only thing worth checking is the address part.
-
-    It is the SINGLE answer to that question, and it has to be. While the strict
-    helper guarded some of these callers and this one guarded the rest, the two
-    disagreed — in both directions, a year apart. First the destination Test
-    reported failure for a destination that delivers on every fire.
-    Then, once the two diagnostics moved here and the send paths did not, the
-    inverse: Settings → Send test email and the destination Test both passed a
-    display-name Default From that afterwards failed every real alert, the
-    combined digest, the weekly plan digest and the sunset alert.
-    Either way round the operator is misled about a configuration they cannot
-    otherwise inspect, which is worse than not checking at all.
-
-    The callers, so that claim stays checkable: ``EmailSettingsUpdate`` on the
-    way in (schemas/app_settings.py), ``alerts._resolve_email_context`` for the
-    immediate alert and the combined digest,
-    ``outbound.plain.send_plain_message`` for the weekly plan digest
-    and the sunset alert and a destination's Test, and ``email_test_send``. Password-reset mail
-    (``api/v1/auth.py``) reaches the same end state by a shorter road: it
-    validates nothing and passes the configured string through.
-
-    The per-destination From: OVERRIDE is on that list too:
-    ``schemas.alerting`` saves it through this same helper, so a display name a
-    destination's own send path would deliver can also be stored on it. It was
-    the last place where saving was stricter than sending.
-
-    So the display name is parsed off and only the address is validated, and the
-    ORIGINAL string comes back — normalising it away would silently drop the
-    name the operator configured, and none of the callers reads the normal form
-    back for anything.
-
-    This is not a header-injection guard and must not be described as one.
-    ``EmailMessage.__setitem__`` already raises on a linefeed or carriage
-    return, so a newline cannot reach the wire through any of these paths. What
-    this catches is a value with no @-sign, which serialises happily and comes
-    back from the relay as an error naming nothing.
+    Senders put the string into the header as is, display name included. Do not
+    use ``validate_email_address`` here: it refuses display names. Alert save,
+    test and send paths must all use this check, or a test disagrees with a real
+    send. ``EmailMessage`` guards against header injection, not this function.
     """
     _, address = parseaddr(value)
     if not address:
@@ -458,12 +414,10 @@ def validate_pagerduty_severity(value: str | None) -> str | None:
 
 
 def validate_teams_webhook_url(value: str | None) -> str:
-    """A Teams incoming webhook / Workflows URL, host checked for SSRF.
+    """Validate a Teams webhook or Workflows URL as HTTPS with private hosts blocked.
 
-    No host allowlist, unlike Slack: Microsoft serves these from several
-    domains (``*.webhook.office.com``, ``*.logic.azure.com``,
-    ``*.environment.api.powerplatform.com``) and has moved them before, so the
-    free-form webhook's rule applies instead — https, and never a private host.
+    Uses no host allowlist because Microsoft serves Teams webhooks from multiple
+    domains (webhook.office.com, logic.azure.com, powerplatform.com).
     """
     return _validate_https_url(value, field="Teams webhook_url", block_private_hosts=True)
 

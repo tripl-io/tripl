@@ -1,20 +1,13 @@
-"""SMTP to a relay an organization typed, connected to the address that was vetted.
+"""DNS-pinned SMTP connections for organization-configured relays.
 
-An organization's own SMTP host (a guarded host, see
-``ResolvedSettings.guarded_hosts``) must be public. Checking the name and then
-handing it to ``smtplib`` is check-then-connect: smtplib resolves the name
-again, so a short-TTL name can answer publicly for the check and with an
-internal address for the connection. Here the name is resolved once, every
-address it gives is vetted (:func:`tripl.core.safe_http.public_address`),
-and the socket is opened to the vetted address. The SMTP conversation, the TLS
-server name (SNI) and the certificate check stay on the configured name, and
-the certificate IS checked, for implicit TLS and STARTTLS alike: smtplib's own
-default context does not verify it.
+Resolves the host once, vets every returned IP via
+:func:`tripl.core.safe_http.public_address` to prevent DNS rebinding, and dials
+the vetted IP directly. Keeps SNI and TLS certificate verification against the
+configured hostname for both STARTTLS and implicit TLS (``smtplib``'s default
+context does not verify certificates).
 
-The operator's relay never comes here: on a self-hosted instance it may be a
-private relay on purpose.
-
-Blocking (DNS, socket): call through ``asyncio.to_thread`` from async code.
+Operator relays bypass this module so self-hosted private relays work.
+Blocking (DNS, socket): call via ``asyncio.to_thread`` from async code.
 """
 
 from __future__ import annotations
@@ -77,12 +70,10 @@ class PinnedSMTPSSL(smtplib.SMTP_SSL):
 
 
 def open_pinned(host: str, port: int, *, implicit_tls: bool, timeout: float) -> smtplib.SMTP:
-    """An SMTP connection to the vetted address of ``host``.
+    """Open an SMTP connection to the vetted public IP of ``host``.
 
-    Raises ``safe_http.PrivateHostError`` (a ``ValueError``) when ``host`` is or
-    resolves to a private address, ``OSError`` when it does not resolve or the
-    connection fails, and ``TimeoutError`` when the name lookup outlives
-    ``timeout``.
+    Raises ``safe_http.PrivateHostError`` for private addresses, ``OSError`` on
+    resolution or connect failure, and ``TimeoutError`` on lookup timeout.
     """
     address = public_address(host, port, field="SMTP host", deadline=Deadline(timeout))
     context = ssl.create_default_context()

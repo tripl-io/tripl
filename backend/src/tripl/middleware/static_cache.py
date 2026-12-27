@@ -1,32 +1,16 @@
-"""Cache-Control for the SPA the API serves itself.
+"""``Cache-Control`` and precompressed asset serving for the built SPA.
 
-``app.frontend()`` sets ``etag`` and ``last-modified`` but no ``Cache-Control``.
-With no explicit freshness, RFC 9111 §4.2.2 lets a cache invent one — browsers
-typically use ~10% of the document's age — so an ``index.html`` that had been
-stable for a week stays "fresh" for hours after a deploy. The client then keeps
-running the OLD document, whose ``<script>`` tags and lazy-import graph point at
-content-hashed chunk names the new build no longer contains, and every
-code-split route 404s. That is the intermittent "Failed to fetch dynamically
-imported module" seen right after a release: it hits exactly the users whose
-cached shell has not expired yet.
+``app.frontend()`` sets ``etag``/``last-modified`` without ``Cache-Control``,
+which lets browsers serve stale ``index.html`` pointing at deleted chunks after
+a deploy. ``index.html`` and deep-link fallbacks get ``no-cache``, so each load
+revalidates by ETag. A hashed ``/assets/*`` file the build holds gets ``public,
+max-age=31536000, immutable``. Never give that to a failed asset request
+(``no-store``) or to the SPA shell served in place of a missing asset
+(``no-cache``): the wrong answer would stay cached for a year.
 
-The split below is the standard pairing for a hashed build:
-
-* ``/assets/*`` — the filename contains a content hash, so a given URL can never
-  change meaning. Cache it as long as possible and never revalidate. Only when
-  the build holds the file and it is served: an error or the shell stored that way
-  would outlive the deploy that caused it.
-* everything else the SPA serves (``index.html`` and the deep-link fallback) —
-  must be revalidated every time, or a client cannot discover the new chunk
-  names. ``no-cache`` still allows caching, it just forbids reuse without
-  revalidation, and the existing ``etag`` makes the common answer a cheap 304.
-
-Headers already set downstream are never overwritten, matching
-``SecurityHeadersMiddleware``.
-
-The build also writes ``.br`` and ``.gz`` copies next to its assets. A client that
-accepts one gets that file as is, so the compression middleware outside this one
-does not recompress the same bytes, at a lower quality, on every request.
+Downstream ``Cache-Control`` headers are preserved. Serves precompressed
+``.br``/``.gz`` asset copies directly so ``BrotliMiddleware`` does not
+recompress them.
 """
 
 from __future__ import annotations

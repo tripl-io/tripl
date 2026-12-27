@@ -1,18 +1,12 @@
-"""A branch event's twin on main, and what the branch borrows from it.
+"""Pair branch events with their main-branch twins for read-through warehouse data.
 
-A working branch deep-copies every event under a NEW id (``deep_copy_plan_to_branch``),
-and everything that arrives from a warehouse — ``event_metrics`` rows,
-``last_seen_at`` bumps, anomalies — lands on the MAIN row, because scans only
-ever see main. So a branch copy of a live event read "never seen, no volume"
-on every page, and an analyst on a branch could not tell a dead event from a
-busy one.
+Scans only write ``event_metrics``, ``last_seen_at`` and anomalies to main rows,
+while a working branch holds deep copies with new ids. Pairing reads through to
+the main row without writing back.
 
-A branch copy's twin is the main row it was copied from (``origin_id``). Only a
-row without one — created on the branch — or a copy whose origin main has since
-deleted pairs the old way: same event type NAME (a branch type has its own id
-too), and the same scan identity — ``source_name`` where the row has one,
-``name`` where it does not, on both
-sides. Nothing is written back; the branch row only reads through to its twin.
+A branch copy pairs with its ``origin_id`` on main when that row still exists.
+A branch-created event, or a copy whose origin was deleted on main, falls back
+to matching by event type name and scan identity (``source_name`` or ``name``).
 """
 
 from __future__ import annotations
@@ -52,19 +46,16 @@ def _identity(event: Event) -> str:
 async def main_counterparts(
     session: AsyncSession, *, project_id: uuid.UUID, events: Sequence[Event]
 ) -> dict[uuid.UUID, Event]:
-    """Branch event id → its main-branch twin, for the events that have one.
+    """Map each branch event id to its main-branch twin, omitting events without one.
 
-    Events already on main are not in the result. Three queries at most,
-    whatever the batch size; nothing when every event is on main.
+    Events already on main are omitted. Runs at most five queries regardless of
+    batch size, and one query when every event is already on main.
     """
     main_branch_id = await ensure_main_branch_id(session, project_id)
     branch_events = [ev for ev in events if ev.branch_id != main_branch_id]
     if not branch_events:
         return {}
-    # The row the copy was made from, when there is one. Keyed by type and
-    # identity instead, two main rows sharing that key answered for each other:
-    # the discussion, the metrics and the merge's thread move all read through
-    # whichever of them the key kept.
+    # Pair by origin_id first so duplicate (type, identity) rows on main stay distinct.
     out: dict[uuid.UUID, Event] = {}
     origin_ids = {ev.origin_id for ev in branch_events if ev.origin_id is not None}
     if origin_ids:
@@ -122,14 +113,9 @@ async def main_counterparts(
                     Event.event_type_id.in_(set(main_type_by_name.values())),
                     or_(Event.source_name.in_(identities), Event.name.in_(identities)),
                 )
-                # Ordered so the LOWEST id wins the key below, which is the rule
-                # ``event_service._twin_reads_for_branch_rows`` picks the twin by
-                # for the "Silent > N days" filter and the "Busiest first" sort.
-                # Nothing stops main holding two rows under one (type, identity)
-                # — nothing refuses that state — and while this query was
-                # unordered the rendered Last seen came from whichever row it
-                # happened to return last, so the filter and the column could
-                # answer about two different main rows on the same branch row.
+                # Lowest id wins duplicate (type, identity) keys on main. Must stay in
+                # sync with ``event_service._twin_reads_for_branch_rows`` so filters,
+                # sorting and rendered ``last_seen_at`` all read the same main row.
                 .order_by(Event.id.asc())
             )
         )
@@ -137,9 +123,7 @@ async def main_counterparts(
         .all()
     )
     main_type_name = {type_id: name for name, type_id in main_type_by_name.items()}
-    # ``setdefault``, not a dict comprehension: a comprehension keeps the LAST
-    # row under a repeated key, which with the ascending sort above would be the
-    # highest id — the opposite of the rule.
+    # Keep the first (lowest-id) row per key; a dict comprehension keeps the last.
     main_by_key: dict[tuple[str, str], Event] = {}
     for row in main_rows:
         main_by_key.setdefault((main_type_name[row.event_type_id], _identity(row)), row)
@@ -153,13 +137,11 @@ async def main_counterparts(
 async def attach_main_last_seen(
     session: AsyncSession, *, project_id: uuid.UUID, events: Sequence[Event]
 ) -> None:
-    """Show a branch copy the ``last_seen_at`` its main twin has earned.
+    """Populate ``last_seen_at`` on branch copies from their main twins.
 
-    Set as a COMMITTED value, not an assignment: the read paths that call this
-    are also what ``update_event`` loads its row through, and a plain
-    assignment would ride the next flush into the branch row as a write nobody
-    made. The committed value renders in the response and evaporates on
-    refresh.
+    Uses ``set_committed_value`` because callers like ``update_event`` load rows
+    through the same read paths. Plain attribute assignment would mark the branch
+    row dirty and flush the twin's timestamp on the next commit.
     """
     twins = await main_counterparts(session, project_id=project_id, events=events)
     for ev in events:

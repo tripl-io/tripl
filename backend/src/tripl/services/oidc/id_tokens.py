@@ -1,8 +1,8 @@
-"""The code exchange and the id_token checks of an OIDC sign-in (F20 SSO).
+"""OIDC authorization-code exchange and ``id_token`` verification.
 
-Blocking (network): call through ``asyncio.to_thread``. Every failure is an
-:class:`~tripl.services.oidc.idp_http.IdpError` whose ``code`` is what the browser is
-told; the provider's own text is never echoed.
+Blocking (network): call through ``asyncio.to_thread``. Every failure raises
+:class:`~tripl.services.oidc.idp_http.IdpError` with a safe browser-facing
+``code``; provider error text is never echoed.
 """
 
 from __future__ import annotations

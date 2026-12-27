@@ -15,6 +15,7 @@ from tripl.worker.registry import worker_task
 
 @worker_task(WRITE_DEMO_WAREHOUSE)
 def write_demo_warehouse() -> dict[str, object]:
+    """Write new 5-minute demo warehouse rows and enforce warehouse retention."""
     run = writer.write()
     if run is None:
         return {"skipped": True}

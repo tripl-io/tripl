@@ -18,12 +18,10 @@ def quote_ident(name: str) -> str:
 
 
 def json_text(expr: str) -> str:
-    """Any value as JSON text: ``"abc"``, ``42``, ``{"a":1}``, ``null``.
+    """Render any value as JSON text matching ``toJSONString`` / ``TO_JSON_STRING``.
 
-    ``to_json`` only takes a STRUCT, ARRAY, MAP or VARIANT, so a scalar is
-    wrapped in a one-element array and the brackets are cut off again. The
-    result is what ClickHouse's ``toJSONString`` and BigQuery's
-    ``TO_JSON_STRING`` hand back for the same value.
+    ``to_json`` rejects scalars, so wraps ``expr`` in a single-element array
+    and strips the outer brackets.
     """
     return f"regexp_extract(to_json(array({expr})), '^\\\\[(.*)\\\\]$', 1)"
 

@@ -72,19 +72,9 @@ async def preview_fact_table(
     and nothing is persisted. The run is recorded in the audit log.
     """
     project_id = await resolve_project_id(session, slug)
-    # Audited, unlike most read-shaped routes, because this one and the metrics
-    # catalog's previews are the only places an editor's own SQL reaches a
-    # warehouse credential WITHOUT leaving a stored object behind. Saving a fact
-    # table or a metric writes a row an owner can read back; a preview wrote
-    # nothing at all, so the one capability it uniquely held over the saved
-    # paths was being invisible afterwards. website/docs/run/security.md states
-    # the boundary this sits on: an editor may run read-only SQL against their
-    # own projects' data sources, and every such run is attributable.
-    #
-    # The row deliberately carries the SQL. It is the authored artefact — the
-    # same text ``fact_table.create`` already records — and a trail saying only
-    # that "someone previewed something" answers none of the questions an owner
-    # would ask it.
+    # Audit preview runs with their SQL: previews execute editor-authored SQL
+    # against warehouse credentials without persisting a row, so recording the
+    # SQL keeps every warehouse query attributable.
     await audit(
         "fact_table.preview",
         payload={"data_source_id": str(payload.data_source_id), "sql": payload.sql},
@@ -97,15 +87,9 @@ async def preview_fact_table(
         timestamp_column=payload.timestamp_column,
     )
 
-    # Introspection hands back the warehouse's own strings, and ``name`` is bounded
-    # at 255 characters by the response model. An over-long name is a
-    # ``pydantic.ValidationError`` raised HERE, inside the handler — neither a
-    # ``FactTableIntrospectionError`` nor an ``HTTPException`` nor a
-    # ``RequestValidationError`` — so without this it reaches ``main``'s catch-all
-    # and the user gets a blank 500 for a query they can actually fix. It is not
-    # truncated the way ``native_type`` is (see NATIVE_TYPE_MAX_LEN): a column name
-    # is a dict KEY that the saved column allowlist is later built from, and a
-    # truncated key silently stops matching the warehouse's own column.
+    # Column names exceeding 255 chars raise pydantic ValidationError inside
+    # the handler (which would surface as 500). Return 400 instead of truncating
+    # because column names key the saved allowlist and must match the warehouse.
     try:
         columns = [
             FactTableColumnSchema(

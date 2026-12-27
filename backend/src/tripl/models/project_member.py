@@ -14,15 +14,12 @@ from tripl.models.project import Project
 
 
 class ProjectMember(UUIDMixin, TimestampMixin, Base):
-    """A user's membership of one project.
+    """Explicit role of one user on one project (``editor``, ``viewer`` or ``none``).
 
-    Non-members do not see a project at all: every ``/projects/{slug}/...``
-    route answers 404 for them and it is absent from every list and feed. An
-    owner or admin of the project's organization needs no row — they see and
-    manage every project of that organization. The project's creator is added
-    as an ``editor`` member when the project is created.
-
-    ``added_by_user_id`` is provenance only (SET NULL when that user is deleted).
+    Without a row, an organization member gets ``Organization.default_project_role``.
+    A row overrides that default, and ``none`` denies access (404). Organization
+    owners and admins need no row. Creators are added as ``editor``.
+    ``added_by_user_id`` is provenance only.
     """
 
     __tablename__ = "project_members"
@@ -45,19 +42,11 @@ class ProjectMember(UUIDMixin, TimestampMixin, Base):
 def _drop_rows_left_from_an_earlier_membership(
     session: Session, _flush_context: Any, _instances: Any
 ) -> None:
-    """A user joining an organization starts on its default, not on old rows.
+    """Delete stale ``ProjectMember`` rows when a user joins an organization.
 
-    Access counts a ``project_members`` row only while its holder is a member
-    of the project's organization (``project_access``). A row its holder kept
-    after leaving — left by a removal before ``org_service.remove_member``
-    deleted them, or written by a path racing that removal — would take effect
-    again on rejoining and override the organization default without anyone
-    choosing it. So every new organization membership, whichever path writes
-    it (invitation, an owner's add, SSO, SCIM), deletes its holder's rows in
-    that organization's projects first.
-
-    Before the flush, so only rows already in the database go: a row staged
-    beside the membership (an acceptance granting a project) is not yet there.
+    Prevents leftover rows from an earlier membership from overriding the org's
+    default role on rejoin. Runs in ``before_flush`` so newly staged
+    ``ProjectMember`` rows (such as an invite granting a project) stay intact.
     """
     for member in session.new:
         if not isinstance(member, OrganizationMember):

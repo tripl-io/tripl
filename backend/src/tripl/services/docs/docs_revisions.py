@@ -1,12 +1,9 @@
-"""Docs catalog history: revisions, diffs and restore (F22, GH #299).
+"""Docs catalog revision history, unified diffs, and content restores.
 
-Every revision holds the note's full content; the diff against the previous
-revision is computed on read. A deleted note's revisions go with it (CASCADE),
-so history is only ever browsed, and restored, within a live note.
-
-History is the note's content, so it follows the note's visibility (F24): a
-hidden note's revisions are 404 (an organization owner/admin's break-glass read
-is audited), and a restore is an edit.
+Each revision stores full note content; diffs are computed on read, and
+revisions cascade-delete with their note. History enforces note visibility
+(hidden notes return 404, org owner/admin reads audit break-glass, and restores
+require edit permission).
 """
 
 from __future__ import annotations

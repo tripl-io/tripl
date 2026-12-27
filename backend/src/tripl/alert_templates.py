@@ -84,25 +84,11 @@ FOOTER_DESTINATION_TYPES = frozenset(
     }
 )
 
-# ``${percent_delta_label}`` rather than a bare ``${percent_delta}%``: the label
-# carries its own unit, so it can say "no baseline" where a percentage has
-# nothing to divide by. For every item that HAS a baseline it renders exactly the
-# text these templates produced before (see ``format_percent_delta``).
-#
-# ``${expected_basis}`` sits ON the expected number rather than a line below it.
-# One scope computes ``expected`` differently from every other: a release
-# regression's expectation is the PREVIOUS release's share of the scope applied
-# to the NEW release's own volume, so it shrinks when adoption is low and the
-# comparison is share-against-share. Printed bare next to ``actual``, it reads
-# as a raw count of the same thing, and the first question a reader asks is
-# "so what if it's lower, not everyone updated yet?" — an objection the
-# normalization has already answered. The qualifier renders empty for every
-# other scope, so nothing else moves.
-#
-# ``${summary_sentence}`` leads each item: the same facts said once as a
-# sentence, for the reader who did not set the rule up. The numbers line under
-# it stays for the reader who did. Only these immediate defaults carry it; the
-# digest keeps its one-line items, and a template a user saved is never changed.
+# ``${percent_delta_label}`` includes its unit so it prints "no baseline" when
+# expected is 0. ``${expected_basis}`` sits next to ``${expected_count}`` to
+# explain adoption-adjusted release regression expectations (empty elsewhere).
+# ``${summary_sentence}`` leads immediate defaults only, not digests or custom
+# templates.
 DEFAULT_ALERT_ITEMS_TEMPLATES: dict[str, str] = {
     **dict.fromkeys(
         (
@@ -129,12 +115,9 @@ DEFAULT_ALERT_ITEMS_TEMPLATES: dict[str, str] = {
     ),
 }
 
-# A drift's default item: its scope, then the drift line that says what changed.
-# No direction and no counts, because a drift has neither (``DIRECTIONLESS_SCOPES``):
-# printed through the template above, a distribution drift read "up,
-# actual=1200, expected=1200, delta=0 (0.0%)" — two windows' row counts and a
-# direction its row carries only for the rule's Spikes toggle. Used where the
-# rule keeps the default items template; a custom one renders drifts too.
+# Default item template for directionless drifts (``DIRECTIONLESS_SCOPES``).
+# It omits direction and counts because a drift's counts do not say how far it
+# moved. It applies only when the rule uses the default items template.
 DEFAULT_DRIFT_ALERT_ITEMS_TEMPLATES: dict[str, str] = {
     **dict.fromkeys(
         (
@@ -256,19 +239,9 @@ ALERT_ITEM_TEMPLATE_VARIABLES: dict[str, str] = {
     ),
 }
 
-# ── Digest rendering ──────────────────────────────────────────────────────
-#
-# A scheduled digest is a different reading task from an immediate alert. An
-# immediate alert is ONE thing that just happened and the reader is being
-# interrupted; a digest is twenty-four things that happened since yesterday and
-# the reader is triaging over coffee. The verbose default answers the first
-# question well and the second one badly: measured on a real production
-# delivery it spends 317 characters per item, 186 of them on a raw details URL
-# printed on its own line, so 24 items is ~8,150 characters of mostly URL.
-#
-# These templates are used ONLY when the delivery is a digest AND the operator
-# has not saved a template of their own. A custom template always wins, and the
-# immediate path never sees these at all.
+# Digest templates are used only for scheduled digests when the rule has no
+# custom template. Custom templates always win, and immediate deliveries never
+# use these templates.
 DIGEST_ALERT_MESSAGE_TEMPLATES: dict[str, str] = {
     ALERT_MESSAGE_FORMAT_PLAIN: (
         "[tripl · ${project_name}] ${headline}\n${window_label}\n"
@@ -288,41 +261,12 @@ DIGEST_ALERT_MESSAGE_TEMPLATES: dict[str, str] = {
     ),
 }
 
-# One line per item, and it must STAY one line: no variable here may carry a
-# newline. ``${top_movers_line}``, ``${attribution_line}`` and ``${sparkline_line}``
-# are deliberately absent because all three are built with a leading "\n  " —
-# three breakdown movers
-# per line across 24 items is not a scanning surface, it is what the page
-# behind the link is for. ``${sparkline}`` (newline-free) carries the trend.
-#
-# ``${direction_arrow}`` leads the line rather than trailing it: with the items
-# grouped, direction is otherwise carried only by the group heading, and a
-# reader who scrolls past the heading loses it entirely.
-#
-# ``${span_label}`` follows it. A digest is up to a day behind its data and
-# one scope can fire more than once in it, so without a time two lines about one
-# event ("0 vs 520.8" under down, "581 vs 110.4" under up) read as a
-# contradiction rather than as a drop and the spike an hour after it.
-#
-# It is a span, not a bucket, because one line stands for one incident however
-# many hours it lasted: "14:00–16:00 (3h)". The numbers are the PEAK bucket's,
-# and ``${peak_label}`` (", peak 15:00") names it whenever the line covers more
-# than one bucket; ``${episodes_label}`` (" · 2 episodes") says the scope fired
-# in separate runs inside the window, the span being the latest one. For a
-# single-bucket incident the span IS ``${bucket_label}`` and the other two are
-# empty, so that line reads exactly as it did before. A custom template that
-# still says ``${bucket_label}`` keeps working and names the peak bucket, the
-# one its numbers belong to.
-# ``${scope_timeline}`` is the cross-reference between those two lines, which
-# sit under different headings; it is empty for every other scope.
-#
-# ``${recurrence}`` closes the line when the incident was delivered before:
-# " · recurring: 34 deliveries since Aug 8". A digest reads like one incident
-# under one headline, and without the mark a scope that has fired every day for
-# months looks exactly as new as one that broke this morning.
-#
-# MarkdownV2 escapes the literal parentheses: Telegram rejects the whole message
-# over a single unescaped reserved character.
+# Keep each digest item on one line: ``${top_movers_line}``, ``${attribution_line}``
+# and ``${sparkline_line}`` start with a newline, so leave them out. Only plain
+# adds ``${details_line}``, because it cannot hide a link behind a label.
+# ``${direction_arrow}`` leads because the group heading scrolls out of view.
+# ``${span_label}`` is the latest run, but the counts belong to ``${peak_label}``.
+# Escape literal parentheses in MarkdownV2 or Telegram rejects the whole message.
 DIGEST_ALERT_ITEMS_TEMPLATES: dict[str, str] = {
     ALERT_MESSAGE_FORMAT_PLAIN: (
         "${direction_arrow} ${span_label} ${scope_name} ${actual_count} vs ${expected_count} "
@@ -342,9 +286,9 @@ DIGEST_ALERT_ITEMS_TEMPLATES: dict[str, str] = {
 }
 
 # A drift in a digest: its kind and scope, under the drift group's heading
-# (``services.alerting.alerting_rendering.digest_groups``). No "actual vs expected": for a drift
-# those are row counts, not what changed — the link carries that. The time,
-# like every digest line's, so the drift group reads in the same clock.
+# (``services.alerting.alerting_rendering.digest_groups``). It omits "actual vs
+# expected" because a drift's counts do not say how far it moved. The linked page
+# shows what changed. ``${bucket_label}`` uses the same clock as every digest line.
 DIGEST_DRIFT_ALERT_ITEMS_TEMPLATES: dict[str, str] = {
     ALERT_MESSAGE_FORMAT_PLAIN: (
         "${direction_arrow} ${bucket_label} ${scope_label} ${scope_name}${recurrence}"
@@ -373,15 +317,11 @@ LINK_CAPABLE_ALERT_FORMATS = frozenset(
 
 
 def escape_alert_link_url(url: str, message_format: str) -> str:
-    """Escape a URL for the href/target slot, which is NOT the label slot.
+    """Escape a URL for a link target slot, not a label slot.
 
-    The two slots have different rules and using ``escape_alert_value`` for both
-    corrupts one of them. In MarkdownV2 the LABEL escapes ``_ * [ ] ( )`` and
-    the URL must NOT — a backslash inside the parentheses is sent literally and
-    the link 404s. In HTML the href needs the same entity escaping as text
-    (``&`` in a query string above all), so it shares the escaper. Slack wraps
-    ``<url|label>`` and needs the url's ``<`` ``>`` ``&`` escaped but nothing
-    else.
+    ``escape_alert_value`` would put literal backslashes into a MarkdownV2 URL
+    and break the link, so MarkdownV2 percent-encodes only ``\\`` and ``)``. Slack
+    and HTML use entity escaping, and Slack also percent-encodes ``|``.
     """
     if message_format == ALERT_MESSAGE_FORMAT_TELEGRAM_MARKDOWNV2:
         # Only the two characters that would close the link early.
@@ -409,15 +349,11 @@ def format_alert_link(label: str, url: str, message_format: str) -> str:
 
 
 def format_alert_bold(text: str, message_format: str) -> str:
-    """Bold an ALREADY-ESCAPED string.
+    """Wrap an already-escaped string in bold markup for ``message_format``.
 
-    Escape first, then wrap — never the other way round. Wrapping first and
-    escaping the result turns the markup itself into literal text; escaping a
-    string that already contains the wrapper does the same. A group heading is
-    the one string in a digest body that is built at runtime rather than pulled
-    from an item field, and it is exactly where that has been got wrong before:
-    ``variable_value_drift drops`` carries two underscores, which MarkdownV2
-    reads as a nested italic entity.
+    The caller must escape ``text`` first: escaping after wrapping turns the
+    bold markers into literal characters, and leaving underscores unescaped
+    breaks MarkdownV2 parsing.
     """
     if message_format == ALERT_MESSAGE_FORMAT_TELEGRAM_HTML:
         return f"<b>{text}</b>"
@@ -575,13 +511,11 @@ def escape_alert_value(value: object, message_format: str) -> str:
 
 
 def escape_slack_plain_text(text: str) -> str:
-    """Escape a finished plain-format message for Slack.
+    """Escape a finished plain-format message for Slack at send time.
 
-    Slack treats ``&``, ``<`` and ``>`` as control characters (``<!channel>``,
-    ``<@U123>``, ``<url|label>``) and its docs give no exemption for
-    ``mrkdwn: false``. The plain format escapes nothing per value, so this runs
-    once on the whole message at send time, where the destination is known.
-    Mrkdwn messages are already escaped per value and must not go through here.
+    Slack parses ``&``, ``<``, and ``>`` as mentions and links even with
+    ``mrkdwn: false``. Plain format skips per-value escaping, so call this once
+    for plain Slack messages only, never for mrkdwn messages.
     """
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
@@ -604,13 +538,11 @@ def _stringify_alert_value(value: object) -> str:
 
 
 def format_metric_alert_value(value: float, unit: str | None) -> str | float:
-    """Percent-aware rendering for metric-scope alert values.
+    """Format a metric-scope value, scaling ``%`` unit fractions by 100.
 
-    Catalog metrics with unit ``%`` store fractions (0.08 == 8%), so scale by
-    100 and suffix ``%`` using the same integral/fractional rules as the shared
-    stringifier ("8%" integral, "8.3%" fractional). Any other unit returns the
-    value unchanged so downstream stringifying/escaping behaves exactly as
-    before. Rounding absorbs binary float noise (0.08 * 100 == 8.000...002).
+    Metrics with unit ``%`` store fractions (0.08 formats as "8%", 0.083 as
+    "8.3%"); rounding to 10 decimals drops binary float noise. Other units pass
+    through unchanged.
     """
     if unit != METRIC_UNIT_PERCENT:
         return value
@@ -619,55 +551,22 @@ def format_metric_alert_value(value: float, unit: str | None) -> str | float:
 
 
 def has_baseline(expected_count: float) -> bool:
-    """Was there an expectation to divide by?
+    """Return whether ``expected_count`` is a real baseline to divide by.
 
-    ZERO is the no-baseline condition, and it is the ONLY one. The percent gate
-    deliberately admits anomalies with no baseline at all — a
-    scope resuming after an outage, an event firing for the first time, a schema
-    drift — and every one of those arrives with ``expected_count`` exactly 0. The
-    stored ``percent_delta`` is a 0.0 placeholder for them, because the ratio is
-    undefined and the column is NOT NULL; emitting it reported the largest
-    possible relative move as the smallest.
-
-    A NEGATIVE expectation is a REAL baseline. A ``fact`` sum/avg/min/max over a
-    signed column, or a ``sql`` level that legitimately sits below zero, has a
-    level of -100 that is exactly as substantial as one of +100; the detector
-    scores that series on magnitude
-    (``anomaly_detector._clears_volume_gate``) and the matcher fires on it the
-    same way (``alerting_matching.rule_matches_anomaly``: ``abs(expected)``
-    against ``min_expected_count``, ``absolute_delta / abs(expected)`` against
-    ``min_percent_delta``). A reader still asking
-    ``expected_count > 0`` therefore prints "no baseline" over the very number
-    that made the rule fire — the renderer contradicting the matcher.
-
-    It is one function rather than the same expression repeated per reader
-    because the repetition is exactly how the signed fix reached the matcher and
-    the payload builder and left the renderers behind. Every backend surface that
-    decides "was there a baseline" must route through here.
+    Only zero means none, and the stored ``percent_delta`` is then a 0.0 placeholder.
+    A negative catalog metric expectation is a real baseline, so never test ``> 0``.
+    Call this instead of repeating the test. ``rule_matches_anomaly`` has its own
+    ``!= 0`` check, which must stay the same.
     """
     return expected_count != 0
 
 
 def percent_delta_of(actual_count: float, expected_count: float) -> float:
-    """The ``percent_delta`` stored for one signal: the SIZE of the move.
+    """Single definition of stored ``percent_delta`` across delivery, snapshot, and simulation.
 
-    THE definition, and the only one. ``dispatch._create_delivery`` writes
-    ``AlertDeliveryItem.percent_delta`` from it, ``alert_payload`` freezes the
-    same number into ``AlertDelivery.payload_snapshot``, the simulator's
-    ``SimulatedRuleFiring`` (``alerting_service.simulate_rule``) replays it, and
-    the demo builder seeds it — so the simulator cannot disagree with the thing
-    it simulates and one delivery cannot disagree with itself. Each of those was
-    once a separate copy of this expression, which is how the signed fix
-     reached some of them and not others; add a writer, call
-    this, do not re-derive the ratio.
-
-    Both numerator and divisor are MAGNITUDES, so the ratio stays a size instead
-    of flipping sign with the level: -3 -> -9 is a 200% move, the same as
-    3 -> 9. Direction is carried by ``direction``/``actual_count`` and never by
-    this field. With no baseline (:func:`has_baseline`) the ratio is undefined
-    and the frozen 0.0 placeholder is returned; every OUTBOUND encoding of it
-    goes through :func:`format_percent_delta` or :func:`percent_delta_or_none`,
-    which name the placeholder rather than print it.
+    Uses ``abs`` on numerator and divisor so signed baselines keep positive
+    magnitude. Returns 0.0 when ``not has_baseline(expected_count)``; outbound
+    encoders must format via :func:`format_percent_delta` or :func:`percent_delta_or_none`.
     """
     if not has_baseline(expected_count):
         return 0.0
@@ -675,17 +574,11 @@ def percent_delta_of(actual_count: float, expected_count: float) -> float:
 
 
 def format_percent_delta(percent_delta: float, expected_count: float, *, spec: str = ".1f") -> str:
-    """The percent parenthetical for one alert item, unit included.
+    """Format ``percent_delta`` with ``%``, or ``NO_BASELINE_LABEL`` when there is no baseline.
 
-    :func:`has_baseline` is the exact condition under which the stored number was
-    computed (:func:`percent_delta_of`, which is what ``dispatch`` and
-    ``alert_payload`` call), so the label and the number can never disagree
-    about whether there was a baseline. Without a baseline the absolute
-    delta stands on its own for that class, and the default item templates
-    already print it.
-
-    ``spec`` is the float format the caller wants around it: the item templates
-    use ".1f", the AI prompt "+.0f".
+    Gates on :func:`has_baseline` to match :func:`percent_delta_of`. ``spec``
+    controls float formatting (for example ``".1f"`` in templates or ``"+.0f"``
+    in AI prompts).
     """
     if has_baseline(expected_count):
         return f"{percent_delta:{spec}}%"
@@ -693,36 +586,21 @@ def format_percent_delta(percent_delta: float, expected_count: float, *, spec: s
 
 
 def percent_delta_or_none(percent_delta: float, expected_count: float) -> float | None:
-    """The machine-readable twin of :func:`format_percent_delta`.
+    """Return ``percent_delta`` when ``has_baseline(expected_count)``, else ``None``.
 
-    Same gate, same fact, different encoding: a human reading an alert is told
-    the words ``no baseline``; a program parsing JSON is handed ``null``. What
-    neither may be handed is the stored ``0.0`` placeholder, because a consumer
-    cannot tell it apart from a real "no change" — and the class it hides is
-    exactly the loudest one, a scope firing from nothing or resuming after an
-    outage. ``expected_count`` travels beside it in every payload
-    and corroborates the null, but a consumer that only reads this field must
-    still not be misled by it.
-
-    Callers keep the stored column as it is: ``AlertDeliveryItem.percent_delta``
-    is NOT NULL and holds frozen history, so the placeholder stays there and only
-    the outbound encodings change.
+    JSON twin of :func:`format_percent_delta`. Hides the stored 0.0 NOT NULL
+    placeholder so API and webhook consumers do not mistake a no-baseline event
+    for a zero-percent change.
     """
     if has_baseline(expected_count):
         return percent_delta
     return None
 
 
-# ── ${scope_label} and ${drift_line} ───────────────────────────────────────
-#
-# Worded once for a delivered ``AlertDeliveryItem`` and for the simulator's
-# ``SimulatedRuleFiring``: ``alerting_rendering.drift_facts`` reads either one.
-# The wording is quoted in website/docs/use/alerting.md ("Release-regression
-# items").
-#
-# The scope constants below come from ``MetricScopeType`` rather than from
-# ``tripl.alerting_matching``: this module is the leaf that both the worker and
-# the services layer import, and it stays below the matcher.
+# Shared wording for ``${scope_label}`` and ``${drift_line}`` across delivered
+# items and simulator previews (via ``alerting_rendering.drift_facts``), quoted
+# in ``website/docs/use/alerting.md``. Scope values come from ``MetricScopeType``
+# instead of ``tripl.alerting_matching`` so this module stays a leaf below it.
 
 _SCOPE_RELEASE_REGRESSION = MetricScopeType.release_regression.value
 _SCOPE_VARIABLE_VALUE_DRIFT = MetricScopeType.variable_value_drift.value
@@ -754,11 +632,11 @@ def alert_scope_label(scope_type: str) -> str:
     return ALERT_SCOPE_LABELS.get(scope_type, str(scope_type))
 
 
-# The drift kinds: a change of shape, with no rise or fall to report. Their rows
-# say ``direction="spike"`` only so a rule's Spikes toggle gates every drift the
-# same way (``alerting_property_drift``), and their counts are two windows' row
-# counts, or nothing, rather than the drift's size. The frontend's
-# ``scopeHasDirection`` (``lib/alertStatus.ts``) names the same four.
+# The drift kinds: a change of shape, with no rise or fall to report. Their
+# stored ``direction="spike"`` is a placeholder. ``rule_matches_anomaly`` skips
+# the Spikes and Drops toggles for them, but a ``direction`` filter still reads
+# it. Their counts do not measure how far something moved. The frontend's
+# ``scopeHasDirection`` (``lib/alertStatus.ts``) must name the same four.
 DIRECTIONLESS_SCOPES = frozenset(
     {
         MetricScopeType.schema.value,
@@ -790,14 +668,10 @@ def alert_direction_arrow(scope_type: str, direction: str) -> str:
 
 @dataclass(frozen=True)
 class DriftLineFacts:
-    """Every fact ``${drift_line}`` is built from, named once.
+    """Inputs for ``${drift_line}``, built by ``alerting_rendering.drift_facts``.
 
-    ``alerting_rendering.drift_facts`` fills every field from a delivered or a
-    simulated line; the defaults let a test state only the facts it is about.
-
-    ``window_from`` is set for a release regression only: it is measured over the
-    activation-anchored rollout overlap. Every other scope's window is its bucket,
-    so the rollout-overlap clause drops out on None.
+    ``window_from`` is set only for release regressions (the rollout-overlap
+    window start); other scopes leave it ``None``.
     """
 
     scope_type: str
@@ -843,16 +717,11 @@ def _release_scope_noun(facts: DriftLineFacts) -> str:
 
 
 def _format_window_span(facts: DriftLineFacts) -> str | None:
-    """``"51h"`` for the window this item was measured over, or None.
+    """Return the window span like ``"51h"`` between ``window_from`` and ``bucket``.
 
-    ``bucket`` is the window's end and ``window_from`` its start. Every scope
-    whose window IS its bucket, and any item delivered before the column
-    existed, gets None and simply loses the clause. Release regressions are the
-    one family that carries a window, and they carry it on BOTH sides since
-    a simulated firing has it too, which is what lets the
-    preview print the same "over the 51h rollout overlap" the delivered message
-    prints. A span that rounds to under an hour returns None as well, rather
-    than printing ``0h``.
+    Only release regressions carry ``window_from``. Returns ``None`` when either
+    timestamp is absent or the rounded span is under 1 hour so ``"0h"`` is never
+    emitted.
     """
     if facts.window_from is None or facts.bucket is None:
         return None
@@ -863,27 +732,11 @@ def _format_window_span(facts: DriftLineFacts) -> str | None:
 
 
 def release_regression_basis(facts: DriftLineFacts) -> str:
-    """The body of the "release:" line: which build, over what window, vs what.
+    """Build the release-regression explanation line for alerts and AI prompts.
 
-    Naming the build is not enough. ``expected`` for a release regression is
-    ``total_new * share_prev`` — the PREVIOUS release's share of this scope
-    applied to the NEW release's own volume over the rollout-overlap window —
-    so it is not a count of the same thing as ``actual`` and the ``%`` beside
-    it is already ``1 - share_new/share_prev``, i.e. the share-for-share drop.
-    Printed bare, the pair reads as "the count halved", and the first reply is
-    "so what, the release only just rolled out" — an objection the
-    normalization has already priced in, because a smaller adopting cohort
-    shrinks ``total_new`` and shrinks ``expected`` with it.
-
-    So the line states that the expectation was built FROM the new release's
-    own volume. That single fact is what kills the misreading; the window is
-    corroboration. Costs ~117 UTF-16 units over the old line, well inside the
-    per-item budget that keeps an 8-item Telegram delivery to two messages.
-
-    Public because the AI-explanation prompt quotes the same clause it renders
-    (``alerts_messages._append_ai_explanation``): without it the model writes
-    the note from the raw counts alone and re-teaches the reading this sentence
-    exists to remove.
+    Explains that ``expected_count`` scales the previous release's share to the
+    new release's volume so low adoption does not look like a false drop. Public
+    because ``alerts_messages._build_ai_explanation`` quotes this exact clause.
     """
     kind_label = _RELEASE_KIND_LABELS.get(facts.drift_type or "", "regressed")
     version = facts.drift_field or "the new release"
@@ -908,12 +761,11 @@ def release_regression_basis(facts: DriftLineFacts) -> str:
 
 
 def source_freshness_line(facts: DriftLineFacts) -> str:
-    """``"Data late: <scan> — newest event 7h ago (expected within 3h)"``.
+    """Build the source-freshness clause from the shared drift columns.
 
-    Built from the shared drift columns the worker fills
-    (``signals._get_source_freshness_candidates``): status -> ``drift_type``
-    (``source_late`` / ``source_overdue``),
-    scan name -> ``drift_field``, the lag clause -> ``sample_value``.
+    ``signals._get_source_freshness_candidates`` populates ``drift_type`` with
+    the status, ``drift_field`` with the scan name, and ``sample_value`` with
+    the lag description.
     """
     headline = _FRESHNESS_STATUS_LABELS.get(facts.drift_type or "", "Data late")
     scan = facts.drift_field or "scan"
@@ -922,9 +774,8 @@ def source_freshness_line(facts: DriftLineFacts) -> str:
     return f"{headline}: {scan}"
 
 
-# Lifecycle finding kinds (GH #258) -> headline. The kind rides ``drift_type``
-# (``AlertDriftType.sunset_overdue`` / ``successor_silent``, the same values as
-# ``LifecycleFindingKind``).
+# Lifecycle finding headlines keyed by ``drift_type`` (``AlertDriftType`` /
+# ``LifecycleFindingKind`` values).
 LIFECYCLE_KIND_SUNSET_OVERDUE = AlertDriftType.sunset_overdue.value
 LIFECYCLE_KIND_SUCCESSOR_SILENT = AlertDriftType.successor_silent.value
 _LIFECYCLE_KIND_LABELS = {
@@ -934,11 +785,11 @@ _LIFECYCLE_KIND_LABELS = {
 
 
 def lifecycle_line(facts: DriftLineFacts) -> str:
-    """``"Sunset overdue: signup still receives 1,240/day, sunset 2026-09-01"``.
+    """Build the lifecycle clause from the shared drift columns.
 
-    Built from the shared drift columns ``lifecycle_alerts`` fills: kind ->
-    ``drift_type``, the event the message names -> ``drift_field``, the rendered
-    "<event> <what is wrong>" clause -> ``sample_value``.
+    ``load_lifecycle_candidates`` puts the kind in ``drift_type`` and the detail clause
+    in ``sample_value``. ``drift_field`` is the event the message names: the successor
+    for ``successor_silent`` when its name is known, not the event in ``event_id``.
     """
     headline = _LIFECYCLE_KIND_LABELS.get(facts.drift_type or "", "Event lifecycle")
     if facts.sample_value:
@@ -948,11 +799,8 @@ def lifecycle_line(facts: DriftLineFacts) -> str:
     return headline
 
 
-# Property drift kinds (F23, #306) -> headline, most serious first. The kind
-# rides ``drift_type`` (``AlertDriftType.missing_required`` / ``type_change`` /
-# ``new_property``, the same values as ``PropertyDriftKind``). A required
-# property going missing and a type change break consumers of the event; a new
-# property is the plan falling behind the data.
+# Property drift headlines keyed by ``drift_type`` (``PropertyDriftKind``
+# values), ordered most severe first.
 _PROPERTY_DRIFT_KIND_LABELS = {
     AlertDriftType.missing_required.value: "Missing required property",
     AlertDriftType.type_change.value: "Property type changed",
@@ -961,11 +809,11 @@ _PROPERTY_DRIFT_KIND_LABELS = {
 
 
 def property_drift_line(facts: DriftLineFacts) -> str:
-    """``"Missing required property ${plan}: on 40% of rows, required on 95%"``.
+    """Build the property-drift clause from the shared drift columns.
 
-    Built from the shared drift columns ``alerting_property_drift`` fills:
-    kind -> ``drift_type``, the property -> ``drift_field``, what the scan saw
-    -> ``sample_value``.
+    ``alerting_property_drift`` populates ``drift_type`` with the kind,
+    ``drift_field`` with the property name, and ``sample_value`` with the
+    observed detail.
     """
     headline = _PROPERTY_DRIFT_KIND_LABELS.get(facts.drift_type or "", "Property drift")
     subject = f"{headline} ${{{facts.drift_field}}}" if facts.drift_field else headline
@@ -973,12 +821,10 @@ def property_drift_line(facts: DriftLineFacts) -> str:
 
 
 def drift_statement(facts: DriftLineFacts) -> str:
-    """What the item's three drift columns say, without a label; ``""`` when nothing.
+    """Format the three drift columns for one item without a prefix, or ``""``.
 
-    Each scope gives ``drift_type``, ``drift_field`` and ``sample_value`` its own
-    meaning, so each has its own wording; schema and distribution drift join
-    whichever of the three they have. ``${drift_line}`` and the AI prompt both
-    quote this, so a new drift kind is worded here only.
+    Shared by ``${drift_line}`` and the AI prompt so every drift kind is worded
+    in one place.
     """
     if facts.scope_type == _SCOPE_RELEASE_REGRESSION:
         return release_regression_basis(facts)
@@ -1011,26 +857,18 @@ _DRIFT_LINE_PREFIXES = {
 
 
 def build_drift_line(facts: DriftLineFacts) -> str:
-    """``${drift_line}`` for one item — leading ``"\\n  "`` included, or ``""``.
+    """Build ``${drift_line}`` with its leading ``"\\n  "``, or ``""`` when empty.
 
-    Empty is the normal case: a count anomaly carries no drift columns, and the
-    default item templates place ``${drift_line}`` so that an empty one leaves no
-    blank line. The caller escapes the result as a whole, once, for its message
-    format.
+    Count anomalies produce ``""`` so default item templates emit no blank line.
+    The caller escapes the returned text once for its message format.
     """
     statement = drift_statement(facts)
     prefix = _DRIFT_LINE_PREFIXES.get(facts.scope_type, "drift: ")
     return f"\n  {prefix}{statement}" if statement else ""
 
 
-# ── ${summary_sentence}: the item said once, in plain English ─────────────
-#
-# The default immediate item leads with this sentence. Its reader is often the
-# analyst who did not set the rule up and meets tripl as this message, for whom
-# "Event checkout_open: down, actual=600, expected=1000, delta=400 (40.0%)" is
-# five facts to assemble; the sentence is those facts assembled. Built here, in
-# the leaf both renderers import, so the rule simulator's preview and the send
-# say the same thing about the same firing.
+# Plain-English ``${summary_sentence}`` builder for immediate default items.
+# Lives in this leaf module so simulator previews and delivered messages match.
 
 _SCOPE_PROJECT_TOTAL = MetricScopeType.project_total.value
 _SCOPE_EVENT_TYPE = MetricScopeType.event_type.value
@@ -1224,14 +1062,11 @@ def _status_sentence(drift: DriftLineFacts) -> str:
 
 
 def summary_sentence(facts: SummaryFacts) -> str:
-    """``${summary_sentence}``: one plain-English sentence for one item, unescaped.
+    """Build one unescaped plain-English sentence for ``${summary_sentence}``.
 
-    e.g. "checkout_open arrived 40% less often than usual between 14:00 and
-    15:00 (owner: Ann)." Worded per kind of finding: a fall or rise in volume,
-    a scope with no baseline yet, a catalog metric (in points when its unit is
-    a percentage), a release regression, a stale source, a lifecycle finding
-    and the drift kinds, which changed shape rather than volume. The caller
-    escapes the result once for its message format.
+    Wording branches by finding kind (volume, percent metric in points, release
+    regression, freshness or lifecycle status, or directionless drift) and
+    appends owners. The caller escapes the result once for its message format.
     """
     scope_type = facts.drift.scope_type
     if scope_type == _SCOPE_RELEASE_REGRESSION:

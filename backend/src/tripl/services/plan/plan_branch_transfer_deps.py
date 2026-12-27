@@ -1,26 +1,10 @@
-"""What moving or copying a selection of branch changes takes, decided on snapshots.
+"""Pure transfer planner for moving or copying selected diff entries between branches.
 
-A transfer replays rows of one branch's diff onto another branch with the
-"Update from main" writer, so what it plans is a list of ``Op`` exactly like
-the three-way planner's — only the items come from the SOURCE branch (their
-ids are its rows'), and the base every precondition reads is the source's own
-base, which the service has already proven to be the target's too.
-
-Three sides, all flattened the way ``plan_branch_three_way`` flattens them
-(``_flatten_fields`` adds ``_et`` to a field definition):
-
-* ``source`` — the source branch now (S);
-* ``base`` — the source's base snapshot (base_S, main ids);
-* ``target`` — the target branch now (T).
-
-The closure (``transfer_closure``) adds what a selected row cannot land
-without — its new event type, the new field its value uses, the variable its
-``${token}`` names — and, on a move, what the source would lose when the
-selected row is undone there. ``entry_to_op`` then turns each row into an op,
-a skip (the target already says the same) or a refusal; a refusal is never a
-question, the user fixes the target and retries.
-
-Pure: snapshot dicts and diff entries in, ops and words out.
+Compares three flattened snapshots: ``source`` (current source branch), ``base``
+(shared base snapshot with main ids) and ``target`` (current target branch).
+``transfer_closure`` expands the selection with required forward dependencies
+(and reverse dependencies on moves so undoing on source does not lose dependent
+rows). ``entry_to_op`` turns each unit into a target ``Op``, skip or refusal.
 """
 
 from __future__ import annotations
@@ -323,13 +307,11 @@ def _shown(value: Any) -> str:
 def _target_for(
     entity_type: str, base_item: Mapping[str, Any], sides: Sides
 ) -> tuple[dict[str, Any] | None, bool]:
-    """The target's copy of the base row ``base_item``, and whether it is ambiguous.
+    """Find the target branch's copy of ``base_item``, returning ``(row, ambiguous)``.
 
-    Events and relations by origin: the base row's id is main's, and every
-    branch copy names it as ``origin_id``. By name only when either branch
-    predates origin ids, and then among target rows no origin claims, the rule
-    ``_Applier.branch_events_for`` reads. Every other type by its key, which a
-    uniqueness constraint holds to one row per branch.
+    Events and relations match by ``origin_id`` first, falling back to unique
+    unclaimed namesakes only if either branch lacks complete origin ids. Other
+    types match by unique natural key.
     """
     target_items = flat_items(sides.target, entity_type)
     if entity_type in ("event", "relation"):
@@ -510,12 +492,11 @@ def _uses_definition(event: Unit, entity_type: str, key: tuple[str, ...]) -> boo
 
 
 def _reverse(unit: Unit, index: _Index) -> list[Unit]:
-    """What the source loses, staying behind, when ``unit`` is undone there.
+    """Return source units that would lose something if ``unit`` is reverted.
 
-    Undoing an addition deletes the row, and the database takes with it what
-    hangs off it (``ondelete=CASCADE`` / ``SET NULL``); undoing a changed
-    definition takes back the option or type a remaining value may use. Each
-    such row moves too, so nothing disappears from both branches.
+    That is a row deleted by cascade, a definition or option its values use, a
+    successor link, an override, or a variable its values name. A move carries these
+    units too, so undoing ``unit`` on the source loses nothing from both branches.
     """
     item = unit.item
     key = _key_of(unit)
@@ -696,12 +677,12 @@ def _field_writes(
     sides: Sides,
     outcome: UnitOutcome,
 ) -> list[str]:
-    """The keys still to write, each checked against what the target did itself.
+    """Filter ``keys`` to fields to write on target, recording conflicts if target diverged.
 
-    A key the target already holds at the source's value is left out. One the
-    target moved off the base itself is refused: the base is read from the
-    base snapshot, not from the diff's ``before`` (which strips ordering and
-    child collections), so the comparison is like for like.
+    Skips keys where target already equals source, and records a conflict when
+    target differs from the base. Read the base from the snapshot, not from the diff
+    entry's ``before``: that omits ``owner_id`` and redacts photo fingerprints, so an
+    unchanged target would look changed.
     """
     assert unit.item is not None and unit.base is not None
     write: list[str] = []

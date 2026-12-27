@@ -1,9 +1,9 @@
-"""Folder settings of the docs catalog (F24, GH #308): rows keyed by a path prefix.
+"""Folder visibility settings for the docs catalog, keyed by path prefix.
 
-Folders are implicit (the prefixes of note paths), so a folder's visibility is a
-row of its own, :class:`DocFolderSetting`, looked up by ``path_key``. The
-effective rule a note gets from it is computed in ``docs_access``; this module
-only keeps the rows in step with folder-wide moves and deletes.
+Folders are implicit prefixes of note paths, so visibility overrides live in
+:class:`DocFolderSetting` keyed by ``path_key``. Effective note access is
+computed in ``docs_access``; this module keeps folder rows aligned with moves
+and deletes.
 """
 
 from __future__ import annotations
@@ -102,16 +102,11 @@ async def carry_folder_settings(
     user: User,
     moving_ids: Iterable[uuid.UUID],
 ) -> None:
-    """Copy the settings at and under ``source`` to the same places under ``target``.
+    """Copy folder settings from ``source`` to ``target`` after notes have moved.
 
-    Runs after the moved notes have their new paths. A setting is carried only
-    to a folder that holds nothing but moved notes: a folder that already has a
-    setting, or already holds notes that were not moved, keeps its own rule —
-    a carried setting would otherwise change the access of notes the move
-    never touched. The moved notes that do not get their old rule back this
-    way are pinned by :func:`pin_sharing` (``docs_service.move``). The source
-    rows are left for :func:`drop_orphan_folder_settings`, which removes them
-    only once no note lives under them any more.
+    Skips target folders with existing settings or unmoved notes so bystander
+    access never changes. Uncarried notes are pinned by :func:`pin_sharing`;
+    empty source folders are removed by :func:`drop_orphan_folder_settings`.
     """
     settings = list(
         await session.scalars(
@@ -278,7 +273,7 @@ async def drop_orphan_folder_settings(
     *,
     under: str | None = None,
 ) -> None:
-    """Delete the settings that no note lives under any more.
+    """Delete folder settings that no longer contain any notes.
 
     Every delete or move of notes calls this with the paths they left: all of
     their ancestor folders are checked, and everything at and under ``under``.

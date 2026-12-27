@@ -69,15 +69,11 @@ _DEFAULT_JSON_PATH_DISCOVERY = "dynamic"
 
 
 class _NoRedirectPoolManager(PoolManager):
-    """A urllib3 pool manager that returns a 3xx instead of following it.
+    """urllib3 pool manager that returns 3xx responses instead of following them.
 
-    clickhouse-connect sends every request through ``PoolManager.request``
-    without a ``redirect`` argument, and urllib3's ``PoolManager.urlopen``
-    follows a redirect by default, to whatever host the ``Location`` header
-    names, resolved afresh. A vetted public "ClickHouse" answering
-    ``307 Location: http://<internal host>/`` would then be followed to an
-    address nobody vetted. Returned instead, the 3xx is an error the driver
-    raises like any other non-2xx answer.
+    ``clickhouse-connect`` leaves redirects enabled by default, which would
+    follow a ``Location`` header to an unvetted host. Returning 3xx lets the
+    driver raise it as an HTTP error.
     """
 
     # urllib3 narrows this signature against its own base class the same way.
@@ -186,17 +182,11 @@ class ClickHouseAdapter(DialectSqlAdapter):
         return LiteralBinder(self._quote_string)
 
     def get_columns(self, base_query: str) -> list[ColumnInfo]:
-        """The base query's columns, from ``DESCRIBE`` — the query itself never runs.
+        """Introspect columns with ``DESCRIBE TABLE`` so the query does not scan shards.
 
-        ``SELECT * ... LIMIT 0`` used to answer this, and on a Distributed table
-        that is not free: every shard still starts reading. Measured on a
-        production cluster: 290k rows and 500 MiB per call, 6-11 s on average and
-        up to 46 s, against 7 ms for ``DESCRIBE`` on the same query. Every scan
-        and every scheduled tick introspects first, so that was pure latency.
-
-        ``DESCRIBE`` needs the same grants (it analyzes the subquery, which checks
-        SELECT on what it reads) and is allowed under ``readonly=1``. A server
-        that refuses it anyway falls back to the old query, once per call.
+        Avoids Distributed-table shard reads that ``SELECT * ... LIMIT 0``
+        triggers. Falls back to ``LIMIT 0`` on ``DatabaseError`` if a server
+        refuses ``DESCRIBE``.
         """
         try:
             described = self._describe_columns(base_query)
@@ -213,13 +203,10 @@ class ClickHouseAdapter(DialectSqlAdapter):
         return self._remember_columns(base_query, columns)
 
     def _describe_columns(self, base_query: str) -> list[tuple[str, str]]:
-        """``(name, type)`` per column of ``base_query``, via ``DESCRIBE TABLE``.
+        """Return ``(name, type)`` pairs from ``DESCRIBE TABLE``.
 
-        The type string goes through clickhouse-connect's own parser so it reads
-        exactly as the ``LIMIT 0`` path's ``type_info.name`` did: the server
-        prints ``JSON(max_dynamic_paths=128)`` and ``Tuple(a String)``, the
-        library ``JSON(max_dynamic_paths = 128)`` and ``Tuple(`a` String)``, and
-        type-directed code downstream must not see the difference.
+        Normalizes server type strings through ``clickhouse-connect`` so spacing
+        and quoting match the ``LIMIT 0`` path's ``type_info.name``.
         """
         _, rows = self._run(f"DESCRIBE TABLE ({base_query})")
         return [(str(row[0]), _normalized_type_name(str(row[1]))) for row in rows]
@@ -259,16 +246,12 @@ class ClickHouseAdapter(DialectSqlAdapter):
 
     @override
     def json_string_source(self, base_query: str, columns: list[str]) -> str:
-        """Parse String columns as ``JSON`` in a wrapper over ``base_query``.
+        """Parse String columns as ``JSON`` via ``SELECT * REPLACE``.
 
-        ``SELECT * REPLACE`` keeps every other column, and its position, as it
-        was. The text is cast only when ``isValidJSON`` and ``JSONType`` agree
-        it is a JSON object: a cast of anything else (malformed text, a bare
-        scalar, an array, NULL) raises, so such a row reads as ``{}`` instead —
-        no paths, which the scan counts as a row missing every key. The cast is
-        one parse per row read; every statement already bounds the rows it
-        reads (sample LIMITs, the scan window), so the cost scales with those
-        and not with the table.
+        Casts only text that ``isValidJSON`` and ``JSONType`` confirm is an object,
+        because casting anything else raises and fails the statement. Invalid JSON,
+        scalars, arrays and NULL read as ``{}``: the cast target is plain ``JSON``,
+        not ``Nullable(JSON)``.
         """
         replacements: list[str] = []
         for column in columns:
@@ -304,26 +287,11 @@ class ClickHouseAdapter(DialectSqlAdapter):
         sample_row_limit: int = 1000,
         include_objects: bool = False,
     ) -> dict[str, dict[str, list[object]]]:
-        """Discover JSON paths independently from visible preview rows.
+        """Discover JSON leaf paths and sample values over a bounded row sample.
 
-        The enumeration function is chosen by the connection's json_path_discovery
-        mode: "dynamic" (JSONDynamicPaths, default) surfaces only the important
-        typed subcolumn paths and is much faster on wide JSON columns; "all"
-        (JSONAllPaths) lists every path including shared-data ones. It runs across
-        the source query so the UI sees path candidates even when they do not
-        appear in the small preview sample. The scan's own shape column is built by
-        ``_json_paths_expression``, which picks its function from the column's nested
-        family and is unaffected by this setting.
-
-        Only ``JSON`` columns are enumerated. ``json_columns`` is filled by a split
-        that also counts ``Map`` and ``Tuple`` as nested, and for those this returns
-        an empty mapping — no query, no error. Both discovery functions reject them
-        outright, and even with an enumerator the sample query below could not read a
-        Map leaf: ``_json_subcolumn`` compiles a path to ``tupleElement``-style
-        member access, which ClickHouse refuses on a Map. A Map/Tuple column still
-        reaches the scan with its shape intact via ``_json_paths_expression``; what it
-        has no route to is a *selectable value path*, so offering the user none is the
-        honest answer rather than a half-open capability.
+        Uses ``JSONDynamicPaths`` or ``JSONAllPaths`` per ``json_path_discovery``.
+        Returns ``{}`` for ``Map`` and ``Tuple`` columns because both functions
+        reject them and ``_json_subcolumn`` cannot address Map keys.
         """
         if not json_columns or path_limit <= 0 or sample_limit <= 0 or sample_row_limit <= 0:
             return {column: {} for column in json_columns}
@@ -478,25 +446,11 @@ class ClickHouseAdapter(DialectSqlAdapter):
         return f"`{name}`"
 
     def _bucket_expression(self, time_column: str, interval_code: str) -> str:
-        """Translate an interval code into ClickHouse bucket SQL.
+        """Translate an interval code into ClickHouse UTC bucket SQL.
 
-        Must agree with ``tripl.core.bucketing.floor_to_bucket``.
-
-        The explicit ``'UTC'`` argument is load-bearing: without it
-        ``toStartOfInterval`` buckets in the *column's* timezone, so a DateTime
-        column declared in, say, ``Asia/Tokyo`` lands rows in the wrong day
-        (verified on ClickHouse 26.6 — a Tokyo 05:30 row buckets to the Tokyo day,
-        not the UTC one).
-
-        The week form needs a word, because the obvious reading is wrong.
-        ClickHouse's ``toStartOfInterval(col, INTERVAL 1 WEEK)`` does *not* bin off
-        the epoch Thursday — it is already Monday-aligned and anchored at
-        1970-01-05, i.e. it agrees with :data:`~tripl.core.bucketing.WEEK_ORIGIN`.
-        ``toMonday`` is used anyway for a different reason: ``toStartOfInterval``
-        with a WEEK interval returns a **Date**, not a DateTime, so a 1w bucket
-        would come back from clickhouse-connect as ``datetime.date`` while every
-        other interval yields ``datetime.datetime``. ``toDateTime(toMonday(...))``
-        keeps the bucket column a DateTime across all five intervals.
+        Must match ``tripl.core.bucketing.floor_to_bucket``. Explicit ``'UTC'``
+        prevents column-timezone bucketing, and weeks use
+        ``toDateTime(toMonday(...))`` so 1w returns ``DateTime`` instead of ``Date``.
         """
         spec = get_interval(interval_code)
         col = f"`{self._validate_column(time_column)}`"
@@ -505,20 +459,10 @@ class ClickHouseAdapter(DialectSqlAdapter):
         return f"toStartOfInterval({col}, INTERVAL {spec.count} {spec.unit.value.upper()}, 'UTC')"
 
     def _nested_kind(self, column: str) -> ComplexKind:
-        """Which nested family a column belongs to: JSON document, Map or Tuple.
+        """Return the nested family (JSON, Map, or Tuple) for ``column``.
 
-        The regular/nested split that fills ``json_columns`` is
-        :func:`~tripl.core.warehouse_types.is_complex_type`, which puts all three
-        families in the nested bucket — and that predicate is recomputed independently
-        in eight modules across ``core`` and ``worker``, so narrowing it at the split
-        is not an option. Narrowing it in the shared classifier is worse still:
-        BigQuery relies on ``struct`` staying nested to expand its declared RECORD
-        paths. The dialect knowledge has to live behind the adapter instead, which is
-        also where BigQuery put it (``BigQueryAdapter._complex_kind``).
-
-        Falls back to JSON when the column's type was never introspected. Every
-        statement that groups reads the types first (``_ensure_column_types``);
-        only path discovery can be asked without them.
+        ``is_complex_type`` classifies all three as nested, so dialect dispatch
+        lives here. Defaults to JSON when column types were not introspected.
         """
         type_name = self._column_types.get(column)
         if type_name is None:
@@ -533,49 +477,12 @@ class ClickHouseAdapter(DialectSqlAdapter):
         return kind
 
     def _json_paths_expression(self, column: str) -> str:
-        """Sorted ``Array(String)`` describing ONE row's nested-value shape.
+        """Return a sorted ``Array(String)`` of one row's nested keys or paths.
 
-        Named after :meth:`PostgresAdapter._json_paths_expression` on purpose: it
-        plays the same role — the single place a dialect renders "what shape does this
-        row's nested value have" for the scan's ``GROUP BY`` — and the analyzer
-        (``core/analyzers/cardinality.py``) counts each distinct array as one document
-        shape.
-
-        ``JSONAllPaths`` is not polymorphic over ClickHouse's three nested families.
-        Verified on ClickHouse 26.5.4.14: ``arraySort(JSONAllPaths(map('a','b')))``
-        and the same call on a ``Tuple`` both fail with ``Code: 43 ... requires
-        argument with type JSON ... (ILLEGAL_TYPE_OF_ARGUMENT)``. Emitting it
-        unconditionally is what made a single Map or Tuple column anywhere in the
-        source query kill every scan and every metrics collection for that config.
-
-        So, per family:
-
-        - ``JSON``  -> ``JSONAllPaths``: full nested leaf paths, a columnar metadata
-          read, and what this adapter has always emitted.
-        - ``Map``   -> the row's key set. ``mapKeys`` alone leaks the key type into
-          the result (verified: ``arraySort(mapKeys(map(2,'b',10,'a')))`` is
-          ``Array(UInt8)``), so the cast to String happens INSIDE ``arraySort`` and
-          the sort is therefore lexicographic: ``['10','2']``, not ``[2,10]``. That
-          is deliberate — every Python consumer of this cell (``cardinality.py``,
-          ``event_plan.py``, ``metric_rows.py``) re-imposes ``sorted(str(p) ...)``,
-          so sorting the raw keys first would produce a SQL-side order the analyzer
-          immediately contradicts. No engine error was observed with a non-String
-          element type; the cast is here so all three branches answer
-          ``Array(String)`` and the shape column's SQL type does not depend on which
-          nested family the user's column happens to be. Those columns sit side by
-          side as grouping keys in the GROUPING SETS statement built by
-          ``get_time_bucketed_breakdown_counts_multi``.
-        - ``Tuple`` -> ``tupleNames``, the declared field names (already
-          ``Array(String)``). A Tuple's shape cannot vary row to row, so this column
-          groups to a single constant — degenerate, but correct, and it keeps the
-          returned ``json_col_names`` list byte-identical to what the caller passed,
-          which the row-indexing contract in ``cardinality.py`` depends on.
-
-        Alternatives rejected: dropping the column silently deletes a user's field
-        from the event plan with no message, and demoting it to ``toString(col)``
-        would move the name into the regular bucket while the seven modules other than
-        ``cardinality.py`` that recompute the same predicate still classify it as
-        nested and hunt for path combinations that no longer exist.
+        ``JSONAllPaths`` fails on Map and Tuple, so Map uses ``mapKeys`` and Tuple
+        uses ``tupleNames``. Map keys are cast to String inside ``arraySort``: the
+        result stays ``Array(String)`` for any key type, and the order matches the
+        string sort the Python readers apply.
         """
         c = self._validate_column(column)
         kind = self._nested_kind(c)
@@ -597,14 +504,10 @@ class ClickHouseAdapter(DialectSqlAdapter):
         return f"ifNull(toString(`{self._validate_column(column)}`), '')"
 
     def _property_value_expression(self, column: str, path: str) -> str:
-        """One property (a JSON path of a nested column) as a Nullable(String).
+        """Extract a nested property path as ``Nullable(String)``.
 
-        NULL when the row does not carry the path, so a property behaves like a
-        nullable scalar column in breakdowns and contracts (F23, #306). Built on
-        ``_json_subcolumn`` — the same validated, backticked subcolumn
-        access the scan's ``json_value_paths`` use — for JSON and named Tuple
-        columns; a Map has keys rather than paths, so only a one-segment path
-        addresses it, and the key goes through ``_quote_string``.
+        Returns NULL when the path is absent. Uses ``_json_subcolumn`` for JSON
+        and Tuple columns; Map columns only support single-segment keys.
         """
         c = self._validate_column(column)
         if self._nested_kind(c) is ComplexKind.map:
@@ -631,41 +534,21 @@ class ClickHouseAdapter(DialectSqlAdapter):
         return classify_time(self._column_types.get(time_column, ""))
 
     def _time_literal(self, time_column: str, value: datetime) -> str:
-        """Render a datetime as an unambiguously-UTC ClickHouse timestamp.
+        """Render a datetime as a ``DateTime64(6, 'UTC')`` ClickHouse literal.
 
-        The old form here was ``value.strftime("%Y-%m-%d %H:%M:%S")``, which is
-        wrong twice over: ``strftime`` silently drops ``tzinfo`` (an aware
-        non-UTC datetime yields its *local* wall clock, not the UTC instant), and
-        the resulting offset-less literal is read by ClickHouse in the **column's**
-        timezone. Verified on ClickHouse 26.6: against a ``DateTime('Asia/Tokyo')``
-        column, ``col >= '2026-07-12 05:30:00'`` compares the literal as Tokyo
-        wall-clock and answers *true*, where the same instant expressed in UTC
-        answers *false*. That is a whole-window shift on any non-UTC column.
-
-        :func:`~tripl.core.bucketing.format_utc_literal` emits the instant with an
-        explicit ``+00:00``. ``parseDateTime64BestEffort`` is the function that
-        honors that offset (verified: ``...+03:00`` parses to 02:30Z, not 05:30Z)
-        and it returns ``DateTime64(6, 'UTC')`` — scale 6 so the microseconds the
-        contract preserves survive into the bound, and a pinned result timezone so
-        the comparison cannot be reinterpreted in the column's or server's zone.
+        Uses ``parseDateTime64BestEffort`` with an explicit ``+00:00`` offset
+        and pinned ``'UTC'`` result zone so non-UTC columns cannot reinterpret
+        the bound in their own timezone and microseconds are preserved.
         """
         del time_column
         return f"parseDateTime64BestEffort('{format_utc_literal(value)}', 6, 'UTC')"
 
     @override
     def _probe_contract_regex(self, pattern: str) -> None:
-        """Have ClickHouse compile the pattern with RE2, over no rows at all.
+        """Compile ``pattern`` in ClickHouse RE2 with a table-less query.
 
-        ``match()`` against a constant empty haystack still has to build the
-        regex, so a pattern RE2 rejects raises here — the same exception it would
-        otherwise raise from inside the contract statement, except that here it
-        costs one expectation instead of every contract in the scan. The
-        statement reads no table, so it is not a scan of anything.
-
-        The pattern goes through ``_quote_string`` exactly as the contract
-        statement does it, and that is load-bearing rather than tidy: this
-        adapter escapes a backslash on the way in, so quoting the probe any other
-        way would compile a DIFFERENT pattern from the one it authorizes.
+        Uses ``_quote_string`` (matching the contract SQL escaping) so the probe
+        compiles the exact pattern that the contract statement will send.
         """
         self._run(f"SELECT match('', {self._quote_string(pattern)})")
 

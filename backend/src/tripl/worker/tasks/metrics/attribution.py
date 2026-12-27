@@ -1,34 +1,13 @@
-"""Store "why did it change?" with every volume anomaly (F02, #255).
+"""Compute and upsert ``MetricAnomalyAttribution`` rows for volume anomalies.
 
-Runs in the metrics worker right after the anomaly passes have rewritten the
-evaluation window. For each ``project_total`` / ``event_type`` / ``event``
-anomaly of the scan in that window it splits the anomaly's delta (actual -
-expected) across every breakdown column the scope has series for
-(``tripl.core.analyzers.attribution``) and adds the release that crossed the
-activation gate shortly before, then upserts one ``MetricAnomalyAttribution``
-row per anomaly.
-
-Numbers are fixed at detection time on purpose: the alert this run queues, the
-AI explanation and the drilldown then all quote the same split. A replay
-re-scores its window, which replaces the anomaly rows (the old attributions go
-with them, ON DELETE CASCADE), and this pass recomputes them.
-
-The app-version column never enters the dimension ranking — its series describe
-rollout adoption, not a stable cohort, which is also why the anomaly detector
-leaves it alone — it only feeds the release context.
-
-The baseline a value's share is read from is ALWAYS the trailing
-``baseline_window_buckets`` buckets before the flagged one (the project's
-``ProjectAnomalySettings.baseline_window_buckets``, default 14) — whatever
-detector flagged the bucket and whatever expectation it used; only the scope's
-``expected_count`` comes from the detector. A value present in fewer than half
-of the column's baseline buckets has no stable share to compare against: it is
-left out of the named values and folds into ``Other``.
-
-Reads are batched: one breakdown query and one scope-total query per scope
-type over the union of the anomalies' windows, and the release activations are
-computed once per run (``core.analyzers.attribution.release_activations``) —
-never one query per anomaly.
+Runs right after anomaly detection for ``project_total``, ``event_type``, and
+``event`` anomalies in the evaluation window, splitting ``actual - expected``
+across breakdown columns and attaching recent release activations. Fixed at
+detection time so alerts, AI explanations, and drilldowns match; replays cascade
+old attributions and recompute. ``app_version_column`` feeds release context
+only (excluded from ranking). Shares use trailing ``baseline_window_buckets``
+(default 14); values present in under half of baseline buckets fold into
+``Other``. Reads are batched per scope type.
 """
 
 from __future__ import annotations
@@ -281,12 +260,11 @@ def _attribute_columns(
     totals: dict[datetime, float],
     baseline_from: datetime,
 ) -> list[ColumnContribution]:
-    """Split one anomaly's delta across every column of its scope.
+    """Split one anomaly's delta across every breakdown column of its scope.
 
-    The baseline is the trailing window ``[baseline_from, flagged bucket)`` —
-    the slice may reach further back for other anomalies of the run. Values
-    present in fewer than ``MIN_VALUE_PRESENCE`` of the column's baseline
-    buckets are not named; they fold into ``Other``.
+    Uses the trailing ``[baseline_from, flagged bucket)`` window even when the
+    loaded slice is wider. Values present in fewer than ``MIN_VALUE_PRESENCE``
+    of baseline buckets fold into ``Other``.
     """
     bucket = to_utc(anomaly.bucket)
     contributions: list[ColumnContribution | None] = []
@@ -337,12 +315,11 @@ def recompute_anomaly_attributions(
     evaluation_end: datetime,
     now: datetime | None = None,
 ) -> int:
-    """(Re)compute the attribution of every volume anomaly in the window.
+    """Recompute attributions for every volume anomaly in the window; returns rows written.
 
-    Returns how many attribution rows were written. Never commits. An anomaly
-    whose scope has no breakdown series (and no release context) gets no row,
-    and any row it had is removed, so the read side reports ``not_computed``
-    rather than a stale split.
+    Never commits. An anomaly with neither ranked columns nor release context loses any
+    stale row, so reads report ``not_computed``. With no breakdown column besides the app
+    version, every row in the window is removed and release context is not computed.
     """
     if not config.interval:
         return 0

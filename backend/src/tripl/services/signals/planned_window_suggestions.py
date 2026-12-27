@@ -1,17 +1,9 @@
-"""Recurring planned windows suggested from ``expected`` verdicts (F18 × F01, #271).
+"""Suggest recurring planned windows from repeated ``expected`` signal verdicts.
 
-When people keep answering signals on one series at the same hour of the same
-weekday with *expected* — a weekly newsletter, a Monday batch import — the
-move is a schedule, not news. This finds those runs and proposes the next few
-occurrences as planned events, so the next one is not raised either.
-
-A suggestion is a series (the verdict's ``scope_type`` / ``scope_ref``), a UTC
-weekday and hour, and :data:`NEXT_WINDOWS` one-hour windows starting at the
-next occurrences. It needs :data:`MIN_WEEKS` expected verdicts in distinct weeks
-within the last :data:`LOOKBACK`. It is dropped once a planned event (for the
-series or project-wide, in a compatible direction) covers the next
-occurrence, which is what accepting it does: the client creates the windows
-through the ordinary planned-event API.
+Finds plannable series with ``expected`` verdicts in at least :data:`MIN_WEEKS`
+distinct weeks within :data:`LOOKBACK` at the same UTC weekday and hour, and
+proposes the next :data:`NEXT_WINDOWS` one-hour windows. Drops any suggestion
+whose next occurrence is already covered by a compatible ``PlannedEvent``.
 """
 
 from __future__ import annotations

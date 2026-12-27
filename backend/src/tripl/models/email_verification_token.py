@@ -10,14 +10,11 @@ from tripl.models.base import Base, TimestampMixin, UUIDMixin
 
 
 class EmailVerificationToken(UUIDMixin, TimestampMixin, Base):
-    """Single-use, time-limited handle proving a user owns their email address (F20).
+    """Single-use, time-limited token proving email ownership.
 
-    Mirrors :class:`~tripl.models.password_reset_token.PasswordResetToken`: the
-    raw token is **never** stored, only its keyed HMAC-SHA256 digest
-    (``auth_utils.hash_session_token``), so a leaked column is useless without
-    ``SECRET_KEY``. ``used_at`` enforces single use; a user's other tokens go
-    with the ``ON DELETE CASCADE`` foreign key plus explicit deletes in
-    ``email_verification_service``.
+    Stores only the keyed HMAC-SHA256 digest (``auth_utils.hash_session_token``),
+    never the raw token. ``used_at`` enforces single use; rows cascade on user
+    delete and are cleared in ``email_verification_service``.
     """
 
     __tablename__ = "email_verification_tokens"

@@ -1,15 +1,10 @@
-"""The arithmetic of the lifecycle watch (#258) — pure, no database.
+"""Pure lifecycle watch arithmetic, with no database access.
 
-Shared by the daily sweep (``worker.tasks.lifecycle``, sync) and the API reads
-(``services.events.lifecycle_service``, async), so "received volume in the last 24
-hours" means the same thing on both sides.
-
-A window counts every bucket that OVERLAPS it, not only the buckets that start
-inside it. ``event_metrics.bucket`` is the bucket's START, and a daily scan's
-newest bucket starts at midnight: measured by start alone, "the last 24 hours"
-at 06:00 would miss yesterday's bucket entirely and a daily event would flap
-between flagged and resolved from one run to the next. The bucket width comes
-from the scan config's interval; a scan without one is treated as hourly.
+Shared by ``worker.tasks.lifecycle``, ``lifecycle_service``, and
+``duplicate_service``. A window counts every overlapping bucket because
+``event_metrics.bucket`` stores bucket start times: filtering by start alone
+misses daily buckets started before the window and causes findings to flap.
+Bucket width comes from the scan interval, defaulting to one hour.
 """
 
 from __future__ import annotations
@@ -50,12 +45,11 @@ def window_volume(
     window: timedelta,
     since: dict[uuid.UUID, datetime] | None = None,
 ) -> dict[uuid.UUID, int]:
-    """Sum ``count`` per event over the buckets overlapping ``(now - window, now]``.
+    """Sum ``count`` per event for buckets overlapping ``(now - window, now]``.
 
     ``rows`` are ``(event_id, bucket_start, count, scan_interval)``. ``since``
-    narrows the window per event: a bucket that ENDED at or before
-    ``since[event_id]`` is left out — the sunset watch passes each event's
-    ``sunset_at``, so traffic from before the sunset never counts against it.
+    excludes buckets ending at or before ``since[event_id]``, so pre-sunset
+    traffic does not count against a deprecated event.
     """
     now_utc = to_utc(now)
     window_start = now_utc - window
@@ -80,17 +74,11 @@ def prorated_window_volume(
     now: datetime,
     window: timedelta,
 ) -> dict[uuid.UUID, float]:
-    """Volume per event inside ``(now - window, now]``, each bucket prorated.
+    """Sum volume per event inside ``(now - window, now]``, prorating the oldest bucket.
 
-    Unlike :func:`window_volume` (which counts a bucket whole as soon as it
-    overlaps the window — right for "did anything arrive"), an average must not
-    inflate: a bucket contributes ``count`` times the fraction of its span that
-    lies inside the window. A daily bucket that started 7.5 days ago counts
-    half; a weekly bucket straddling the window edge counts its overlapping
-    share. Only the window's OLD edge prorates: a bucket still in progress
-    (ending after ``now``) holds only what arrived so far, so it counts whole —
-    clipping it at ``now`` would shave real traffic off the average. A bucket
-    that starts after ``now`` is left out.
+    Only the share of a bucket's span after the window start counts, because the whole
+    bucket would inflate the average. A bucket in progress is not prorated at ``now``:
+    it holds only arrived traffic. A bucket that starts after ``now`` is left out.
     """
     now_utc = to_utc(now)
     window_start = now_utc - window
@@ -118,14 +106,10 @@ def daily_average(total: float, window: timedelta = ADOPTION_WINDOW) -> float:
 
 
 def adoption_ratio(old_daily: float, new_daily: float) -> float | None:
-    """How many times the old event's volume the successor now receives.
+    """Return ``new_daily / old_daily`` rounded to two decimals.
 
-    ``new_daily / old_daily`` — 1240/day -> 3800/day reads as ``3.06``: the
-    successor gets about three times what the old event still gets. Above 1 the
-    successor has overtaken the old event; the old event going silent sends it
-    up without bound. ``None`` when the old event received nothing in the
-    window (the ratio is undefined; the migration is done, or never had data).
-    Rounded to two decimals.
+    Values above 1 mean the successor exceeds the old event's volume. Returns
+    ``None`` when ``old_daily <= 0`` because the ratio is undefined.
     """
     if old_daily <= 0:
         return None

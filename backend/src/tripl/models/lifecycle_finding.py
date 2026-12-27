@@ -20,22 +20,11 @@ class LifecycleFindingKind(enum.StrEnum):
 
 
 class LifecycleFinding(UUIDMixin, Base):
-    """One lifecycle problem the daily sunset watch found on a main-branch event (#258).
+    """Main-branch sunset-watch finding keyed by ``(event_id, kind)``.
 
-    Written only by ``worker.tasks.lifecycle.check_lifecycle_findings``. One row
-    per (event, kind): each run upserts the open ones (``last_seen_at`` and the
-    volume move, ``first_seen_at`` stays), sets ``resolved_at`` on the ones whose
-    condition cleared, and clears it again — with a fresh ``first_seen_at`` — when
-    a resolved condition comes back.
-
-    Both kinds hang on the DEPRECATED event, because that is the page and the
-    catalog row where the migration is being run. ``related_event_id`` is the
-    successor for ``successor_silent`` (NULL for ``sunset_overdue``), so the
-    successor's own page can list the finding too.
-
-    ``kind`` is a checked string rather than a native enum: the set is closed but
-    a new Postgres enum type would buy nothing a CHECK does not, and costs an
-    autocommit block on every future value.
+    Maintained by ``worker.tasks.lifecycle.check_lifecycle_findings`` on the
+    deprecated event; ``related_event_id`` points to the successor for
+    ``successor_silent``. ``kind`` uses a CHECK constraint instead of a PG enum.
     """
 
     __tablename__ = "lifecycle_findings"
@@ -57,6 +46,8 @@ class LifecycleFinding(UUIDMixin, Base):
     )
     first_seen_at: Mapped[datetime]
     last_seen_at: Mapped[datetime]
+    #: NULL while the finding is open. If a resolved condition returns, the same row is
+    #: reopened with a new ``first_seen_at``.
     resolved_at: Mapped[datetime | None] = mapped_column(nullable=True)
     #: ``sunset_overdue``: the deprecated event's volume over the last 24 hours.
     volume_24h: Mapped[int | None] = mapped_column(BigInteger, nullable=True)

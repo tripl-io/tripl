@@ -1,29 +1,13 @@
-"""The second phase of a demo build: the history the demo opened without.
+"""Second phase of demo provisioning: backfill older history after ``ready``.
 
-A demo is promoted to ``ready`` with the last two days of its history replayed
-and scored (``demo_status.FIRST_BUILD_HISTORY``), which takes seconds; the rest
-of ``DEMO_HISTORY_DAYS`` is replayed afterwards by ``fill_demo_history`` on the
-worker, while the visitor is already looking around. The project says so in
-``demo_history_status`` (``filling`` → ``complete``, or ``failed``) and the API
-reports the fill's progress from its replay jobs. The fill's scoring pass files
-the alerts two days of baseline could not (the volume incidents); they are
-queued once the fill is done.
-
-The fill runs on the build's clock (``demo_seeded_at``), so its windows meet
-the first build's exactly. It stops quietly when the demo goes away under it —
-deleted, or reset (a reset is a new project id with a fill of its own).
-
-On the worker a fill runs in slices of :data:`FILL_SLICE`: when a slice is
-spent, the task queues the rest behind whatever waits and returns. A fill takes
-minutes and every visitor's demo starts one, so a fill holding its slot to the
-end would keep the next visitor's build — and every scan — waiting for it.
-
-One fill of a project runs at a time: a slice holds the project's fill lock
-(:func:`fill_lock_key`), and a task that finds it taken leaves the fill to its
-holder. Any error marks the fill ``failed``; a worker that dies outright leaves
-it ``filling``, and the stall sweep (``check_metrics_due``) re-queues it, or
-fails it after :data:`tripl.services.demo.demo_status.HISTORY_FILL_MAX_REQUEUES`
-tries (:func:`tripl.services.demo.demo_status.stalled_fill_action`).
+A new demo opens ``ready`` with the latest two days of history; ``fill_demo_history``
+replays the remaining ``DEMO_HISTORY_DAYS`` on the build's ``demo_seeded_at``
+clock, queues volume alerts, and updates ``demo_history_status`` (``filling``
+to ``complete`` or ``failed``). A task works for :data:`FILL_SLICE`, then queues
+the rest, so a fill does not block other builds and scans. A per-project
+advisory lock (:func:`fill_lock_key`) keeps two tasks from filling the same
+project at once. ``check_metrics_due`` re-queues a stalled fill and marks it
+``failed`` after ``demo_status.HISTORY_FILL_MAX_REQUEUES`` tries.
 """
 
 from __future__ import annotations
@@ -147,22 +131,11 @@ async def enqueue_demo_history_fill(
 async def finish_demo_history(
     session: AsyncSession, project_id: uuid.UUID, *, budget: timedelta | None = None
 ) -> str:
-    """Fill a ready demo's history.
+    """Backfill a ready demo's remaining history under its per-project fill lock.
 
-    Returns ``complete``, ``continued``, ``failed``, ``busy`` or ``skipped``.
-    ``skipped`` when there is nothing to fill: the project is gone, is not a
-    ready demo, or is not ``filling`` (a re-claimed job after the fill ended).
-    ``busy`` when another task of the project's fill holds its lock: that one
-    goes on. A re-claimed job while it is still ``filling`` resumes it: the
-    replay windows a completed job already covers are not replayed again.
-
-    With a ``budget`` (the worker passes :data:`FILL_SLICE`), the first replay
-    job to end past it queues the rest of the fill as a task of its own and
-    the call returns ``continued``; a failed enqueue leaves this call
-    to finish the fill itself.
-
-    Any error marks the fill ``failed`` (unless the demo went away meanwhile),
-    wherever it is raised: a demo is never left ``filling`` by an exception.
+    Returns ``complete``, ``continued``, ``failed``, ``busy``, or ``skipped``.
+    Resumes past completed windows, yields past ``budget`` by queueing another
+    slice, and marks ``failed`` on errors unless the demo was deleted or reset.
     """
     if not demo_status.is_filling(await session.get(Project, project_id)):
         return "skipped"

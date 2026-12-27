@@ -30,20 +30,13 @@ class ProjectAnomalySettingsUpdate(AnomalySettingsDraft):
     # anything current, and the latest-scan horizon (max(window, 3 x interval))
     # already covers long scan intervals.
     recent_signal_window_hours: int | None = Field(None, ge=1, le=720)
-    # Wall-clock allowance for the warehouse to finish delivering a bucket
-    # before its value is scored. 0 scores every collected
-    # bucket immediately; capped at 24h because the allowance is also the
-    # detection latency it buys, and the trailing re-eval window that re-scores
-    # the held-back buckets is 30 buckets wide.
-    #
-    # The two fields above ALSO constrain each other — see
-    # ``settling_window_conflict``. That rule cannot be a field constraint here:
-    # this is a partial patch, so a body carrying only one of the pair is blind
-    # to half of the collision. It is enforced on the merged settings in
-    # ``project_anomaly_settings_service.update_project_anomaly_settings``.
+    # Wall-clock wait before scoring a bucket; 0 scores it immediately. Capped at
+    # 24h because the wait also delays detection by as much. It must stay below
+    # ``recent_signal_window_hours``: ``project_anomaly_settings_service`` checks
+    # that on the merged settings, because a patch may carry only one of the two.
     anomaly_ingestion_settling_minutes: int | None = Field(None, ge=0, le=1440)
-    # A country's public holidays as planned events (F18): an ISO 3166-1
-    # alpha-2 code from GET .../holiday-countries, or null to turn it off.
+    # ISO 3166-1 alpha-2 country code from ``GET .../holiday-countries``, or
+    # ``None`` to disable public holiday planned events.
     holiday_country: str | None = Field(None, min_length=2, max_length=2)
 
     @field_validator("holiday_country")
@@ -62,31 +55,13 @@ def settling_window_conflict(
     settling_minutes: int,
     recent_window_hours: int,
 ) -> str | None:
-    """Reject a settling allowance that reaches the open-signal window.
+    """Return an error when ``settling_minutes`` reaches ``recent_window_hours``.
 
-    A bucket is withheld from SCORING for ``anomaly_ingestion_settling_minutes``
-    and then counts as an open signal for ``recent_signal_window_hours``. Once
-    the allowance reaches the window, the newest anomaly the detector may emit is
-    born older than the window on every grid the window governs (any interval
-    with ``3 x interval <= window``, where the freshness floor in
-    ``services.signals.monitoring_utils._freshness_horizon`` does not bind), so the
-    Anomalies page, the sidebar badge and the Overview stat all read zero — while
-    alerting, which classifies against the settled head, keeps delivering. That
-    silent disagreement is the thing being refused.
-
-    REFUSED, not clamped: both numbers are operator-set, so clamping would
-    silently rewrite whichever one was touched last and make the stored result
-    depend on edit order. A 422 names both values and lets the operator pick.
-
-    Deliberately interval-independent, and therefore slightly over-strict: a
-    project whose scans are all daily has a freshness horizon of 72h and would
-    survive a 24h allowance under a 24h window. Consulting the scan intervals
-    would make the settings valid or invalid depending on scan rows that can
-    change afterwards, with no re-validation hook — a stable rule that reads only
-    the two settings is worth the occasional false refusal, and "score a day late
-    but call a signal stale after a day" is incoherent on its own terms.
-
-    Returns the operator-facing message, or ``None`` when the pair is coherent.
+    The newest scored anomaly would already be outside the open-signal window, so
+    the Anomalies page reads zero while alerts still fire. Refused, not clamped:
+    clamping would rewrite an operator's value. Ignores scan intervals even though
+    this refuses some harmless daily-scan setups: a later scan edit could otherwise
+    invalidate stored settings that nothing re-checks.
     """
     window_minutes = recent_window_hours * 60
     if settling_minutes < window_minutes:

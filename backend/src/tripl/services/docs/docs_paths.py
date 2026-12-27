@@ -1,15 +1,9 @@
-"""Docs catalog path rules and limits (F22, GH #299).
+"""Docs catalog path normalization and size/count limits.
 
-A note's path is also its file name on export, so the rules are the ones that
-keep an export unpackable anywhere: relative, normalised, no traversal, no
-characters a common filesystem refuses, and unique per scope without regard to
-case (macOS and Windows would otherwise merge two notes into one file).
-
-Folders are implicit — they are path prefixes — so a folder "path" here is a
-prefix normalised the same way, minus the ``.md`` rule.
-
-The limits are echoed by ``GET /docs`` (``limits``) and in
-``website/docs/use/docs-catalog.md``; change them together.
+Paths double as exported filenames, so they must be relative, normalized, free
+of traversal or unsafe characters, and unique case-insensitively per scope.
+Folders are implicit path prefixes without the ``.md`` suffix. Keep limits in
+sync with ``GET /docs`` and ``website/docs/use/docs-catalog.md``.
 """
 
 from __future__ import annotations

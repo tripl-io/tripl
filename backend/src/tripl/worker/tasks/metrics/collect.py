@@ -19,17 +19,15 @@ from tripl.models.plan_branch import BranchKind, PlanBranch
 
 logger = logging.getLogger(__name__)
 
-# The statuses first data promotes to ``live``. Ordered by lifecycle rank.
+# The statuses first data promotes to ``live``, by lifecycle rank. Keep ``draft`` and
+# ``in_review`` out: ``in_review`` is the scan's review queue, and a draft seen in
+# data must be shown to a person, not skipped past review.
 AUTO_LIVE_FROM: tuple[EventStatus, ...] = (EventStatus.ready_for_dev, EventStatus.implemented)
 
-# PostgreSQL/psycopg caps a single statement at 65535 bind parameters, so the
-# batched statements below have to stay under that ceiling. We keep the same
-# margin ``metric_rows`` keeps. The last_seen_at/first_seen_at UPDATE is the
-# widest of them: it spends five parameters per event — key and value of each
-# of the two CASEs, and the IN-list entry. Each CASE is rendered more than once
-# (SET and WHERE) but costs nothing extra: the compiler emits one named bind per
-# branch and psycopg collapses the repeated placeholders onto the same
-# server-side parameter.
+# Stay below PostgreSQL/psycopg's 65535 bind parameters per statement. The sighting
+# UPDATE spends 5 per event (two CASE key/value pairs plus the IN entry). Repeated
+# CASE rendering shares the same named binds. ``core.bulk_rows.MAX_BIND_PARAMS`` is
+# lower because it also respects SQLite's 32766 limit.
 _MAX_BIND_PARAMS = 60000
 _MAX_EVENTS_PER_BUMP = _MAX_BIND_PARAMS // 5
 
@@ -39,39 +37,11 @@ def _bump_event_last_seen(
     *,
     event_agg: dict[tuple[uuid.UUID, uuid.UUID, datetime], int],
 ) -> None:
-    """Project the collected buckets into Event.last_seen_at / first_seen_at.
+    """Update ``Event.last_seen_at`` / ``first_seen_at`` and run auto-live promotion.
 
-    Monotonic both ways: ``last_seen_at`` only moves forward and
-    ``first_seen_at`` (#258) only moves back, so a historical replay of an older
-    window can neither rewind a freshly-collected last_seen_at nor push the
-    first sighting later than the data says.
-
-    AUTO-LIVE: MAIN-branch events with status 'ready_for_dev' or 'implemented'
-    that receive fresh data AND carry a non-empty value for every required field
-    of their event type are promoted to 'live'. The transition is a DATA FACT
-    (#258): it bypasses the plan-branch review rules, applies to main only, and
-    writes an EventChange (user_id=None, source='scan', read as ``SCAN_AUTHOR_LABEL``) that the
-    history and the activity rail show. An event covered by an implementation
-    ticket also gets a ticket comment, published after the commit. The status
-    check makes this naturally idempotent — already-live events are never
-    re-transitioned. An event missing a required value stays where it is until
-    the plan is filled in; the next collection that sees it promotes it.
-
-    ``ready_for_dev`` joined ``implemented``: on production the
-    handoff goes analyst → developer → data, and nobody flips the row to
-    "implemented" by hand before the first rows land, so the tracker read
-    "0 implemented" for a feature whose events had been firing for weeks.
-    Drafts and events in review stay put — ``in_review`` is the scan's own
-    review queue, and a draft reaching the warehouse is news to surface, not a
-    status to skip past.
-
-    Every write here is batched. ``process_chunk`` calls this
-    once per replay chunk, so a per-event round trip multiplied out to
-    chunks x catalog statements on the sync worker engine, which has no
-    pipelining. One chunk now costs one UPDATE (both sighting columns), one
-    SELECT for the waiting events and — only when some are waiting — one SELECT
-    for the required-fields check, one SELECT for covering tickets and at most
-    one UPDATE per distinct promoted-from status.
+    ``last_seen_at`` only moves forward and ``first_seen_at`` only back, so replays
+    are safe. Main-branch events in ``AUTO_LIVE_FROM`` with a non-blank value for every
+    required field become ``live``. Runs once per replay chunk, so keep all SQL batched.
     """
     if not event_agg:
         return
@@ -89,18 +59,10 @@ def _bump_event_last_seen(
             earliest_by_event[event_id] = bucket
 
     for batch in chunked(list(latest_by_event.items()), _MAX_EVENTS_PER_BUMP):
-        # The CASEs resolve to each row's OWN buckets, so the monotonic guards
-        # stay per row exactly as the per-event form had them. The IN list is
-        # load-bearing rather than redundant: without it a row outside the
-        # batch would see NULL CASEs, and ``last_seen_at IS NULL`` would then
-        # match it and write that NULL back over the whole table.
-        #
-        # ``first_seen_at`` (#258) rides the SAME statement rather than a
-        # second UPDATE, so one chunk still costs one events UPDATE per batch;
-        # each column keeps its stored value unless its own guard passes.
-        #
-        # synchronize_session=False: the writer doesn't re-read Event in the
-        # same session, so the identity map needs no sync.
+        # The IN list is required: without it, rows outside the batch get NULL
+        # CASE results and match IS NULL. Update both sighting columns in one
+        # statement, each guarded independently. synchronize_session=False skips
+        # identity-map sync because Event is not re-read in this session.
         batch_ids = [event_id for event_id, _bucket in batch]
         latest_case = case(dict(batch), value=Event.id)
         earliest_case = case(
@@ -111,10 +73,8 @@ def _bump_event_last_seen(
         session.execute(
             update(Event)
             .where(Event.id.in_(batch_ids), moves_last | moves_first)
-            # updated_at pinned to itself: TimestampMixin's onupdate would
-            # otherwise stamp now() on every bump, and this bookkeeping write
-            # is not a plan edit — the activity rail orders events by
-            # updated_at and re-announced every live event each tick.
+            # Pin updated_at to itself so TimestampMixin.onupdate does not make
+            # the activity rail re-announce every live event on each tick.
             .values(
                 last_seen_at=case((moves_last, latest_case), else_=Event.last_seen_at),
                 first_seen_at=case((moves_first, earliest_case), else_=Event.first_seen_at),
@@ -127,12 +87,10 @@ def _bump_event_last_seen(
 
 
 def _events_missing_required_values(session: Session, event_ids: list[uuid.UUID]) -> set[uuid.UUID]:
-    """The events among ``event_ids`` that lack a value for a required field.
+    """Return ``event_ids`` lacking a non-blank value for any required field.
 
-    "Required fields present" (#258) = every ``FieldDefinition`` with
-    ``is_required`` on the event's type has an ``EventFieldValue`` on the event
-    whose value is not blank. A missing row and a whitespace-only value both
-    count as absent. One SELECT per batch.
+    Both missing ``EventFieldValue`` rows and whitespace-only values count as
+    absent. Runs one SELECT per batch.
     """
     missing: set[uuid.UUID] = set()
     for batch_ids in chunked(event_ids, _MAX_EVENTS_PER_BUMP):
@@ -215,16 +173,10 @@ def _promote_seen_events(
         )
 
     for previous, promoted_ids in by_previous.items():
-        # Grouped by the previous status rather than swept with a single
-        # ``status.in_(AUTO_LIVE_FROM)``: that keeps the per-row
-        # ``status == previous_status`` guard the per-event form had, so a
-        # concurrent ready_for_dev → implemented move still cannot be promoted
-        # under a stale ``old_value``.
-        #
-        # ``updated_at`` pinned, like the bumps above: the transition reaches
-        # the activity rail through its EventChange row, attributed to the scan
-        # (``activity_service._auto_transition_items``), not as an anonymous
-        # "Event implemented" re-announcement of the row.
+        # Update per previous status so ``Event.status == previous`` prevents
+        # promoting a row whose status changed concurrently under a stale
+        # ``old_value``. Pin ``updated_at`` so the activity rail shows the scan
+        # EventChange row rather than an anonymous row update.
         for batch_ids in chunked(promoted_ids, _MAX_EVENTS_PER_BUMP):
             session.execute(
                 update(Event)
@@ -245,12 +197,9 @@ def _queue_seen_in_data_comments(
 ) -> None:
     """Queue one "seen in data" comment per implementation ticket covering a promotion.
 
-    Only tickets the tracker has answered (``external_key`` set) can take a
-    comment. ``ImplementationTicket.event_ids`` is a JSON list, so the match is
-    made here over the promoted projects' tickets — promotions are rare, and a
-    project holds one ticket per merged branch. The job row is part of this
-    transaction: a comment about a transition that rolled back would be a lie on
-    someone else's tracker.
+    Matches only tickets with ``external_key`` set (matched in Python because
+    ``ImplementationTicket.event_ids`` is JSON). Enqueues in this transaction so
+    a rolled-back promotion never posts to an external tracker.
     """
     tickets = session.execute(
         select(ImplementationTicket.id, ImplementationTicket.event_ids).where(

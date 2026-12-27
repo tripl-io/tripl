@@ -70,19 +70,11 @@ async def drop_pending_invitations(
     email: str | None = None,
     above_role: OrganizationRole | None = None,
 ) -> int:
-    """Delete unused invitations into ``organization_id`` that a member's access backs.
+    """Delete unused invitations backed by a removed or demoted member without committing.
 
-    An invitation link outlives the inviter's standing: it is returned to the
-    inviter in the response body and stays redeemable for its whole TTL. So a
-    member who is removed, or demoted, could otherwise come back through a link
-    they minted earlier.
-
-    * ``invited_by_user_id`` — the invitations this member sent;
-    * ``email`` — also those addressed to this member (a removal);
-    * ``above_role`` — only those granting a role above it (a demotion: the
-      invitations the member could no longer issue). ``None`` drops them all.
-
-    Returns how many were deleted. Does NOT commit.
+    Prevents a removed or demoted member from regaining access via earlier
+    links. Filters by ``invited_by_user_id`` (plus ``email`` on removal);
+    ``above_role`` restricts deletion to roles above it. Returns count.
     """
     condition = Invitation.invited_by_user_id == invited_by_user_id
     if email is not None:
@@ -112,26 +104,13 @@ async def create_invitation(
     project_role: str | None = None,
     note: str | None = None,
 ) -> tuple[Invitation, str]:
-    """Mint a single-use invitation into ``organization_id`` and return it with its raw token.
+    """Mint a single-use invitation; commit and return ``(row, raw_token)``.
 
-    The invitee joins that organization at ``org_role``. With ``project_id``
-    they also start in that project at ``project_role``, which takes an
-    inviter who may manage its members (:mod:`invitation_project`); ``note`` is
-    the inviter's plain-text note. A public demo takes neither: its invitations
-    are member-only and grant the demos, and its links carry no free text.
-
-    The raw token is returned to the caller ONCE and never stored, so the route
-    can put the redeem URL in its response body. That is the primary delivery
-    path on purpose: SMTP is optional and unconfigured on many instances, so an
-    invite that could only be emailed would not work at all there.
-
-    An address that already has an account may be invited into an organization
-    it is not in yet (F20 PR6): that person accepts while signed in and gains a
-    membership (:func:`accept_as_signed_in`). Refused with 409 when the account
-    is already a member — the owner wants the Members screen for that person.
-    Any earlier outstanding invite for the same address into the same
-    organization is dropped so only the newest link works, matching how
-    password resets supersede each other.
+    The raw token is returned once so the inviter can share the link without SMTP;
+    only its digest is stored. Raises 409 if the address is already a member here. An
+    account from elsewhere may be invited and accepts via :func:`accept_as_signed_in`.
+    Replaces a pending invite for the same address and organization. A public demo
+    allows only the ``member`` role, with no project or note.
     """
     normalized = normalize_email(email)
     if tenancy.public_demo():
@@ -235,24 +214,11 @@ def demo_mint_lock_key(inviter_id: uuid.UUID) -> int:
 async def acquire_demo_mint_locks(
     session: AsyncSession, organization_id: uuid.UUID, inviter_id: uuid.UUID
 ) -> None:
-    """Serialise public-demo mints on both quota dimensions, in the global lock order.
+    """Serialize public-demo mints on both org and inviter quotas in lock order.
 
-    The quota is per organization AND per inviter (an inviter can mint into
-    several organizations), so a mint holds two locks until it commits:
-
-    1. the organization's owner-set lock
-       (:func:`auth_service.acquire_owner_set_xact_lock`), which acceptance
-       (:func:`accept_as_signed_in`) also takes, so capacity is checked and
-       consumed under one lock;
-    2. then the inviter's mint lock (:func:`demo_mint_lock_key`, its own key
-       space). It is a leaf: nothing is acquired while it is held.
-
-    Always in that order. Every other path holds at most one owner-set lock and
-    no mint lock, so two mints, or a mint and any owner-set change, can wait on
-    each other but never in a cycle. See the lock-order note on
-    :func:`auth_service.acquire_owner_set_xact_lock`.
-
-    PostgreSQL-only like the owner-set lock: a no-op on SQLite (tests).
+    Acquires the org's owner-set lock first (shared with acceptance so capacity
+    is checked atomically), then the leaf inviter mint lock. Nothing may be
+    locked while holding the mint lock. PostgreSQL-only (no-op on SQLite).
     """
     await auth_service.acquire_owner_set_xact_lock(session, organization_id)
     if session.get_bind().dialect.name != "postgresql":
@@ -265,16 +231,11 @@ async def acquire_demo_mint_locks(
 async def _check_demo_invitation_limits(
     session: AsyncSession, org_id: uuid.UUID, inviter_id: uuid.UUID, email: str
 ) -> None:
-    """DB-backed rolling mint quotas survive replacement, revocation and restarts.
+    """Enforce public-demo hourly mint and capacity quotas under mint locks.
 
-    The quota counts mints, and the ledger of mints is the ``user.invite`` audit
-    trail (:data:`INVITE_AUDIT_ACTION`), written by :func:`create_invitation` in
-    the mint's transaction. The ``invitations`` table cannot be that ledger:
-    a revocation and a re-invite of the same address hard-delete their rows, so
-    counting it would let revoke-and-mint loops through without limit. Audit
-    rows are append-only and outlive the invitation. Callers hold
-    :func:`acquire_demo_mint_locks`, so the count and the row it guards cannot
-    interleave with a concurrent mint on either dimension.
+    Counts append-only ``user.invite`` audit rows rather than ``invitations``
+    because revocations and re-invites hard-delete invitation rows and would
+    otherwise bypass the hourly limit. Callers must hold :func:`acquire_demo_mint_locks`.
     """
     now = datetime.now(UTC)
     for dimension in (AuditLog.organization_id == org_id, AuditLog.user_id == inviter_id):
@@ -363,12 +324,10 @@ def display_name(user: User | None) -> str | None:
 async def invitation_sender(
     session: AsyncSession, invitation: Invitation
 ) -> tuple[str | None, str | None]:
-    """``(inviter's name, organization name)`` of ``invitation``.
+    """Return ``(inviter_name, organization_name)`` for an unauthenticated preview.
 
-    Who asked them to join, and where, for a caller who is not signed in. Only
-    the inviter's NAME: the address is not given out by an unauthenticated
-    endpoint (a link handed over by hand never carried it), so an inviter with
-    no name is ``None`` and the screen says "You were invited".
+    Exposes only the inviter's display name, never their email address; returns
+    ``None`` when the inviter has no name set.
     """
     inviter = (
         await session.get(User, invitation.invited_by_user_id)
@@ -390,7 +349,7 @@ async def get_valid_invitation(session: AsyncSession, raw_token: str) -> Invitat
     invitation = await session.scalar(
         select(Invitation)
         .join(Organization, Organization.id == Invitation.organization_id)
-        # An invitation into an organization being deleted is dead (F20 PR6).
+        # Invitations into suspended or deleting organizations are invalid.
         .where(Invitation.token_hash == _hash_token(raw_token), ORG_IS_ACTIVE)
         .execution_options(populate_existing=True)
     )
@@ -413,24 +372,12 @@ async def redeem_invitation(
     password: str,
     name: str | None,
 ) -> tuple[User, str, Invitation]:
-    """Consume an invitation and create its account, returning a live session.
+    """Consume an invitation, create its account, and return a live session. Commits.
 
-    Bypasses ``registration_mode`` by construction rather than by growing that
-    check a new arm: the instance-wide door and a named, owner-issued,
-    single-use, expiring invitation are different mechanisms, and keeping them
-    separate means a bug here can never accidentally widen self-service signup.
-
-    The account joins the invitation's organization at the organization role the
-    inviter chose (``invitations.org_role``), not at a role the invitee can
-    influence, and the address is taken from the invitation
-    rather than from the request body — so a link cannot be redeemed into a
-    different identity than the one it was issued for.
-
-    Self-hosted, the new account is email-verified at creation, as every
-    self-hosted account is, but its address is not recorded as proven
-    (``users.email_proven_at``). Hosted, it starts UNVERIFIED: the inviter receives
-    the raw link in the response body, so redeeming it proves nothing about
-    who reads the address; the caller mails a verification link.
+    Works when registration is closed. Keep that out of ``is_registration_allowed``: a
+    mistake there would open self-service sign-up. Take the email and role only from
+    the invitation, so the link cannot create another identity. Hosted, the account stays
+    unverified because the inviter also held the link; the caller mails a verification link.
     """
     if tenancy.public_demo():
         raise HTTPException(
@@ -500,16 +447,11 @@ class EmailNotVerifiedError(DomainError):
 
 
 async def accept_as_signed_in(session: AsyncSession, *, raw_token: str, user: User) -> Invitation:
-    """Redeem an invitation for an EXISTING, signed-in account: add the membership.
+    """Redeem an invitation for an existing signed-in user without committing.
 
-    Only when the account's email is the invitation's (both normalized, so the
-    comparison is case-insensitive); anything else raises
-    :class:`InvitationEmailMismatchError` and the invitation stays unused. On a
-    hosted instance the account must also have verified that address
-    (:class:`EmailNotVerifiedError`, critique #27): anyone may sign up with any
-    address there, so the match alone proves nothing. The role is the one the
-    inviter chose. Does NOT commit: the caller files its audit row and commits
-    once.
+    Requires a case-insensitive email match (leaving the invite unused on
+    mismatch) and a verified email in hosted or public-demo mode so unverified
+    sign-ups cannot claim another user's invite. Caller records audit and commits.
     """
     invitation = await get_valid_invitation(session, raw_token)
     if tenancy.public_demo():
@@ -548,7 +490,8 @@ async def accept_as_signed_in(session: AsyncSession, *, raw_token: str, user: Us
         organization_id=invitation.organization_id,
         org_role=OrganizationRole(invitation.org_role),
     )
-    # Invited back after a removal: an SSO sign-in may add them again (F20).
+    # If this person was removed earlier, SSO sign-in is blocked from adding them
+    # again. Accepting an invitation lifts that block.
     await extensions.on_membership_restored(session, invitation.organization_id, user.id)
     if tenancy.public_demo():
         await _grant_demo_project_access(session, invitation, user)
@@ -595,22 +538,11 @@ async def _grant_demo_project_access(
 
 
 async def share_demo_with_colleagues(session: AsyncSession, project: Project) -> None:
-    """Public demo: give the organization's colleagues viewer access to a demo just made ready.
+    """Grant org ``member`` colleagues viewer access to a newly ready public demo.
 
-    Acceptance (:func:`_grant_demo_project_access`) shares the demos that are
-    ready at that moment; this is the other half, called where a demo becomes
-    ready in an organization (a seed promoted, or a pooled demo claimed into
-    it), so a demo generated after a colleague joined is shared too.
-
-    The colleagues are the organization's ``member``-role members: on a public
-    demo that role is reached only by accepting an invitation, and an owner or
-    admin sees every project already. A member who has a row for this project
-    keeps it (existing project roles win, as at acceptance). Off a public demo
-    this does nothing: there project access stays an explicit decision.
-
-    Takes the organization's owner-set lock, the one acceptance holds, so an
-    acceptance racing the promotion either sees the demo ready or is seen here
-    as a member; it cannot miss both. Does NOT commit.
+    No-op outside public-demo mode; preserves any existing project membership.
+    Takes the org's owner-set lock (shared with acceptance) so a concurrent
+    acceptance cannot miss both grants. Does not commit.
     """
     if not tenancy.public_demo() or not project.is_demo:
         return

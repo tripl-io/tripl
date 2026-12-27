@@ -97,14 +97,11 @@ class OpenMetricSignal:
 async def open_metric_signals(
     session: AsyncSession, project_ids: Sequence[uuid.UUID]
 ) -> list[OpenMetricSignal]:
-    """Open ``metric``-scope signals of the projects' MONITORED catalog metrics.
+    """Return open ``metric``-scope signals for monitored catalog metrics.
 
-    Monitored is ``active`` AND ``anomaly_detection_enabled``
-    (``tripl.metric_monitoring``), the same predicate detection scores on. Each
-    metric's newest anomaly is classified against its latest stored value, on
-    the metric's own grid (``tripl.metric_grid``) and with its project's
-    freshness window. Batched: the number of queries does not depend on the
-    number of projects.
+    Monitored means ``active`` and ``anomaly_detection_enabled``
+    (``tripl.metric_monitoring``). Classifies each metric's newest anomaly
+    against its latest value on its own grid in batched queries.
     """
     if not project_ids:
         return []
@@ -165,13 +162,11 @@ IncidentKey = tuple[uuid.UUID | None, datetime, str]
 
 
 class _IncidentSignal(Protocol):
-    """The signal shape the incident-dedup rule reads (duck-typed).
+    """Duck-typed signal interface for incident deduplication.
 
-    Satisfied by both ``MetricSignalResponse`` (the AnomaliesPage list) and
-    ``MetricAnomaly``/``ProjectLatestSignal`` (the sidebar count), so one rule
-    can serve both call sites. Members are read-only ``@property`` so they are
-    covariant — the concrete types use StrEnum ``scope_type``/``direction`` and a
-    non-optional ``scan_config_id``, all subtypes of the shapes below.
+    Satisfied by ``MetricSignalResponse`` and ``MetricAnomaly``/``ProjectLatestSignal``.
+    Uses read-only ``@property`` members for covariance with StrEnum fields and
+    non-optional ``scan_config_id``.
     """
 
     @property
@@ -185,14 +180,11 @@ class _IncidentSignal(Protocol):
 
 
 def incident_parent_keys(signals: Iterable[_IncidentSignal]) -> set[IncidentKey]:
-    """The ``(scan_config_id, bucket, direction)`` keys a project_total scope owns.
+    """Return ``(scan_config_id, bucket, direction)`` keys owned by ``project_total`` signals.
 
-    A real spike/drop on the project total trips its child ``event_type``/``event``
-    scopes on the SAME scan, bucket and direction — one incident, many rows. These
-    keys mark that incident so the child rows can be folded into the single
-    project_total signal. Shared by the AnomaliesPage list
-    (``_deduplicate_into_incidents``) and the sidebar badge count
-    (``project_service._populate_monitoring_signals``) so they cannot drift.
+    Child ``event_type``/``event`` signals sharing a key fold into the single
+    project-total incident. ``_deduplicate_into_incidents`` and
+    ``_flag_incident_children`` must use the same keys.
     """
     return {
         (signal.scan_config_id, signal.bucket, signal.direction)
@@ -202,12 +194,10 @@ def incident_parent_keys(signals: Iterable[_IncidentSignal]) -> set[IncidentKey]
 
 
 def is_incident_child(signal: _IncidentSignal, parent_keys: set[IncidentKey]) -> bool:
-    """True when ``signal`` is a child scope collapsed under a project_total parent.
+    """Return whether ``signal`` is a child scope under a ``project_total`` parent.
 
-    A ``project_total`` row is never its own child. A non-project_total row is a
-    child only when a project_total signal shares its
-    ``(scan_config_id, bucket, direction)``. ``metric``-scope signals carry a NULL
-    ``scan_config_id`` and never match a parent, so they always pass through.
+    ``project_total`` rows are never children; ``metric`` signals carry NULL
+    ``scan_config_id`` and never match a parent key.
     """
     if signal.scope_type == SCOPE_PROJECT_TOTAL:
         return False
@@ -217,14 +207,9 @@ def is_incident_child(signal: _IncidentSignal, parent_keys: set[IncidentKey]) ->
 def _deduplicate_into_incidents(
     signals: list[MetricSignalResponse],
 ) -> list[MetricSignalResponse]:
-    """Collapse one incident's cross-scope fan-out into a single active signal.
+    """Collapse child ``event_type``/``event`` signals under matching ``project_total`` rows.
 
-    Keep the parent ``project_total`` row and suppress the child ``event_type``/
-    ``event`` rows that share its ``(scan_config_id, bucket, direction)``. The
-    per-scope anomaly rows stay in the DB for drill-down; they are just not
-    surfaced here as separate active signals. The dedup rule lives in
-    ``incident_parent_keys``/``is_incident_child`` so the sidebar badge count
-    (``project_service._populate_monitoring_signals``) applies exactly the same rule.
+    Child anomaly rows remain in the database for drill-down.
     """
     parent_keys = incident_parent_keys(signals)
     if not parent_keys:
@@ -235,13 +220,10 @@ def _deduplicate_into_incidents(
 def _flag_incident_children(
     signals: list[MetricSignalResponse],
 ) -> list[MetricSignalResponse]:
-    """Tag (rather than drop) each incident's child scopes.
+    """Mark child ``event_type``/``event`` signals with ``incident_child=True``.
 
-    Same incident rule as ``_deduplicate_into_incidents`` — a child
-    ``event_type``/``event`` row sharing a ``project_total``'s
-    ``(scan_config_id, bucket, direction)`` — but the expanded AnomaliesPage
-    keeps the child rows and marks them ``incident_child=True`` so the UI can
-    render the full spike/drop breakdown while still signposting the rollup.
+    Applies the same rule as ``_deduplicate_into_incidents`` while retaining
+    child rows for the expanded AnomaliesPage breakdown.
     """
     parent_keys = incident_parent_keys(signals)
     if not parent_keys:
@@ -258,17 +240,11 @@ async def _attach_derived_fields(
     session: AsyncSession,
     signals: list[MetricSignalResponse],
 ) -> list[MetricSignalResponse]:
-    """Resolve each signal's display name into the response that carries it.
+    """Attach display names, units, and ``relative_effect`` in three batched queries.
 
-    Three batched queries for the whole page — never one per signal. Same
-    resolution the alert pipeline does for its candidates
-    (``alerting.candidates.build_alert_scope_names``): event -> ``Event.name``,
-    event_type -> ``EventType.display_name``, metric -> the catalog metric's
-    ``display_name``. ``project_total`` has no lookup (the scope IS the project)
-    and stays NULL, as does any scope whose entity has been deleted — the FKs
-    are ``ondelete=SET NULL``, so a NULL ``event_id`` next to a populated
-    ``scope_ref`` means the event is gone, and ``scope_ref`` is the one thing a
-    client must not print in its place.
+    Mirrors ``build_alert_scope_names`` (event name, event-type display name,
+    metric display name). ``project_total`` and deleted entities (NULL FK) keep
+    ``scope_name=None`` so raw ``scope_ref`` is never surfaced.
     """
     event_ids = {
         signal.event_id
@@ -435,23 +411,22 @@ def _needs_verdict(signal: MetricSignalResponse) -> bool:
 
 
 def needing_verdict(signals: list[MetricSignalResponse]) -> list[MetricSignalResponse]:
-    """The signals still waiting for a verdict: none set, none read off an
-    incident, not hidden by a mute, and significant by the same magnitude gate
-    as the sidebar badge (``is_significant_signal``), so the filter lists
-    exactly what the badge counts (F01, #254). The Anomalies page's default
-    filter (``?needs_verdict=true``)."""
+    """Return open, unhidden, significant signals without a verdict.
+
+    Uses the sidebar badge magnitude gate (``is_significant_signal``) so the
+    default AnomaliesPage filter matches the badge count.
+    """
     return [signal for signal in signals if _needs_verdict(signal)]
 
 
 async def get_signal_verdict_counts(
     session: AsyncSession, slug: str
 ) -> SignalVerdictCountsResponse:
-    """Verdict tallies over the project's open signals (the expanded list).
+    """Tally open signals by verdict over the expanded project list.
 
-    The population is the Anomalies page's, hidden signals included, so an
-    ``expected`` signal (which is hidden) still counts as expected; a signal
-    hidden only by a mute has no verdict and is in no bucket. ``needs_verdict``
-    applies the badge's magnitude gate too, so it equals the sidebar badge.
+    Includes hidden signals so ``expected`` verdicts are counted; muted signals
+    without a verdict are excluded. ``needs_verdict`` applies the badge
+    magnitude gate to match the sidebar badge.
     """
     signals = await get_active_signals(session, slug, expanded=True)
     counts: dict[str, int] = {verdict.value: 0 for verdict in SignalVerdict}
@@ -477,16 +452,11 @@ async def _with_live_state(
     *,
     expanded: bool,
 ) -> list[MetricSignalResponse]:
-    """The per-fetch state layered over the (cacheable) signal list.
+    """Layer per-fetch incident refs, triage, attributions, and owners over cache.
 
-    Incident refs (one lookup for the list), then triage and
-    verdicts (F01, #254) on both lists: the collapsed list drops muted /
-    expected signals outright, because the top bar, Overview and Events count
-    what it returns; the expanded list keeps them flagged ``hidden`` so the
-    Anomalies page can offer "Show hidden (n)". The collapsed list then folds
-    incident children under the parents that survived, so a hidden parent takes
-    none of them with it. ``incident_id`` / ``incident_status`` stay
-    an expanded-list field; ``incident`` is on both.
+    Collapsed lists drop muted/expected rows then fold incident children under
+    surviving parents so hidden parents do not hide unmuted children. Expanded
+    lists keep hidden rows and attach ``incident_id``, ``incident_status``, owners.
     """
     if not signals:
         return signals
@@ -509,11 +479,9 @@ async def _with_live_state(
     )
     if not expanded:
         triaged = _deduplicate_into_incidents(triaged)
-    # "Why did it change?" (F02, #255), after the drop so only returned rows
-    # are looked up.
+    # Attach change attributions after dropping hidden rows.
     attributed = await anomaly_attribution_service.attach_attributions(session, triaged)
-    # Owners (F07, #260) on the expanded list only: the Anomalies page shows
-    # them, while the collapsed list feeds counts that never read them.
+    # Attach owners on the expanded list only (collapsed feeds counts only).
     if expanded:
         return await anomaly_attribution_service.attach_owners(session, project_id, attributed)
     return attributed
@@ -649,12 +617,8 @@ async def get_seasonality_heatmap(
     if scan_config is None:
         raise HTTPException(404, "Scan config not found")
 
-    # ``scope_ref`` arrives as free text (the route types it ``FreeTextFilter``,
-    # which only strips NUL bytes). For these two scopes ``_scope_metric_filters``
-    # feeds it straight to ``uuid.UUID()``, and an unparseable one raised a bare
-    # ValueError that the catch-all handler turned into a 500 — where the sibling
-    # insight endpoints (breakdown-timeline, distribution drifts) answer 422.
-    # Any other scope has no ``event_metrics`` rows to aggregate.
+    # Validate ``scope_ref`` as a UUID for event/event_type (and reject other
+    # scopes) with 422 before ``_scope_metric_filters`` parses it.
     if scope_type in (SCOPE_EVENT, SCOPE_EVENT_TYPE):
         _parse_scope_uuid(scope_ref, label="scope_ref")
     elif scope_type != SCOPE_PROJECT_TOTAL:
@@ -839,16 +803,11 @@ def _signal_series_bounds(
     recent_window: timedelta | None,
     now: datetime,
 ) -> tuple[datetime, datetime]:
-    """``[oldest, newest]`` flagged bucket a sparkline is drawn for on this grid.
+    """Return ``(oldest, newest)`` admissible sparkline anchor buckets for this grid.
 
-    ``bucket`` comes from the request body, and a group's query spans the union
-    of its windows — so without a bound, two scopes flagged in 1970 and 2100
-    would read a scan's whole ``event_metrics`` history in one request. An open
-    signal's bucket lies within the freshness horizon of its scan's newest
-    bucket, which itself lies within that horizon of now while the scan is
-    alive; twice the horizon is the oldest bucket an open signal can carry, with
-    room for a collector that is running late. Nothing open is flagged beyond
-    the bucket now falls in.
+    Buckets come from the request, so extreme dates would otherwise read the full ``event_metrics``
+    history. An open signal is at most one freshness horizon old, except a running outage. The
+    second horizon leaves room for older outages. A still older one gets no sparkline.
     """
     delta = get_interval(interval).delta
     liveness_cutoff = scan_liveness_cutoff(interval=interval, recent_window=recent_window, now=now)
@@ -898,11 +857,10 @@ async def _signal_series_counts(
     time_from: datetime,
     time_to: datetime,
 ) -> dict[str, dict[datetime, int]]:
-    """``scope_ref -> {bucket: count}`` for one scan and scope type, one query.
+    """Map each ``scope_ref`` to ``{bucket: count}`` for one scan and scope type.
 
-    Bounded by the union of the group's windows, and ``get_signal_series`` only
-    admits buckets inside ``_signal_series_bounds`` — so the span is at most
-    twice the freshness horizon plus one sparkline, never the history.
+    Bounded by the union of group windows; ``get_signal_series`` filters
+    buckets to ``_signal_series_bounds`` so queries never scan full history.
     """
     in_window = (EventMetric.bucket >= time_from, EventMetric.bucket < time_to)
     counts: dict[str, dict[datetime, int]] = defaultdict(dict)
@@ -947,17 +905,11 @@ async def get_signal_series(
     slug: str,
     scopes: list[SignalSeriesScope],
 ) -> list[SignalSeriesResponse]:
-    """Recent series for many open signals at once — the Anomalies row sparklines.
+    """Load sparkline series for open signals in one query per ``(scan, scope_type)``.
 
-    Kept OUT of ``get_active_signals`` and its 30 s cache on purpose: that list
-    is shared by the bell, Overview and the Events page, none of which draws a
-    sparkline, and 24 points per signal would multiply every one of their
-    payloads. One query per (scan, scope type) instead of one per signal.
-
-    Scopes this cannot draw are omitted rather than failed: catalog ``metric``
-    signals (no scan; their series live in ``metric_values``), a scan outside
-    the project or without an interval, a malformed ``scope_ref``, and a
-    ``bucket`` no open signal can carry (``_signal_series_bounds``).
+    Kept outside ``get_active_signals`` and its 30 s cache so badge and overview
+    callers do not pay for sparkline points. Silently omits ``metric`` scopes,
+    out-of-project or unscheduled scans, bad ``scope_ref`` values, and out-of-bounds buckets.
     """
     if not scopes:
         return []

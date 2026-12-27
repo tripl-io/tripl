@@ -7,18 +7,14 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from tripl.models.base import Base, TimestampMixin, UUIDMixin
 
-# Default detector sensitivity, shared by project monitoring settings and the
-# per-scan copies on ScanConfig. 4.0 / 50 (raised from 3.0 / 10) keep the
-# marginal band — |z| in 3..4 on series expecting under ~50 events per bucket —
-# from flooding a mature project's Anomalies page with hundreds of open
-# signals; per-project overrides remain available in Detection settings.
+# Default detector sensitivity shared by project settings and ``ScanConfig``.
+# 4.0 sigma and 50 expected events prevent marginal low-volume swings from
+# flooding mature projects with noise; projects can override in Detection settings.
 DEFAULT_SIGMA_THRESHOLD = 4.0
 DEFAULT_MIN_EXPECTED_COUNT = 50
 
-# How long (wall clock) an anomaly keeps counting as an OPEN signal on the
-# Anomalies page and in the sidebar badge. 24h is the historical hard-coded
-# value in services/signals/monitoring_utils.RECENT_SIGNAL_WINDOW, kept as the default
-# so behaviour is unchanged until a project opts into a different window.
+# Default wall-clock window during which an anomaly counts as an open signal
+# (matching ``services/signals/monitoring_utils.RECENT_SIGNAL_WINDOW``).
 DEFAULT_RECENT_SIGNAL_WINDOW_HOURS = 24
 
 # Wall-clock allowance for the warehouse to finish delivering a bucket before
@@ -57,13 +53,9 @@ class ProjectAnomalySettings(UUIDMixin, TimestampMixin, Base):
     detect_metrics: Mapped[bool] = mapped_column(
         Boolean, default=DEFAULT_DETECT_SCOPE, server_default="true"
     )
-    # Score the scan's platform column as a breakdown: each platform value's
-    # volume series and its parity ratio, for every scope above. The other
-    # breakdown columns (``metric_breakdown_columns``) are scored regardless, as
-    # are release regressions, which read the app-version column. Not in the
-    # settings API: on by default, and only the demo seeder turns it off — a
-    # demo's platform series would triple its scopes, and every one of them is
-    # a seasonal fit on each collection.
+    # Score volume and parity per value of the scan's platform column (other
+    # breakdown columns and release regressions run regardless). Not exposed in
+    # the settings API; disabled only by the demo seeder to cut seasonal-fit load.
     detect_platform_breakdowns: Mapped[bool] = mapped_column(
         Boolean, default=DEFAULT_DETECT_SCOPE, server_default="true"
     )
@@ -73,24 +65,20 @@ class ProjectAnomalySettings(UUIDMixin, TimestampMixin, Base):
     min_history_buckets: Mapped[int] = mapped_column(Integer, default=DEFAULT_MIN_HISTORY_BUCKETS)
     sigma_threshold: Mapped[float] = mapped_column(Float, default=DEFAULT_SIGMA_THRESHOLD)
     min_expected_count: Mapped[int] = mapped_column(Integer, default=DEFAULT_MIN_EXPECTED_COUNT)
-    # Server default keeps pre-existing rows reading 24 rather than NULL, so the
-    # signal-freshness window is unchanged for every project that never opts in.
+    # Wall-clock hours an anomaly can stay an open signal. Coarse scans use three
+    # scan intervals when that is longer (``monitoring_utils._freshness_horizon``).
     recent_signal_window_hours: Mapped[int] = mapped_column(
         Integer,
         default=DEFAULT_RECENT_SIGNAL_WINDOW_HOURS,
         server_default="24",
     )
-    # Ingestion-settling allowance: the newest buckets of a
-    # freshly collected series are held back from anomaly EMISSION for this many
-    # wall-clock minutes, because a warehouse keeps delivering rows for a bucket
-    # after its clock interval closes. Server default 120 reproduces the module
-    # constant this replaced, so existing rows read 120 rather than NULL.
+    # Hold back freshly collected buckets from anomaly emission for this many
+    # wall-clock minutes so late warehouse rows can settle.
     anomaly_ingestion_settling_minutes: Mapped[int] = mapped_column(
         Integer,
         default=DEFAULT_ANOMALY_INGESTION_SETTLING_MINUTES,
         server_default="120",
     )
-    # A country's public holidays as project-wide planned events (F18): an
-    # ISO 3166-1 alpha-2 code, NULL for none. ``holiday_calendar`` keeps the
-    # rows in step with it.
+    # ISO 3166-1 alpha-2 country code for public-holiday planned events, or
+    # NULL for none. Synced by ``holiday_calendar``.
     holiday_country: Mapped[str | None] = mapped_column(String(2), nullable=True)

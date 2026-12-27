@@ -1,39 +1,14 @@
-"""Stateless dry-run previews for draft catalog metrics.
+"""Stateless dry-run previews and generated SQL disclosure for catalog metrics.
 
-Two flavours, one purpose: the metric's SQL is EXECUTED against the selected
-warehouse while the editor is open, so a query that would otherwise only fail
-inside a worker task — where nobody is watching — can fail here instead, in
-front of the person writing it.
+Previews are optional (never required to save) and persist nothing. Expected
+user or warehouse failures (bad SQL, unknown filter, missing measure column,
+query error) return HTTP 200 with ``error`` set; auth, missing project, fact
+table, or data source, and out-of-scope ids return 4xx.
 
-Preview is an OFFER, not a gate. Nothing in the save path calls it and the form
-does not require it, so "it previewed" is never a precondition for 201 and
-"it did not" is never a refusal. Whatever the save path must guarantee it has to
-check for itself: the projection rule the collector enforces lives in
-``SqlConfig`` on the schema boundary, not here. Preview's job is
-the half a schema cannot do — actually running the statement against the real
-warehouse.
-
-* ``preview_sql_metric`` runs a user-authored ``sql``-kind SELECT through the
-  SAME safety gate (``validate_select_sql``) and time-window wrapping
-  (``get_preview_rows``) the worker's ``_collect_sql`` uses, plus the dialect lint
-  (``lint_dialect_sql``). The save path runs the same lint on new or changed SQL
-  and refuses with the same message; the worker's collection
-  does not call it.
-* ``preview_fact_operand`` compiles a draft ``fact`` operand's row filter with
-  the collector's OWN ``resolve_fact_operand_query`` (fed the very config dict a
-  save would persist) and executes the result, bounded to one row.
-* ``preview_metric_series`` is the series dry run for the two kinds that have
-  no SELECT of their own: a ``fact`` draft runs one
-  ``aggregate_fact_window`` per operand over the last closed buckets
-  (``fact_series_preview_window``), and an ``event_composition`` draft
-  composes the already-collected event counts of one scan grid with the
-  collector's ``evaluate_composition``.
-
-None of them persists anything. Expected user mistakes — bad SQL, an unknown named
-filter, a measure column the filtered query does not project, a warehouse
-rejection — come back as a 200 payload with ``error`` set so the editor can
-render them inline; only auth, unknown project, unknown fact table and unknown
-data source use 4xx.
+- ``preview_sql_metric`` validates, dialect-lints, and runs ``get_preview_rows``.
+- ``preview_fact_operand`` compiles filters via ``resolve_fact_operand_query``
+  and runs a 1-row bounded probe.
+- ``preview_metric_series`` dry-runs draft ``fact`` or ``event_composition`` series.
 """
 
 import asyncio
@@ -129,7 +104,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Preview window: the last N interval buckets ending now. Small enough to stay
+# Preview window: the last N closed interval buckets. Small enough to stay
 # interactive, large enough to show the series shape.
 PREVIEW_WINDOW_BUCKETS = 50
 
@@ -228,23 +203,11 @@ def _trimmed_error(exc: Exception) -> str:
 
 
 def _warehouse_error_message(exc: Exception) -> str:
-    """A user-safe message for a warehouse failure during a dry run.
+    """Return a user-safe message for a warehouse failure during a dry run.
 
-    A failure to *reach* the warehouse and a failure to *run the query* are not
-    the same class of thing and must not be reported the same way:
-
-    * A ``WarehouseCapabilityError`` is a message tripl authored about a
-      configuration the operator can act on ("PostgreSQL 13 is too old"). It holds
-      no host, port or credential — surfaced verbatim (see ``core/adapters/errors``).
-    * A failure to connect (``_ConnectFailure``) is never echoed: nothing of the
-      user's ran, so its text can only be about the connection. It is named by
-      kind, the reading ``datasource_service._friendly_test_error`` gives a
-      connection probe; the full text stays in the server log.
-    * A failure while the statement ran is the ENGINE's own diagnosis of the
-      user's SQL ("Unrecognized name: amont at [1:8]") — the whole reason to
-      execute a dry run — and is surfaced trimmed, unless it reads as a sign-in,
-      timeout or connection failure: a driver that connects on its first query
-      raises those here too.
+    Surfaces ``WarehouseCapabilityError`` verbatim, maps ``_ConnectFailure`` via
+    ``probe_failure_kind`` (hiding driver text), and trims statement errors
+    unless ``statement_failure_kind`` marks them auth, timeout, TLS, or network.
     """
     if isinstance(exc, WarehouseCapabilityError):
         return _trimmed_error(exc)
@@ -280,12 +243,10 @@ def _run_preview_query(
     time_from: datetime,
     time_to: datetime,
 ) -> tuple[list[str], list[tuple[object, ...]]]:
-    """Open a sync adapter, run the wrapped SELECT, return (columns, rows).
+    """Open a sync adapter, run the wrapped SELECT, and return ``(columns, rows)``.
 
-    Mirrors ``datasource_service._run_adapter_test``: the adapter is built and
-    closed per call, and the caller executes this via ``asyncio.to_thread`` so
-    the sync warehouse driver never blocks the event loop. ``build_adapter``
-    applies the data source's ``timeout_seconds`` to the connect/query budget.
+    Built and closed per call on a worker thread via ``asyncio.to_thread``;
+    ``build_adapter`` applies the data source's ``timeout_seconds``.
     """
     adapter = _connect(ds)
     try:
@@ -312,16 +273,11 @@ _NATIVE_TIME_TYPE_ENGINES = {
 
 
 def _saved_fact_column_types(fact_table: FactTable, data_source: DataSource) -> dict[str, str]:
-    """Return the saved native type map used for side-effect-free SQL disclosure.
+    """Return the saved native type map for side-effect-free SQL disclosure.
 
-    The normalized ``type`` remains the form/validation contract. ``native_type``
-    is captured by Fact table -> Preview columns and is required where a dialect
-    generates different SQL for members of the same normalized family. Existing
-    BigQuery, Databricks, Snowflake, Trino and Athena tables without that
-    snapshot must be re-previewed rather than being shown a plausible but
-    non-executable TIMESTAMP guess for DATETIME/DATE (BigQuery), TIMESTAMP_NTZ/DATE
-    (Databricks), TIMESTAMP_NTZ/TIMESTAMP_TZ/DATE (Snowflake) or timestamp /
-    timestamp with time zone / date (Trino, Athena).
+    Raises ``ValueError`` if ``columns`` is empty (preventing vacuous
+    allowlists) or if a ``_NATIVE_TIME_TYPE_ENGINES`` table lacks a recorded
+    ``native_type`` on ``timestamp_column`` (preventing wrong window literals).
     """
     columns = [column for column in (fact_table.columns or []) if isinstance(column, Mapping)]
     column_types = {
@@ -357,19 +313,11 @@ def _saved_fact_column_types(fact_table: FactTable, data_source: DataSource) -> 
 async def _load_project_fact_table(
     session: AsyncSession, slug: str, fact_table_id: uuid.UUID
 ) -> FactTable:
-    """``get_fact_table``, with its 404 translated into this module's vocabulary.
+    """Load a project fact table, converting 404 into ``ValueError``.
 
-    ``get_saved_fact_metric_sql`` walks a saved metric's operands, and an operand
-    can name a fact table that is gone. That is a fact about ONE metric in the
-    batch, so it must reach the ``except (CollectionError, ValueError)`` handler and come
-    back as the 422 that names the metric — not escape as a bare
-    ``HTTPException(404, "Fact table not found")`` telling the client the metric
-    it asked for does not exist.
-
-    A ``ValueError`` rather than a ``CollectionError`` because nothing about this is a
-    warehouse failure. The 404 caught here can only be the fact table's own: the caller
-    resolved the slug before reaching this, through ``get_metric_definition``,
-    which raises 404 for an unknown project itself.
+    Lets ``get_saved_fact_metric_sql`` report a missing operand fact table as a
+    422 naming the metric rather than a 404 claiming the metric does not exist.
+    The caller has already verified ``slug`` via ``get_metric_definition``.
     """
     try:
         return await get_fact_table(session, slug, fact_table_id)
@@ -456,22 +404,15 @@ def _ensure_saved_fact_filter_input_budget(
 async def preview_sql_metric(
     session: AsyncSession, slug: str, data: MetricPreviewRequest
 ) -> MetricPreviewResponse:
-    """Validate + execute a draft sql-metric SELECT and return bucketed points.
+    """Validate and execute a draft SQL metric over the last ``PREVIEW_WINDOW_BUCKETS`` buckets.
 
-    The window is the last ``PREVIEW_WINDOW_BUCKETS`` buckets of the requested
-    interval ending now, applied by the adapter's time-window wrapping (the
-    same wrapping ``_collect_sql`` uses), with a hard ``PREVIEW_ROW_LIMIT`` row
-    cap. Rows are floored to interval buckets exactly like a real collection
-    (later rows for the same bucket overwrite earlier ones), and a ``NULL``
-    value cell yields no point for that bucket — the same gap a collection
-    would store. Nothing is persisted and the full SQL is never logged here.
+    Both window edges sit on bucket boundaries. At most ``PREVIEW_ROW_LIMIT`` rows are read.
+    As in ``_collect_sql``, rows are floored to buckets, a later row overwrites an earlier
+    one, and a ``NULL`` value is a gap. Nothing is persisted.
     """
     project_id = await resolve_project_id(session, slug)  # 404 for an unknown project
-    # Project-scoped, not a bare id lookup. This function OPENS A CONNECTION with
-    # the selected data source's credential and runs the user's free-text SELECT
-    # through it, so resolving the id without a project term let an editor in
-    # project A read project B's warehouse by supplying its UUID. Same predicate,
-    # same single not-found message as the metric save path.
+    # Scope to ``project_id`` so an editor cannot query another project's data
+    # source by UUID. Matches the metric save path's check and not-found error.
     ds = await load_project_data_source(session, project_id, data.data_source_id)
 
     value_column = data.value_column or SQL_VALUE_COLUMN
@@ -486,12 +427,9 @@ async def preview_sql_metric(
     except ValueError as exc:
         return _error_response(str(exc))
 
-    # Dialect gate, AFTER the read-only gate and never instead of it. Free-text SQL
-    # is explicitly dialect-specific: a query written against ClickHouse cannot run
-    # on the BigQuery source the user just pointed it at, and without this the first
-    # sign of that is a driver stack trace from inside a worker task — the query
-    # having been saved and scheduled long before. Catching it here turns it into a
-    # sentence naming the function and the form to use instead.
+    # Dialect lint, after the read-only gate and never instead of it. It names the
+    # unsupported function and the form to use, where the warehouse would return only
+    # its driver error. The save path refuses the same SQL with the same message.
     mismatch = lint_dialect_sql(safe_sql, dialect)
     if mismatch is not None:
         return _error_response(mismatch)
@@ -556,29 +494,11 @@ async def preview_sql_metric(
 async def preview_fact_operand(
     session: AsyncSession, slug: str, data: FactOperand
 ) -> FactOperandPreviewResponse:
-    """Compile a draft fact operand's row filter and EXECUTE it, persisting nothing.
+    """Compile and execute a bounded 1-row probe for a draft ``FactOperand``.
 
-    A ``fact`` metric's filters are compiled per dialect and validated at compile
-    time, but until this existed nothing ever *ran* them: the first execution was
-    inside a worker task, long after the user saved and walked away. This closes
-    that — the same dry-run contract the ``sql`` kind already had.
-
-    Divergence is designed out rather than tested for. The request body IS a
-    :class:`FactOperand`, so ``to_config()`` produces the exact dict a save would
-    persist; that dict is parsed by the collector's own ``operand_from_config`` and
-    compiled by the collector's own ``resolve_fact_operand_query`` for the fact
-    table's data-source dialect. The SQL previewed here is therefore the SQL the
-    collection will run — not a re-implementation of it. The measure/distinct
-    column is then checked against the columns the filtered query actually
-    returned, exactly as ``aggregate_fact_window`` does before aggregating.
-
-    Read-only boundary: unchanged and un-weakened. Free-text filters clear
-    ``validate_sql_fragment`` at the ``FactOperand`` schema boundary (no comments,
-    no ``;``, no DDL/DML/UNION/SELECT/WITH), stored named filters are re-validated
-    by the same gate when they are resolved, and structured conditions are compiled
-    through ``quote_identifier`` / ``quote_sql_literal``. This function adds no SQL
-    of its own and relaxes nothing: it can only execute a string the collector
-    would have executed anyway.
+    Uses ``operand_from_config`` and ``resolve_fact_operand_query`` so previewed
+    SQL matches collection without weakening ``FactOperand``'s read-only filter
+    gates, and validates the measure column against returned columns.
     """
     # Project-scoped: 404 for an unknown project or a fact table in another one.
     fact_table = await get_fact_table(session, slug, data.fact_table_id)
@@ -651,15 +571,11 @@ def _series_response(values: Mapping[datetime, float | None]) -> MetricPreviewRe
 
 
 def fact_series_preview_window(interval_code: str, *, now: datetime) -> tuple[datetime, datetime]:
-    """``[time_from, time_to)`` of a fact draft's series preview, on the bucket grid.
+    """Return bucket-aligned ``[time_from, time_to)`` for a fact series preview.
 
-    Both edges sit on bucket boundaries, as the collector's windows do
-    (``core.metrics.windows.floor_to_interval``): an unaligned start would draw a first bucket
-    holding a fraction of its interval, and ``now`` as the end would draw the
-    still-open bucket — neither is a value a collection would store. The span
-    is ``PREVIEW_WINDOW_BUCKETS`` buckets, capped at
-    ``FACT_SERIES_PREVIEW_MAX_SPAN`` but never fewer than
-    ``FACT_SERIES_PREVIEW_MIN_BUCKETS``.
+    Both edges sit on the bucket grid, so the still-open bucket is excluded. The span is
+    ``PREVIEW_WINDOW_BUCKETS`` buckets, capped at ``FACT_SERIES_PREVIEW_MAX_SPAN``.
+    ``FACT_SERIES_PREVIEW_MIN_BUCKETS`` wins over the cap, so a weekly draft spans 8 weeks.
     """
     delta = get_interval(interval_code).delta
     buckets = max(
@@ -790,11 +706,10 @@ async def _read_event_series_window(
     scan_config_id: uuid.UUID,
     floor: datetime,
 ) -> dict[datetime, float]:
-    """One grid's counts from ``floor`` on — ``_read_event_metric_series``, bounded.
+    """Read one scan grid's event counts from ``floor`` onward.
 
-    The collector reads every region it composes; a preview only shows
-    ``PREVIEW_WINDOW_BUCKETS`` buckets of one grid, so it reads only those.
-    Same condition, same bucket → count mapping.
+    Bounded preview variant of ``_read_event_metric_series`` returning a
+    UTC bucket-to-count map for ``PREVIEW_WINDOW_BUCKETS``.
     """
     rows = (
         await session.execute(
@@ -829,13 +744,10 @@ def _run_distinct_user_series(
 async def _preview_event_composition_series(
     session: AsyncSession, project_id: uuid.UUID, data: EventCompositionMetricDefinition
 ) -> MetricPreviewResponse:
-    """Compose a draft from already-collected event counts on its newest grid.
+    """Compose a draft from stored event counts on the numerator's newest scan grid.
 
-    An ``event_composition`` metric is collected per source scan grid; the
-    preview shows ONE: the grid whose numerator series reaches the most recent
-    bucket (ties broken by id, so the choice is stable). Nothing runs against a
-    warehouse except the distinct-user denominator of ``per_distinct_user``,
-    which is the collector's own query over the same bounded window.
+    Breaks ties by scan id. Runs no warehouse query except the bounded
+    distinct-user denominator query for ``per_distinct_user``.
     """
     # The save path's own 422 for an event or event type outside the project:
     # without it a preview would read another project's counts by id.
@@ -922,18 +834,11 @@ async def _preview_event_composition_series(
 async def preview_metric_series(
     session: AsyncSession, slug: str, data: MetricSeriesPreviewRequest
 ) -> MetricPreviewResponse:
-    """Dry-run a draft ``fact`` or ``event_composition`` metric's series.
+    """Dry-run a draft ``fact`` or ``event_composition`` metric without persisting.
 
-    The body is the definition a save would send, and the values come from the
-    collector's own functions, so what the editor draws is what the first
-    collection would store — minus persistence, breakdowns and the resume
-    window: a fact draft covers the closed buckets of
-    ``fact_series_preview_window`` (up to ``PREVIEW_WINDOW_BUCKETS``, capped at
-    a month), an event composition the last
-    ``PREVIEW_WINDOW_BUCKETS`` buckets of its newest source grid. Expected
-    mistakes and warehouse failures come back as a 200 with ``error`` set, as
-    the other previews do; an unknown project, fact table or data source is a
-    404 and an event outside the project a 422, as on save.
+    Calls the collector's functions over a bounded preview window without
+    breakdowns. Returns 200 with ``error`` on user or warehouse errors, 404 for
+    missing project, fact table, or data source, and 422 for out-of-project refs.
     """
     project_id = await resolve_project_id(session, slug)
     if isinstance(data, FactMetricDefinition):
@@ -946,15 +851,11 @@ async def get_saved_fact_metric_sql(
     slug: str,
     metric_id: uuid.UUID,
 ) -> MetricGeneratedSqlResponse:
-    """Compile the clicked metric's real primary dependency-batch statements.
+    """Compile the primary dependency-batch SQL statements for a saved fact metric.
 
-    No adapter is connected and no warehouse statement is executed. The service
-    expands the same fact-table dependency closure as Collect now, builds the
-    worker's deduplicated conditional ``AggregateSpec`` registries, splits the
-    same effective manual windows into replay chunks — bounded by
-    ``compute_manual_collect_window`` and then widened to each metric's own resume
-    point, exactly as the batch does (``effective_manual_window``) — then invokes
-    the exact adapter SQL builders used by collection, down to the row LIMIT.
+    Connects to no warehouse and executes nothing. Expands ``_fact_collection_group``,
+    builds ``SpecRegistry`` aggregates, chunks ``effective_manual_window``, and
+    uses the collection SQL builders with ``metric_query_fetch_limit()``.
     """
     metric = await get_metric_definition(session, slug, metric_id)
     kind = metric.kind if isinstance(metric.kind, MetricKind) else MetricKind(metric.kind)
@@ -1031,16 +932,9 @@ async def get_saved_fact_metric_sql(
                     # the table select).
                     fact_table = saved_fact_tables.get(operand.fact_table_id)
                     if fact_table is None:
-                        # Deliberately NOT ``get_fact_table``: that raises
-                        # ``HTTPException(404, "Fact table not found")``, which is
-                        # neither ``CollectionError`` nor ``ValueError`` and so walks
-                        # straight past the handler below. The client asked about a
-                        # metric that exists; a bare 404 on the whole request says
-                        # the metric is missing, which is a different and wrong
-                        # answer. A ratio operand's fact table id lives in opaque
-                        # config JSON with no foreign key behind it, so a dangling
-                        # id is reachable for rows written before
-                        # ``fact_table_service`` started refusing the delete.
+                        # Use ``_load_project_fact_table`` (not ``get_fact_table``)
+                        # so a missing ratio-operand fact table raises ``ValueError``
+                        # and becomes a 422 naming the metric rather than a 404.
                         fact_table = await _load_project_fact_table(
                             session, slug, operand.fact_table_id
                         )
@@ -1087,13 +981,9 @@ async def get_saved_fact_metric_sql(
                     detail=f"Metric {definition.name!r} in the collection batch: {exc}",
                 ) from exc
 
-        # The window the batch will actually scan for THIS interval group, not the
-        # bare manual window. ``_run_fact_metrics_batch`` derives its own
-        # ``compute_manual_collect_window(interval_code)`` per interval group and
-        # then widens it per metric to that metric's resume point, so a group
-        # holding one lagging metric scans further back than the manual cap. The
-        # time literals in the disclosed statement are part of the statement; a
-        # window that is merely a lower bound makes this endpoint's promise false.
+        # Use ``effective_manual_window`` per interval group (matching
+        # ``_run_fact_metrics_batch``) so a lagging metric's wider resume window
+        # is reflected in the disclosed SQL time literals.
         time_from, time_to = await effective_manual_window(
             session, definitions=definitions, interval_code=interval_code
         )
@@ -1127,14 +1017,9 @@ async def get_saved_fact_metric_sql(
                         time_from=chunk_from,
                         time_to=chunk_to,
                         column_types=column_types,
-                        # The collector's fetch limit, not the ceiling: every
-                        # collection call site asks for one probe row above
-                        # METRIC_QUERY_ROW_LIMIT so ``reject_truncated_rows`` can
-                        # tell a full window from a cut-short one. Passing the bare
-                        # ceiling here disclosed ``LIMIT 100000`` for a statement
-                        # that runs ``LIMIT 100001`` — a one-character difference,
-                        # but this endpoint's whole contract is that the string can
-                        # be pasted into a warehouse console and reproduce the run.
+                        # Use ``metric_query_fetch_limit()`` (ceiling + 1 probe
+                        # row for ``reject_truncated_rows``) so the disclosed
+                        # LIMIT matches what collection executes.
                         limit=metric_query_fetch_limit(),
                     )
                 except ValueError as exc:

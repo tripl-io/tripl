@@ -1,10 +1,8 @@
-"""Read-side extras for scan configs: metrics schedule and freshness (#269).
+"""Read-side extras for scan configs: metrics schedule and source freshness.
 
-``scan_service`` owns the config CRUD; this module answers "when did metrics
-collection last run for this scan, and when is it next due" for the scan detail
-page, with the scheduler's own pure functions rather than a port of its rule,
-and builds every ``ScanConfigResponse`` so each carries its computed
-``freshness`` (which needs the project's settling window).
+Computes ``last_metrics_run_at`` / ``next_metrics_run_at`` via the scheduler's
+pure helpers and builds ``ScanConfigResponse`` rows with computed ``freshness``
+using each project's settling window.
 """
 
 from __future__ import annotations
@@ -144,15 +142,11 @@ async def _metrics_schedule(
     *,
     now: datetime,
 ) -> tuple[datetime | None, datetime | None]:
-    """``(last_metrics_run_at, next_metrics_run_at)`` for one scan config.
+    """Return ``(last_metrics_run_at, next_metrics_run_at)`` for one scan config.
 
-    The dispatcher collects only a config with an interval AND a time column
-    (``check_metrics_due``), so either missing means no next run. The next run
-    is the scheduler's bucket-half due check
-    (``core.collection_schedule.scan_config_collection_schedule``): the earliest
-    moment the config is due, which the dispatcher may still hold back (a live job, the
-    failure backoff, a demo's cooldown) — the same promise the monitoring
-    drilldown's ``next_collection_at`` makes.
+    Returns ``next_run_at=None`` without both ``interval`` and ``time_column``
+    (matching ``check_metrics_due``). ``next_run_at`` is the earliest due time
+    from ``scan_config_collection_schedule``; backoff or live jobs may delay it.
     """
     last_run_at, watermark = await load_collection_progress(session, config.id)
 

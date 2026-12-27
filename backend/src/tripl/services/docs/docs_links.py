@@ -1,23 +1,12 @@
-"""Links inside docs catalog notes (F22, GH #299; F24 part 2, GH #308).
+"""Docs catalog ``[[kind:target|label]]`` link parsing, warnings, and backlinks.
 
-A note links with ``[[kind:target]]`` plus an optional label
-(``[[event:signup|the signup event]]``). Links inside fenced or inline code are
-text, not links. The kinds:
-
-* plan entities, by NAME: ``event``, ``event-type``, ``field`` (``NAME`` or
-  ``EVENT_TYPE/NAME``), ``variable``, ``metric``, ``branch``, ``scan`` and
-  ``data-source``;
-* by id, so they survive renames and moves: ``doc`` (another note, with an
-  optional ``#heading`` anchor), ``alert-rule`` (rule names are not unique) and
-  ``user`` (an @mention, rendered ``@Name``).
-
-A link is stored as written (``DocLink``) and resolved on every read, against
-the project's MAIN branch for branched plan entities: a renamed event shows up
-as a broken link with up to three relink suggestions instead of silently
-pointing at a stale id. Routes match the search index's builders
-(``services/search/search_documents.py``), so a link opens the same page a search hit
-does. A link to a note the reader may not see resolves as ``unavailable`` and
-names nothing (``services/docs/docs_link_targets.py``).
+Links inside fenced or inline code are ignored. ``event``, ``event-type``, ``field`` and
+``variable`` are stored by name and resolved on the main plan. ``metric``, ``branch``,
+``scan`` and ``data-source`` are stored by name and resolved among the rows the project may
+use. ``doc`` (with optional ``#heading``), ``alert-rule`` and ``user`` are stored by id. Text
+that is not a UUID is kept as typed and reads as broken. Routes match
+``services/search/search_documents.py``. Links to hidden notes resolve as ``unavailable``
+without revealing existence.
 """
 
 from __future__ import annotations
@@ -92,12 +81,11 @@ def canonical_id(text: str) -> str | None:
 
 
 def split_target(kind: DocLinkKind, value: str) -> tuple[str, str | None]:
-    """``(target, qualifier)``.
+    """Split ``value`` into ``(target, qualifier)``.
 
-    A field splits ``TYPE/NAME`` (the qualifier is the event type); a note link
-    splits ``TARGET#anchor`` (the qualifier is the heading anchor). A target
-    stored by id is written in its canonical form, so two spellings of one
-    UUID are one link.
+    Fields split ``TYPE/NAME`` (qualifier is event type); doc links split
+    ``TARGET#anchor`` (qualifier is heading anchor). Targets stored by id are
+    written in canonical form, so two spellings of one UUID are one link.
     """
     text = value.strip()
     if kind == "field" and "/" in text:
@@ -123,7 +111,7 @@ def raw_link(kind: str, target: str, qualifier: str | None) -> str:
 
 
 def extract_links(body: str) -> list[ParsedLink]:
-    """Every plan link in ``body`` outside code, in order, at most ``MAX_LINKS_PER_FILE``."""
+    """Every catalog link in ``body`` outside code, in order, at most ``MAX_LINKS_PER_FILE``."""
     searchable = _strip_code(body)
     links: list[ParsedLink] = []
     for match in LINK_PATTERN.finditer(searchable):
@@ -274,16 +262,11 @@ async def backlinks(
     *,
     user_id: uuid.UUID | None,
 ) -> list[DocBacklinkItem]:
-    """Notes in this project or its organization that link to ``kind:name``.
+    """Return notes visible to ``user_id`` in this project or org that link to ``kind:name``.
 
-    Only the notes ``user_id`` can see (F24, ``docs_access.visible_docs_clause``);
-    ``None`` sees ``level`` notes only. ``name`` is a note's, an alert rule's or a
-    user's id for the kinds stored by id.
-
-    A qualified field (``checkout/amount``) also matches unqualified links to the
-    same field name, since those may mean it; an unqualified query matches every
-    link to the name. A note link matches whatever heading it anchors to, and a
-    note never lists itself.
+    ``user_id=None`` sees ``level`` notes only. Qualified fields also match
+    unqualified links to the same field name; doc links match any anchor and
+    exclude self-links.
     """
     target = backlink_target(kind, name)
     conditions = [DocLink.kind == kind, DocLink.target == target]

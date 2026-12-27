@@ -1,20 +1,13 @@
-"""Sharing a docs catalog note or folder (F24, GH #308).
+"""Reading and replacing visibility and shares on docs notes and folders.
 
-``GET``/``PUT .../docs/file/sharing`` and ``.../docs/folder/sharing``. The rules
-of who then sees what live in ``docs_access``; this module reads and replaces a
-note's (or a folder's) visibility and shares.
-
-* A note's sharing is changed by its author, or by an owner or admin of the
-  organization; every change is audited as ``doc.share_update`` with the
-  before and after (never the content).
-* A folder's sharing is changed by an organization owner or admin, or — for
-  project notes — by a project editor when every note that follows the folder
-  is either their own or still open to the whole project (``level``) and
-  editable by them. Holding an ``edit`` share on a restricted note does not
-  qualify: it lets a member edit a note, never widen who sees it.
-* Shares name members only: a user must be a member of the note's project (a
-  project note) or organization (an organization note), and a group must be
-  one of the organization's. Sharing never grants project access.
+- Note sharing may be changed by the author or an org owner/admin; every change
+  records ``doc.share_update`` with before/after state (never content).
+- Folder sharing may be changed by an org owner/admin, or (for project scope) a
+  project editor when every governed note is theirs or editable at ``level``
+  (an ``edit`` share on a restricted note never allows widening visibility).
+- A project note is shared only with members of the project, an organization note
+  only with members of the organization, and either with the organization's groups.
+  Sharing never grants level access.
 """
 
 from __future__ import annotations
@@ -231,12 +224,10 @@ async def _load_file(
     *,
     audit_read: bool,
 ) -> tuple[Project, DocFile, DocAccess, LevelRights]:
-    """The note, if the caller sees it; an org owner/admin also reaches a hidden one.
+    """Load a note for sharing read/write; org admins also reach hidden notes.
 
-    With ``audit_read`` (the GET), an org owner/admin reaching a note hidden
-    from them is a break-glass read of its sharing — who it is shared with —
-    and is audited as ``doc.break_glass_read`` like any other direct read. The
-    PUT is audited as ``doc.share_update`` instead.
+    When ``audit_read`` is true (GET), an org admin reaching a hidden note logs
+    ``doc.break_glass_read``; PUT logs ``doc.share_update`` instead.
     """
     project = await _resolve_project(session, slug)
     doc = await store.get_doc(session, project, scope, store.valid_path(path))

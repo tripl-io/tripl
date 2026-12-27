@@ -1,28 +1,15 @@
-"""Deleting an organization: mark it, then purge it in a worker job (F20 PR6, critique #26).
+"""Two-phase organization deletion: mark ``deleting``, then purge in a worker.
 
-A cascade cannot do it. Metric-scope anomalies have no foreign key to anything
-(see ``project_service.purge_project_rows``), photo blobs live in object
-storage, and ``projects``, ``data_sources``, ``api_keys`` and ``invitations``
-reference the organization ``ON DELETE RESTRICT`` on purpose. So:
-
-1. :func:`request_deletion` (the ``DELETE /orgs/{org}`` request) flips the row
-   to ``deleting``. From that commit on every read of the organization answers
-   404 (``org_resolution.ORG_IS_ACTIVE``): its URLs, its API keys, its members'
-   ``/auth/me`` list, its invitation links.
-2. :func:`purge_organization` (the ``org_delete.purge_organization`` task) purges
-   each project through ``purge_project_rows`` and deletes its photo blobs,
-   then every blob left under its ``orgs/{id}/events/`` prefix (in the
-   operator's store and its own), then the organization's data sources, API
-   keys, invitations, docs, settings rows and memberships, then the row, and
-   files ``org.delete_complete`` at platform scope (``organization_id`` NULL,
-   the slug in the payload): the organization the row would belong to no
-   longer exists. While a blob under the prefix cannot be deleted, the row and
-   its storage versions stay (``deleting``), so the prefix is not forgotten.
-
-The purge is idempotent: a job that died half-way is simply run again, each
-project committed as it goes. A job that ran out of retries is
-picked up by :func:`requeue_stranded_deletions`, run hourly by the
-``org_delete.requeue_stranded_org_deletions`` scheduled task.
+Cascade delete is not used because metric-scope anomalies lack foreign keys,
+photo blobs live in object storage, and core tables use ``ON DELETE RESTRICT``.
+1. :func:`request_deletion` flips status to ``deleting`` so all reads, API
+   keys, and invites return 404.
+2. :func:`purge_organization` removes projects, ``orgs/{id}/events/`` blobs,
+   org resources, and the org row, then records platform-scope
+   ``org.delete_complete``. While a blob under that prefix cannot be deleted, or
+   its store fails to list, the org row and its storage versions are kept for retry.
+   Legacy ``events/`` blobs and stores with no listing API do not hold the org back.
+Idempotent across retries; :func:`requeue_stranded_deletions` chases stalls hourly.
 """
 
 from __future__ import annotations
@@ -260,14 +247,10 @@ async def purge_organization(session: AsyncSession, org_id: uuid.UUID) -> PurgeR
 async def requeue_stranded_deletions(
     session: AsyncSession, *, now: datetime | None = None
 ) -> list[uuid.UUID]:
-    """Queue the purge of ``deleting`` organizations no job has touched for a while. Commits.
+    """Re-enqueue purges for ``deleting`` orgs untouched past :data:`STRANDED_DELETION_GRACE`.
 
-    The purge task retries a few times and then gives up; nothing else ever
-    looks at a ``deleting`` row, and its owner cannot retry (the
-    organization answers 404). So a row untouched for
-    :data:`STRANDED_DELETION_GRACE` — longer than a task may run — has no job
-    working on it. Its ``updated_at`` is bumped so the next pass leaves it alone
-    for another grace period. Safe because the purge is idempotent.
+    Bumps ``updated_at`` and commits so the next sweep waits a full grace period
+    before re-queuing. Safe because :func:`purge_organization` is idempotent.
     """
     at = now if now is not None else datetime.now(UTC)
     ids = list(
@@ -317,10 +300,10 @@ async def _photo_blobs(session: AsyncSession, project_id: uuid.UUID) -> set[Blob
 
 
 async def _driver(session: AsyncSession, backend: str, config_id: uuid.UUID | None) -> PhotoStorage:
-    """The operator's store by backend name, or the organization storage version.
+    """Return the operator store or the org storage version driver for a blob.
 
-    The organization's own versions are still readable here: they are deleted
-    with the organization row, after every project's blobs (F20 PR11).
+    Org storage versions remain readable here because they are deleted with the
+    org row only after all project blobs are removed.
     """
     if config_id is None:
         return storage_for(backend)
@@ -328,15 +311,11 @@ async def _driver(session: AsyncSession, backend: str, config_id: uuid.UUID | No
 
 
 async def _delete_blobs(session: AsyncSession, blobs: set[BlobRef]) -> tuple[int, int]:
-    """Delete each blob through the store its row named. Best-effort.
+    """Best-effort deletion of each blob through the store recorded on its row.
 
-    An organization's own bucket is reached with ITS credentials (the storage
-    version the blob was written with), the operator's store by backend name.
-    The rows are already gone, so a blob that cannot be deleted now is retried
-    by :func:`_clear_org_prefix`, which keeps the organization (and so its
-    prefix and storage versions) until it succeeds. A legacy ``events/`` key
-    in the operator's store is left to the maintenance sweep, which always
-    lists that prefix.
+    Org buckets use their stored version credentials; operator stores use the
+    backend name. Failures are retried by :func:`_clear_org_prefix` (which
+    retains the org until cleared); legacy ``events/`` keys are swept separately.
     """
     deleted = failed = 0
     for backend, key, config_id in sorted(blobs, key=lambda ref: (ref[0], ref[1])):

@@ -165,8 +165,8 @@ def metric_definition_error_backoff(
     delay = failure_backoff_delay(FAILURE_BACKOFF_AFTER, delta)
     if delay is None:  # pragma: no cover - curve is None only below threshold
         return None
-    # ``updated_at`` is only for rows that failed before ``last_collection_failed_at``
-    # existed; treating NULL as never failed would release them all at once.
+    # Fall back to ``updated_at`` when ``last_collection_failed_at`` is NULL so old
+    # error rows do not bypass cooldown all at once.
     failed_at = definition.last_collection_failed_at or definition.updated_at
     waited = now - to_utc(failed_at)
     if waited >= delay:

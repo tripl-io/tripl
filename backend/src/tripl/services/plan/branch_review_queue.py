@@ -1,26 +1,14 @@
-"""The "waiting on you" queue of plan-branch reviews, and who is due a reminder.
+"""Plan-branch review queue and reminder eligibility.
 
-A review is open for a user when they are an explicit reviewer
-(``plan_branch_reviewers``) of a working branch that is ``ready_for_review`` or
-``approved``, they did not author it, and they have not approved it in this
-round (approvals are wiped on submit, request changes and reopen). Nothing
-stores when the review was asked, so ``requested_at`` is the later of the
-reviewer row's ``created_at`` and the newest ``branch_review_requested``
-notification that is not a reminder (every submit writes a fresh one per
-reviewer, and so does adding a reviewer while the branch is in review). A
-reviewer with no notification of their own for the branch (muted, or the notify
-failed) takes the newest request any reviewer got, as a lower bound.
+A review is open for an explicit non-author reviewer on a ``ready_for_review``
+or ``approved`` working branch who has no approval row in the current round.
+``requested_at`` is the later of reviewer assignment and the newest non-reminder
+``branch_review_requested`` notification (falling back to any reviewer's newest
+request on that branch when muted or missing). Reminders share that kind and are
+distinguished by ``REVIEW_REMINDER_URL_PARAM`` in the URL.
 
-Known limit: a reviewer leaves the queue once any approval of theirs exists,
-even one the merge gate counts as stale (the branch changed after it). Telling
-them apart needs a plan snapshot per approved branch, which the sync reminder
-worker cannot build; the branch detail still flags the stale approval.
-
-Reminders reuse that notification kind and tell themselves apart by a
-``review_reminder`` query parameter on their URL.
-
-The one candidate statement serves the API (one user, async) and the reminder
-worker (all users, sync); neither runs a query per project or per branch.
+Limit: any existing approval removes the reviewer from the queue, even if stale,
+because the sync reminder worker cannot build plan snapshots.
 """
 
 from __future__ import annotations
@@ -136,13 +124,11 @@ def requested_at_of(
     last_request: datetime | None,
     branch_last_request: datetime | None = None,
 ) -> datetime:
-    """When the review was asked of one reviewer, in UTC.
+    """Return when the review was requested for one reviewer, in UTC.
 
-    The later of the reviewer row's age and their own last real request. A
-    reviewer with no notification of their own (they muted the branch, or the
-    notify failed) takes the newest request any reviewer of the branch got
-    instead, so a long-ago "added as reviewer" date does not overstate the wait
-    after a later submit.
+    Takes the later of ``reviewer_since`` and ``last_request``. Falls back to
+    ``branch_last_request`` when the reviewer has no notification of their own
+    so an old reviewer assignment does not inflate wait time after a resubmit.
     """
     since = to_utc(reviewer_since)
     seen = last_request if last_request is not None else branch_last_request

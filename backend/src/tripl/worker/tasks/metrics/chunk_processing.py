@@ -133,12 +133,10 @@ def _shadow_sample(
     event_type_column: str | None,
     time_column: str | None,
 ) -> dict[str, str]:
-    """The row's properties as the shadow inbox shows them.
+    """Build a shadow-inbox property sample via ``raw_values_from_row``.
 
-    Read through ``raw_values_from_row`` — the same column -> value view group
-    rules match on — minus empty values and JSON nulls, which say nothing about
-    what the event looks like. Capped at ``_SHADOW_SAMPLE_KEYS_MAX`` keys and
-    ``_SHADOW_SAMPLE_CHARS_MAX`` characters of names and values.
+    Drops empty strings and JSON ``"null"``, capped at ``_SHADOW_SAMPLE_KEYS_MAX``
+    keys and ``_SHADOW_SAMPLE_CHARS_MAX`` characters.
     """
     values = raw_values_from_row(
         data_row,
@@ -174,34 +172,13 @@ def _build_shadow_candidate_rows(
     project_id: uuid.UUID,
     scan_config_id: uuid.UUID,
 ) -> list[dict[str, object]]:
-    """Fold the per-(event type, identity) totals onto the grain of the table.
+    """Collapse ``shadow_agg`` onto ``(scan_config_id, event_name)`` for upsert.
 
-    ``shadow_agg`` entries are ``[count, first_bucket, last_bucket]`` with an
-    optional fourth item, the row samples; folded identities pool their
-    samples up to ``SHADOW_SAMPLE_LIMIT``.
-
-    ``shadow_agg`` is keyed per event type because the collector has to know
-    which type contributed what, but ``shadow_event_candidates`` is unique on
-    (scan_config_id, event_name) alone. The generated identity carries the event
-    type column only when ``event_name_format`` names it — that placeholder is
-    the documented exception both name builders honour; no other
-    route puts the type into the name, because the column gets no ``col_meta``
-    entry. So in a grouped scan whose format does NOT name the type, two event
-    types produce the SAME identity whenever their name-bearing values coincide.
-    Emitting a row per type then put two rows with one conflict key into a single
-    multi-row ON CONFLICT DO UPDATE, which Postgres refuses outright (cardinality
-    violation) and which aborted the whole collection run, every run, until a
-    plan event absorbed one of the two identities. A format that
-    does name the type is not exempt from the fold either — two types can still
-    collide through a group rule that rewrites both names to one.
-
-    One row per identity, carrying the combined volume and the widest observed
-    window. ``event_type_id`` is the type that contributed most of that volume —
-    it is what the shadow inbox pre-fills on Accept, so the meaningful type is
-    the right one to keep. Ties break on the textual id so the stored type
-    cannot flap between collections with dict iteration order.
+    Types share a name when the format omits the type or a group rule merges them; one row each
+    would break ``ON CONFLICT``. Sums counts, widens windows, pools samples up to the limit.
+    The type with the most volume wins; ties break on its id to stay stable between runs.
     """
-    # event_name -> (count, first_seen, last_seen, event_type_id, dominance rank)
+    # Map event_name to (count, first_seen, last_seen, event_type_id, dominance rank).
     folded: dict[str, tuple[int, datetime, datetime, uuid.UUID | None, tuple[int, str]]] = {}
     samples_by_name: dict[str, list[dict[str, str]]] = {}
     for (event_type_id, event_name), entry in shadow_agg.items():
@@ -359,11 +336,8 @@ def process_chunk(  # noqa: C901, PLR0915
     rows = rows[:metrics_row_limit]
     stats.rows_scanned = len(rows)
     if query_truncated:
-        # CollectionError, not ValueError: this message already names the setting to
-        # change, and only a CollectionError survives ``user_facing_error`` verbatim.
-        # As a ValueError it was replaced on ScanJob.error_message by the generic
-        # "Scan failed due to an internal error.", so the one thing that would
-        # have told the user what to do only ever reached the worker log.
+        # Raise CollectionError so the setting guidance survives
+        # user_facing_error into ScanJob.error_message.
         msg = (
             "Metrics query reached configured row limit "
             f"({metrics_row_limit}) for chunk "
@@ -398,13 +372,13 @@ def process_chunk(  # noqa: C901, PLR0915
         session.commit()
         return stats
 
-    # Aggregate metrics: (scan_config_id, event_id, bucket) -> count
+    # Aggregate metrics: (scan_config_id, event_id, bucket) to count
     event_agg: dict[tuple[uuid.UUID, uuid.UUID, datetime], int] = {}
-    # (scan_config_id, event_type_id, bucket) -> count
+    # (scan_config_id, event_type_id, bucket) to count
     type_agg: dict[tuple[uuid.UUID, uuid.UUID, datetime], int] = {}
-    # Reconciliation: bucket -> [total_count, matched_count]
+    # Reconciliation: bucket to [total_count, matched_count]
     coverage_agg: dict[datetime, list[int]] = {}
-    # (event_type_id | None, event_name) -> [count, first_bucket, last_bucket, samples]
+    # (event_type_id | None, event_name) to [count, first_bucket, last_bucket, samples]
     shadow_agg: dict[tuple[uuid.UUID | None, str], list[object]] = {}
     # Set only for a grouped scan; a chosen Event type names every row.
     et_col_idx = group_column_index(config, reg_index)
@@ -476,16 +450,10 @@ def process_chunk(  # noqa: C901, PLR0915
                         variable_index=replay_variables_by_token,
                     )
             elif event_name in archived_identities:
-                # Archived, not unplanned. The identity IS in the plan — the user
-                # put it away — so filing it as a shadow candidate resurrects the
-                # very row they retired. Take its volume back OUT of the
-                # denominator too: coverage asks "of the traffic the plan is meant
-                # to describe, how much does it describe", and archiving withdraws
-                # the event from that question on both sides. Leaving it in the
-                # denominator alone made archiving a busy event silently tank the
-                # project's coverage percentage. The volume is not
-                # lost — it still lands in the event-type series below, and the
-                # run reports it via ``ChunkStats.archived_volume``.
+                # Archived identities are retired plan events, not shadows: skip
+                # shadow filing and remove their volume from the coverage
+                # denominator so archiving does not depress coverage. Volume
+                # still stays in event-type totals and ``ChunkStats.archived_volume``.
                 coverage_entry[0] -= cnt
                 stats.archived_volume += cnt
                 stats.archived_identities_seen.add(event_name)
@@ -636,12 +604,9 @@ def process_chunk(  # noqa: C901, PLR0915
         type_delete_keys: list[tuple[uuid.UUID, datetime]] = [
             (et_id, bucket) for (_, et_id, bucket) in type_agg
         ]
-        # The breakdown delete key deliberately stops at the column: whether a
-        # value is stored under its own label or folded into "Other" follows
-        # from the window the top-N was ranked over, not from the data, and a
-        # replay chunk is rarely as wide as the chunk that first collected the
-        # window. Keying on the value left the previous label behind next to
-        # the new one, so the value was counted twice at read time.
+        # Key breakdown deletes on (scope, bucket, breakdown_column) without
+        # breakdown_value: top-N vs "Other" depends on chunk width, so
+        # value-level deletes leave stale labels and double-count at read time.
         breakdown_event_delete_keys: list[tuple[uuid.UUID, datetime, str]] = list(
             dict.fromkeys(
                 (
@@ -709,10 +674,9 @@ def process_chunk(  # noqa: C901, PLR0915
             breakdown_type_delete_keys,
             breakdown_in_config,
         )
-        # App-version breakdowns now store every version verbatim (retention is a
-        # read-time concern). Clear the whole version column for this window so a
-        # re-collection drops obsolete versions and legacy is_other="Other" rows
-        # instead of leaving them to double-count at read time.
+        # App-version breakdowns store every version verbatim (retention is a
+        # read-time concern). Clear the whole version column for this window so
+        # re-collection drops obsolete versions and legacy ``is_other`` rows.
         if config.app_version_column:
             stats.breakdown_metrics_deleted += delete_window(
                 session,

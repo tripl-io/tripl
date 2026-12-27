@@ -1,24 +1,14 @@
-"""Amazon Athena (engine version 3), on the Trino SQL layer.
+"""Amazon Athena (engine version 3) adapter over :class:`TrinoAdapter`.
 
-Athena engine version 3 is Trino: every statement :class:`TrinoAdapter` builds
-runs there as it is, so this class replaces the CONNECTION and nothing else:
+Reuses Trino SQL generation and replaces only the connection via ``pyathena``
+(``StartQueryExecution`` / ``GetQueryResults``). Uses the source's username and
+password as AWS access key ID and secret, and derives
+``athena.<region>.amazonaws.com`` from ``host``.
 
-* **pyathena instead of the Trino client.** Each statement is a
-  ``StartQueryExecution`` in the configured workgroup, polled until it ends, its
-  rows read back through ``GetQueryResults``. The access key ID and secret are
-  the source's user name and secret; the region comes from the host field and
-  always resolves to ``athena.<region>.amazonaws.com``.
-* **No session properties.** Athena has no ``query_max_run_time`` to set, so
-  the deadline is the client's: a timer stops the query execution
-  (``StopQueryExecution``) when the data source's timeout elapses, and the
-  workgroup's own limits still apply on top. The session zone is UTC on Athena
-  and cannot be changed; every literal and bucket names its zone anyway.
-* **pyathena's parameter formatting is never reached.** No parameters are ever
-  passed, so a ``%`` in a base query is sent as written.
-
-Everything Athena lacks that Trino has is outside what the adapter emits. Not
-verified against a live account: the release-tag workflow
-``athena-value-conformance.yml`` runs the value suite once one is configured.
+Athena has no ``query_max_run_time`` session property, so timeouts rely on the
+client timer calling ``StopQueryExecution`` alongside workgroup limits. The
+session timezone is fixed UTC, and no DB-API parameters are passed so literal
+``%`` characters in queries pass through unchanged.
 """
 
 from __future__ import annotations

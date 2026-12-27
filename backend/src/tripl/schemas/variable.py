@@ -12,17 +12,10 @@ from tripl.schemas.not_null_update import reject_explicit_nulls
 # Warehouse column or dotted JSON path, e.g. "variant" or "page_data.extra.variant".
 BINDING_PATTERN = re.compile(r"\A[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)*\Z")
 
-# The two list-row caps, declared where the contract is rather than where it is
-# applied, and imported from here by ``services.events.variable_value_service`` so the
-# number the response promises cannot drift from the number the accumulator
-# enforces. They reach the wire as ``maxItems``, and a row that overflowed one
-# now fails response validation instead of shipping: the value cap held only
-# within a single context row and a variable with a hundred contexts walked out
-# with 119 values, past a limit the description called hard.
+# List-row caps shared with ``services.events.variable_value_service`` and
+# enforced via ``max_length`` (``maxItems``) on ``VariableResponse``.
 SUMMARY_VALUE_LIMIT = 20
-# Event names shipped inline on the list row. The row only renders a preview
-# list (``event_count`` carries the true total), so a cap keeps a variable used
-# by hundreds of events from dominating the paged payload.
+# Max inline event names/refs on a list row (``event_count`` holds the full total).
 SUMMARY_EVENT_LIMIT = 20
 
 # Values one documented list may hold, a global one or an event's override.
@@ -331,13 +324,9 @@ class VariableValueContextResponse(BaseModel):
     value_kind: VariableValueKind
     observed_count: int
     values: list[str] = []
-    # When these stored values were last WRITTEN — not when a scan last
-    # confirmed them, and emphatically not when they were first seen. The scan
-    # (``sync_variable_contexts``) and the metrics replay both update the row in
-    # place, so ``TimestampMixin.onupdate`` fires only when a write changed
-    # something. A scan that re-observes nothing new leaves this frozen —
-    # "last seen" and "last checked" are both wrong, "last refreshed" is what
-    # it supports.
+    # Last write time, not last confirmation or first seen. Scans
+    # (``sync_variable_contexts``) and replays update in place, so unchanged
+    # re-observations leave ``updated_at`` untouched.
     updated_at: datetime
 
     model_config = {"from_attributes": True}

@@ -1,19 +1,8 @@
-"""Collaboration builder: what the team decided and keeps an eye on.
+"""Collaboration builder: duplicate dismissal, creator watches, and project docs.
 
-Authors three things a working team leaves behind:
-
-* one dismissed near-duplicate. The roster carries a deliberate pair
-  (``DUPLICATE_PAIRS``: a live event and a ready-for-dev twin in another team's
-  naming, describing the same moment),
-  which stays open for the duplicates view to flag; a pair that only LOOKS
-  alike (:data:`NOT_A_DUPLICATE`) was dismissed, so the view shows both
-  outcomes;
-* watch subscriptions for the creator on the events, the event type and the
-  catalog metric the coached chapters revisit;
-* two project docs pages: the tracking-plan conventions and the weekly promo
-  runbook, linking the plan entities they talk about.
-
-Everything needs a real author, so nothing is written without a creator.
+Dismisses :data:`NOT_A_DUPLICATE` (leaving ``DUPLICATE_PAIRS`` open), subscribes
+the creator to key entities, and seeds two project doc pages. Skips everything
+when ``ctx.created_by`` is ``None`` because every row requires a real author.
 """
 
 from __future__ import annotations

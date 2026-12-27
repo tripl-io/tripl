@@ -40,14 +40,9 @@ def upsert(
 ) -> None:
     """Insert ``rows``, or refresh the stored row holding the same ``keys``.
 
-    ``update`` names the columns that take the incoming value, or builds the
-    assignments from the incoming row. ``index_where`` selects a partial unique
-    index over ``keys``.
-
-    ``executemany`` runs one single-row statement over each batch instead of one
-    multi-row VALUES: it compiles once rather than building a bind parameter per
-    cell, which on a replay's breakdown rows cost several times the database's
-    own work.
+    ``update`` lists columns to overwrite or builds assignments from ``excluded``;
+    ``index_where`` targets a partial unique index. For large row sets, ``executemany=True`` runs
+    a single-row statement over each batch and avoids the cost of building a multi-row ``VALUES``.
     """
     if not rows:
         return

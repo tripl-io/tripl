@@ -1,23 +1,13 @@
-"""Which organizations serve photos from their own GCS bucket, for the CSP (F20 PR11).
+"""In-memory registry of orgs serving photos from their own GCS, for CSP ``img-src``.
 
-The Content-Security-Policy's ``img-src`` must admit ``storage.googleapis.com``
-wherever a page shows photos from a GCS bucket: signed and public URLs both
-point there. Before organizations had storage of their own that was a fixed
-question (``PHOTO_STORAGE_BACKEND=gcs``), answered once at startup; now it is
-asked per request (``SecurityHeadersMiddleware``):
+``SecurityHeadersMiddleware`` adds ``storage.googleapis.com`` per org request
+when that org's own storage is GCS (or still holds photos under a GCS version), and
+on SPA pages whenever any org has its own GCS storage, because the SPA switches
+orgs without a full document reload.
 
-* a request that names or binds an organization — the organization's own
-  storage is GCS, or some of its photos were written to a GCS version of its
-  own storage and are still read from there;
-* a page of the SPA — any organization on the instance has its own GCS
-  storage, because the SPA switches organizations without reloading the
-  document whose CSP applies.
-
-The middleware runs before any session exists, so this module keeps the set in
-memory: written through by an organization's settings save in this process
-(:func:`note_org_backend`), and reloaded from ``app_settings`` at most every
-:data:`REFRESH_SECONDS` by the middleware itself (:func:`refresh_if_stale`), so
-a save made by another process is picked up within that window.
+Updated write-through on save (:func:`note_org_backend`) and refreshed from the
+database at most every :data:`REFRESH_SECONDS` (:func:`refresh_if_stale`) so
+other worker processes observe changes.
 """
 
 from __future__ import annotations
@@ -46,7 +36,7 @@ _LOAD_TIMEOUT_SECONDS = 2.0
 
 @dataclass
 class _Registry:
-    #: organization id -> slug, for every organization whose own storage is GCS.
+    #: Maps organization ID to slug for organizations serving photos from their own GCS.
     gcs: dict[uuid.UUID, str] = field(default_factory=dict)
     loaded_at: float | None = None
 
@@ -64,13 +54,11 @@ def _stores_gcs(value: object) -> bool:
 
 
 async def load_from_database() -> dict[uuid.UUID, str]:
-    """Every organization whose photos may be served from a GCS bucket of its own.
+    """Load all organizations that serve current or older photos from their own GCS.
 
-    Two sources: a stored storage override naming the GCS backend (where new
-    uploads go), and a GCS storage VERSION some photo row still points at.
-    The second outlives the first: a photo is read with the version it was
-    written with, so an organization that moved back to the operator's store
-    still serves its older photos from ``storage.googleapis.com``.
+    Includes both orgs configured for GCS and orgs with existing photo rows
+    referencing a GCS :class:`PhotoStorageConfig`, since older photos still
+    read from their original version after a backend switch.
     """
     async with database.async_session() as session:
         rows = await session.execute(

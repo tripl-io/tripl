@@ -1,14 +1,9 @@
-"""Diff entries that are the machine's doing, not the author's.
+"""Tag non-authored diff removals as housekeeping so reviewers see authored changes first.
 
-A branch diff is read by a reviewer deciding whether to merge, and every row
-in it reads as "the author did this". Two kinds of removal are not that. A scan
-mints a variable for every JSON key it meets, including keys typed by users —
-on production a branch with two authored events showed seven removed variables
-named after cities, all "Auto-detected variable from data source scan", none
-bound, documented or referenced. And a removal main has ALSO
-made since the branch was cut is nothing the merge will do. Both are tagged
-here with a reason, kept out of the headline counts, and folded into one line
-by the UI; the entries themselves stay in the response, so nothing is hidden.
+Two removal kinds are tagged: unused scan-inferred variables (with no human
+edits, bindings, overrides, exclusions or references) and removals already made
+on main since the branch cut. Tagged entries stay in the response but are
+excluded from headline counts.
 """
 
 from __future__ import annotations
@@ -31,16 +26,11 @@ ALREADY_REMOVED_ON_MAIN = "already removed on main"
 
 
 def _bindings_are_the_scans(before: dict[str, Any]) -> bool:
-    """Whether the variable's bindings are exactly the ones the scan writes.
+    """Return True if ``before["bindings"]`` matches the scan default ``[source_name]``.
 
-    ``ensure_variable`` mints every scan variable with ``bindings=[source_name]``
-    and never touches them again, so that — not an empty list — is the scan's
-    own shape, and anything else is a hand-written binding
-    (``core.variable_retirement._human_claim`` reads it the same way). Requiring
-    NO bindings matched no scan-minted row at all: only a variable made through
-    the API, or a base serialised before bindings existed, so the very rows this
-    rule was written for stayed in the reviewer's counts. A
-    payload without the key predates bindings, and is read as the scan's.
+    Matches ``core.variable_retirement._human_claim``. Missing ``bindings`` in
+    older snapshots counts as scan-owned; any other list is treated as
+    hand-edited.
     """
     bindings = before.get("bindings")
     if bindings is None:
@@ -50,12 +40,10 @@ def _bindings_are_the_scans(before: dict[str, Any]) -> bool:
 
 
 def _name_is_the_scans(before: dict[str, Any]) -> bool:
-    """Whether the name is one the scan could have given this variable.
+    """Return True if ``before["name"]`` matches the scan-derived name for ``source_name``.
 
-    A person's rename is a mark like any other — the retirement sweep keeps a
-    renamed row for exactly that reason — and ``source_name`` is
-    what the scan named it by. A row without one has no scan-written name to
-    compare against.
+    A user rename disqualifies the variable from housekeeping. Rows without
+    ``source_name`` pass.
     """
     source_name = before.get("source_name")
     if not source_name:
@@ -65,18 +53,11 @@ def _name_is_the_scans(before: dict[str, Any]) -> bool:
 
 
 def _is_unused_scan_variable(before: dict[str, Any] | None) -> bool:
-    """A variable only the scan ever knew about.
+    """Return True if a removed variable has only scan-generated fields and no human marks.
 
-    Scan provenance is the description the generator stamps and nobody has
-    edited. "Unused" is every other place a person leaves a mark on a variable
-    left as the scan wrote it: no documented values, no per-event overrides, no
-    binding beyond the scan's own, the scan's name, and no tombstone — an
-    excluded variable is an instruction to the scan, and removing it un-excludes
-    the name, so the next scan mints it again. Whether an event still names it
-    is the one test the row cannot answer alone; ``note_references`` answers it
-    from the diff's new side, which no longer has the row but may still have
-    events that name it, and ``mark_housekeeping`` from main's. Drift triage and
-    observed values are not in the snapshot, so this rule cannot see them.
+    ``note_references`` and ``mark_housekeeping`` check event references. Snapshots
+    hold no drift triage or observed values, so a variable that has them can pass.
+    An excluded variable fails: removing it lets the next scan mint the name again.
     """
     if not before:
         return False
@@ -92,13 +73,10 @@ def _is_unused_scan_variable(before: dict[str, Any] | None) -> bool:
 
 
 def _tokens_of(before: dict[str, Any]) -> set[str]:
-    """Every name a ``${token}`` could use for the removed variable.
+    """Return all ``${token}`` names resolving to the removed variable.
 
-    ``core.variable_retirement.tokens_of`` itself, run on a transient row built
-    from the snapshot: the token arm ``plan_retirement`` keeps a REFERENCED
-    variable by, and the set the scan resolves tokens through. A copy spelled
-    out here could drift from it by a field, and tag a variable the plan still
-    names.
+    Delegates to ``core.variable_retirement.tokens_of`` on a transient
+    ``Variable`` so token matching cannot drift from retirement and scans.
     """
     bindings = before.get("bindings")
     name, source_name = before.get("name"), before.get("source_name")
@@ -132,16 +110,10 @@ def _tokens_named_by_events(payload: dict[str, Any]) -> set[str]:
 
 
 def note_references(entries: Iterable[PlanDiffEntry], new_payload: dict[str, Any]) -> None:
-    """Mark every removed variable an event in ``new_payload`` still names.
+    """Flag removed variables still referenced by ``${token}`` in ``new_payload`` events.
 
-    ``new_payload`` is the diff's new side, the one without the variable: the
-    branch, in a branch diff. The scan-shape test reads the row alone, and a
-    scan variable is normally still in scan shape AND referenced: the scan
-    itself rewrites field values to ``${<display name>}``. Without this, a
-    branch deleting a live ``session_time`` read as "unused scan variable
-    retired", out of the counts and past the merge's "deletes variables from
-    main" warning, while the merge deleted it on main with its observed values
-    and drift history, and left ``${session_time}`` unresolved.
+    Prevents live scan-shaped variables from being hidden as housekeeping when
+    deleting them would leave unresolved tokens after merge.
     """
     removed = [
         entry
@@ -165,25 +137,13 @@ def mark_housekeeping(
     behind_entries: Iterable[PlanDiffEntry] = (),
     main_payload: dict[str, Any] | None = None,
 ) -> None:
-    """Stamp ``housekeeping`` on the removals a reviewer need not read.
+    """Tag qualifying removal entries with ``housekeeping`` in place.
 
-    ``behind_entries`` is base-vs-main: what main did since the branch was cut.
-    A removal present on both sides is already true on main, so the merge
-    leaves nothing for it to do — the stronger statement, so it wins when both
-    rules match. The scan-variable rule needs no main side, so a legacy branch
-    without a base snapshot still gets it.
-
-    A removal whose scan identity reappears on an ADDED variable is half of a
-    rename, or a delete-and-recreate — the author's doing either way, whatever
-    the old row looked like. ``snapshot_rename_pairs`` names the pairs the merge
-    will make, but it needs main and runs after this; an identity carried by an
-    addition is the superset of those pairs, so it can only keep a removal in
-    the counts, never hide one. So can a reference: a
-    variable an event still names is in use, however scan-shaped the row —
-    on the diff's new side (``note_references``), or on main, ``main_payload``.
-    Main's events are read here because the merge deletes the variable THERE:
-    one main started naming after the cut is deleted on main with its observed
-    values, and main's ``${token}`` left unresolved, whatever the branch holds.
+    A ``source_name`` that reappears on an added variable is the author's rename and
+    stays counted. So does a variable an event names on the diff's new side or on main.
+    Pass ``main_payload``: the merge deletes the variable on main and would leave main's
+    ``${token}`` unresolved. ``ALREADY_REMOVED_ON_MAIN`` is checked first, so neither
+    exception applies to it.
     """
     removed_on_main = {_identity(e) for e in behind_entries if e.kind == "removed"}
     carried_on = {

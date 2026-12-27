@@ -1,23 +1,13 @@
-"""Generate events from breakdown analysis results.
+"""Persist catalog events, variables, and observed contexts from a breakdown analysis.
 
-Takes breakdown analysis (per-column cardinality stats + raw GROUP BY ALL rows)
-and produces deduplicated Event + EventFieldValue records.  Each breakdown row
-maps to one event, preserving actual column correlations from the data.
+Companion modules:
+- ``event_plan``: pure planning and ``name_row``, shared with dry runs and collector.
+- ``_event_identity``: scan-identity ordering, adoption, and race-safe insert.
+- ``_event_generator_lock``: per-project advisory lock for catalog writers.
+- ``_event_generator_variables``: variable index, creation, and context sync.
+- ``_event_generator_merge``: group rules and Apply-groups merging.
 
-Implementation is split across five sibling modules:
-
-* ``event_plan``                  — the PURE half: which events a breakdown
-  would produce, and under which names. Shared verbatim with the dry-run so a
-  preview cannot drift from what a real run does
-* ``_event_identity``             — one event per scan identity: the load
-  order, the adoption rule and the race-safe insert, shared with Apply groups
-* ``_event_generator_lock``       — the per-project lock every catalog writer takes
-* ``_event_generator_variables``  — variable detection, creation, context ops
-* ``_event_generator_merge``      — grouping rules, and the Apply groups merge
-  of events the catalog already holds, which a scan never runs
-
-What is left here is exactly the part that needs a ``Session``: turning the plan
-into rows, ensuring variables exist and recording variable contexts.
+This module handles only the ``Session``-backed materialization of ``plan_events``.
 """
 
 from __future__ import annotations
@@ -116,34 +106,11 @@ def generate_events(
     record_observations: bool = True,
     create_events: bool = True,
 ) -> GenerationResult:
-    """Generate events from breakdown analysis.
+    """Materialize ``event_plan.plan_events`` into ``Event``, field values, and variables.
 
-    Each row from the GROUP BY ALL breakdown becomes one event.
-    Low-cardinality columns use actual values from the row,
-    high-cardinality columns use detected templates with ${var} placeholders,
-    JSON columns use their actual path combo from the row.
-
-    Which events those are, and what they are called, is decided by
-    ``event_plan.plan_events`` — the same function the dry-run calls, so a
-    preview cannot promise names a run would not produce. Everything below the
-    plan is persistence.
-
-    ``json_path_samples`` carries observed values for JSON-path variables, which
-    the breakdown rows structurally cannot (see ``plan_column_meta``). It is the
-    caller's job to fetch them because only the caller has the adapter, and only
-    the caller can decide the sampling is affordable this run; omitting it plans
-    the same zero-observation contexts as before.
-
-    ``record_observations=False`` leaves every ``EventFieldObservation`` as it
-    is: a scheduled tick reading the collector's fallback window, rather than a
-    lookback the operator declared, must not replace a full scan's distribution
-    with what one narrow window happened to see.
-
-    ``create_events=False`` (the scan config's ``auto_create_events`` off) leaves
-    an identity no event answers to out of the catalog: the plan is the
-    authority, and the metrics collection files the identity in the
-    reconciliation inbox as a shadow candidate instead. Events that already
-    exist are matched and updated exactly as with creation on.
+    ``json_path_samples`` supplies adapter-sampled JSON-path values. Set
+    ``record_observations=False`` on narrow ticks to keep full-scan distributions,
+    and ``create_events=False`` to leave unknown identities for reconciliation.
     """
     result = GenerationResult()
     lock_project_catalog(session, project_id)
@@ -153,9 +120,8 @@ def generate_events(
     # is per branch, so a working branch may hold a same-named row; an unscoped
     # lookup would find both and raise ``MultipleResultsFound``.
     main_branch_id = plan_scope.main_branch_id(session, project_id)
-    # One token→variable index for the whole run: scan adoption (by name,
-    # source_name or user-editable binding), context attribution and token
-    # normalization all resolve through it.
+    # One token-to-variable index for the whole run: adoption, context
+    # attribution, and token normalization all resolve through it.
     variable_index = build_variable_index(session, project_id=project_id, branch_id=main_branch_id)
 
     plan = plan_events(
@@ -168,8 +134,8 @@ def generate_events(
         event_group_rules=event_group_rules,
         reserved_columns=reserved_columns,
         json_path_samples=json_path_samples,
-        # Nested objects fold into one property each; the dotted properties a
-        # person made theirs keep being named by the templates (F23).
+        # Nested objects fold into one property each; user-documented dotted
+        # properties keep their own paths in templates.
         documented_json_paths=documented_json_paths(
             session, project_id=project_id, index=variable_index
         ),
@@ -193,13 +159,8 @@ def generate_events(
     )
     if main_branch_id is not None:
         existing_events_query = existing_events_query.where(Event.branch_id == main_branch_id)
-    # ``uq_event_scan_identity`` guarantees one row per identity, so the map is
-    # no longer choosing between twins — production carried two acme-web
-    # pageview pairs written 94 ms apart before the constraint, and the repair
-    # moved the frozen twin of each to an identity no scan derives. What the
-    # order still decides is which of several rows with NO identity and one
-    # shared name gets to adopt it. The order and the adoption rule live in
-    # ``_event_identity``, shared with Apply groups.
+    # ``uq_event_scan_identity`` enforces one row per identity; winner order
+    # chooses which NULL-identity row adopts a shared display name.
     existing_events_list = (
         session.execute(existing_events_query.order_by(*scan_identity_winner_order()))
         .scalars()
@@ -209,13 +170,9 @@ def generate_events(
 
     variables_needed = plan.variables_needed
     if not create_events:
-        # Only the rows that will reach an event can store a token. A variable
-        # minted for an identity this run leaves out of the catalog is
-        # referenced by nothing, so the end-of-run sweep would retire it and the
-        # next run mint it again under a new id — a created/retired pair every
-        # tick for each path only unplanned traffic carries. Archived events
-        # are frozen (their field values are never rewritten), so their rows
-        # cannot store a token either.
+        # Mint variables only for non-archived events that will store the token;
+        # unplanned or archived identities cannot store tokens, so minting them
+        # would churn create/retire cycles on every tick.
         kept_tokens = {
             token
             for planned in plan.events
@@ -226,9 +183,8 @@ def generate_events(
         }
         variables_needed = [need for need in variables_needed if need.name in kept_tokens]
 
-    # Hoisted out of the column loop by the plan/persist split, in first-seen
-    # order — ``ensure_variable`` creates a variable with the FIRST type it is
-    # asked for and registers it on the index, so the order is behaviour.
+    # Keep first-seen order: ``ensure_variable`` creates a variable with the first
+    # type it is asked for and registers it on the index.
     for need in variables_needed:
         result.variables_created += ensure_variable(
             session,
@@ -253,18 +209,14 @@ def generate_events(
     # actually rewrote. Only those can invalidate an existing variable context.
     rewritten_fields: set[tuple[uuid.UUID, uuid.UUID]] = set()
 
-    # ``(event identity, column)`` -> the distinct values this run saw for it,
-    # each with its summed row count. More than one means breakdown rows
-    # collapsed and all but one value was discarded from the event; the run
-    # summary says so, and ``record_field_observations`` keeps the rest.
+    # Distinct values and summed row counts per ``(event_identity, column)``;
+    # multiple values mean rows collapsed and ``record_field_observations`` keeps them.
     values_seen: ValuesSeen = {}
-    # Event id -> field id -> its ``values_seen`` key, for the events this run
-    # wrote. Archived events and those past the ``max_events`` break stay out,
-    # so their stored observations are left alone.
+    # Mapping of event id to {field_id: values_seen_key} for written events only
+    # (archived events and those past ``max_events`` stay untouched).
     observed_fields: dict[uuid.UUID, dict[uuid.UUID, tuple[str, str]]] = {}
 
-    # Every row of an identity carries the union of its JSON keys, and each key
-    # its presence rate, instead of the busiest row's keys alone (F23).
+    # Merge each identity's rows into a JSON key union with per-key presence rates.
     ordered, presence = fold_json_properties(
         _rows_most_frequent_last(plan.events),
         [column for column, meta in col_meta.items() if meta.get("is_json")],
@@ -375,9 +327,7 @@ def generate_events(
             measured_events.add(existing.id)
         result.events_skipped += 1
 
-    # An event keeps one value per field, so a collapse throws the rest away.
-    # Before this the run said nothing about it, and the reader had no way to
-    # know that eleven other screens had been observed for the same event.
+    # Report fields where collapsing rows carried multiple distinct values.
     collapsed = sorted(
         (
             (event_name, col_name, len(values))
@@ -451,11 +401,10 @@ def generate_events(
         logger.info(f"Skipped {result.events_skipped} existing events (field values updated)")
     result.col_meta = col_meta
     result.event_type_id = event_type_id
-    # Keyed by scan identity (source_name == formatted event name); metric collection looks
-    # events up by the same row-derived name, so renamed events still match here.
-    # Exclude archived events so we don't collect metrics/send alerts for them, but hand
-    # their identities over separately — dropping them entirely is what made the collector
-    # mistake an archived event for an unplanned one.
+    # Keyed by scan identity, which metric collection derives from each row, so
+    # renamed events still match. Archived events are left out so that no metrics
+    # or alerts are produced for them. Their identities are returned separately:
+    # the collector would otherwise file them as unplanned events.
     result.events_by_name = {
         k: v for k, v in existing_by_identity.items() if v.status != EventStatus.archived
     }
@@ -468,21 +417,9 @@ def generate_events(
 def _rows_most_frequent_last(events: Sequence[PlannedEvent]) -> list[PlannedEvent]:
     """Order planned rows so the busiest row of each identity is written last.
 
-    ``plan_events`` emits one entry per breakdown row and leaves collapsing to
-    the caller, and ``_upsert_field_values`` keeps exactly one value per field,
-    overwriting on every later row. Every adapter returns rows ``ORDER BY _cnt
-    DESC``, so the value that survived a collapse used to come from the LAST row
-    processed — the *least* frequent combination the event fired on. That is not
-    merely arbitrary: it is anti-correlated with traffic, so an event advertised
-    the rarest screen it was ever seen on, which is what a windbar tap on a spot
-    reading ``purchase/main`` turned out to be.
-
-    ``row_count`` was already computed for every row and read by the dry run;
-    the real run simply never looked at it. Identities keep their
-    first-appearance order, so creation order and ``next_event_order`` are
-    unchanged — only the rows within one identity are re-ordered, ascending, so
-    the busiest is applied last and wins. A row with no count sorts first: a
-    known count is a better answer than no answer.
+    Adapters return rows ``ORDER BY _cnt DESC``, while ``_upsert_field_values``
+    is last-write-wins. Preserves identity first-appearance order while sorting
+    rows within each identity ascending by ``row_count`` (``None`` first).
     """
     first_seen: dict[str, int] = {}
     for planned in events:
@@ -500,21 +437,11 @@ def _upsert_field_values(
     event: Event,
     field_values: Sequence[tuple[uuid.UUID, str, str]],
 ) -> set[tuple[uuid.UUID, uuid.UUID]]:
-    """Set field values on ``event``, deduplicating by ``field_definition_id``.
+    """Upsert field values via ``event.field_values`` and return changed ``(event, field)`` pairs.
 
-    Writes through the ``field_values`` relationship (not a bare ``session.add``)
-    so that values queued during this scan are reflected in the in-memory
-    collection. Without this, multiple breakdown rows collapsing to the same
-    event (e.g. via scan group rules) re-queue the same
-    ``(event_id, field_definition_id)`` pair and violate
-    ``uq_event_field_value_event_field`` on flush.
-
-    Returns the ``(event_id, field_definition_id)`` pairs this call actually
-    changed or newly created — an authored value, or one that already reads the
-    same, is NOT reported. Callers use that to scope what the run invalidated,
-    which is a NECESSARY condition there and not a sufficient one: a rewrite
-    cannot invalidate the context of a variable the run is barred from observing.
-    See ``sync_variable_contexts``.
+    Avoids bare ``session.add`` so collapsing rows deduplicate in memory instead
+    of violating ``uq_event_field_value_event_field``. Skips authored/unchanged
+    values; returned pairs scope stale-context deletion in ``sync_variable_contexts``.
     """
     rewritten: set[tuple[uuid.UUID, uuid.UUID]] = set()
     fv_by_fd = {fv.field_definition_id: fv for fv in event.field_values}

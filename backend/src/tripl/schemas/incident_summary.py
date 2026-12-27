@@ -1,4 +1,4 @@
-"""Incident summary (F14, #267): a short, cited, AI-written account of one incident."""
+"""Incident summary schemas for cited AI summaries of an incident."""
 
 from __future__ import annotations
 

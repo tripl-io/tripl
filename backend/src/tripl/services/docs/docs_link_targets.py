@@ -1,26 +1,12 @@
-"""Resolving the docs catalog links (F24 part 2, GH #308).
+"""Batch resolution for docs catalog ``[[kind:target]]`` links (one query per kind).
 
-``docs_links`` parses every ``[[kind:target]]``; this module resolves them, one
-query per kind:
+Resolves plan entities against ``main``, named entities (variables on ``main``, metrics,
+branches, scans, usable data sources) with up to three relink suggestions when
+broken, and ID entities (alert rules, org members, docs).
 
-* plan entities (``PLAN_KINDS``): ``event``, ``event-type`` and ``field`` against
-  the project's main plan;
-* by NAME, with up to three relink suggestions when the name is gone:
-  ``variable`` (on the main plan), ``metric``, ``branch``, ``scan`` (project)
-  and ``data-source`` (the sources the project may use,
-  ``data_source_scope.usable_by_project_clause``);
-* by id: ``alert-rule`` (a rule of one of the project's destinations), ``user``
-  (a member of the project's organization, rendered ``@Name``) and ``doc``.
-
-A note link resolves only for a reader who may see the target
-(``docs_access.visible_docs_clause``): anyone else gets ``unavailable`` with no
-title, path, route or id, so the link reveals nothing but its own text. A
-missing note answers exactly the same (``unavailable``, no reason), so a link
-is never an oracle for whether a hidden note with some id exists.
-
-:func:`normalize_doc_links` is the SAVE-time step that turns a hand-typed
-``[[doc:path/to/note.md]]`` into the id form, when the path names a note the
-author can read; otherwise the text is left alone and reads as a broken link.
+Missing and hidden notes both resolve identically to ``unavailable`` with no
+metadata so links cannot probe hidden note IDs. :func:`normalize_doc_links`
+rewrites readable hand-typed ``[[doc:path]]`` links to IDs on save.
 """
 
 from __future__ import annotations
@@ -485,14 +471,11 @@ async def resolve_links(
     *,
     user_id: uuid.UUID | None = None,
 ) -> list[DocLinkResolution]:
-    """Resolve each ref for the reader ``user_id``, in input order.
+    """Resolve ``refs`` for ``user_id`` in input order using one query per kind.
 
-    Event, event type and field against the project's main plan, and every other
-    kind through :func:`resolve`. A note link resolves only for a reader who may
-    see the note; ``None`` (no reader) sees ``level`` notes only. One query per
-    kind, whatever the number of refs. Relink suggestions go to the first
-    ``MAX_SUGGESTED_REFS`` broken links only (in input order), so a note full of
-    broken links costs a bounded amount per read.
+    Note links honor ``visible_docs_clause`` (``user_id=None`` sees ``level``
+    only). At most ``MAX_SUGGESTED_REFS`` broken links receive relink
+    suggestions to bound read cost.
     """
     if not refs:
         return []

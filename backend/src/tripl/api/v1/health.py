@@ -1,9 +1,7 @@
-"""Event health score reads (F15, #268).
+"""Event health score reads.
 
-Every route is a read: no write gate, so a viewer member may call them, and the
-membership gate mounted in ``api.v1.router`` answers 404 to a non-member. They
-take no branch parameter and always answer about the MAIN plan's non-archived
-events — the rows scans write facts for.
+All routes are read-only (viewers allowed; non-members get 404). They take no
+branch parameter and always report on the main plan's non-archived events.
 """
 
 import uuid

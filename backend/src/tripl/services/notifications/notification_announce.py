@@ -1,15 +1,9 @@
-"""Shared plumbing for the request-path notification hooks (#259).
+"""Shared request-path notification helpers for comment, event, and branch writes.
 
-Every write that announces itself — an event comment, a photo comment, a
-branch comment or review step, a new event — does two things after its own
-rows are in the session: auto-subscribe someone, and ``notify``. Neither may
-fail the write. :func:`best_effort` runs one such step inside a SAVEPOINT: a
-failure rolls back only what the step wrote, is logged, and the caller's
-transaction commits as if the step had never run.
-
-:func:`announce_mentions` is the one @mention pass every comment surface uses,
-so an event comment, a photo comment and a branch comment reach a mentioned
-person the same way: always (mute ignored), and exactly once per comment.
+:func:`best_effort` runs auto-subscribe or ``notify`` inside a savepoint so a
+notification failure rolls back only itself and never fails the caller's write.
+:func:`announce_mentions` runs the shared ``@mention`` pass, ignoring mutes and
+returning the notified user ids so later passes can exclude them.
 """
 
 from __future__ import annotations

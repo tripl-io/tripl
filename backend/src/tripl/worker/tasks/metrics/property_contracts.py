@@ -1,4 +1,4 @@
-"""The property contracts one scan checks for an event type (F23, #306)."""
+"""The property contracts one scan checks for an event type."""
 
 from __future__ import annotations
 

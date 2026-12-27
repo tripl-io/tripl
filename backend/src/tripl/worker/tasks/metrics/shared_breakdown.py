@@ -1,19 +1,10 @@
-"""One warehouse read per scheduled tick instead of two, when the windows agree.
+"""Reuse one warehouse read across catalog sync and metrics collection on a tick.
 
-A scheduled tick reads its window twice: the catalog sync's breakdown
-(``get_full_breakdown``: GROUP BY every column, ``ORDER BY _cnt DESC``) and the
-metrics chunk (``get_time_bucketed_counts``: the same GROUP BY plus a time
-bucket). Same base query, same columns, same JSON value paths. When the catalog
-window IS the one collection chunk, the breakdown is just the bucketed rows
-summed over ``_bucket`` — so the second read is pure cost. On a production
-ClickHouse both reads were 3-20 GiB per window, and together the larger share of
-the warehouse time a tick spends.
-
-:func:`prefetch_tick_rows` runs the bucketed query once, before the catalog
-sync. :class:`PrefetchedBreakdownAdapter` hands the catalog the folded rows for
-the one ``get_full_breakdown`` call they answer, and delegates everything else
-to the real adapter, so ``sync_catalog`` and the cardinality analyzers do not
-change. ``process_chunk`` then reuses the same rows instead of querying again.
+When the catalog sync window equals the single collection chunk, the breakdown
+is just the bucketed counts summed over ``_bucket``. :func:`prefetch_tick_rows`
+runs ``get_time_bucketed_counts`` once; :class:`PrefetchedBreakdownAdapter`
+serves matching ``get_full_breakdown`` calls by folding those rows and delegates
+everything else, while ``process_chunk`` reuses the same rows.
 """
 
 from __future__ import annotations
@@ -101,12 +92,10 @@ def _hashable(value: object) -> object:
 
 
 def fold_buckets(rows: list[tuple[object, ...]]) -> list[tuple[object, ...]]:
-    """``get_full_breakdown`` rows from ``get_time_bucketed_counts`` rows.
+    """Fold ``get_time_bucketed_counts`` rows into ``get_full_breakdown`` rows.
 
-    Drops ``_bucket`` (the first cell), sums ``_cnt`` (the last) per remaining
-    combination, and orders by that sum descending — the breakdown's
-    ``ORDER BY _cnt DESC``. Ties keep first-seen order; the SQL leaves them
-    unordered, so no caller may rely on them either way.
+    Drops ``_bucket`` (index 0), sums ``_cnt`` (index -1) per combination, and
+    orders by total descending. Tie ordering is unspecified.
     """
     totals: dict[object, tuple[tuple[object, ...], list[int]]] = {}
     for row in rows:
@@ -123,12 +112,10 @@ def fold_buckets(rows: list[tuple[object, ...]]) -> list[tuple[object, ...]]:
 
 
 class PrefetchedBreakdownAdapter:
-    """The real adapter, except for the one breakdown the prefetched rows answer.
+    """Adapter wrapper serving matching ``get_full_breakdown`` calls from prefetched rows.
 
-    ``get_full_breakdown`` is served from :func:`fold_buckets` only when every
-    argument matches the prefetch — base query, columns, JSON value paths and the
-    time window — and otherwise goes to the warehouse as before. Every other
-    attribute is the wrapped adapter's own.
+    Folds the prefetched rows only when base query, columns, JSON value paths,
+    and time window all match; otherwise delegates to the real adapter.
     """
 
     def __init__(self, adapter: BaseAdapter, tick: TickRows) -> None:

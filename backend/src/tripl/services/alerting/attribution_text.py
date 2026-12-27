@@ -1,19 +1,10 @@
-"""Alert-side reading of the stored "why did this move" attribution (GH #255).
+"""Read and format stored ``MetricAnomalyAttribution`` rows for alert messages.
 
-The attribution itself is computed ONCE, by the metrics worker, right after the
-anomaly is written, and stored in ``metric_anomaly_attributions`` — so an alert
-and the drilldown's Why panel quote the same numbers. This module only reads
-that row back and phrases it:
-
-    92% of the drop comes from platform = ios (−3,120 of −3,390)
-
-``format_attribution_line`` is a pure function over the stored shape — exactly
-``core.analyzers.attribution.attribution_headline`` (+ ``release_line``) — so it
-accepts the ORM row or the plain dict the API serializes; ``load_attributions``
-and ``load_attributions_for_scopes`` are the two small DB readers.
-
-Nothing here may raise into an alert send: the callers wrap the loaders, and the
-formatter degrades to ``""`` on any shape it does not understand.
+Shares ``core.analyzers.attribution.attribution_headline`` and ``release_line``
+with the drilldown API so alerts and the Why panel report identical numbers.
+:func:`format_attribution_line` returns ``""`` for a payload it cannot read. The
+loaders and :func:`attribution_line_for_scope` can raise, so an alert send must
+catch their errors: attribution must never stop a delivery.
 """
 
 from __future__ import annotations
@@ -51,14 +42,11 @@ def format_attribution_line(
     *,
     bucket: datetime | None = None,
 ) -> str:
-    """The alert item's "why" one-liner, or ``""``.
+    """Format an unescaped one-line attribution summary, or ``""``.
 
-    Exactly ``attribution_headline`` (+ ``"; " + release_line`` when there is
-    one) from ``core.analyzers.attribution`` — the strings the API returns and
-    the UI renders — so the alert and the drilldown can never disagree. The
-    release half needs the flagged ``bucket`` for its lead time and is left out
-    without it. Escaping is the renderer's job (per message format), never
-    done here.
+    Joins ``attribution_headline`` and (when ``bucket`` is provided)
+    ``release_line`` from ``core.analyzers.attribution``. Caller escapes the
+    result for its message format.
     """
     if attribution is None:
         return ""
@@ -80,7 +68,7 @@ def format_attribution_line(
 def load_attributions(
     session: Session, anomaly_ids: Iterable[uuid.UUID]
 ) -> dict[uuid.UUID, MetricAnomalyAttribution]:
-    """``anomaly_id -> stored attribution row`` for the ids that have one."""
+    """Return stored attribution rows keyed by ``anomaly_id``."""
     ids = {anomaly_id for anomaly_id in anomaly_ids if anomaly_id is not None}
     if not ids:
         return {}

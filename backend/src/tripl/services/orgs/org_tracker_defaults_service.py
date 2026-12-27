@@ -1,30 +1,14 @@
-"""An organization's issue-tracker defaults, and how a project's config overrides them (F20 PR12).
+"""Organization-level Jira and Linear defaults and project-override resolution.
 
-An organization owner/admin sets Jira and Linear defaults once — the Jira site,
-the account and API token it authenticates with, a default Jira project; a
-Linear API key and default team — and every project of the organization uses
-them unless its own ``project_tracker_config`` says otherwise. A project still
-opts in itself (``enabled``, ``tracker_type`` stay per project): an
-organization default never starts creating tickets for a project nobody wired.
+Stored per organization in ``app_settings`` (:data:`TRACKER_DEFAULTS_KEY`) with
+encrypted secrets and no operator fallback layer. Projects still opt in via
+``enabled`` and ``tracker_type``.
 
-Stored as one ``app_settings`` document per organization
-(key :data:`~tripl.models.app_setting.TRACKER_DEFAULTS_KEY`), secrets
-encrypted like every other tracker credential and never returned. There is no
-operator layer beneath it: a self-hosted default organization stores its own
-document like any other.
-
-Resolution (:func:`effective_jira`, :func:`effective_linear`), per field:
-
-* the project's value when it has one, else the organization's default;
-* EXCEPT the Jira endpoint group — site URL, account e-mail, API token — which
-  is one unit (critique #13): a project that names its own Jira site or account
-  never has the organization's token sent there. Setting any of the three in
-  the project makes all three the project's.
-* Linear's host is fixed, so its key and team resolve independently.
-
-Every organization value is checked on save (the Jira site through
-``validate_jira_base_url``, which refuses private addresses) and again right
-before each outbound call by the worker, as a project's own values are.
+Resolution (:func:`effective_jira`, :func:`effective_linear`) treats the Jira
+endpoint group (site URL, auth email, API token) as one unit so a project
+setting its own site never receives the org's token. Linear's host is fixed, so
+key and team resolve independently. Jira URLs reject private hosts at save and
+at outbound use.
 """
 
 from __future__ import annotations

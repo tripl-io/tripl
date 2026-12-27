@@ -1,23 +1,14 @@
-"""Worker task for the detector settings dry run (tripl-1m41, v1).
+"""Worker task for detector settings dry runs.
 
-"What would the Anomalies page show for the last N weeks under these settings?"
-Each scope is scored once, as of now, under the saved settings and again under
-the draft, through the same scoring functions the live detection path calls
-(:func:`detect.score_volume_scope`, :func:`detect.score_catalog_metric`), and the
-signals that differ are kept on the job row. This is a final-state pass, not a
-replay of past scans: it does not say what would have alerted at the time.
+Scores each scope once under saved settings and once under draft settings via
+:func:`detect.score_volume_scope` and :func:`detect.score_catalog_metric`,
+storing differing signals on the job row. Final-state pass, not a scan replay.
 
-What it never does:
-
-* write to a detection table. The scoring session opens ``READ ONLY`` on
-  PostgreSQL and refuses any flush; only the job row is written, on a second
-  session;
-* send anything. No alert, notification or alert task is reached from here;
-* compare with stored ``MetricAnomaly`` rows. Both sides are scored fresh. The
-  stored count is a reference figure in the summary.
-
-One run at a time per instance: the claim below refuses while another job has a
-fresh heartbeat, and a finishing job hands the queue to the oldest pending one.
+Guarantees: never writes detection tables (scoring session is ``READ ONLY`` on
+PostgreSQL with a flush guard; job updates use a second session), never sends
+alerts, and scores both sides fresh (stored ``MetricAnomaly`` count is only a
+summary reference). Serialized to one run at a time per instance via heartbeat
+claims and oldest-pending hand-off.
 """
 
 from __future__ import annotations
@@ -140,13 +131,11 @@ def _fresh_running(session: Session, *, now: datetime, exclude: uuid.UUID | None
 
 
 def claim_job(session: Session, job_id: uuid.UUID, *, now: datetime | None = None) -> str:
-    """Take the job for this worker unless another run holds the instance.
+    """Claim ``job_id`` for this worker unless another run holds the instance.
 
-    The advisory lock covers only this check-and-claim, so two workers cannot both
-    see "nothing running". A pending job is claimed; so is a running one whose
-    heartbeat went stale (a re-claim after the worker died). Anything else
-    leaves the row alone: ``BUSY`` when a run is in flight or the job is not
-    claimable, ``NOT_FIRST`` when an older job is still waiting its turn.
+    Advisory lock guards only check-and-claim. Claims pending jobs oldest first
+    (``NOT_FIRST`` if an older pending job waits) or running jobs with stale
+    heartbeats; returns ``BUSY`` otherwise.
     """
     now = to_utc(now or datetime.now(UTC))
     lock_conn, acquired = try_acquire_advisory_lock(session, _CLAIM_ADVISORY_LOCK_KEY)
@@ -785,12 +774,10 @@ def run_anomaly_settings_dry_run(self: object, job_id: str) -> dict[str, object]
 
 @worker_task(REQUEUE_STRANDED_ANOMALY_DRY_RUNS)
 def requeue_stranded_anomaly_dry_runs() -> dict[str, int]:
-    """Fail dry runs whose worker is gone and start the next waiting one.
+    """Fail running dry runs with stale heartbeats past ``STRANDED_AFTER`` and kick the queue.
 
-    A re-claimed job takes over a stale job by itself (:func:`claim_job`); this
-    covers the rest: a job nobody picked up in ``STRANDED_AFTER`` is failed, and
-    pending jobs are dispatched when nothing is running (a lost enqueue
-    would otherwise leave them waiting for ever).
+    Complements :func:`claim_job` by failing abandoned jobs and dispatching the
+    oldest pending job when nothing is running (covering lost enqueues).
     """
     session = _get_sync_session()
     lock_conn = None

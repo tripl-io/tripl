@@ -162,17 +162,9 @@ def _get_json_path_samples(
     if not json_column_names:
         return {}
 
-    # No ``except AttributeError`` fallback here any more. It existed for an
-    # "adapter without native discovery", but ``BaseAdapter.get_json_path_samples``
-    # IS that fallback — a concrete default that samples rows and flattens the
-    # JSON locally — and every adapter the registry can build derives from
-    # ``BaseAdapter``. So the except could no longer fire for a missing method,
-    # only for an AttributeError raised INSIDE an adapter (a None client, a
-    # renamed attribute), which it answered with a local 1000-row sample instead
-    # of the warehouse-side discovery ClickHouse and Postgres override this with:
-    # a different, worse result, reported as success and logged nowhere. An
-    # adapter bug now reaches ``preview_scan_config_async`` and fails the job,
-    # like every other adapter failure in that task.
+    # Do not catch ``AttributeError`` here: every adapter inherits
+    # ``BaseAdapter.get_json_path_samples``, so catching it would silently
+    # downgrade real adapter bugs into local sampling.
     return adapter.get_json_path_samples(
         base_query,
         json_column_names,
@@ -202,20 +194,12 @@ def summarize_event_properties(
     event_name_column: str,
     properties_column: str,
 ) -> dict[str, object]:
-    """What the "event + properties" preset yields from a preview's sample rows.
+    """Summarize what the ``event_properties`` preset would catalogue from the sample rows.
 
-    One entry per event name, busiest first, each with every key its rows'
-    properties carried: the share of the event's rows that carried it, the type
-    ``infer_property_type`` reads off the values (the one a run would set), and
-    a few example values. The name is the event column's value formatted the way
-    the planner formats it, and a row whose name comes out empty is skipped, as
-    a run skips it.
-
-    Keys are the properties a run catalogues: the JSON's leaf paths, with a
-    nested object folded into ONE property the way the scan folds it
-    (``object_property_paths``, F23.4e) — the preset pins no path, so every
-    object folds. A summary of a sample: an event or key missing here may still
-    exist, which the dry run answers for the whole lookback window.
+    Must match a real run: names go through ``format_value``, rows with an empty name are
+    skipped, nested objects fold through ``object_property_paths``, and types come from
+    ``infer_property_type``. Changing one of these only here makes the preview promise
+    events or properties the scan does not create.
     """
     summary: dict[str, object] = {
         "event_name_column": event_name_column,
@@ -308,18 +292,12 @@ def build_preview_payload(
     event_name_column: str | None = None,
     properties_column: str | None = None,
 ) -> dict[str, object]:
-    """Connect and sample rows for a fast, single-query preview.
+    """Connect and sample rows for a fast preview matching ``ScanConfigPreviewResponse``.
 
-    Deliberately does NOT discover JSON paths: that scan can be slow on large
-    tables and is requested separately via ``build_json_paths_payload`` (the
-    "Discover JSON keys" action). The shape still mirrors
-    ``ScanConfigPreviewResponse``; ``json_columns`` lists the JSON-typed columns
-    with empty ``paths`` so the UI knows discovery is available.
-
-    With both ``event_name_column`` and ``properties_column`` (the "event +
-    properties" preset) the payload also carries ``event_properties``,
-    summarised from every fetched row rather than the few shown, so the keys an
-    event carries are not limited to the rows picked for their diversity.
+    Do not discover JSON paths here: discovery can be slow on large tables, so it runs
+    separately in ``build_json_paths_payload``. JSON columns are listed with empty ``paths``.
+    With both preset columns set, ``event_properties`` summarizes every fetched row, not
+    only the rows shown.
     """
     adapter.test_connection()
 
@@ -395,13 +373,11 @@ def build_json_paths_payload(
     time_from: datetime | None = None,
     time_to: datetime | None = None,
 ) -> dict[str, object]:
-    """Discover JSON path candidates for the source query.
+    """Discover JSON path candidates for ``base_query``.
 
-    This is the slow half of the preview (it scans the source to enumerate
-    nested JSON keys), so it runs as its own worker job behind an explicit
-    "Discover JSON keys" action. Returns ``{"json_columns": [...]}`` where each
-    JSON column carries its discovered ``paths`` (plus any already-selected
-    ``json_value_paths`` so they stay visible even with no sampled value).
+    Runs as its own worker job because the discovery can be slow on large tables.
+    Returns ``{"json_columns": [...]}`` merging discovered paths with already
+    selected ``json_value_paths`` so selected paths remain visible without samples.
     """
     adapter.test_connection()
 

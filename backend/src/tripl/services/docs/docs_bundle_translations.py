@@ -1,16 +1,10 @@
-"""Translations in docs import and export: ``<note>.<lang>.md`` next to ``<note>.md``.
+"""Docs translation bundle import and export (``<note>.<lang>.md`` files).
 
-An export writes each translation with text as a file named after its note
-plus the language, ``guides/setup.de.md``, and marks it in the JSON bundle with
-``translation_of`` and ``lang``. A translation whose file name is already a
-note's path is left out: the note wins.
-
-An import reads a file as a translation when the bundle says so, or when its
-name is ``<stem>.<tag>.md``, ``<stem>.md`` is a note (in the bundle or in the
-scope) and no note lives at the file's own path. So ``notes.v2.md`` stays a
-note, and so does ``release.en.md`` when there is no ``release.md``. An
-imported translation is taken to match the original as imported: its
-``source_revision`` is the note's revision after the import.
+Exports emit each non-empty translation with ``translation_of`` and ``lang``,
+skipping names already occupied by a note. Imports recognize explicit metadata
+or ``<stem>.<tag>.md`` when ``<stem>.md`` exists as a note and no note lives at
+the translation path. Imported translations stamp ``source_revision`` to the
+note's post-import revision.
 """
 
 from __future__ import annotations
@@ -38,7 +32,7 @@ _TRANSLATION_NAME = re.compile(
 
 
 def translation_path(path: str, lang: str) -> str:
-    """``guides/setup.md`` in ``de`` -> ``guides/setup.de.md``."""
+    """Insert ``.{lang}`` before ``.md`` (for example ``guides/setup.de.md``)."""
     stem = path[:-3] if path.lower().endswith(".md") else path
     return f"{stem}.{lang}.md"
 

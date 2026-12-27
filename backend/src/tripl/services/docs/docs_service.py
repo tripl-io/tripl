@@ -1,22 +1,13 @@
-"""The docs catalog: Markdown notes for people and AI agents (F22, GH #299).
+"""Docs catalog CRUD for project-scoped and organization-scoped Markdown notes.
 
-Two scopes, both reached through a project: its own notes (``project``) and its
-organization's (``organization``). Every public function takes the path's
-project slug and resolves it in :func:`_resolve_project`, the one place a
-project is looked up here.
+Every content write parses frontmatter, rebuilds links, appends a revision
+(``docs_store.apply_content``), records an uncommitted audit row, and commits
+via ``docs_store.reindex_after_write`` so note, history, audit, and search land
+in one transaction.
 
-Every write does the same five things, in order: re-parse the frontmatter,
-rebuild the note's links, append a revision (``docs_store.apply_content``),
-write the audit row without committing, then reindex search, which commits
-(``docs_store.reindex_after_write``). So the note, its history, its audit row
-and its index entry land in one transaction.
-
-Who may see and change each note (F24) is decided in ``docs_access``: every list
-here filters through ``visible_docs_clause``, a direct read goes through
-``require_readable`` (with the audited break-glass read of an organization
-owner/admin), and a write through ``require_editable``. Folder operations only
-ever touch the notes the caller can see; a note hidden from them stays where it
-is, uncounted.
+Access rules live in ``docs_access``: lists filter by ``visible_docs_clause``,
+direct reads call ``require_readable`` (auditing org owner/admin break-glass),
+and writes call ``require_editable``. Folder operations skip hidden notes.
 """
 
 from __future__ import annotations
@@ -310,15 +301,11 @@ async def write_file(
     body: DocWriteRequest,
     caller: DocCaller,
 ) -> DocWriteResponse:
-    """Create or update the note at ``path``.
+    """Create or update the note at ``path`` under a ``FOR UPDATE`` row lock.
 
-    The note is read ``FOR UPDATE``, and a unique-index clash from a racing
-    create (or a writer on a database without row locks) answers 409, never 500.
-
-    Two steps belong to this save and to no other write (F24 part 2): a
-    hand-typed ``[[doc:path]]`` naming a note the author can read is stored in
-    its id form, and the people newly @mentioned are notified
-    (``docs_mentions``). An import, a restore or a move does neither.
+    Maps concurrent unique-index clashes to 409. Only this save, from the editor or
+    an API key, rewrites readable ``[[doc:path]]`` links to ids and notifies newly
+    ``@mentioned`` readers. Imports, restores and moves do neither.
     """
     project = await _resolve_project(session, slug)
     await require_doc_writer(session, caller, scope, project.organization_id)
@@ -470,20 +457,11 @@ async def _keep_access(
     plan: list[tuple[DocFile, str]],
     before: dict[uuid.UUID, docs_folders.SharingState],
 ) -> list[str]:
-    """A move changes no one's access unless the mover may change the note's sharing.
+    """Preserve note access across moves unless the caller may manage sharing.
 
-    A note that follows its folder's rule could gain or lose readers just by
-    landing under another folder (or leaving one, or its folder's ancestor).
-    That is a sharing change, and only the note's author or an org owner/admin
-    may make one (:func:`docs_access.can_manage_sharing`):
-
-    * a single-note move by such a caller lets the note follow its new folder,
-      audited as ``doc.share_update`` (``via_move``);
-    * anyone else's move — an ``edit`` share, a level editor moving a
-      colleague's note — and every folder-wide move keep the note's old rule,
-      copied onto it (:func:`docs_folders.pin_sharing`).
-
-    Returns the new paths of the pinned notes (for the ``doc.move`` audit row).
+    Single-note moves by an author or org admin follow the new folder and log
+    ``doc.share_update`` (``via_move``). All other moves and folder moves pin
+    the prior rule via :func:`docs_folders.pin_sharing`. Returns pinned paths.
     """
     after = await docs_folders.sharing_states(session, [doc.id for doc, _ in plan])
     changed = [

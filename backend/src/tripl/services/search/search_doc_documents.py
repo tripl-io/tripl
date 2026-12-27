@@ -1,8 +1,8 @@
-"""Search documents for docs catalog notes (F22, GH #299).
+"""Search documents for docs catalog notes.
 
 A project's index carries its own notes and its organization's. Notes are not
-plan-branched, so, like metrics and fact tables, every branch's index holds a
-copy; ``search_documents.build_documents`` appends these at the end.
+plan-branched, so every branch's index holds a copy appended by
+``search_documents.build_documents``.
 """
 
 from __future__ import annotations

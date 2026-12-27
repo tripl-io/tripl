@@ -36,15 +36,11 @@ async def _check_end(
     field_id: uuid.UUID,
     side: str,
 ) -> None:
-    """Refuse one end of a relation that does not live in this project branch.
+    """Raise 422 unless the event type and field belong to this project branch.
 
-    The four ids come straight from the client and only the foreign keys read
-    them, which are satisfied by a row in ANY project or branch. Nothing else
-    checks the field belongs to the type it is named with. A stray id is not a
-    row that merely reads oddly: ``deep_copy_plan_to_branch`` maps a relation's
-    ids through the source branch's own event types and fields, so one such row
-    makes every later branch creation for the project raise KeyError and 500
-    until it is deleted. 422 here, where the row is still refusable.
+    The database accepts ids from any project or branch, and any field with any
+    event type. A stray id stored on main makes ``deep_copy_plan_to_branch``
+    refuse every new branch with 409 until the relation is deleted.
     """
     type_exists = (
         await session.execute(

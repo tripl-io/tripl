@@ -73,27 +73,19 @@ async def _get_project_summaries(
     *,
     branch_id: uuid.UUID | None = None,
 ) -> dict[uuid.UUID, ProjectSummary]:
-    """Per-project counters for the sidebar badges and the Overview.
+    """Compute per-project summary counts for sidebar badges and Overview.
 
-    ``branch_id`` scopes the PLAN counters (event types, events, variables) to
-    one working branch instead of main, so a sidebar badge read while a branch
-    is open agrees with the list on the page beside it. It is only ever
-    passed for a single project whose ownership the ``?branch=`` dependency
-    already checked; every non-plan counter ignores it.
+    ``branch_id`` scopes plan counters (event types, events, variables) to one
+    branch instead of ``main``; non-plan counters ignore it. Callers pass
+    ``branch_id`` only for a single project after validating branch ownership.
     """
     summaries = {project_id: ProjectSummary() for project_id in project_ids}
     if not project_ids:
         return summaries
 
-    # Plan-entity counters (event types, events, variables) must describe the
-    # LIVE plan only — the same rows the list endpoints return after
-    # ``resolve_branch_id(None)`` resolves to the main branch. These models are
-    # branch-scoped: working branches deep-copy every plan entity into the same
-    # tables under a different ``branch_id``, so counting by ``project_id``
-    # alone multiplies every counter by (1 + open branches). Non-plan models
-    # (ScanConfig, ScanJob, AlertDestination, AlertRule, MetricAnomaly,
-    # EventMetric) carry no ``branch_id`` and stay unfiltered. Batched: one
-    # IN-subquery over all projects' main branches, no per-project fan-out.
+    # Scope plan counters to ``main`` (or ``branch_id``) because working
+    # branches deep-copy rows into the same tables; counting by ``project_id``
+    # alone multiplies totals by open branches. Non-plan tables are unbranched.
     plan_branch_ids = (
         select(PlanBranch.id).where(
             PlanBranch.project_id.in_(project_ids),
@@ -216,11 +208,7 @@ async def _populate_open_property_drifts(
     session: AsyncSession,
     summaries: dict[uuid.UUID, ProjectSummary],
 ) -> None:
-    """Stamp each summary with its open property drifts (F23, #306).
-
-    The count is the shared one the health score also reads
-    (``open_signals.open_property_drift_counts``); nothing is restated here.
-    """
+    """Stamp each summary with open property drift counts from ``open_signals``."""
     if not summaries:
         return
     counts = await open_property_drift_counts(session, list(summaries))
@@ -232,21 +220,18 @@ async def _populate_failing_alert_destinations(
     session: AsyncSession,
     summaries: dict[uuid.UUID, ProjectSummary],
 ) -> None:
-    """Count, per project, the ENABLED destinations whose latest delivery failed.
+    """Count enabled alert destinations per project whose latest delivery failed.
 
-    The per-destination twin of ``_populate_failing_scan_configs``: a
-    channel that fails every send stays counted even when another destination
-    delivered more recently, and one whose newest delivery went through (a
-    retry included — it updates the same row) drops out. Disabled destinations
-    send nothing, so their history is not a live failure.
+    Per-destination so a newer success on another destination does not mask a
+    broken channel, and disabled destinations are excluded.
     """
     if not summaries:
         return
 
     # One correlated LIMIT-1 lookup per enabled destination, which walks
     # ``ix_alert_delivery_destination_created`` backwards and stops at the first
-    # row. Ranking every delivery with ``row_number()`` instead read the table's
-    # whole unbounded history on every summary read.
+    # row. Do not rank with ``row_number()``: that reads the whole unbounded
+    # delivery history on every summary read.
     latest_status = (
         select(AlertDelivery.status)
         .where(AlertDelivery.destination_id == AlertDestination.id)
@@ -272,16 +257,10 @@ async def _populate_open_incident_counts(
     session: AsyncSession,
     summaries: dict[uuid.UUID, ProjectSummary],
 ) -> None:
-    """Stamp each summary with the inbox's OWN count of open incidents.
+    """Stamp each summary with open alert-inbox incident counts.
 
-    The sidebar badge next to "Alerting" showed the destination count, so it read
-    "Alerting 1" beside a page listing 52 open incidents. The fix
-    is only worth anything if the number agrees with the page, so the counting is
-    not done here at all: ``alerting_deliveries.count_open_incidents`` owns it, next
-    to the ``list_alert_inbox`` whose window, cap and lapsed-mute rule it has to
-    match. A copy of any of those rules on this side is exactly how the badge and
-    the page drift apart, and this module has no business reaching into the
-    inbox's private helpers or its models to keep one.
+    Delegates to ``alerting_deliveries.count_open_incidents`` so sidebar badges
+    stay in sync with ``list_alert_inbox`` windows, caps, and lapsed mutes.
     """
     if not summaries:
         return
@@ -295,16 +274,10 @@ async def _populate_failing_scan_configs(
     session: AsyncSession,
     summaries: dict[uuid.UUID, ProjectSummary],
 ) -> None:
-    """Count, per project, the scan configs whose *latest* run failed.
+    """Count scan configs per project whose most recent job failed.
 
-    ``_populate_latest_scan_jobs`` ranks jobs ``partition_by`` project, so it only
-    ever sees the single newest job across the whole project. A config that fails
-    every run then disappears from the "failed jobs" surface the moment a
-    *different* config records a newer success. This rollup ranks jobs
-    ``partition_by`` scan_config instead, keeping each config's most recent job,
-    and counts the configs whose top job is ``failed``. A project with any such
-    config is surfaced as having failed jobs even when its newest job overall
-    succeeded.
+    Partitions by ``scan_config_id`` (not ``project_id``) so a newer success on
+    another config does not hide a continuously failing scan config.
     """
     if not summaries:
         return
@@ -341,13 +314,10 @@ async def _populate_firing_monitor_counts(
     session: AsyncSession,
     summaries: dict[uuid.UUID, ProjectSummary],
 ) -> None:
-    """Count monitors (alert rules) currently in a FIRING state per project.
+    """Count firing alert rules per project via ``summarize_monitor_states``.
 
-    Mirrors ``alerting_monitors.get_monitors_summary``'s ``firing_count``: each
-    rule's per-scope ``AlertRuleState`` rows are rolled up via
-    ``summarize_monitor_states``; a rule counts as firing when at least one active
-    scope has a recent anomaly. Kept in lockstep so this agrees with
-    ``MonitorsSummaryResponse.firing_count`` for the same project.
+    Must stay in sync with ``alerting_monitors.get_monitors_summary`` so
+    project summaries match ``MonitorsSummaryResponse.firing_count``.
     """
     if not summaries:
         return
@@ -494,11 +464,9 @@ async def _populate_monitoring_signals(
 
     project_ids = list(summaries)
 
-    # Catalog-metric signals are project-global (no scan config), so they come
-    # from their own loader, the one the Anomalies page reads. A
-    # ProjectLatestSignal requires a scan config, so they are only counted.
-    # Both halves drop signals a triage verdict hides or that have a verdict
-    # (F01, #254): the badge counts the page's default "Needs verdict" view.
+    # Catalog-metric signals have no scan config, so count them via their own
+    # loader (never as ``latest_signal``). Both halves drop hidden or triaged
+    # signals so the badge matches the Anomalies page "Needs verdict" view.
     metric_keys: dict[uuid.UUID, list[signal_triage_service.SignalKey]] = {}
     for signal in await open_metric_signals(session, project_ids):
         anomaly = signal.anomaly
@@ -511,14 +479,10 @@ async def _populate_monitoring_signals(
         hidden = metric_hidden.get(project_id, set())
         summaries[project_id].monitoring_signal_count += sum(key not in hidden for key in keys)
 
-    # The scan-backed half (project_total, event_type, per-event scopes) is the
-    # shared open-signal rule the F15 health score also reads
-    # (``open_signals.open_counted_scan_signals``): latest anomaly per scope,
-    # classified against its scope's latest bucket and its scan's liveness, the
-    # "Significant" magnitude gate (every open signal across all scopes with
-    # relative effect >= 0.5, incident children INCLUDED, no incident dedup, so
-    # the badge equals the AnomaliesPage's headline open count),
-    # and the triage filter. Rows come newest bucket first per project.
+    # Scan-backed open signals share ``open_signals.open_counted_scan_signals``
+    # with the health score: significant (relative effect >= 0.5) including
+    # incident children (no dedup, matching AnomaliesPage open counts) and
+    # triage-filtered, ordered newest bucket first per project.
     open_rows = await open_counted_scan_signals(session, project_ids, SCAN_SCOPES)
     if not open_rows:
         return
@@ -595,14 +559,10 @@ def _serialize_projects(
 
 
 async def list_projects(session: AsyncSession, user: User) -> list[ProjectResponse]:
-    """Every listable project of the bound organization ``user`` may see.
+    """Return listable projects in the bound organization that ``user`` may see.
 
-    Only the bound organization's projects are listed (F20 PR5); another
-    organization's projects do not exist here, whatever the caller's role
-    there. The cached list is per organization and shared by every caller in
-    it; membership is applied after the cache read, so one cache entry serves
-    every user of the organization and a membership change needs no cache
-    invalidation.
+    Caches per organization and applies per-user membership filtering after the
+    cache read so membership changes need no cache invalidation.
     """
     organization_id = require_org_id()
     visible = await member_project_ids(session, user, organization_id)
@@ -620,8 +580,7 @@ def _only_visible(
 async def _list_org_projects(
     session: AsyncSession, organization_id: uuid.UUID
 ) -> list[ProjectResponse]:
-    # Keyed and filtered by the organization (F20 PR3 keyed it, PR5 filters it),
-    # so no two organizations share the entry or see each other's projects.
+    # Keyed and filtered by organization so tenants never share cache entries.
     list_key = cache.key_projects_list(organization_id)
     cached = await cache.get_json(list_key)
     if cached is not None:
@@ -656,12 +615,10 @@ _PROJECTS_LIST_TTL_SECONDS = 60
 
 
 async def _projects_list_ttl(session: AsyncSession, project_ids: list[uuid.UUID]) -> int:
-    """The list's cache lifetime, cut short by the first timed mute to lapse.
+    """Return project-list cache TTL, capped by the earliest timed mute expiry.
 
-    ``monitoring_signal_count`` leaves muted signals out, and nothing
-    invalidates the cache when a mute runs out, so the cached count must expire
-    with it; the signal lists apply triage after their own cache and need no
-    such cap.
+    ``monitoring_signal_count`` excludes muted signals and nothing invalidates
+    this cache when a mute lapses, so the cache must expire when the mute ends.
     """
     now = datetime.now(UTC)
     expiry = await signal_triage_service.earliest_mute_expiry(session, project_ids, now=now)
@@ -677,17 +634,11 @@ async def with_can_mutate(
     user: User,
     may_mutate: Callable[[ProjectMutationScope], bool],
 ) -> list[ProjectResponse]:
-    """Copies of ``projects`` with ``can_mutate`` and ``my_role`` for ``user``.
+    """Return copies of ``projects`` annotated with ``can_mutate`` and ``my_role``.
 
-    ``may_mutate`` is the caller's own gate over a :class:`ProjectMutationScope`
-    (``api.deps.can_mutate_project``), so the flag is the same predicate the
-    mutation routes enforce, not a restatement of it. ``my_role`` is the
-    caller's project role; it is left at its default for a project the caller
-    is not a member of, which the membership-filtered callers never pass. The
-    roles come from ONE query over the organization and membership rows, so a
-    project list costs a single extra round trip. Applied after
-    ``list_projects``' cache read, never before its write: both fields belong to
-    the caller, the cache to everyone.
+    Uses ``may_mutate`` (``api.deps.can_mutate_project``) and one batch
+    :func:`member_roles` query. Always run after ``list_projects`` cache reads
+    because both fields are user-specific.
     """
     roles = await member_roles(session, user, [project.id for project in projects])
     annotated: list[ProjectResponse] = []
@@ -727,14 +678,11 @@ async def get_project(
 
 
 def _should_touch_demo_access(project: Project) -> bool:
-    """Whether to bump a demo's ``demo_last_accessed_at`` on this access.
+    """Return whether to bump a ready demo's ``demo_last_accessed_at`` timestamp.
 
-    Explicit demo activity (a project GET, or a reset which returns through
-    ``get_project``) marks the demo active so the runtime tick keeps advancing it;
-    the tick pauses demos whose last access is older than ``DEMO_IDLE_PAUSE_MINUTES``
-    so inactive demos stop consuming worker time, and resumes them on the next
-    access. No-op for real projects; throttled so repeated reads don't write on
-    every call.
+    Keeps active demos running (the worker pauses demos idle past
+    ``DEMO_IDLE_PAUSE_MINUTES``). Throttled by ``_DEMO_ACCESS_TOUCH_SECONDS``
+    so repeated GETs do not write on every request; no-op for non-ready or real projects.
     """
     if not project.is_demo:
         return False
@@ -754,28 +702,19 @@ async def create_project(
     *,
     created_by: uuid.UUID | None = None,
 ) -> ProjectCreateResponse:
-    """Create a real (non-demo) project, optionally seeded from a template.
+    """Create a real project in the bound org, optionally seeding a template branch.
 
-    ``created_by`` records who made it, mirroring demo provisioning. The API
-    always passes it; it stays optional so scripts/fixtures can create a
-    creator-less project (which is then managed by the organization's owners
-    and admins only, see
-    ``project_member_service.is_member_manager``).
-
-    ``data.template_id`` names a built-in template (F21, GH #274). It is resolved
-    BEFORE any write, so an unknown id is a 422 that inserts nothing. The
-    template's plan is seeded onto a draft branch in the SAME transaction as
-    the project, its main branch and the creator's membership, with one commit:
-    a seeding failure rolls the whole project back. Main stays empty, so the
-    main-scoped summary counters read 0 until the branch is merged.
+    Resolves ``data.template_id`` before writing (422 if unknown) and seeds the
+    draft branch in one transaction so failures roll back everything while
+    ``main`` stays empty. ``created_by`` is optional for scripts.
     """
     template = (
         project_template_service.resolve_template(data.template_id)
         if data.template_id is not None
         else None
     )
-    # The bound organization owns the project; with none bound this raises
-    # rather than defaulting (F20 PR5). Slugs are unique per organization.
+    # Require a bound organization (fail closed); slugs are unique per org. The 409,
+    # here and on rename, does tell a non-member that the slug exists in this org.
     organization_id = require_org_id()
     if await project_slug_taken(session, organization_id, data.slug):
         raise HTTPException(status_code=409, detail="Project with this slug already exists")
@@ -863,37 +802,11 @@ def demo_data_source_name(slug: str) -> str:
 
 
 async def purge_project_rows(session: AsyncSession, project: Project) -> None:
-    """Delete a project and the data sources it owns, WITHOUT committing.
+    """Delete a project, its owned data sources, and metric anomalies without committing.
 
-    Split out of :func:`delete_project` so demo reset can drop the old demo and
-    seed its replacement inside a single transaction: if seeding fails, the
-    rollback puts the old demo back untouched.
-
-    Data sources OWNED by this project (a demo's source) are deleted
-    explicitly, ahead of the project row, so nothing leaks a workspace-wide
-    orphan. Real, workspace-global sources carry project_id IS NULL and are
-    untouched. The FK is ``ondelete="CASCADE"``, so
-    both databases would remove them anyway — this used to claim otherwise, that
-    SQLite has cascades off, which stopped being true when the suite began
-    setting ``PRAGMA foreign_keys=ON`` on every connection (tests/_sqlite.py).
-    Doing it explicitly is still worth the line: it puts the cleanup where a
-    reader of this function can see it, rather than resting on a schema detail
-    two files away.
-
-    The metric-scope anomalies go first, and they are the one thing here that a
-    cascade genuinely cannot reach: ``MetricAnomaly`` has no ``project_id`` and
-    no FK to the metric it describes — a catalog-metric anomaly is addressed by
-    ``scope_type='metric'`` plus a ``scope_ref`` holding the metric's UUID as
-    TEXT, with a NULL ``scan_config_id``. Dropping the project cascades the
-    ``metric_definitions`` rows away and leaves those anomalies behind forever,
-    pointing at ids nothing resolves. Scan-scope anomalies are
-    not in this sweep: they hang off ``scan_config_id``, which the cascade does
-    reach.
-
-    The flush matters: it forces the DELETE out before any later INSERT, so a
-    caller re-creating a project under the same (unique) slug within this same
-    transaction cannot trip the unique constraint on SQLAlchemy's insert-before-
-    delete unit-of-work ordering.
+    Explicitly deletes ``scope_type='metric'`` ``MetricAnomaly`` rows (no FK,
+    would otherwise orphan on cascade). Flushes so same-transaction re-creates
+    under the same slug (demo reset) do not hit the unique constraint.
     """
     metric_ids = (
         await session.scalars(

@@ -1,40 +1,14 @@
-"""Matching regular expressions that users wrote, or that are built from their text.
+"""Bounded-time regex compilation and matching for user-supplied patterns.
 
-A pattern someone saved (a field's ``contract_regex``, a property schema's
-``pattern``, a scan's prerelease pattern or event-group condition) or one built
-from text they wrote (an ``event_name_format`` or a plan identity read back
-slot by slot) is matched here, never with ``re`` directly. ``re`` backtracks
-without bound — ``^(a|aa)+$`` against sixty ``a`` and a ``!`` runs for hours —
-and holds the GIL while it does, so one such pattern stalls a whole API process
-or worker child. The ``regex`` package, in its default VERSION0 mode, reads the
-syntax ``re`` reads and takes a per-match ``timeout``.
+Uses the ``regex`` package (VERSION0) with per-match timeouts instead of stdlib
+``re`` so catastrophic backtracking cannot hold the GIL and stall a worker.
+:func:`compile_pattern` validates with ``re.compile`` first, so a save never
+accepts ``regex``-only syntax (such as ``\\p{L}``).
 
-:func:`compile_pattern` asks ``re`` first, so the patterns a save accepts are
-exactly the ones it accepted before: ``regex`` also reads syntax ``re`` rejects
-(``\\p{L}``, ``[\\d-z]``), and admitting it would widen what the warehouse
-dialects then have to refuse (``schemas/field_definition``).
-
-A pattern both read can still match differently, because ``regex`` takes its
-character classes from the Unicode properties where ``re`` uses ``str``
-predicates:
-
-- ``\\w`` (and ``\\b`` next to the characters concerned): ``regex`` counts
-  combining marks (U+0300-U+036F and the like, so a decomposed ``café``) as word
-  characters and does not count superscript digits and vulgar fractions
-  (``²``, ``½``); ``re`` does the opposite. About 5,000 code points differ.
-- ``\\s``: the separators U+001C-U+001F are whitespace to ``re`` only.
-- ``\\d``: a few recent decimal digits (U+11DE0-U+11DE9) are digits to
-  ``regex`` only.
-- Case-insensitive ranges: ``(?i)[a-z]`` matches the dotless ``ı`` in ``re``
-  only.
-- POSIX classes: ``[[:alpha:]]`` is a character class to ``regex``, as it is to
-  RE2 and PostgreSQL, where ``re`` reads a set of the characters ``[:alph``
-  followed by a literal ``]``.
-
-The warehouses differ from both (RE2's ``\\w`` is ASCII only); these are the
-places where Python evaluation itself moved.
-
-Pure: no database, no network.
+``regex`` can match differently from ``re``. Its ``\\w`` and ``\\b`` count combining
+marks as word characters but not ``²`` or ``½``. ``re`` does the opposite.
+``[[:alpha:]]`` is a POSIX class only in ``regex``. ``\\s``, ``\\d`` and ``(?i)[a-z]``
+differ on a few rare characters. Warehouse regex engines differ from both.
 """
 
 from __future__ import annotations
@@ -97,18 +71,11 @@ def fullmatch(pattern: regex.Pattern[str], text: str) -> regex.Match[str] | None
 
 
 class PatternGuard:
-    """Matches with patterns over many values, and gives a pattern up when it is too slow.
+    """Run regexes over many values and skip patterns that exceed their time budget.
 
-    A pattern that timed out on one value tends to time out on the next one of
-    the same shape, so a loop over thousands of values would pay the timeout
-    thousands of times. Once a pattern has timed out, or has spent
-    ``budget_seconds`` in total, the guard answers for it without running it
-    (:meth:`search` with ``None``, :meth:`fullmatch` with no match). Once all
-    patterns together have spent ``total_budget_seconds``, it answers so for
-    every pattern: a loop whose patterns each stay under their own budget can
-    still be made to run one new pattern after another. One guard belongs to one
-    loop (one request, one expectation, one scan pass): the state it keeps is
-    that loop's.
+    Once a pattern times out or spends ``budget_seconds``, it is skipped for the
+    rest of this guard (``search``/``fullmatch`` return ``None``). Once all patterns
+    together spend ``total_budget_seconds``, every pattern is skipped.
     """
 
     def __init__(

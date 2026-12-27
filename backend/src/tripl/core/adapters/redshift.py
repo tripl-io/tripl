@@ -1,30 +1,14 @@
-"""Amazon Redshift (provisioned and Serverless), over the PostgreSQL wire protocol.
+"""Amazon Redshift adapter over the PostgreSQL wire protocol (PostgreSQL 8.0 fork).
 
-Redshift forked PostgreSQL 8.0 and kept its protocol, so ``PostgresAdapter``'s
-connection handling (psycopg, TLS, the vetted address) and most of its SQL apply.
-What differs is overridden here, each at a named dialect seam:
-
-* **No ``date_bin``** — buckets come from epoch arithmetic
-  (:func:`~tripl.core.adapters.postgres.epoch_bucket_expression`).
-* **No ``FILTER (WHERE ...)``** — a conditional aggregate folds its condition into
-  ``CASE``, as on BigQuery.
-* **No startup ``options``** — the session's timezone, statement timeout and search
-  path are applied with ``SET`` once the connection is open. Redshift has neither
-  ``standard_conforming_strings`` nor ``default_transaction_read_only``; the
-  credential's own privileges are the write barrier, as on every warehouse.
-* **Backslash is an escape in string literals** (PostgreSQL 8.0 behaviour, with no
-  setting to turn it off), so a literal doubles the backslash as well as the quote.
-  Without that, a value ending in ``\\`` would close the literal early.
-* **``text`` is ``varchar(256)``** — values are rendered as ``varchar(65535)``
-  instead, so a long value is not truncated before it is compared.
-* **``numeric`` holds 38 digits** — a range contract compares in ``double
-  precision``, behind a guard that admits only numbers float8 can hold.
-* **No ``COLLATE "C"``** — Redshift's default collation already orders by bytes.
-* **Introspection** reads ``svv_columns``, which lists external (Spectrum) and
-  late-binding view columns that ``information_schema`` leaves out.
-* **No JSON columns.** ``SUPER`` would need ``json_parse`` / ``UNPIVOT`` in place of
-  the whole ``jsonb`` vocabulary; it is reported as an opaque scalar instead, and
-  property fields and path discovery are refused.
+Overrides ``PostgresAdapter`` dialect seams where Redshift diverges:
+* Bucketing uses ``epoch_bucket_expression`` (no ``date_bin``).
+* Conditional aggregates use ``CASE`` (no ``FILTER (WHERE ...)``).
+* Session settings run via post-connect ``SET`` (no startup ``options``,
+  ``standard_conforming_strings``, or ``default_transaction_read_only``).
+* String literals double ``\\`` and ``'``. Text casts use ``varchar(65535)``.
+* Range contracts use ``double precision`` (``numeric`` caps at 38 digits).
+* Byte ordering needs no ``COLLATE "C"``; schema browsing reads ``svv_columns``.
+* JSON columns (``SUPER``) are treated as opaque scalars; path extraction raises.
 """
 
 from __future__ import annotations
@@ -72,6 +56,8 @@ class RedshiftAdapter(PostgresAdapter):
     engine_label = "Redshift"
     # Redshift reports PostgreSQL 8.0.2 for every release; nothing to check.
     min_server_version = 0
+    # ``text`` means varchar(256) here and would truncate long values before they
+    # are compared.
     text_type = "varchar(65535)"
     contract_number_type = "double precision"
     contract_number_re = _REDSHIFT_FINITE_NUMBER_RE
@@ -101,6 +87,8 @@ class RedshiftAdapter(PostgresAdapter):
             cur.execute("SELECT current_schema()")
             row = cur.fetchone()
         current = self._quote_string(str(row[0])) if row and row[0] is not None else "NULL"
+        # svv_columns, because information_schema omits the columns of external
+        # (Spectrum) tables and late-binding views.
         # Every schema named pg_* is Redshift's own (the prefix is reserved).
         return (
             "SELECT table_schema, table_name, column_name, data_type, "
@@ -118,6 +106,8 @@ class RedshiftAdapter(PostgresAdapter):
 
     @override
     def _quote_string(self, value: str) -> str:
+        # A backslash is always an escape here, with no setting to turn it off. Left
+        # single, a value ending in one would close the literal early: SQL injection.
         return "'" + value.replace("\\", "\\\\").replace("'", "''") + "'"
 
     @override

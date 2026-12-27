@@ -26,14 +26,8 @@ class RuleHealth:
     delivery_count: int = 0
     incident_count: int = 0
     last_delivery_at: datetime | None = None
-    # The ENUM, not ``str``. ``AlertRuleResponse.last_delivery_status`` and
-    # ``MonitorDetailResponse.last_delivery_status`` are both
-    # ``AlertDeliveryStatus | None``, and the frontend matches the three literal
-    # members; typing this ``str`` meant the guarantee rested on Pydantic
-    # coercing at the response boundary, and mypy could not see the gap because
-    # the SQLAlchemy Row unpack below is ``Any``. Declaring it here makes the
-    # loader — the one place a raw column value enters — responsible for the
-    # promise the contract makes.
+    # Typed as the enum (not ``str``) so raw dialect values are coerced once at
+    # the loader boundary instead of relying on Pydantic response coercion.
     last_delivery_status: AlertDeliveryStatus | None = None
 
 
@@ -50,20 +44,11 @@ async def load_destination_health(
     session: AsyncSession,
     destination_ids: list[uuid.UUID],
 ) -> dict[uuid.UUID, DestinationHealth]:
-    """Delivery rollups for a whole page of destinations, in four GROUP BY queries.
+    """Load delivery counts, incident counts, and latest delivery in four batched queries.
 
-    Every number here is rendered once per RULE and once per destination, and a
-    project routes many of both, so asking for them while building each response
-    would be an N+1 that grows with the alerting config — on the one endpoint the
-    Alerting tab loads first. That is a bug, not a style point, so the queries are
-    grouped over all of the project's destinations at once and the response
-    builders in ``alerting_destinations`` are pure lookups into what comes back.
-
-    Destination totals are queried separately rather than summed from the per-rule
-    rollups. Delivery counts would sum correctly (a delivery has exactly one rule),
-    but incident counts would not: one correlation group can be carried by two
-    rules of the SAME destination, and adding two DISTINCT counts would count that
-    incident twice.
+    Batched over ``destination_ids`` to prevent N+1 queries on the Alerting tab.
+    Queries destination incident totals separately rather than summing per-rule
+    counts because two rules on one destination can share a correlation group.
     """
     if not destination_ids:
         return {}

@@ -1,10 +1,9 @@
 """Observed value contexts for rows "Update from main" creates.
 
-Split out of ``plan_branch_update_apply``. A ``VariableValue`` (variable,
-event, field) is what a scan observed; it is not in the snapshot, so a row
-rebuilt from the snapshot would come without main's. A branch opened now
-copies them (``plan_branch_service._copy_main_into_new_branch``); so does the
-update, for every row it creates.
+A ``VariableValue`` (variable, event, field) is what a scan observed; it is not
+in the snapshot, so a row rebuilt from the snapshot would come without main's.
+A new branch copies them (``plan_branch_service._copy_main_into_new_branch``);
+so does the update, for every row it creates.
 """
 
 from __future__ import annotations
@@ -31,16 +30,12 @@ async def copy_value_contexts(
     created: dict[str, list[tuple[Any, dict[str, Any]]]],
     find_events: Callable[[Iterable[uuid.UUID]], Awaitable[dict[uuid.UUID, uuid.UUID]]],
 ) -> None:
-    """Main's observed ``VariableValue`` contexts for the rows this update created.
+    """Copy main's observed ``VariableValue`` rows for newly created branch events/variables.
 
-    A branch opened now would copy them (``_copy_main_into_new_branch``);
-    the snapshot carries none, so a row rebuilt from it would otherwise
-    have no observed values on the branch. A context is copied when its
-    variable, event and field all have a branch row: the event by origin,
-    the variable by source name, else name, the field by (type, name).
-
-    The caller holds the branch and main locks, so every lookup is one query
-    for all the contexts, never one per context.
+    Copies a context only if its variable, event and field all exist on the branch.
+    An existing variable is matched by ``source_name``, or by name only when main's
+    has no ``source_name``. A field is matched by type and name. The caller holds
+    the branch locks, so use one query per lookup, never one per context.
     """
     event_rows = {uuid.UUID(str(item["id"])): row.id for row, item in created["event"]}
     variable_rows = {uuid.UUID(str(item["id"])): row.id for row, item in created["variable"]}

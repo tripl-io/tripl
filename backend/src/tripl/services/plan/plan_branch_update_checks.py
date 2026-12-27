@@ -1,20 +1,10 @@
-"""What stops an "Update from main" plan outright, whatever is chosen.
+"""Pure pre-flight blockers that stop an "Update from main" regardless of choices.
 
-Two things do. A change of main's to a row the branch's pairing cannot place
-(``ambiguous_main_changes``): namesakes on a branch opened before origin ids.
-And a plan that would break a uniqueness rule (``identity_clashes``):
-
-The three-way plan pairs rows by the merge's identities, so it cannot see two
-DIFFERENT rows ending up with the same name: main renames variable ``a`` to
-``b`` while the branch adds its own ``b``; main and the branch each add a
-variable (or an event of one type) with the same ``source_name``. Applied,
-such a plan fails on ``uq_variable_project_name``,
-``uq_variable_project_source_name`` or ``uq_event_scan_identity`` with nothing
-in the conflict list to act on. This module predicts the branch's rows after
-the plan and names every clash up front, so the preview says which of the
-branch's own rows to rename before the update can run.
-
-Pure, like ``plan_branch_three_way``: snapshot dicts and ops in, rows out.
+Detects ambiguous main changes to unplaced namesakes on branches without
+complete origin ids (``ambiguous_main_changes``, ``ambiguous_reference_writes``)
+and post-update uniqueness clashes on ``uq_variable_project_name``,
+``uq_variable_project_source_name`` and ``uq_event_scan_identity``
+(``identity_clashes``). Pure over snapshot dicts and ops.
 """
 
 from __future__ import annotations
@@ -160,14 +150,11 @@ def identity_clashes(branch: Mapping[str, Any], ops: Sequence[Op]) -> list[dict[
 def ambiguous_reference_writes(
     main: Mapping[str, Any], branch: Mapping[str, Any], ops: Sequence[Op]
 ) -> list[dict[str, Any]]:
-    """Every reference the update would place on an event it cannot tell apart.
+    """Detect override or successor writes targeting ambiguous unclaimed namesakes.
 
-    On a branch opened before origin ids, the apply finds the branch copy of
-    main's event by name among rows no origin claims, and refuses when several
-    share that name. A whole override write re-places EVERY override main's
-    variable holds, and a successor write main's successor, so any of them
-    naming such an event would fail the update at apply time; this names them
-    before, so the preview does not offer an update that cannot run.
+    Only needed on branches without complete origin ids: catches references
+    that ``branch_events_for`` would reject with 409 at apply time so the
+    preview reports them up front.
     """
     unclaimed = Counter(
         f"{item.get('event_type_name') or ''}.{item.get('name')}"

@@ -1,27 +1,14 @@
-"""Triage for open signals that no alert rule routed to an incident.
+"""Triage (acknowledge, mute) for unrouted open signals and verdict attachment.
 
-Two actions, both undoable:
+Signals routed to an incident are triaged in the alert inbox; writes here
+return 409 for them and reads ignore local triage unless ``record_prevails``.
+``hidden`` (muted or ``expected``) gates counts across signal lists, the sidebar
+badge, and Overview.
 
-* **acknowledge** — seen. The signal stays listed, marked acknowledged.
-* **mute** — hides every signal on the scope for 24 h, 7 d or until unmuted.
-
-A signal that WAS routed to an incident is triaged in the alert inbox, never
-here: writes refuse it (409), and the read side ignores any verdict on a signal
-that has since become an incident, so the two surfaces cannot disagree about
-whether it is visible.
-
-"Hidden" (muted or expected) is the one predicate every open-signal count gates
-on — the collapsed signal list, the sidebar / Overview badge
-(``project_service._populate_monitoring_signals``) and, through the ``hidden``
-flag on the expanded list, the Overview headline, the bell and the Anomalies
-page default view.
-
-Verdicts (F01, #254) — ``expected``, ``tracking_bug``, ``false_positive``,
-``real_issue`` — reach every signal, routed or not; ``expected`` also hides the
-signal and annotates its bucket. ``signal_verdict_service`` writes them and
-``signal_verdict_read`` says how they read. This module attaches them to the
-lists (``verdict`` / ``incident`` on every signal) and keeps a verdicted signal
-out of the sidebar badge (``uncounted_signal_keys``).
+Verdicts (``expected``, ``tracking_bug``, ``false_positive``, ``real_issue``)
+are written by ``signal_verdict_service`` and resolved by ``signal_verdict_read``.
+This module attaches verdicts and incident briefs to signal lists and excludes
+hidden or verdicted signals via :func:`uncounted_signal_keys`.
 """
 
 from __future__ import annotations
@@ -247,20 +234,12 @@ async def apply_triage(
     drop_hidden: bool,
     refs: Mapping[SignalKey, alerting_deliveries.SignalIncidentRef] | None = None,
 ) -> list[MetricSignalResponse]:
-    """Copies of ``signals`` carrying their triage state, verdict and incident.
+    """Return ``signals`` with triage state, resolved verdict, and incident brief.
 
-    ``drop_hidden`` removes muted / expected signals outright (the collapsed
-    list); otherwise they stay, flagged ``hidden``, so the Anomalies page can
-    offer "Show hidden (n)". ``refs`` are the signals' incident refs when the
-    caller already looked them up (the expanded list); otherwise they are
-    looked up here, in one query for the whole list.
-
-    A signal routed to an incident takes no acknowledge / mute / expected
-    state (the inbox triages it) but does take a verdict — read off the
-    incident, refined by an agreeing verdict row (``signal_verdict_read``).
-
-    Runs after the signals cache on purpose, like the incident refs: a verdict
-    must show on the next fetch, not 30 s later.
+    Callers must run this on every fetch and never cache the result, or a new
+    verdict would not show. ``refs`` saves the incident lookup when the caller has
+    it. ``drop_hidden`` omits muted/expected rows; otherwise they keep ``hidden=True``.
+    Routed signals skip local triage unless ``record_prevails`` holds.
     """
     if not signals:
         return signals
@@ -312,16 +291,11 @@ async def uncounted_signal_keys(
     session: AsyncSession,
     candidates: Mapping[uuid.UUID, Iterable[SignalKey]],
 ) -> dict[uuid.UUID, set[SignalKey]]:
-    """Per project, which of ``candidates`` the sidebar badge leaves out.
+    """Return per-project signal keys excluded from the sidebar badge.
 
-    A signal is left out when a verdict hides it (muted, expected) or when it
-    has any verdict at all — its own row, or, for a signal routed to an
-    incident, the incident's status (F01, #254). A routed signal whose own row
-    was set before routing, on an incident nobody has acted on yet, reads as
-    unrouted (``signal_verdict_read.record_prevails``), as it does in the
-    lists. ``acknowledged`` is not a
-    verdict and still counts. One query for every project's verdicts, then an
-    incident lookup per project with candidates.
+    Excludes muted, ``expected``, and any verdicted signal (its own row or its
+    routed incident status, matching :func:`apply_triage` and
+    ``record_prevails``). ``acknowledged`` alone is not a verdict and still counts.
     """
     by_project = {project_id: list(keys) for project_id, keys in candidates.items()}
     buckets = [key[3] for keys in by_project.values() for key in keys]
@@ -356,9 +330,10 @@ async def uncounted_signal_keys(
 @dataclass(frozen=True)
 class TriageTarget:
     project: Project
-    # Plain copies of ``project.id`` / ``project.slug``. A lost insert race
-    # rolls the session back, which expires ``project``; reading an attribute
-    # of it then would lazy-load inside the AsyncSession (MissingGreenlet).
+    # Plain copies of ``project.id`` / ``project.slug``, so code that runs after a
+    # write need not read ``project``: on an expired instance that lazy-loads and
+    # raises MissingGreenlet. A lost insert race does not expire it, because
+    # ``_commit_insert`` rolls back only a savepoint.
     project_id: uuid.UUID
     project_slug: str
     key: SignalKey
@@ -487,15 +462,11 @@ async def _commit_insert(
     *,
     annotation: ChartAnnotation | None = None,
 ) -> bool:
-    """Insert ``row``; False when a concurrent click already wrote the same verdict.
+    """Insert ``row`` (and optional ``annotation``) in a savepoint; False on duplicate race.
 
-    The insert runs in a SAVEPOINT so a lost race rolls back only that insert.
-    A full rollback would expire every instance in the session, including the
-    route's current user, and the audit record that follows would then lazy-load
-    outside the greenlet (MissingGreenlet). Anything already pending is flushed
-    first, outside the savepoint, so its own errors are not mistaken for the race.
-    ``annotation`` (the expected verdict's chart marker) is inserted in the same
-    savepoint, so a lost race drops it with the verdict.
+    Flushes prior work first so its errors are not mistaken for the race. Using
+    a savepoint avoids a full rollback that would expire session objects like
+    the current user (``MissingGreenlet``) and rolls back ``annotation`` on race.
     """
     await session.flush()
     try:

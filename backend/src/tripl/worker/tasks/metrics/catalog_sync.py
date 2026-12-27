@@ -86,22 +86,13 @@ _SAMPLE_ROW_LIMIT = 500
 # the warehouse for more would buy rows that are thrown away on arrival.
 _SAMPLE_VALUES_PER_PATH = VARIABLE_VALUE_SAMPLE_LIMIT
 
-# Paths one run will try to fill. The candidate set is self-extinguishing — a
-# path leaves it once every context it hangs off holds an observation — so this
-# only decides how fast a project converges, not whether it does: the largest
-# project here (~1.8k JSON-path variables) is done in about nine ticks, after
-# which the whole sampler costs the two candidate queries, plus the type
-# backfill's one (F23.4d), per run and stops there until a new event, or a
-# newly referenced field, reopens a path.
+# Max unfilled JSON paths sampled per run. Self-extinguishing once every context
+# holds an observation, so converged projects issue only the candidate queries.
 _SAMPLED_PATHS_PER_RUN = 200
 
-# Already-observed variables one run samples to type after the fact (F23.4d,
-# ``_type_backfill_candidates``). Their paths ride the same adapter call as the
-# unfilled ones — the adapter is asked for COLUMNS, so a few more paths in an
-# already-sampled column cost nothing in the warehouse — and each is checked
-# once, so the backlog drains and then costs one indexed query per run. Small
-# because it is a one-off catch-up, not a steady-state job: acme-ios's ~230 used
-# JSON-path variables clear in five ticks.
+# Max already-observed untyped variables checked per run for type backfill
+# (``_type_backfill_candidates``). Shares the same column-level adapter call as
+# unfilled paths and drains once because each checked variable is stamped.
 _TYPE_BACKFILL_PER_RUN = 50
 
 # Paths the adapter may enumerate while looking for the ones we asked about.
@@ -112,31 +103,20 @@ _PATH_DISCOVERY_LIMIT = 2000
 
 @dataclass(frozen=True)
 class JsonPathSampling:
-    """One run's observed-value samples, with the counters that make it visible.
+    """One scheduled run's JSON-path samples, inferred types, and visibility counters.
 
-    The counters exist because a scheduled run used to surface NOTHING about
-    this sampler: the only sampler counter in ``result_summary``
-    (``variable_values_touched``) is bound to the replay path and reads 0 on
-    every scheduled run, which is how a production stall (2026-08-31: whole
-    cycles moving zero contexts from empty to filled) stayed invisible in weeks
-    of job summaries.
-
-    ``ring_size`` is the whole candidate ring, ``paths_sampled`` the slice of
-    it this run actually sent to the adapter, ``paths_with_samples`` how many
-    of those came back with at least one value — so ring far above sampled
-    means backlog, and sampled far above with-samples means paths the sampled
-    rows currently carry no values for.
+    Surfaced in ``result_summary`` (``variable_values_touched`` tracks replay only).
+    ``ring_size > paths_sampled`` signals backlog; ``paths_sampled > paths_with_samples``
+    signals paths absent in the sampled rows.
     """
 
     samples: dict[str, dict[str, list[str]]] = field(default_factory=dict)
-    # ``column -> path -> (variable_type, json_schema)`` read off the decoded
-    # samples before ``_formatted_samples`` turns them into text (F23.4).
+    # Map column and path to ``(variable_type, json_schema)`` inferred from decoded
+    # samples before ``_formatted_samples`` converts them to text.
     types: dict[str, dict[str, tuple[str, dict[str, Any] | None]]] = field(default_factory=dict)
-    # ``column -> path -> decoded objects`` for the paths whose samples were
-    # objects: what an object property's key drift is judged on (F23.4e).
+    # Map column and path to decoded objects used to check object-property key drift.
     objects: dict[str, dict[str, list[dict[str, Any]]]] = field(default_factory=dict)
-    # ``column -> path -> [(variable_type, json_schema), ...]`` of the other
-    # values in a sample that mixed them with objects, so has no ``types`` entry.
+    # Map column and path to non-object inferred types in samples mixed with objects.
     mixed_objects: dict[str, dict[str, list[tuple[str, dict[str, Any] | None]]]] = field(
         default_factory=dict
     )
@@ -145,10 +125,10 @@ class JsonPathSampling:
     paths_with_samples: int = 0
     variables_typed: int = 0
     type_drifts_detected: int = 0
-    # ``column.path`` of every path the adapter answered for this run, the
-    # unfilled window and the type backfill alike (F23.4d). ``sync_catalog``
-    # stamps the untyped variables on them ``type_checked_at`` after typing the
-    # ones whose samples agree, so none is asked about for its type again.
+    # Every ``column.path`` this run asked about in a successful adapter call, including
+    # paths that returned no values. ``sync_catalog`` stamps their untyped variables
+    # ``type_checked_at`` after typing, so a path without values does not hold a
+    # backfill slot on every run.
     type_checked_paths: frozenset[str] = frozenset()
     variables_type_checked: int = 0
 
@@ -176,9 +156,8 @@ class CatalogSyncResult:
     # ``tasks`` and reports through ``variable_values_touched``; only scheduled
     # runs fill this, and only scheduled summaries surface it.
     json_path_sampling: JsonPathSampling = field(default_factory=JsonPathSampling)
-    # A VariableIndex, not a name-keyed dict: replay has to match a field
-    # value's token through bindings and source_name too, since a scan-created
-    # variable's display name is no longer its warehouse path.
+    # Use VariableIndex, not a name-keyed dict: replay matches tokens through
+    # bindings and source_name because shortened display names differ from paths.
     replay_variables_by_token: VariableIndex = field(default_factory=VariableIndex)
     replay_events: list[Event] = field(default_factory=list)
 
@@ -265,53 +244,11 @@ def _unfilled_json_path_candidates(
     *,
     json_columns: Collection[str],
 ) -> list[tuple[str, str]]:
-    """``(column, path)`` pairs whose variable still has a context to fill.
+    """Return sorted ``(column, path)`` pairs of variables with at least one unfilled context.
 
-    A variable is a candidate when one of its warehouse identities splits as
-    ``<column>.<path>`` over a JSON column of this query — ``source_tokens_of``,
-    so ``source_name`` and the user-editable bindings lead and the shortened
-    display name (``property.Aalter`` -> ``aalter``) cannot be mistaken for a
-    path — and at least one context row for it still holds no observation.
-
-    The unit is the CONTEXT, not the variable, because the context is what the
-    fill writes: ``variable_values`` is keyed on (variable, event, field), while
-    ONE variable covers every event that references the path — across scan
-    configs too, since a Variable is unique on (project, branch, source_name)
-    and this query is project/branch-scoped with no config in it. Retiring a
-    variable on its first observation anywhere therefore stranded every context
-    minted after it: a new event on the path, an existing event that later gained
-    the field or the token, a context ``sync_variable_contexts``
-    dropped and a later run re-created, and a sibling config's events whenever
-    another config sampled the shared path first. Each was written with
-    ``observed_count=0`` and could never be asked about again — the production
-    symptom this sampler exists to fix, back for everything but the first event.
-
-    "At least one context row" is a requirement, not shorthand for "nothing
-    observed yet": a variable with NO context rows is not a candidate. Context
-    rows are minted for the event fields that reference the variable's token, so
-    a contextless variable is an unused one — nothing in the plan points at it,
-    and a sampled value would have no row to land in. An earlier version kept
-    such variables as permanent candidates for the just-minted case, and that
-    starved the fillable paths: on acme-ios 1545 of 1777 JSON-path variables
-    are unused, so the ring ran ~10x its fillable size and a scheduled cycle
-    measured on 2026-08-31 moved ZERO contexts from empty to filled while the
-    same four already-filled paths were resampled run after run. The just-minted
-    case needs no such allowance — ``generate_events`` writes a variable's
-    (empty) context rows in the same pass that creates the variable, so it joins
-    the ring one run later, the same one-context delay accepted below.
-
-    "Holds no observation" is tested on ``observed_count``, an Integer column, and
-    deliberately NOT on ``values``: that column is ``sa.JSON`` and not JSONB, so
-    on PostgreSQL ``json = json`` has no operator and a ``!= '[]'`` comparison
-    fails outright — the trap ``services.alerting.alerting_scope_readiness`` documents at
-    length. The two questions have the same answer anyway, because every writer
-    of a context sets the count to at least ``len(values)``.
-
-    The sampling stays self-extinguishing, one context later than it used to be:
-    a variable enters the candidate set once its first (empty) context exists and
-    leaves it once every context it has is observed, so a project that has
-    converged pays the two indexed queries it is fed from and issues no warehouse call at
-    all.
+    A later event or another scan config adds its own empty context to a filled variable. One with
+    no contexts has no row to fill: keeping it would bloat the ring and starve fillable paths.
+    Test ``observed_count``, not ``values``: PostgreSQL cannot compare ``sa.JSON`` with ``=``.
     """
     candidates: set[tuple[str, str]] = set()
     for variable in variables:
@@ -322,11 +259,10 @@ def _unfilled_json_path_candidates(
 
 
 def _is_untyped_scan_variable(variable: Variable) -> bool:
-    """A scan-minted variable nobody has typed yet (F23.4).
+    """Return True for a scan-minted variable nobody has typed yet.
 
-    Still the scan's own ``string`` with no schema and the scan's description,
-    and not excluded. Shared by the type backfill and ``_apply_inferred_types``,
-    so the variables sampled for a type are exactly the ones a type may land on.
+    Matches default ``string``, no schema, scan description, and not excluded.
+    Shared by type backfill and ``_apply_inferred_types``.
     """
     return (
         variable.variable_type == "string"
@@ -343,33 +279,11 @@ def _type_backfill_candidates(
     json_columns: Collection[str],
     limit: int = _TYPE_BACKFILL_PER_RUN,
 ) -> list[tuple[str, str]]:
-    """``(column, path)`` pairs of untyped variables observed before F23.4.
+    """Return up to ``limit`` variables' ``(column, path)`` pairs for type backfill.
 
-    F23.4a types a variable in the run its first samples arrive, because the
-    sampler only asks about paths with an unfilled context. A variable whose
-    contexts were all filled before scans inferred types is never asked about
-    again and keeps the placeholder ``string``; this is the catch-up for it.
-
-    A candidate is untyped and scan-owned (``_is_untyped_scan_variable``),
-    has a JSON-path identity over this query's columns, has at least one
-    OBSERVED context — an unused variable has nothing to type, and unused ones
-    are the 1545-of-1777 bulk ``_unfilled_json_path_candidates`` documents —
-    and has never been checked: ``type_checked_at`` is NULL.
-
-    The check is one-off, not a ring. ``sync_catalog`` stamps every untyped
-    variable on a path the adapter answered for, whatever came back — a type,
-    text, mixed kinds, only nulls, or nothing — so a property whose values stay
-    text leaves the set for good instead of being resampled every run, which is
-    how the unfilled ring once ran at ten times its useful size. The unfilled
-    window's paths are stamped too: they were just sampled, and the run their
-    first values arrive is F23.4a's own chance to type them, which does not
-    consult the stamp. Editing the bindings clears it
-    (``variable_service.update_variable``), and a person can always set the type
-    by hand.
-
-    At most ``limit`` variables, in the order of ``variables``, so a capped batch
-    never skips anyone: the ones it takes are stamped and the next run takes the
-    next.
+    Selects untyped scan-owned variables (``_is_untyped_scan_variable``) with
+    ``highest > 0`` and ``type_checked_at IS NULL``. ``sync_catalog`` stamps
+    checked rows regardless of outcome (editing bindings clears the stamp).
     """
     batch: list[list[tuple[str, str]]] = []
     for variable in variables:
@@ -388,13 +302,7 @@ def _type_backfill_candidates(
 
 
 def _scheduled_tick(config: ScanConfig, *, fallback: timedelta) -> timedelta:
-    """How much wall clock one scheduled run of this config covers.
-
-    ``collect_metrics`` refuses to run a config whose ``interval`` is unset, so
-    in production the spec is always there; the fallback is for the callers that
-    reach the sampler without one — a direct call from a test, a future one-off —
-    and keeps them on the collection window they used to rotate by.
-    """
+    """Return the config's scheduled interval duration, or ``fallback`` when unset."""
     spec = INTERVALS.get(config.interval or "")
     return spec.delta if spec is not None else fallback
 
@@ -406,42 +314,11 @@ def _rotating_window(
     window_end: datetime,
     tick: timedelta,
 ) -> list[tuple[str, str]]:
-    """A deterministic slice of ``candidates`` that strides by its own size each run.
+    """Return a deterministic ``size``-wide slice of ``candidates`` that moves by ``size`` each run.
 
-    A project with thousands of unfilled paths must not try to fill them all in
-    one run, and must not spend every run on the same alphabetical prefix either
-    — a path whose values never appear in the sampled rows stays a candidate
-    forever, and a fixed window would let it block everything behind it.
-
-    The stride is the slice's own SIZE, not one. Advancing one candidate per run
-    looked like rotation and was not: consecutive slices overlapped on all but
-    one of their 200 paths, so on acme-ios's ~1800-candidate ring a full lap
-    took ~75 days and candidate #1600 waited ~67 days for its first attempt —
-    the production stall of 2026-08-31, where whole cycles resampled the same
-    already-filled prefix and moved nothing from empty to filled. Striding by
-    ``size`` covers the ring instead: consecutive starts differ by ``size mod
-    len``, so the reachable starts are exactly the multiples of
-    ``gcd(size, len)``; adjacent distinct starts sit ``gcd`` apart and
-    ``gcd <= size``, so every candidate falls inside some slice within
-    ``len // gcd`` runs — full coverage every few runs rather than a 200-wide
-    burst once a lap.
-
-    The ordinal is the window end floored to the config's SCHEDULED INTERVAL,
-    which is the only quantity in reach that counts RUNS. Two near misses are
-    worth writing down. ``variable_values.updated_at`` looks like the obvious key
-    but moves only when a write changes the row: a path that never yields a value
-    keeps its old timestamp, so oldest-first would pin the window on it. The
-    collection window's own span looks like the next one and is not a run count
-    at all — ``_resolve_collection_window`` starts it at the last stored bucket,
-    which is about three intervals back on a config that is keeping up and thirty
-    on one with no metrics yet, so dividing by it would move the slice once every
-    few runs and jump it somewhere unrelated the moment the backlog changed
-    length.
-
-    ``collect_metrics`` floors the window end onto the interval grid, so this
-    ordinal steps by exactly one per scheduled tick and repeats for a retry of
-    the same window — a retry re-samples the same slice rather than skipping
-    one.
+    ``tick`` must be the scheduled interval, so that the ordinal grows by one per run and repeats
+    for a retry. The collection window's length varies with the backlog and does not count runs.
+    Ordering by ``updated_at`` would pin the slice on paths without values, where it never moves.
     """
     if len(candidates) <= size:
         return list(candidates)
@@ -452,12 +329,10 @@ def _rotating_window(
 
 
 def _formatted_samples(values: Sequence[object]) -> list[str]:
-    """Warehouse sample values as the strings a variable context stores.
+    """Format warehouse sample values via ``format_json_path_value``, deduplicated and capped.
 
-    Through ``format_json_path_value``, which is what the replay sampler uses on
-    the very same adapter output. Two renderings of one value would be two values
-    to the drift detector: a tick that stored ``42`` and a replay that stored
-    ``"42"`` would accuse each other of drift forever.
+    Uses the same formatter as the replay sampler so identical values never
+    trigger false value drift.
     """
     seen: set[str] = set()
     formatted: list[str] = []
@@ -480,29 +355,11 @@ def _collect_json_path_samples(
     time_from_dt: datetime,
     time_to_dt: datetime,
 ) -> JsonPathSampling:
-    """Observed values for the JSON-path variables that have none yet.
+    """Sample observed values for unfilled JSON-path variables and type backfill.
 
-    Answers the question the breakdown rows cannot: a JSON path becomes a
-    variable precisely when the scan config does NOT list it as a kept value, so
-    the rows the catalog scan already fetched hold a value for every path except
-    the ones that need one (``plan_column_meta`` argues this out in full). One
-    extra bounded query per run closes that gap; widening the existing ones
-    cannot.
-
-    Called once per job, outside the per-chunk loop, and never on a replay —
-    replay has its own sampler in ``tasks``, over the events it replayed.
-
-    The samples come back wrapped in a ``JsonPathSampling`` with the run's
-    counters, which ``collect_metrics`` copies into ``result_summary`` — the
-    class docstring explains why the counters have to exist.
-
-    The adapter is asked for the COLUMNS that carry a candidate, and the answer is
-    then narrowed to the paths this run actually wants. Narrowing on the way in
-    would be better — an explicit path list is the one thing that would let
-    ClickHouse skip its discovery query entirely — but ``get_json_path_samples``
-    takes columns and not paths on every adapter today. Until that parameter
-    exists the filter below is what stops a run from minting observations for
-    paths no variable references.
+    Runs once per scheduled job (never on replay), queries columns via
+    ``adapter.get_json_path_samples``, and filters to wanted paths. Swallows
+    adapter errors (returning attempted counters without stamping backfill).
     """
     json_columns = {column.name for column in columns if _is_json_type(column.type_name)}
     if not json_columns:
@@ -535,9 +392,8 @@ def _collect_json_path_samples(
     for column, path in backfill:
         if path not in wanted.get(column, ()):
             type_only.setdefault(column, set()).add(path)
-    # Whole objects are asked for only when an object property is in this
-    # run's slice: every path is a leaf otherwise, and so is every sampler that
-    # predates object properties (F23.4e).
+    # Request whole objects only when an object property is in this run's slice;
+    # otherwise every sampled path is a leaf.
     object_tokens = {
         token
         for variable in variables
@@ -642,21 +498,11 @@ def _apply_inferred_types(
     variables: Sequence[Variable],
     types: Mapping[str, Mapping[str, tuple[str, dict[str, Any] | None]]],
 ) -> int:
-    """Give scan-minted JSON-path variables the type their samples show (F23.4).
+    """Apply inferred types once to untyped scan-owned variables and bare object properties.
 
-    Once, and only to a variable nobody has typed: still the scan's own
-    ``string`` with no schema, the scan's description, not excluded. A type a
-    person chose is never touched, and neither is one this function already
-    wrote — a later sample of another kind is drift to report (F23.5), not a
-    type to rewrite silently. Returns how many variables it typed.
-
-    A variable is typed in the run its first values arrive; one already
-    observed before F23.4 is sampled once more, for its type alone, by the
-    backfill (``_type_backfill_candidates``) and typed here the same way.
-
-    An object property the scan created starts as ``json`` with the bare
-    ``{"type": "object"}`` and gets its sub-schema the same way, once, from its
-    first sampled objects (F23.4e).
+    Targets ``_is_untyped_scan_variable`` and bare ``OBJECT_PROPERTY_SCHEMA``
+    objects only; never overwrites user-chosen or already-inferred types (later
+    mismatches become type drift). Returns count updated.
     """
     wanted = {
         token: inferred
@@ -678,12 +524,10 @@ def _apply_inferred_types(
 
 
 def _mark_type_checked(variables: Sequence[Variable], tokens: Collection[str]) -> int:
-    """Stamp the untyped variables on this run's sampled paths as checked.
+    """Stamp ``type_checked_at`` on untyped scan variables whose paths were sampled.
 
-    After ``_apply_inferred_types``, so a variable typed this run has already
-    left the type backfill's candidate set, and one whose samples stayed text,
-    mixed or empty leaves it here. Only the timestamp is written, never a type
-    or a schema. Returns how many variables were stamped.
+    Runs after ``_apply_inferred_types`` so text, mixed, or empty paths leave
+    future type backfills without modifying type or schema. Returns count stamped.
     """
     now = datetime.now(UTC)
     stamped = 0
@@ -894,42 +738,19 @@ def sync_catalog(
     is_replay: bool,
     record_field_observations: bool = True,
 ) -> CatalogSyncResult:
-    """Sync the catalog from one collection's scan, or load it on a replay.
+    """Sync the catalog for a live collection, or load existing event mappings on replay.
 
-    ``record_field_observations`` is False when the tick reads the collector's
-    fallback window instead of a declared ``scan_lookback_hours``: a narrow
-    window would replace — or, seeing one value, delete — the per-field value
-    distribution a full scan wrote, and the event page's line would flicker
-    between ticks. A replay never reaches ``generate_events`` at all.
+    Pass ``record_field_observations=False`` when reading a narrow fallback
+    window instead of ``scan_lookback_hours`` so per-field value distributions
+    from full scans are not overwritten.
     """
     out = CatalogSyncResult()
-    # Fetched before the generation calls below because both of them consume it,
-    # and ONCE for the whole config — the grouped branch included, where every
-    # group is then handed the same map. That makes JSON paths the one
-    # observation in this function that is not group-scoped, and the asymmetry is
-    # chosen rather than overlooked, so it is written down here: a regular
-    # column's ``sample_values`` reaches ``plan_column_meta`` inside that group's
-    # own BreakdownAnalysis and means "values THIS GROUP emitted", while a JSON
-    # path's sampled values mean "values this path carried anywhere in the
-    # config's rows over the collection window", and nothing narrower.
-    #
-    # Per-group sampling would need a predicate ``get_json_path_samples`` takes on
-    # no adapter — it takes a base query and columns; only
-    # ``validate_field_contracts`` carries the group_column/group_value pair —
-    # and it would multiply the warehouse cost by the group count on every tick
-    # (twice over on ClickHouse, whose override discovers the paths before
-    # sampling them), for good rather than until convergence: a group that never
-    # emits the path leaves that context at zero, so it would keep asking
-    # forever. The variable the values hang off is config-wide regardless. It is
-    # unique on (project, branch, source_name): one row shared by every group,
-    # every event and every scan config that references the path.
-    #
-    # What that costs, stated plainly: the values are examples and never a
-    # group's enumeration — ``plan_column_meta`` marks them ``high`` for exactly
-    # this kind of reason — and where a variable documents ``allowed_values``, a
-    # drift can be raised against an event whose group never emitted the value.
-    # The value did occur in the config's rows; only the event it is attributed
-    # to is the wrong one.
+    # Sample JSON paths once config-wide (not per group) before ``generate_events``:
+    # ``get_json_path_samples`` has no group filter, per-group sampling would
+    # multiply cost without converging on groups lacking a path, and variables
+    # are already shared on ``(project, branch, source_name)``. Trade-off: values
+    # are config-wide examples (marked ``high`` in ``plan_column_meta``), and
+    # ``allowed_values`` drift may attribute a real config value to another group.
     if not is_replay:
         out.json_path_sampling = _collect_json_path_samples(
             session,

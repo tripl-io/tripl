@@ -34,20 +34,11 @@ ALERT_INCIDENT_PARAM = "incident"
 
 
 def _alert_audit_item_anchor(scope_type: str, scope_ref: str) -> str:
-    """Identity of one item within a delivery, as a URL query value.
+    """Encode one item's identity within a delivery as a URL query value.
 
-    ``scope_ref`` alone is NOT an identity, even inside a single delivery: a
-    release regression's scope_ref IS its event id, and one rule can carry both
-    ``include_events`` and ``include_release_regressions``, so the event-scoped
-    item and the regression arrive together holding the same ref. The pair
-    ``(scope_type, scope_ref)`` is unique by construction — it is the key
-    ``_prepare_alert_deliveries`` dedupes candidates on, and the partition
-    cooldown is applied over.
-
-    ``scope_type`` is a DB enum and can never contain ``:``, so the separator is
-    unambiguous however free-form the ref gets; the value is percent-encoded
-    because ``AlertDeliveryItem.scope_ref`` is a plain ``String(64)`` and the
-    drift scopes key theirs on a field name.
+    Pairs ``(scope_type, scope_ref)`` because release regressions reuse event IDs
+    as ``scope_ref``. ``scope_type`` is a DB enum without ``:``; ``scope_ref`` is
+    percent-encoded because drift scopes put field names in ``String(64)``.
     """
     return quote(f"{scope_type}:{scope_ref}", safe=":")
 
@@ -62,12 +53,10 @@ def _build_alert_audit_url(
     scope_ref: str,
     correlation_group_id: uuid.UUID,
 ) -> str | None:
-    """Deep link to the incident of one alert item, with the item's own row marked.
+    """Build a deep link to an alert item's incident card with its row highlighted.
 
-    Every scope links here: the incident card holds Ack / Resolve / Mute, and the
-    delivery's row shows the numbers the message quoted. ``item`` is in the URL
-    because one delivery packs several items, so the delivery id alone would make
-    every line of a message open the same place.
+    Every scope links here because the incident card holds Ack, Resolve, and Mute
+    actions, while ``item`` selects the specific row inside a multi-item delivery.
     """
     if not app_base_url:
         return None

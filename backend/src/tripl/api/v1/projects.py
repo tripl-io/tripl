@@ -54,29 +54,11 @@ async def _record_lifecycle(
     slug: str,
     payload: dict[str, object] | None = None,
 ) -> None:
-    """One audit row for a project's OWN life: created, renamed, reset, destroyed.
+    """Record a project's create, update or delete audit row (``demo_service`` files resets).
 
-    Everything the audit log tracks lives inside a project, and the project
-    itself was the one object with no record of its own — an owner could destroy
-    a workspace whole, with every event, variable, metric and alert rule in it,
-    and the log held nothing about who did it. That is the shape
-    an earlier fix addressed for events, one level up, and worse here: a deletion is
-    irreversible and takes every per-project surface with it, so there is no
-    second place left to look.
-
-    ``project_slug`` rather than ``project``: it resolves the id by lookup, so
-    the SAME call is correct before and after the row's subject exists. A delete
-    row therefore carries the slug and a NULL project id — which is exactly what
-    a project that no longer exists should look like — while a create or rename
-    row carries both.
-
-    The name and slug are repeated into the payload deliberately. After a delete
-    the id resolves to nothing, so the row has to be readable on its own; this is
-    the same reason ``event.bulk_delete`` files names rather than ids alone.
-
-    Takes the three values rather than the project: a delete row is written after
-    its subject is gone, and reading attributes off a deleted ORM instance is a
-    detail of session state, not something an audit row should depend on.
+    Takes plain values and ``project_slug``, not an ORM ``Project``, because a
+    delete row is written after the project is gone. That row has a NULL
+    ``project_id``, so the payload repeats ``slug`` and ``name``.
     """
     await audit(
         action,
@@ -105,12 +87,10 @@ async def _one_for_caller(
 
 
 def _require_demo_enabled() -> None:
-    """Enforce the master rollback switch on demo PROVISIONING paths only.
+    """Enforce ``demo_enabled`` on demo provisioning paths (create and reset).
 
-    Both create and reset call this: a reset re-seeds a demo from scratch, so it
-    provisions one too. Demo DELETE does not, so a workspace can always remove a
-    demo it already has. Real project create/scan/delete never call this, so
-    toggling the flag leaves every non-demo surface untouched.
+    Demo delete and real project routes never call this so toggling the kill
+    switch leaves existing demo deletion and real projects unaffected.
     """
     if not settings.demo_enabled:
         raise HTTPException(status_code=403, detail="Demo provisioning is disabled")
@@ -153,8 +133,7 @@ async def create_project(
         payload=data.model_dump(),
     )
     if project.template_branch_id is not None and data.template_id is not None:
-        # The template's draft branch is a branch a person opened, so it files
-        # the same row POST /branches does (F21, GH #274).
+        # Audit the template's draft branch with the same action as POST /branches.
         branch_name = project_template_service.resolve_template(data.template_id).branch_name
         await audit(
             "plan_branch.create",
@@ -192,10 +171,10 @@ async def create_demo_project(
 async def cancel_demo_provisioning(
     session: SessionDep, current_user: EditorUserDep
 ) -> DemoCancelResponse:
-    """Abandon this user's in-flight demo provision, if one is still seeding.
+    """Cancel the caller's newest demo that is still being generated, if there is one.
 
-    Deliberately ungated by the kill switch: it only ever removes work. Declared
-    before ``/demo/{slug}/reset`` so the literal path is never shadowed.
+    Works even when creating demos is disabled on this instance. A demo being
+    reset is not cancelled.
     """
     return await demo_service.request_demo_cancel(session, created_by=current_user.id)
 
@@ -208,15 +187,14 @@ async def reset_demo_project(
     project_role: ProjectRoleDep,
     slug: str,
 ) -> ProjectResponse:
-    """Replace a demo with a fresh one under the same slug. Creator or owner only.
+    """Replace a demo with a fresh one under the same slug.
 
+    Only its creator or an org owner or admin may do this (403 otherwise).
     Answers with the replacement's ``seeding`` shell (or the ready demo, when
     the worker was faster): poll it as after ``POST /projects/demo``.
     """
-    # Reset re-provisions the demo from scratch, so it IS a provisioning path and
-    # the kill switch has to gate it too — otherwise flipping the switch off still
-    # left a full re-seed one click away. Delete deliberately
-    # stays ungated, so a workspace can never be stuck with a demo it can't remove.
+    # A reset generates the demo again, so the kill switch must gate it too. Delete
+    # stays ungated so a workspace can always remove a demo it has.
     _require_demo_enabled()
     project = await project_lookup.resolve_project(session, slug)
     if not project.is_demo:
@@ -243,7 +221,10 @@ async def delete_demo_project(
     project_role: ProjectRoleDep,
     slug: str,
 ) -> None:
-    """Delete a demo and its owned data source. Creator or owner only."""
+    """Delete a demo and its owned data source.
+
+    Only its creator or an org owner or admin may do this (403 otherwise).
+    """
     project = await project_lookup.resolve_project(session, slug)
     if not project.is_demo:
         raise HTTPException(status_code=404, detail="Demo project not found")
@@ -291,14 +272,9 @@ async def update_project(
         project_role, current_user, project, detail=_PROJECT_MANAGER_REQUIRED
     )
     updated = await project_service.update_project(session, slug, data)
-    # Named as it stands AFTER the edit, like every other update row, and filed
-    # under the NEW slug — the only slug this project answers to from here on.
-    #
-    # Which leaves the rows written BEFORE it carrying the old one. That is why
-    # ``audit_service.list_entries`` resolves a slug to a project and filters on
-    # the id rather than matching the label: every row on both
-    # sides of a rename carries the same ``project_id``, so the trail stays whole
-    # as long as the reader asks by project rather than by name.
+    # Audit under the post-edit slug and name. ``audit_service.list_entries``
+    # filters by ``project_id`` rather than slug so pre- and post-rename rows
+    # stay in one trail.
     await _record_lifecycle(
         audit,
         "project.update",
@@ -336,8 +312,9 @@ async def reset_anomalies(
     slug: str,
     period: DetectionResetPeriod,
 ) -> AnomalyResetCounts:
-    """Owner-only: clear every anomaly (+ breakdown) in the project's period.
+    """Clear the project's anomalies and breakdown anomalies in the period.
 
+    Requires an org owner or admin browser session.
     Destructive and irreversible. Derived monitoring signals disappear with the
     anomalies they are computed from. ``dry_run`` only counts.
     """
@@ -367,8 +344,9 @@ async def reset_drifts(
     slug: str,
     period: DetectionResetPeriod,
 ) -> DriftResetCounts:
-    """Owner-only: clear every schema + distribution drift in the project's period.
+    """Clear the project's schema and distribution drifts in the period.
 
+    Requires an org owner or admin browser session.
     Destructive and irreversible. ``dry_run`` only counts.
     """
     project = await project_lookup.resolve_project(session, slug)
@@ -401,19 +379,12 @@ async def retire_unused_variables(
     branch_id: BranchIdDep,
     data: VariableRetirementRequest,
 ) -> VariableRetirementCounts:
-    """Owner-only: drop the variables a scan minted that nothing refers to.
+    """Retire unused scan-created properties on one branch (org owner or admin, browser session).
 
-    A scan creates a variable for every placeholder it discovers and has never
-    retired one, so a project whose warehouse holds a JSON column keyed by
-    user-typed text accumulates a row per key forever. This deletes
-    only rows that a scan created, no human has edited, no event field value
-    names, and that carry no observed context, drift or override — see
-    ``core.variable_retirement`` for why "no observed context" alone is not
-    enough to be safe.
-
-    ``dry_run`` defaults to true, so the first call is always a preview. It
-    returns the same counts the real pass would, broken down by why each
-    surviving row was kept.
+    ``mode`` ``delete`` removes them. ``exclude`` keeps them but hides them from
+    scans, so the next scan does not create them again. A property is kept when a
+    person edited it, an event field or meta value uses it, or it has observed
+    values, drifts or overrides. ``dry_run`` defaults to true and only counts.
     """
     project = await project_lookup.resolve_project(session, slug)
     counts = await variable_retirement_service.retire_unused_variables(
