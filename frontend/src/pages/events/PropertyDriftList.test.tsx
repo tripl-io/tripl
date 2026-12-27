@@ -24,7 +24,7 @@ function drift(overrides: Partial<PropertyDrift>): PropertyDrift {
     variable_name: 'plan',
     event_id: 'ev-1',
     event_name: 'signup',
-    scan_config_id: 'sc-1',
+    scan_config_ids: ['sc-1'],
     kind: 'new_property',
     detail: { presence_rate: 0.2 },
     status: 'open',

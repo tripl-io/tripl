@@ -37,7 +37,7 @@ from tripl.models.field_definition import FieldDefinition
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_baseline import MetricBaseline
 from tripl.models.metric_breakdown_anomaly import MetricBreakdownAnomaly
-from tripl.models.property_drift import PropertyDrift
+from tripl.models.property_drift import PropertyDrift, PropertyDriftScan
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
 from tripl.models.variable_value import VariableValue
@@ -612,12 +612,13 @@ def _move_variable_value_drifts(session: Session, *, source: Event, target: Even
 
 
 def _move_property_drifts(session: Session, *, source: Event, target: Event) -> None:
-    """Carry property-drift triage onto ``target`` before delete.
+    """Carry property-drift triage and scan ownership onto ``target`` before delete.
 
-    Target wins on ``uq_property_drift`` ``(variable_id, event_id, kind)``.
+    Target wins on ``uq_property_drift`` ``(variable_id, event_id, kind)`` while
+    absorbing ``source``'s owning scan rows so neither scan loses ownership.
     """
-    claimed = {
-        (row.variable_id, row.kind)
+    target_by_key = {
+        (row.variable_id, row.kind): row
         for row in session.execute(
             select(PropertyDrift).where(PropertyDrift.event_id == target.id)
         ).scalars()
@@ -625,11 +626,27 @@ def _move_property_drifts(session: Session, *, source: Event, target: Event) -> 
     for drift in session.execute(
         select(PropertyDrift).where(PropertyDrift.event_id == source.id)
     ).scalars():
-        if (drift.variable_id, drift.kind) in claimed:
+        key = (drift.variable_id, drift.kind)
+        winner = target_by_key.get(key)
+        if winner is not None:
+            winner_scans = {scan.scan_config_id: scan for scan in winner.scans}
+            for scan in list(drift.scans):
+                existing = winner_scans.get(scan.scan_config_id)
+                if existing is not None:
+                    if scan.last_seen_at > existing.last_seen_at:
+                        existing.last_seen_at = scan.last_seen_at
+                else:
+                    winner.scans.append(
+                        PropertyDriftScan(
+                            property_drift_id=winner.id,
+                            scan_config_id=scan.scan_config_id,
+                            last_seen_at=scan.last_seen_at,
+                        )
+                    )
             session.delete(drift)
             continue
         drift.event_id = target.id
-        claimed.add((drift.variable_id, drift.kind))
+        target_by_key[key] = drift
 
 
 def _merge_event_metric_rows(

@@ -85,7 +85,7 @@
   },
   "shadow_event_candidates": {
     "added": [
-      {"event_name": "Promo", "event_type_id": "<event_types app>", "first_seen_at": "2026-01-14T10:00", "last_seen_at": "2026-01-14T11:00", "observed_count": 5, "project_id": "<projects Shop>", "sample_properties": [{"event_name": "Promo", "platform": "ios", "user_id": "u8"}], "scan_config_id": "<scan_configs Runtime Scan>"}
+      {"event_name": "Promo", "event_type_id": "<event_types app>", "first_seen_at": "2026-01-14T10:00", "last_seen_at": "2026-01-14T11:00", "observed_count": 5, "project_id": "<projects Shop>", "sample_properties": [{"event_name": "Promo", "platform": "ios", "user_id": "u8"}, {"event_name": "Promo", "platform": "web", "user_id": "u7"}], "scan_config_id": "<scan_configs Runtime Scan>"}
     ]
   },
   "variable_values": {

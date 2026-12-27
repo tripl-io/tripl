@@ -14,15 +14,17 @@ are never reopened by a scan.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from decimal import Context, Decimal, InvalidOperation
 from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from tripl.core.analyzers._event_generator_variables import PendingVariableContexts
 from tripl.core.bulk_rows import Excluded, upsert
+from tripl.core.id_chunks import chunked
 from tripl.models.schema_drift import SCHEMA_DRIFT_STATUS_ACCEPTED, SCHEMA_DRIFT_STATUS_OPEN
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
@@ -102,6 +104,48 @@ def _accepted_sets_by_pair(
     }
 
 
+def _clear_documented_drifts(
+    session: Session,
+    *,
+    project_id: uuid.UUID,
+    contracts: Mapping[tuple[uuid.UUID, uuid.UUID], tuple[list[str], str | None]],
+) -> None:
+    """Delete untriaged open rows whose stored values all satisfy the pair's own list.
+
+    ``contracts`` maps a pair to its documented list and comparison kind; an empty
+    list is no contract. A value missing from this run is no evidence: a run reads
+    one window, and a deleted row comes back as a new incident past its cooldown.
+    """
+    if not contracts:
+        return
+    settled_ids: list[uuid.UUID] = []
+    for row_id, variable_id, event_id, observed in session.execute(
+        select(
+            VariableValueDrift.id,
+            VariableValueDrift.variable_id,
+            VariableValueDrift.event_id,
+            VariableValueDrift.observed_values,
+        ).where(
+            VariableValueDrift.project_id == project_id,
+            VariableValueDrift.variable_id.in_({variable_id for variable_id, _ in contracts}),
+            VariableValueDrift.event_id.in_({event_id for _, event_id in contracts}),
+            VariableValueDrift.status == SCHEMA_DRIFT_STATUS_OPEN,
+            VariableValueDrift.resolution_note.is_(None),
+        )
+    ).all():
+        contract = contracts.get((variable_id, event_id))
+        if contract is None:
+            continue
+        documented, kind = contract
+        allowed = {canonical_value(value, kind) for value in documented}
+        if not documented or all(
+            canonical_value(value, kind) in allowed for value in observed or []
+        ):
+            settled_ids.append(row_id)
+    for batch in chunked(settled_ids):
+        session.execute(delete(VariableValueDrift).where(VariableValueDrift.id.in_(batch)))
+
+
 def detect_variable_value_drifts(
     session: Session,
     *,
@@ -112,9 +156,11 @@ def detect_variable_value_drifts(
 ) -> int:
     """Upsert drift rows for observed values missing from documented lists.
 
-    Uses per-event override when set, else global ``allowed_values`` (empty means
-    unconstrained). Returns written ``(variable, event)`` pair count, skipping
-    pairs fully covered by an existing acceptance.
+    Per-event overrides are enforced only on per-event observations
+    (``ContextFacts.per_event``). Column- and config-wide samples mix the values of
+    every event, so they check against the global ``allowed_values`` plus what any
+    event of the variable documents. Clears untriaged open rows whose values have
+    been documented since.
     """
     if not contexts:
         return 0
@@ -131,7 +177,6 @@ def detect_variable_value_drifts(
     override_query = select(VariableEventValueOverride).where(
         VariableEventValueOverride.project_id == project_id,
         VariableEventValueOverride.variable_id.in_(variable_ids),
-        VariableEventValueOverride.event_id.in_(event_ids),
     )
     if branch_id is not None:
         override_query = override_query.where(VariableEventValueOverride.branch_id == branch_id)
@@ -142,35 +187,58 @@ def detect_variable_value_drifts(
         if override.values is not None
     }
 
+    # Every event's list, not only this run's: a column sample can hold a value of
+    # an event the run did not see.
+    documented_by_event: dict[uuid.UUID, list[str]] = {}
+    for (variable_id, _), values in overrides.items():
+        documented_by_event.setdefault(variable_id, []).extend(values)
+
     novel_by_pair: dict[tuple[uuid.UUID, uuid.UUID], list[str]] = {}
     resolved_by_pair: dict[tuple[uuid.UUID, uuid.UUID], set[str]] = {}
     kind_by_pair: dict[tuple[uuid.UUID, uuid.UUID], str] = {}
+    contracts: dict[tuple[uuid.UUID, uuid.UUID], tuple[list[str], str | None]] = {}
     for (variable_id, event_id, _), context in contexts.items():
         variable = variables_by_id.get(variable_id)
         if variable is None:
             continue
-        documented = overrides.get((variable_id, event_id), list(variable.allowed_values or []))
-        if not documented:
+        pair = (variable_id, event_id)
+        global_allowed = list(variable.allowed_values or [])
+        own_list = overrides.get(pair, global_allowed)
+        if pair not in contracts or context.canonical_kind is not None:
+            contracts[pair] = (own_list, context.canonical_kind)
+        if not own_list or not (context.per_event or global_allowed):
             continue
+        documented = (
+            own_list
+            if context.per_event
+            else [*global_allowed, *documented_by_event.get(variable_id, [])]
+        )
         # Only an authored-token context names a kind; the planner's contexts
         # are compared as text.
         kind = context.canonical_kind
         if kind is not None:
-            kind_by_pair.setdefault((variable_id, event_id), kind)
+            kind_by_pair.setdefault(pair, kind)
         documented_set = {canonical_value(value, kind) for value in documented}
         # What an acceptance can be trusted to have resolved: the pair's own
         # documented list, plus the variable's global list. The union covers the
         # one case where they differ — accepting globally on a pair that has an
         # override writes to ``allowed_values`` while the override still governs
         # what counts as novel.
-        resolved_by_pair[(variable_id, event_id)] = documented_set | {
-            canonical_value(value, kind) for value in variable.allowed_values or []
+        resolved_by_pair[pair] = documented_set | {
+            canonical_value(value, kind) for value in global_allowed
         }
-        novel = novel_by_pair.setdefault((variable_id, event_id), [])
+        novel = novel_by_pair.setdefault(pair, [])
         for raw in context.values:
             value = canonical_value(raw, kind)
             if value not in documented_set and value not in novel:
                 novel.append(value)
+
+    still_drifting = {pair for pair, novel in novel_by_pair.items() if novel}
+    _clear_documented_drifts(
+        session,
+        project_id=project_id,
+        contracts={pair: own for pair, own in contracts.items() if pair not in still_drifting},
+    )
 
     accepted_by_pair = _accepted_sets_by_pair(
         session,

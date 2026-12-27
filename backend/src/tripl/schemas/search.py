@@ -28,6 +28,8 @@ SearchEntityType = Literal[
 
 
 class SearchEventVariableValue(BaseModel):
+    """The values a scan sampled from the column behind a property of an event hit."""
+
     id: uuid.UUID
     variable_id: uuid.UUID
     variable_name: str
@@ -36,8 +38,17 @@ class SearchEventVariableValue(BaseModel):
     field_display_name: str
     source_column: str
     value_kind: VariableValueKind
-    observed_count: int
-    values: list[str] = []
+    observed_count: int = Field(
+        description=(
+            "Distinct values counted in source_column. May include values from other events."
+        ),
+    )
+    values: list[str] = Field(
+        default=[],
+        description=(
+            "Values sampled from source_column. May include values this event never sent."
+        ),
+    )
 
 
 class SearchVariant(BaseModel):

@@ -2576,13 +2576,14 @@ def _drift_rows(session: Session, project_id):
     )
 
 
-def _make_context_entry(variable, event, fd, values):
+def _make_context_entry(variable, event, fd, values, *, per_event: bool = False):
     return {
         (variable.id, event.id, fd.id): ContextFacts(
             source_column="screen",
             value_kind="low",
             observed_count=len(values),
             values=list(values),
+            per_event=per_event,
         )
     }
 
@@ -2655,7 +2656,9 @@ def test_value_drift_respects_event_override(sync_session: Session, project_and_
         project_id=project.id,
         branch_id=variable.branch_id,
         scan_config_id=None,
-        contexts=_make_context_entry(variable, event, fds["screen"], ["a", "x", "y"]),
+        contexts=_make_context_entry(
+            variable, event, fds["screen"], ["a", "x", "y"], per_event=True
+        ),
     )
     sync_session.commit()
 
@@ -2812,7 +2815,7 @@ def test_accepted_value_drift_stays_resolved_for_values_inside_resolved_set(
         project_id=project.id,
         branch_id=variable.branch_id,
         scan_config_id=None,
-        contexts=_make_context_entry(variable, event, fds["screen"], ["a", "x"]),
+        contexts=_make_context_entry(variable, event, fds["screen"], ["a", "x"], per_event=True),
     )
     sync_session.commit()
 

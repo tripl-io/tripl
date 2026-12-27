@@ -6,19 +6,22 @@ Three ``PropertyDrift`` kinds keyed on ``(variable_id, event_id, kind)``:
 - ``type_change``: sampled values violate the variable type (``event_id`` is NULL).
 
 Scans never edit property lists; rows update in place, reopening ``accepted`` rows
-if the drift recurs. Each row belongs to the scan config that last detected it;
-another config does not clear it, while rows with a NULL config can be cleared by any scan.
+if the drift recurs. Ownership is tracked per scan in ``property_drift_scans``: a
+scan that stops seeing a drift drops only its own ownership, and an untriaged open
+row is deleted only when no owning scan that still watches it remains (unowned rows
+are cleared by any scan).
 """
 
 from __future__ import annotations
 
 import uuid
+from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -28,6 +31,9 @@ from tripl.core.analyzers._event_generator_variables import (
     VariableIndex,
 )
 from tripl.core.bucketing import to_utc
+from tripl.core.bulk_rows import upsert
+from tripl.core.id_chunks import chunked
+from tripl.core.intervals import INTERVALS
 from tripl.core.property_schema import (
     merge_nested_changes,
     object_schema_changes,
@@ -35,7 +41,8 @@ from tripl.core.property_schema import (
     union_object_schemas,
 )
 from tripl.models.event import Event
-from tripl.models.property_drift import PropertyDrift, PropertyDriftKind
+from tripl.models.property_drift import PropertyDrift, PropertyDriftKind, PropertyDriftScan
+from tripl.models.scan_config import ScanConfig
 from tripl.models.schema_drift import SCHEMA_DRIFT_STATUS_ACCEPTED, SCHEMA_DRIFT_STATUS_OPEN
 from tripl.models.variable import Variable, VariableType
 from tripl.models.variable_event_value_override import VariableEventValueOverride
@@ -49,6 +56,12 @@ DEFAULT_REQUIRED_PRESENCE = 0.95
 # and then agrees in one sample, disagrees in the next; clearing on the first
 # agreement would turn one finding into a new row, and a new alert, per scan.
 TYPE_CHANGE_CLEAR_GRACE = timedelta(days=7)
+
+# How long an owning scan may go without seeing a drift before another scan's clean
+# run stops waiting for it: this, or that many of its own intervals if longer. Twice
+# the grace, so a scan that still runs settles its own type change first.
+_OWNER_LAPSES_AFTER = TYPE_CHANGE_CLEAR_GRACE * 2
+_OWNER_LAPSES_AFTER_INTERVALS = 3
 
 
 def effective_threshold(event_threshold: float | None) -> float:
@@ -148,6 +161,88 @@ def _reopen_if_accepted(row: PropertyDrift) -> bool:
     return True
 
 
+def _record_scan_ownership(
+    session: Session,
+    *,
+    drifts: Sequence[PropertyDrift],
+    scan_config_id: uuid.UUID | None,
+    seen_at: datetime,
+) -> None:
+    """Stamp ``scan_config_id`` as an owner of every row in ``drifts``."""
+    if scan_config_id is None or not drifts:
+        return
+    # Flush newly added ``PropertyDrift`` rows so UUID defaults are populated
+    # and parent rows exist before inserting child FK rows.
+    session.flush()
+    rows = [
+        {
+            "property_drift_id": drift_id,
+            "scan_config_id": scan_config_id,
+            "last_seen_at": seen_at,
+        }
+        for drift_id in dict.fromkeys(row.id for row in drifts)
+    ]
+    upsert(
+        session,
+        PropertyDriftScan,
+        rows,
+        keys=["property_drift_id", "scan_config_id"],
+        update=lambda excluded: {"last_seen_at": excluded["last_seen_at"]},
+    )
+
+
+def load_drift_owners(
+    session: Session, drift_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, dict[uuid.UUID, datetime]]:
+    """Map each owned ``PropertyDrift`` id to its ``{scan_config_id: last_seen_at}``."""
+    owners: dict[uuid.UUID, dict[uuid.UUID, datetime]] = defaultdict(dict)
+    for batch in chunked(list(dict.fromkeys(drift_ids))):
+        for drift_id, owner_id, last_seen_at in session.execute(
+            select(
+                PropertyDriftScan.property_drift_id,
+                PropertyDriftScan.scan_config_id,
+                PropertyDriftScan.last_seen_at,
+            ).where(PropertyDriftScan.property_drift_id.in_(batch))
+        ).all():
+            owners[drift_id][owner_id] = last_seen_at
+    return dict(owners)
+
+
+def _lapsed_scans(
+    session: Session, owners: Mapping[uuid.UUID, Mapping[uuid.UUID, datetime]], now: datetime
+) -> set[tuple[uuid.UUID, uuid.UUID]]:
+    """The ``(drift, scan)`` ownerships whose scan no longer watches the drift.
+
+    A scan releases its ownership only by running and not finding the drift. One that
+    lost its schedule, or that has not seen the drift for several of its own
+    intervals, never will, and would keep a fixed drift and its incident open.
+    """
+    scan_ids = {scan_id for seen in owners.values() for scan_id in seen}
+    intervals: dict[uuid.UUID, str | None] = {}
+    for batch in chunked(list(scan_ids)):
+        for scan_id, interval, time_column in session.execute(
+            select(ScanConfig.id, ScanConfig.interval, ScanConfig.time_column).where(
+                ScanConfig.id.in_(batch)
+            )
+        ).all():
+            intervals[scan_id] = interval if time_column is not None else None
+
+    def lapsed(scan_id: uuid.UUID, last_seen_at: datetime) -> bool:
+        spec = INTERVALS.get(intervals.get(scan_id) or "")
+        if spec is None:
+            return True
+        return now - to_utc(last_seen_at) > max(
+            _OWNER_LAPSES_AFTER, spec.delta * _OWNER_LAPSES_AFTER_INTERVALS
+        )
+
+    return {
+        (drift_id, scan_id)
+        for drift_id, seen in owners.items()
+        for scan_id, last_seen_at in seen.items()
+        if lapsed(scan_id, last_seen_at)
+    }
+
+
 def upsert_findings(
     session: Session,
     *,
@@ -170,6 +265,7 @@ def upsert_findings(
         ).scalars()
     }
     now = datetime.now(UTC)
+    written: list[PropertyDrift] = []
     for finding in findings:
         row = existing.get((finding.variable_id, finding.event_id, finding.kind.value))
         if row is None:
@@ -184,8 +280,14 @@ def upsert_findings(
         else:
             _reopen_if_accepted(row)
         row.detail = dict(finding.detail)
-        row.scan_config_id = scan_config_id
         row.detected_at = now
+        written.append(row)
+    _record_scan_ownership(
+        session,
+        drifts=written,
+        scan_config_id=scan_config_id,
+        seen_at=now,
+    )
     return len(findings)
 
 
@@ -277,20 +379,16 @@ def clear_stale_findings(
     scope: ColumnElement[bool],
     still_found: Collection[tuple[uuid.UUID, uuid.UUID | None, str]],
 ) -> int:
-    """Delete untriaged open rows (this scan's or unowned) no longer found in ``scope``.
+    """Drop this scan's ownership of untriaged open rows no longer found in ``scope``.
 
-    Keeps snoozed, false-positive, accepted, and noted rows as user triage;
-    leaves rows outside ``scope`` untouched.
+    Deletes the drift row only when no other owner still watches it (unowned rows
+    are deleted by any scan). Keeps snoozed, false-positive, accepted, and noted rows.
     """
-    stale = [
+    candidates = [
         row
         for row in session.execute(
             select(PropertyDrift).where(
                 PropertyDrift.project_id == project_id,
-                or_(
-                    PropertyDrift.scan_config_id == scan_config_id,
-                    PropertyDrift.scan_config_id.is_(None),
-                ),
                 PropertyDrift.kind.in_([kind.value for kind in kinds]),
                 PropertyDrift.status == SCHEMA_DRIFT_STATUS_OPEN,
                 PropertyDrift.resolution_note.is_(None),
@@ -299,9 +397,31 @@ def clear_stale_findings(
         ).scalars()
         if (row.variable_id, row.event_id, row.kind) not in still_found
     ]
-    for row in stale:
-        session.delete(row)
-    return len(stale)
+    if not candidates:
+        return 0
+    owners_map = load_drift_owners(session, [row.id for row in candidates])
+    lapsed = _lapsed_scans(session, owners_map, datetime.now(UTC))
+    cleared = 0
+    drop_ownership_ids: list[uuid.UUID] = []
+    for row in candidates:
+        owners = owners_map.get(row.id, {})
+        if not owners:
+            session.delete(row)
+            cleared += 1
+        elif scan_config_id is not None and scan_config_id in owners:
+            if all(owner == scan_config_id or (row.id, owner) in lapsed for owner in owners):
+                session.delete(row)
+                cleared += 1
+            else:
+                drop_ownership_ids.append(row.id)
+    if drop_ownership_ids and scan_config_id is not None:
+        session.execute(
+            delete(PropertyDriftScan).where(
+                PropertyDriftScan.property_drift_id.in_(drop_ownership_ids),
+                PropertyDriftScan.scan_config_id == scan_config_id,
+            )
+        )
+    return cleared
 
 
 def _type_change_detail(
@@ -376,6 +496,25 @@ def settle_type_findings(
     if not scope:
         return 0
     now = to_utc(now) if now is not None else datetime.now(UTC)
+    # The catalog lock is not held here, so another scan may be inserting the same new
+    # drift: wait for it and take its row over, or this whole run fails on the unique key.
+    upsert(
+        session,
+        PropertyDrift,
+        [
+            {
+                "id": uuid.uuid4(),
+                "project_id": project_id,
+                "variable_id": variable_id,
+                "kind": PropertyDriftKind.type_change.value,
+                "detected_at": now,
+            }
+            for variable_id in sorted(found, key=str)
+        ],
+        keys=["variable_id", "kind"],
+        update=["kind"],
+        index_where=PropertyDrift.event_id.is_(None),
+    )
     existing = {
         row.variable_id: row
         for row in session.execute(
@@ -387,43 +526,60 @@ def settle_type_findings(
             )
         ).scalars()
     }
+    written_rows: list[PropertyDrift] = []
     for variable_id, finding in found.items():
-        row = existing.get(variable_id)
-        if row is None:
-            row = PropertyDrift(
-                project_id=project_id,
-                variable_id=variable_id,
-                event_id=None,
-                kind=PropertyDriftKind.type_change.value,
-            )
-            session.add(row)
-            previous = None
-        else:
-            previous = None if _reopen_if_accepted(row) else row.detail
+        row = existing[variable_id]
+        # An empty detail is a row inserted just above.
+        previous = None if _reopen_if_accepted(row) else row.detail or None
         # A new dict every time: SQLAlchemy does not see a JSON value change
         # in place.
         row.detail = _type_change_detail(previous, finding.detail, now)
-        row.scan_config_id = scan_config_id
         row.detected_at = now
-    for variable_id, row in existing.items():
-        # Every row loaded is in ``found`` or in ``checked``; what is left
-        # here was checked and agreed.
-        if variable_id in found:
-            continue
-        if row.status == SCHEMA_DRIFT_STATUS_ACCEPTED:
-            continue
-        if (
-            row.scan_config_id in (None, scan_config_id)
-            and row.status == SCHEMA_DRIFT_STATUS_OPEN
-            and row.resolution_note is None
-            and row.detected_at is not None
-            and now - to_utc(row.detected_at) > TYPE_CHANGE_CLEAR_GRACE
-        ):
-            session.delete(row)
-            continue
+        written_rows.append(row)
+    _record_scan_ownership(
+        session,
+        drifts=written_rows,
+        scan_config_id=scan_config_id,
+        seen_at=now,
+    )
+
+    agreeing = [
+        row
+        for variable_id, row in existing.items()
+        if variable_id not in found and row.status != SCHEMA_DRIFT_STATUS_ACCEPTED
+    ]
+    owners_map = load_drift_owners(session, [row.id for row in agreeing])
+    lapsed = _lapsed_scans(session, owners_map, now)
+    drop_ownership_ids: list[uuid.UUID] = []
+    for row in agreeing:
+        if row.status == SCHEMA_DRIFT_STATUS_OPEN and row.resolution_note is None:
+            owners = owners_map.get(row.id, {})
+            if not owners:
+                if (
+                    row.detected_at is not None
+                    and now - to_utc(row.detected_at) > TYPE_CHANGE_CLEAR_GRACE
+                ):
+                    session.delete(row)
+                    continue
+            elif (
+                scan_config_id is not None
+                and scan_config_id in owners
+                and now - to_utc(owners[scan_config_id]) > TYPE_CHANGE_CLEAR_GRACE
+            ):
+                if all(owner == scan_config_id or (row.id, owner) in lapsed for owner in owners):
+                    session.delete(row)
+                    continue
+                drop_ownership_ids.append(row.id)
         detail = dict(row.detail or {})
         detail["scans_checked"] = int(detail.get("scans_checked") or 0) + 1
         row.detail = detail
+    if drop_ownership_ids and scan_config_id is not None:
+        session.execute(
+            delete(PropertyDriftScan).where(
+                PropertyDriftScan.property_drift_id.in_(drop_ownership_ids),
+                PropertyDriftScan.scan_config_id == scan_config_id,
+            )
+        )
     return len(findings)
 
 

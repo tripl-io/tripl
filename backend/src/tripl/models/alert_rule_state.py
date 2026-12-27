@@ -21,9 +21,9 @@ class AlertRuleState(UUIDMixin, TimestampMixin, Base):
             "scope_ref",
             name="uq_alert_rule_state_scope",
         ),
-        # Covers project-global scopes (``alerting_matching.PROJECT_GLOBAL_SCOPE_TYPES``:
-        # ``metric`` and ``lifecycle``), which store NULL ``scan_config_id``. SQL treats
-        # NULLs as distinct, so the constraint above would allow duplicate cooldown rows.
+        # Covers project-global scopes (``alerting_matching.PROJECT_GLOBAL_SCOPE_TYPES``),
+        # which store NULL ``scan_config_id``. SQL treats NULLs as distinct, so the
+        # constraint above would allow duplicate cooldown rows.
         # ``rule_id`` already scopes a row to one project. Keep ``sqlite_where``: without
         # it the SQLite test schema would apply this index to config-scoped rows too.
         Index(
@@ -43,7 +43,7 @@ class AlertRuleState(UUIDMixin, TimestampMixin, Base):
         ForeignKey("alert_rules.id", ondelete="CASCADE"),
     )
     # Firing scan config. NULL for project-global scopes
-    # (``dispatch._scope_partition_id``), so all configs share one cooldown and
+    # (``rule_state_closing.scope_partition_id``), so all configs share one cooldown and
     # deleting a config does not cascade to the row.
     scan_config_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("scan_configs.id", ondelete="CASCADE"),

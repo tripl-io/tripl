@@ -14,8 +14,8 @@ from tripl.models.alert_rule import AlertRule
 from tripl.models.event_metric import EventMetric
 from tripl.models.event_type import EventType
 from tripl.models.metric_anomaly import MetricAnomaly
+from tripl.services.alerting import rule_state_closing
 from tripl.tests._alert_cadence import _BUCKET, _DAILY, _collect, _seed
-from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
 
 
 @pytest.mark.parametrize("directions", [["spike"], ["spike", "drop", "spike"]])
@@ -73,7 +73,7 @@ def test_every_item_carries_its_own_incident_handle(
                     ),
                 ]
             )
-            expected[str(event_type.id)] = metrics_dispatch._correlation_group_id(
+            expected[str(event_type.id)] = rule_state_closing.correlation_group_id(
                 scan_config_id=config.id,
                 rule_id=rule_id,
                 scope_type="event_type",

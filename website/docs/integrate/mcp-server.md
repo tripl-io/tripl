@@ -227,7 +227,7 @@ and not by the tool schema.
 | `list_event_types` | `slug, branch_id?` | `GET /projects/{slug}/event-types` — **trimmed**: identity, `event_name_format` (the naming rule that may replace a sent name) and `field_count` |
 | `get_event_type_fields` | `slug, event_type_id, branch_id?` | Event type + its field definitions, merged |
 | `list_variables` | `slug, branch_id?, offset?, limit?` | `GET /projects/{slug}/properties` |
-| `get_variable_values` | `slug, variable_id, branch_id?` | Property values + event overrides |
+| `get_variable_values` | `slug, variable_id, branch_id?` | The event fields that use a property, with sampled column values, + event overrides |
 | `list_branches` | `slug` | `GET /projects/{slug}/branches` |
 | `get_branch_diff` | `slug, branch_id` | `GET /projects/{slug}/branches/{branch_id}/diff` |
 | `validate_payloads` | `slug, payloads, branch_id?, revision_id?, merge_with_main?, strict?, complete?` | `POST /projects/{slug}/plan/validate` — a read: nothing is stored, and a `tk_r_` key is enough. Returns the route's per-item findings and summary unchanged ([limits](#validation-and-dependency-limits)) |

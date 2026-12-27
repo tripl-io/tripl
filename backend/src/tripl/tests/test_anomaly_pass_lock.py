@@ -21,15 +21,19 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from tripl.models import Base
 from tripl.models.data_source import DataSource
+from tripl.models.domain_enums import MetricKind, MetricStatus, ScanInterval
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.planned_event import PlannedEvent
 from tripl.models.project import Project
 from tripl.models.project_anomaly_settings import ProjectAnomalySettings
 from tripl.models.scan_config import ScanConfig
+from tripl.schemas.metric_definition import MetricDefinitionUpdate, SqlMetricDefinition
 from tripl.schemas.project_anomaly_settings import ProjectAnomalySettingsUpdate
+from tripl.services.metrics import metric_definition_service
 from tripl.services.signals import (
     anomaly_lock,
+    detection_reset_service,
     holiday_calendar,
     planned_event_service,
     project_anomaly_settings_service,
@@ -40,6 +44,7 @@ from tripl.tests._pg_app import pg_app as pg_app
 from tripl.tests._pg_url import _engine_or_skip
 from tripl.tests.conftest import TestSessionLocal
 from tripl.tests.conftest import engine as async_engine
+from tripl.worker.tasks import demo_runtime
 from tripl.worker.tasks.metrics import detect
 
 _END = _settled_end("1h")
@@ -421,3 +426,141 @@ async def test_requests_answer_409_while_a_pass_holds_the_lock(
     assert (await client.delete(event_url)).status_code == 204
     listed = await client.get(f"{base}/planned-events")
     assert listed.json() == []
+
+
+# ── Anomaly-deleting writers ─────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_detection_reset_locks_before_deleting_anomalies_and_skips_dry_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    slug = f"lock-reset-{uuid.uuid4().hex[:8]}"
+    async with TestSessionLocal() as session:
+        project = Project(name="Lock Reset", slug=slug)
+        session.add(project)
+        await session.commit()
+        project_id = project.id
+
+    steps: list[object] = []
+
+    async def _lock(_session: Any, pid: uuid.UUID) -> None:
+        steps.append(pid)
+
+    def _record(_conn: Any, _cursor: Any, statement: str, *_rest: Any) -> None:
+        if not statement.lstrip().upper().startswith("SELECT"):
+            steps.append(statement)
+
+    monkeypatch.setattr(detection_reset_service, "lock_project_anomalies_for_request", _lock)
+    event.listen(async_engine.sync_engine, "before_cursor_execute", _record)
+    try:
+        async with TestSessionLocal() as session:
+            await detection_reset_service.reset_project_anomalies(
+                session, project_id, before=None, after=None, dry_run=True
+            )
+        assert steps == []
+
+        async with TestSessionLocal() as session:
+            await detection_reset_service.reset_project_anomalies(
+                session, project_id, before=None, after=None, dry_run=False
+            )
+        assert steps[0] == project_id
+        assert any("metric_anomalies" in str(s) for s in steps[1:])
+    finally:
+        event.remove(async_engine.sync_engine, "before_cursor_execute", _record)
+
+
+@pytest.mark.asyncio
+async def test_metric_delete_locks_before_first_write_and_a_definition_change_does_not_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    slug = f"lock-metric-{uuid.uuid4().hex[:8]}"
+    async with TestSessionLocal() as session:
+        project = Project(name="Lock Metric", slug=slug)
+        source = DataSource(
+            id=uuid.uuid4(),
+            name=f"DS {uuid.uuid4().hex[:8]}",
+            db_type="clickhouse",
+            host="localhost",
+            port=8123,
+            database_name="default",
+            username="default",
+            password_encrypted="",
+        )
+        session.add_all([project, source])
+        await session.flush()
+        metric = MetricDefinition(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            name="sql_rev",
+            display_name="Revenue",
+            kind=MetricKind.sql,
+            config={"metric_sql": "SELECT ts, value FROM t1", "time_column": "ts"},
+            data_source_id=source.id,
+            interval=ScanInterval.h1,
+            status=MetricStatus.active,
+        )
+        session.add(metric)
+        await session.commit()
+        project_id, metric_id, source_id = project.id, metric.id, source.id
+
+    steps: list[object] = []
+
+    async def _lock(_session: Any, pid: uuid.UUID) -> None:
+        steps.append(("anomaly", pid))
+
+    def _record(_conn: Any, _cursor: Any, statement: str, *_rest: Any) -> None:
+        if not statement.lstrip().upper().startswith("SELECT"):
+            steps.append(statement)
+
+    monkeypatch.setattr(metric_definition_service, "lock_project_anomalies_for_request", _lock)
+    event.listen(async_engine.sync_engine, "before_cursor_execute", _record)
+    try:
+        async with TestSessionLocal() as session:
+            await metric_definition_service.update_metric_definition(
+                session,
+                slug,
+                metric_id,
+                MetricDefinitionUpdate(
+                    definition=SqlMetricDefinition(
+                        kind=MetricKind.sql,
+                        data_source_id=source_id,
+                        interval=ScanInterval.h1,
+                        config={"metric_sql": "SELECT ts, value FROM t2", "time_column": "ts"},
+                    )
+                ),
+            )
+        assert ("anomaly", project_id) not in steps
+        assert any("metric_anomalies" in str(s) for s in steps)
+
+        # Metric delete takes anomaly lock before deleting anomalies.
+        steps.clear()
+        async with TestSessionLocal() as session:
+            await metric_definition_service.delete_metric_definition(session, slug, metric_id)
+        assert steps[0] == ("anomaly", project_id)
+        assert any("metric_anomalies" in str(s) for s in steps[1:])
+    finally:
+        event.remove(async_engine.sync_engine, "before_cursor_execute", _record)
+
+
+def test_demo_retention_prune_locks_before_first_delete(
+    monkeypatch: pytest.MonkeyPatch,
+    sync_engine: Engine,
+    sync_session: Session,
+) -> None:
+    metric = _seed_project(sync_session, enabled=True)
+    steps: list[object] = []
+
+    def _lock(_session: Session, pid: uuid.UUID) -> None:
+        steps.append(pid)
+
+    @event.listens_for(sync_engine, "before_cursor_execute")
+    def _record(_conn: Any, _cursor: Any, statement: str, *_rest: Any) -> None:
+        if not statement.lstrip().upper().startswith("SELECT"):
+            steps.append(statement)
+
+    monkeypatch.setattr(demo_runtime, "lock_project_anomalies", _lock)
+    demo_runtime._prune_retention(sync_session, metric.project_id, datetime.now(UTC))
+
+    assert steps[0] == metric.project_id
+    assert any("metric_anomalies" in str(s) for s in steps[1:])

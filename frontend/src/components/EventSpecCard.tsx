@@ -30,8 +30,8 @@ function templateTokens(value: string): Set<string> {
   return new Set(Array.from(value.matchAll(/\$\{([^}]+)\}/g), match => match[1] ?? ''))
 }
 
-/** How many documented values a row lists before the rest sit behind a toggle. */
-const DOCUMENTED_PREVIEW = 2
+/** How many column values a row lists before the rest sit behind a toggle. */
+const COLUMN_VALUES_PREVIEW = 2
 
 /** A json field's value, indented when it parses to structure; else as stored. */
 function formatValue(row: SpecRow): string {
@@ -40,11 +40,11 @@ function formatValue(row: SpecRow): string {
   return typeof parsed === 'object' && parsed !== null ? JSON.stringify(parsed, null, 2) : row.value
 }
 
-/** One variable's documented values: a short preview, the rest on request. */
-function DocumentedValues({ values }: { values: string[] }) {
+/** The values sampled for one variable: a short preview, the rest on request. */
+function ColumnValues({ values }: { values: string[] }) {
   const [open, setOpen] = useState(false)
-  const shown = open ? values : values.slice(0, DOCUMENTED_PREVIEW)
-  const hidden = values.length - DOCUMENTED_PREVIEW
+  const shown = open ? values : values.slice(0, COLUMN_VALUES_PREVIEW)
+  const hidden = values.length - COLUMN_VALUES_PREVIEW
   return (
     <span className="mono text-fg-secondary">
       {' '}= {shown.join(', ')}
@@ -72,10 +72,10 @@ function isUnsetOptional(row: SpecRow): boolean {
  *
  * The monitoring detail page was built for watching a live event; a developer
  * handed a branch link found a Russian title, an identity reconstructible only
- * from the Fields table, template placeholders with no documented values in
+ * from the Fields table, template placeholders with no values in
  * sight, and half a page of "No metrics data available" for an event that is
  * not built yet. This card is the spec: identity with copy,
- * the fields with the marks that matter to an implementer, the documented
+ * the fields with the marks that matter to an implementer, the column
  * values inline, an example payload, and a Markdown copy for the ticket.
  */
 export function EventSpecCard({
@@ -201,7 +201,7 @@ export function EventSpecCard({
                 <TableHead scope="col" className={TH}>Field</TableHead>
                 <TableHead scope="col" className={`${TH} hidden md:table-cell`}>Type</TableHead>
                 <TableHead scope="col" className={TH}>Value</TableHead>
-                <TableHead scope="col" className={TH}>Documented values</TableHead>
+                <TableHead scope="col" className={TH}>Column values</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -241,7 +241,7 @@ export function EventSpecCard({
                   <TableCell className={`${TD} mono hidden text-caption md:table-cell`}>
                     {row.field.field_type}
                   </TableCell>
-                  {/* A floor on the width: the documented values beside it took
+                  {/* A floor on the width: the column values beside it took
                       the room and left the value ten characters wide. */}
                   <TableCell
                     className={`${TD} mono break-words text-caption text-fg-muted md:min-w-[14rem]`}
@@ -261,9 +261,9 @@ export function EventSpecCard({
                                 ${'{'}{context.variable_name}{'}'}
                               </Link>
                               {context.values.length > 0 ? (
-                                <DocumentedValues values={context.values} />
+                                <ColumnValues values={context.values} />
                               ) : (
-                                <span className="text-fg-tertiary"> — no documented values yet</span>
+                                <span className="text-fg-tertiary"> — no values sampled yet</span>
                               )}
                             </li>
                           )
@@ -301,7 +301,7 @@ export function EventSpecCard({
           <span
             data-testid="spec-payload-synthetic"
             className="normal-case tracking-normal"
-            title="Built from each field's sample value, one per field. The combination is not an observed event."
+            title="Built from values sampled from the columns, one per field. This event may never have sent them, alone or together."
           >
             Synthetic example, not an observed combination
           </span>

@@ -42,7 +42,12 @@ from tripl.schemas.scan_config import (
     check_scalar_columns_unreserved,
 )
 from tripl.services.alerting.alerting_destinations import disable_rules_bound_to_scan
+from tripl.services.alerting.rule_state_closing import (
+    close_scan_dependent_rule_states,
+    project_has_scheduled_scan,
+)
 from tripl.services.demo import demo_status
+from tripl.services.events.property_drift_service import delete_orphaned_property_drifts
 from tripl.services.plan.plan_branch_lookup import resolve_branch_id
 from tripl.services.projects.project_lookup import resolve_project_id
 from tripl.services.scans.job_start import start_job
@@ -302,6 +307,7 @@ async def update_scan_config(
             session, config.project_id
         )
 
+    was_scheduled = config.interval is not None and config.time_column is not None
     # A non-null column: an explicit null means "leave it", not "clear it".
     if "auto_create_events" in update_dict and update_dict["auto_create_events"] is None:
         del update_dict["auto_create_events"]
@@ -310,6 +316,14 @@ async def update_scan_config(
         config.interval_changed_at = datetime.now(UTC)
     for key, value in update_dict.items():
         setattr(config, key, value)
+    if (
+        was_scheduled
+        and (config.interval is None or config.time_column is None)
+        and not await project_has_scheduled_scan(
+            session, config.project_id, exclude_scan_ids=(config.id,)
+        )
+    ):
+        await close_scan_dependent_rule_states(session, project_id=config.project_id)
     await session.commit()
     await session.refresh(config)
     if created_event_type:
@@ -492,7 +506,11 @@ async def delete_scan_config(session: AsyncSession, slug: str, scan_id: uuid.UUI
     """Returns the deleted row's name, for the audit trail."""
     config = await get_scan_config(session, slug, scan_id)
     project_id = config.project_id
+    # Close before disable_rules_bound_to_scan clears states of scan-bound rules.
+    if not await project_has_scheduled_scan(session, project_id, exclude_scan_ids=(scan_id,)):
+        await close_scan_dependent_rule_states(session, project_id=project_id)
     await disable_rules_bound_to_scan(session, scan_id)
+    await delete_orphaned_property_drifts(session, (scan_id,))
     name = config.name
     await session.delete(config)
     await session.commit()

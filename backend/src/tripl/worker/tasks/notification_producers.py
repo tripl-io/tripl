@@ -26,14 +26,14 @@ from sqlalchemy.orm import Session
 from tripl.alerting_property_drift import active_property_drift_filters, property_drift_sample
 from tripl.core.bucketing import to_utc
 from tripl.core.drift_activity import DRIFT_RETENTION_DAYS
-from tripl.models.domain_enums import MetricScopeType, SignalTriageAction
+from tripl.models.domain_enums import MetricKind, MetricScopeType, SignalTriageAction
 from tripl.models.event import Event
 from tripl.models.event_type import EventType
 from tripl.models.lifecycle_finding import LifecycleFindingKind
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_definition import MetricDefinition
 from tripl.models.notification import Notification, NotificationKind
-from tripl.models.property_drift import PropertyDrift, PropertyDriftKind
+from tripl.models.property_drift import PropertyDrift, PropertyDriftKind, PropertyDriftScan
 from tripl.models.scan_config import ScanConfig
 from tripl.models.signal_triage import SignalTriage
 from tripl.models.subscription import SubscriptionEntityType
@@ -41,6 +41,7 @@ from tripl.models.variable import Variable
 from tripl.services.notifications import notification_service, subscription_service
 from tripl.services.plan import branch_review_queue
 from tripl.services.projects.project_links import project_link_slugs_sync, project_url
+from tripl.worker.exceptions import SoftTimeLimitExceeded
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +62,15 @@ PROPERTY_DRIFT_URL_PARAM = "property_drift"
 # over the whole drift retention (``core.drift_activity``) rather than a week:
 # an untriaged drift is not re-announced every run.
 PROPERTY_DRIFT_TOLD_WINDOW = timedelta(days=DRIFT_RETENTION_DAYS)
+
+
+@dataclass(frozen=True)
+class MetricSignalBatch:
+    """Scored fact/SQL metrics handed from collection to ``metric_signals``."""
+
+    project_id: uuid.UUID
+    metric_ids: tuple[uuid.UUID, ...]
+    scored_at: datetime
 
 
 @dataclass(frozen=True)
@@ -87,8 +97,8 @@ class _Draft:
 def produce_notifications(session: Session, source: str, subject: Any) -> int:
     """Write the notifications ``source`` implies for ``subject``; the number written.
 
-    Best-effort by contract: never raises, rolls back its own writes on any
-    failure, and commits only what it wrote.
+    Best-effort by contract: rolls back its own writes on any failure and raises
+    nothing but the worker's soft time limit, which must still end the task.
     """
     collector = _SOURCES.get(source)
     if collector is None:
@@ -100,6 +110,9 @@ def produce_notifications(session: Session, source: str, subject: Any) -> int:
             written += _write(session, draft, source)
         session.commit()
         return written
+    except SoftTimeLimitExceeded:
+        session.rollback()
+        raise
     except Exception:  # a notification must never fail the producer's work
         logger.exception("Notification producer %r failed", source)
         try:
@@ -130,6 +143,8 @@ def _write(session: Session, draft: _Draft, source: str) -> int:
                     now=draft.now,
                 )
             )
+    except SoftTimeLimitExceeded:
+        raise
     except Exception:  # one bad draft must not cost the others
         logger.exception("Notification producer %r failed on one draft", source)
         return 0
@@ -262,10 +277,47 @@ def _signal_drafts(session: Session, config: ScanConfig) -> list[_Draft]:
 
     project_id = config.project_id
     now = datetime.now(UTC)
+    # Fact and SQL metrics notify watchers from their own collection pass so a
+    # scan run never duplicates them; event_composition metrics stay with the scan.
     open_signals = [
         *_get_latest_active_anomalies(session, config).values(),
-        *_get_active_metric_anomaly_candidates(session, project_id).values(),
+        *_get_active_metric_anomaly_candidates(
+            session,
+            project_id,
+            MetricDefinition.kind == MetricKind.event_composition,
+        ).values(),
     ]
+    return _drafts_for_signals(session, project_id=project_id, open_signals=open_signals, now=now)
+
+
+def _metric_signal_drafts(session: Session, batch: MetricSignalBatch) -> list[_Draft]:
+    """Build signal drafts for just-scored fact/SQL metrics, with or without scans."""
+    from tripl.worker.tasks.metrics.signals import _get_active_metric_anomaly_candidates
+
+    unique_ids = list(dict.fromkeys(batch.metric_ids))
+    if not unique_ids:
+        return []
+    now = datetime.now(UTC)
+    open_signals = list(
+        _get_active_metric_anomaly_candidates(
+            session,
+            batch.project_id,
+            MetricDefinition.id.in_(unique_ids),
+            scored_at=batch.scored_at,
+        ).values()
+    )
+    return _drafts_for_signals(
+        session, project_id=batch.project_id, open_signals=open_signals, now=now
+    )
+
+
+def _drafts_for_signals(
+    session: Session,
+    *,
+    project_id: uuid.UUID,
+    open_signals: list[MetricAnomaly],
+    now: datetime,
+) -> list[_Draft]:
     triaged = _triaged(session, project_id, open_signals, now)
     signals = [anomaly for anomaly in open_signals if anomaly.id not in triaged]
     if not signals:
@@ -431,9 +483,10 @@ def _property_drift_drafts(session: Session, config: ScanConfig) -> list[_Draft]
     rows = session.execute(
         select(PropertyDrift, Variable.name)
         .join(Variable, Variable.id == PropertyDrift.variable_id)
+        .join(PropertyDriftScan, PropertyDriftScan.property_drift_id == PropertyDrift.id)
         .where(
             PropertyDrift.project_id == config.project_id,
-            PropertyDrift.scan_config_id == config.id,
+            PropertyDriftScan.scan_config_id == config.id,
             PropertyDrift.event_id.is_not(None),
             PropertyDrift.detected_at >= now - PROPERTY_DRIFT_TOLD_WINDOW,
             *active_property_drift_filters(now),
@@ -533,6 +586,7 @@ def _review_reminder_drafts(session: Session, now: datetime) -> list[_Draft]:
 
 _SOURCES: dict[str, Callable[[Session, Any], list[_Draft]]] = {
     "signals": _signal_drafts,
+    "metric_signals": _metric_signal_drafts,
     "lifecycle": _lifecycle_drafts,
     "property_drifts": _property_drift_drafts,
     "review_reminders": _review_reminder_drafts,
@@ -543,5 +597,6 @@ __all__ = [
     "ALREADY_TOLD_WINDOW",
     "PROPERTY_DRIFT_URL_PARAM",
     "SIGNAL_URL_PARAM",
+    "MetricSignalBatch",
     "produce_notifications",
 ]

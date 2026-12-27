@@ -310,9 +310,8 @@ def _stamp_rule_state(session: Session, delivery: AlertDelivery) -> None:
             AlertRuleState.scope_type == item.scope_type,
             AlertRuleState.scope_ref == item.scope_ref,
         ]
-        # Project-global scopes (``metric``, ``lifecycle``) store
-        # ``scan_config_id=NULL``; filter explicitly for NULL so only the
-        # project-global state row matches.
+        # Project-global scopes store ``scan_config_id=NULL``; filter explicitly for
+        # NULL so only the project-global state row matches.
         if not is_project_global_scope(item.scope_type):
             filters.append(AlertRuleState.scan_config_id == delivery.scan_config_id)
         else:

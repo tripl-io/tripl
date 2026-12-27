@@ -129,6 +129,7 @@ from tripl.models.event_type import EventType
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.models.scan_job import ScanJob
+from tripl.services.alerting import rule_state_closing
 from tripl.services.alerting.alerting_deliveries import _INBOX_GROUP_SELECT
 from tripl.services.alerting.alerting_rendering import SCOPE_SCHEMA_DRIFT
 from tripl.services.alerting.candidates import build_alert_scope_names
@@ -834,7 +835,7 @@ def test_the_handle_carries_no_bucket_and_splits_per_scope() -> None:
     file; keeping it out of here means these three assertions stay about the
     BUCKET and the SCOPE, which is all that earlier fix ever claimed.
     """
-    signature = inspect.signature(metrics_dispatch._correlation_group_id)
+    signature = inspect.signature(rule_state_closing.correlation_group_id)
     # "Items that fired in the same bucket ... share this id" cannot be true of
     # a function that is never told what the bucket is, and "NULL when the item
     # is a singleton" cannot be true of one that is never told about peers.
@@ -852,7 +853,7 @@ def test_the_handle_carries_no_bucket_and_splits_per_scope() -> None:
     rule_id = uuid.UUID(int=8)
 
     def group(scope_ref: str, *, direction: str = "spike") -> uuid.UUID:
-        return metrics_dispatch._correlation_group_id(
+        return rule_state_closing.correlation_group_id(
             scan_config_id=config_id,
             rule_id=rule_id,
             scope_type=SCOPE_EVENT,
@@ -888,7 +889,7 @@ def test_a_delivery_carrying_one_item_still_gets_a_handle_the_inbox_can_see(
     with sync_session_factory() as session:
         config, destination, rule = _seed(session)
         (candidate,) = _candidates(session, config, count=1)
-        expected = metrics_dispatch._correlation_group_id(
+        expected = rule_state_closing.correlation_group_id(
             scan_config_id=config.id,
             rule_id=rule.id,
             scope_type=candidate.scope_type,
@@ -1237,8 +1238,8 @@ def _buffer_metric(
         # at one handle. Mirrored rather than hard-coded, so
         # this fixture cannot drift from the caller it stands in for.
         correlation_by_anomaly={
-            id(candidate): metrics_dispatch._correlation_group_id(
-                scan_config_id=metrics_dispatch._scope_partition_id(
+            id(candidate): rule_state_closing.correlation_group_id(
+                scan_config_id=rule_state_closing.scope_partition_id(
                     _METRIC_SCOPE, config_id=config.id
                 ),
                 rule_id=rule.id,
@@ -1287,7 +1288,7 @@ def test_creating_a_scan_config_cannot_move_the_metric_cooldown_anchor(
 
     Reverting either half of the dispatch fix fails this: put a config-id
     equality back on the metric state load in place of ``.is_(None)`` and the
-    second dispatch stops finding the row; make ``_scope_partition_id`` hand a
+    second dispatch stops finding the row; make ``scope_partition_id`` hand a
     metric scope ``config.id`` back and the first dispatch stores an id where
     the assertion below demands a NULL.
     """
@@ -1746,7 +1747,7 @@ def test_the_send_stamp_stamps_duplicates_instead_of_raising_after_the_send(
 # An earlier fix moved a metric scope's STATE row and its BUFFERED row onto a NULL
 # scan config. This is the third copy of the same identity, and the one left
 # behind: ``_prepare_alert_deliveries`` built ``correlation_by_anomaly`` in one
-# unconditional loop over ``config.id``, so ``_correlation_group_id`` hashed the
+# unconditional loop over ``config.id``, so ``correlation_group_id`` hashed the
 # FIRING scan even for a scope that belongs to no scan.
 #
 # A project with three scans — ``acme-ios`` runs three — therefore minted THREE
@@ -1761,8 +1762,8 @@ def test_the_send_stamp_stamps_duplicates_instead_of_raising_after_the_send(
 # The release path takes the handle the send gate minted, so it cannot differ.
 #
 # The rule implemented is the one established everywhere else:
-# HASH THE PARTITION THE ROW ACTUALLY STORES. ``_scope_partition_id`` is the one
-# answer for all three copies, and ``_correlation_group_id`` renders its NULL
+# HASH THE PARTITION THE ROW ACTUALLY STORES. ``scope_partition_id`` is the one
+# answer for all three copies, and ``correlation_group_id`` renders its NULL
 # through a non-UUID literal so the project-global id space is provably disjoint
 # from every config-scoped one.
 
@@ -1786,7 +1787,7 @@ def test_a_project_global_incident_handle_hashes_a_literal_no_scan_config_can_pr
     scope_ref = str(uuid.uuid4())
 
     def handle(scan_config_id: uuid.UUID | None) -> uuid.UUID:
-        return metrics_dispatch._correlation_group_id(
+        return rule_state_closing.correlation_group_id(
             scan_config_id=scan_config_id,
             rule_id=rule_id,
             scope_type=_METRIC_SCOPE,
@@ -1795,7 +1796,7 @@ def test_a_project_global_incident_handle_hashes_a_literal_no_scan_config_can_pr
         )
 
     with pytest.raises(ValueError):
-        uuid.UUID(metrics_dispatch._PROJECT_GLOBAL_PARTITION)
+        uuid.UUID(rule_state_closing._PROJECT_GLOBAL_PARTITION)
 
     project_global = handle(None)
     # Spelled out rather than compared against itself. A revert that simply
@@ -1803,8 +1804,8 @@ def test_a_project_global_incident_handle_hashes_a_literal_no_scan_config_can_pr
     # and still wrong — the string being hashed has to say what it means, or the
     # next reader has no way to tell a deliberate partition from an accident.
     assert project_global == uuid.uuid5(
-        metrics_dispatch._CORRELATION_NAMESPACE,
-        f"{metrics_dispatch._PROJECT_GLOBAL_PARTITION}:{rule_id}:{_METRIC_SCOPE}:{scope_ref}:spike",
+        rule_state_closing._CORRELATION_NAMESPACE,
+        f"{rule_state_closing._PROJECT_GLOBAL_PARTITION}:{rule_id}:{_METRIC_SCOPE}:{scope_ref}:spike",
     )
     # ``uuid.UUID(int=0)`` included on purpose: it is the id most likely to be a
     # project's lowest, i.e. exactly what the retired anchor would have elected.
@@ -1815,7 +1816,7 @@ def test_a_project_global_incident_handle_hashes_a_literal_no_scan_config_can_pr
 def test_every_scan_of_a_project_resolves_one_handle_for_a_metric_scope() -> None:
     """One helper answers for the state, the buffered row and the handle.
 
-    ``_scope_partition_id`` exists so the three cannot drift, and they drifted
+    ``scope_partition_id`` exists so the three cannot drift, and they drifted
     for exactly as long as the branch was written out twice and forgotten the
     third time.
 
@@ -1829,16 +1830,16 @@ def test_every_scan_of_a_project_resolves_one_handle_for_a_metric_scope() -> Non
     scope_ref = str(uuid.uuid4())
 
     def handle(config_id: uuid.UUID, scope_type: str) -> uuid.UUID:
-        return metrics_dispatch._correlation_group_id(
-            scan_config_id=metrics_dispatch._scope_partition_id(scope_type, config_id=config_id),
+        return rule_state_closing.correlation_group_id(
+            scan_config_id=rule_state_closing.scope_partition_id(scope_type, config_id=config_id),
             rule_id=rule_id,
             scope_type=scope_type,
             scope_ref=scope_ref,
             direction="spike",
         )
 
-    assert metrics_dispatch._scope_partition_id(_METRIC_SCOPE, config_id=first) is None
-    assert metrics_dispatch._scope_partition_id(SCOPE_EVENT, config_id=first) == first
+    assert rule_state_closing.scope_partition_id(_METRIC_SCOPE, config_id=first) is None
+    assert rule_state_closing.scope_partition_id(SCOPE_EVENT, config_id=first) == first
 
     assert handle(first, _METRIC_SCOPE) == handle(second, _METRIC_SCOPE)
     assert handle(first, SCOPE_EVENT) != handle(second, SCOPE_EVENT)
@@ -1881,7 +1882,7 @@ def test_an_inbox_acknowledgement_on_a_metric_incident_is_honoured_by_every_scan
             .one()
         )
         assert item.scope_type == _METRIC_SCOPE
-        assert item.correlation_group_id == metrics_dispatch._correlation_group_id(
+        assert item.correlation_group_id == rule_state_closing.correlation_group_id(
             scan_config_id=None,
             rule_id=rule.id,
             scope_type=_METRIC_SCOPE,
@@ -2017,7 +2018,7 @@ def test_the_digest_buffer_carries_the_handle_the_immediate_path_would_mint(
         buffered = session.execute(select(AlertPendingItem)).scalars().one()
         assert buffered.scan_config_id is None
         assert buffered.observation_count == 2, "both passes offered the same signal"
-        assert buffered.correlation_group_id == metrics_dispatch._correlation_group_id(
+        assert buffered.correlation_group_id == rule_state_closing.correlation_group_id(
             scan_config_id=None,
             rule_id=rule.id,
             scope_type=_METRIC_SCOPE,
@@ -2036,25 +2037,28 @@ def test_no_call_site_hashes_a_scan_config_without_asking_the_partition() -> Non
     about the partition on its own and getting it wrong, in a file where the
     other two got it right. So what is pinned is the calling CONVENTION: every
     caller either passes the project-global ``None`` outright, or asks
-    ``_scope_partition_id``. Nobody reaches for ``config.id``.
+    ``scope_partition_id``. Nobody reaches for ``config.id``.
 
     A behavioural test cannot cover a site that does not exist yet; this one
     fails the moment it is added wrong.
     """
     # ``None`` is the project-global partition written out.
     allowed = {"None"}
-    tree = ast.parse(Path(metrics_dispatch.__file__).read_text(encoding="utf-8"))
-    passed = [
-        ast.unparse(next(kw for kw in node.keywords if kw.arg == "scan_config_id").value)
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "_correlation_group_id"
-    ]
-    assert passed, "the mint moved or was renamed; this guard no longer guards anything"
+    passed: list[str] = []
+    for module in (metrics_dispatch, rule_state_closing):
+        tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
+        found = [
+            ast.unparse(next(kw for kw in node.keywords if kw.arg == "scan_config_id").value)
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "correlation_group_id"
+        ]
+        assert found, f"{module.__name__} no longer mints a handle; this guard misses it"
+        passed.extend(found)
     for rendered in passed:
-        assert rendered in allowed or rendered.startswith("_scope_partition_id("), (
-            "_correlation_group_id must be handed the partition the scope's rows "
+        assert rendered in allowed or rendered.startswith("scope_partition_id("), (
+            "correlation_group_id must be handed the partition the scope's rows "
             f"STORE, never the config that happens to be collecting: {rendered}"
         )
 
@@ -2072,7 +2076,7 @@ def test_no_call_site_hashes_a_scan_config_without_asking_the_partition() -> Non
 #
 # What is NOT real is the "one of them is stale" framing, or either remedy the
 # issue proposed. ``direction`` is in the buffer key because it is in the
-# INCIDENT: ``_correlation_group_id`` is "one rule, one scope, one direction",
+# INCIDENT: ``correlation_group_id`` is "one rule, one scope, one direction",
 # ``AlertPendingItem.correlation_group_id`` is ONE non-null column, and the user
 # guide promises the Inbox is one row per incident. Both remedies break that.
 #
@@ -2129,8 +2133,8 @@ def _buffer_scope(
         drift_type=None,
         sample_value=None,
     )
-    group_id = metrics_dispatch._correlation_group_id(
-        scan_config_id=metrics_dispatch._scope_partition_id(SCOPE_EVENT, config_id=config.id),
+    group_id = rule_state_closing.correlation_group_id(
+        scan_config_id=rule_state_closing.scope_partition_id(SCOPE_EVENT, config_id=config.id),
         rule_id=rule.id,
         scope_type=SCOPE_EVENT,
         scope_ref=scope_ref,
@@ -2221,7 +2225,7 @@ def test_each_buffered_direction_carries_its_own_incident_handle(
 ) -> None:
     """One row, one ``correlation_group_id`` — the mechanical reason the pair cannot fold.
 
-    Red if ``direction`` leaves ``_correlation_group_id``'s hashed string: the
+    Red if ``direction`` leaves ``correlation_group_id``'s hashed string: the
     two handles collapse to one value and the inequality fails. Red if it leaves
     the buffer key instead: one row survives and the per-direction lookup raises
     instead of returning a row.
@@ -2440,7 +2444,7 @@ def test_nothing_prunes_a_buffered_row_when_its_scope_falls_quiet(
 def test_the_buffer_key_is_the_incident_key_plus_the_destination() -> None:
     """The buffer collapses per incident, so its key must be the incident's.
 
-    ``_correlation_group_id``'s five parameters plus ``destination_id`` must be
+    ``correlation_group_id``'s five parameters plus ``destination_id`` must be
     exactly ``uq_alert_pending_item_scope``'s columns, and the metric partial
     index must be that list minus the config a metric scope stores NULL in.
 
@@ -2454,7 +2458,7 @@ def test_the_buffer_key_is_the_incident_key_plus_the_destination() -> None:
     minted = {
         name
         for name, parameter in inspect.signature(
-            metrics_dispatch._correlation_group_id
+            rule_state_closing.correlation_group_id
         ).parameters.items()
         if parameter.kind is inspect.Parameter.KEYWORD_ONLY
     }

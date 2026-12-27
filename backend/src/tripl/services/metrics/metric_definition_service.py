@@ -67,6 +67,10 @@ from tripl.schemas.metric_definition import (
     SqlMetricDefinition,
 )
 from tripl.services.alerting.alerting_destinations import drop_deleted_metric_from_rule_filters
+from tripl.services.alerting.rule_state_closing import (
+    close_metric_rule_states,
+    project_has_scheduled_scan,
+)
 from tripl.services.metrics.fact_table_dependents import metric_fact_table_ids, metric_operands
 from tripl.services.metrics.metrics_service import (
     _get_project_recent_signal_window,
@@ -77,6 +81,7 @@ from tripl.services.projects.project_lookup import resolve_project_id
 from tripl.services.scans.data_source_scope import load_project_data_source
 from tripl.services.scans.source_freshness import load_metric_settling_delays
 from tripl.services.search.search_service import reindex_main_branch
+from tripl.services.signals.anomaly_lock import lock_project_anomalies_for_request
 from tripl.services.signals.monitoring_utils import (
     classify_signal_state,
     scan_interval_to_timedelta,
@@ -1294,6 +1299,18 @@ async def _apply_definition_update(
         await _clear_collected_metric_data(session, metric)
 
 
+async def _has_alert_pass(session: AsyncSession, metric: MetricDefinition) -> bool:
+    """Whether some later worker pass still evaluates, and so can close, this metric's alerts.
+
+    Fact and SQL metrics are dispatched by their own collection, compositions by scan runs.
+    """
+    if not is_metric_monitored(metric):
+        return False
+    return metric.kind != MetricKind.event_composition or await project_has_scheduled_scan(
+        session, metric.project_id
+    )
+
+
 async def update_metric_definition(
     session: AsyncSession,
     slug: str,
@@ -1335,6 +1352,13 @@ async def update_metric_definition(
         # still be archived or renamed.
         _verify_persisted_ratio_breakdown_compatibility(metric)
         await _verify_persisted_fact_breakdown_columns(session, metric)
+    if data.definition is not None or update_data.keys() & {"status", "anomaly_detection_enabled"}:
+        # Lock AlertRuleState before flushing MetricDefinition to match delete_metric_definition.
+        with session.no_autoflush:
+            if not await _has_alert_pass(session, metric):
+                await close_metric_rule_states(
+                    session, project_id=metric.project_id, metric_ids=[metric.id]
+                )
     await session.commit()
     await session.refresh(metric)
     await reindex_main_branch(session, metric.project_id, slug=slug)
@@ -1349,7 +1373,11 @@ async def delete_metric_definition(session: AsyncSession, slug: str, metric_id: 
     """
     metric = await get_metric_definition(session, slug, metric_id)
     project_id = metric.project_id
+    await lock_project_anomalies_for_request(session, project_id)
     await _delete_metric_scope_anomalies(session, metric_id)
+    # Close before drop_deleted_metric_from_rule_filters, which clears states of
+    # rules disabled by an emptied metric filter.
+    await close_metric_rule_states(session, project_id=project_id, metric_ids=[metric_id])
     # Its id would otherwise outlive it in alert rules' ``metric`` filters, and
     # every later save of such a rule would 404 on the dangling id.
     await drop_deleted_metric_from_rule_filters(session, project_id=project_id, metric_id=metric_id)
@@ -1694,6 +1722,11 @@ async def bulk_update_metric_definitions(
     # ``owner_id: null`` is included and unassigns the owner; fields the client
     # never sent are left untouched.
     update_values = data.model_dump(exclude={"metric_ids"}, exclude_unset=True)
+    if (
+        update_values.get("status", MetricStatus.active) != MetricStatus.active
+        or update_values.get("anomaly_detection_enabled") is False
+    ):
+        await close_metric_rule_states(session, project_id=project_id, metric_ids=metric_ids)
     await session.execute(
         sql_update(MetricDefinition)
         .where(

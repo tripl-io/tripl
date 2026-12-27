@@ -8,11 +8,14 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, fields
 from datetime import datetime, timedelta
+from types import MappingProxyType
 from typing import cast
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tripl.core.adapters.base import BaseAdapter
@@ -22,6 +25,7 @@ from tripl.core.analyzers.event_plan import raw_values_from_row
 from tripl.core.bucketing import stored_bucket
 from tripl.core.bulk_rows import delete_keys, delete_window, upsert
 from tripl.core.errors import CollectionError
+from tripl.core.id_chunks import chunked
 from tripl.core.json_string_columns import scan_source_query
 from tripl.core.scan_naming import group_column_index
 from tripl.models.coverage_metric import CoverageMetric
@@ -31,7 +35,11 @@ from tripl.models.event_metric import EventMetric
 from tripl.models.event_metric_breakdown import EventMetricBreakdown
 from tripl.models.event_type import EventType
 from tripl.models.scan_config import ScanConfig
-from tripl.models.shadow_event_candidate import SHADOW_SAMPLE_LIMIT, SHADOW_STATUS_NEW
+from tripl.models.shadow_event_candidate import (
+    SHADOW_SAMPLE_LIMIT,
+    SHADOW_STATUS_NEW,
+    ShadowEventCandidate,
+)
 from tripl.worker.tasks.metrics.collect import _bump_event_last_seen
 from tripl.worker.tasks.metrics.generation import (
     ReplayGenerationResult,
@@ -70,15 +78,15 @@ class ChunkStats:
     # run still reports "you put this away and it is still arriving".
     archived_volume: int = 0
     archived_identities_seen: set[str] = field(default_factory=set)
-    # Identities filed as shadow candidates by this chunk, so the run can tell
-    # its next chunk which counts to add to rather than replace.
-    shadow_names: frozenset[str] = frozenset()
+    # Rows per identity filed as a shadow candidate: the run's next chunk stores
+    # its own count on top of these.
+    shadow_counts: Counter[str] = field(default_factory=Counter)
 
     def add(self, other: ChunkStats) -> None:
         """Fold another chunk in: counters sum, identity sets unite."""
         for item in fields(self):
             mine, theirs = getattr(self, item.name), getattr(other, item.name)
-            total = mine + theirs if isinstance(mine, int) else mine | theirs
+            total = mine | theirs if isinstance(mine, set) else mine + theirs
             setattr(self, item.name, total)
 
 
@@ -277,6 +285,32 @@ class _CatalogEventNames(_EventNameMemo):
         return name
 
 
+def _add_earlier_chunks(
+    session: Session,
+    scan_config_id: uuid.UUID,
+    rows: list[dict[str, object]],
+    prior_counts: Mapping[str, int],
+) -> None:
+    """Make each shadow row speak for the whole run: earlier chunks' count and samples too.
+
+    The count is the run's own, not the stored one plus the chunk's, so a chunk
+    read twice after a lost worker is counted once.
+    """
+    seen_before = {str(row["event_name"]): row for row in rows if row["event_name"] in prior_counts}
+    for names in chunked(list(seen_before)):
+        stored = session.execute(
+            select(ShadowEventCandidate.event_name, ShadowEventCandidate.sample_properties).where(
+                ShadowEventCandidate.scan_config_id == scan_config_id,
+                ShadowEventCandidate.event_name.in_(names),
+            )
+        )
+        for name, earlier_samples in stored:
+            row = seen_before[name]
+            row["observed_count"] = cast(int, row["observed_count"]) + prior_counts[name]
+            for sample in earlier_samples:
+                _add_shadow_sample(cast(list[dict[str, str]], row["sample_properties"]), sample)
+
+
 def process_chunk(  # noqa: C901, PLR0915
     session: Session,
     *,
@@ -297,12 +331,12 @@ def process_chunk(  # noqa: C901, PLR0915
     chunk_from: datetime,
     chunk_to: datetime,
     prefetched: TickRows | None = None,
-    accumulate_shadow_names: Collection[str] = frozenset(),
+    prior_shadow_counts: Mapping[str, int] = MappingProxyType({}),
 ) -> ChunkStats:
     """Collect one chunk. ``prefetched`` is this chunk's bucketed rows when the
     tick already read them for the catalog (``shared_breakdown``); the
-    warehouse is then not queried again. ``accumulate_shadow_names`` are the
-    shadow identities earlier chunks of the same run already counted."""
+    warehouse is then not queried again. ``prior_shadow_counts`` is what
+    the run's earlier chunks counted per shadow identity."""
     stats = ChunkStats()
     if config.time_column is None:
         msg = "ScanConfig time_column is required for metrics collection"
@@ -724,12 +758,11 @@ def process_chunk(  # noqa: C901, PLR0915
         project_id=config.project_id,
         scan_config_id=config.id,
     )
-    _upsert_shadow_event_candidates(
-        session,
-        rows=shadow_rows,
-        accumulate_names=accumulate_shadow_names,
+    stats.shadow_counts = Counter(
+        {cast(str, row["event_name"]): cast(int, row["observed_count"]) for row in shadow_rows}
     )
-    stats.shadow_names = frozenset(cast(str, row["event_name"]) for row in shadow_rows)
+    _add_earlier_chunks(session, config.id, shadow_rows, prior_shadow_counts)
+    _upsert_shadow_event_candidates(session, rows=shadow_rows)
     _upsert_event_metric_breakdown_rows(
         session,
         rows=breakdown_event_rows,

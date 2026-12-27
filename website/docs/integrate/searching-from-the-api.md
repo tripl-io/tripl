@@ -120,7 +120,8 @@ Each item carries:
 - `route_path` — where the entity lives in the app
 
 Event hits additionally include `event_id`, `name`, `implemented`, and
-`variable_values` (the observed property readings for that event).
+`variable_values` (the event's properties with values sampled from each source
+column; they may include values that event never sent).
 
 ### Example: a feature phrase
 

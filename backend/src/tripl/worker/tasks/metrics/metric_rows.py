@@ -5,7 +5,6 @@ import math
 import uuid
 from collections.abc import Collection, Sequence
 from datetime import datetime, timedelta
-from functools import partial
 from typing import Any, Literal, cast
 
 from sqlalchemy import ColumnElement, and_, case
@@ -215,48 +214,29 @@ def _upsert_event_metric_breakdown_rows(
     )
 
 
-def _upsert_shadow_event_candidates(
-    session: Session,
-    *,
-    rows: list[dict[str, object]],
-    accumulate_names: Collection[str] = frozenset(),
-) -> None:
+def _upsert_shadow_event_candidates(session: Session, *, rows: list[dict[str, object]]) -> None:
     """Upsert shadow candidates, keeping user resolutions and newer windows intact.
 
     ``first_seen_at`` moves back only, ``last_seen_at`` forward, and ``status`` stays untouched.
     Windows at or past ``last_seen_at`` update ``sample_properties``, ``event_type_id`` (only
-    while ``new``), and ``observed_count`` (adding for ``accumulate_names`` across chunks).
+    while ``new``), and ``observed_count``.
     """
-    batches = (
-        ([row for row in rows if row["event_name"] not in accumulate_names], False),
-        ([row for row in rows if row["event_name"] in accumulate_names], True),
+    upsert(
+        session,
+        ShadowEventCandidate,
+        rows,
+        keys=["scan_config_id", "event_name"],
+        update=_shadow_conflict_set,
     )
-    for batch, accumulate in batches:
-        upsert(
-            session,
-            ShadowEventCandidate,
-            batch,
-            keys=["scan_config_id", "event_name"],
-            update=partial(_shadow_conflict_set, accumulate=accumulate),
-        )
 
 
-def _shadow_conflict_set(
-    excluded: Excluded,
-    *,
-    accumulate: bool,
-) -> dict[str, ColumnElement[Any]]:
+def _shadow_conflict_set(excluded: Excluded) -> dict[str, ColumnElement[Any]]:
     """The ON CONFLICT assignments ``_upsert_shadow_event_candidates`` documents."""
     candidate = ShadowEventCandidate
     # The incoming window reaches at least as late as the stored one.
     newer = excluded.last_seen_at >= candidate.last_seen_at
-    incoming_count = (
-        candidate.observed_count + excluded.observed_count
-        if accumulate
-        else excluded.observed_count
-    )
     return {
-        "observed_count": case((newer, incoming_count), else_=candidate.observed_count),
+        "observed_count": case((newer, excluded.observed_count), else_=candidate.observed_count),
         "event_type_id": case(
             (
                 and_(candidate.status == SHADOW_STATUS_NEW, newer),

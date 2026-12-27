@@ -3,8 +3,8 @@
 ``plan_branch_landing.plan_merge`` decides what the branch carries onto main
 and ``plan_branch_update_apply.apply_update_plan`` writes it. ``_MergeApplier``
 holds what differs when the target is main: photos and their discussion are
-merged three ways instead of copied, main's rows are their own origin, main's
-values keep their tokens, and the blobs of what goes are collected.
+merged three ways instead of copied, main's rows are their own origin, and the
+blobs of what goes are collected.
 
 Every refusal is made before the first write (``refuse_merge``). Nothing here
 commits.
@@ -115,9 +115,6 @@ class _MergeApplier(_Applier):
 
     async def copy_contexts(self, created: dict[str, list[tuple[Any, dict[str, Any]]]]) -> None:
         """Main's contexts come from main's scans, never from a branch's copy of them."""
-
-    async def rewrite_tokens(self, renames: dict[str, str]) -> None:
-        """The branch's values land as writes of their own, their tokens set by ``plan_merge``."""
 
     async def branch_events_for(
         self, main_event_ids: Iterable[uuid.UUID], *, skip_ambiguous: bool = False

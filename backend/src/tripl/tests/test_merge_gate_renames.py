@@ -17,8 +17,10 @@ from sqlalchemy import select
 
 from tripl.models.event import Event
 from tripl.models.event_field_value import EventFieldValue
+from tripl.models.event_meta_value import EventMetaValue
 from tripl.models.event_type import EventType
 from tripl.models.field_definition import FieldDefinition
+from tripl.models.meta_field_definition import MetaFieldDefinition
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
 from tripl.tests._branch_conflicts import _event, _refused, _sides
@@ -359,6 +361,192 @@ async def test_a_branch_event_follows_the_variable_main_renamed(
         values = {name: value for name, value in rows.all()}
     assert values == {EVENT: "${money}", "refund": "${money}"}
     assert (await _one(Variable, main_id, name="money")).description == "mine"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name_reused", [False, True])
+async def test_a_main_event_follows_the_variable_branch_renamed(
+    client: AsyncClient, name_reused: bool
+) -> None:
+    """Events main adds or edits after a branch variable rename land with the new token."""
+    slug = f"gate-branch-var-rename-token-{int(name_reused)}"
+
+    async def extra(session: Any, project_id: uuid.UUID, main_id: uuid.UUID) -> None:
+        track = await session.scalar(
+            select(EventType).where(EventType.branch_id == main_id, EventType.name == "track")
+        )
+        assert track is not None
+        first_field = await session.scalar(
+            select(FieldDefinition).where(FieldDefinition.event_type_id == track.id)
+        )
+        assert first_field is not None
+        checkout = Event(
+            project_id=project_id,
+            branch_id=main_id,
+            event_type_id=track.id,
+            name="checkout",
+            description="",
+        )
+        session.add(checkout)
+        await session.flush()
+        session.add(
+            EventFieldValue(
+                event_id=checkout.id,
+                field_definition_id=first_field.id,
+                value="plain",
+                is_authored=True,
+            )
+        )
+
+    branch_id = await _seed(client, slug, extra)
+    project_id, main_id = await _ids(slug)
+    branch_uuid = uuid.UUID(branch_id)
+    await _rename_variable(project_id, branch_uuid, "currency", "money")
+
+    main_type = await _one(EventType, main_id, name="track")
+    branch_type = await _one(EventType, branch_id, name="track")
+    async with TestSessionLocal() as session:
+        main_field_id = await session.scalar(
+            select(FieldDefinition.id).where(
+                FieldDefinition.event_type_id == main_type.id,
+                FieldDefinition.name == "name",
+            )
+        )
+        assert main_field_id is not None
+        main_meta = await session.scalar(
+            select(MetaFieldDefinition.id).where(
+                MetaFieldDefinition.branch_id == main_id, MetaFieldDefinition.name == "team"
+            )
+        )
+        assert main_meta is not None
+        # Main adds a new event referencing ${currency} in both field and meta values.
+        refund = Event(
+            project_id=project_id,
+            branch_id=main_id,
+            event_type_id=main_type.id,
+            name="refund",
+            description="",
+        )
+        session.add(refund)
+        await session.flush()
+        session.add(
+            EventFieldValue(
+                event_id=refund.id,
+                field_definition_id=main_field_id,
+                value="${currency}",
+                is_authored=True,
+            )
+        )
+        session.add(
+            EventMetaValue(
+                event_id=refund.id,
+                meta_field_definition_id=main_meta,
+                value="${currency}",
+            )
+        )
+        # Main edits an untouched existing event to reference ${currency}.
+        checkout_ev = await session.scalar(
+            select(Event).where(Event.branch_id == main_id, Event.name == "checkout")
+        )
+        assert checkout_ev is not None
+        checkout_fv = await session.scalar(
+            select(EventFieldValue).where(EventFieldValue.event_id == checkout_ev.id)
+        )
+        assert checkout_fv is not None
+        checkout_fv.value = "${currency}"
+        # Main edits meta_values on the base event whose field_values already used ${currency}.
+        purchase_ev = await session.scalar(
+            select(Event).where(Event.branch_id == main_id, Event.name == EVENT)
+        )
+        assert purchase_ev is not None
+        session.add(
+            EventMetaValue(
+                event_id=purchase_ev.id,
+                meta_field_definition_id=main_meta,
+                value="meta-${currency}",
+            )
+        )
+
+        if name_reused:
+            # Branch creates a new variable under the old name and uses it on a new event.
+            session.add(
+                Variable(
+                    project_id=project_id,
+                    branch_id=branch_uuid,
+                    name="currency",
+                    source_name="OTHER",
+                    description="",
+                )
+            )
+            branch_field_id = await session.scalar(
+                select(FieldDefinition.id).where(
+                    FieldDefinition.event_type_id == branch_type.id,
+                    FieldDefinition.name == "name",
+                )
+            )
+            assert branch_field_id is not None
+            branch_ev = Event(
+                project_id=project_id,
+                branch_id=branch_uuid,
+                event_type_id=branch_type.id,
+                name="rebate",
+                description="",
+            )
+            session.add(branch_ev)
+            await session.flush()
+            session.add(
+                EventFieldValue(
+                    event_id=branch_ev.id,
+                    field_definition_id=branch_field_id,
+                    value="${currency}",
+                    is_authored=True,
+                )
+            )
+        await session.commit()
+
+    for event_name, expected_fields, expected_meta in (
+        ("refund", {"name": "${money}"}, {"team": "${money}"}),
+        ("checkout", {"name": "${money}"}, {}),
+        (EVENT, {"name": "${money}"}, {"team": "meta-${money}"}),
+    ):
+        preview = await client.get(
+            _url(slug, branch_id, "merge-preview/event"),
+            params={"event_type": "track", "event_name": event_name},
+        )
+        assert preview.status_code == 200, preview.text
+        body = preview.json()
+        assert body["blocked"] is False
+        assert {v["key"]: v["value"] for v in body["field_values"]} == expected_fields
+        assert {v["key"]: v["value"] for v in body["meta_values"]} == expected_meta
+
+    merged = await _approve_and_merge(client, slug, branch_id)
+    assert merged.status_code == 200, merged.text
+    async with TestSessionLocal() as session:
+        fv_rows = await session.execute(
+            select(Event.name, FieldDefinition.name, EventFieldValue.value)
+            .join(EventFieldValue, EventFieldValue.event_id == Event.id)
+            .join(FieldDefinition, FieldDefinition.id == EventFieldValue.field_definition_id)
+            .where(Event.branch_id == main_id)
+        )
+        by_event: dict[str, dict[str, str]] = {}
+        for ev_name, f_name, val in fv_rows.all():
+            by_event.setdefault(ev_name, {})[f_name] = val
+        mv_rows = await session.execute(
+            select(Event.name, EventMetaValue.value)
+            .join(EventMetaValue, EventMetaValue.event_id == Event.id)
+            .where(Event.branch_id == main_id)
+        )
+        meta_by_event = {ev_name: val for ev_name, val in mv_rows.all()}
+
+    expected_all = {
+        EVENT: {"name": "${money}"},
+        "checkout": {"name": "${money}"},
+        "refund": {"name": "${money}"},
+    }
+    if name_reused:
+        expected_all["rebate"] = {"name": "${currency}"}
+    assert by_event == expected_all
+    assert meta_by_event == {"refund": "${money}", EVENT: "meta-${money}"}
 
 
 @pytest.mark.asyncio

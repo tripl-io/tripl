@@ -55,6 +55,9 @@ class ContextFacts:
     # Set by ``authored_token_observations``: the kind both sides of a
     # value-drift comparison are canonicalized to.
     canonical_kind: str | None = None
+    # True only when ``values`` were observed for this event alone
+    # (``authored_token_observations``); False for column- or config-wide samples.
+    per_event: bool = False
 
     @classmethod
     def of_row(cls, row: VariableValue) -> ContextFacts:
@@ -438,6 +441,7 @@ def authored_token_observations(
                 observed_count=len(observed),
                 values=sample_variable_values(observed, value_kind),
                 canonical_kind=next((kind for kind in kinds if kind in _CANONICAL_KINDS), None),
+                per_event=True,
             )
     return observations
 

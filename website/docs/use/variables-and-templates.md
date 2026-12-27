@@ -256,6 +256,8 @@ tripl deliberately keeps two kinds of value list separate:
 - **Documented values** are authored by the team and express the contract.
   Scans never rewrite them.
 - **Observed values** and counts are evidence collected from the warehouse.
+  They come from the whole source column (or JSON path), so an event may list
+  values it never sent.
   Low-cardinality contexts retain the observed list; high-cardinality contexts
   show bounded examples and an observation count. A plain column's count is an
   exact distinct count over the scanned window, but a JSON path's comes from a
@@ -535,11 +537,12 @@ three kinds of **property drift**:
   property, not one per scan. A scan that disagrees adds to it and the finding
   says how often (**3 of 7 scans**) and which other types it saw. A scan that
   agrees does not remove it straight away: a scan sees only a small sample, so
-  an open finding with no note clears when the scan that last reported it agrees and 7 days
-  have passed since the last scan that disagreed. Snoozed, false-positive or
-  annotated findings stay until someone resolves them. A property that
-  genuinely carries two kinds of value across events keeps reporting. Mark it
-  false positive, or give it a type that matches both.
+  each scan that reported it drops its own ownership only when it agrees and 7
+  days have passed since that scan last disagreed. An open finding with no note
+  clears once no owning scan remains. Snoozed,
+  false-positive or annotated findings stay until someone resolves them. A
+  property that genuinely carries two kinds of value across events keeps
+  reporting. Mark it false positive, or give it a type that matches both.
 - **Nested keys.** A `type_change` on an object property lists
   `nested_changes` in its `detail`. Each one has a `path` inside the object
   (`[]` stands for an array's items) and a `change`:
@@ -566,14 +569,18 @@ reopen.
   number), **Accept** is disabled: dismiss the drift or exclude the property from
   scans.
 - An open `new_property` or `missing_required` drift with no note disappears
-  once a later run of the scan that last reported it no longer finds it, for example when the property is back
-  above the threshold or you added it to the list yourself. A `type_change`
-  waits for the 7 days described above.
-- When several scans feed one event, a drift belongs to the scan that last
-  reported it, and alerts go out through that scan. Another scan that sees the
-  same thing takes the drift over, and one that does not leaves it alone. If the
-  owning scan is deleted, any scan that checks the property and no longer sees
-  the drift clears it.
+  once every scan that reported it no longer finds it, for example when the
+  property is back above the threshold or you added it to the list yourself. A
+  `type_change` waits for the 7 days described above per owning scan.
+- When several scans feed one event, each scan that sees the drift records its
+  own ownership of that row, and the drift still produces one alert per rule
+  rather than one per scan. A scan that stops seeing the drift drops only its
+  own ownership, leaving the drift and its alert state open while another scan
+  still sees it. A scan that lost its schedule, or has not seen the drift for 14
+  days (three of its intervals, if that is longer), no longer holds it open.
+  Deleting a scan drops its ownership and removes any untriaged
+  open drift that has no other owning scan left; triaged rows and drifts that
+  had no scan stay.
 - Archived events and properties excluded from scans are not checked.
 - Drift is kept for 30 days.
 
@@ -719,6 +726,13 @@ an event in the same branch is rewritten to `${new_name}` as the rename is
 saved, and both `${token}` sites are covered: an event's **field values** and
 its **meta values**.
 
+A rename made on a branch does the same for `main` when the branch merges,
+including events `main` added meanwhile. A property without a scan identity (one
+you created by hand) reaches the merge as a deletion and a new property: if
+`main` has started using the old name since, the merge shows a conflict instead
+of leaving those events with a name nothing holds. **Take main** keeps both
+properties.
+
 Hand-authored event field values are protected from scheduled scans. A scan can
 still add a missing value, but it will not overwrite a value that a user saved
 through the event API or UI.
@@ -744,6 +758,28 @@ not have its raw values copied there. On a field typed `number` or `boolean`
 (or a `number`/`boolean` property on a text field) values are compared in one
 spelling — `10.00` and `10` are the same number, `True`, `t` and `1` the same
 `true` — and a drift reports the novel value in that spelling.
+
+**What a per-event allowed-values list detects — and what it cannot.**
+
+- **Detects:** a narrower per-event override is enforced on a **low-cardinality
+  scalar column** where the event's field is authored as a single `${property}`
+  token, because the scan has that event's own observed values. Per-event
+  overrides also continue to govern `tripl check`, `tripl codegen`, plan
+  exports, and the union used for event-type enum contracts.
+- **Cannot detect:** on a **high-cardinality scalar column** or a **JSON path**,
+  scan samples are collected across the whole column or scan config rather than
+  per event, so they cannot prove which event sent a value. Those column- and
+  config-wide samples are compared only against the property's global documented
+  list plus the values any event's override allows, never against a
+  narrower per-event override — and if the property has no global documented
+  list, they raise no value drift at all.
+
+An open value-drift row with no note disappears on the next scan after its values
+are in the event's effective list, or after that list is emptied. A scan that
+merely does not see the value keeps the row: one scan reads one window, and a rare
+value would otherwise alert again each time it returns. A row nobody sees again
+leaves the lists after 30 days. Snoozed, resolved, and noted rows stay as user
+triage.
 
 The comparison has nothing to say about a context holding no values. No drift on
 a property therefore means either "everything seen was documented" or "nothing

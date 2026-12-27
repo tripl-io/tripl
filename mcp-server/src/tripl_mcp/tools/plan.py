@@ -176,7 +176,8 @@ def register(mcp: MCPServer) -> None:
         name="get_variable_values",
         annotations=READ_ONLY,
         description=(
-            "Fetch one property's observed per-event value contexts plus its "
+            "Fetch the event fields that use one property, with values sampled from "
+            "the source column (may include values the event never sent), plus its "
             "event-level overrides (overrides replace the global documented list for "
             "their event). High-cardinality contexts return bounded samples with an "
             "observed count. Requires a tk_r_ or tk_w_ key."

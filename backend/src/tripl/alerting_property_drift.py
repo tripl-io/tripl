@@ -152,6 +152,7 @@ def property_drift_candidate(
     *,
     variable_name: str,
     scan_config_id: uuid.UUID | None,
+    owner_scan_config_ids: frozenset[uuid.UUID] | None = None,
 ) -> DriftAlertCandidate:
     """The candidate one ``PropertyDrift`` row becomes, on either path."""
     kind = str(drift.kind)
@@ -171,6 +172,7 @@ def property_drift_candidate(
         drift_field=variable_name,
         drift_type=kind,
         sample_value=trim_alert_text(property_drift_sample(kind, detail)),
+        owner_scan_config_ids=owner_scan_config_ids,
     )
 
 

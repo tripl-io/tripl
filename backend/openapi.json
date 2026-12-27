@@ -13474,6 +13474,7 @@
         "type": "object"
       },
       "EventFieldVariableValueResponse": {
+        "description": "The values a scan sampled from the column behind a property on an event field.",
         "properties": {
           "excluded_from_scans": {
             "default": false,
@@ -13486,6 +13487,7 @@
             "type": "string"
           },
           "observed_count": {
+            "description": "Distinct values counted in source_column. May include values from other events.",
             "title": "Observed Count",
             "type": "integer"
           },
@@ -13503,6 +13505,7 @@
           },
           "values": {
             "default": [],
+            "description": "Values sampled from source_column. May include values this event never sent.",
             "items": {
               "type": "string"
             },
@@ -28313,17 +28316,15 @@
             ],
             "title": "Resolved By"
           },
-          "scan_config_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Scan Config Id"
+          "scan_config_ids": {
+            "default": [],
+            "description": "Scan configurations that currently observe this drift.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Scan Config Ids",
+            "type": "array"
           },
           "snoozed_until": {
             "anyOf": [
@@ -32309,6 +32310,7 @@
         "type": "object"
       },
       "SearchEventVariableValue": {
+        "description": "The values a scan sampled from the column behind a property of an event hit.",
         "properties": {
           "field_definition_id": {
             "format": "uuid",
@@ -32329,6 +32331,7 @@
             "type": "string"
           },
           "observed_count": {
+            "description": "Distinct values counted in source_column. May include values from other events.",
             "title": "Observed Count",
             "type": "integer"
           },
@@ -32341,6 +32344,7 @@
           },
           "values": {
             "default": [],
+            "description": "Values sampled from source_column. May include values this event never sent.",
             "items": {
               "type": "string"
             },
@@ -36261,6 +36265,7 @@
         "type": "object"
       },
       "VariableValueContextResponse": {
+        "description": "An event field that uses a property, with the values sampled from the column behind it.",
         "properties": {
           "event_id": {
             "format": "uuid",
@@ -36290,6 +36295,7 @@
             "type": "string"
           },
           "observed_count": {
+            "description": "Distinct values counted in source_column. May include values from other events.",
             "title": "Observed Count",
             "type": "integer"
           },
@@ -36307,6 +36313,7 @@
           },
           "values": {
             "default": [],
+            "description": "Values sampled from source_column. May include values this event never sent.",
             "items": {
               "type": "string"
             },
@@ -66012,6 +66019,7 @@
         ]
       },
       "get": {
+        "description": "List the event fields that use a property, with the values sampled for each.\n\nValues and counts come from the source column and may include values the\nevent never sent.",
         "operationId": "list_property_values_api_v1_projects__slug__properties__variable_id__values_get",
         "parameters": [
           {

@@ -14,6 +14,7 @@ from tripl.models.alert_rule_state import AlertRuleState
 from tripl.models.event import Event
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
+from tripl.services.alerting import rule_state_closing
 from tripl.tests._metrics_world import (
     _ANOMALY_BASE,
     _seed_alert_rule,
@@ -31,27 +32,26 @@ def test_correlation_group_id_is_the_same_across_buckets() -> None:
     never acted on, so acknowledging/resolving/muting in the inbox silenced
     exactly the delivery already in hand and the next hour alerted again.
     """
-    from tripl.worker.tasks.metrics.dispatch import _correlation_group_id
 
     scan_config_id = uuid.uuid4()
     rule_id = uuid.uuid4()
     scope = {"scope_type": "event", "scope_ref": str(uuid.uuid4())}
 
-    first = _correlation_group_id(
+    first = rule_state_closing.correlation_group_id(
         scan_config_id=scan_config_id, rule_id=rule_id, direction="drop", **scope
     )
-    second = _correlation_group_id(
+    second = rule_state_closing.correlation_group_id(
         scan_config_id=scan_config_id, rule_id=rule_id, direction="drop", **scope
     )
     assert first == second
 
     # Direction still separates incidents: a spike is not the drop you acked.
-    spike = _correlation_group_id(
+    spike = rule_state_closing.correlation_group_id(
         scan_config_id=scan_config_id, rule_id=rule_id, direction="spike", **scope
     )
     assert spike != first
     # And so does the rule.
-    other_rule = _correlation_group_id(
+    other_rule = rule_state_closing.correlation_group_id(
         scan_config_id=scan_config_id, rule_id=uuid.uuid4(), direction="drop", **scope
     )
     assert other_rule != first
@@ -65,13 +65,12 @@ def test_correlation_group_id_separates_scopes() -> None:
     them, because it waited for a scope that suppression was keeping alive. On
     prod one operator note covered 7 unrelated scopes under group bd6c96f5.
     """
-    from tripl.worker.tasks.metrics.dispatch import _correlation_group_id
 
     scan_config_id = uuid.uuid4()
     rule_id = uuid.uuid4()
 
     def group(scope_type: str, scope_ref: str) -> uuid.UUID:
-        return _correlation_group_id(
+        return rule_state_closing.correlation_group_id(
             scan_config_id=scan_config_id,
             rule_id=rule_id,
             scope_type=scope_type,
@@ -136,7 +135,6 @@ def test_a_new_firing_reopens_its_inbox_decision(
     """
     from tripl.models.alert_correlation_state import AlertCorrelationState
     from tripl.worker.tasks.metrics.dispatch import (
-        _correlation_group_id,
         _release_incident_decisions,
     )
 
@@ -148,14 +146,14 @@ def test_a_new_firing_reopens_its_inbox_decision(
         rule_id = uuid.uuid4()
         closed_scope = ("event", str(uuid.uuid4()))
         firing_scope = ("event", str(uuid.uuid4()))
-        group_id = _correlation_group_id(
+        group_id = rule_state_closing.correlation_group_id(
             scan_config_id=scan_config_id,
             rule_id=rule_id,
             scope_type=closed_scope[0],
             scope_ref=closed_scope[1],
             direction="drop",
         )
-        still_firing_group_id = _correlation_group_id(
+        still_firing_group_id = rule_state_closing.correlation_group_id(
             scan_config_id=scan_config_id,
             rule_id=rule_id,
             scope_type=firing_scope[0],
@@ -215,7 +213,6 @@ def test_a_new_firing_does_not_cancel_a_timed_mute(
     """
     from tripl.models.alert_correlation_state import AlertCorrelationState
     from tripl.worker.tasks.metrics.dispatch import (
-        _correlation_group_id,
         _release_incident_decisions,
     )
 
@@ -226,14 +223,14 @@ def test_a_new_firing_does_not_cancel_a_timed_mute(
         scan_config_id = uuid.uuid4()
         rule_id = uuid.uuid4()
         scope = ("event", str(uuid.uuid4()))
-        group_id = _correlation_group_id(
+        group_id = rule_state_closing.correlation_group_id(
             scan_config_id=scan_config_id,
             rule_id=rule_id,
             scope_type=scope[0],
             scope_ref=scope[1],
             direction="drop",
         )
-        lapsed_id = _correlation_group_id(
+        lapsed_id = rule_state_closing.correlation_group_id(
             scan_config_id=scan_config_id,
             rule_id=rule_id,
             scope_type=scope[0],
@@ -294,7 +291,6 @@ def test_a_new_firing_does_not_cancel_an_indefinite_mute(
     """
     from tripl.models.alert_correlation_state import AlertCorrelationState
     from tripl.worker.tasks.metrics.dispatch import (
-        _correlation_group_id,
         _release_incident_decisions,
     )
 
@@ -308,7 +304,7 @@ def test_a_new_firing_does_not_cancel_an_indefinite_mute(
         other_scope = ("event", str(uuid.uuid4()))
 
         def group(scope_key: tuple[str, str], direction: str) -> uuid.UUID:
-            return _correlation_group_id(
+            return rule_state_closing.correlation_group_id(
                 scan_config_id=scan_config_id,
                 rule_id=rule_id,
                 scope_type=scope_key[0],
@@ -537,7 +533,7 @@ def _seed_acknowledged_group(
     """Decide the inbox group a scope's ``direction`` firings belong to, ``acted_ago`` ago."""
     from tripl.models.alert_correlation_state import AlertCorrelationState
 
-    group_id = metrics_dispatch._correlation_group_id(
+    group_id = rule_state_closing.correlation_group_id(
         scan_config_id=config.id,
         rule_id=rule.id,
         scope_type="event",

@@ -75,8 +75,13 @@ export function VariableValueContextTrigger({
                 </div>
               </div>
               <div className="text-fg-tertiary">
-                {context.source_column} - {context.observed_count} observed
+                Column {context.source_column} — {context.observed_count} observed
               </div>
+              {context.values.length > 0 && (
+                <div className="text-fg-tertiary">
+                  Sampled from the whole column, so it may include values this event never sent.
+                </div>
+              )}
               {/* "Refreshed", not "seen": the timestamp tracks the last WRITE.
                   A scan that re-observes nothing new leaves the row untouched,
                   so "last seen" would overstate it. Rendered on its own line so

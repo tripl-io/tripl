@@ -40,6 +40,7 @@ from tripl.models.alert_rule import AlertRule
 from tripl.models.project import Project
 from tripl.models.scan_config import ScanConfig
 from tripl.services.alerting import alerting_rendering as ar
+from tripl.services.alerting import rule_state_closing
 from tripl.tests._alert_digests import (
     _ALWAYS_DUE,
     _BUCKET,
@@ -95,8 +96,8 @@ def _offer(
         drift_type=None,
         sample_value=None,
     )
-    group_id = metrics_dispatch._correlation_group_id(
-        scan_config_id=metrics_dispatch._scope_partition_id(scope_type, config_id=config.id),
+    group_id = rule_state_closing.correlation_group_id(
+        scan_config_id=rule_state_closing.scope_partition_id(scope_type, config_id=config.id),
         rule_id=rule.id,
         scope_type=scope_type,
         scope_ref=scope_ref,

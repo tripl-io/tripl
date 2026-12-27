@@ -250,7 +250,47 @@ VARIABLES = {
     ),
     "a variable re-added under its scan identity is the same row": Case(
         branch=(drop("$currency"), add("$coin", source_name="S"), override("$coin", "buy", "usd")),
-        lands={"$currency/name": "coin"},
+        lands={"$currency/name": "coin", "buy/fields": {"track.name": "${coin}"}},
+    ),
+    "main's own values follow a variable the branch renamed": Case(
+        branch=(rename_variable("currency", "money"),),
+        main=(
+            edit("login", fields={"track.name": "${currency}"}),
+            add("late", meta=[("#team", "${currency}")]),
+        ),
+        lands={
+            "$currency/name": "money",
+            "buy/fields": {"track.name": "${money}"},
+            "login/fields": {"track.name": "${money}"},
+            "late/meta": [("#team", "${money}")],
+        },
+    ),
+    "a value naming a new variable under the name a rename left": Case(
+        branch=(
+            rename_variable("currency", "money"),
+            add("$currency"),
+            edit("buy", fields={"track.name": "${currency}"}),
+        ),
+        main=(edit("login", fields={"track.name": "${currency}"}),),
+        lands={
+            "$currency/name": "money",
+            "+$currency": {"variable_type": "string"},
+            "login/fields": {"track.name": "${money}"},
+        },
+    ),
+    "two variables swap names": Case(
+        branch=(
+            rename_variable("currency", "parked"),
+            rename_variable("country", "currency"),
+            rename_variable("parked", "country"),
+        ),
+        main=(edit("login", fields={"track.name": "${currency}-${country}"}),),
+        lands={
+            "$currency/name": "country",
+            "$country/name": "currency",
+            "buy/fields": {"track.name": "${country}"},
+            "login/fields": {"track.name": "${country}-${currency}"},
+        },
     ),
     "an override edited, on a renamed event and one of this merge": Case(
         branch=(
@@ -417,6 +457,20 @@ CHOSEN = {
         main=(override("$currency", "login", "gbp"),),
         take="theirs",
         lands={"$currency/overrides": {"buy": ["usd"], "refund": ["eur"]}},
+    ),
+    "a variable without a scan identity main began to use stays beside its new name": Case(
+        seed=(add("$hand"), edit("login", fields={"track.name": "${hand}"})),
+        branch=(rename_variable("hand", "hand2"),),
+        main=(add("late", fields={"track.name": "${hand}"}),),
+        take="ours",
+        lands={"+$hand2": {"variable_type": "string"}, "login/fields": {"track.name": "${hand2}"}},
+    ),
+    "a use of a hand-made variable main moved from one event to another is a new use": Case(
+        seed=(add("$hand"), edit("login", fields={"track.name": "${hand}"})),
+        branch=(rename_variable("hand", "hand2"),),
+        main=(drop("login"), add("late", fields={"track.name": "${hand}"})),
+        take="ours",
+        lands={"+$hand2": {"variable_type": "string"}},
     ),
     "the branch's photos replace main's, main's comments stay": Case(
         branch=(detach("buy", "two"), say("buy", "one", "b1")),

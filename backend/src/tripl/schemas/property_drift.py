@@ -15,7 +15,10 @@ class PropertyDriftResponse(BaseModel):
     variable_name: str
     event_id: uuid.UUID | None = None
     event_name: str | None = None
-    scan_config_id: uuid.UUID | None = None
+    scan_config_ids: list[uuid.UUID] = Field(
+        default=[],
+        description="Scan configurations that currently observe this drift.",
+    )
     kind: PropertyDriftKind
     detail: dict[str, Any] = Field(
         default={},

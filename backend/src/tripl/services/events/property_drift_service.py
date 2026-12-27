@@ -7,17 +7,20 @@ property drift is detected only against main).
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
 from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import delete, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from tripl.core.drift_activity import active_drift_clauses, retention_cutoff
 from tripl.core.property_drift import admitting_type
 from tripl.core.property_schema import PropertySchemaError, check_schema_matches_type
-from tripl.models.property_drift import PropertyDrift, PropertyDriftKind
+from tripl.models.property_drift import PropertyDrift, PropertyDriftKind, PropertyDriftScan
+from tripl.models.schema_drift import SCHEMA_DRIFT_STATUS_OPEN
 from tripl.models.user import User
 from tripl.models.variable import Variable
 from tripl.models.variable_event_value_override import VariableEventValueOverride
@@ -158,3 +161,37 @@ async def apply_property_drift_action(
             session, project_id=project_id, branch_id=variable.branch_id, slug=slug
         )
     return PropertyDriftResponse.model_validate(drift)
+
+
+async def delete_orphaned_property_drifts(
+    session: AsyncSession, scan_config_ids: Collection[uuid.UUID]
+) -> int:
+    """Delete untriaged open property drifts whose only owning scans are ``scan_config_ids``.
+
+    Call before deleting those ``ScanConfig`` rows. Drifts that keep another
+    owning scan survive, triaged or noted rows keep their history, and unowned
+    rows (no join rows) are left alone.
+    """
+    doomed = list(dict.fromkeys(scan_config_ids))
+    if not doomed:
+        return 0
+    other = aliased(PropertyDriftScan)
+    orphaned_ids = select(PropertyDriftScan.property_drift_id).where(
+        PropertyDriftScan.scan_config_id.in_(doomed),
+        ~select(literal(1))
+        .where(
+            other.property_drift_id == PropertyDriftScan.property_drift_id,
+            other.scan_config_id.not_in(doomed),
+        )
+        .exists(),
+    )
+    result = await session.execute(
+        delete(PropertyDrift)
+        .where(
+            PropertyDrift.id.in_(orphaned_ids),
+            PropertyDrift.status == SCHEMA_DRIFT_STATUS_OPEN,
+            PropertyDrift.resolution_note.is_(None),
+        )
+        .execution_options(synchronize_session=False)
+    )
+    return int(getattr(result, "rowcount", 0) or 0)

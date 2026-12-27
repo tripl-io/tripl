@@ -87,7 +87,7 @@ describe('EventSpecCard', () => {
     expect(screen.getByText('Tap on a model card')).toBeInTheDocument()
     expect(screen.getByText('{category}:{action}:{label}')).toBeInTheDocument()
     expect(screen.getAllByText('names the event')).toHaveLength(3)
-    // The documented values sit beside the template value, linked to the variable.
+    // The column values sit beside the template value, linked to the variable.
     expect(screen.getByRole('link', { name: '${property.how}' })).toHaveAttribute('href', '/p/demo/variables/var-how')
     expect(screen.getByText(/= tap, swipe/)).toBeInTheDocument()
     // The description and tracker link are the side column's, not repeated here.
@@ -104,7 +104,7 @@ describe('EventSpecCard', () => {
     }
   })
 
-  it('formats a json value and caps the documented values with an expand', () => {
+  it('formats a json value and caps the column values with an expand', () => {
     const many = {
       ...EVENT,
       field_values: EVENT.field_values.map(fv =>
@@ -132,7 +132,7 @@ describe('EventSpecCard', () => {
     expect(screen.getByTestId('spec-payload-synthetic')).toHaveTextContent(/not an observed combination/i)
   })
 
-  it('renders an example payload with documented values filled in and copies it as JSON', async () => {
+  it('renders an example payload with sampled values filled in and copies it as JSON', async () => {
     const writeText = vi.fn((text: string) => Promise.resolve(text).then(() => undefined))
     Object.assign(navigator, { clipboard: { writeText } })
     renderCard()
@@ -181,6 +181,7 @@ describe('EventSpecCard', () => {
       payload,
     })
     expect(markdown).toContain('## spot:open:models_guide')
+    expect(markdown).toContain('| Field | Type | Required | Value | Column values |')
     expect(markdown).toContain('| `category` (names the event) | string | yes | `spot` |  |')
     expect(markdown).toContain('"category": "spot"')
   })
@@ -207,7 +208,7 @@ describe('EventSpecCard spec fields table', () => {
     expect(table.closest('[data-slot="table-container"]')).not.toBeNull()
     expect(
       screen.getAllByRole('columnheader').map(header => header.textContent),
-    ).toEqual(['Field', 'Type', 'Value', 'Documented values'])
+    ).toEqual(['Field', 'Type', 'Value', 'Column values'])
   })
 
   it('folds unset optional fields and lists only the properties a value names', () => {

@@ -226,6 +226,11 @@ async def list_property_values(
     variable_id: uuid.UUID,
     branch_id: BranchIdDep,
 ) -> list[VariableValue]:
+    """List the event fields that use a property, with the values sampled for each.
+
+    Values and counts come from the source column and may include values the
+    event never sent.
+    """
     return await variable_value_service.list_variable_values(session, slug, variable_id, branch_id)
 
 

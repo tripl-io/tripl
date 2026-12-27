@@ -30,11 +30,13 @@ from tripl.models.domain_enums import (
     MetricComposition,
     MetricKind,
     MetricStatus,
+    ScanInterval,
 )
 from tripl.models.event import Event
 from tripl.models.event_type import EventType
 from tripl.models.metric_anomaly import MetricAnomaly
 from tripl.models.metric_definition import MetricDefinition
+from tripl.models.metric_value import MetricValue
 from tripl.models.notification import Notification
 from tripl.models.organization import DEFAULT_ORG_ID, OrganizationMember
 from tripl.models.plan_branch_reviewer import PlanBranchReviewer
@@ -44,7 +46,7 @@ from tripl.models.scan_config import ScanConfig
 from tripl.models.signal_triage import SignalTriage
 from tripl.models.subscription import Subscription
 from tripl.models.user import User
-from tripl.services.notifications import subscription_service
+from tripl.services.notifications import notification_service, subscription_service
 from tripl.tests._event_comments import _create_on_branch, _event_id
 from tripl.tests._members import add_member_by_slug
 from tripl.tests._plan_branches import _approve_and_merge, _create_branch, _seed_plan
@@ -674,3 +676,172 @@ def test_subscriptions_are_independent_of_rule_confirmation(
         assert _produce_signals(session, world) == 2
         anomaly.notification_timing = "next_hour"
         assert _produce_signals(session, world) == 0
+
+
+def test_scan_signals_notify_composition_metrics_but_not_fact_or_sql(
+    sync_session_factory: sessionmaker[Session],
+) -> None:
+    """Scan runs produce metric notifications only for event_composition, not fact/sql."""
+    bucket = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - timedelta(hours=4)
+    with sync_session_factory() as session:
+        world = _world(session)
+        config = session.get_one(ScanConfig, world.config_id)
+        sql_metric = MetricDefinition(
+            id=uuid.uuid4(),
+            project_id=world.project_id,
+            name="sql_rev",
+            display_name="SQL Revenue",
+            kind=MetricKind.sql.value,
+            config={},
+            interval=ScanInterval.h1.value,
+            status=MetricStatus.active.value,
+            anomaly_detection_enabled=True,
+        )
+        comp_metric = MetricDefinition(
+            id=uuid.uuid4(),
+            project_id=world.project_id,
+            name="comp_conv",
+            display_name="Composition Conversion",
+            kind=MetricKind.event_composition.value,
+            composition=MetricComposition.single.value,
+            numerator_event_id=world.event_id,
+            config={},
+            interval=None,
+            status=MetricStatus.active.value,
+            anomaly_detection_enabled=True,
+        )
+        session.add_all([sql_metric, comp_metric])
+        session.flush()
+        _watch(session, world.project_id, world.mia, "metric", sql_metric.id)
+        _watch(session, world.project_id, world.mia, "metric", comp_metric.id)
+        for metric_id, scan_id in (
+            (world.metric_id, None),
+            (sql_metric.id, None),
+            (comp_metric.id, config.id),
+        ):
+            session.add(
+                MetricValue(
+                    id=uuid.uuid4(),
+                    metric_definition_id=metric_id,
+                    scan_config_id=scan_id,
+                    bucket=bucket,
+                    value=400.0,
+                )
+            )
+            session.add(
+                MetricAnomaly(
+                    id=uuid.uuid4(),
+                    scan_config_id=None,
+                    scope_type="metric",
+                    scope_ref=str(metric_id),
+                    bucket=bucket,
+                    actual_count=400.0,
+                    expected_count=20.0,
+                    stddev=2.0,
+                    z_score=10.0,
+                    direction="spike",
+                )
+            )
+        session.commit()
+
+        written = notification_producers.produce_notifications(session, "signals", config)
+        assert written == 1
+        [note] = _notes(session, kind="signal")
+        assert note.user_id == world.mia
+        assert note.entity_type == "metric"
+        assert note.entity_id == comp_metric.id
+
+
+def test_metric_signals_source_notifies_watchers_without_any_scan(
+    sync_session_factory: sessionmaker[Session],
+) -> None:
+    """Fact and SQL metric watchers get in-app notifications from metric collection."""
+    bucket = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - timedelta(hours=4)
+    with sync_session_factory() as session:
+        project = Project(id=uuid.uuid4(), name="NoScan", slug="no-scan-notes")
+        session.add(project)
+        session.flush()
+        watcher = _user(session, "watcher@example.com", "Watcher")
+        muted_watcher = _user(session, "muted@example.com", "Muted")
+        for member in (watcher, muted_watcher):
+            session.add(
+                OrganizationMember(organization_id=DEFAULT_ORG_ID, user_id=member, role="member")
+            )
+            session.add(ProjectMember(project_id=project.id, user_id=member, role="editor"))
+        fact_metric = MetricDefinition(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            name="fact_rev",
+            display_name="Fact Revenue",
+            kind=MetricKind.fact.value,
+            aggregation=MetricAggregation.count.value,
+            composition=MetricComposition.single.value,
+            config={},
+            interval=ScanInterval.h1.value,
+            status=MetricStatus.active.value,
+            anomaly_detection_enabled=True,
+        )
+        sql_metric = MetricDefinition(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            name="sql_rev",
+            display_name="SQL Revenue",
+            kind=MetricKind.sql.value,
+            config={},
+            interval=ScanInterval.h1.value,
+            status=MetricStatus.active.value,
+            anomaly_detection_enabled=True,
+        )
+        session.add_all([fact_metric, sql_metric])
+        session.flush()
+        _watch(session, project.id, watcher, "metric", fact_metric.id)
+        _watch(session, project.id, muted_watcher, "metric", fact_metric.id, muted=True)
+        _watch(session, project.id, watcher, "metric", sql_metric.id)
+        for metric_id in (fact_metric.id, sql_metric.id):
+            session.add(
+                MetricValue(
+                    id=uuid.uuid4(),
+                    metric_definition_id=metric_id,
+                    scan_config_id=None,
+                    bucket=bucket,
+                    value=400.0,
+                )
+            )
+            session.add(
+                MetricAnomaly(
+                    id=uuid.uuid4(),
+                    scan_config_id=None,
+                    scope_type="metric",
+                    scope_ref=str(metric_id),
+                    bucket=bucket,
+                    actual_count=400.0,
+                    expected_count=20.0,
+                    stddev=2.0,
+                    z_score=10.0,
+                    direction="spike",
+                )
+            )
+        session.commit()
+
+        batch = notification_producers.MetricSignalBatch(
+            project_id=project.id,
+            metric_ids=(fact_metric.id, sql_metric.id),
+            scored_at=datetime.now(UTC),
+        )
+        written = notification_producers.produce_notifications(session, "metric_signals", batch)
+        assert written == 2
+        notes = _notes(session, kind="signal")
+        assert {(n.user_id, n.entity_type, n.entity_id) for n in notes} == {
+            (watcher, "metric", fact_metric.id),
+            (watcher, "metric", sql_metric.id),
+        }
+
+        # Collected again: the throttle hides a repeat first, then the bucket on the URL
+        # does. A scan run writes the same URL, so what it announced is not repeated either.
+        assert notification_producers.produce_notifications(session, "metric_signals", batch) == 0
+        for note in notes:
+            note.created_at = (
+                datetime.now(UTC) - notification_service.SIGNAL_THROTTLE - timedelta(hours=1)
+            )
+        session.commit()
+        assert notification_producers.produce_notifications(session, "metric_signals", batch) == 0

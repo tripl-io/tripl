@@ -563,10 +563,11 @@ partial failure pages only what is missing, never the same incident twice.
 
 **Resolve.** PagerDuty is the one channel that hears back from tripl. When an
 incident closes — automatically, on the collection that finds its scope no
-longer firing, or by **Resolve** in the Inbox (one incident or a bulk
-selection) — tripl sends `event_action: "resolve"` with the same `dedup_key` to
-every PagerDuty destination that had already accepted its page, including
-through a delivery that failed part-way or is still sending its other incidents.
+longer firing; at once, when what it watches is stopped (see below); or by
+**Resolve** in the Inbox (one incident or a bulk selection) — tripl sends
+`event_action: "resolve"` with the same `dedup_key` to every PagerDuty
+destination that had already accepted its page, including through a delivery
+that failed part-way or is still sending its other incidents.
 A page PagerDuty accepts only after the incident closed (its delivery was still
 queued, in flight, or retried later) stays open: resolve it in PagerDuty. The
 resolve is best effort and happens after
@@ -576,6 +577,19 @@ once per incident and destination; a second close of the same incident (an
 Inbox Resolve after the automatic one) sends nothing more. A disabled
 destination and a demo project send no resolve, for the same reasons they send
 no trigger. Acknowledge, Mute and False positive do not resolve the page.
+
+Two changes close incidents at once, because no later run would:
+
+- a catalog metric is deleted, moved out of **active**, or has its anomaly
+  detection turned off;
+- the project's last scheduled scan is deleted or loses its interval or time
+  column. This closes the incidents of event-composition metrics, lifecycle
+  findings and property drifts, which only a scan run checks. Turning a fact or SQL metric into an
+  event composition in a project without a scheduled scan does the same for that
+  metric.
+
+Such a close also ends the cooldown: if the scope fires again after you turn it
+back on, it is sent as a new alert.
 
 **Test** sends a `trigger` with severity `info`, a summary that says it is a
 test, and a one-off dedup key, then resolves it at once: the integration key is
@@ -1025,9 +1039,12 @@ the rule's **`include_property_drifts`** field — the **Property drift** box in
 the rule editor — which is off by default.
 
 - **One candidate per open drift.** Every property drift that is open (or whose
-  snooze has run out), on a property still scanned, detected by the collecting
-  scan in the last 30 days, is one candidate with scope type `property_drift`.
-  When several scans report the same drift, it belongs to the last one that did.
+  snooze has run out), on a property still scanned, detected in the last 30 days
+  and still reported by at least one scan, is one candidate with scope type
+  `property_drift`, however many scans report it. Any scan's run can send it. A
+  rule bound to one scan takes only the drifts that scan reports. When the run
+  that sends it belongs to a scan that does not report the drift, the message
+  names the scan as *Project-wide*.
   Its kind rides `${drift_type}`, most serious first:
   - `missing_required` — a property the event's list marks required was
     carried on fewer rows than the event's threshold (or on none);
@@ -1055,18 +1072,23 @@ the rule editor — which is off by default.
   scan; the rule's "don't re-alert" period applies to it like any other drift.
   A drift that clears and returns later is a new finding and alerts again.
 - **How a type or key drift clears.** A scan sees only a small sample, so one
-  scan that agrees with the declared type does not end the drift. An open
-  drift that nobody has annotated clears when the scan that last reported it agrees and 7
-  days have passed since the last scan that disagreed. Snoozed,
-  false-positive or annotated findings stay until someone resolves them.
-  `new_property` and `missing_required` findings disappear as soon as the scan
-  that last reported them no longer finds them. While a type drift is open, scans that disagree add to
-  it, and the message says how many (`in 3 of 7 scans`) once some, but not
-  all, did. When scans saw more than one other type, the message names them
-  (`observed string and boolean, typed number`). An object property's message
-  names up to three changed keys and counts the rest (`+2 more`). A property
-  that genuinely carries two kinds of value keeps reporting: mark it false
-  positive, or type it to match.
+  scan that agrees with the declared type does not end the drift. Each scan
+  that reported a drift holds its own ownership of it: for a `type_change`, a
+  scan drops its ownership when it agrees and 7 days have passed since that
+  scan last disagreed; for `new_property` and `missing_required`, a scan drops
+  its ownership as soon as it no longer finds the drift. An open drift with no
+  note clears once no owning scan remains (or when its last owning scan is
+  deleted). A scan without a schedule, or one that has not seen the drift for
+  14 days (three of its intervals, if that is longer), does not keep it open. A
+  drift seen by several scans stays one alert incident while any of them still
+  sees it. Snoozed, false-positive or annotated findings stay until someone
+  resolves them. While a type drift is open, scans that disagree add to it, and
+  the message says how many (`in 3 of 7 scans`) once some, but not all, did.
+  When scans saw more than one other type, the message names them (`observed
+  string and boolean, typed number`). An object property's message names up to
+  three changed keys and counts the rest (`+2 more`). A property that genuinely
+  carries two kinds of value keeps reporting: mark it false positive, or type
+  it to match.
 - **Spike, no thresholds.** Property drift is reported as a spike and bypasses
   the count thresholds; filters apply. The
   [simulator](#replaying-a-what-if-without-saving-it) replays it.

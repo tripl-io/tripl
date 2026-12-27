@@ -230,7 +230,11 @@ async def ask_plan(
             top_vals = item.variable_values[:3]
             for vv in top_vals:
                 val_str = ", ".join(vv.values[:5]) if vv.values else ""
-                parts.append(f"  Variable [{vv.variable_name}]: {val_str}")
+                parts.append(
+                    f"  Variable [{vv.variable_name}] "
+                    f"(sampled from column '{vv.source_column}', "
+                    f"may include other events' values): {val_str}"
+                )
         context_lines.append("\n".join(parts))
 
     context_text = "\n\n".join(context_lines)

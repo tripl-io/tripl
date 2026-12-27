@@ -693,7 +693,8 @@ Search results include `entity_type`, `entity_id`, `title`, `subtitle`,
 `description`, `snippet`, `route_path`, `score`, `confidence`, and `highlights`.
 Results linked to a concrete catalog event also include `event_id`, `name`, the
 compatibility `implemented` projection, and safe `variable_values` contexts with
-possible values for non-sensitive fields.
+values sampled from the source column for non-sensitive fields (they may include
+values that event never sent).
 
 Use entity-specific endpoints for full context after search:
 
@@ -761,12 +762,13 @@ values unioned across every context, de-duplicated, capped at 20) and
 `event_names` (distinct names of the events the property was observed in,
 alphabetical, capped at 20 — `event_count` carries the untruncated total).
 
-`/properties/{variable_id}/values` returns the full per-event observed contexts
-for one property: low-cardinality contexts list all observed values, while
-high-cardinality contexts list bounded samples and an observed count. A context
-over a plain column takes its kind and its count from a `COUNT(DISTINCT)` over
-the scanned window, but one over a JSON-path binding is always high-cardinality
-and counts only what a capped sample turned up — report "at least N", never N.
+`/properties/{variable_id}/values` returns the event fields that use one
+property, each with values sampled from its `source_column` (they may include
+values the event never sent): low-cardinality contexts list all observed values,
+while high-cardinality contexts list bounded samples and an observed count. A
+context over a plain column takes its kind and its count from a `COUNT(DISTINCT)` over the scanned window, but one over a JSON-path
+binding is always high-cardinality and counts only what a capped sample turned
+up — report "at least N", never N.
 Reach for it only when the inline previews are not enough. Event overrides
 replace the global documented list for their event.
 

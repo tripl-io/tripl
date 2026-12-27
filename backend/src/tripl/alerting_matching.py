@@ -38,13 +38,13 @@ SCOPE_LIFECYCLE = MetricScopeType.lifecycle.value
 # (``alerting_property_drift``). ``scope_ref`` is the row id, which stays stable
 # across scans for a ``type_change`` row so cooldown and incident identity hold.
 SCOPE_PROPERTY_DRIFT = MetricScopeType.property_drift.value
-# Scopes that belong to the PROJECT rather than to the scan that observed them.
-# Their alert state, digest buffer row and incident handle carry a NULL scan
-# config, so every config's collection converges on one state row, one
-# cooldown clock and one incident (``metrics.dispatch._scope_partition_id``).
-# A catalog metric's anomaly row is itself project-global; a lifecycle finding
-# hangs on an event, and every config's run emits the same candidates.
-PROJECT_GLOBAL_SCOPE_TYPES: frozenset[str] = frozenset({SCOPE_METRIC, SCOPE_LIFECYCLE})
+# Scopes that belong to the PROJECT rather than to a single scan. Their alert
+# state, digest buffer row and incident handle carry a NULL scan config, so
+# every config's collection converges on one state row, one cooldown clock and
+# one incident (``rule_state_closing.scope_partition_id``).
+PROJECT_GLOBAL_SCOPE_TYPES: frozenset[str] = frozenset(
+    {SCOPE_METRIC, SCOPE_LIFECYCLE, SCOPE_PROPERTY_DRIFT}
+)
 
 
 def is_project_global_scope(scope_type: str) -> bool:
@@ -55,7 +55,7 @@ def is_project_global_scope(scope_type: str) -> bool:
 class AlertMatchCandidate(Protocol):
     id: uuid.UUID
     # The scan this signal came from, or NULL for a project-global scope
-    # (``metric``, ``lifecycle``). Every candidate type must carry it because
+    # (``PROJECT_GLOBAL_SCOPE_TYPES``). Every candidate type must carry it because
     # ``rule_matches_anomaly`` reads it to honour a scan-bound rule.
     scan_config_id: uuid.UUID | None
     scope_type: str
@@ -105,6 +105,9 @@ class DriftAlertCandidate:
     span_to: datetime | None = None
     anomalous_buckets: int | None = None
     episodes: int | None = None
+    # Owning scan configs for multi-owner scopes (``property_drift``). When set,
+    # a scan-bound rule checks membership here instead of ``scan_config_id``.
+    owner_scan_config_ids: frozenset[uuid.UUID] | None = None
 
 
 # Same shape, distinct domain names kept for call-site readability.
@@ -175,15 +178,17 @@ def rule_matches_anomaly(  # noqa: C901
     """
     # The scan gate lives here so the project-wide simulator matches per-scan
     # dispatch. NULL on the rule means the whole project. ``metric`` and
-    # ``lifecycle`` candidates both carry a NULL scan. A scan-bound rule rejects
-    # ``metric`` on purpose. ``lifecycle`` is exempt because a finding belongs to
-    # an event, so a scan-bound rule with ``include_lifecycle`` must receive it.
-    if (
-        rule.scan_config_id is not None
-        and anomaly.scan_config_id != rule.scan_config_id
-        and anomaly.scope_type != SCOPE_LIFECYCLE
-    ):
-        return False
+    # ``lifecycle`` candidates carry a NULL scan; ``property_drift`` carries
+    # ``owner_scan_config_ids`` for its multi-scan join table. A scan-bound rule
+    # rejects ``metric`` on purpose; ``lifecycle`` is exempt because a finding
+    # belongs to an event.
+    if rule.scan_config_id is not None and anomaly.scope_type != SCOPE_LIFECYCLE:
+        owners = getattr(anomaly, "owner_scan_config_ids", None)
+        if owners is not None:
+            if rule.scan_config_id not in owners:
+                return False
+        elif anomaly.scan_config_id != rule.scan_config_id:
+            return False
 
     # Scope gates.
     if anomaly.scope_type == MetricScopeType.project_total.value and not rule.include_project_total:
@@ -327,7 +332,7 @@ def simulate_rule_firings(
     """Replay anomalies in send-time order with in-memory cooldown gating.
 
     Cooldown keys on ``(scope_type, scope_ref, scan_partition)`` with ``None``
-    for project-global scopes (``metric``, ``lifecycle``), matching
+    for project-global scopes (``PROJECT_GLOBAL_SCOPE_TYPES``), matching
     ``AlertRuleState``. Matching runs before cooldown so rejected signals and
     what-if threshold or ``event_type_by_event_id`` misses never burn a slot.
 
@@ -345,7 +350,7 @@ def simulate_rule_firings(
 
     fired: list[AlertMatchCandidate] = []
     # Third element is the scan partition described above: the candidate's own
-    # scan, or None for a project-global scope (``metric``, ``lifecycle``).
+    # scan, or None for a project-global scope (``PROJECT_GLOBAL_SCOPE_TYPES``).
     last_fired_at: dict[tuple[str, str, uuid.UUID | None], datetime] = {}
 
     def send_time(candidate: AlertMatchCandidate) -> datetime:

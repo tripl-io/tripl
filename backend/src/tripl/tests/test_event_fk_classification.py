@@ -362,7 +362,7 @@ NON_FK_EVENT_REFERENCES: dict[tuple[str, str], str] = {
     ),
     ("alert_correlation_states", "correlation_group_id"): (
         "The worst-hidden one: an event id HASHED into a plain uuid column. "
-        "_correlation_group_id computes uuid5(ns, '{scan_config}:{rule}:{scope_type}:{scope_ref}"
+        "correlation_group_id computes uuid5(ns, '{scan_config}:{rule}:{scope_type}:{scope_ref}"
         ":{direction}') and scope_ref is str(event.id) for event scope, so the reference survives "
         "neither reflection nor a scope_ref grep. "
         "NEITHER carried NOR deleted, and both halves of that are deliberate. "

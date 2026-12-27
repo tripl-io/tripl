@@ -41,6 +41,11 @@ from tripl.schemas.data_source import (
     parse_connection_settings,
 )
 from tripl.services.alerting.alerting_destinations import disable_rules_bound_to_scan
+from tripl.services.alerting.rule_state_closing import (
+    close_scan_dependent_rule_states,
+    project_has_scheduled_scan,
+)
+from tripl.services.events.property_drift_service import delete_orphaned_property_drifts
 from tripl.services.metrics.fact_table_dependents import (
     fact_table_conflict_detail,
     metrics_depending_on,
@@ -626,11 +631,16 @@ async def delete_data_source(session: AsyncSession, ds_id: uuid.UUID) -> str:
     # disable their alert rules here. The rule's scan FK is ON DELETE SET NULL, and NULL
     # means every scan in the project: the rule would start alerting on all other scans.
     doomed_configs = list(ds.scan_configs)
-    for config in doomed_configs:
-        await disable_rules_bound_to_scan(session, config.id)
+    doomed_ids = {config.id for config in doomed_configs}
     # Read affected project ids before ``session.delete`` evicts the ORM instances
     # so this does not depend on ``expire_on_commit=False``.
     affected_projects = list(dict.fromkeys(config.project_id for config in doomed_configs))
+    for project_id in affected_projects:
+        if not await project_has_scheduled_scan(session, project_id, exclude_scan_ids=doomed_ids):
+            await close_scan_dependent_rule_states(session, project_id=project_id)
+    for config in doomed_configs:
+        await disable_rules_bound_to_scan(session, config.id)
+    await delete_orphaned_property_drifts(session, doomed_ids)
     name = ds.name
     await session.delete(ds)
     await session.commit()
