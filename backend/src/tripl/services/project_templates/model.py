@@ -1,14 +1,9 @@
-"""Project templates as data (F21, GH #274).
+"""Project templates as immutable, deterministic data.
 
-A template is a frozen, deterministic description of a starter tracking plan:
-event types with their fields, variables, and draft example events. Nothing
-here holds a database id, a clock or a random value, so two imports produce
-equal templates and the same template always seeds the same branch.
-
-Templates also carry starter metric and alert-rule SUGGESTIONS. Those are
-informational only: a metric needs a data source or a scan to count anything,
-and an alert rule needs a destination the workspace configures itself, so the
-seeder never creates either (see ``project_template_service``).
+A template defines starter event types, fields, variables, and draft events with
+no database IDs, timestamps, or randomness so seeding is reproducible.
+Metric and alert-rule suggestions are informational only because both require
+workspace-specific configuration and are never created by the seeder.
 """
 
 from __future__ import annotations

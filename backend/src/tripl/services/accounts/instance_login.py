@@ -1,31 +1,17 @@
-"""Signing in through an instance-wide OpenID Connect provider.
+"""Instance-wide OpenID Connect sign-in (Google and operator-configured OIDC).
 
-Not an organization's SSO (Enterprise): one OAuth client for the whole
-instance, configured by the operator in the environment, behind one button on
-the sign-in page. Two providers use it: Google (:func:`google_provider`) and
-any other OpenID Connect provider (:func:`oidc_provider`: Okta, Microsoft
-Entra ID, Keycloak, ...). Each is a :class:`Provider`; the rest of this module
-is the flow they share. The OIDC mechanics — discovery, PKCE, code exchange, JWKS and
-id_token checks — are ``tripl.services.oidc``'s, so there is one
-implementation of the protocol.
+Not an organization's own SSO, which is an Enterprise feature. Login state
+(``state``, ``nonce``, PKCE verifier, ``next``, expiry) is stored in an encrypted
+http-only cookie, verified on callback, and cleared on exit.
 
-The login state (``state``, ``nonce``, PKCE verifier, where to land, expiry)
-travels in an encrypted, http-only cookie bound to the browser that started
-the sign-in. The callback checks the returned ``state`` against it, re-checks
-where it lands, and the cookie is cleared on the way out.
-
-Who signs in, given an address the provider verified:
-
-* an account with that address signs in. One nobody ever proved the address of
-  (a hosted sign-up still unverified; self-hosted, a password sign-up or an
-  invitation never followed by a provider sign-in, a verification link or a
-  mailed password reset) is first taken over clean
-  (``oidc_accounts.reclaim_if_unproven``), and the address counts as proven
-  from then on;
-* otherwise an account is created, when the provider creates accounts, sign-up
-  is open and the address is in the provider's allowed domains (when it lists
-  any). Self-hosted it joins the default organization as the password sign-up
-  would; hosted the tenancy policy gives it an organization of its own.
+Who signs in, given a provider-verified email:
+- The address must be in ``allowed_domains`` when any are listed. This holds
+  for existing accounts too, except platform admins when ``admins_bypass_domains`` is set.
+- An existing account signs in. If its address was never proven, its old credentials
+  are revoked first (:func:`tripl.services.oidc.accounts.reclaim_if_unproven`).
+- Otherwise an account is created if the provider creates accounts and sign-up is open.
+  Self-hosted, it joins the default organization. Hosted, the tenancy policy gives it
+  one (``after_verified_sign_in``).
 """
 
 from __future__ import annotations

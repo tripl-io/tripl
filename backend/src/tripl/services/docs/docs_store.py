@@ -1,11 +1,9 @@
-"""Row-level helpers shared by the docs catalog services (F22, GH #299).
+"""Row-level persistence and search-reindex helpers shared by docs services.
 
-``docs_service`` (one note at a time) and ``docs_bundle`` (a whole folder) both
-write through :func:`apply_content`, so every write — create, update, move,
-restore, import — does the same things: re-parse the frontmatter into columns,
-rebuild the note's ``DocLink`` rows, and append a ``DocRevision`` holding the
-full content. The audit row and the search reindex belong to the caller, which
-knows whether it wrote one note or two thousand.
+``docs_service``, ``docs_bundle`` and ``docs_revisions`` write content through
+:func:`apply_content`. It stores the caller's parsed frontmatter in columns, rebuilds
+``DocLink`` rows and appends a full ``DocRevision``. Callers parse the content first,
+which rejects invalid frontmatter. They also own auditing and search reindexing.
 """
 
 from __future__ import annotations
@@ -92,8 +90,8 @@ async def find_doc(
 ) -> DocFile | None:
     query = select(DocFile).where(scope_filter(project, scope), DocFile.path_key == path_key(path))
     if for_update:
-        # Serialises two writers of the same note, so the base_revision check
-        # below the caller sees is the one its write lands on.
+        # Serialises writers of the same note: the revision the caller checks
+        # against ``base_revision`` is the one its write replaces.
         query = query.with_for_update()
     doc: DocFile | None = await session.scalar(query)
     return doc
@@ -237,7 +235,7 @@ def summary(
     access: DocAccess | None = None,
     permission: DocPermission = "view",
 ) -> DocSummary:
-    """A note as the tree lists it; ``access`` is the caller's (F24)."""
+    """Build a tree-list summary with the caller's visibility and permission."""
     return DocSummary(
         scope=doc.scope,
         path=doc.path,
@@ -316,12 +314,10 @@ async def file_response(
 async def purge_doc_search_rows(
     session: AsyncSession, project: Project, scope: DocScope, doc_ids: Iterable[uuid.UUID]
 ) -> None:
-    """Drop the index rows of ``doc_ids`` from every branch that can show them.
+    """Delete ``SearchDocument`` rows for ``doc_ids`` across every branch in scope.
 
-    Doc rows are branch-independent copies of the note, so a delete, a move or
-    an edit must not leave the old title and body searchable in a feature
-    branch (never rebuilt here) or in another project whose rebuild is only
-    queued. They come back with each branch's next rebuild.
+    Prevents edits, moves, or deletes from leaving stale content searchable on
+    feature branches or other org projects whose rebuilds are queued.
     """
     ids = list(doc_ids)
     if not ids:
@@ -348,18 +344,11 @@ async def reindex_after_write(
     scope: DocScope,
     doc_ids: Iterable[uuid.UUID] = (),
 ) -> None:
-    """Refresh the search index after a docs write, committing the transaction.
+    """Purge stale doc index rows, rebuild current project main inline, and commit.
 
-    The written notes' rows are first purged everywhere
-    (:func:`purge_doc_search_rows`). The current project's main index is then
-    rebuilt inline (``search_service.reindex_main_branch``), as for every
-    project-global entity. An organization note is
-    indexed into EVERY project of the organization, so the other projects' main
-    branches are handed to the worker (fire-and-forget: a failed enqueue costs
-    freshness until their next rebuild, never the write, and never leaves stale
-    content behind). The worker cannot index a non-PostgreSQL database, so there
-    they are rebuilt inline instead. Feature branches pick the note up again on
-    their next rebuild, as with metrics.
+    For organization notes, other projects' main branches are queued on PostgreSQL and rebuilt
+    inline elsewhere, because the worker skips other databases. A failed enqueue only delays the
+    new text: the purge has already removed the old rows. Feature branches wait for a rebuild.
     """
     await purge_doc_search_rows(session, project, scope, doc_ids)
     await reindex_main_branch(session, project.id, slug=project.slug)

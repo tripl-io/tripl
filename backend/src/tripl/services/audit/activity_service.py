@@ -40,22 +40,11 @@ from tripl.services.signals.monitoring_utils import (
     scan_interval_to_timedelta,
 )
 
-# The activity rail surfaces "recent" signals, not the full anomaly history.
-# Without a window, weeks-old high-z anomalies stay ordered at the top of the
-# feed on every page and read as live/streaming events. Bound the query to a
-# recent window measured against wall-clock now so only fresh anomalies show.
-#
-# Measured on ``MetricAnomaly.bucket``, never ``created_at``:
-# the detector deletes and re-inserts its trailing re-evaluation window every
-# tick, so ``created_at`` is "last re-scored", not "happened". Keyed on it, a
-# 26-day-old daily anomaly read "just now" on every collection and a replay
-# re-dated three months of anomalies into the rail.
-#
-# The window is floored at ``LATEST_SCAN_STALE_INTERVALS`` buckets of the
-# series' own grid, the same floor the freshness horizon uses. Ingestion
-# settling withholds at least one trailing bucket from emission, so the newest
-# anomaly a weekly series can produce STARTS more than 7 days ago: a bare
-# ``bucket >= now - 7d`` would hide every weekly anomaly from the rail for good.
+# Bound activity-rail anomalies to recent buckets so old signals do not fill the
+# feed. Always compare ``MetricAnomaly.bucket`` (never ``created_at``) because
+# the detector deletes and re-inserts its trailing window every run. Floor the
+# window at ``LATEST_SCAN_STALE_INTERVALS`` grid intervals so weekly anomalies
+# that settle more than 7 days after bucket start remain visible.
 ANOMALY_RECENCY_WINDOW = timedelta(days=7)
 
 
@@ -113,15 +102,11 @@ async def list_activity(
     slug: str | None = None,
     limit: int = 20,
 ) -> list[ActivityItemResponse]:
-    """The activity rail, limited to the projects the caller may see.
+    """Return recent activity limited to ``visible_project_ids``.
 
-    ``visible_project_ids`` is ``project_access.member_project_ids`` for the
-    caller: a set limits every source query to those projects (``None``, every
-    project on the instance, is kept for scripts; no request passes it). It is
-    required, with no default, so a new caller cannot silently fall back to the
-    whole instance. A non-member never
-    sees a project exist, so a slug outside the set is "Project not found",
-    exactly as for a slug that does not exist.
+    ``visible_project_ids`` is required (no default) so callers cannot silently
+    expose all projects; ``None`` is for scripts only. A ``slug`` outside the
+    set raises 404 so non-members cannot enumerate hidden projects.
     """
     if slug is not None:
         project_id = await resolve_project_id(session, slug)
@@ -145,12 +130,10 @@ async def list_activity(
 async def _org_qualified(
     session: AsyncSession, items: list[ActivityItemResponse]
 ) -> list[ActivityItemResponse]:
-    """The items with ``target_path`` naming each project's organization (F20 PR8).
+    """Prefix each item's ``target_path`` with its project's organization slug.
 
-    The source queries build ``/p/{slug}/...``; a project slug is unique only
-    inside its organization, so the path is completed here, per item, from the
-    project's own organization — one query for the page rather than a join in
-    each of the six sources.
+    Project slugs are unique only within an organization. Resolving here does
+    one batch lookup for the final page instead of joining in every source query.
     """
     org_slugs = await project_org_slugs(session, {item.project_id for item in items})
     return [
@@ -261,21 +244,11 @@ async def _metric_anomaly_items(
     limit: int,
     now: datetime,
 ) -> list[ActivityItemResponse]:
-    """Catalog-metric anomalies, which the scan-config query above cannot reach.
+    """Load ``metric``-scope anomalies via ``MetricDefinition`` (NULL ``scan_config_id``).
 
-    A ``metric``-scope row carries a NULL ``scan_config_id`` and is keyed by
-    ``scope_ref = str(metric_definition_id)`` (``models.metric_anomaly``), so
-    the inner join through ScanConfig dropped every one of them and a spiking
-    catalog metric never reached the rail.
-    Project is reached through ``MetricDefinition.project_id`` instead. The
-    metric ids are resolved first and matched on ``scope_ref`` in Python-side
-    string form, the way ``metrics_insights_service`` loads metric scopes,
-    because ``scope_ref`` is a string and a SQL cast of a UUID column does not
-    render the same text on SQLite and PostgreSQL.
-
-    Each metric's recency window is floored on its own resolved grid
-    (``metric_grid``), so a weekly metric's newest emittable anomaly, which
-    starts more than 7 days back, still reaches the rail.
+    Matches ``scope_ref`` against Python string UUIDs because SQL UUID-to-text
+    casts differ between SQLite and PostgreSQL. Each metric's recency cutoff is
+    floored on its ``metric_grid`` interval so weekly metrics remain visible.
     """
     metric_stmt = select(
         MetricDefinition.id,
@@ -483,31 +456,11 @@ async def _event_items(
     scope: _ProjectScope,
     limit: int,
 ) -> list[ActivityItemResponse]:
-    """Recent catalog events, restricted to each project's MAIN branch.
+    """Return recent catalog events on each project's ``main`` branch only.
 
-    Event is branch-scoped and ``deep_copy_plan_to_branch`` clones every plan
-    entity with fresh ids, so joining on ``project_id`` alone put one copy of
-    each event into the feed per open working branch. Those rows
-    were emitted as ``/p/<slug>/monitoring/event/<id>``, which the detail page
-    resolves against main — so a branch-local id produced a hard 404 rather than
-    a wrong-but-working link, and which copy took the slot was a coin flip: rows
-    seeded in one transaction share an identical ``server_default=now()``
-    ``updated_at``, leaving the ``desc(updated_at), desc(id)`` tiebreak nothing
-    to order by.
-
-    Same defect class as ``metrics_service.get_overview_kpi_series``,
-    scoped the same way. The predicate is a join on
-    ``branch_id`` rather than a per-project subquery because this feed also runs
-    unscoped (no ``slug``) across every visible project at once.
-
-    ``PlanBranch.project_id == Event.project_id`` is part of the join, not
-    decoration: ``events.branch_id`` is only an FK to ``plan_branches.id``, with
-    nothing at the schema level tying the two to the same project, so
-    ``kind == main`` alone would also accept ANOTHER project's main branch. No
-    write path can produce that today — the API validates the override in
-    ``resolve_branch_id`` and the column default derives the branch from the
-    row's own ``project_id`` — but the pair is what "this project's main branch"
-    actually means, and it is free here since Project is already joined.
+    Branch clones carry branch-local IDs that 404 on the monitoring page. Join
+    ``PlanBranch`` on both ``id`` and ``project_id`` because ``events.branch_id``
+    has no schema constraint tying it to the same project.
     """
     stmt = (
         select(
@@ -569,17 +522,11 @@ async def _auto_transition_items(
     scope: _ProjectScope,
     limit: int,
 ) -> list[ActivityItemResponse]:
-    """Status transitions the metrics worker made from data (#258), attributed to the scan.
+    """Return scan-driven ``live``/``implemented`` transitions on ``main``.
 
-    Auto-live writes an ``EventChange`` with ``source='scan'`` and leaves the event's
-    ``updated_at`` alone, so the transition reaches the rail through this row
-    — "Seen in data: <event> is live", by ``tripl (scan)`` — instead of an
-    anonymous "Event implemented" re-announcement from ``_event_items``. Main
-    branch only, joined the way ``_event_items`` joins it.
-
-    Selected on ``source``, never on ``user_id IS NULL``: ``user_id`` is
-    ``ON DELETE SET NULL``, so a person's status edit reads NULL there once the
-    person is deleted, and would otherwise surface as "Seen in data".
+    Filter on ``EventChange.source == EVENT_CHANGE_SOURCE_SCAN``, never
+    ``user_id IS NULL``: deleting a user sets ``user_id`` to NULL and would
+    misattribute human edits to scans.
     """
     stmt = (
         select(
@@ -653,23 +600,11 @@ def _monitoring_path(
     event_id: uuid.UUID | None,
     event_type_id: uuid.UUID | None,
 ) -> str | None:
-    """Route an anomaly to its monitoring page, or nowhere.
+    """Build a monitoring URL from foreign-key columns, or ``None`` if deleted.
 
-    Built from the FK columns, never from ``scope_ref``.
-    ``scope_ref`` is an unconstrained ``String(64)`` the detector writes for
-    dedupe keying, whereas ``event_id`` / ``event_type_id`` are real foreign
-    keys declared ``ondelete=SET NULL`` — so deleting an event nulls the FK but
-    leaves its uuid sitting in ``scope_ref``, and routing off the latter emitted
-    a link to a row that no longer exists. A NULL FK means the target is gone:
-    return no path and let the rail render the row without a link.
-
-    No branch predicate is needed here, unlike ``_event_items``. The detector
-    only ever names rows the scan pipeline wrote, and those are on main by
-    construction: the worker's INSERT omits ``branch_id``, so the column default
-    ``plan_branch.default_branch_id`` resolves the project's main branch, and
-    ``event_generator`` narrows its dedup lookup to that branch as well. A
-    branch-local id therefore cannot reach an anomaly the way it reached the
-    event feed.
+    Never route from ``scope_ref``: deleting an event nulls the FK (``ON DELETE
+    SET NULL``) while leaving the stale UUID in ``scope_ref``. No branch filter
+    is needed because scan-created targets always live on ``main``.
     """
     if scope_type == SCOPE_PROJECT_TOTAL:
         return f"/p/{slug}/monitoring/project-total/{scan_config_id}"
@@ -702,17 +637,9 @@ _METRIC_POINT_KEYS = (
     "breakdown_event_metrics",
     "breakdown_type_metrics",
 )
-# What a run read, in preference order, with the noun each counter needs. A
-# metrics collection reports warehouse rows (``query_rows_scanned``); the
-# catalog analyzer reports the rows of its ``GROUP BY ALL`` breakdown
-# (``scan_rows_processed``), which are distinct column combinations, not
-# warehouse rows. Calling both "rows scanned" put one catalog run on screen as
-# "153 combos" on its scan page and "153 rows scanned" here (#247). A newer
-# catalog run also reports the warehouse rows behind that breakdown
-# (``catalog_rows_scanned``), and the scan page, its run list and the run
-# report lead with those, so this line does too: the order is the frontend's
-# ``jobScanned``, or one run reads "28,160 rows" there and "153 column
-# combinations" here.
+# Scanned-volume keys in preference order, matching frontend ``jobScanned``.
+# Warehouse row counts come before ``scan_rows_processed`` because the latter
+# counts distinct ``GROUP BY ALL`` combinations, not warehouse rows.
 _SCANNED_KEYS = (
     ("query_rows_scanned", "row scanned", "rows scanned"),
     ("catalog_rows_scanned", "row scanned", "rows scanned"),
@@ -758,11 +685,8 @@ def _scan_job_detail(
         return error_message
 
     summary = result_summary or {}
-    # Lead with what the run actually produced. A completed scan on an
-    # established catalog routinely discovers 0 new events yet still writes
-    # metric points and scans rows; surfacing a bare "0 events created" made a
-    # healthy run read as a no-op / failure. Only non-zero deltas
-    # are shown, mirroring the frontend Scans-page summary.
+    # Show only non-zero deltas, matching the frontend Scans-page summary, so
+    # healthy scans that create 0 new events do not look like failures.
     parts: list[str] = []
     events_created = _as_positive_count(summary.get("events_created"))
     if events_created:
@@ -772,10 +696,8 @@ def _scan_job_detail(
         parts.append(_count_label(metric_points, "metric point", "metric points"))
     signals_added = _as_positive_count(summary.get("signals_added"))
     if signals_added:
-        # "new signal(s)", not "signal(s)": this is the run's signals_added
-        # DELTA, and a bare "1 signal" read as the project's open-signal total —
-        # irreconcilable with the Anomalies headline. Matches the
-        # events_created branch above, which already qualifies its delta.
+        # Use "new signal(s)" because ``signals_added`` is this run's delta, not
+        # the project's open-signal total.
         parts.append(_count_label(signals_added, "new signal", "new signals"))
     alerts_queued = _as_positive_count(summary.get("alerts_queued"))
     if alerts_queued:
@@ -792,13 +714,9 @@ def _scan_job_detail(
 
     if parts:
         return " · ".join(parts)
-    # The activity rail is a web-UI surface, so it says *run*, never the API/CLI
-    # spelling "job". Neither fallback may name a run TYPE it cannot
-    # know either: a completed metrics collection always carries "events_created"
-    # (collect_metrics writes it unconditionally), so the completed branch is
-    # never a metrics collection — it is reached by an event-groups apply, or by
-    # a run whose summary is missing. The old "Metrics collection job updated"
-    # mislabelled both.
+    # Web UI copy uses "run" (not "job") and avoids assuming run type: completed
+    # metrics collections always write ``events_created``, so this fallback is
+    # reached by event-group applies or runs with an empty summary.
     if status == "completed":
         return "Run finished with no counts to report"
     return "Run status changed"

@@ -1,40 +1,17 @@
-"""Which organization an authenticated request acts in (F20 PR2, GH #273).
+"""Organization resolution for authenticated requests (:mod:`tripl.api.deps`).
 
-Called from the auth dependency (:mod:`tripl.api.deps`) once the caller is
-known and before any project slug is resolved. The rules, in order:
-
-1. An org named in the URL (``/api/v1/orgs/{org}/...``) must exist, else 404
-   "Organization not found".
-2. An API key belongs to one organization: that is the org. A URL naming a
-   different one gets the same 404, so a key is no oracle for other orgs.
-3. A cookie session with an org in the URL must be a member of it, else the
-   same 404 — except the default organization on a single-team instance, which
-   every user acts in without a membership row (rule 4), so its org-qualified
-   URL answers exactly like the legacy one. Accounts created between the PR1
-   migration and this release have no membership row at all.
-4. No org in the URL: the tenancy policy decides (``tenancy.TenancyPolicy.orgless_org``).
-   A single-team instance acts in the default organization (no query, exactly
-   as before organizations existed). A multi-tenant one acts in the user's only
-   organization and answers 400 "Organization required" (``ORG_REQUIRED``) when
-   the user has none or several. There is never a fallback.
-
-Only ``active`` organizations resolve (F20 PR6): one an owner has asked to
-delete is ``deleting`` until the purge job removes it, and answers exactly like
-an organization that does not exist — its URLs, its API keys and a hosted
-member's legacy paths all 404 (or, for the last, stop counting it).
-
-A ``suspended`` organization (F20 PR14) still exists for its members, so the
-membership check runs first and a stranger still gets the 404; a member, or an
-API key of it, then gets 403 "This organization is suspended" on every
-org-scoped request — org-qualified and legacy paths alike.
-
-The one step-in arm (F20 PR14): a platform admin's browser session with a live
-step-in to the organization (``platform_step_ins``) and no membership of it is
-admitted as if it were a member, with the step-in recorded on the bound
-:class:`OrgRef` (``step_in_user_id``). ``services.projects.project_access`` turns that
-into organization role ``member`` and project role ``viewer``; ``api.deps``
-refuses every write. A step-in reads a suspended organization too: looking at
-one is what it is for.
+Order:
+1. Path org (``/api/v1/orgs/{org}/...``) must exist and not be ``deleting``, else 404.
+   Every 404 here is the same error, so nobody can probe which slugs exist.
+2. API keys bind to one org; a differing path org returns 404.
+3. Cookie sessions need membership in the path org (except default org in
+   single-team mode, which uses rule 4), else 404.
+4. Without a path org, single-team binds default org; multi-tenant binds the
+   user's sole active org or raises 400 (``ORG_REQUIRED``).
+5. Members and API keys of a ``suspended`` org get 403. Membership is checked
+   first, so a stranger still gets 404.
+6. A platform admin's browser session with a live step-in and no membership binds
+   as a read-only ``member``, even if suspended. An API key never uses a step-in.
 """
 
 from __future__ import annotations
@@ -173,14 +150,12 @@ async def _step_in_ref(session: AsyncSession, user: User, org: OrgRef) -> OrgRef
 
 
 async def default_org_for(session: AsyncSession, user: User) -> OrgRef:
-    """The default organization; a platform admin's step-in when they hold one.
+    """Return the default org, as a step-in if a non-member platform admin holds a live one.
 
-    A single-team instance's answer for a URL that names no organization
-    (``tenancy.TenancyPolicy.orgless_org``).
-
-    Every other user acts in it without a query, as before organizations
-    existed. A platform admin who is not a member and has stepped in reads it
-    through the step-in, so the read-only fence applies to them there too.
+    Single-team mode uses it for org-less URLs and the default org's own URL. Do not
+    require a membership row: every account acts in the default org without one.
+    A platform admin with neither a membership nor a live step-in gets the plain
+    org too, without the read-only fence.
     """
     default = OrgRef(id=DEFAULT_ORG_ID, slug=DEFAULT_ORG_SLUG)
     if not user.is_platform_admin or await _is_member(session, DEFAULT_ORG_ID, user.id):
@@ -189,12 +164,11 @@ async def default_org_for(session: AsyncSession, user: User) -> OrgRef:
 
 
 async def only_org_of(session: AsyncSession, user_id: uuid.UUID) -> OrgRef:
-    """The user's single ACTIVE organization: a multi-tenant instance's org-less URL.
+    """Return the user's sole ``active`` org for multi-tenant org-less URLs.
 
-    A suspended membership never counts toward "single": a user of one active
-    and one suspended organization acts in the active one. Only a user with no
-    active membership at all but a suspended one gets the suspended 403; any
-    other count is the 400 "Organization required", as before suspension.
+    Suspended memberships do not count toward "single": one active plus one
+    suspended resolves to the active org. Raises 403 if the user has only
+    suspended memberships, else 400 (``ORG_REQUIRED``).
     """
     rows = (
         await session.execute(
@@ -273,8 +247,7 @@ class ManagedOrg:
     created_at: datetime
     #: The project role a member gets on a project they hold no row in.
     default_project_role: str
-    #: The caller reads it through a platform admin's read-only step-in (F20
-    #: PR14), not a membership; ``role`` is then ``member``.
+    #: True when reading via a platform admin's read-only step-in (``role`` is ``member``).
     step_in: bool = False
 
     @classmethod
@@ -315,19 +288,13 @@ async def resolve_managed_org(
     key_org_id: uuid.UUID | None,
     platform_admin: bool = False,
 ) -> ManagedOrg:
-    """The organization ``slug`` if the caller may see it.
+    """Resolve ``slug`` for ``/orgs/{org}/...`` management endpoints.
 
-    A member of it, through a browser session or an API key of that same
-    organization. Everything else — an unknown slug, a ``deleting``
-    organization, a non-member, a key of another organization — raises the one
-    :class:`OrgNotFoundError`. Unlike the project routes' org resolution, the
-    default organization gets no exception for non-members here: managing an
-    organization takes a membership of it.
-
-    A member of a ``suspended`` organization gets :class:`OrgSuspendedError`.
-    A platform admin's browser session (``platform_admin`` and no key) with a
-    live step-in to it reads it as a ``member`` (``step_in=True``), suspended
-    or not; the route layer refuses every write under a step-in.
+    An unknown slug, a ``deleting`` org, a non-member and a foreign API key all raise
+    :class:`OrgNotFoundError`. Unlike on project routes, the default org needs a
+    membership too. A member of a ``suspended`` org gets :class:`OrgSuspendedError`.
+    A platform admin's live step-in, never through an API key, reads as ``member``
+    even when the org is suspended.
     """
     if not _ORG_SLUG.fullmatch(slug):
         # A NUL or any other byte no slug can hold never reaches a query.

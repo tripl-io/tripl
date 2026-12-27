@@ -1,19 +1,12 @@
-"""Organization member operations that are more than a read (F20 PR4).
+"""Organization member listing and role updates.
 
-The users API manages the members of the request's organization, with their
-ORGANIZATION role (``organization_members.role``: owner | admin | member).
-There is no instance-wide role.
+Organization roles (``organization_members.role``) are owner, admin and member.
+An organization always keeps at least one owner. Only an owner may make someone
+an owner or change an owner's role.
 
-Role changes carry invariants the router is the wrong place to hold: an
-organization's owner set must never empty, and only an owner may create or
-demote an owner. Both are enforced here so ``api/v1/users.py`` stays the thin
-layer the rest of the API is.
-
-A role change does NOT sign the user out (critique #7). Organization roles are
-read from the database on every request (``api.deps.request_org_role``,
-``services.projects.project_access``), so the change takes effect on the user's next
-request anyway, and purging every session would sign them out of every other
-organization too.
+Role changes do not delete user sessions: organization roles are read from the
+database on every request, and purging sessions would sign the user out of
+every other organization.
 """
 
 from __future__ import annotations
@@ -99,25 +92,12 @@ async def update_org_role(
     *,
     actor_id: uuid.UUID,
 ) -> tuple[UserListItem, str, int]:
-    """Change one member's organization role.
+    """Update a member's organization role. The caller commits it with its audit row.
 
-    Returns the member, the old role, and how many of the member's pending
-    invitations were dropped because the new role could no longer issue them
-    (a demotion must not leave the old role reachable through a link minted
-    before it).
-
-    The actor's role is read HERE, under the owner-set lock, not taken from the
-    request's gate: a role read before the lock is stale by the time the guard
-    runs, and an owner demoted in between could still manage owners.
-
-    Raises :class:`MemberNotFoundError` when ``user_id`` is not a member of ``org_id``,
-    :class:`OwnerManagementError` when the actor is no longer an owner or admin,
-    or is not an owner but the target is, or would become, one, and
-    :class:`LastOwnerError` when the change would empty the organization's owner
-    set.
-
-    Does NOT commit: the caller commits once, after it has written its audit
-    entry, so the role change and its record land together.
+    Reads the actor's role under the owner-set lock so a just-demoted owner cannot
+    manage owners. A demotion drops the member's pending invites above the new role.
+    Returns the member, the old role and the number of invites dropped. Raises
+    :class:`MemberNotFoundError`, :class:`OwnerManagementError` or :class:`LastOwnerError`.
     """
     # Before the target is read, not just before the guard: the organization's
     # owner-set advisory lock serialises demotion here with the first-owner

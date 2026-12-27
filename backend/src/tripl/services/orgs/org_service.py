@@ -1,21 +1,11 @@
-"""Organization management: create, rename, members, ownership (F20 PR6, GH #273).
+"""Organization lifecycle, settings updates, membership removal, and ownership transfer.
 
-The HTTP layer is ``api/v1/orgs.py``; this module holds the rules and raises
-named errors (``domain_errors.DomainError`` where a route answers with one):
-
-* :class:`~tripl.services.orgs.org_resolution.OrgNotFoundError` — no such ``active``
-  organization, or the caller cannot see it (not a member, or an API key of
-  another organization). One error for all of them, so the answer is no oracle
-  for which slugs exist.
-* :class:`~tripl.services.orgs.org_resolution.OrgSuspendedError` — a member (or a
-  key) of a ``suspended`` organization (F20 PR14); raised only after the
-  membership check, so a stranger still gets
-  :class:`~tripl.services.orgs.org_resolution.OrgNotFoundError`.
-* :class:`OrgSlugTakenError` — create with a slug another organization holds.
-* :class:`user_service.LastOwnerError` / :class:`user_service.OwnerManagementError`
-  — the owner-set invariants, shared with ``PATCH /users/{id}``.
-
-Deleting an organization lives in :mod:`tripl.services.orgs.org_deletion_service`.
+Functions that take an organization trust the caller to have checked access to it.
+Routes do that with :func:`tripl.services.orgs.org_resolution.resolve_managed_org`,
+which answers a missing, ``deleting`` or foreign org with one error so slugs cannot
+be probed, and reports a suspension only to members. Owner-set invariants are shared with
+:mod:`tripl.services.accounts.user_service`; deletion lives in
+:mod:`tripl.services.orgs.org_deletion_service`.
 """
 
 from __future__ import annotations
@@ -101,14 +91,12 @@ async def list_my_orgs(
     only_org_id: uuid.UUID | None = None,
     include_step_ins: bool = False,
 ) -> list[OrgResponse]:
-    """Every organization ``user_id`` belongs to, by name, suspended ones included.
+    """List visible organizations for ``user_id`` (active and suspended, never ``deleting``).
 
-    A ``suspended`` organization is listed with its status, so the UI can say
-    why it is closed; a ``deleting`` one is gone. ``only_org_id`` narrows it to
-    one: an API key belongs to one organization and must not list the others
-    its user happens to be in. ``include_step_ins`` (a platform admin's
-    browser session) adds the organizations they have a live step-in to and
-    no membership of, flagged ``step_in`` with role ``member``.
+    Pass ``only_org_id`` for API keys so a key never lists other orgs its user
+    belongs to. ``include_step_ins`` adds live step-ins to orgs the user is not in,
+    as ``member`` with ``step_in=True``. Pass it only for a platform admin's browser
+    session: the admin flag is not checked here, so a revoked admin would see them.
     """
     query = (
         select(Organization, OrganizationMember.role)
@@ -176,11 +164,10 @@ async def update_org(
     name: str | None = None,
     default_project_role: ProjectMemberRole | None = None,
 ) -> ManagedOrg:
-    """Change the display name and/or the default project role. No commit.
+    """Update the display name or default project role without committing.
 
-    ``None`` leaves a field as it is. The slug never changes (owner decision 6).
-    A new default applies at once to every member without a row in a project:
-    their next request resolves it (``services.projects.project_access``).
+    The slug is immutable. A new default project role takes effect immediately
+    for members without an explicit project-member row.
     """
     values: dict[str, str] = {}
     if name is not None:
@@ -206,23 +193,13 @@ async def remove_member(
     *,
     actor_id: uuid.UUID,
 ) -> RemovedMember:
-    """Take ``user_id`` out of the organization, and everything that came with it.
+    """Remove ``user_id`` from ``org_id`` and all access held through it. No commit.
 
-    Deletes the membership, the user's ``project_members`` rows in every project
-    of the organization (with the event-type ownerships and reviewer seats those
-    carried), revokes every live API key of theirs bound to the organization
-    (critique #28), forgets their single sign-on identities there (and blocks an
-    SSO sign-in from re-adding them), and deletes the organization's unused
-    invitations they sent or that are addressed to them: a link minted before the removal would
-    otherwise let them back in, at the role they had. They leave every group of
-    the organization too. Their account and their other organizations are
-    untouched.
-
-    The actor's role is re-read under the owner-set lock (see
-    :func:`user_service.update_org_role`). Raises :class:`user_service.MemberNotFoundError`,
-    :class:`user_service.OwnerManagementError` (the actor is no longer an owner
-    or admin, or is an admin removing an owner) and
-    :class:`user_service.LastOwnerError`. Does NOT commit.
+    The actor's role is re-read under the owner-set lock. Project grants, groups, doc
+    shares and org API keys go. So do unused invitations the user sent or that are
+    addressed to them, or a link would let them back in. Extensions drop SSO/SCIM state
+    and, on ``by_admin``, must keep an SSO sign-in from re-adding the user. Raises
+    ``MemberNotFoundError``, ``OwnerManagementError`` or ``LastOwnerError``.
     """
     await auth_service.acquire_owner_set_xact_lock(session, org_id)
     actor_role = await org_role(session, org_id, actor_id)
@@ -286,11 +263,9 @@ async def _remove_member_locked(
         session, org_id, invited_by_user_id=user_id, email=target.email
     )
     groups = await org_group_service.drop_user_from_org_groups(session, org_id, user_id)
-    # Notes and folders shared with them there (F24): unreachable once they
-    # leave, and not waiting for them to come back.
+    # Drop doc and folder shares so access is not restored if they rejoin.
     await docs_folders.drop_user_shares_in_org(session, org_id, user_id)
-    # Identity-provider links, provisioning state and the user's provisioning
-    # credentials are the extensions' (SSO and SCIM, F20).
+    # Clean up extension-owned SSO/SCIM state and credentials.
     extension_counts = await extensions.on_member_removed(
         session, org_id, user_id, by_admin=actor_role is not None
     )
@@ -310,14 +285,11 @@ async def _remove_member_locked(
 async def transfer_ownership(
     session: AsyncSession, org_id: uuid.UUID, *, actor_id: uuid.UUID, target_id: uuid.UUID
 ) -> tuple[User, str]:
-    """Make ``target_id`` an owner and step the acting owner down to admin. No commit.
+    """Promote ``target_id`` to owner and step ``actor_id`` down to admin. No commit.
 
-    The route admits owners only, and the actor's role is checked again here
-    under the owner-set lock: an owner demoted by another owner after the gate
-    ran must not hand ownership out. The actor's pending invitations at the
-    ``owner`` role are dropped with the step-down. Returns the new owner and
-    their old role. Raises :class:`SelfTransferError`,
-    :class:`user_service.MemberNotFoundError` and :class:`user_service.OwnerManagementError`.
+    Re-checks actor ownership under the org owner-set lock, drops the actor's
+    pending ``owner`` invites, and calls ``extensions.on_owner_demoted``.
+    Raises ``SelfTransferError``, ``MemberNotFoundError``, or ``OwnerManagementError``.
     """
     if actor_id == target_id:
         raise SelfTransferError

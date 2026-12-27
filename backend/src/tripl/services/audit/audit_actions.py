@@ -1,24 +1,14 @@
-"""The audit action vocabulary, served to the audit filter (``GET /audit/actions``).
+"""Audit action vocabulary served by ``GET /audit/actions``.
 
-The Audit tab used to hand-maintain this list, and it drifted: every action a
-router started recording had to be remembered on the frontend too, and those
-that were not could be read in the feed but not filtered for. It lives here now,
-next to the ``audit_service.record(...)`` calls that write the actions, and
-``tests/test_metric_save_and_audit_contracts.py`` fails when a recorded action is missing from it.
+``tests/test_metric_save_and_audit_contracts.py`` fails if any recorded action is
+missing from this catalog. The frontend mirror
+``frontend/src/pages/settings/auditActionCatalog.fixture.json`` (pinned by
+``tests/test_prelaunch_plan_settings.py``) and ``auditSentences.ts`` must stay in
+sync with every action added here.
 
-A new action also needs a label: the frontend keeps a copy of this catalog
-(``frontend/src/pages/settings/auditActionCatalog.fixture.json``, held equal by
-``tests/test_prelaunch_plan_settings.py``) and fails until every code in it reads
-as a sentence in ``auditSentences.ts``.
-
-Two halves, because the Audit tab's query is always narrowed to one project:
-
-* ``PROJECT_GROUPS`` — actions recorded with ``project=`` / ``project_slug=``;
-* ``WORKSPACE_GROUPS`` — actions recorded with no project, whose subject belongs
-  to the workspace. A project-scoped query can never match them.
-
-The ``*.<verb>`` families are read off the typed literals the routers record
-them from, so a new verb joins the filter with the literal.
+``PROJECT_GROUPS`` lists actions recorded with a project. ``WORKSPACE_GROUPS``
+lists actions recorded without a project, which a project-scoped query never
+matches. ``*.<verb>`` families derive from their schema literals.
 """
 
 from typing import get_args
@@ -194,7 +184,7 @@ PROJECT_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "Docs",
         (
             # Organization notes are written through a project, so these carry
-            # that project too, whichever scope the note is in (F22).
+            # that project regardless of note scope.
             "doc.create",
             "doc.update",
             "doc.move",
@@ -202,8 +192,8 @@ PROJECT_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "doc.folder_delete",
             "doc.restore",
             "doc.import",
-            # F24: a note's or folder's sharing changed (before/after, no
-            # content), and an org owner/admin read a note hidden from them.
+            # Sharing changes (before/after, no content) and org owner/admin
+            # break-glass reads of hidden notes.
             "doc.share_update",
             "doc.break_glass_read",
             # A note's stored translations: an AI run asked for, a hand edit or
@@ -235,7 +225,7 @@ PROJECT_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "project.docs_languages",
             "chart_annotation.create",
             "chart_annotation.delete",
-            # F18: windows in which anomalies are expected and not alerted.
+            # Windows in which anomalies are expected and not alerted.
             "planned_event.create",
             "planned_event.update",
             "planned_event.delete",
@@ -255,26 +245,24 @@ WORKSPACE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "user.invite",
             "user.invite_revoke",
             "user.invite_accept",
-            # Written by ``PATCH /users/{id}`` before it filed
-            # ``org.member_role_update``; older entries carry it.
+            # Legacy action retained so older audit rows stay filterable.
             "user.role_update",
             "user.password_reset_link",
             "api_key.revoke",
             "settings.update",
-            # Written by the removed ``PUT /settings/ai``; older entries carry it.
+            # Legacy action retained so older audit rows stay filterable.
             "settings.ai_update",
             "project.delete",
         ),
     ),
     (
-        # F20 PR6. ``org.delete_complete`` is filed at platform scope (no
-        # organization: it is gone), so no organization's feed ever lists it.
+        # ``org.delete_complete`` is recorded at platform scope (no organization)
+        # so no organization feed lists it.
         "Organization",
         (
             "org.create",
             "org.update",
-            # Written by ``PATCH /orgs/{org}`` before it became ``org.update``
-            # (default project role); older entries carry it.
+            # Legacy action retained so older audit rows stay filterable.
             "org.rename",
             "org.delete_request",
             "org.delete_cancel",
@@ -290,9 +278,7 @@ WORKSPACE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
     (
-        # F20: reading the log out — the export (filed when it starts) and the
-        # audit webhook's settings (``org.audit_webhook.*``) — and how long it is
-        # kept (``org.audit_retention.update``, Enterprise).
+        # Audit exports, webhook settings, and Enterprise retention settings.
         "Audit log",
         (
             "org.audit_export",
@@ -345,9 +331,7 @@ WORKSPACE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
     (
-        # F20: an organization's OIDC single sign-on — its settings and domains
-        # (``org.sso.*``) and the sign-ins through it (``user.sso_*``), all
-        # filed in the organization.
+        # Organization OIDC SSO settings, domains, and sign-in events.
         "Single sign-on",
         (
             "org.sso.update",
@@ -364,12 +348,9 @@ WORKSPACE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
     (
-        # F20: SCIM 2.0 provisioning. The owner's token and mapping changes
-        # (``org.scim.token_*``, ``org.scim.config_update``) carry the owner;
-        # everything the identity provider does through a token carries no
-        # user and ``{"via": "scim", "token_prefix": ...}`` in the payload. A
-        # role the admin-group mapping changes is ``org.member_role_update``
-        # (under Organization) with ``"via": "scim_admin_group"``.
+        # SCIM 2.0 provisioning. Owner actions carry the owner; IdP actions
+        # carry no user and ``{"via": "scim", "token_prefix": ...}``. Admin-group
+        # role changes record ``org.member_role_update`` with ``"via": "scim_admin_group"``.
         "Provisioning (SCIM)",
         (
             "org.scim.token_create",
@@ -386,9 +367,9 @@ WORKSPACE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
     (
-        # F20 PR14: the platform console. Suspension and step-ins are filed in
-        # the TARGET organization, so its owners read them in their own feed;
-        # platform-admin grants have no organization (platform scope).
+        # Platform console. Suspension and step-ins record in the target
+        # organization so its owners see them; admin grants and licenses are
+        # platform-scoped (no organization).
         "Platform",
         (
             "org.suspend",

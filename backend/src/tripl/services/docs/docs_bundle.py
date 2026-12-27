@@ -1,28 +1,14 @@
-"""Docs catalog import and export: a folder of ``.md`` files (F22, GH #299).
+"""Docs catalog bundle and zip import/export for Markdown files.
 
-An export is the scope's notes, raw content and all, so a round trip is
-lossless — unknown frontmatter keys included, which is what lets an agent-skill
-folder (``SKILL.md`` plus ``references/*.md``) go in and come back out intact.
+Exports include raw content (preserving unknown frontmatter keys) for notes visible to the
+caller only. Imports skip non-``.md`` files, validate all paths, sizes, frontmatter, duplicates,
+and scope caps up front (aborting with 422 on error unless ``dry_run``). Zip uploads are checked
+before extraction for upload size, entry count, declared entry and total size, and compression
+ratio. Each read is bounded too, because an entry can lie about its declared size.
 
-Import is Markdown only. A non-``.md`` entry (scripts, images, assets) is never
-an error: it is reported in ``skipped`` and left out. Everything else is
-validated up front — paths, sizes, frontmatter, case-insensitive duplicates and
-the per-scope cap — and any error aborts the whole import (422) unless it is a
-dry run, which reports them. ``mirror`` also deletes the notes the bundle does
-not carry.
-
-Zip uploads are checked before anything is extracted: the upload size, the
-declared size of every entry, the total, and each entry's compression ratio.
-Reads are bounded as well, so an entry that lies about its size still cannot
-inflate past the limit.
-
-Visibility (F24) is not part of a bundle. An export carries only the notes the
-caller can see, and never writes a visibility into the frontmatter; an import
-never reads one (a ``visibility:`` key is just unknown frontmatter, kept
-verbatim), so an imported note gets the default — its folder's setting, else
-``level``. An import updates or (``mirror``) deletes only the notes the caller
-may edit; a note hidden from them is never touched, and a bundle path that
-collides with one is an error that names nothing but the path.
+Visibility is never exported or read from frontmatter: a new note follows its folder's
+setting, else ``level``. Imports only modify, and in ``mirror`` mode delete, notes the caller
+may edit. A collision with a hidden note is an error naming only the path.
 """
 
 from __future__ import annotations
@@ -244,12 +230,10 @@ def _validate(item: DocBundleFile, seen: dict[str, str]) -> tuple[str, ParsedDoc
 async def check_import_allowed(
     session: AsyncSession, slug: str, caller: DocCaller, scope: DocScope, mode: DocImportMode
 ) -> Project:
-    """The authorization half of an import, answered before any upload is read.
+    """Authorize an import before reading its payload and return the resolved project.
 
-    Resolves the path's project (its organization owns the organization notes)
-    and returns it. A mirror deletes the notes the bundle leaves out, so for
-    organization notes it takes the bulk-delete rule (org owner/admin, browser
-    session only).
+    ``mirror`` mode on organization notes enforces :func:`require_org_bulk_delete`
+    (org owner/admin browser session only) because it can delete notes.
     """
     project = await _resolve_project(session, slug)
     if mode == "mirror":

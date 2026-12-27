@@ -56,25 +56,22 @@ def disabled_email_config() -> EmailConfig:
 
 
 def email_can_send(email_config: EmailConfig) -> bool:
-    """Whether this instance can actually deliver mail.
+    """Whether ``email_config`` has both a relay host and a sender address.
 
-    Both the host and a From: address, not just the host: account mail goes out
-    under the relay's own sender, and every account-mail caller checks this
-    before it issues a token or queues a message (``services/accounts/account_mail.py``).
-    A relay with no sender must not count, or a reset token would be minted for
-    a message that cannot be sent while the UI promises a link is on its way.
+    Account mail goes out under the relay's own From: address. Password-reset and
+    verification callers check this before they issue a token, so none is minted for
+    mail that cannot leave. Invitations are created without mail too: there the check
+    only decides whether the link is also emailed.
     """
     return bool(email_config.smtp_host and email_config.smtp_from_address)
 
 
 def _guard_smtp_host(resolved: ResolvedSettings, config: EmailConfig) -> EmailConfig:
-    """Refuse an organization's private SMTP host (use time, every organization scope).
+    """Apply the private-host guard to an organization-supplied SMTP host.
 
-    Blocking (DNS): async callers run it in a thread. A refused host leaves the
-    organization without a relay rather than failing the caller: mail is off,
-    which every sender already handles. A host that passes is marked
-    ``smtp_host_guarded``, so the send checks it again and connects to the
-    address it vetted rather than letting smtplib resolve the name anew.
+    Blocking (DNS): call via ``asyncio.to_thread`` from async code. Refused
+    hosts clear ``smtp_host`` and ``smtp_password`` (mail off); allowed hosts
+    set ``smtp_host_guarded=True`` so SMTP connects to the vetted IP.
     """
     if "smtp_host" not in resolved.guarded_hosts or not config.smtp_host:
         return config
@@ -94,14 +91,12 @@ def _normalized_host(host: str) -> str:
 
 
 def relay_is_scope_owned(resolved: ResolvedSettings) -> bool:
-    """Whether the resolved relay belongs to the resolved scope (critique #16).
+    """Return whether the resolved SMTP relay belongs to the resolved scope.
 
-    The operator view always owns its relay. An organization scope owns it only
-    when it supplied its own SMTP host; an inherited relay is the operator's.
-    An organization that entered the operator's own host (compared
-    case-insensitively, ignoring a trailing dot) still sends through the
-    operator's relay, which may trust the app server by source IP, so that
-    relay is not the organization's either.
+    Operator scope always owns its relay. An organization owns it only when it
+    supplies its own ``smtp_host`` and that host is not the operator's (case and a
+    trailing dot are ignored). The operator's relay may trust the app server by
+    source IP, so an organization that types that host must not choose the From:.
     """
     if resolved.org_scope is None:
         return True
@@ -118,5 +113,8 @@ def _email_config_of(resolved: ResolvedSettings) -> EmailConfig:
 
 
 def email_config_for(resolved: ResolvedSettings) -> EmailConfig:
-    """The email config of a resolution, with the hosted SMTP-host guard applied."""
+    """The email config of a resolution, with an organization's own SMTP host guarded.
+
+    The private-host guard applies in every deployment mode, self-hosted included.
+    """
     return _guard_smtp_host(resolved, _email_config_of(resolved))

@@ -1,23 +1,13 @@
-"""Anonymous usage telemetry: one small ping a day.
+"""Anonymous daily usage telemetry ping (``send-telemetry`` scheduled task).
 
-On by default in Community, off by default in Enterprise; ``TELEMETRY_ENABLED``
-says otherwise, and ``DO_NOT_TRACK`` turns it off whatever that says. The API
-logs at startup that it is on, and how to turn it off. While it is on, the
-``send-telemetry`` scheduled task POSTs one JSON document a day to
-``TELEMETRY_ENDPOINT``. What it holds is everything there is
-(``website/docs/run/telemetry.md`` lists it, and **Settings → Platform →
-Runtime** shows the last one sent):
-
-* a random instance id, made the first time and kept in ``app_settings``;
-* the version, edition and deployment mode;
-* which warehouse engines the instance's data sources use;
-* bucketed counts — projects, event types, accounts, scans in the last day —
-  never the exact number;
-* how many days ago the instance first made its id.
-
-Never names, slugs, emails, hosts, queries or warehouse data. A public demo
-sends nothing. The request has a short timeout, follows no redirect, and a
-failure is logged and forgotten: telemetry never gets in the way.
+On by default in Community, off by default in Enterprise; controlled by
+``TELEMETRY_ENABLED`` and overridden off by ``DO_NOT_TRACK`` or public-demo
+mode. POSTs one JSON document a day to ``TELEMETRY_ENDPOINT`` containing only a
+random ``instance_id``, version/edition/mode, distinct warehouse engine names,
+bucketed counts, and days since install (never names, slugs, emails, hosts,
+queries, or data). Listed in ``website/docs/run/telemetry.md`` and Platform
+Runtime settings. Requests use a short timeout, refuse redirects, and ignore
+failures.
 """
 
 from __future__ import annotations

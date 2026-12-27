@@ -1,17 +1,10 @@
-"""Recording a read-only step-in's natural expiry (F20 PR14).
+"""Lazy recording of expired read-only platform step-ins.
 
-A step-in ends in one of three ways: its admin ends it (``end_step_in``), a
-second step-in to the same organization supersedes it (``start_step_in``), or
-it runs out. The first two write ``platform.step_in_end`` as they happen; the
-third has no moment of its own, so it is recorded lazily — the first time org
-resolution or a step-in listing sees an expired step-in that was never ended,
-it sets ``ended_at`` (to ``expires_at``, when it actually stopped counting) and
-files ``platform.step_in_end`` with ``{"expired": true}`` in the target
-organization.
-
-Idempotent: each row is closed by a compare-and-set on ``ended_at IS NULL``,
-and only the request whose update matched files the audit row, so two
-concurrent requests cannot record one expiry twice.
+Explicit ends and superseding step-ins record ``platform.step_in_end`` directly.
+Natural expiries are closed on first observation by org resolution or step-in
+listing, setting ``ended_at = expires_at`` and auditing ``{"expired": true}`` in
+the target organization. Uses a compare-and-set on ``ended_at IS NULL`` so
+concurrent requests record each expiry at most once.
 """
 
 from __future__ import annotations
@@ -31,12 +24,10 @@ from tripl.services.audit import audit_service
 async def close_expired_step_ins(
     session: AsyncSession, user: User, *, org_id: uuid.UUID | None = None
 ) -> int:
-    """Close and audit ``user``'s expired, un-ended step-ins; how many. Commits if any.
+    """Close and audit ``user``'s expired, un-ended step-ins; return count closed.
 
-    ``org_id`` narrows it to one organization (org resolution). Call it before
-    loading any :class:`PlatformStepIn` into the session: the update does not
-    synchronize loaded instances. Commits only when it closed something, so a
-    request that sees nothing expired keeps its transaction untouched.
+    Call before loading :class:`PlatformStepIn` rows because the bulk update
+    uses ``synchronize_session=False``. Commits only if at least one row closed.
     """
     now = datetime.now(UTC)
     statement = (

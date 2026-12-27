@@ -1,21 +1,13 @@
-"""The write permissions inside a project, and which one each project route needs.
+"""Fine-grained write permissions inside a project and route-template mapping.
 
-A project editor may write everything in the project; an extension may take
-single permissions away from one (``Extension.project_permission_check``), never
-add one. This module names those permissions and maps every editor-gated
-``/projects/{slug}/...`` route to exactly one of them, so the write gate
-(``api.deps.require_project_mutation_access``) can ask.
+Project editors hold all permissions by default; ``Extension.project_permission_check``
+may only revoke individual permissions, never grant new ones. Org owners and
+admins bypass permission checks; viewers are refused before this runs.
 
-The vocabulary is small on purpose, one entry per area an organization would
-want to hand out separately. Owners and admins of the project's organization
-hold every permission and are never asked about; viewers hold none and are
-refused before.
-
-The mapping reads the route's path template (``/branches/{branch_id}/merge``),
-not the request path, and falls back to :data:`SETTINGS_MANAGE`, the widest
-permission, for a route nothing below names: a new route is held to the
-strictest check until someone classifies it. ``tests/test_project_permissions``
-walks the live routes and fails on such a fallback.
+Matches route path templates, not concrete URLs. Classify every new route: the
+fallback, :data:`SETTINGS_MANAGE`, does not fail closed. An editor denied only
+``plan.edit`` could still write through an unclassified plan route.
+``tests/test_project_access_hooks.py`` fails on an unclassified editor-gated write route.
 """
 
 from __future__ import annotations

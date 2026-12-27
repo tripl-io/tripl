@@ -47,14 +47,11 @@ _ENV_BEFORE_STARTUP_APPLY: dict[str, Any] = {}
 
 
 def env_service_values() -> dict[str, Any]:
-    """Every editable service setting from env/default settings only.
+    """Return every reported service setting from environment and defaults only.
 
-    "env only" is not the same as "whatever ``settings`` holds right now". For a
-    STARTUP_APPLIED_FIELDS field whose override was applied at boot, the singleton
-    permanently carries the OVERRIDE's value, so once that override is cleared
-    the singleton is no longer a witness for anything the environment delivered —
-    it would report the deleted value and ``_setting_source`` would badge it
-    "Env", crediting a variable that may not exist.
+    Restores :data:`_ENV_BEFORE_STARTUP_APPLY` for startup-applied fields so
+    clearing an override reflects the pre-override environment value instead of
+    the value pinned onto ``settings`` at boot.
     """
     values: dict[str, Any] = {
         field: getattr(settings, field)
@@ -66,8 +63,7 @@ def env_service_values() -> dict[str, Any]:
         smtp_security=settings.resolved_smtp_security(),
         ai_api_key=settings.resolved_ai_api_key(),
         search_embedding_api_key=settings.resolved_search_embedding_api_key(),
-        # Organization-only (F20 PR11): the operator's GCS credentials are
-        # GCS_PHOTO_CREDENTIALS_PATH or the server's ambient identity.
+        # Org-only: operator GCS uses ``GCS_PHOTO_CREDENTIALS_PATH`` or ambient identity.
         gcs_photo_credentials_json="",
     )
     # Last, and unconditionally: a startup-applied override is still an override,
@@ -100,11 +96,10 @@ def build_service_values(overrides: dict[str, Any]) -> dict[str, Any]:
 
 
 def _operator_setting(key: str) -> Select[AppSetting]:
-    """The OPERATOR-scope row for ``key`` — the only scope anything reads today.
+    """Select the operator-scope ``AppSetting`` row (``organization_id IS NULL``).
 
-    ``app_settings`` is unique per scope, not per key (F20): an organization may
-    hold its own row under the same key. Every lookup therefore names the scope,
-    so an organization's override can never be picked up as the instance's.
+    ``app_settings`` is unique per ``(organization_id, key)``, so filtering
+    explicitly prevents reading an organization override as an operator setting.
     """
     return select(AppSetting).where(AppSetting.key == key, AppSetting.organization_id.is_(None))
 
@@ -128,17 +123,17 @@ def get_service_overrides_sync(session: Session) -> dict[str, Any]:
     return {**legacy_ai, **service}
 
 
-# ── organization scope (F20 PR9) ────────────────────────────────────────────
+# ── organization scope ──────────────────────────────────────────────────────
 
 
 def settings_scope_for(org_id: uuid.UUID | None) -> uuid.UUID | None:
-    """The ``app_settings`` scope an organization's values live in; ``None`` = operator.
+    """Return the ``app_settings`` scope for ``org_id`` (``None`` means operator).
 
-    On a single-team instance the default organization IS the operator scope
-    (critique #17): its admins editing SMTP there must still change the relay
-    that password-reset mail goes through, and nothing about a single-team
-    instance changes when organizations arrive. Every other organization — and
-    the default one on a multi-tenant instance — has its own scope.
+    In single-team mode the default organization is the operator scope, so an SMTP
+    change made there also changes the relay that password-reset mail uses. This
+    grants no extra permission: ``org_settings_service.require_operator_credential_writer``
+    still requires a platform admin for shared credentials and photo limits.
+    Every other organization, and every one in multi-tenant mode, has its own scope.
     """
     if org_id is None:
         return None
@@ -183,12 +178,10 @@ def _org_values(org_overrides: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _reject_startup_breaking_overrides(overrides: dict[str, Any]) -> None:
-    """Refuse a security override that would stop the next boot.
+    """Raise 422 if saved startup-applied overrides would prevent production boot.
 
-    ``apply_startup_service_overrides`` now ignores such a value rather than
-    letting it brick the instance, but silently dropping what the operator just
-    saved is its own kind of lie. Rejecting at save time is the honest half:
-    they find out while they are still looking at the form.
+    Catches misconfigurations at save time rather than letting startup silently
+    ignore them on the next restart. Ignores pre-existing deployment problems.
     """
     try:
         candidate = Settings.model_validate(
@@ -259,14 +252,11 @@ _ORG_SECRET_ORIGINS: tuple[tuple[str, Callable[[Mapping[str, Any]], object], str
 def apply_org_override_changes(
     overrides: Mapping[str, Any], changes: Mapping[str, Any]
 ) -> dict[str, Any]:
-    """An organization's stored overrides after ``changes`` (a new dict).
+    """Return a new org-overrides dict with ``changes`` applied to ``ORG_FIELDS``.
 
-    ``None`` clears a field, an empty secret clears it too, anything else is
-    stored (secrets encrypted). Keys outside :data:`ORG_FIELDS` are ignored.
-
-    422 when the change would send a stored secret to another origin and the
-    request does not carry that secret again. An inherited secret needs no
-    check: the credential groups never give it to an organization's endpoint.
+    ``None`` or an empty secret clears a field; secrets are stored encrypted. Raises
+    422 if a stored secret would move to a new origin without being sent again. An
+    inherited one needs no check: an organization's endpoint never receives it.
     """
     result = dict(overrides)
     for key, value in changes.items():

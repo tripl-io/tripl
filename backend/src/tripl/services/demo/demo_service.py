@@ -66,23 +66,18 @@ MAX_DEMOS_PER_CREATOR = 3
 # slug forever. Keep it long enough to investigate a report, then reclaim it.
 FAILED_SHELL_RETENTION_DAYS = 7
 
-# A shell still `seeding` this long after its last stage began was abandoned
-# mid-provision (the worker process died between the phase-1 commit and either
-# promotion or the failure marker). Measured from ``updated_at``, which every
-# stage the seed enters bumps, so a build that waited in a queue and then ran
-# is judged by its progress, not its age. Comfortably above any one stage and
-# the 5 min client bound, so an actively-seeding shell never falls inside it.
+# A ``seeding`` shell untouched for this long counts as abandoned (its worker
+# died) and is swept. Measured from ``updated_at``, which each stage bumps when it
+# starts, so a shell still waiting in the queue is judged by its wait. Keep it
+# well above the longest stage, or a live build is deleted.
 STALLED_SEEDING_HOURS = 1
 
 
 def _demo_project_name(taken: Collection[str]) -> str:
-    """Distinguishable name per demo, so N demos are not N identical cards.
+    """Pick the lowest unused demo name for this creator.
 
-    The first demo keeps the plain product name; later ones are numbered.
-    The number is the lowest one not already used by the
-    creator's live demos, NOT their count: after deleting ``Demo Project`` from
-    a pair, a count of one would mint a second ``Demo Project 2`` next to the
-    survivor. Reusing the freed low number is deliberate.
+    Reuses the lowest freed number rather than counting live demos, so deleting
+    ``Demo Project`` from a pair does not produce a duplicate ``Demo Project 2``.
     """
     if "Demo Project" not in taken:
         return "Demo Project"
@@ -103,16 +98,11 @@ def _new_demo_project(
     organization_id: uuid.UUID,
     name: str = "Demo Project",
 ) -> Project:
-    """The demo's Project row, shared by create and reset so they cannot drift.
+    """Build a ``seeding`` demo ``Project`` row (shared by create and reset).
 
-    ``organization_id`` is explicit (F20 PR5): the column has no default, and a
-    demo must land in the organization it was created or reset in.
-
-    The shell carries the recipe its creator meant to build, so an in-flight
-    shell is told apart by build (an extension's pool counts seeding shells of
-    its own recipe toward its size). It is only an intent: the worker that
-    seeds the shell restamps the recipe it actually ran when it promotes the
-    demo (:func:`tripl.worker.demo.provision._seed_and_promote`).
+    ``organization_id`` is explicit because the column has no default.
+    ``demo_recipe_version`` records intended version for pool sizing; the worker
+    restamps the actual version on promotion.
     """
     return Project(
         name=name,
@@ -137,17 +127,11 @@ async def create_demo_project(
     created_by: uuid.UUID | None = None,
     slug: str | None = None,
 ) -> ProjectResponse:
-    """Start provisioning a demo project; the worker seeds it.
+    """Commit a hidden ``seeding`` demo shell and enqueue worker provisioning.
 
-    Phase 1, here: commit a hidden ``seeding`` project shell (the provisioning
-    marker) with its creator's membership, then hand the seed to the
-    worker. The response is that shell, ``generation_status="seeding"``; the
-    client polls the project until it reads ``ready`` or ``failed``.
-
-    Seeding runs tripl's scan and a 23-day metrics replay, a minute or two of
-    worker time; on the worker a burst of sign-ups is a queue, not a stalled
-    API. Phase 2 — :func:`tripl.worker.demo.provision.finish_demo_provision` —
-    leaves no partial demo behind on a failure or a cancel.
+    Returns the shell immediately (``generation_status="seeding"``) for client
+    polling. Claims a pre-seeded demo from an extension pool if available; else
+    enqueues :func:`tripl.worker.demo.provision.finish_demo_provision`.
     """
     explicit_slug = slug is not None
     if slug is None:
@@ -321,23 +305,15 @@ DEMO_CANCEL_FINISHED_WINDOW = timedelta(minutes=10)
 async def request_demo_cancel(
     session: AsyncSession, *, created_by: uuid.UUID | None = None
 ) -> DemoCancelResponse:
-    """Ask this user's in-flight demo create to abandon itself.
+    """Flag this user's newest in-flight demo creation to abandon itself.
 
-    Runs in its own request while the worker seeds: it flags the
-    already-committed shell, which the seed checks before promoting. The create
-    may be aborted before its slug reaches the client, so the target is the
-    newest seeding shell of this user that a reset did not leave behind and
-    that is not cancelled already (it stays ``seeding`` until its next check).
-    Returns ``cancelled=False`` when there is none to flag.
-
-    ``state`` then says why: ``finished`` when a demo this user created became
-    ready within :data:`DEMO_CANCEL_FINISHED_WINDOW`, so the UI can promise it
-    is in the list, and ``none`` otherwise.
+    Targets only the bound org's non-reset ``seeding`` shells not already
+    cancelled. If none is in flight, returns ``state="finished"`` when a demo
+    became ready within :data:`DEMO_CANCEL_FINISHED_WINDOW`, else ``"none"``.
     """
     if created_by is None:
         return DemoCancelResponse(cancelled=False, slug=None, state="none")
-    # Only the bound organization's demos (F20 PR5): a user in two organizations
-    # cancelling under B must neither abort nor be handed back a demo in A.
+    # Scope to the bound organization so cancelling in org B cannot touch org A.
     organization_id = require_org_id()
 
     created = (
@@ -397,19 +373,11 @@ async def request_demo_cancel(
 async def _live_demo_names(
     session: AsyncSession, created_by: uuid.UUID | None, organization_id: uuid.UUID
 ) -> list[str]:
-    """Names of the demos this creator currently holds against their cap in one organization.
+    """Return names of live demos counting toward this creator's cap in one org.
 
-    The cap is counted per organization (F20 PR5): a user who belongs to two
-    organizations holds up to ``MAX_DEMOS_PER_CREATOR`` demos in each, and the
-    demos of one organization never block or number the other's.
-
-    One row per demo, so ``len`` is the cap count and the names feed
-    :func:`_demo_project_name`.
-
-    Failed shells are residue, not demos. A shell abandoned mid-seed (the process
-    died between the phase-1 commit and either promotion or the failure marker)
-    is residue too — counting it would let a crash permanently consume a slot the
-    user cannot see, let alone free.
+    The cap is per organization. Excludes ``failed`` shells and ``seeding``
+    shells stalled past :data:`STALLED_SEEDING_HOURS` so worker crashes do not
+    permanently consume invisible slots.
     """
     if created_by is None:
         return []
@@ -428,13 +396,11 @@ async def _live_demo_names(
 
 
 async def _sweep_failed_demo_shells(session: AsyncSession) -> int:
-    """Delete provisioning shells that will never become a workspace.
+    """Delete expired ``failed`` shells and stalled ``seeding`` shells.
 
-    Two kinds: ``failed`` shells past the retention window, and ``seeding`` shells
-    long past any plausible in-flight provision (~11 s of work, 90 s client
-    bound). The stall horizon is hours, so an actively-seeding shell is never in
-    range. Committed separately from the create that triggered it, so a later
-    seed failure can never resurrect the rows this reclaimed.
+    Commits separately from the calling create so a later seed failure cannot
+    resurrect swept shells. A shell queued longer than ``STALLED_SEEDING_HOURS``
+    is swept too.
     """
     failed_cutoff = datetime.now(tz=UTC) - timedelta(days=FAILED_SHELL_RETENTION_DAYS)
     stall_cutoff = datetime.now(tz=UTC) - timedelta(hours=STALLED_SEEDING_HOURS)
@@ -484,24 +450,17 @@ async def reset_demo_project(
     created_by: uuid.UUID | None = None,
     actor: User | None = None,
 ) -> ProjectResponse:
-    """Replace a demo with a fresh one under the same slug; the worker seeds it.
+    """Replace a demo with a fresh ``seeding`` shell under the same slug.
 
-    The old demo's rows (and its audit trail) are dropped and a ``seeding``
-    shell takes its place in one transaction, with the same name, creator and
-    memberships; then the seed is handed to the worker exactly as a create
-    does, and the shell is returned (``generation_status="seeding"``). The
-    client waits on it as on a create. A seed that fails leaves a ``failed``
-    shell, as a failed create does.
-
-    ``actor`` files the ``project.reset`` row against the replacement in the
-    same commit, so the seed — which may run before this returns — knows it is
-    a reset and files no ``project.create`` of its own.
+    Drops old rows and audit history in one transaction while preserving name,
+    creator, and memberships, then enqueues worker seeding. Records
+    ``project.reset`` in the same commit so the worker skips ``project.create``.
     """
     project = await project_lookup.resolve_project(session, slug)
     if not project.is_demo:
         raise HTTPException(status_code=400, detail="Only demo projects can be reset")
     creator = project.created_by_user_id or created_by
-    # The purged row's id keys its cache entries (F20 PR3).
+    # The purged row's ID keys its cache entries.
     old_project_id = project.id
     # A new id, unlike a rebuilt shell's: it is how the history fill of the demo
     # being replaced finds out that it was reset.
@@ -556,37 +515,12 @@ async def reset_demo_project(
 async def _purge_audit_trail(
     session: AsyncSession, project: Project, *, keep: Collection[str] = ()
 ) -> None:
-    """Drop the audit rows belonging to the demo a reset is about to replace.
+    """Delete the audit rows of a demo being replaced, swept or cancelled. No commit.
 
-    Deliberately HERE and not in ``project_service.purge_project_rows``: for a
-    real project the trail is meant to OUTLIVE the delete. ``audit_log.project_id``
-    is ``ON DELETE SET NULL`` and ``project_slug`` is denormalized precisely so an
-    entry stays readable once its project is gone — "who deleted what" is the
-    thing an audit log exists to keep.
-
-    A demo reset is the one delete that RE-USES the slug, so those surviving rows
-    do not stay readable — they pile up behind the replacement's name. Two resets
-    and three generations of one project's authoring sit in the log, two of them
-    describing a project that no longer exists. The rows are not being preserved,
-    they are being orphaned in place.
-
-    Note what this does NOT rely on: ``list_entries`` resolves a slug to a project
-    and filters on its id now, so the project tab would hide the
-    old rows either way. Hiding is not the same as not having — the workspace-wide
-    view shows every row on the instance, and that is where three
-    generations of a demo would otherwise be on display.
-
-    The demo's own ``data_source.create`` row goes too, and it needs finding by a
-    second rule: it deliberately carries no project (its real route records the
-    action instance-wide), so an id-scoped delete cannot see it.
-    Left behind it would outlive the warehouse it names — ``purge_project_rows``
-    drops that DataSource in this same transaction and writes no ``delete``
-    counterpart — so every reset would add another creation of a warehouse that
-    no longer exists. Only sources this project OWNS are matched, so a
-    workspace-global source a reader connected themselves keeps its trail.
-
-    Runs INSIDE the reset transaction, before the purge, so a seeding failure
-    rolls the whole thing back and the old demo returns with its trail intact.
+    Call it before ``purge_project_rows``, which deletes the demo's own data sources:
+    their audit rows carry no project id and are found through those sources.
+    Workspace-wide sources keep their trail. It is not part of ``purge_project_rows``
+    because a real project's trail must outlive its deletion.
     """
     owned_sources = (
         (await session.execute(select(DataSource.id).where(DataSource.project_id == project.id)))
@@ -606,12 +540,10 @@ async def _purge_audit_trail(
 
 
 def _db_failure_detail(exc: Exception) -> str:
-    """Server-only diagnostics for a seed failure: the failing DB statement and,
-    when present, the violated constraint.
+    """Format server-only diagnostics: the driver error, else the exception text.
 
-    SQLAlchemy wraps the driver error on ``.orig``; asyncpg exposes the offending
-    constraint via ``.orig.diag.constraint_name``. Falls back to the exception's
-    own text for non-DB failures. Logged only — never returned to a client.
+    The constraint name is added only when the driver exposes ``.orig.diag``
+    (psycopg); asyncpg errors do not. Logged only; never return to clients.
     """
     orig = getattr(exc, "orig", None)
     if orig is None:

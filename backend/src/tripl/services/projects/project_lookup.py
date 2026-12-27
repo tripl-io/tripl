@@ -1,16 +1,10 @@
-"""The one place a project slug becomes a project (F20 PR2, GH #273).
+"""Organization-scoped project slug resolution.
 
-A slug names a project only inside an organization, so every lookup here is
-filtered by the organization bound for this request
-(:func:`tripl.context.require_org_id`), and raises
-:class:`~tripl.context.OrgContextMissing` when none is bound —
-never a silent default. Code elsewhere must not compare ``Project.slug`` itself;
-``tests/test_project_slug_guard.py`` enforces that. Inside a single query that
-joins ``Project``, filter with :func:`project_slug_clause`.
-
-This module imports models and the org context only, so any service (the
-model-only :mod:`tripl.services.projects.project_access` included) can import it at
-module level.
+Every slug lookup filters by :func:`tripl.context.require_org_id` and raises
+:class:`~tripl.context.OrgContextMissing` when unbound. Do not compare
+``Project.slug`` directly elsewhere (enforced by
+``tests/test_project_slug_guard.py``); use :func:`project_slug_clause` in joins.
+Imports models and org context only so any service can import it safely.
 """
 
 from __future__ import annotations
@@ -29,12 +23,11 @@ PROJECT_NOT_FOUND = "Project not found"
 
 
 def owning_org_id() -> uuid.UUID:
-    """The bound organization, else the default one: for reads and the audit log.
+    """Return the bound organization ID, or ``DEFAULT_ORG_ID`` for reads and audit.
 
-    Not for creating projects, data sources, API keys or invitations: since F20
-    PR5 those columns have no default and their create paths call
-    :func:`~tripl.context.require_org_id`, so a write with no
-    organization bound fails instead of landing in the default organization.
+    Do not use for creating tenant-owned rows (projects, data sources, API keys,
+    invitations): those columns have no default and must call
+    :func:`~tripl.context.require_org_id` so unbound writes fail closed.
     """
     return current_org_id() or DEFAULT_ORG_ID
 
@@ -46,12 +39,10 @@ async def project_slug_taken(
     *,
     exclude_project_id: uuid.UUID | None = None,
 ) -> bool:
-    """Whether ``slug`` already names a project of ``organization_id``.
+    """Return whether ``slug`` is already used by a project in ``organization_id``.
 
-    The availability check behind create and rename (a 409 before the write).
-    Per organization since F20 PR5, like ``uq_projects_organization_slug``: the
-    same slug in another organization is no conflict. ``exclude_project_id``
-    leaves the renamed project itself out.
+    Matches ``uq_projects_organization_slug`` (unique per organization). Pass
+    ``exclude_project_id`` when renaming an existing project.
     """
     statement = select(Project.id).where(
         Project.organization_id == organization_id, Project.slug == slug

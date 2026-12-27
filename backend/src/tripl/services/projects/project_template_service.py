@@ -1,24 +1,14 @@
-"""Seed a new project's starter plan from a built-in template (F21, GH #274).
+"""Seed a new project's starter tracking plan onto a draft branch from a template.
 
-The template's plan lands on a reviewable DRAFT branch; the project's main
-branch stays empty until someone merges it through the ordinary review flow.
+``apply_template`` flushes without committing inside ``create_project``'s single
+transaction so failures roll back the entire project. It builds the draft branch
+directly instead of calling ``plan_branch_service.create_branch`` (which commits
+and opens fresh sessions that cannot see an uncommitted project).
 
-``apply_template`` never commits. It runs inside ``project_service.create_project``'s
-single transaction, so a failure anywhere in the seed rolls back the whole
-project and nothing half-made is left behind. That is also why it does not call
-``plan_branch_service.create_branch``: that service commits the request session
-and retries in fresh REPEATABLE READ sessions, which a project that does not
-exist yet (uncommitted) cannot survive. The non-committing branch shape here is
-the one ``worker/demo/builders/branches.py`` uses. No race exists: main is
-empty and the project is invisible to every other transaction until the commit,
-so the base snapshot is empty and every seeded row reads as "added" in the
-branch diff.
-
-Deliberately NOT created: metric definitions, fact tables, data sources, scan
-configs, alert destinations and alert rules. A metric needs a data source or a
-scan to count anything (and ``MetricDefinition`` has no branch, so it could not
-be reviewed), and an alert rule needs a destination the workspace configures
-itself. Templates carry those as suggestions, listed in the branch description.
+Main stays empty until merged. Data sources, scans, fact tables, metrics and
+alerts are not created because they need workspace configuration. A metric also
+has no branch, so a seeded one would be live at once and skip the review. The
+branch description lists only metrics and alert rules as suggestions.
 """
 
 from __future__ import annotations
@@ -209,7 +199,7 @@ async def _add_event_types(
     branch_id: uuid.UUID,
     template: ProjectTemplate,
 ) -> tuple[dict[str, uuid.UUID], dict[tuple[str, str], uuid.UUID]]:
-    """Types and fields; returns ``type -> id`` and ``(type, field) -> id``."""
+    """Create event types and fields; return type-name and ``(type, field)`` ID maps."""
     type_rows: list[tuple[str, EventType]] = []
     for order, spec in enumerate(template.event_types):
         row = EventType(

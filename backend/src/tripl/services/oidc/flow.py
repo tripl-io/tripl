@@ -84,11 +84,10 @@ def authorization_url(endpoint: str, params: Mapping[str, str]) -> str:
 
 
 async def unusable_password_hash() -> str:
-    """A real scrypt hash of a secret nobody knows.
+    """Return a real scrypt hash of a random secret nobody knows.
 
-    The account signs in through its provider (a password reset can still give
-    it a password). A real hash, not a marker: ``/auth/login`` then spends the
-    same scrypt time on it as on any account or an unknown address, so the
-    response time does not tell provider-only accounts apart.
+    A real hash is used instead of a sentinel so ``/auth/login`` spends the same
+    scrypt time on provider-only accounts as on password accounts or unknown
+    addresses, preventing timing enumeration.
     """
     return await asyncio.to_thread(hash_password, secrets.token_urlsafe(_TOKEN_BYTES))

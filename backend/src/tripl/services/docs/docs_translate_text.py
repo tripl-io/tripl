@@ -1,19 +1,12 @@
-"""The text half of docs translations: what is sent to the model and what is kept.
+"""Pure text-translation helpers for docs catalog notes (no database access).
 
-Pure functions, no database: :func:`translate_content` takes a note's stored
-content and a ``complete(system, user) -> str | None`` callable and returns the
-translated content, or raises :class:`TranslationError` with a message safe to
-show.
-
-What must survive a translation byte for byte is taken out before the model
-sees the text and put back after: fenced code blocks, inline code, ``[[…]]``
-links, Markdown link targets, URLs and HTML. Each becomes a placeholder
-(``⟦T0⟧``); a reply that drops or repeats one is refused, so a translation can
-never break a link or change a query. The frontmatter keeps its keys; only
-``title`` and ``description`` are translated.
-
-A long note goes in chunks of whole paragraphs, so the reply fits the model's
-output limit.
+:func:`translate_content` sends the prose in chunks of whole paragraphs up to
+``CHUNK_CHARS``, so that the reply fits the model's output limit. A longer paragraph is
+cut inside. In the frontmatter only ``title`` and ``description`` are translated. When
+either is, the whole YAML block is written again: other keys keep their values, but its
+comments and quoting are lost. Fenced code, inline code, ``[[…]]`` links, Markdown link
+targets, URLs, and HTML are replaced with ``⟦Tn⟧`` placeholders before calling the model.
+Replies that drop or duplicate any placeholder raise :class:`TranslationError`.
 """
 
 from __future__ import annotations
@@ -64,7 +57,7 @@ class TranslationError(Exception):
 
 
 def normalize_lang(raw: str) -> str | None:
-    """``raw`` as a stored tag when it already is one (``pt_BR`` -> ``pt-br``), else None."""
+    """Normalize a BCP 47 tag (such as ``pt_BR`` to ``pt-br``), or return None."""
     tag = raw.strip().replace("_", "-").lower()
     if len(tag) > MAX_LANG_CHARS or not _LANG_TAG.fullmatch(tag):
         return None

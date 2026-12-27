@@ -36,9 +36,8 @@ class ResolvedSettings:
     #: Guarded host fields whose value an ORGANIZATION supplied (every organization
     #: scope, any deployment mode); checked against private addresses at use time.
     guarded_hosts: frozenset[str]
-    #: The operator's effective SMTP host (operator override -> env), kept on an
-    #: organization view so an org that types the operator's own host is not
-    #: mistaken for one with its own relay (critique #16).
+    #: Operator effective SMTP host (override over env), retained on org views
+    #: so an org typing the operator host is not treated as owning that relay.
     operator_smtp_host: str = ""
 
 
@@ -48,10 +47,10 @@ def resolve_settings(
     *,
     org_scope: uuid.UUID | None = None,
 ) -> ResolvedSettings:
-    """Pure resolution: operator view when ``org_overrides`` is ``None``, else the org's.
+    """Resolve effective settings for operator scope (``org_overrides=None``) or an org.
 
-    The organization view applies org override -> operator override -> env with
-    the rules of :mod:`tripl.services.orgs.org_settings_merge`.
+    Org views merge org overrides, operator overrides, and env via
+    :mod:`tripl.services.orgs.org_settings_merge`.
     """
     base = build_service_values(operator_overrides)
     base_sources: dict[str, SettingSource] = {
@@ -86,9 +85,8 @@ def resolve_settings(
         sources=sources,
         org_scope=org_scope,
         overridden_fields=tuple(sorted(k for k in org_overrides if k in ORG_FIELDS)),
-        # Every organization scope (F20 PR9): on a self-hosted instance the
-        # operator's own team is the default organization, which resolves as
-        # the operator view above and is never guarded.
+        # Every non-operator org scope is guarded; self-hosted default org uses
+        # the operator branch above and is never guarded.
         guarded_hosts=merged.org_hosts,
         operator_smtp_host=str(base.get("smtp_host") or ""),
     )
@@ -102,13 +100,9 @@ def _group_default(field: str) -> Any:
 _NO_DEFAULT = object()
 
 
-# Fields whose REPORTED value is derived from more than one ``Settings`` field,
-# so the field's own class default is not what an untouched instance shows.
-# ``smtp_security`` defaults to "" meaning "ask the deprecated smtp_use_tls",
-# and what reaches the operator is the answer, never the empty string — so
-# comparing against "" would badge a fresh instance "Env" and credit a delivery
-# that never happened. Derived from the sibling's CLASS default rather than
-# written out, so the two cannot drift apart.
+# Fields whose reported default is derived rather than a direct class default.
+# ``smtp_security`` defaults to "" and falls back to ``smtp_use_tls``; derive
+# from ``smtp_use_tls``'s class default so fresh instances report "default".
 _DERIVED_DEFAULTS: dict[str, Any] = {
     "smtp_security": (
         SMTP_SECURITY_STARTTLS
@@ -133,21 +127,11 @@ def _code_default(field: str) -> Any:
 
 
 def _setting_source(field: str, value: Any, overrides: dict[str, Any]) -> SettingSource:
-    """Where the value in front of the operator actually came from.
+    """Return whether ``value`` came from ``override``, ``default``, or ``env``.
 
-    Note the honest limit of comparing against the built-in default: an operator
-    who sets an environment variable to EXACTLY that default is reported as
-    "default", because from here the two are indistinguishable. That is the safe
-    direction — this never claims a delivery that did not happen, it only
-    declines to credit a redundant variable — and the UI's badge says so in as
-    many words rather than implying "default" proves nothing arrived.
-
-    A normalising validator can fold a delivered value onto the default the same
-    way (``LOG_LEVEL=info`` -> ``"INFO"``), with the same consequence.
-
-    ``override`` is checked first on purpose: an override whose value happens to
-    equal the default still reads "Override", because a row exists and Reset
-    will clear it.
+    Checks ``overrides`` first so an override equal to the default still reports
+    ``override``. An env var set to (or normalized to) the built-in default
+    reports ``default`` because it is indistinguishable from unset.
     """
     if field in overrides:
         return "override"

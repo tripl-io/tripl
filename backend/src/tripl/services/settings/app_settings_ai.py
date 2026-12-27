@@ -22,8 +22,8 @@ if TYPE_CHECKING:
 class AiConfig:
     """Effective AI configuration used by LLM and embedding callers.
 
-    API keys are already resolved (field-specific override -> field-specific
-    env -> ``OPENAI_API_KEY`` env fallback) and decrypted.
+    API keys are already decrypted and resolved from field override, field env,
+    or ``OPENAI_API_KEY`` env fallback.
     """
 
     ai_enabled: bool
@@ -39,8 +39,8 @@ class AiConfig:
     search_embedding_provider: str
     search_embedding_model: str
     search_embedding_api_key: str
-    #: Where the OpenAI-compatible embeddings endpoint lives: the operator's
-    #: ``SEARCH_EMBEDDING_BASE_URL``, or an organization's own (F20 PR10).
+    #: OpenAI-compatible embeddings endpoint: operator ``SEARCH_EMBEDDING_BASE_URL``
+    #: or an organization's own override.
     search_embedding_base_url: str
     # True when ``ai_base_url`` came from an ORGANIZATION (any deployment mode):
     # ``llm_service`` then re-checks the host right before the request
@@ -99,10 +99,10 @@ def _without_credentials(config: AiConfig) -> AiConfig:
 
 
 def disabled_ai_config() -> AiConfig:
-    """What an organization gets when its settings cannot be read: no AI at all.
+    """Fail-closed AI config returned when an organization's settings cannot be read.
 
-    Built from the env values with every credential removed, so nothing in it
-    can reach the operator's provider (critique #19: fail closed in org scope).
+    Strips all credentials so org-scoped callers never fall back to the
+    operator's provider.
     """
     return _without_credentials(env_ai_config())
 

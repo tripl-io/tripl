@@ -1,25 +1,13 @@
-"""The note editor's link picker (F24 part 2, GH #308).
+"""Link and mention picker backing ``GET /projects/{slug}/docs/link-suggestions``.
 
-``GET /projects/{slug}/docs/link-suggestions?q=&kind=&limit=`` answers what the
-editor offers after ``[[`` (every kind), ``[[metric:`` (one kind) or ``@``
-(people). Each suggestion carries ``insert``, the canonical reference text, so
-the editor never builds a reference itself.
+Returns canonical ``insert`` strings so the editor never constructs link syntax:
+- Plan entities (event, event type, field, variable, metric): lexical-only
+  search on ``main`` (no embedding call per keystroke), resolved to current names.
+- Notes: visible notes via ``docs_access.visible_docs_clause``, by title or path.
+- Users: members of the project's organization, by name or email prefix.
+- Alert rules, branches, scans, data sources: project-scoped or usable rows.
 
-Where the candidates come from:
-
-* plan entities (event, event type, field, variable, metric): the project's
-  hybrid search on the main plan, filtered by search type, lexical leg only (a
-  keystroke must not wait on an embedding round trip). The hits' ids are then
-  read back for their current NAMES, which is what a reference stores. With an
-  empty ``q`` they are listed by name instead;
-* notes: the ones the caller may see (``docs_access.visible_docs_clause``),
-  by title or path;
-* people: members of the project's organization, by name or email prefix;
-* alert rules, branches, scans and data sources: the project's own (and the
-  sources it may use), by name.
-
-The route is behind the project membership gate, so every answer is about a
-project the caller is a member of.
+Nothing here checks project membership: the route's membership gate must run first.
 """
 
 from __future__ import annotations

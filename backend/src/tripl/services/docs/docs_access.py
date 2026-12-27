@@ -1,51 +1,17 @@
-"""Who may read and write which docs catalog notes (F22, GH #299; F24, GH #308).
+"""Docs catalog authorization: the level gate, then each note's own rule.
 
-Two layers, checked in this order.
+Level: routes require project membership, and writing project notes needs an editing role.
+Writing organization notes needs an owner or admin of the project's organization. That
+organization id comes from the project row, never from the caller. Project-bound API keys
+may not write them, because every project of the organization reads them. Bulk deletes and
+mirrors of organization notes also need a browser session.
 
-**The level** (F22, F20 PR4 org roles). Every docs route is under
-``/projects/{slug}/docs`` behind the project membership gate, so only members
-reach a note at all. Project notes are then written by an editing project role
-(``EditorUserDep``). Organization notes reach further than the path's project —
-they are shown in, and indexed into, every project of the organization — so:
-
-* only an owner or admin of the note's organization (``organization_members``,
-  the organization of the path's project) may create, edit, move, restore or
-  delete them;
-* a project-bound API key is fenced into one project (``_enforce_project_scope``),
-  so it may not change notes that other projects read;
-* deleting organization notes in bulk (a folder delete, a ``mirror`` import)
-  follows the strict owner gate: organization owner/admin **and** a browser
-  session, never an API key (``deps.get_owner_user``).
-
-The organization id is always taken from the resolved project row, never from
-the caller, so an admin of another organization holds nothing here.
-
-**The note** (F24). ``doc_files.visibility`` — or, while
-``visibility_inherited`` is true, the setting of the nearest folder above the
-note (``doc_folder_settings``) — narrows who may see it:
-
-* ``level``: everyone the level admits (the F22 behaviour); anyone who may write
-  at the level may edit.
-* ``restricted``: the author, plus the users and organization groups it is
-  shared with (``doc_shares``, or the folder's ``doc_folder_shares``). A
-  ``view`` share reads, an ``edit`` share also edits.
-* ``private``: the author only.
-
-The author (``created_by``) always reads and edits. Sharing never grants the
-level: an ``edit`` share lets a caller edit only if the level lets them write
-too, and a share to someone outside the project never reaches them (they never
-pass the membership gate). Group membership is resolved at read time.
-
-Organization owners and admins keep an audited **break-glass read**: they may
-open a note they cannot see directly, by path or revision id, and every such
-read writes ``doc.break_glass_read``. It is never LISTED to them — the tree,
-search, back-links, exports and counts all go through
-:func:`visible_docs_clause` — and it does not let them edit.
-
-Every rule above is expressed ONCE, as SQL over ``doc_files``
-(:func:`visible_docs_clause`, :func:`editable_docs_clause`), so a list, a search,
-a back-link query and a single read cannot disagree. :func:`access_of` runs the
-same expressions for single notes.
+Note: ``level`` admits everyone at the level, ``restricted`` the author and shares (``view``
+or ``edit``), ``private`` the author only. The author always reads and edits, within the level.
+A share never grants the level. Org admins may open a hidden note directly, audited as
+``doc.break_glass_read``. It is never listed to them, and they cannot edit it. Every query
+must use :func:`visible_docs_clause` or :func:`editable_docs_clause`, so that no list or
+search disagrees with a single read.
 """
 
 from __future__ import annotations
@@ -302,11 +268,10 @@ async def access_of(
 async def readers_among(
     session: AsyncSession, doc_id: uuid.UUID, user_ids: Iterable[uuid.UUID]
 ) -> set[uuid.UUID]:
-    """The users among ``user_ids`` the note's own rule lets read ``doc_id``.
+    """Return users in ``user_ids`` whose note-level rule allows reading ``doc_id``.
 
-    :func:`visible_docs_clause` once per user (the clause is per reader); the
-    level (project membership) is the caller's to check. Used to decide who an
-    @mention in a note may notify (F24 part 2).
+    Runs :func:`visible_docs_clause` per user; callers still enforce project
+    membership. Used to filter ``@mention`` notifications.
     """
     readers: set[uuid.UUID] = set()
     for user_id in set(user_ids):

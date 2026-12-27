@@ -1,30 +1,13 @@
-"""Organization groups (F20, GH #273): named sets of an organization's members.
+"""Organization groups: named sets of an organization's members.
 
-The HTTP layer is ``api/v1/org_groups.py``; this module holds the rules and
-raises named errors:
+Every lookup is scoped by ``(organization_id, group_id)`` so foreign group IDs
+raise :class:`GroupNotFoundError` (404). Group names are unique per organization
+(case-insensitive). SCIM-managed groups refuse manual renames, deletions, and
+membership edits (:class:`GroupManagedByScimError`) unless ``via_scim=True``;
+descriptions remain editable.
 
-* :class:`GroupNotFoundError` — no such group IN THIS ORGANIZATION. Every lookup
-  is keyed by ``(organization_id, group_id)``, so another organization's group
-  id answers exactly like an id that does not exist.
-* :class:`GroupNameTakenError` — the organization already has a group of that
-  name (compared case-insensitively).
-* :class:`NotAnOrgMemberError` — the user to add is not a member of the
-  organization (or does not exist).
-* :class:`AlreadyInGroupError` / :class:`NotInGroupError` — member add/remove.
-* :class:`GroupManagedByScimError` — a manual rename, delete or member change of
-  a group the organization's SCIM provisioning manages (``managed_by_scim``):
-  the identity provider owns it, and a manual edit would be undone at its next
-  sync. Its description stays editable. SCIM passes ``via_scim=True``.
-
-Nothing here commits: the route commits once, with its audit row.
-
-Every member add/remove and group deletion runs the extensions' group hook
-(:func:`tripl.extensions.on_group_change`; the SCIM admin-group mapping is
-one), whoever makes it.
-
-Reuse: :func:`group_member_ids` resolves groups to the users in them, for note
-sharing (F24), event-type owners and alert routing. SCIM group sync
-(``scim_group_service``) writes through :func:`add_member` / :func:`remove_member`.
+Functions here do not commit so callers commit once with audit rows. Member
+changes and deletions call :func:`tripl.extensions.on_group_change`.
 """
 
 from __future__ import annotations
@@ -232,14 +215,11 @@ def _is_foreign_key_violation(exc: IntegrityError) -> bool:
 
 @asynccontextmanager
 async def _savepoint_or_conflict(session: AsyncSession, error: Exception) -> AsyncIterator[None]:
-    """Make the body's changes and flush them in a savepoint.
+    """Flush changes inside a savepoint and map unique violations to ``error``.
 
-    A unique-constraint race the pre-check missed becomes ``error``. Any other
-    integrity failure (a foreign key, say) is re-raised as is: it is not a
-    conflict, and answering it as one would invite a pointless retry. Either
-    way only the savepoint rolls back and the session stays usable. The body
-    must make its changes INSIDE the block: ``begin_nested`` flushes whatever is
-    already pending before the SAVEPOINT, outside its protection.
+    Re-raises non-unique integrity errors (such as foreign-key failures) as is.
+    Callers must mutate state inside the block because ``begin_nested`` flushes
+    earlier pending changes before the savepoint starts.
     """
     try:
         async with session.begin_nested():
@@ -315,7 +295,7 @@ async def delete_group(
     await session.execute(
         delete(OrganizationGroupMember).where(OrganizationGroupMember.group_id == group.id)
     )
-    # Notes and folders shared with the group (F24); the FK cascades as well.
+    # Drop note and folder shares for this group (FK cascades as well).
     await docs_folders.drop_group_shares(session, [group.id])
     await session.delete(group)
     await session.flush()
@@ -329,21 +309,13 @@ async def add_member(
     *,
     via_scim: bool = False,
 ) -> User:
-    """Put ``user_id`` in the group; they must be a member of the group's organization.
+    """Add org member ``user_id`` to ``group`` without committing.
 
-    Refused for a SCIM-managed group unless ``via_scim``; joining the SCIM
-    admin group promotes a plain member to ``admin``.
-
-    Takes the organization's owner-set lock first, the one
-    ``org_service.remove_member`` holds while it drops the user's group rows and
-    then their organization membership. Without it, an add that saw the user
-    still in the organization could commit its row after the removal's DELETE
-    ran, leaving a group membership for someone outside the organization that
-    would count again if they rejoined. Each caller holds just this one lock.
-
-    A foreign-key failure at the insert means the group was deleted meanwhile
-    (:class:`GroupNotFoundError`) or the user's account was
-    (:class:`NotAnOrgMemberError`).
+    Take the owner-set lock before the membership check: a concurrent
+    ``org_service.remove_member`` could otherwise leave a group row that counts again
+    if the user rejoins. Joining the SCIM admin group promotes a ``member`` to
+    ``admin``. SCIM groups are refused unless ``via_scim``. A foreign-key failure
+    raises ``GroupNotFoundError`` or ``NotAnOrgMemberError``.
     """
     _refuse_manual_edit(group, via_scim)
     await auth_service.acquire_owner_set_xact_lock(session, group.organization_id)
@@ -453,12 +425,10 @@ async def delete_org_groups(session: AsyncSession, org_id: uuid.UUID) -> None:
 async def group_member_ids(
     session: AsyncSession, org_id: uuid.UUID, group_ids: Collection[uuid.UUID]
 ) -> set[uuid.UUID]:
-    """The users in any of ``group_ids``, for consumers that grant or route by group.
+    """Return the IDs of current members belonging to any of ``group_ids`` in ``org_id``.
 
-    Only groups of ``org_id`` count — an id of another organization's group, or
-    one that does not exist, contributes nobody — and only users who are still
-    members of ``org_id``. For note sharing (F24), event-type owners and alert
-    routing; none of them reads it yet.
+    Ignores foreign or unknown group IDs and excludes users who are no longer
+    members of ``org_id``.
     """
     if not group_ids:
         return set()

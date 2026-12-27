@@ -78,10 +78,9 @@ async def create_key(
 ) -> tuple[ApiKey, str]:
     """Create a key row and return ``(row, raw_token)``.
 
-    The raw token is only ever surfaced once — the row carries the prefix
-    plus the hash, so callers should display the raw token to the operator
-    immediately and never again. ``created_with_sso_org_id`` is the
-    organization whose SSO session mints the key (F20), if any.
+    The raw token is returned once and never stored; callers must display it
+    immediately. ``created_with_sso_org_id`` records the organization whose SSO
+    session minted the key, if any.
     """
     if scope not in ALLOWED_SCOPES:
         raise HTTPException(status_code=422, detail=f"scope must be one of {list(ALLOWED_SCOPES)}")
@@ -104,9 +103,8 @@ async def create_key(
     row = ApiKey(
         user_id=user_id,
         project_id=project_id,
-        # The bound organization; with none bound this raises rather than
-        # defaulting (F20 PR5). A project-bound key's project was resolved in
-        # this same organization, and fk_api_keys_project_organization holds it.
+        # Bound organization (raises if unbound); ``fk_api_keys_project_organization``
+        # enforces that any ``project_id`` belongs to the same organization.
         organization_id=require_org_id(),
         name=normalized_name,
         key_prefix=prefix,

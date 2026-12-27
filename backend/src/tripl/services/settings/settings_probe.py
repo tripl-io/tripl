@@ -2,8 +2,8 @@
 
 Shared by the ``/orgs/{org}/settings`` and
 ``/platform/settings`` routes, which differ only in WHICH resolved config they
-hand in. Both always answer (ok, message) rather than raising: a provider or a
-relay refusing us is the answer the caller asked for, not a server fault.
+hand in. Both return a ``SettingsTestResponse`` rather than raising: a provider or
+a relay refusing us is the answer the caller asked for, not a server fault.
 """
 
 from __future__ import annotations
@@ -28,8 +28,7 @@ async def probe_ai(config: AiConfig, prompt: str) -> SettingsTestResponse:
             message="AI is disabled or no API key is configured.",
         )
     if config.host_guard and urlparse(config.ai_base_url).scheme.lower() != "https":
-        # llm_service refuses it with only a log line; one saved before https
-        # was required on save would otherwise read "No response from provider."
+        # Surface a clear error here because ``llm_service`` only logs and returns None.
         return SettingsTestResponse(
             ok=False, message="The organization's AI base URL must be an https URL."
         )
@@ -59,20 +58,13 @@ GUARDED_SMTP_FAILURE = (
 
 
 async def probe_email(config: EmailConfig, recipient: str) -> SettingsTestResponse:
-    """Send one probe message with ``config`` and report what happened.
+    """Send one probe email with ``config``; a failure is returned, not raised.
 
-    For the operator's relay the error text is passed through verbatim because
-    a useful SMTP diagnostic is the server's own words ("535 authentication
-    failed", a connection timeout); smtplib carries the relay's response in
-    there, never the credential we sent.
-
-    An organization's own relay gets :data:`GUARDED_SMTP_FAILURE` for anything
-    that happened on the wire: the exception text carries whatever the far end
-    said (its greeting banner included) and tells a refused connection from a
-    timeout, which would make this button a port scanner and banner reader for
-    any host an organization admin can type. Our own validation messages
-    (``ValueError``: a missing setting, a refused From: address, a private
-    host) are still shown, since they carry nothing from the far end.
+    The operator sees the raw SMTP error, which carries the relay's reply and never
+    the credential we sent. A guarded organization relay gets
+    :data:`GUARDED_SMTP_FAILURE` for any wire error, so the probe cannot act as a
+    port scanner or banner reader. Our own validation errors are always shown: they
+    carry nothing from the far end.
     """
     try:
         await asyncio.to_thread(

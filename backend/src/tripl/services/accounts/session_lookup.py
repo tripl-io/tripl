@@ -13,10 +13,10 @@ from tripl.models.user_session import UserSession
 
 
 async def get_session_by_token(session: AsyncSession, session_token: str) -> UserSession | None:
-    """The live session ``session_token`` names, with its user; ``None`` when unknown or expired.
+    """Return the live session and user for ``session_token``, or ``None`` if invalid.
 
-    The auth dependency reads ``auth_method`` / ``sso_organization_id`` off it
-    for an organization's "SSO required" (F20).
+    The auth dependency reads ``auth_method`` and ``sso_organization_id`` from
+    the returned row to enforce organization SSO requirements.
     """
     statement = (
         select(UserSession)

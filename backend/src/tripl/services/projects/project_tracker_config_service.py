@@ -43,15 +43,9 @@ TRACKER_LINEAR = "linear"
 _JIRA_ONLY_FIELDS = frozenset({"base_url", "project_key", "auth_email", "issue_type"})
 DEFAULT_ISSUE_TYPE = "Task"
 
-# Jira scalar fields validated on update when a non-null value is supplied. The
-# validators normalize (uppercase the key, ...) and raise ValueError on bad
-# input, which we surface as HTTP 422.
-#
-# Two fields are deliberately absent. ``api_token`` because it is encrypted at
-# rest and never echoed back, so it needs its own arm below. ``base_url``
-# because it is the only validator here that touches the NETWORK: everything in
-# this map is pure string work, and keeping the one blocking validator out of it
-# is what makes the loop below safe to run inline. See its branch for the rest.
+# Pure string validators for Jira scalar fields (ValueError becomes HTTP 422).
+# ``api_token`` is handled separately (encrypted at rest) and ``base_url`` is
+# excluded because it performs blocking DNS resolution and must run off-loop.
 _JIRA_FIELD_VALIDATORS: dict[str, Callable[[str | None], str]] = {
     "auth_email": validate_jira_auth_email,
     "project_key": validate_jira_project_key,
@@ -62,11 +56,10 @@ _JIRA_FIELD_VALIDATORS: dict[str, Callable[[str | None], str]] = {
 def _to_response(
     config: ProjectTrackerConfig, defaults: OrgTrackerDefaults = NO_DEFAULTS
 ) -> ProjectTrackerConfigResponse:
-    """Explicit build — ``api_token_set`` is derived, so ``model_validate`` from
-    the ORM row would miss it (and we must never surface the token itself).
+    """Build response explicitly so ``api_token_set`` is derived without leaking the token.
 
-    ``inherited_fields`` names what the project takes from its organization's
-    tracker defaults (F20 PR12) because it left the field empty."""
+    ``inherited_fields`` lists empty project fields filled from org defaults.
+    """
     is_linear = config.tracker_type == TRACKER_LINEAR
     return ProjectTrackerConfigResponse(
         id=config.id,
@@ -203,14 +196,9 @@ async def update_project_tracker_config(
             # treat it the same as omitting the field.
             continue
         if key == "base_url":
-            # ``validate_jira_base_url`` ends in ``reject_private_host`` ->
-            # ``socket.getaddrinfo``, a blocking resolver call. This function is
-            # ``async`` and runs on the request's event loop, so calling it
-            # inline — as it was, through the map above — held the loop, and
-            # with it every other request on this uvicorn worker, for however
-            # long the lookup took. The whole validator is
-            # offloaded rather than split: unlike the destination schemas, there
-            # is no pydantic layer here that wants the syntactic half earlier.
+            # Offload ``validate_jira_base_url`` because ``reject_private_host``
+            # calls blocking ``socket.getaddrinfo``, which would stall the
+            # uvicorn event loop if run inline.
             value = await _validate_async(validate_jira_base_url, value)
         else:
             validator = _JIRA_FIELD_VALIDATORS.get(key)
@@ -231,12 +219,10 @@ def _validate(validator: Callable[[str | None], str], value: str) -> str:
 
 
 async def _validate_async(validator: Callable[[str | None], str], value: str) -> str:
-    """``_validate`` for a validator that does network IO.
+    """Run a blocking validator via ``asyncio.to_thread`` and map ``ValueError`` to 422.
 
-    ``asyncio.to_thread`` keeps a blocking resolver off the request's event
-    loop. The ValueError -> 422 translation is character-for-character the one
-    above, so moving a validator between the two changes where it runs and
-    nothing a caller can observe — including the normalization it returns.
+    Matches :func:`_validate` error handling and normalization without blocking
+    the event loop.
     """
     try:
         return await asyncio.to_thread(validator, value)

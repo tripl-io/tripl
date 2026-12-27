@@ -206,8 +206,7 @@ async def ask_plan(
     *,
     viewer: User | None = None,
 ) -> AiAskResponse:
-    # ``viewer``: the context is built only from what the asker may see, so a
-    # docs catalog note hidden from them never reaches the model (F24).
+    # Pass ``viewer`` so docs hidden from the caller never reach the model.
     search_resp = await search_service.search_project(
         session,
         slug,

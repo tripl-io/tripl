@@ -1,12 +1,10 @@
-"""Mail an invitation link through the OPERATOR's SMTP (F20 PR6, owner decision 3).
+"""Mail an invitation link through the operator's SMTP relay.
 
-Account mail (:mod:`tripl.services.accounts.account_mail`): the invitee receives it
-whatever the inviting organization has configured.
-
-Optional by design: the create response still carries ``accept_path`` for the
-inviter to hand over, which is the path that works on an instance without SMTP.
-The send runs as a FastAPI ``BackgroundTask`` after the response, so a slow
-relay neither blocks the request nor fails it; failures are logged.
+Uses operator account mail (:mod:`tripl.services.accounts.account_mail`) so
+delivery never depends on the inviting organization's relay. Optional by design:
+the create response always returns ``accept_path`` for manual sharing, and SMTP
+runs in a FastAPI ``BackgroundTask`` so failures are logged without failing the
+request.
 """
 
 from __future__ import annotations
@@ -22,13 +20,9 @@ from tripl.outbound.smtp import EmailConfig
 from tripl.services.accounts import account_mail, invitation_service
 from tripl.services.accounts.first_contact import WHAT_TRIPL_IS
 
-# What tripl is, for someone who did not choose it: the invitation is often the
-# first they hear of it, and "You have been invited to join Acme on tripl" alone
-# answers none of "what is it for me, what will arrive, what do you want from
-# me". The same words are on the invite page and in the paste-ready text of the
-# invite dialog (frontend ``lib/firstContact.ts``; ``test_first_contact_mirror``
-# keeps the two copies equal). ``WHAT_TRIPL_IS`` lives in ``first_contact`` because
-# the "added to a project" notice says it too.
+# First-contact copy mirrored in frontend ``lib/firstContact.ts``;
+# ``test_first_contact_mirror.py`` keeps both copies equal. ``WHAT_TRIPL_IS``
+# lives in ``first_contact`` because project-addition notices reuse it.
 NOTHING_TO_SET_UP = "There is nothing for you to set up."
 INVITED_FACTS: tuple[tuple[str, str], ...] = (
     (
