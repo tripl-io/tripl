@@ -1,16 +1,9 @@
-"""The members of the request's organization (F20 PR4).
+"""Member roster, organization roles, and invitations for the bound organization.
 
-Every route here works on ``organization_members`` of the bound organization:
-the roster, organization roles (owner | admin | member) and invitations into
-that organization. There is no instance-wide role.
-
-* ``GET /users`` — any member of the organization; a non-member gets 403.
-* invitations and ``PATCH /users/{id}`` — an owner or admin of the organization
-  from a browser session (``OwnerUserDep``); making, inviting or unmaking an
-  OWNER takes an owner (403 "Only an owner can manage owners").
-
-A role change takes effect on the member's next request (roles are read from the
-database every time) and does not sign them out.
+``GET /users`` allows any member of the bound organization (403 otherwise).
+Invitations and ``PATCH /users/{id}`` require an org owner or admin browser
+session; managing or inviting ``owner`` requires an owner (403 otherwise).
+Role changes apply on the member's next request without signing them out.
 """
 
 from __future__ import annotations
@@ -59,32 +52,13 @@ async def create_invitation(
     current_user: OwnerUserDep,
     background_tasks: BackgroundTasks,
 ) -> InvitationCreatedResponse:
-    """Invite one person into the request's organization, at an organization role.
+    """Invite a person into the organization (org owner or admin, browser session).
 
-    ``OwnerUserDep`` is org owner/admin-only AND rejects API keys of any scope, so
-    minting an account always requires an interactive session — an automation
-    token can never conjure a new identity. Inviting at ``owner`` takes an
-    owner: an admin cannot mint an account more privileged than their own.
-
-    The redeem link is returned in the body, not merely emailed: SMTP is
-    optional and unconfigured on many instances, so a body-only path is the one
-    that always works. It appears here and nowhere else. When the operator has
-    SMTP configured the link is also mailed, through the operator's relay (never
-    an organization's), after the response.
-
-    On a public demo the link is the only delivery: no mail is prepared or
-    sent. Only the member organization role is allowed, with at most ten
-    members plus unexpired pending invitations (409 when full), and ten mints
-    per rolling hour per organization and inviter (429 when exhausted).
-
-    With ``project_id`` the invitee also starts in that project of the
-    organization at ``project_role`` (``viewer`` by default), which takes a
-    caller who may manage that project's members, at a role not above their
-    own there (403); a project of another organization is 404. ``note`` is a
-    short plain-text note shown on the invite page and in the email.
-
-    The invitation belongs to the organization the request acts in: the one an
-    ``/orgs/{org}/users/invitations`` URL names, else the legacy default.
+    Only an owner may invite an ``owner`` (403). ``accept_path`` is returned only
+    here, and is also emailed when the instance can send mail. ``project_id`` needs
+    the right to manage that project's members, at a role up to your own (403, or
+    404 if unknown). 409 if already a member. Public demos send no mail, refuse other
+    roles, projects and notes (403), and limit places (409) and hourly invitations (429).
     """
     if (
         data.role == OrganizationRole.owner
@@ -177,13 +151,12 @@ async def update_user_role(
     current_user: OwnerUserDep,
     audit: AuditDep,
 ) -> UserListItem:
-    """Change a member's ORGANIZATION role (owner | admin | member).
+    """Change a member's organization role (``owner``, ``admin``, or ``member``).
 
-    404 for an account outside the organization, 400 when it would leave the
-    organization without an owner, 403 when an admin tries to make or unmake an
-    owner. The member stays signed in; the new role applies from their next
-    request. The same change, errors and ``org.member_role_update`` audit row
-    as ``PATCH /orgs/{org}/members/{id}``.
+    Requires an org owner or admin browser session. Only an owner may make or
+    demote an owner (403). Returns 404 for an account outside the organization and
+    400 when demoting the last owner. The new role applies from the member's next
+    request, and the member stays signed in.
     """
     return await change_member_role(
         session, audit, org_id=require_org_id(), user_id=user_id, role=data.role, actor=current_user

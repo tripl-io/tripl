@@ -1,10 +1,9 @@
-"""Dependency graph and impact analysis routes (GH #257).
+"""Dependency graph and impact analysis routes.
 
-All three are reads: no write gate, so a viewer member may call them, and the
-membership gate mounted in ``api.v1.router`` answers 404 to a non-member.
-``POST /impact`` is a POST only to carry the change set (listed with the other
-read-like POSTs in ``tests/test_rbac.READ_LIKE_MUTATING_PATHS``). Nothing here
-refuses a change: the answers are warnings for the UI's confirm dialogs.
+All three are reads (viewers allowed; non-members get 404). ``POST /impact``
+is a POST only to carry the change set (listed in
+``tests/test_rbac.READ_LIKE_MUTATING_PATHS``). None of these routes blocks a
+change; they return warnings for confirmation dialogs.
 """
 
 import uuid

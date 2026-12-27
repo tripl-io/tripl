@@ -91,12 +91,10 @@ def _include_protected(
     project_scoped: bool = True,
     outbound: str | None = None,
 ) -> None:
-    """Mount ``child`` behind ``protected_dependencies`` and document what they answer.
+    """Mount ``child`` behind ``protected_dependencies`` with standard error docs.
 
-    Every protected route may answer 401 and 403 with an ``ErrorResponse`` body;
-    a ``project_scoped`` router (any route under ``/projects/{slug}``) also the
-    404 a missing project or a non-member gets. ``outbound`` adds the
-    public-demo refusal of :func:`_no_outbound`.
+    Documents 401/403 (and 404 when ``project_scoped``). Pass ``outbound`` to
+    block writes on public demos via :func:`_no_outbound`.
     """
     dependencies = list(protected_dependencies)
     if outbound is not None:
@@ -144,7 +142,7 @@ _include_protected(meta_fields_router)
 # Registered BEFORE events_router so `/projects/{slug}/events/stream` is matched
 # by the SSE route and not captured by `/projects/{slug}/events/{event_id}`.
 _include_protected(events_stream_router)
-# Also BEFORE events_router: `/projects/{slug}/events/duplicate-check` (GH #265).
+# Also BEFORE events_router: `/projects/{slug}/events/duplicate-check`.
 _include_protected(duplicate_check_router)
 # Also BEFORE events_router: `/projects/{slug}/events/{event_id}/code-usage`.
 _include_protected(check_runs_router)
@@ -180,7 +178,7 @@ _include_protected(users_router, project_scoped=False)
 _include_protected(api_keys_router, project_scoped=False)
 _include_protected(notifications_router, project_scoped=False)
 _include_protected(branch_reviews_router, project_scoped=False)
-# Organization management (F20 PR6): real ``/orgs`` routes, never rewritten.
+# Organization management: real ``/orgs`` routes, never rewritten.
 _include_protected(orgs_router, project_scoped=False)
 _include_protected(
     org_settings_router, project_scoped=False, outbound="change organization settings"

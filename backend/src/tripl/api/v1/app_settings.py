@@ -45,12 +45,11 @@ def photo_limits_response(policy: photo_storage_service.PhotoPolicy) -> PhotoLim
 async def get_row_limit_defaults(
     request: Request, session: SessionDep, current_user: CurrentUserDep
 ) -> RowLimitDefaultsResponse:
-    """The instance row caps a scan falls back to, readable by every signed-in user.
+    """Return default scan and metric row caps for any signed-in user.
 
-    Admin-only would hide the real numbers from the editors who fill in a scan's
-    Limits. Two integers, nothing about the connection.
-
-    The caller's organization's caps; ``/orgs/{org}/settings/row-limits`` names one explicitly.
+    Answers for the caller's organization, or with the instance defaults when no
+    single active organization can be chosen, for example when there are several.
+    Use ``/orgs/{org}/settings/row-limits`` to query a specific organization.
     """
     org_id = await legacy_settings_org_id(request, session, current_user)
     config = await app_settings_service.get_row_limit_defaults(session, org_id=org_id)

@@ -16,11 +16,10 @@ router = APIRouter(
 async def list_branch_implementation_tickets(
     session: SessionDep, slug: str, branch_id: uuid.UUID
 ) -> list[ImplementationTicketResponse]:
-    """Read-only: tickets are opened by the merge worker, never by a client.
+    """List implementation tickets opened for a plan branch (read-only).
 
-    Auth matches the other branch reads — any authenticated project reader, via
-    the router-level ``get_current_user`` dependency; no editor gate, because
-    nothing here mutates.
+    Available to any project member. Tickets are created automatically when a
+    branch merges, never directly by clients.
     """
     return await implementation_ticket_service.list_branch_tickets(session, slug, branch_id)
 
@@ -41,10 +40,10 @@ async def list_event_implementation_tickets(
     event_id: uuid.UUID,
     branch_id: BranchIdDep,
 ) -> list[ImplementationTicketResponse]:
-    """The tickets that named this event, across every branch that merged.
+    """List implementation tickets that referenced this event across merged branches.
 
-    Shows history; it does not replace the editable meta field. Rows only exist
-    where the Jira integration is enabled and a branch has merged.
+    Read-only history (populated when an issue-tracker integration is enabled
+    and branches merge); does not replace editable meta fields.
     """
     return await implementation_ticket_service.list_event_tickets(
         session, slug, event_id, branch_id

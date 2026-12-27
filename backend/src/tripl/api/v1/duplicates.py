@@ -1,13 +1,10 @@
-"""Duplicate detection and naming lint routes (GH #265, F12).
+"""Duplicate detection and naming lint routes.
 
-``POST /events/duplicate-check`` is a read: no write gate, so a viewer member
-and a ``read``-scope API key may call it; it is a POST only to carry up to 500
-candidates (listed with the other read-like POSTs in
-``tests/test_rbac.READ_LIKE_MUTATING_PATHS``). The membership gate mounted in
-``api.v1.router`` answers 404 to a non-member on every route here.
-
-There is deliberately no merge endpoint: "merge" in the UI sets the successor
-and deprecates through the existing event update.
+``POST /events/duplicate-check`` is a read (viewers and ``read`` keys allowed)
+using POST only to send up to 500 candidates (listed in
+``tests/test_rbac.READ_LIKE_MUTATING_PATHS``). Non-members get 404 on every
+route. There is no merge endpoint: merging sets the successor and deprecates
+via event update.
 """
 
 from fastapi import APIRouter

@@ -43,10 +43,9 @@ if os.environ.get("PROMETHEUS_MULTIPROC_DIR"):
 # fresh registry with MultiProcessCollector to avoid duplicate series.
 REGISTRY = CollectorRegistry()
 
-# Worker task instrumentation. `task` label is the dotted task name
-# (`tripl.worker.tasks.metrics.collect_metrics`, etc). Legacy `tripl_celery_*`
-# series are kept updated as aliases for one release so existing dashboards
-# continue working across the cutover.
+# Worker task instrumentation. ``task`` is the dotted task name
+# (``tripl.worker.tasks.metrics.collect_metrics``, etc.). ``tripl_celery_*``
+# series are updated as compatibility aliases for existing dashboards.
 worker_task_seconds = Histogram(
     "tripl_worker_task_seconds",
     "Background worker task execution time, by task name.",

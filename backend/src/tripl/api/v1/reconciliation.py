@@ -59,13 +59,9 @@ async def list_shadow_events(
 async def _audit_accept(audit: Audit, result: ShadowEventAcceptResult) -> None:
     candidate = result.candidate
     if result.event_create is None:
-        # The accept LINKED the candidate to an event that already held its
-        # identity: no catalog event was created, so there is no ``event.create``
-        # to file. It is still a person's decision about observed traffic, and
-        # the candidate's own ``resolved_by``/``resolved_at`` is no record of it
-        # for the reason ``_audit_dismiss`` gives — the row cascades away with
-        # its scan config. Filed against the candidate, like a dismissal, with
-        # the event it was linked to in the payload.
+        # Linked to an existing event, so there is no ``event.create`` to record.
+        # The candidate's ``resolved_by``/``resolved_at`` cannot replace this row:
+        # the candidate is deleted with its scan config.
         await audit(
             "shadow_event.link",
             target_type="shadow_event_candidate",
@@ -80,19 +76,9 @@ async def _audit_accept(audit: Audit, result: ShadowEventAcceptResult) -> None:
             },
         )
         return
-    # Filed as ``event.create`` — the action POST /events files — because that is
-    # what happened: a catalog event now exists, on this branch, because a person
-    # decided it should. The scan only PROPOSED the identity; accepting it is an
-    # editor authoring a plan row, so "events written by a scan are not audited"
-    # never covered this, and reading it as if it did left a whole door into the
-    # catalog unrecorded.
-    #
-    # Not a reconciliation-specific action, deliberately. An owner asking "which
-    # events did people create?" filters ``event.create``; an action of its own
-    # would answer that question with a subset and look complete — the same hole
-    # in a new shape. ``accepted_from`` in the payload is what tells the two
-    # doors apart, and ``archive_dead_events`` in this module sets the
-    # precedent: same write, same action, the context in the payload.
+    # Audited as ``event.create`` (matching POST /events) so event-creation
+    # queries include accepted shadow events, with ``accepted_from`` in payload
+    # distinguishing the source.
     await audit(
         "event.create",
         # ``result.event.name``, not the requested name: a governing scan rule can
@@ -118,23 +104,10 @@ async def _audit_accept(audit: Audit, result: ShadowEventAcceptResult) -> None:
 
 async def _audit_dismiss(audit: Audit, result: ShadowEventDismissResult) -> None:
     candidate = result.candidate
-    # Its own action, because nothing was created: this records a judgement that
-    # observed traffic does not belong in the plan, and it is terminal through the
-    # API — both accept and dismiss require ``status == new``, so no route takes
-    # the click back. The candidate is still readable under the inbox's dismissed
-    # tab, but it can never be accepted again, and the collector deliberately
-    # leaves ``status`` alone on re-observation (metric_rows.py), so the next scan
-    # will not resurrect it either.
-    #
-    # The candidate's own row already stores ``resolved_by``/``resolved_at``, and
-    # that is NOT a substitute: it is ``ondelete="CASCADE"`` on both project and
-    # scan config, so deleting the scan that found the traffic erases every record
-    # of who waved it away. Same failure the event history had —
-    # the trace dies with the thing it describes.
-    #
-    # No branch: this route declares no ``BranchIdDep`` because a candidate has no
-    # branch column, so the contextvar is unbound and the row records none. That
-    # is the honest answer, not a gap — see ``audit_service.record``.
+    # Its own action, because no event is created. The candidate's
+    # ``resolved_by``/``resolved_at`` cannot replace this row: the candidate is
+    # deleted with its scan config. Candidates have no branch, so the single
+    # dismiss route declares no ``BranchIdDep``.
     await audit(
         "shadow_event.dismiss",
         target_type="shadow_event_candidate",
@@ -273,17 +246,10 @@ async def archive_dead_events(
         user_id=current_user.id,
         branch_id=branch_id,
     )
-    # Audited as ``event.bulk_update``, the same action POST /events/bulk-update
-    # files, because it is the same write: archive_dead_events delegates to
-    # ``event_service.bulk_update_events`` to move events into a terminal
-    # lifecycle state. Without this row an editor could retire 40 events from
-    # Reconciliation and the audit log — which the docs describe as covering
-    # every event edit — would say nothing. Recorded in the
-    # router, not the service: the sync worker imports from ``services`` and
-    # never from ``api``, so that line is what keeps the scan pipeline — which
-    # constructs its ``Event(...)`` rows directly — structurally unable to write
-    # audit rows. The branch comes off the contextvar ``BranchIdDep`` above
-    # already bound.
+    # Audited as ``event.bulk_update`` (same write as POST /events/bulk-update).
+    # Recorded in the router, not the service: scan code calls services but never
+    # ``api``, so a scan cannot fill the audit log. ``BranchIdDep`` supplies the
+    # branch.
     await audit(
         "event.bulk_update",
         # ``result.event_ids`` is the service's deduplicated list, so ``count``

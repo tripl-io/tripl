@@ -54,13 +54,9 @@ router = APIRouter(tags=["metrics"])
 TimeFrom = Annotated[datetime | None, Query(alias="from")]
 TimeTo = Annotated[datetime | None, Query(alias="to")]
 EventIds = Annotated[list[uuid.UUID] | None, Query(alias="event_id")]
-# Every ``scope_type`` below is declared MetricScopeType rather than str: the
-# value is bound against a native Postgres ``metric_scope_type`` column, so an
-# out-of-enum string used to reach the driver and surface as a 500 instead of a
-# 422. Spelling out the full enum is deliberate — the endpoints
-# that support only a subset (app-versions, distribution-drifts) already raise
-# their own 4xx for the scopes they don't handle, so this rejects garbage at the
-# edge without narrowing anything that works today.
+# Typed as ``MetricScopeType`` (not ``str``) to match the native Postgres enum
+# column and return 422 on invalid values; endpoints supporting a subset raise
+# their own 4xx for unsupported scopes.
 
 
 @router.get(
@@ -78,9 +74,8 @@ async def get_events_metrics(
     # before SQL runs.
     search: FreeTextFilter | None = None,
     tag: FreeTextFilter | None = None,
-    # list[EventStatus] (not list[str]): the filter lands in Event.status.in_(),
-    # a native Postgres enum, so one bad member 500'd the whole request. Mirrors
-    # GET /events?status= — same filter, same enum, now the same 422.
+    # Typed as ``EventStatus`` (matching the native Postgres enum) so invalid
+    # values return 422 at validation instead of failing in the DB driver.
     status: Annotated[list[EventStatus] | None, Query()] = None,
     time_from: TimeFrom = None,
     time_to: TimeTo = None,
@@ -229,16 +224,13 @@ async def get_active_signals(
     expanded: bool = False,
     needs_verdict: bool = False,
 ) -> list[MetricSignalResponse]:
-    """Cacheable no-args variant. For filtering by a large event-id list
-    (>>a few), prefer ``POST /anomalies/signals/query`` — GET's query-string
-    overflow is real once you cross ~50 ids (proxy/browser limits).
+    """List active anomaly signals for a project.
 
-    ``expanded=true`` (the AnomaliesPage view) also surfaces per-event scopes
-    and keeps each incident's child rows, tagged ``incident_child`` rather than
-    collapsed into the parent project_total signal.
-
-    ``needs_verdict=true`` keeps only signals with no verdict that nothing
-    hides — the Anomalies page's default filter (F01, #254)."""
+    ``expanded=true`` adds per-event scopes and keeps each incident's child rows, marked
+    ``incident_child``. ``needs_verdict=true`` keeps only signals large enough to matter
+    that have no verdict and are not hidden. For more than about 50 ``event_id`` values use
+    ``POST /anomalies/signals/query``, which takes neither of these two options.
+    """
     signals = await metrics_insights_service.get_active_signals(
         session, slug, event_ids=event_ids, expanded=expanded
     )
@@ -268,10 +260,10 @@ async def get_anomaly_attribution(
     slug: str,
     anomaly_id: uuid.UUID,
 ) -> AnomalyAttributionResponse:
-    """Why did it change, for one anomaly (F02, #255): the contribution
-    breakdown and release context stored when it was detected, for lazy loading
-    (a chart marker other than the latest signal). 404 when the anomaly is not
-    this project's."""
+    """Return stored breakdown attribution and release context for one anomaly.
+
+    Returns 404 if the anomaly does not belong to this project.
+    """
     return await anomaly_attribution_service.get_anomaly_attribution(session, slug, anomaly_id)
 
 
@@ -414,11 +406,9 @@ async def unmute_signal_scope(
     )
 
 
-# --- Signal verdicts (F01, #254) ----------------------------------------------
-# What a signal turned out to be, on every signal: one routed to an incident
-# writes through to the incident (the source of truth), see
-# ``signal_verdict_service``. POST answers with the signal's state as the lists
-# will show it; DELETE clears the verdict and is idempotent.
+# --- Signal verdicts ----------------------------------------------------------
+# Records verdicts on any signal (writing through to the incident for routed
+# signals). POST returns updated signal state; DELETE clears it idempotently.
 
 
 async def _record_incident_move(
@@ -430,13 +420,11 @@ async def _record_incident_move(
     action: str,
     note: str | None,
 ) -> None:
-    """The ``alert_inbox.<action>`` audit row for an incident a verdict moved.
+    """Record the ``alert_inbox.<action>`` audit row when a signal verdict moves an incident.
 
-    A verdict on a routed signal writes through to its incident, so the move is
-    audited exactly as the same click in the inbox is (``api/v1/alerting.py``):
-    same action name, ``alert_correlation_group`` target, same target name,
-    plus ``source`` saying the signal verdict made it. Commits, together with
-    the ``signal.*`` row the caller filed before it.
+    Matches the inbox route's action name and target format with
+    ``source="signal_verdict"``, then commits together with the caller's
+    ``signal.*`` audit row.
     """
     try:
         group = await alerting_deliveries.get_alert_inbox_group(session, slug, correlation_group_id)
@@ -467,12 +455,12 @@ async def notify_signal_owners(
     current_user: EditorUserDep,
     audit: AuditDep,
 ) -> NotifyOwnersResponse:
-    """Email the owners of a signal's event type / metric once, now (F07, #260).
+    """Email the owners of a signal's event type or metric now (editor required).
 
-    The "Notify owners" action for a signal no rule routed to an incident. One
-    row per owner tried; no owners is an empty list; an unknown signal is 404.
-    An owner emailed about this signal in the last 10 minutes is ``skipped``
-    ("notified N minutes ago"); at most 20 owners are contacted per request.
+    Meant for a signal that no alert rule routed to an incident. Returns one status entry
+    per owner, up to 20, or an empty list when there are no owners. An owner already
+    emailed about this signal in the last 10 minutes is ``skipped``.
+    Returns 404 for an unknown signal.
     """
     result = await alert_owner_notify_service.notify_signal_owners(
         session, slug, data, current_user

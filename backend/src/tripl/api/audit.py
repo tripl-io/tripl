@@ -50,13 +50,14 @@ class Audit:
         ),
         commit: bool = True,
     ) -> AuditLog:
-        """:func:`tripl.services.audit.audit_service.record`, with the request filled in.
+        """Record an audit entry for the current request via ``audit_service.record``.
 
-        ``target`` gives the id and the name; pass them one by one when the row
-        no longer exists or carries its label elsewhere. ``target_type`` is the
-        action's first segment unless given. A pydantic ``payload`` is dumped
-        whole: a partial update passes its own ``exclude_unset`` dump.
-        ``project_slug`` is for a project the path does not name.
+        ``target`` sets the id and name; pass ``target_id`` and ``target_name``
+        instead when the row is gone or its label is stored elsewhere.
+        ``target_type`` defaults to the first segment of ``action``. A pydantic
+        ``payload`` is dumped whole: for a partial update pass an
+        ``exclude_unset`` dump, or unsent fields are logged with their defaults.
+        ``project_slug`` names a project the path does not.
         """
         if target is not None:
             target_id, target_name = target.id, target.name

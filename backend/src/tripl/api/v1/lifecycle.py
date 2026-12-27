@@ -1,7 +1,6 @@
-"""Lifecycle enforcement reads (#258).
+"""Lifecycle enforcement read routes.
 
-Both routes are reads: no write gate, so a viewer member may call them, and the
-membership gate mounted in ``api.v1.router`` answers 404 to a non-member.
+Both routes are read-only (viewers allowed; non-members get 404).
 """
 
 import uuid

@@ -38,8 +38,8 @@ type _PrereleaseIdentifier = tuple[bool, int, str]
 @dataclass(frozen=True)
 class ParsedVersion:
     is_semver: bool
-    # Numeric release segments of a SemVer or a plain dotted number (``"15.8"``
-    # -> ``(15, 8)``); ``None`` for free text.
+    # Numeric segments for SemVer or dotted numbers (e.g. ``"15.8"`` gives
+    # ``(15, 8)``); ``None`` for free text.
     numeric_release: tuple[int, ...] | None
     # ``(is_text, number, text)`` per identifier, which orders as SemVer does:
     # numbers below text, a prefix below the longer list.
@@ -66,16 +66,11 @@ def parse_version(version: str) -> ParsedVersion:
 
 
 def compare_versions(left: str, right: str) -> int:
-    """Compare two version strings.
+    """Compare two version strings, returning -1, 0, or 1.
 
-    Returns -1 when ``left < right``, 1 when ``left > right``, and 0 when both
-    values have the same precedence or the same lexical fallback value.
-
-    Numbered versions — SemVer, and dotted numbers that are not strict SemVer
-    (``15.8``, ``15.10``, ``1.2.3.4``) — compare by their numeric segments, a
-    missing segment reading as ``0``: ``15.9 < 15.10`` and ``15.7.4 < 15.8``.
-    A SemVer prerelease sorts below the bare release it precedes. Free-text
-    versions (``beta``) compare as text and sort below every numbered one.
+    SemVer and dotted numeric versions compare segment by segment with missing
+    trailing segments treated as 0. SemVer prereleases sort below their bare
+    release. Free-text versions compare lexically below all numbered versions.
     """
     left_key, right_key = _precedence(left), _precedence(right)
     return (left_key > right_key) - (left_key < right_key)

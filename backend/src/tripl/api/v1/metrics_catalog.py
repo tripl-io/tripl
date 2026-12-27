@@ -57,7 +57,7 @@ async def list_metric_definitions(
     search: FreeTextFilter | None = None,
     reviewed: bool | None = None,
     owner_id: uuid.UUID | None = None,
-    # Metrics that read this fact table, as either operand (F7).
+    # Filter to metrics reading this fact table as either operand.
     fact_table_id: uuid.UUID | None = None,
     offset: Offset = 0,
     limit: int = Query(200, ge=1, le=1000),
@@ -132,20 +132,15 @@ async def preview_metric_sql(
     _current_user: EditorUserDep,
     audit: AuditDep,
 ) -> MetricPreviewResponse:
-    """Stateless dry-run of a sql-kind metric SELECT (editor-gated).
+    """Dry-run a SQL metric query without persisting anything (editor required).
 
-    Validates the SQL with the same safety gate the worker uses and executes it
-    against the data source over the last 50 buckets of the requested interval
-    (hard-capped at 200 rows); nothing is persisted. Expected user mistakes —
-    bad SQL, missing time/value columns, warehouse errors — return 200 with
-    ``error`` set so the editor can render them inline. A data source this
-    project may not use is a 404, whether the id is unknown or belongs to
-    another project — the same status and sentence the fact-table doors answer.
+    Runs up to the last 50 buckets (hard-capped at 200 rows) under read-only SQL
+    validation. Returns 200 with ``error`` set for query or warehouse errors,
+    and 404 if the data source is unknown or belongs to another project.
     """
-    # Audited: see the note on ``fact_tables.preview_fact_table``. This and the
-    # fact-operand preview below are the metrics catalog's two doors where an
-    # editor's SQL reaches a warehouse credential without leaving a stored
-    # object behind, so they are the two that needed a trail.
+    # Audited for the reason given in ``fact_tables.preview_fact_table``: the SQL
+    # runs under a warehouse credential and leaves no stored object behind. Every
+    # preview route in this file must write such an audit row.
     await audit(
         "metric.preview",
         target_type="metric_definition",
@@ -162,15 +157,11 @@ async def preview_fact_operand(
     _current_user: EditorUserDep,
     audit: AuditDep,
 ) -> FactOperandPreviewResponse:
-    """Stateless dry-run of ONE fact operand's row filter (editor-gated).
+    """Dry-run one fact operand's filters without persisting anything (editor required).
 
-    The body is the operand a save would send. Its filters are compiled by the
-    worker's own resolver for the fact table's data-source dialect and the
-    resulting query is executed with a 1-row cap over a bounded recent window;
-    nothing is persisted. Expected user mistakes — an unknown named filter, SQL
-    the warehouse rejects, a measure column the filtered query does not project —
-    return 200 with ``error`` set so the filter editor can render them inline.
-    An unknown project or fact table is a 404.
+    Compiles filters for the fact table's dialect and executes a 1-row check
+    over a recent window. Returns 200 with ``error`` set on filter/SQL errors,
+    and 404 for an unknown project or fact table.
     """
     # The SQL here is a FRAGMENT the server compiles against a SAVED fact
     # table's query, not free-text the caller hands to the warehouse whole — but
@@ -193,15 +184,13 @@ async def preview_metric_series(
     _current_user: EditorUserDep,
     audit: AuditDep,
 ) -> MetricPreviewResponse:
-    """Stateless dry-run of a fact or event-composition metric's series (editor-gated).
+    """Dry-run a fact or event-composition metric series without persisting (editor required).
 
-    The body is the definition a save would send. A fact metric is aggregated by
-    the collector's own code over its last closed buckets (up to 50, capped at
-    a month of wall clock); an event
-    composition is composed from already-collected event counts on its newest
-    scan grid. Nothing is persisted. Expected mistakes and warehouse errors
-    return 200 with ``error`` set; an unknown fact table or data source is a
-    404, an event outside the project a 422.
+    A fact metric aggregates its last closed buckets: up to 50 within 31 days, but at
+    least 8 on a coarse interval. An event composition uses already collected event counts
+    and queries the warehouse only for a distinct-user denominator.
+    Returns 200 with ``error`` set on query errors, 404 for an unknown fact table or data
+    source, and 422 for an event or event type outside the project.
     """
     # Audited with the other previews: a fact draft's filters run under a
     # warehouse credential and leave no stored object behind.
@@ -321,19 +310,17 @@ async def collect_metric_now(
     _current_user: EditorUserDep,
     audit: AuditDep,
 ) -> MetricCollectNowResponse:
-    """Trigger an immediate backfill collection from one metric (editor-gated).
+    """Queue an immediate metric backfill collection (202; editor required).
 
-    SQL/event-composition metrics dispatch alone. A fact metric refreshes every
-    fact table reachable through its operands and recalculates all active fact
-    metrics using those tables in shared batches (the clicked metric is included
-    even when draft). Returns 202 once queued; warehouse queries run in workers.
-    Unknown metric -> 404.
+    SQL and event-composition metrics collect alone. A fact metric, even a draft, also
+    collects the active fact metrics linked to it through shared fact tables, directly or
+    through another metric, up to 25 metrics in all. Returns 404 if unknown, 400 if a fact
+    or SQL metric has no interval, 409 if a collection is already running or being
+    dispatched, and 503 if the job could not be queued.
     """
     result = await metric_definition_service.trigger_metric_collection(session, slug, metric_id)
-    # Re-read for the NAME alone. The 202 body carries ids and a window, and this
-    # row was filed with an empty ``target_name`` — so the Audit log listed a
-    # collect against a bare UUID, while every other row in this router names its
-    # metric. After the trigger, so the 404 path pays nothing.
+    # Fetch the metric name for the audit entry after the trigger succeeds so
+    # 404 paths avoid an extra lookup.
     collected = await metric_definition_service.get_metric_definition(session, slug, metric_id)
     await audit(
         "metric_definition.collect",

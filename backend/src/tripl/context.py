@@ -1,58 +1,14 @@
-"""Request- and task-scoped context variables: organization, request ID, plan branch.
+"""Request- and task-scoped context variables: organization, request ID, branch.
 
-Pure ``contextvars`` state with no HTTP or ASGI dependency, so services,
-logging, tracing and worker tasks read and bind these values without importing
-``tripl.middleware``.
+Pure ``contextvars`` state with no HTTP or ASGI dependency. The auth
+dependencies in ``api.deps`` bind the organization before any slug lookup.
+``OrgPathRewriteMiddleware`` resets it per request, so it cannot leak into the
+next one. When unbound, :func:`require_org_id` and every slug lookup raise
+:class:`OrgContextMissing` (500), while :func:`current_org` returns ``None``.
+Workers look projects up by ID, and scripts use :func:`bound_org`.
 
-Organization context (F20 PR2, GH #273):
-
-Every project lives in exactly one organization, and a project slug is only a
-name inside that organization. So a slug is never resolved on its own: it is
-resolved against the organization this request is acting in, which this module
-carries from the one place that decides it to every place that needs it.
-
-* The one binder is the auth dependency (:func:`tripl.api.deps.get_current_user`
-  and ``_resolve_api_key_user``), which resolves the organization through
-  :func:`tripl.services.orgs.org_resolution.resolve_request_org` BEFORE anything
-  resolves a slug — the project-bound key fence included (critique #2).
-* The readers are :mod:`tripl.services.projects.project_lookup` (``resolve_project``,
-  ``resolve_project_id``, ``project_slug_clause``) and whatever later needs the
-  organization id itself.
-
-An unbound organization is a programming error, not a default:
-:func:`require_org_id` raises :class:`OrgContextMissing` (a 500), so a code path
-that forgot to resolve one fails loudly instead of quietly reading the default
-organization's projects. Worker tasks have no request organization and resolve
-projects by id; a script that needs a slug lookup binds one with
-:func:`bound_org`.
-
-The fence between requests is :class:`tripl.middleware.org_path_rewrite.
-OrgPathRewriteMiddleware`, which sets the variable to ``None`` on entry and
-resets it on exit. That reset is load-bearing for the same reason as
-:func:`bound_branch`'s: the suite drives the app through
-``httpx.ASGITransport``, which awaits it in the CALLER's task, so an unfenced
-``set()`` would bleed one request's organization into the next — and a test's
-own binding into a request that failed to resolve one.
-
-Plan-branch context for the audit writer:
-
-``audit_service.record`` must not grow a ``branch=`` argument in the
-branch-scoped routes that call it — that is a standing invitation for the next
-branch-scoped route to forget it, which is how an earlier bug arrived in the first
-place. That is a claim about the routes that audit, not about every write route:
-whether a write is audited is decided route by route, and some writes record
-nothing at all. What this module guarantees is narrower: a row
-that IS written from a route that declares ``BranchIdDep``, on a request whose
-``?branch=`` resolves to a branch other than main, carries that branch. Two
-kinds of request leave ``branch_id`` NULL with a working branch in play: routes
-that address the branch by path (``/branches/{id}/revert`` and the like), which
-name it in ``target_id`` instead, and routes that deliberately omit
-``BranchIdDep`` although the client sends ``?branch=``
-(``POST /properties/drifts/{id}/action``, whose write lands on main whatever the
-request is scoped to). ``?branch=`` is already resolved in exactly one
-place (:func:`tripl.api.deps.get_branch_id_override`), so it is bound there and
-read in exactly one place (:func:`tripl.services.audit.audit_service.record`). Those
-two are the only binder and the only reader; each names the other in a comment.
+Plan-branch context is bound only in :func:`tripl.api.deps.get_branch_id_override`
+and read only in :func:`tripl.services.audit.audit_service.record`.
 """
 
 from __future__ import annotations
@@ -66,13 +22,11 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class OrgRef:
-    """The organization a request acts in. Id and slug travel together.
+    """Organization a request acts in.
 
-    ``step_in_user_id`` is set when the caller acts in it through a platform
-    admin's read-only step-in (F20 PR14) rather than a membership: that user's
-    id. ``services.projects.project_access`` reads it (:func:`stepped_in`) to answer
-    organization role ``member`` and project role ``viewer``; ``api.deps``
-    refuses every write under it.
+    ``step_in_user_id`` is set for a platform admin's read-only step-in rather
+    than membership. ``project_access`` treats it as org ``member`` and project
+    ``viewer``, and ``api.deps`` refuses every write under it.
     """
 
     id: uuid.UUID
@@ -157,13 +111,11 @@ def current_request_id() -> str | None:
 
 @contextmanager
 def bound_request_id(request_id: str) -> Iterator[None]:
-    """Re-bind the contextvar for a block that runs outside the middleware.
+    """Re-bind the request id for code running outside ``RequestIDMiddleware``.
 
-    Needed because ``logging_config._RequestIDFilter`` stamps every record from
-    :func:`current_request_id` and would overwrite an explicit
-    ``extra={"request_id": ...}``. Binding the recovered id around the log call
-    is therefore the only way to get the real id onto a log line emitted from
-    ServerErrorMiddleware.
+    ``logging_config._RequestIDFilter`` overwrites ``record.request_id`` from
+    :func:`current_request_id`, so binding here is required for log lines
+    emitted from ``ServerErrorMiddleware`` to carry the real id.
     """
     token = _request_id_var.set(request_id)
     try:
@@ -173,12 +125,10 @@ def bound_request_id(request_id: str) -> Iterator[None]:
 
 
 def current_branch() -> tuple[uuid.UUID, str] | None:
-    """The branch this request is scoped to, as ``(id, name)``.
+    """Return the bound branch ``(id, name)``, or ``None`` for no branch scope.
 
-    ``None`` means "no branch scope": a request with no ``?branch=`` or one
-    naming main, a route that does not declare ``BranchIdDep``, or any caller
-    outside an HTTP request — worker tasks write no audit rows today, but
-    a future one must degrade to a null branch rather than raise.
+    Returns ``None`` on main, on routes without ``BranchIdDep``, and outside
+    HTTP requests so background callers degrade to a null branch.
     """
     return _branch_var.get()
 
@@ -187,7 +137,7 @@ def current_branch() -> tuple[uuid.UUID, str] | None:
 def bound_branch(branch_id: uuid.UUID, branch_name: str) -> Iterator[None]:
     """Bind the branch for the enclosed block, then unbind it.
 
-    Bare ``try``/``finally`` with no ``except`` on purpose: FastAPI 0.141 raises
+    Bare ``try``/``finally`` with no ``except`` on purpose: FastAPI raises
     ``FastAPIError("Response not awaited…")`` when a yield dependency swallows
     the endpoint's exception, and a bare ``finally`` re-raises.
     """

@@ -1,28 +1,14 @@
-"""Organization management (F20 PR6, GH #273).
+"""Organization management routes under ``/api/v1/orgs``.
 
-Real routes under ``/api/v1/orgs``; ``orgs`` is not in ``ORG_REWRITE_PREFIXES``,
-so ``OrgPathRewriteMiddleware`` never rewrites them. Everything under
-``/orgs/{org}`` is gated on a membership of THAT organization
-(``deps._resolve_path_org``): anyone else — an unknown slug, a ``deleting``
-organization, a non-member, an API key of another organization — gets the same
-404, before any 403.
+Gated on path org membership via ``deps._resolve_path_org`` (non-members,
+unknown/deleting orgs, and foreign API keys get 404 before 403). ``GET /orgs``
+lists caller memberships (plus active step-ins for platform admins).
+``POST /orgs`` delegates to the tenancy policy. The base policy requires a
+platform admin browser session and answers 403 on single-team instances.
 
-* ``GET /orgs`` — the caller's organizations with their role and status (an API
-  key: its own); a platform admin's live step-ins too, flagged ``step_in``.
-* ``POST /orgs`` — from a browser session: a platform admin on a self-hosted
-  instance; any signed-in account on a hosted one (critique #24), which the
-  hosted email-verification gate has already held to a verified address. The
-  creator becomes the owner. Hosted sign-up (``POST /auth/register``) creates
-  the account's first organization the same way.
-* ``GET /orgs/{org}`` and ``GET /orgs/{org}/members`` — any member.
-* ``PATCH /orgs/{org}`` (the name and the default project role; the slug is
-  permanent), member role change and removal, and a member's password reset
-  link — an owner or admin. Owners are managed by owners only, and the last
-  owner can be neither demoted nor removed.
-* ``DELETE /orgs/{org}`` and ``POST /orgs/{org}/transfer-ownership`` — an owner.
-
-Invitations into an organization stay where they were: ``/orgs/{org}/users/
-invitations`` is the rewritten form of ``/users/invitations``.
+Org members read org details and rosters; owners/admins update org settings,
+manage non-owner roles/members, and issue reset links; owners delete orgs and
+transfer ownership. Invitations use ``/orgs/{org}/users/invitations``.
 """
 
 from __future__ import annotations
@@ -68,12 +54,10 @@ router = APIRouter(prefix="/orgs", tags=["organizations"])
 async def list_orgs(
     request: Request, session: SessionDep, current_user: CurrentUserDep
 ) -> list[OrgResponse]:
-    """The organizations the caller belongs to, with their role in each.
+    """List organizations the caller belongs to, with role and status.
 
-    An API key belongs to one organization and lists only that one. A
-    suspended organization is listed with its ``status`` (F20 PR14). A platform
-    admin's browser session also lists the organizations they have a live
-    read-only step-in to, flagged ``step_in``.
+    API keys return only their bound organization. Platform-admin browser
+    sessions also include active read-only step-ins flagged ``step_in``.
     """
     key_org_id = getattr(request.state, "api_key_org_id", None)
     return await org_service.list_my_orgs(
@@ -209,12 +193,11 @@ async def update_member_role(
     audit: AuditDep,
     org: ManagedOrgDep,
 ) -> UserListItem:
-    """Change a member's organization role (owner | admin | member).
+    """Change a member's organization role (``owner``, ``admin``, or ``member``).
 
-    404 for an account outside the organization, 400 when it would leave the
-    organization without an owner, 403 when an admin tries to make or unmake an
-    owner. The same change, errors and ``org.member_role_update`` audit row as
-    ``PATCH /users/{id}``, for the organization the path names.
+    Requires an org owner or admin browser session. Only an owner may make or
+    demote an owner (403). Returns 404 for an account outside the organization and
+    400 when demoting the last owner.
     """
     return await change_member_role(
         session, audit, org_id=org.id, user_id=user_id, role=data.role, actor=current_user
@@ -268,19 +251,12 @@ async def create_member_password_reset_link(
     current_user: PathOrgAdminUserDep,
     org: ManagedOrgDep,
 ) -> MemberPasswordResetLink:
-    """A single-use password reset link for a member, for the caller to hand over.
+    """Create a single-use password reset link to hand to a member (nothing is emailed).
 
-    For a member who forgot their password on an instance that cannot send
-    email. The link is in the body and nowhere else: nothing is mailed. It is
-    the emailed reset's token, with its expiry, and it replaces any earlier
-    link of the account; the member's password keeps working until the link is
-    used. Audited as ``user.password_reset_link``.
-
-    404 for an account outside the organization; 403 for the caller's own
-    account, an owner when the caller is an admin, a member of an organization
-    the caller does not manage, or a platform admin when the caller is not one;
-    409 when the account has not verified its address. The rules are
-    ``password_reset_links``'s.
+    Requires an org owner or admin browser session. Replaces earlier links; the
+    current password works until the link is used. 403 for yourself, for an owner
+    unless you are one, for a platform admin unless you are one, and for a member of
+    another organization you do not manage. 404 outside the organization, 409 unverified.
     """
     issued = await password_reset_links.issue_for_member(
         session, org.id, user_id, actor=current_user

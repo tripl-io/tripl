@@ -26,12 +26,10 @@ class EmailConfig:
     # STARTTLS, it is a different conversation from the first byte.
     smtp_security: str
     smtp_from_address: str
-    #: Whether a per-destination From: override may replace ``smtp_from_address``
-    #: (critique #16). True for the operator scope — which, on a self-hosted
-    #: instance, includes the default organization — and for an organization
-    #: that supplies its OWN relay. False when an organization's mail goes out
-    #: through the operator's relay: the operator's server must not send under
-    #: a sender the organization picked, so the configured sender is used.
+    #: Whether a per-destination From: override may replace ``smtp_from_address``.
+    #: True for the operator scope (including default org on self-hosted) and
+    #: for an org with its own relay. False when an org sends via the operator's
+    #: relay so tenants cannot spoof sender addresses on the operator's server.
     from_override_allowed: bool = True
     #: Whether ``smtp_host`` is an organization's own host that passed the
     #: private-address guard (``app_settings_email.email_config_for``). Such a
@@ -41,11 +39,10 @@ class EmailConfig:
 
 
 def email_sender_for(override: str | None, email_config: EmailConfig) -> str:
-    """The From: address an alert email goes out under (critique #16).
+    """Return the effective From: address for an alert email.
 
-    A destination's ``email_from_address`` is honoured only when the relay
-    belongs to the scope that set it (``from_override_allowed``); otherwise the
-    relay's configured sender is used and the override is silently ignored.
+    Honours ``override`` only when ``email_config.from_override_allowed`` is
+    true; otherwise silently uses ``email_config.smtp_from_address``.
     """
     if override and email_config.from_override_allowed:
         return override
@@ -53,12 +50,10 @@ def email_sender_for(override: str | None, email_config: EmailConfig) -> str:
 
 
 def single_line(value: str) -> str:
-    """Fold any line break (and runs of whitespace) into single spaces.
+    """Collapse line breaks and whitespace runs into single spaces.
 
-    Rule and project names are validated with ``strip()`` only, so an inner
-    newline is legal — and an email ``Subject`` or a Jira summary carrying one is
-    refused outright (``EmailMessage`` raises), failing every delivery of that
-    rule on every retry.
+    Rule and project names allow inner newlines, which cause ``EmailMessage``
+    subjects and Jira summaries to raise and fail every retry.
     """
     return " ".join(value.split())
 
@@ -77,12 +72,10 @@ def send(
     subject: str,
     body: str,
 ) -> None:
-    """Send one plain-text message through ``relay``; raise on any refusal.
+    """Send one plain-text email through ``relay``; raise on any refusal.
 
-    A guarded relay (``smtp_host_guarded``: an organization's own) is connected
-    to through :func:`safe_smtp.open_pinned`: the host is resolved and vetted
-    once more and the socket opened to that address, with the certificate
-    checked against the name.
+    When ``relay.smtp_host_guarded`` is true, connects via
+    :func:`safe_smtp.open_pinned` (re-vetted public IP and verified TLS cert).
     """
     msg = EmailMessage()
     msg["From"] = from_address

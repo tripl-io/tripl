@@ -95,7 +95,7 @@ async def list_property_drifts(
     kind: PropertyDriftKind | None = None,
     active_only: bool = False,
 ) -> PropertyDriftListResponse:
-    """New, missing-required and type-changed properties a scan saw (F23)."""
+    """List new, missing-required, and type-changed property drifts detected by scans."""
     return await property_drift_service.list_property_drifts(
         session,
         slug,
@@ -149,15 +149,10 @@ async def list_value_drifts(
     )
 
 
-# The one audited handler in this module with no ``BranchIdDep``, and
-# deliberately so. Value drifts are only ever detected against main
-# (event_generator resolves ``main_branch_id`` and passes it to
-# ``detect_variable_value_drifts``), and ``apply_drift_action`` writes to
-# ``variable.branch_id`` — main — whatever the request is scoped to. Declaring
-# the dependency would bind the caller's branch and stamp the audit row with a
-# branch the write never touched, which is the misattribution the audit
-# chip exists to end. No chip is the correct rendering here: the write is on main.
-# So the accept takes main's lock and asks its policies itself.
+# Intentionally omits ``BranchIdDep``: value drifts are detected and applied
+# only on main, so binding ``?branch=`` would misattribute the audit row to a
+# branch that was never modified. Without ``BranchIdDep`` nothing else locks
+# main or asks its write policies, so ``accept`` must call ``hold_main_for_a_write``.
 @router.post("/drifts/{drift_id}/action", response_model=VariableValueDriftResponse)
 async def apply_value_drift_action(
     session: SessionDep,
@@ -253,11 +248,10 @@ async def clear_property_values(
         ),
     ] = None,
 ) -> None:
-    """Drop the variable's observed contexts and keep the variable.
+    """Clear observed value contexts for a property while keeping its definition.
 
-    Deleting the variable was the only reset available and it takes the
-    description, documented values, bindings, overrides and drift triage with
-    it — none of which a scan rebuilds.
+    Requires editor access. Pass ``context_id`` to remove a single observed
+    context instead of all of them.
     """
     name, removed = await variable_service.clear_variable_values(
         session, slug, variable_id, branch_id, context_id
@@ -290,8 +284,7 @@ async def list_property_events(
     variable_id: uuid.UUID,
     branch_id: BranchIdDep,
 ) -> list[PropertyEventResponse]:
-    """The events whose property list carries this property, with each entry's
-    required flag, override and last measured presence (F23.8)."""
+    """List events carrying this property, with required flag, override, and presence."""
     return await property_events_service.list_property_events(session, slug, variable_id, branch_id)
 
 
@@ -307,8 +300,7 @@ async def bulk_upsert_event_overrides(
     audit: AuditDep,
     branch_id: BranchIdDep,
 ) -> PropertyEventsBulkResult:
-    """Add the property to many events' lists, or apply one patch to each entry:
-    the single PUT's semantics, all or nothing (F23.8)."""
+    """Attach or update this property across multiple events atomically (editor required)."""
     variable_name, touched, result = await property_events_service.bulk_upsert_property_events(
         session, slug, variable_id, data, branch_id
     )
@@ -339,8 +331,10 @@ async def bulk_delete_event_overrides(
     audit: AuditDep,
     branch_id: BranchIdDep,
 ) -> PropertyEventsBulkResult:
-    """Take the property off many events' lists (F23.8). Events that do not
-    carry it are skipped, and the audit row names only the entries removed."""
+    """Remove this property from multiple events (editor required).
+
+    Events that do not carry the property are skipped.
+    """
     variable_name, removed, result = await property_events_service.bulk_delete_property_events(
         session, slug, variable_id, data, branch_id
     )
@@ -377,9 +371,7 @@ async def upsert_event_override(
     await audit(
         "variable.override_set",
         target_id=variable_id,
-        # The VARIABLE's name: the target is a variable, and filing the event's
-        # name here made the row read as though the event were the thing changed.
-        # The event is in the payload, where it belongs.
+        # Use the variable's name as target_name; event details live in payload.
         target_name=variable_name,
         payload={
             "event_id": str(event_id),
@@ -406,8 +398,6 @@ async def delete_event_override(
     await audit(
         "variable.override_delete",
         target_id=variable_id,
-        # Was filed with no ``target_name`` at all, so the trail read as an
-        # anonymous delete.
         target_name=variable_name,
         payload={"event_id": str(event_id), "event_name": event_name},
     )
@@ -426,22 +416,10 @@ async def update_property(
     v, previous_name = await variable_service.update_variable(
         session, slug, variable_id, data, branch_id
     )
-    # The raw patch body is an honest payload for every field but one, and that
-    # one now carries its own key. A ``name`` change is not confined to this row:
-    # ``update_variable`` also rewrites ``${old}`` to ``${new}`` in every event
-    # field value on the branch, and this record used to carry only the NEW name
-    # — target_name too — so the token that was replaced was not recoverable
-    # from the trail. ``previous_name`` is added only on an actual rename, so an
-    # ordinary patch is unchanged and its presence is itself the signal that the
-    # branch-wide rewrite ran.
-    #
-    # That was the survivor of a larger miss. While excluding a variable also
-    # deleted every observed context and drift row for it, a record reading
-    # ``{"excluded_from_scans": true}`` under a generic "variable.update" was
-    # the only trace of an irreversible bulk delete; the delete is gone, and now
-    # so is the rename gap. Anything else added to ``update_variable`` that
-    # touches rows this body does not name needs its own action or its own
-    # payload key.
+    # Include ``previous_name`` on renames because ``update_variable`` rewrites
+    # ``${old}`` to ``${new}`` across event field values on the branch, and the
+    # replaced token would otherwise be lost from the audit trail. Any future
+    # side effect in ``update_variable`` needs its own payload key or action.
     payload = data.model_dump(exclude_unset=True)
     if previous_name != v.name:
         payload["previous_name"] = previous_name

@@ -21,17 +21,11 @@ from tripl.core import safe_http
 
 
 def _safe_url_for_error(url: str) -> str:
-    """Scheme and host only — the rest of a destination URL is often the secret.
+    """Return scheme and host only so secrets in path or query never leak.
 
-    This used to mask the Telegram bot token with a Telegram-shaped regex, which
-    left every other channel untouched: a failed Slack delivery put the full
-    incoming-webhook URL into ``alert_deliveries.error_message``, which the API
-    returns and the UI renders. That URL IS the credential — anyone who can read
-    it can post to the channel. Generic webhooks and tracker URLs
-    carry tokens in the path or query just as often.
-
-    The status code and the response body already carry the diagnostic value;
-    the host is enough to say which destination failed.
+    Webhook, Telegram, and tracker URLs often embed credentials in the path or
+    query, and error messages are stored in ``alert_deliveries.error_message``
+    and returned by the API.
     """
     parsed = urlparse(url)
     if not parsed.scheme or not parsed.netloc:
@@ -40,42 +34,26 @@ def _safe_url_for_error(url: str) -> str:
 
 
 def reject_private_target(url: str, *, field: str) -> None:
-    """Re-validate the destination host immediately before the outbound request.
+    """Re-validate the destination host immediately before an outbound request.
 
-    Config-time validation can be bypassed by DNS rebinding (a hostname that
-    resolved to a public IP at save time later resolving to 169.254.169.254 /
-    RFC1918), so we re-check the resolved host here to defend the send path.
-    On its own that is check-then-connect: the connection resolves the name
-    again. Where outbound hosts must be public, the request itself connects to
-    the address it vetted (see the outbound rules below).
+    Guards against DNS rebinding to private IPs (169.254.169.254 / RFC1918)
+    after save time. Alone this is check-then-connect; under
+    ``Settings.public_hosts_only`` the request dials the vetted IP directly.
     """
     hostname = urlparse(url).hostname
     if hostname:
         reject_private_host(hostname, field=field)
 
 
-# The outbound rules every request below shares, in one place
-# (:func:`_request_json`):
-#
-# * HTTPS only, redirect hops included. Every URL these channels are configured
-#   with is https already (the destination validators and the fixed Telegram,
-#   Linear and PagerDuty endpoints), so refusing http costs nothing and keeps
-#   TLS as the defence against DNS rebinding on every hop: a rebound private
-#   address cannot present a certificate for the name. An https -> http hop
-#   used to be followed, which turned a public destination's 302 into a
-#   plain-HTTP request to whatever address the next lookup returned.
-# * When outbound hosts must be public (``Settings.public_hosts_only``:
-#   OUTBOUND_PUBLIC_HOSTS_ONLY, always on a hosted instance), the request goes
-#   through ``safe_http.send_pinned``: the name is resolved once, every address
-#   vetted, and the connection made to the vetted one, so what was checked is
-#   what is reached. No redirect is followed there: a 3xx is a failure.
-#   Otherwise urllib sends it (keeping an operator's proxy settings) and a hop
-#   to a public https host is followed, its target checked first.
-# * Bounded reads: an answer is read up to :data:`_MAX_RESPONSE_BYTES`, an
-#   error body up to :data:`_MAX_ERROR_BODY_BYTES`, and the error message
-#   carries at most :data:`_MAX_DETAIL_CHARS` of it. That message is stored on
-#   the delivery, written to the audit log and shown to the editor who pressed
-#   Test, so it must not be a way to read a receiver's whole answer back.
+# Outbound rules shared by :func:`_request_json`:
+# - HTTPS only, on every redirect hop too. A name rebound to a private address
+#   fails TLS, because that address has no certificate for the name.
+# - Under ``Settings.public_hosts_only``, ``safe_http.send_pinned`` resolves
+#   once, vets every address and dials the vetted one. A 3xx is a failure.
+# - Otherwise urllib sends the request and honours proxy settings. It follows a
+#   redirect only to an https host that passes the private-address check.
+# - Reads and error details are bounded. Errors are stored and shown to the
+#   editor who pressed Test, so they must not expose a receiver's whole answer.
 _TIMEOUT_SECONDS = 10
 #: The whole request on the pinned path, name lookup and body read included.
 _DEADLINE_SECONDS = 30
@@ -99,23 +77,11 @@ def _origin(url: str) -> tuple[str | None, int]:
 
 
 class _ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Run the SSRF guard on every redirect hop, not just the configured URL.
+    """Enforce HTTPS, SSRF checks, and credential stripping on every redirect hop.
 
-    ``reject_private_target`` only ever sees the URL an operator saved, while
-    urllib's default opener follows a 3xx to any host with no second check. A
-    public destination answering ``302 -> 169.254.169.254`` therefore reached
-    the metadata endpoint anyway, and a non-2xx final hop put that response
-    body into the delivery error the API returns.
-
-    Raising the guard's own ValueError instead of returning ``None`` (which
-    urllib turns into an opaque HTTP 302 error) keeps the reason in the message
-    the operator reads.
-
-    The hop is still followed when the target is a public https URL, so
-    credentials must be dropped when the origin changes: urllib copies every
-    header except the content ones onto the new request, which handed the
-    operator's Jira basic auth and webhook secret to whatever public host
-    answered the 302.
+    Without this, urllib follows 3xx to private hosts (e.g. 169.254.169.254)
+    and forwards Jira auth or webhook secrets across origins. Raises
+    ``ValueError`` instead of returning ``None`` so the operator sees the reason.
     """
 
     def redirect_request(
@@ -263,12 +229,10 @@ def post_json_with_status(
     body: dict[str, object],
     headers: dict[str, str] | None = None,
 ) -> tuple[int, dict[str, object] | None]:
-    """:func:`post_json`, plus the HTTP status of the 2xx answer.
+    """:func:`post_json`, plus the 2xx HTTP status code.
 
-    For the one channel whose contract names a specific success code: the
-    PagerDuty Events API answers an accepted event with 202, and anything else
-    — a 200 from a proxy that swallowed the request included — is not an
-    event PagerDuty has queued. Every non-2xx still raises, exactly as above.
+    Needed by PagerDuty Events API, which accepts events only with 202 (a 200
+    from an intercepting proxy means the event was not queued). Non-2xx raises.
     """
     return _request_json("POST", url, body, headers)
 

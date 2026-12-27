@@ -1,4 +1,4 @@
-"""Incident summary routes (F14, #267). Thin: the service does the work."""
+"""Incident summary routes. Thin HTTP layer over ``incident_summary_service``."""
 
 import uuid
 

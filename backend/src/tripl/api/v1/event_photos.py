@@ -93,8 +93,8 @@ async def upload_event_photo(
             detail="Too many uploads; please retry shortly.",
             headers={"Retry-After": str(retry_after)},
         )
-    # The project's organization's limits and storage (F20 PR11): checked while
-    # the file is read, so a refused upload is never buffered whole.
+    # Enforce the org's upload limits while streaming so refused uploads are
+    # never buffered in full.
     policy = await event_photo_service.policy_for_slug(session, slug)
     data = await event_photo_service.read_upload(file, policy)
     photo = await event_photo_service.upload_photo(
@@ -167,13 +167,10 @@ async def download_event_photo(
     event_id: uuid.UUID,
     photo_id: uuid.UUID,
 ) -> Response:
-    """Stream the photo bytes through the API.
+    """Stream an event photo's raw bytes (200) or return 204 for Figma links.
 
-    The serving path for every photo on the local backend, the default, whose
-    files are not reachable from the browser. On GCS a photo's `url` field is
-    a signed or public URL the browser fetches directly; when that URL cannot
-    be made, for instance with credentials that cannot sign, the `url` field
-    points here instead.
+    Used for local storage and as a fallback when direct GCS URLs cannot be
+    signed. Requires project membership.
     """
     photo = await event_photo_service.get_photo(session, slug, event_id, photo_id)
     if photo.kind != event_photo_service.PHOTO_KIND_PHOTO or not photo.storage_key:

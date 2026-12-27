@@ -1,20 +1,11 @@
-"""Bring the database schema up to date: the core's migrations, then each extension's.
+"""Database migration runner: core schema, demo warehouse, then extensions.
 
-``python -m tripl.migrate`` is what the ``migrate`` one-shot of ``compose.yaml``
-runs. The core's step is exactly ``alembic upgrade head`` with the
-``alembic.ini`` in the working directory, so a Community install does what it
-always did.
-
-Then the demo warehouse is provisioned (a database, a read-only role and the
-warehouse schema on the same server; see ``core/demo_warehouse/provision.py``).
-That step never fails the run: what tripl's role may not do is logged as a
-warning, and demos use the in-memory engine until it is done.
-
-An extension that owns tables migrates them itself: it declares an entry point
-in the ``tripl.migrations`` group whose object is a callable taking no
-arguments, and keeps its own Alembic history (a version table of its own), so
-the core's single migration head is untouched. Those run after the core's, in
-entry point name order, because their tables reference the core's.
+Runs ``alembic upgrade head`` using ``alembic.ini`` in the working directory.
+Demo warehouse provisioning runs next and warns without failing so missing DB
+privileges fall back to the in-memory engine. Extension callables under the
+``tripl.migrations`` entry point group run last in name order because their
+tables reference core tables; each extension maintains its own Alembic version
+table.
 """
 
 from __future__ import annotations

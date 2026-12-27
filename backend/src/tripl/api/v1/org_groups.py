@@ -1,21 +1,11 @@
-"""Organization groups (F20, GH #273): ``/api/v1/orgs/{org}/groups``.
+"""Organization groups routes under ``/api/v1/orgs/{org}/groups``.
 
-Real routes: ``groups`` is not in ``ORG_REWRITE_PREFIXES`` and has no legacy
-form. Every route is gated on the path's organization first
-(``deps._resolve_path_org``): a stranger gets 404 before any 403, and a group id
-of another organization answers 404 like an unknown one.
-
-* ``GET /orgs/{org}/groups`` and ``GET /orgs/{org}/groups/{group_id}`` — any
-  member of the organization (an API key of it too).
-* create, rename/describe, delete, member add/remove — an owner or admin of
-  the organization, from a browser session. A member added must be a member of
-  the organization (404 otherwise).
-
-Every change is audited as ``org.group.*``. A group managed by the
-organization's SCIM provisioning (``managed_by_scim``) answers 409 to a rename,
-a delete and a member change here: the identity provider owns it. Its
-description stays editable. Consumers (F24 note sharing, event-type owners, alert routing) read
-groups through ``org_group_service.group_member_ids``.
+``deps._resolve_path_org`` runs first, so a non-member gets 404 before any 403.
+A group id of another organization answers 404 like an unknown one
+(``org_group_service``). Any member may read, also with an API key of the
+organization. Writes need an org owner or admin browser session and are audited
+as ``org.group.*``. A SCIM-managed group answers 409 to a rename, a delete or a
+member change; its description stays editable.
 """
 
 from __future__ import annotations

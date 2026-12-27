@@ -65,7 +65,7 @@ def _build_tracer_provider() -> Any:  # pragma: no cover — exercised at runtim
 
 
 def _bind_request_id(span: Any, _scope: Any) -> None:  # pragma: no cover — hook
-    """Bind the per-request id onto the server span so trace_id ⇆ request_id correlate.
+    """Bind the per-request id onto the server span to correlate trace_id and request_id.
 
     Runs as the FastAPI server-request hook once the span is created. Reads the
     id from the request_id contextvar (set by RequestIDMiddleware from the

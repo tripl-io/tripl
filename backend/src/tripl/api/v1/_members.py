@@ -29,12 +29,11 @@ async def change_member_role(
     role: OrganizationRole,
     actor: User,
 ) -> UserListItem:
-    """Change a member's organization role, audited as ``org.member_role_update``.
+    """Change a member's organization role and record ``org.member_role_update``.
 
-    404 for an account outside the organization, 400 when the change would
-    leave it without an owner, 403 when an admin tries to make or unmake an
-    owner. The role change and its audit row are committed together. The
-    member stays signed in; the new role applies from their next request.
+    Returns 404 outside the org, 400 if demoting the last owner, and 403 if an
+    admin tries to promote or demote an owner. Commits the role change and
+    audit row together; the new role applies on the member's next request.
     """
     target, old_role, invitations = await user_service.update_org_role(
         session, org_id, user_id, role, actor_id=actor.id

@@ -1,23 +1,11 @@
-"""Shared SQLAlchemy connection-pool configuration.
+"""Shared SQLAlchemy connection-pool and PostgreSQL session settings.
 
-Three engine-creation sites in this codebase share the same pool tuning. This
-module is the single source of truth for those parameters so they cannot drift
-apart. The three engines differ only in their *pooling strategy*, which is
-driven by where they run:
-
-- **async (API)** — ``tripl.database``: the FastAPI process is a single
-  long-lived event loop, so a real pooled ``QueuePool`` (these constants) is
-  the right fit.
-- **sync (worker)** — ``tripl.jobs.db``: each forked worker child is a
-  long-lived process that checks out a session per task, so it also uses a
-  real pooled engine with these same constants.
-- **async + NullPool (worker bridge)** — ``tripl.worker.db``:
-  ``run_in_worker_session`` runs async services from a worker task, on a fresh
-  ``asyncio.run()`` loop per invocation.
-  asyncpg binds connections to the loop that opened them, so a pooled engine
-  would hand a later loop a connection from an already-closed loop. That site
-  deliberately uses ``NullPool`` instead of these pool-size constants and
-  disposes the engine before the loop closes.
+``tripl.database`` uses all pool constants for the API async engine.
+``tripl.jobs.db`` and ``tripl.worker.supervisor`` share ``POOL_PRE_PING``,
+``POOL_RECYCLE_SECONDS``, and ``postgres_connect_args`` (``jobs.db`` sizes its
+pool from ``worker_db_pool_size`` and ``worker_db_max_overflow``).
+``tripl.worker.db.run_in_worker_session`` uses ``NullPool`` instead of pooling
+because ``asyncpg`` binds connections to the event loop that opened them.
 """
 
 from __future__ import annotations

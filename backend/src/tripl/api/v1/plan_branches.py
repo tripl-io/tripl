@@ -52,14 +52,11 @@ async def list_branches(
     slug: str,
     include_diff_counts: bool = False,
 ) -> PlanBranchList:
-    """List a project's branches.
+    """List a project's plan branches.
 
-    ``include_diff_counts`` fills ``ahead`` / ``behind_base`` for each open
-    feature branch (draft, ready_for_review, changes_requested, approved) from a
-    single shared main snapshot, so a branches list does not need one
-    ``/branches/{id}/diff`` call per row. Merged and closed branches keep both
-    null, like main. It is opt-in because it costs one plan snapshot per open
-    branch plus one for main; leave it off when you only need the branch rows.
+    Set ``include_diff_counts=true`` to populate ``ahead`` and ``behind_base``
+    for open feature branches in one pass (null on main, merged, and closed
+    branches). Leave off when you only need branch metadata.
     """
     return await plan_branch_service.list_branches(
         session, slug, include_diff_counts=include_diff_counts
@@ -289,22 +286,18 @@ async def transfer_branch_changes(
     branch_id: uuid.UUID,
     data: BranchTransferRequest,
 ) -> BranchTransferResult:
-    """Move or copy rows of this branch's diff onto another open branch.
+    """Move or copy rows of this branch's diff onto another open branch (editor required).
 
-    ``move`` applies them on the target and undoes them here; ``copy`` only
-    applies them. What a row needs comes along (``carried``, with
-    ``needed_by``); a row the target already says is ``skipped``.
-    ``dry_run`` makes every write and rolls it back; with it,
-    ``target_branch_id`` may be null to preview against a branch cut from main
-    now. Refusals write nothing: 400 for a housekeeping row, main, the branch
-    itself as target, or a deleted event type, field or meta field
-    (``removed_not_transferable``); 422 for a null target without ``dry_run``
-    (request validation); 409 for a merged or closed target, a move off a
-    merged or closed branch (a copy off a closed one is allowed),
-    ``transfer_base_mismatch`` (cut from different main content; the message
-    names the branch to update), ``transfer_conflicts`` (every refused row at
-    once), ``transfer_constraint_violation`` and ``transfer_retry`` (a
-    concurrent write aborted the transaction; worth one more try).
+    ``move`` applies them on the target and undoes them here. ``copy`` only applies them.
+    ``carried`` lists rows a selected row needs. ``skipped`` lists rows the target already has.
+    ``dry_run`` rolls every write back. Only then may ``target_branch_id`` be null, which
+    previews against a branch cut from main now (422 otherwise).
+    Refusals write nothing. 400: a housekeeping row, main on either side, the branch itself
+    as target, or ``removed_not_transferable`` (a deleted event type, field or meta field).
+    409: a merged or closed target, a merged source, a move off a closed source (a copy is
+    allowed), ``transfer_base_mismatch`` (the message names the branch to update from main),
+    ``transfer_conflicts``, ``transfer_constraint_violation``, or ``transfer_retry``
+    (a concurrent write aborted the transaction, so try once more).
     """
     outcome = await plan_branch_transfer_service.transfer_changes(
         session, slug, branch_id, data, user_id=current_user.id
@@ -374,17 +367,15 @@ async def update_from_main(
     branch_id: uuid.UUID,
     data: UpdateFromMainRequest,
 ) -> UpdateFromMainResult:
-    """Three-way merge main INTO the branch; the branch's base becomes main.
+    """Three-way merge main into this branch and make main its new base (editor required).
 
-    Every field both sides changed needs a choice — ``ours`` takes main's
-    value, ``theirs`` keeps the branch's — given inline in ``resolutions`` or
-    saved earlier through ``/resolutions`` (stored choices count only when
-    ``expected_main_hash`` is sent). Refusals, all 409 and all writing
-    nothing: ``unresolved_conflicts`` (with the full ``conflicts`` list),
-    ``update_blocked`` (the preview's ``blockers``), ``main_moved``,
-    ``incomplete_base_snapshot``, ``update_constraint_violation``, and a merged
-    or closed branch. A branch already level with main answers 200
-    with ``updated: false``.
+    Every field both sides changed needs a choice in ``resolutions``: ``ours`` takes
+    main's value, ``theirs`` keeps the branch's. Choices saved earlier count only when
+    ``expected_main_hash`` is sent.
+    A branch already level with main answers 200 with ``updated: false``.
+    Refusals write nothing. 409: ``unresolved_conflicts``, ``update_blocked``,
+    ``main_moved``, ``incomplete_base_snapshot``, ``update_constraint_violation``, or a
+    merged or closed branch. 400: the main branch. 422: a choice for an unknown field.
     """
     outcome = await plan_branch_update_service.update_from_main(
         session, slug, branch_id, data, user_id=current_user.id

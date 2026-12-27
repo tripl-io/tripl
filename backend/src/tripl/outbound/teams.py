@@ -1,21 +1,10 @@
-"""Microsoft Teams: one Adaptive Card per delivery, posted to a webhook URL.
+"""Microsoft Teams Adaptive Card builder and webhook sender.
 
-Teams has two ways in, and both take this body. The retired-but-still-common
-Office 365 connector ("incoming webhook", ``*.webhook.office.com``) and its
-replacement, a Power Automate / Workflows "When a Teams webhook request is
-received" flow, each accept a ``message`` whose attachment is an Adaptive Card.
-The older ``MessageCard`` format reaches only the first, which is why it is not
-used here.
-
-The card carries the PLAIN rendered message — the same text an email gets —
-rather than a markup dialect: the rule's template is written for one of the
-formats ``alert_templates`` knows, and Teams speaks none of them reliably (an
-Adaptive Card ``TextBlock`` renders a Markdown subset, so ``*`` and ``_`` in a
-scope name would turn into formatting). The facts above it are the at-a-glance
-part a phone notification shows.
-
-Card schema 1.4 because it is the highest version both entry points render on
-desktop and mobile today; nothing below needs anything newer.
+Uses Adaptive Card v1.4 wrapped in a ``message`` attachment so both Office 365
+incoming webhooks and Power Automate Workflows accept it (``MessageCard`` only
+works on Office 365 connectors, and v1.4 is the highest version both desktop
+and mobile render). Sends plain rendered text because Teams TextBlocks parse a
+Markdown subset that would corrupt ``*`` and ``_`` in scope names.
 """
 
 from __future__ import annotations

@@ -1,42 +1,17 @@
-"""An organization's own settings: mail, AI chat, search embeddings, row limits
-(F20 PR9, PR10), photo storage (PR11) and issue-tracker defaults (PR12).
+"""Organization settings routes under ``/api/v1/orgs/{org}/settings``.
 
-Real routes under ``/api/v1/orgs/{org}/settings``: ``settings`` is not in
-``ORG_REWRITE_PREFIXES``, so ``OrgPathRewriteMiddleware`` never rewrites them to
-the legacy ``/settings`` (critique #10). Every route is gated on the path's
-organization (``deps._resolve_path_org``: a stranger gets 404 before any 403).
+Not in ``ORG_REWRITE_PREFIXES``; gated on path org (404 before 403 for
+strangers). Owners/admins manage settings, AI/email probes, and tracker
+defaults (browser session); any member may read ``/row-limits`` and
+``/photo-limits``.
 
-* ``GET/PATCH/PUT /orgs/{org}/settings`` and the two probes — an owner or admin
-  of the organization, from a browser session. A body carrying an operator
-  field is a 422 (the update model forbids unknown keys).
-* ``GET /orgs/{org}/settings/row-limits`` — any member (the scan form quotes the
-  caps to whoever fills it in, as ``/settings/row-limits`` does).
-* ``GET /orgs/{org}/settings/photo-limits`` — any member: the organization's
-  upload cap and content types, which the photo drop zone checks before an
-  upload (as ``/settings/photo-limits`` does).
-* ``GET/PATCH /orgs/{org}/settings/trackers`` — owner or admin: the Jira and
-  Linear defaults every project's tracker config falls back to
-  (``org_tracker_defaults_service``). Secrets are never returned.
-
-A save of the ``storage`` section is refused (422) unless the organization's
-own storage is a GCS bucket with a service-account JSON of its own (the JSON is
-write-only, stored encrypted) or — self-hosted only — the local backend; its
-content types must all be on the operator's list, and its cap is at most the
-operator's. The server paths (the local directory, the operator's credential
-file) are not organization settings at all.
-
-A save of the ``search`` section is refused (422) unless the organization's own
-embedding model answers a test embedding with vectors of the operator's width,
-and when it moves the organization's embedding identity the reindex of that
-organization's projects — and no one else's — is queued.
-
-Resolution is org override -> operator override -> env with the credential
-group, fallback-policy and ceiling rules of ``app_settings_service``. On a
-self-hosted instance the default organization's scope IS the operator's
-(critique #17), and the response says so (``scope: "operator"``); writing its
-SMTP relay or AI endpoint there still needs a platform admin (403), because the
-operator's relay carries every user's account mail and other organizations
-inherit both.
+An organization's own storage must be a GCS bucket with its own service-account
+JSON, or the local backend when self-hosted. Limits above the operator's are
+refused. A change of its embedding model is probed and reindexes only its own
+projects. Values fall back from organization to operator to environment. On a
+self-hosted instance the default organization writes the operator's own values,
+which other organizations inherit, so mail relay, AI endpoint, embedding and
+photo fields there need a platform admin (403).
 """
 
 from __future__ import annotations
@@ -145,7 +120,7 @@ async def get_org_photo_limits(
     _current_user: PathOrgMemberUserDep,
     org: ManagedOrgDep,
 ) -> PhotoLimitsResponse:
-    """The organization's photo upload limits (F20 PR11), readable by every member."""
+    """Return this organization's photo upload size and MIME limits (any member)."""
     policy = await photo_storage_service.policy_for_org(session, org.id)
     return PhotoLimitsResponse(
         photo_max_size_mb=policy.max_size_mb, photo_allowed_mime=list(policy.allowed_mime)
@@ -189,7 +164,7 @@ async def get_org_tracker_defaults(
     _current_user: PathOrgAdminUserDep,
     org: ManagedOrgDep,
 ) -> OrgTrackerDefaultsResponse:
-    """The organization's Jira/Linear defaults (F20 PR12); secrets as ``*_configured``."""
+    """Return this organization's Jira and Linear defaults (secrets as ``*_configured``)."""
     return await _tracker_payload(session, org)
 
 

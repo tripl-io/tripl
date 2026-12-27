@@ -27,12 +27,11 @@ _IMAGE_MIME = re.compile(r"^image/[a-z0-9][a-z0-9.+-]*$")
 
 
 def refused_photo_mime(items: list[str]) -> list[str]:
-    """The entries of a photo allow-list that are not raster image types.
+    """Return allow-list entries that are not raster image MIME types.
 
-    Uploads are served from the app's own origin with the type they were
-    stored with, so anything a browser would run there is refused: every
-    non-image type (``text/html``) and SVG or any other XML image, which can
-    carry script. Entries are compared lowercased and stripped.
+    Uploads are served from the app's own origin with their stored MIME type, so
+    non-image types and SVG or XML images (which can run script) are refused.
+    Entries are compared stripped and lowercased.
     """
     refused: list[str] = []
     for item in items:
@@ -65,56 +64,33 @@ def validate_photo_mime_list(value: str) -> str:
 _DEV_CREDENTIAL_MARKERS = ("tripl:tripl", "guest:guest")
 
 # Self-service registration modes for ``Settings.registration_mode``.
-# "open"     — anyone who can reach the instance may create an account. A new
-#              account joins the default organization as a ``member``: it can
-#              read the member roster and create projects of its own, and sees
-#              no existing project until someone adds it (or an owner raises
-#              the organization's ``default_project_role``). Data source
-#              connection details stay with organization owners and admins.
-#              Under DEPLOYMENT_MODE=hosted each sign-up gets an organization
-#              of its own instead.
-# "disabled" — POST /auth/register is refused (403), except for the
-#              first-owner bootstrap on an instance with no users yet.
+# "open": anyone may register. Self-hosted joins the default org as member
+# (sees member roster, can create projects, sees no existing projects unless
+# added or default_project_role is raised). Hosted creates an org per sign-up.
+# "disabled": POST /auth/register returns 403 except first-owner bootstrap.
 REGISTRATION_OPEN = "open"
 REGISTRATION_DISABLED = "disabled"
 REGISTRATION_MODES = (REGISTRATION_OPEN, REGISTRATION_DISABLED)
 
-# Organizations (F20). All three are ENV-ONLY operator settings — never editable
-# through app_settings. The migration reads all three; request handling reads
-# DEPLOYMENT_MODE too (services/orgs/org_resolution.py): a request whose URL names
-# no organization acts in the default organization when self-hosted, and in the
-# user's only organization when hosted (400 "Organization required" when the
-# user has none or several).
-#
-# DEPLOYMENT_MODE
-#   "self_hosted" — one team's instance: everyone lives in the default
-#                   organization and the instance owners operate the platform.
-#   "hosted"      — a multi-tenant service. Platform admins come only from
-#                   PLATFORM_ADMIN_EMAILS, never from being an instance owner.
-# ORG_SETTINGS_OPERATOR_FALLBACK
-#   "all"  — an organization without its own AI / SMTP / embeddings settings
-#            uses the operator's.
-#   "none" — such an organization has those features disabled.
+# Env-only tenancy mode (never editable via app_settings).
+# "self_hosted": one team in the default organization. Its first account is a platform admin.
+# A URL that names no organization uses the default one.
+# "hosted": multi-tenant. Owning an organization never makes a platform admin: the flag comes
+# from a verified PLATFORM_ADMIN_EMAILS address, ``tripl-admin`` or another platform admin.
+# A URL that names no organization uses the user's only active one, or is refused.
 DeploymentMode = Literal["self_hosted", "hosted"]
 DEPLOYMENT_SELF_HOSTED: DeploymentMode = "self_hosted"
 DEPLOYMENT_HOSTED: DeploymentMode = "hosted"
+# Env-only fallback for orgs without own AI/SMTP/embeddings config: "all" uses
+# operator settings; "none" disables those features for those orgs.
 OrgSettingsOperatorFallback = Literal["all", "none"]
 
-# How the SMTP client secures the connection. These are three different
-# protocols, not three strengths of one:
-# "none"         — plaintext for the whole session. Only sane for a relay on
-#                  localhost or a trusted network segment.
-# "starttls"     — connect in plaintext, read the server's greeting, then
-#                  upgrade in place with STARTTLS. The submission-port (587)
-#                  convention.
-# "implicit_tls" — the socket is wrapped in TLS BEFORE anything is sent, so the
-#                  greeting itself arrives encrypted. The SMTPS convention, and
-#                  what port 465 means.
-#
-# The distinction is not cosmetic: a client that speaks STARTTLS to an
-# implicit-TLS port waits for a plaintext greeting that never comes and blocks
-# until its timeout. That is what took password-reset delivery down on a
-# SendGrid relay configured for 465.
+# SMTP transport security modes (distinct protocols):
+# "none": plaintext (safe only for localhost or a trusted network).
+# "starttls": plaintext greeting then STARTTLS upgrade (port 587).
+# "implicit_tls": TLS wraps the socket before the greeting (port 465).
+# Do not use "none" or "starttls" on an implicit-TLS port: the client waits for a
+# plaintext greeting that never comes and blocks until its timeout.
 SMTP_SECURITY_NONE = "none"
 SMTP_SECURITY_STARTTLS = "starttls"
 SMTP_SECURITY_IMPLICIT_TLS = "implicit_tls"
@@ -157,11 +133,9 @@ class Settings(BaseSettings):
     # HSTS is opt-in; only safe behind HTTPS with secure cookies.
     hsts_enabled: bool = False
     hsts_max_age_seconds: int = 31_536_000  # 1 year
-    # Optional Content-Security-Policy. Default leaves it unset so the app
-    # doesn't break before a CSP is reviewed for the deployed origin. When
-    # serve_frontend is on and this is empty, a SPA-appropriate CSP is applied
-    # automatically (see SecurityHeadersMiddleware) so consolidating doesn't drop
-    # the policy the standalone static tier used to set.
+    # Optional Content-Security-Policy. Empty omits the header unless
+    # serve_frontend is true, in which case SecurityHeadersMiddleware applies a
+    # default SPA policy. Control characters are rejected.
     content_security_policy: str = ""
 
     # Frontend serving. When serve_frontend is true the API also serves the built
@@ -193,55 +167,22 @@ class Settings(BaseSettings):
     # folder of images is never refused; a script looping on the upload route
     # is. 0 disables. Env-only (not an admin-UI setting), read once at startup.
     rate_limit_photo_upload_per_hour: int = Field(default=300, ge=0)
-    # Whether to derive the client IP from proxy-supplied headers
-    # (rate_limit_client_ip_header when set, then X-Real-IP, then the rightmost
-    # X-Forwarded-For entry, the one the nearest proxy appended) for rate-limit
-    # bucketing. Defaults to FALSE:
-    # use the direct socket peer (request.client.host), which is correct when the
-    # API is the edge — including the consolidated single container where FastAPI
-    # serves the SPA itself (serve_frontend) with no proxy in front. Enable this
-    # ONLY when a trusted proxy/LB sits in front and *overwrites* X-Real-IP with
-    # the real client address on every request; a raw X-Forwarded-For is
-    # attacker-controlled, so trusting it on a directly-exposed API lets an
-    # unauthenticated caller rotate it per request to bypass the limit entirely.
+    # Trust proxy headers for rate-limit IP bucketing (rate_limit_client_ip_header,
+    # then X-Real-IP, then rightmost X-Forwarded-For). Default false uses the
+    # direct socket peer. Enable only when a trusted proxy overwrites those
+    # headers: on a directly exposed API, callers can spoof headers to bypass
+    # rate limits.
     rate_limit_trust_forwarded_for: bool = False
-    # A single-value header the edge proxy sets to the real client address
-    # (e.g. "CF-Connecting-IP" behind Cloudflare), consulted FIRST when
-    # rate_limit_trust_forwarded_for is on; ignored when it is off. Blank (the
-    # default) keeps the X-Real-IP / X-Forwarded-For order. Only the header's
-    # last comma-separated value is used. Name it only when
-    # every request reaches the API through that proxy, which overwrites the
-    # header: a client talking to the API directly can set it to anything.
-    # Env-only (RATE_LIMIT_CLIENT_IP_HEADER) on purpose, unlike the trust flag
-    # above, which the admin UI can also toggle.
+    # Single-value proxy IP header (e.g. "CF-Connecting-IP"), checked first when
+    # rate_limit_trust_forwarded_for is true and ignored when false. Uses the
+    # last comma-separated value. Env-only: set only when every request passes
+    # through a proxy that overwrites it, or direct clients can forge it.
     rate_limit_client_ip_header: str = ""
 
-    # Self-service registration. One of REGISTRATION_MODES. Defaults to "open".
-    #
-    # This is a deliberate, documented trade-off, not an oversight. "open" means
-    # anyone who can reach this instance can create an account. Self-hosted, it
-    # joins the default organization as a ``member``: it can read the member
-    # roster (names and emails) and create projects of its own. It sees no
-    # existing project until someone adds it, or until an owner raises the
-    # organization's ``default_project_role`` (``none`` by default) to viewer
-    # or editor (services/projects/project_access.py). A data
-    # source's connection details (host, port, username) stay with
-    # organization owners and admins; the password is never returned to
-    # anybody. Hosted, each sign-up gets an organization of its own instead.
-    # The roster's names and emails are the exposure to weigh. It is the
-    # default for historical reasons: it was once the only way to
-    # onboard anyone, since /api/v1/users had no create route, there was no
-    # invite flow, and SMTP is optional — so "disabled" left real instances
-    # unable to add anybody at all. That is no longer true. An owner can invite
-    # a named person at a chosen role (POST /api/v1/users/invitations, redeemed
-    # via POST /api/v1/auth/invitations/{token}/accept), and that path works
-    # while registration is "disabled" and needs no SMTP.
-    #
-    # So the default is now a compatibility choice, not a necessity, and closing
-    # registration is the right end state for a publicly reachable instance —
-    # REGISTRATION_MODE env var, or Settings -> Instance -> Security & access,
-    # which takes effect on the very next request with no redeploy. See
-    # website/docs/run/security.md.
+    # Self-service registration ("open" or "disabled"). "open" lets anyone sign up and
+    # (self-hosted) read the default organization's member names and emails. Close it on
+    # public instances with REGISTRATION_MODE or in Settings, Platform, Security & access.
+    # Owner invitations still work while it is disabled, and they need no SMTP.
     registration_mode: str = REGISTRATION_OPEN
 
     # Organizations. See the comment on DeploymentMode above. DEPLOYMENT_MODE
@@ -324,27 +265,10 @@ class Settings(BaseSettings):
     search_embedding_model: str = "text-embedding-3-small"
     search_embedding_dimensions: int = 1536
     search_embedding_api_key: str = ""
-    # Where the OpenAI-COMPATIBLE embeddings endpoint lives.
-    #
-    # The docs have told self-hosters since this feature shipped that they can
-    # "keep all text inside your own infrastructure — point SEARCH_EMBEDDING_*
-    # and AI_BASE_URL at that endpoint". AI_BASE_URL existed; this did not, and
-    # embedding_service.py hardcoded api.openai.com. So a reader who followed the
-    # written instruction shipped their tracking-plan text to OpenAI while
-    # believing it stayed internal, with their own credential attached.
-    #
-    # ENV-ONLY, deliberately, and not an oversight for someone to "complete"
-    # later by threading it through AiConfig: the vectors already in pgvector
-    # came from whatever endpoint produced them, and similarity between two
-    # different embedding spaces is meaningless. Repointing this at runtime would
-    # silently poison the index for every document written before the change,
-    # with no error anywhere. It is the argument search_embedding_dimensions is
-    # env-only for, stated at its use site in embedding_service.py: changing
-    # either means re-embedding the corpus, which is a deploy and not a toggle.
-    #
-    # A BASE, not a full URL, matching ai_base_url — llm_service builds
-    # `ai_base_url.rstrip("/") + "/chat/completions"` and this is read the same
-    # way, so one provider's two endpoints are configured alike.
+    # Base URL of the operator's OpenAI-compatible embeddings API, without "/embeddings"
+    # (like ai_base_url). The operator's value is env-only; an organization may set its own.
+    # Vectors made with another endpoint are not compared (``embedding_provenance``):
+    # after a change, search uses keyword results until the corpus is re-embedded.
     search_embedding_base_url: str = "https://api.openai.com/v1"
     openai_api_key: str = ""
     # A public demo (Enterprise's PUBLIC_DEMO) drops every AI credential, since
@@ -368,11 +292,9 @@ class Settings(BaseSettings):
     smtp_port: int = 587
     smtp_username: str = ""
     smtp_password: str = ""
-    # DEPRECATED, kept only so an existing deployment's SMTP_USE_TLS keeps
-    # meaning what it always meant. It never expressed more than "run STARTTLS
-    # after connecting", which is why an implicit-TLS relay was unreachable no
-    # matter how it was set. ``smtp_security`` is the field the application
-    # reads; this one only supplies its default. Do not add new readers.
+    # Deprecated fallback for smtp_security when smtp_security is empty
+    # (true maps to starttls, false to none). Cannot express implicit_tls; read
+    # resolved_smtp_security() instead.
     smtp_use_tls: bool = True
     # Empty means "derive from smtp_use_tls" — see ``resolved_smtp_security``.
     # Set SMTP_SECURITY explicitly to pick a mode; it wins over SMTP_USE_TLS.
@@ -385,65 +307,49 @@ class Settings(BaseSettings):
     scan_row_limit_default: int = 50_000
     metrics_row_limit_default: int = 100_000
 
-    # Master rollback switch for the generated-demo feature. When false, the
-    # self-service demo creation path (``POST /projects/demo`` and the
-    # legacy/outdated upgrade path, which re-provisions) is refused with 403 —
-    # a one-flag kill switch if demo provisioning ever misbehaves in production.
-    # It gates ONLY demo provisioning: REAL project create/scan/delete and every
-    # non-demo surface are entirely unaffected in any state of this flag.
+    # Kill switch for demo provisioning. When false, ``POST /projects/demo`` and
+    # ``POST /projects/demo/{slug}/reset`` return 403. Cancelling or deleting a demo
+    # still works, and real projects are unaffected.
     demo_enabled: bool = True
 
-    # Demo self-advancement. When true, an active demo's scan is collected on
-    # the ordinary schedule from the shared demo warehouse (subject to the idle
-    # pause and the demo cooldown, ``metrics.schedule``), so it keeps showing
-    # new hours and the warehouse's daily incident. When false demo scan
-    # configs are never dispatched: a demo keeps exactly what provisioning
-    # built, and "Run now" / "Replay" still work. REAL projects' scheduling is
-    # entirely unaffected either way.
+    # Controls scheduled collection for active demo scans (subject to idle pause
+    # and demo cooldown). When false, demos keep only provisioned data while
+    # manual Run now and Replay still work. Real projects are unaffected.
     demo_runtime_enabled: bool = True
 
-    # The demo warehouse (core/demo_warehouse): a PostgreSQL database every demo
-    # reads, on the server tripl already uses, refreshed by a scheduled task.
-    # DEMO_WAREHOUSE_URL overrides the writer's DSN (a database provisioned by
-    # hand, e.g. on managed PostgreSQL); empty derives it from SYNC_DATABASE_URL
-    # with the database name ``<name>_demo``. DEMO_WAREHOUSE_READER_PASSWORD is
-    # the password of a reader role provisioned by hand (``tripl_demo_reader``);
-    # empty derives one from SECRET_KEY and lets ``migrate`` manage the role.
-    # DEMO_WAREHOUSE_MODE: ``auto`` uses the warehouse when it is ready and the
-    # in-memory engine otherwise; ``postgres`` and ``memory`` force one.
+    # Demo warehouse writer DSN (empty derives ``<name>_demo`` from
+    # SYNC_DATABASE_URL).
     demo_warehouse_url: str = ""
+    # Password of the reader role, named ``<warehouse database>_reader``. Set it only for a
+    # role created by hand: ``migrate`` then does not create or change the role.
+    # Empty derives the password from SECRET_KEY and lets ``migrate`` manage the role.
     demo_warehouse_reader_password: str = ""
+    # ``auto`` uses Postgres when ready and in-memory otherwise; ``postgres`` or
+    # ``memory`` forces one.
     demo_warehouse_mode: Literal["auto", "postgres", "memory"] = "auto"
     # Days of rows kept; older day partitions are dropped. The size cap is a
     # backstop: over it, the oldest days beyond 23 are dropped and an error logged.
     demo_warehouse_retention_days: int = Field(default=30, ge=23, le=365)
-    # Days of warehouse history a new demo replays at provisioning. 23 is
-    # three weekly cycles (the hour-of-week baseline needs 21 days) plus two
-    # days to score, and is what a demo is meant to show. A shorter history
-    # still makes a complete demo (every surface is collected, the newest
-    # incident still alerts) with a seasonality-blind baseline, in a fraction
-    # of the time: the SQLite test suite uses 2-3 where a test only needs "a
-    # demo project". At most the warehouse's retention (checked at startup:
-    # history the warehouse no longer holds would fail every demo build).
+    # Days of warehouse history a new demo replays. 23 gives 21 days for the
+    # hour-of-week baseline plus 2 days to score. A lower value gives a baseline
+    # without seasonality. A value above demo_warehouse_retention_days stops startup:
+    # a demo build would replay days the warehouse has already dropped.
     demo_history_days: int = Field(default=23, ge=2, le=30)
     demo_warehouse_max_mb: int = Field(default=1024, ge=64)
 
-    # "Sign in with Google" on the sign-in page: an instance-wide
-    # OAuth client, unlike an organization's own SSO. Both set turns the button
-    # on; the redirect URI to register at Google is
-    # ``{APP_BASE_URL}/api/v1/auth/google/callback``. A first Google sign-in
-    # creates the account only where sign-up is open (REGISTRATION_MODE=open),
-    # and, when GOOGLE_ALLOWED_DOMAINS lists domains, only for those addresses.
+    # Instance-wide "Sign in with Google", unlike an organization's own SSO. The id and secret
+    # turn the button on. Register ``{APP_BASE_URL}/api/v1/auth/google/callback`` at Google.
+    # A first sign-in creates the account only where sign-up is open (REGISTRATION_MODE=open).
+    # GOOGLE_ALLOWED_DOMAINS limits every Google sign-in to those domains, existing accounts
+    # included. Only platform admins may sign in from outside them. Empty allows any domain.
     google_client_id: str = ""
     google_client_secret: str = ""
     google_allowed_domains: Annotated[list[str], NoDecode] = Field(default_factory=list)
-    # "Sign in with <provider>": the instance's own OpenID Connect provider
-    # (Okta, Microsoft Entra ID, Keycloak, ...), beside Google. Issuer, client
-    # id and secret all set turn the button on; register the redirect URI
-    # ``{APP_BASE_URL}/api/v1/auth/oidc/callback`` at the provider. An address
-    # the provider marks verified signs in to the account that has it;
-    # OIDC_ALLOWED_DOMAINS limits sign-in to those domains (platform admins
-    # included), and OIDC_AUTO_CREATE_USERS=false signs in existing accounts only.
+    # Instance-wide OIDC provider (requires issuer, client_id, client_secret).
+    # Register ``{APP_BASE_URL}/api/v1/auth/oidc/callback`` at the provider.
+    # Verified email matches an existing account; oidc_allowed_domains restricts
+    # all sign-ins (including platform admins); oidc_auto_create_users=false
+    # allows existing accounts only.
     oidc_issuer: str = ""
     oidc_client_id: str = ""
     oidc_client_secret: str = ""
@@ -476,17 +382,9 @@ class Settings(BaseSettings):
     ai_timeout_seconds: int = 30
     ai_max_output_tokens: int = 700
 
-    # env_ignore_empty is load-bearing, not tidiness. compose.yaml passes ~25
-    # optional settings as `VAR: ${VAR:-}`, and Compose's map syntax materialises
-    # an undefined variable as the empty STRING inside the container rather than
-    # leaving it unset. Without this flag pydantic then tries to parse "" as a
-    # bool/int/enum and `Settings()` — constructed at import, at the bottom of
-    # this module — raises on every fresh deploy, so the app container exits
-    # before it serves a byte. With it, an empty value means "unset" and falls
-    # through to the default below, which is exactly what that compose comment
-    # always claimed. Deleting the `${VAR:-}` lines instead would reintroduce
-    # an old bug, where a documented switch silently did
-    # nothing.
+    # ``env_ignore_empty`` is required because compose.yaml passes optional vars
+    # as ``${VAR:-}``, which expands to ``""`` when unset. Without it, Pydantic
+    # fails to parse ``""`` as bool/int/enum at import time and startup crashes.
     model_config = {"env_file": ".env", "extra": "ignore", "env_ignore_empty": True}
 
     @field_validator("debug", mode="before")
@@ -623,10 +521,8 @@ class Settings(BaseSettings):
     def cors_origins(self) -> list[str]:
         """Resolve effective CORS origin allow-list.
 
-        Order of precedence:
-        1. ``cors_allow_origins`` env (comma-separated).
-        2. In debug mode with no explicit list, fall back to ``*``.
-        3. Otherwise, derive from ``app_base_url`` if set; else deny all.
+        Precedence: ``cors_allow_origins``, then ``*`` in debug mode, then
+        ``app_base_url``, else empty (deny all).
         """
         if self.cors_allow_origins:
             return [o.strip() for o in self.cors_allow_origins.split(",") if o.strip()]
@@ -720,12 +616,10 @@ class Settings(BaseSettings):
         return self.ai_api_key or self.openai_api_key
 
     def resolved_smtp_security(self) -> str:
-        """The transport mode, honouring the deprecated boolean when unset.
+        """Return SMTP transport security, falling back to ``smtp_use_tls``.
 
-        An instance that never heard of ``SMTP_SECURITY`` keeps exactly the
-        behaviour it had: SMTP_USE_TLS=true was STARTTLS and still is, false was
-        plaintext and still is. Nothing about this upgrade changes how an
-        already-working relay is reached.
+        When ``smtp_security`` is unset, ``smtp_use_tls=True`` maps to
+        ``starttls`` and ``False`` maps to ``none``.
         """
         if self.smtp_security:
             return self.smtp_security

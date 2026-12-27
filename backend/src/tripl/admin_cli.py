@@ -1,24 +1,14 @@
-"""``tripl-admin``: the operator's shell tool (F20 PR14).
+"""``tripl-admin``: operator shell tool for platform admins and account recovery.
 
-How a hosted operator bootstraps the first platform admin (critique #25): the
-flag is otherwise granted only by another platform admin from the console, and
-a hosted sign-up never gets it. And how anyone gets back into an account when
-the instance cannot send email and nobody who could hand them a reset link can
-sign in: the first owner of a fresh install, say. Run inside the server image
-or any environment with the server's ``DATABASE_URL``/``SYNC_DATABASE_URL``::
+Run with ``DATABASE_URL``/``SYNC_DATABASE_URL`` configured:
+``grant-platform-admin``, ``revoke-platform-admin``, ``list-platform-admins``,
+and ``password-reset-link``.
 
-    tripl-admin grant-platform-admin ops@example.com
-    tripl-admin revoke-platform-admin ops@example.com
-    tripl-admin list-platform-admins
-    tripl-admin password-reset-link ada@example.com
-
-Every change is written to the audit log at platform scope, with no user (the
-shell is not an account) and ``"via": "tripl-admin"``. The last platform admin
-cannot be revoked. A reset link is the emailed reset's own (single use, the
-same expiry, it replaces any earlier link), printed on ``APP_BASE_URL``
-(or its override in Settings › Platform › Runtime), and the account's
-password keeps working until it is used. Exit codes: 0 done (or nothing to do), 1 no
-such account, 2 refused (last admin) or a usage error.
+Every change is audited at platform scope with no user and
+``"via": "tripl-admin"``. The last platform admin cannot be revoked. Reset
+links are single-use, replace any earlier link, expire like emailed resets,
+and leave the current password active until redeemed. Exit codes: 0 ok, 1 no
+such account, 2 refused or usage error.
 """
 
 from __future__ import annotations

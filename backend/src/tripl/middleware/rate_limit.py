@@ -1,15 +1,12 @@
-"""In-process token-bucket rate limiter for auth endpoints.
+"""Token-bucket rate limiter for auth and sensitive endpoints.
 
-Scope: protect login, registration, status, invitations, and password-reset
-routes from abuse by a single source IP. Each limiter is keyed on the client
-IP plus its limiter name; routes using the same limiter share a quota. The
-failed-login throttle is the exception: it is keyed on the target account.
+Each limiter keys on client IP plus limiter name (except the failed-login
+throttle, keyed on target account, and user-keyed limiters). Routes sharing a
+limiter share one quota.
 
-When ``REDIS_URL`` is set the buckets live in Redis, so every worker (and
-every replica pointed at the same Redis) draws on one quota per client. Without
-Redis — or while Redis is unreachable — each worker falls back to its own
-in-memory bucket, which multiplies the effective limit by the worker count;
-the limits are then defence in depth rather than an aggregate cap.
+When ``REDIS_URL`` is set, buckets live in Redis so all workers share one
+quota. Without Redis or during a Redis outage, each worker falls back to
+in-memory buckets, multiplying the effective limit by worker count.
 """
 
 from __future__ import annotations
@@ -80,12 +77,10 @@ _LIMITERS: weakref.WeakSet[TokenBucketLimiter] = weakref.WeakSet()
 
 
 class TokenBucketLimiter:
-    """Refilling token bucket. ``capacity`` is the burst, ``per_seconds`` the refill window.
+    """Refilling token bucket with burst ``capacity`` and refill window ``per_seconds``.
 
-    A limiter built with ``enabled=False`` represents a route whose configured
-    per-window count is 0 (rate limiting disabled for that route). Its
-    :meth:`acquire` is a no-op, so the dependency wiring stays uniform whether
-    or not the route is limited.
+    ``enabled=False`` represents a 0 limit (disabled): :meth:`acquire` is a
+    no-op so dependency wiring stays uniform.
     """
 
     def __init__(
@@ -194,24 +189,16 @@ class TokenBucketLimiter:
 
 
 def _client_key(request: Request, route: str) -> str:
-    # By default ignore proxy-supplied client-IP headers: a raw X-Forwarded-For
-    # is attacker-controlled, so honouring it lets a caller rotate the header per
-    # request and land each one in a fresh bucket, fully bypassing the limit.
-    # Only trust proxy headers when explicitly enabled (rate_limit_trust_-
-    # forwarded_for), and even then only behind a proxy that *overwrites* them.
-    #
-    # When trust is enabled and the operator named a client-IP header
-    # (rate_limit_client_ip_header, e.g. Cloudflare's CF-Connecting-IP), that
-    # header comes first: the edge sets it to the one address it saw, so it
-    # holds when a proxy in between rewrites X-Real-IP to its own peer. Without
-    # it, or when the request lacks it, we prefer X-Real-IP: the shipped nginx
-    # config sets it to $remote_addr on every request, so it carries exactly one
-    # value the client cannot influence. Only when X-Real-IP is absent do we fall back to
-    # the RIGHTMOST X-Forwarded-For entry, the one the nearest proxy appended.
-    # Everything left of it arrived from the client and may be invented: keying
-    # on the leftmost entry gave a client behind an appending proxy a fresh
-    # bucket per request. Behind more than one proxy the rightmost entry is the
-    # previous hop, so its clients share one bucket; that is the safe failure.
+    # Ignore proxy IP headers by default: a caller who rotates X-Forwarded-For
+    # gets a fresh bucket per request. Enable rate_limit_trust_forwarded_for only
+    # behind a proxy that overwrites these headers: one passed through unchanged
+    # can be forged. Keep the order:
+    # 1. rate_limit_client_ip_header. The edge sets it, so it stays right when an
+    #    inner proxy rewrites X-Real-IP to its own peer.
+    # 2. X-Real-IP, which the proxy overwrites with the client address.
+    # 3. The rightmost X-Forwarded-For entry. The client can invent the rest.
+    #    Behind several proxies it is the previous hop, so that hop's clients
+    #    share one bucket. This is the safe failure.
     if settings.rate_limit_trust_forwarded_for:
         header = settings.rate_limit_client_ip_header.strip()
         if header:
@@ -232,16 +219,11 @@ def _client_key(request: Request, route: str) -> str:
 
 
 def limiter_for(configured: int, *, per_seconds: float, name: str) -> TokenBucketLimiter:
-    """Build a limiter for a configured per-window count.
+    """Build a limiter for a configured per-window count (``0`` disables it).
 
-    A configured value of ``0`` disables rate limiting on that route (per the
-    ``config`` docstring); it is represented as a disabled limiter whose
-    ``acquire`` is a no-op, so callers keep the same wiring either way.
-
-    Public: an extension builds the limiters for its own routes with it and
-    applies them with :func:`enforce`, :func:`allow` or
-    :func:`retry_after_for_key`. ``name`` is the bucket's key prefix (in Redis
-    too), so it must be unique across the core and every extension.
+    Public for extensions (used with :func:`enforce`, :func:`allow`, or
+    :func:`retry_after_for_key`). ``name`` prefixes Redis keys and must be
+    unique across core and extensions.
     """
     enabled = configured > 0
     return TokenBucketLimiter(
@@ -269,24 +251,14 @@ verify_email_confirm_rate_limiter = limiter_for(
     settings.rate_limit_login_per_minute, per_seconds=60.0, name="verify_email_confirm"
 )
 
-# FAILED password sign-ins per ACCOUNT, whatever address they come from: the
-# per-IP bucket alone lets a botnet guess one account's password from many
-# addresses. Keyed on a hash of the normalised e-mail, so an address with no
-# account is throttled exactly like one that has (the 429 reveals nothing).
-# Two buckets. An attempt takes a token from both BEFORE the password is
-# checked, so the atomic take decides admission even under a burst of
-# concurrent guesses; the token is given back unless the password was wrong
-# (a right password from a free bucket costs nothing):
-#  - per account AND client address: 5 failures per 15 minutes, so one address
-#    that guesses is shut out quickly and cannot affect the owner's address;
-#  - per account: a ceiling of 30 failures per 15 minutes (one more every 30
-#    seconds), about 2900 guesses a day, impractical against a real password.
-#    Holding it empty takes a steady stream of failures from many addresses,
-#    which the per-address bucket makes costly.
-# Module constants for the same reason as the status limit;
-# ``rate_limit_enabled`` switches both off with the rest. Without Redis the
-# buckets live in each worker's memory, which can be evicted under a flood of
-# distinct e-mails: the account ceiling is firm only with ``REDIS_URL`` set.
+# Failed-login throttles per account, keyed on a hash of the normalized email.
+# An address with no account is throttled the same way, so a 429 reveals nothing.
+# Take the token before checking the password: otherwise concurrent guesses all
+# pass on one free token. It is given back unless the password was wrong.
+# 5 per 15 minutes per account and address stops one guessing address without
+# locking out the owner's. 30 per 15 minutes per account caps guessing from many
+# addresses. That cap is firm only with ``REDIS_URL``: a flood of emails can
+# evict in-memory buckets.
 LOGIN_FAILURE_WINDOW_SECONDS = 900.0
 LOGIN_ACCOUNT_RATE_LIMIT_PER_WINDOW = 30
 LOGIN_ACCOUNT_IP_RATE_LIMIT_PER_WINDOW = 5
@@ -307,16 +279,11 @@ register_rate_limiter = limiter_for(
     settings.rate_limit_register_per_hour, per_seconds=3600.0, name="register"
 )
 
-# ``/auth/status`` is an unauthenticated read the login screen queries before
-# anyone signs in, so it gets a fixed per-IP limit. Generous because a crowd
-# behind one address (conference Wi-Fi, an office NAT) loads the sign-in page
-# at once, and an exhausted bucket costs the page its sign-in buttons; the
-# handler serves a short-lived cached answer, so the limit is a ceiling on
-# abuse, not the database guard. The invitation preview (and an extension's
-# cheap unauthenticated reads) share this bucket. A module constant rather than
-# an env knob on purpose: there is no operational reason to tune it. It is a
-# SEPARATE limiter with its own "status" key prefix, so probing /auth/status
-# can never consume login/register quota (and vice versa).
+# Fixed per-IP cap for unauthenticated reads (/auth/status, the invitation
+# preview, an extension's cheap reads). Generous, because an office behind one
+# address loads the sign-in page at once and an empty bucket hides its sign-in
+# buttons. Its own bucket, so probing status cannot consume login or register
+# quota. A module constant, not a setting: nobody has a reason to tune it.
 STATUS_RATE_LIMIT_PER_MINUTE = 300
 
 status_rate_limiter = limiter_for(STATUS_RATE_LIMIT_PER_MINUTE, per_seconds=60.0, name="status")
@@ -343,23 +310,18 @@ verify_email_rate_limiter = limiter_for(
 )
 
 
-# Signing in through a provider: the instance-wide Google and OIDC sign-in's
-# ``/start`` and ``/callback`` share this bucket (and so does an extension's own
-# provider sign-in), apart from the password-login one, so one round trip
-# through the identity provider (two requests) never eats the 5/min a password
-# sign-in has. The callback answers an exhausted bucket with a redirect, not a
-# 429 body (:func:`allow`): the browser is mid-redirect from the provider there.
-# Configured by ``rate_limit_sso_per_minute`` (0 disables); the constant keeps
-# the configured value for extensions and their tests.
+# Shared bucket for provider sign-in /start and /callback (Google, OIDC, and
+# extensions), separate from password login so two-request OAuth round trips do
+# not consume the 5/min login quota. Callbacks redirect via ``allow`` instead of
+# returning 429. Configured by ``rate_limit_sso_per_minute`` (0 disables).
 SSO_RATE_LIMIT_PER_MINUTE = settings.rate_limit_sso_per_minute
 
 sso_rate_limiter = limiter_for(SSO_RATE_LIMIT_PER_MINUTE, per_seconds=60.0, name="sso")
 
 
-# The note editor's ``[[`` / ``@`` link picker (F24 part 2): keyed on the signed-in
-# USER (a debounced picker fires a few requests per second while someone types),
-# so colleagues behind one NAT never share a quota. Generous for typing, and a
-# ceiling on a script hammering the membership-gated lookups behind it.
+# Note editor ``[[`` / ``@`` link picker: keyed on signed-in user so colleagues
+# behind one NAT do not share quota. Generous for debounced typing while capping
+# scripts hammering the membership-gated lookups behind it.
 DOC_LINK_SUGGESTIONS_RATE_LIMIT_PER_MINUTE = 240
 
 doc_link_suggestions_rate_limiter = limiter_for(
@@ -382,11 +344,10 @@ def reset_rate_limiters() -> None:
 
 
 async def retry_after_for_key(limiter: TokenBucketLimiter, key: str) -> int | None:
-    """Take a token from ``limiter``'s bucket for ``key``; seconds to wait when it is empty.
+    """Consume a token for ``key``; return wait seconds if empty, else ``None``.
 
-    For callers keyed on something other than the client address (the
-    signed-in user, a provisioning token). ``None`` when the token was taken or
-    limiting is off.
+    Used for non-IP keys (signed-in user, provisioning token). Returns ``None``
+    when limiting is disabled.
     """
     if not settings.rate_limit_enabled or not limiter.enabled:
         return None
@@ -406,12 +367,10 @@ def _login_failure_keys(request: Request, account: str) -> list[tuple[TokenBucke
 
 
 async def reserve_login_attempt(request: Request, account: str) -> int | None:
-    """Take a token from both failed-login buckets for ``account``.
+    """Take a token from both failed-login buckets for ``account`` (email digest).
 
-    Returns ``None`` when the attempt may go ahead (both tokens held: release
-    them with :func:`release_login_attempt` unless the password turns out
-    wrong), or the seconds until it may be tried again (nothing held).
-    ``account`` is the digest of the normalised e-mail, never the address.
+    Returns ``None`` if allowed (call :func:`release_login_attempt` unless the
+    password fails), or retry-after seconds if denied (holding no tokens).
     """
     if not settings.rate_limit_enabled:
         return None

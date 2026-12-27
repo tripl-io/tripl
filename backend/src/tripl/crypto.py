@@ -1,20 +1,14 @@
 """Symmetric encryption helpers for at-rest secrets.
 
-Centralizes the ``encrypt_value`` / ``decrypt_value`` pair used by every
-service that stores third-party credentials (data sources, alert destinations,
-tracker tokens, settings overrides; :mod:`tripl.services.settings.stored_secrets` lists
-every stored one).
+Delegates ``encrypt_value`` and ``decrypt_value`` to the first extension's
+:meth:`~tripl.extensions.Extension.secret_cipher`, or :data:`DEFAULT_CIPHER`
+(Fernet under ``ENCRYPTION_KEY``). Every stored secret is listed in
+:mod:`tripl.services.settings.stored_secrets`.
 
-The work is done by the active :class:`SecretCipher`: the first installed
-extension whose :meth:`~tripl.extensions.Extension.secret_cipher` returns one,
-else :data:`DEFAULT_CIPHER`, Fernet keyed by ``ENCRYPTION_KEY``.
-
-Default behavior:
-- With a configured ``ENCRYPTION_KEY``: values round-trip through Fernet.
-- With an empty key **and** ``DEBUG=true``: the value is stored as-is so
-  local dev/test runs work without provisioning a key.
-- With an empty key in production: ``Settings.assert_production_ready()``
-  refuses startup, so this fall-through path can only execute in dev/test.
+With an empty ``ENCRYPTION_KEY`` the default cipher stores values as plaintext,
+whatever ``DEBUG`` is. The only guard is ``Settings.assert_production_ready()``,
+which outside debug mode refuses to start the API when the key is empty or
+invalid.
 """
 
 from __future__ import annotations
@@ -32,14 +26,11 @@ if TYPE_CHECKING:
 
 
 class SecretCipher(Protocol):
-    """How stored secrets are encrypted: text in, text out.
+    """Cipher interface for stored secrets (text in, text out).
 
-    ``encrypt`` and ``decrypt`` are never called with an empty string (the
-    helpers below answer ``""`` for ``""`` themselves). ``decrypt`` raises
-    :class:`~cryptography.fernet.InvalidToken`, or a subclass, for a value it
-    cannot decrypt with any key it accepts: callers treat that as "this stored
-    secret is unreadable". Anything else it raises (a key service that cannot be
-    reached, say) propagates as an error.
+    Never called with empty strings. ``decrypt`` must raise
+    :class:`~cryptography.fernet.InvalidToken` (or subclass) for unreadable
+    ciphertext; other exceptions propagate as operational errors.
     """
 
     def encrypt(self, plaintext: str) -> str: ...
@@ -133,10 +124,9 @@ def encrypt_value(value: str) -> str:
 def decrypt_value(value: str) -> str:
     """Reverse of :func:`encrypt_value`; empty in, empty out.
 
-    The default cipher returns the input unchanged when no key is configured.
-    Raises ``InvalidToken`` if the ciphertext is corrupt or was encrypted with a
-    key the active cipher does not accept — the caller decides how to surface
-    that failure (typically as a connection error to the operator).
+    Returns input unchanged under ``DEFAULT_CIPHER`` when no key is set. Raises
+    ``InvalidToken`` when ciphertext is corrupt or encrypted under an unknown
+    key.
     """
     if not value:
         return ""

@@ -47,15 +47,10 @@ router = APIRouter(
     prefix="/projects/{slug}/scans",
     tags=["scans"],
 )
-# A scan config is free-text SQL pointed at a stored warehouse credential, and
-# ``base_query`` is interpolated verbatim into ``SELECT * FROM (...) AS _src``.
-# Anyone who can author or execute one can read whatever that credential can
-# read, so these routes carry the same role as the credentials themselves:
-# data sources are org owner/admin-only (api/v1/data_sources.py), and so is the
-# SQL run against them. "Owner" in this module means an owner or admin of the
-# project's organization (``get_owner_user``). Editors keep every read-only view
-# of scans and their jobs, plus the right to run a config an org admin already
-# authored (see ``run_scan``).
+# Scan configs interpolate free-text ``base_query`` SQL verbatim into
+# ``SELECT * FROM (...) AS _src`` against stored warehouse credentials, so
+# authoring and previewing require an org owner/admin browser session
+# (matching data_sources.py). Editors can read scans and run saved configs.
 _owner_required = [Depends(get_owner_user)]
 _editor_required = [Depends(get_editor_user)]
 # Replaying an existing config over an explicit window is the one owner-only scan
@@ -66,8 +61,7 @@ _editor_required = [Depends(get_editor_user)]
 # authoring or editing ``base_query``, which stays browser-only.
 _owner_or_owner_key_required = [Depends(get_key_reachable_owner_user)]
 
-# Project-level freshness read (#269). Its own router because it sits beside
-# ``/scans`` rather than under it: ``/projects/{slug}/source-freshness``.
+# Project-level freshness read mounted at ``/projects/{slug}/source-freshness``.
 source_freshness_router = APIRouter(
     prefix="/projects/{slug}",
     tags=["scans"],
@@ -269,7 +263,7 @@ async def delete_scan_config(
     # Running a STORED config executes only SQL an owner already authored and
     # approved, so it stays editor-level: it grants no new read of the warehouse,
     # and the agent API / MCP server drive it with editor-scoped API keys
-    # (mcp-server/src/tripl_mcp/tools/scans.py:27). Authoring and previewing —
+    # (``trigger_scan`` in the MCP server). Authoring and previewing —
     # where the free-text SQL actually comes from — remain owner-only above.
     dependencies=_editor_required,
 )
@@ -339,11 +333,10 @@ async def list_scan_jobs(
     scan_id: uuid.UUID,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> list[ScanJob]:
-    """Newest jobs first, capped.
+    """List scan jobs for a scan config, newest first.
 
-    This was uncapped, and the Scans tab fans it out over every scan config on a
-    10-second poll: production configs hold 1,366-1,551 jobs each, so an open tab
-    pulled roughly 4,400 rows every 10 seconds and rendered them unvirtualized.
+    Capped (default 50, max 200) because the Scans tab polls this for every scan
+    config, and a config's full job history can be long.
     """
     return await scan_service.list_scan_jobs(session, slug, scan_id, limit=limit)
 

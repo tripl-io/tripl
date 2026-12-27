@@ -46,27 +46,11 @@ def event_create_audit_payload(
     *,
     extra: dict[str, object] | None = None,
 ) -> dict[str, object]:
-    """What an ``event.create`` row stores.
+    """Build the bounded ``event.create`` audit payload.
 
-    Deliberately NOT ``data.model_dump()``, the shape every other router uses:
-    one ``EventFieldValueIn.value`` may be 100 000 characters and one
-    ``EventMetaValueIn.value`` 8000, and NEITHER list has an upper bound, so
-    copying the body verbatim would put megabytes into a single
-    ``audit_log.payload``. (8000 is the payload guard; what the service will
-    actually STORE is capped at ``META_VALUE_MAX_BYTES``.)
-    The counts record that values were written; the values themselves live on the
-    event.
-
-    The two value lists are the whole target. ``description`` and ``tags`` are
-    also uncapped and DO stay in the payload, because event_types.py and
-    variables.py already dump their own uncapped ``description`` verbatim and no
-    writer in the repo bloats one — a length cap for those belongs in
-    ``audit_service``, where it would cover all six routers at once, not here.
-
-    Public, and with an ``extra`` escape hatch, because reconciliation.py files
-    ``event.create`` too when an editor admits a shadow-event candidate into the
-    plan, and one action must not have two payload shapes. ``extra`` is merged FIRST,
-    so a caller cannot shadow a field of the event that was actually created.
+    Replaces unbounded ``field_values`` and ``meta_values`` lists with counts so
+    a single audit row cannot store megabytes. Shared by ``reconciliation.py``;
+    ``extra`` is merged first so callers cannot shadow created event fields.
     """
     return {
         **(extra or {}),
@@ -94,29 +78,22 @@ async def list_events(
     slug: str,
     branch_id: BranchIdDep,
     event_type_id: uuid.UUID | None = None,
-    # FreeTextFilter (not str): these four bind straight into a Postgres
-    # parameter — three ILIKEs, an equality — and a NUL in any of them aborts
-    # inside asyncpg before SQL runs, so ?search=%00 was a 500.
+    # FreeTextFilter (not str): free-text filters bind straight into Postgres
+    # parameters. A NUL aborts inside asyncpg before SQL runs, so a plain ``str``
+    # would answer 500.
     search: FreeTextFilter | None = None,
-    # EventStatus (not list[str]): the column is a native Postgres enum, so an
-    # out-of-enum value used to reach the driver and surface as a 500. FastAPI
-    # now 422s it up front, like the order_by Literal below already did.
+    # Typed as EventStatus (matching the native Postgres enum) so invalid values
+    # return 422 at validation instead of failing in the DB driver.
     status: Annotated[list[EventStatus] | None, Query()] = None,
     tag: FreeTextFilter | None = None,
     silent_since_days: int | None = Query(None, ge=0, le=3650),
     # The complement of `silent_since_days`: events seen within the last N days.
     active_since_days: int | None = Query(None, ge=0, le=3650),
-    # `reviewed` is an axis of its own — an event can be marked reviewed and
-    # still carry status=in_review — and it had no filter at all, so the UI's
-    # "Mark reviewed" wrote a flag nobody could isolate afterwards.
-    # Omit for "any".
+    # Filter by review flag (independent of status=in_review); omit for any.
     reviewed: bool | None = None,
-    # "Which events are waiting on an answer?" — the question the discussion
-    # could not be asked until threads could be resolved. True
-    # keeps only events with an unanswered thread, False only those with none;
-    # omit for "any". A thread whose snooze has lapsed counts as unanswered
-    # again. Twin-aware: the discussion hangs on the event's main row, so this
-    # answers correctly on a branch too.
+    # True filters to events with an unanswered comment thread (including
+    # lapsed snoozes), False to those with none; omit for any. Twin-aware so
+    # branch reads resolve threads stored on main.
     has_open_questions: bool | None = None,
     field_value: FreeTextFilter | None = None,
     meta_value: FreeTextFilter | None = None,
@@ -128,8 +105,7 @@ async def list_events(
         list[FreeTextFilter] | None,
         Query(description="Per-column meta-field filter formatted as `name=value` (repeatable)."),
     ] = None,
-    # Events whose property list carries this property (F23.8): its id or name
-    # on the branch read. A ref that names no property matches nothing.
+    # Filter to events carrying this property (by id or name on the branch).
     property: Annotated[
         FreeTextFilter | None,
         Query(description="Property id or name: only events whose property list carries it."),
@@ -151,18 +127,13 @@ async def list_events(
         Query(description="True: only events you watch. False: only those you do not."),
     ] = None,
     offset: Offset = 0,
-    # Ceiling is 10000 because frontend/src/pages/events/useEventsQuery.ts pages
-    # the whole match set at EVENTS_ID_FETCH_PAGE_SIZE = 10000 for bulk "select
-    # all matching" and CSV export. That constant is hardcoded to this value, so
-    # LOWERING THIS CAP 422s the export unless the frontend changes in the same
-    # commit. The rows must stay full EventListItemResponse too: the CSV writes
-    # tags, field values and meta values. (The old note here named
-    # ProjectAlertingTab.tsx, which no longer fetches the roster at all.)
+    # Must stay >= 10000 to match ``EVENTS_ID_FETCH_PAGE_SIZE`` in
+    # frontend/src/pages/events/useEventsQuery.ts (bulk select-all and CSV
+    # export); lowering this cap returns 422 on export. Rows must remain full
+    # ``EventListItemResponse`` because CSV export reads tags and field/meta values.
     limit: int = Query(200, ge=1, le=10000),
-    # Review-queue ordering: "catalog" keeps the manual/creation order; "volume"
-    # sorts busiest-first by 24h EventMetric volume; "health" sorts least healthy
-    # first (F15, #268; main plan only, 400 on a branch). Literal → FastAPI 422s
-    # any other value.
+    # "catalog" keeps manual/creation order; "volume" sorts by 24h EventMetric
+    # volume descending; "health" sorts least healthy first (main only; 400 on a branch).
     order_by: Literal["catalog", "volume", "health"] = Query("catalog"),
 ) -> EventListResponse:
     unowned = owner is not None and owner.strip().lower() == "none"
@@ -244,9 +215,7 @@ async def lookup_events_by_names(
     slug: str,
     branch_id: BranchIdDep,
     event_type_id: uuid.UUID,
-    # Exact identities, repeated: ``?names=a&names=b``. An authoring form's
-    # "is this name taken" check, answered with the rule create enforces;
-    # a substring ``search`` per name was the only way to ask before.
+    # Exact identities, repeated: ``?names=a&names=b``, checked with create's rule.
     names: Annotated[
         list[FreeTextFilter],
         Query(min_length=1, max_length=MAX_IDENTITY_LOOKUP_NAMES),
@@ -335,20 +304,11 @@ async def bulk_update_events(
         "event.bulk_update",
         payload=audit_service.bulk_payload(
             "event",
-            # Deduplicated, order-preserving — the idiom
-            # reconciliation_service.archive_dead_events already uses. Unlike the
-            # two routes above, this one has no rows to count: the service
-            # updates ``set(data.event_ids)`` and validates against that set, so
-            # ``{"event_ids": [A, A, B]}`` succeeds having changed two events.
-            # Auditing the raw list would file ``count: 3`` for a 2-event change.
-            # bulk_delete deliberately 404s the same body, so
-            # only this route can see a duplicate at all.
+            # Deduplicate preserving order because the service updates
+            # ``set(data.event_ids)``; auditing raw duplicates would overcount.
             list(dict.fromkeys(data.event_ids)),
-            # ``exclude_unset``, the same key the service updates by: an
-            # explicit ``owner_id: null`` unassigns across the selection, and
-            # ``exclude_none`` filed that change as a row saying nothing about
-            # owners at all. Unsent fields still stay out, so
-            # the row keeps reporting exactly what the request said.
+            # Use ``exclude_unset`` (not ``exclude_none``) so explicit
+            # ``owner_id: null`` unassigns are audited while omitted fields stay out.
             extra=data.model_dump(mode="json", exclude_unset=True, exclude={"event_ids"}),
         ),
     )
@@ -379,8 +339,10 @@ async def get_event(
 async def list_event_properties(
     session: SessionDep, slug: str, event_id: uuid.UUID, branch_id: BranchIdDep
 ) -> list[EventPropertyResponse]:
-    """The event's property list (F23). Edit an entry through
-    ``PUT /properties/{variable_id}/event-overrides/{event_id}``."""
+    """List properties attached to an event.
+
+    Edit per-event overrides via ``PUT /properties/{variable_id}/event-overrides/{event_id}``.
+    """
     return await variable_service.list_event_properties(session, slug, event_id, branch_id)
 
 
@@ -421,12 +383,8 @@ async def update_event(
     event = await event_service.update_event(
         session, slug, event_id, data, branch_id, user_id=current_user.id
     )
-    # This row and the per-event history are different surfaces, not duplicates:
-    # ``_record_changes`` covers the before/after values of the fields in
-    # ``event_service._TRACKED_FIELDS`` and dies with the event, this one covers
-    # who/what/when/which-branch and outlives it. The count is deliberately not
-    # spelled out here — it was written as "four fields" and the tuple has since
-    # grown to six.
+    # Audit rows outlive event deletion and record who/what/when/branch;
+    # ``event_changes`` records tracked field diffs and cascades with the event.
     await audit("event.update", event, payload=_update_payload(data))
     return event
 
@@ -456,10 +414,7 @@ async def delete_event(
     _current_user: EditorUserDep,
     audit: AuditDep,
 ) -> None:
-    # The service does the branch-scoped lookup, raises the 404 when the event is
-    # missing, and hands back the name for the audit record. This is the row the
-    # whole issue is about: ``event_changes`` is FK ondelete=CASCADE, so the
-    # event's own history is destroyed by the very delete it would need to
-    # record, and without this the deletion leaves no trace anywhere.
+    # ``event_changes`` cascades on delete, so the deleted event's name returned
+    # by the service is the only surviving audit record of what was removed.
     name = await event_service.delete_event(session, slug, event_id, branch_id)
     await audit("event.delete", target_id=event_id, target_name=name)

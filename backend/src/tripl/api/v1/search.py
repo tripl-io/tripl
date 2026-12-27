@@ -53,7 +53,7 @@ async def search_project(
         limit=limit,
         semantic=semantic,
         group_variants=group_variants,
-        # Docs catalog notes hidden from the caller never reach the answer (F24).
+        # Docs catalog notes hidden from the caller are omitted from results.
         viewer=current_user,
     )
 

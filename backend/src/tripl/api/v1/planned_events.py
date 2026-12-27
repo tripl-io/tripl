@@ -1,4 +1,4 @@
-"""API for planned events (F18): windows in which anomalies are expected, not alerted."""
+"""Planned event routes: windows where expected anomalies do not alert."""
 
 from __future__ import annotations
 
@@ -80,10 +80,9 @@ async def list_planned_events(
 async def list_planned_window_suggestions(
     session: SessionDep, slug: str
 ) -> list[PlannedWindowSuggestionResponse]:
-    """Recurring windows the project's ``expected`` verdicts point at (#271).
+    """Suggest recurring planned-event windows from ``expected`` signal verdicts.
 
-    Accepting one is creating its ``windows`` as planned events; it then drops
-    out of this list.
+    Creating the suggested windows as planned events removes them from this list.
     """
     project_id = await resolve_project_id(session, slug)
     suggestions = await suggest_recurring_windows(session, project_id)

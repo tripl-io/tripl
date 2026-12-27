@@ -1,17 +1,10 @@
-"""Plan validation route (GH #261, F08): ``tripl check`` asks the plan here.
+"""Plan validation route for ``tripl check``.
 
-A read: no write gate, so a viewer member and a ``read``-scope API key (the one
-a CI job should hold) may call it, and the membership gate mounted in
-``api.v1.router`` answers 404 to a non-member. It is a POST only to carry the
-batch (listed with the other read-like POSTs in
-``tests/test_rbac.READ_LIKE_MUTATING_PATHS``). ``?branch=`` validates against a
-plan branch instead of main; a merged or closed branch is still readable.
-``?revision=`` validates against a stored plan revision instead of the live
-plan, so a pipeline gives the same verdicts whenever it runs.
-``?merge_with_main=true`` with a branch validates against the branch merged
-into main as main is now (``plan_branch_merged_plan_service``): a branch is a
-copy of main from when it opened, and checked as it stands it lacks what main
-gained since. Still a read: nothing is written and no lock is taken.
+Read-only (viewers and ``read``-scope API keys allowed; non-members get 404).
+Uses POST only to accept batch payloads (listed in
+``tests/test_rbac.READ_LIKE_MUTATING_PATHS``). Supports ``?branch=`` (including
+merged/closed), ``?revision=``, and ``?merge_with_main=true`` without writing
+or taking locks.
 """
 
 import uuid
@@ -44,13 +37,11 @@ async def validate_plan(
     ] = None,
     merge_with_main: MergeWithMainDep = False,
 ) -> PlanValidationResponse:
-    """One verdict per tracking call: known event, allowed values, contracts.
+    """Validate up to 5000 tracking calls against the plan, a branch, or a revision.
 
-    Up to 5000 items per request. A ``null`` field value means "set at runtime"
-    and is never an error. Changes nothing. ``plan`` in the answer names the
-    revision that judged the calls, or is empty for the live plan; with
-    ``merge_with_main``, ``plan.merged_with_main`` says whether the branch was
-    merged with main, why not, and which fields both sides changed.
+    Read-only; ``null`` field values represent runtime values and are not errors.
+    Returns 400 if ``revision`` is combined with ``branch`` or
+    ``merge_with_main``.
     """
     if revision is not None and branch_id is not None:
         raise HTTPException(

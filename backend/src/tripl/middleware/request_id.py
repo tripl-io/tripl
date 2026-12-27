@@ -22,14 +22,9 @@ from tripl.context import bound_request_id
 # Cap the inbound id to bound memory in pathological inputs and keep log lines tidy.
 _MAX_LEN: Final[int] = 128
 
-# The contextvar has a hard lifetime limit: it is reset in the ``finally`` below,
-# and Starlette's ServerErrorMiddleware — which serves the app's catch-all
-# ``Exception`` handler — wraps this middleware from the outside. So the handler
-# for the one error class the request id exists to diagnose used to see None and
-# log/echo the "-" placeholder. The ASGI scope is the one carrier
-# that outlives the reset: it is the same dict object ServerErrorMiddleware
-# builds its ``Request`` from, so the id is mirrored there on the way in and read
-# back with :func:`request_id_from_scope`.
+# Mirror the request id onto the ASGI scope so Starlette's outer
+# ServerErrorMiddleware (which runs after ``bound_request_id`` resets its
+# contextvar) can still recover the real id via :func:`request_id_from_scope`.
 _SCOPE_KEY: Final[str] = "tripl_request_id"
 
 

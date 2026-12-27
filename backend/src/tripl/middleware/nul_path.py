@@ -1,17 +1,10 @@
-"""Answer 404 to a request whose path holds a NUL, before anything routes it.
+"""Return 404 for any request path containing a NUL byte before routing.
 
-The server percent-decodes the path, so ``/api/v1/projects/a%00b/events``
-reaches the app as a slug with a U+0000 in it, and Starlette's ``{slug}``
-convertor (``[^/]+``) matches it. A path parameter goes into a query as is,
-and PostgreSQL refuses a NUL in text: asyncpg raised inside the request and
-the caller got a 500 — anonymously, on routes such as an organization's
-single sign-on start. Query parameters are guarded per field
-(``schemas.text_filters``); a path is checked here, once, for every route
-an app or an extension mounts.
-
-No route can name a path with a NUL in it, so the answer is the router's
-own 404 for an unknown path. An extension that owns the path's error format
-(SCIM) answers in it instead.
+Percent-decoded paths containing U+0000 match Starlette's ``{slug}`` convertor
+and reach SQL queries, where PostgreSQL rejects NUL bytes in text parameters
+with an error. Query parameters are guarded in ``schemas.text_filters``; this
+middleware guards every route path (core and extension) in one place and
+delegates to an extension's error format when present.
 """
 
 from __future__ import annotations
@@ -35,8 +28,9 @@ class NulPathMiddleware:
             await self.app(scope, receive, send)
             return
         own = extensions.error_response(app_path(scope), "http", 404, _DETAIL)
-        # Answered outside SecurityHeadersMiddleware, so it attaches the same
-        # headers itself, as the app's 500 handler does.
+        # Answered outside SecurityHeadersMiddleware, so the default 404 attaches
+        # the same headers itself, as the app's 500 handler does. An extension's
+        # response is sent as it is.
         if own is None:
             own = JSONResponse(
                 {"detail": _DETAIL}, status_code=404, headers=build_security_headers()

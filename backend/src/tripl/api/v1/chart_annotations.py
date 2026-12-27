@@ -28,13 +28,9 @@ OptionalDateTimeQuery = Annotated[datetime | None, Query()]
 async def list_chart_annotations(
     session: SessionDep,
     slug: str,
-    # ChartAnnotationScopeType (not str): the filter binds against the native
-    # ``chart_annotation_scope_type`` column, so an out-of-enum value reached the
-    # driver as a 500. Note this is the annotation scope enum, NOT MetricScopeType
-    # — annotations only ever hang off project_total/event_type/event/metric,
-    # which is exactly what the POST body already validates. Moved
-    # into Annotated[] because ruff's B008 only exempts call-defaults whose
-    # annotation it can prove immutable, and an enum class isn't on that list.
+    # Typed as ChartAnnotationScopeType (not str or MetricScopeType) to match
+    # the native Postgres enum column and return 422 on invalid values.
+    # Wrapped in Annotated[] to satisfy ruff B008.
     scope_type: Annotated[ChartAnnotationScopeType | None, Query()] = None,
     # Into Annotated[] for the same reason scope_type above is: ruff's B008
     # exempts a call-default only when it can prove the annotation immutable,

@@ -1,16 +1,11 @@
-"""One plain message through an alert destination's channel: not an alert delivery.
+"""Send a standalone plain message through an alert destination's channel.
 
-Several senders reach a destination's channel with no alert behind the message:
-the destination's **Test** button (``services/alerting/alerting_test_send``), the weekly
-plan digest and the sunset alert (``worker.tasks.alerts_digest``), and an
-extension's own notices (the Enterprise escalations). All call
-:func:`send_plain_message`, so a new channel, a changed validator or a
-private-host re-check is written once. An alert delivery does not
-come through here: ``alerts.send_alert_delivery`` threads Telegram replies,
-records ticket ids and keys PagerDuty incidents per alert group, none of which
-a plain message has.
+Used by the destination Test button, weekly digest/sunset alerts, and extension
+notices so channel validation and private-host checks stay in one place. Alert
+deliveries do not use this module because they thread Telegram replies, store
+ticket IDs, and key PagerDuty incidents per alert group.
 
-Blocking (urllib, smtplib): from a request, call it through ``asyncio.to_thread``.
+Blocking (urllib, smtplib): call via ``asyncio.to_thread`` from async code.
 """
 
 from __future__ import annotations
@@ -170,7 +165,9 @@ def _send_email(target: ChannelTarget, message: PlainMessage, relay: EmailConfig
             "(and SMTP_USERNAME/SMTP_PASSWORD if your relay requires auth)."
         )
     recipients = parse_email_recipients(validate_email_recipients(target.email_recipients))
-    # The rule a delivery follows (critique #16): the override only on an own relay.
+    # The sender override counts only on a relay the sending scope owns: an
+    # organization could otherwise spoof senders on the operator's relay. See
+    # ``EmailConfig.from_override_allowed``.
     from_address = email_sender_for(target.email_from_address, relay)
     if not from_address:
         raise ValueError("Email destination has no From: address and SMTP_FROM_ADDRESS is unset.")
@@ -247,17 +244,12 @@ _SENDERS: dict[
 def send_plain_message(
     target: ChannelTarget, message: PlainMessage, *, relay: EmailConfig | None = None
 ) -> None:
-    """Validate ``target``, re-check a free-form host, send ``message``; raise on any failure.
+    """Validate ``target``, re-check free-form hosts, and send ``message``.
 
-    The validators' messages come through as they are: the Test dialog shows
-    them. ``relay`` is the SMTP relay of the organization that owns the
-    destination's project; an email is refused without one. A ``demo_sink`` has
-    no outside channel and is refused like an unknown type.
-
-    Whether the message may leave at all is the caller's to decide first: the
-    demo zero-egress rule (``services.alerting.guards.assert_egress_allowed``) and, where it
-    applies, the destination's ``enabled`` switch, which the Test button
-    deliberately ignores.
+    Raises on any failure, and Test shows the exception text to the user.
+    ``relay`` is the owning organization's SMTP relay. Email fails without one.
+    ``demo_sink`` is refused. The caller must first call ``assert_egress_allowed``
+    and, except for Test, check the destination's ``enabled`` flag.
     """
     sender = _SENDERS.get(AlertDestinationType(target.destination_type))
     if sender is None:

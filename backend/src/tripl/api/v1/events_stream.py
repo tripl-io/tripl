@@ -1,31 +1,15 @@
-"""Project-scoped one-way Server-Sent Events stream.
+"""Project-scoped one-way Server-Sent Events stream (``/events/stream``).
 
-``GET /projects/{slug}/events/stream`` relays committed state changes (scan jobs,
-metric collections, activity, signals, project summaries) to the browser so a
-completed background job refreshes every visible surface without a reload.
+Relays committed state changes to browsers. Mounted behind authentication,
+project-scoped API key fencing, and project membership (401 anonymous, 404 for
+non-members and wrong-project keys).
 
-Auth + scope: the router is mounted with ``Depends(get_current_user)`` (see
-``router.py``), which authenticates the session/API key and, for a project-scoped
-API key, enforces that it may only reach ITS own project (``_enforce_project_scope``).
-Anonymous callers get 401; a foreign project-scoped key gets the same 404 ("Project
-not found") an unknown slug gets. The router's project-membership dependency then
-404s a caller who is not a member of the project — an owner or admin of the project's
-organization reaches every project of that organization — before the stream opens,
-so a non-member cannot even learn the slug exists. The handler resolves the slug to
-the project's id within the request's organization, 404-ing an unknown project, and
-subscribes to that id's channel.
-
-Membership is checked again while the stream is open: a stream can live for hours,
-and a member removed from the project must stop receiving its events. Every
-:data:`MEMBERSHIP_RECHECK_SECONDS` (one heartbeat interval) the generator re-reads
-the caller's project role in a short-lived session and ends the stream once it is
-``None``; the browser's reconnect then meets the 404 gate. The same re-check
-ends the stream once the session or API key that opened it is gone (signed out,
-reset, revoked or expired), so a stolen credential stops working there too.
-
-The endpoint is excluded from the OpenAPI schema (``include_in_schema=False``): SSE
-is consumed by the browser ``EventSource``, not the generated typed client, and a
-streaming ``text/event-stream`` response has no useful JSON schema.
+Those checks run only when the stream opens, and a stream can live for hours. It
+therefore re-checks the credential and project membership every
+:data:`MEMBERSHIP_RECHECK_SECONDS`, so a removed member or a revoked credential
+stops receiving events. A re-check that fails with an error also ends the stream.
+Excluded from OpenAPI (``include_in_schema=False``) because browsers consume it
+via ``EventSource``.
 """
 
 from __future__ import annotations
@@ -75,15 +59,11 @@ def membership_guard(
     interval_seconds: float = MEMBERSHIP_RECHECK_SECONDS,
     clock: Callable[[], float] = time.monotonic,
 ) -> Callable[[], Awaitable[bool]]:
-    """An ``is_disconnected`` for the SSE generator that also ends a revoked stream.
+    """Return an ``is_disconnected`` callback that also ends revoked streams.
 
-    Answers ``True`` (stop streaming) when the client went away, or when at
-    least ``interval_seconds`` passed since the last membership read and the
-    fresh read says the caller is no longer a member, or that the session
-    (``user_session_id``) or API key (``api_key_id``) the stream was opened
-    with no longer signs it in. Once revoked it stays
-    revoked. A failed read ends the stream too (fail closed): the client
-    reconnects through the membership gate, which answers for it.
+    Every ``interval_seconds``, verifies that the opening session or API key is
+    still live and the caller is still a project member. Fails closed on error
+    and stays revoked once triggered.
     """
     factory = session_factory if session_factory is not None else database.async_session
     last_checked = clock()
@@ -158,9 +138,8 @@ async def stream_project_events(
     # The response may live for hours; release the transaction and pooled
     # connection used by authentication and project lookup before streaming.
     await session.close()
-    # The channel is the project's id, resolved above within the request's
-    # organization, so a slug another organization also uses never reaches this
-    # project's stream (F20 PR3). The slug is only echoed in ``hello``.
+    # Subscribe by project_id (not slug) so same-named projects across
+    # organizations never share a stream; slug is only echoed in ``hello``.
     generator = realtime.project_response_stream(
         project_id=project_id,
         slug=slug,

@@ -103,14 +103,11 @@ def build_trigger_events(
     routing_key: str,
     structured_payload: dict[str, object],
 ) -> list[tuple[str, dict[str, object]]]:
-    """``(dedup_key, event body)`` per distinct incident in this delivery.
+    """Return ``(dedup_key, event_body)`` for each distinct incident in the delivery.
 
-    One delivery may carry items of several incidents (several scopes of one
-    rule), and each is its own PagerDuty incident: folding them into one event
-    would make the first scope's dedup key speak for all of them, and closing
-    that scope would resolve pages for scopes still firing. ``custom_details``
-    is the generic webhook's structured body narrowed to that incident's items,
-    so a PagerDuty rule can match on the same fields a webhook consumer reads.
+    Each incident gets its own event: folding several into one dedup key would
+    resolve still-firing scopes when the first closes. ``custom_details`` holds
+    the structured webhook body narrowed to that incident's items.
     """
     groups: dict[str, list[AlertDeliveryItem]] = {}
     for item in delivery.items:
@@ -170,12 +167,11 @@ def resolve_event(*, routing_key: str, dedup_key: str) -> dict[str, object]:
 def build_test_trigger_and_resolve(
     *, summary: str, component: str, message: str
 ) -> list[dict[str, object]]:
-    """The Test button's two events: a low-severity trigger and its resolve.
+    """Build a test trigger (``info`` severity) and immediate resolve pair.
 
-    ``info`` severity so a service whose urgency follows severity does not
-    wake anyone; a fresh dedup key per press so a test never folds into, or
-    resolves, a real incident. Without ``routing_key``: the plain send adds the
-    destination's (``plain.send_plain_message``).
+    Uses ``info`` severity so urgency rules avoid paging on-call, and a fresh
+    dedup key so tests never collide with real incidents. ``routing_key`` is
+    omitted; :func:`plain.send_plain_message` injects it.
     """
     dedup_key = f"tripl-test-{uuid.uuid4()}"
     trigger: dict[str, object] = {
@@ -193,13 +189,11 @@ def build_test_trigger_and_resolve(
 
 
 def send_pagerduty_event(body: dict[str, object], *, routing_key: str) -> None:
-    """POST one event; anything but 202 is a failure, and the key never leaks.
+    """POST one PagerDuty event; requires HTTP 202 and scrubs ``routing_key``.
 
-    The routing key is the credential and sits in the request BODY, so
-    ``http._safe_url_for_error`` cannot be what keeps it out of the error: PagerDuty's
-    400 answers describe the event, and a description that quoted the field
-    back would land in ``alert_deliveries.error_message``, which the API returns.
-    Scrubbing the key from whatever text comes back costs nothing and closes that.
+    ``routing_key`` sits in the request body, so PagerDuty 400 responses could
+    echo it into ``alert_deliveries.error_message`` (which the API returns).
+    Scrubbing it from error text prevents credential leakage.
     """
     try:
         status, _response = http.post_json_with_status(PAGERDUTY_EVENTS_URL, body)
