@@ -36421,8 +36421,15 @@
             "title": "Project Id"
           },
           "scan_config_id": {
-            "type": "string",
-            "format": "uuid",
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Scan Config Id"
           },
           "scan_job_id": {
@@ -36456,7 +36463,14 @@
             "title": "Rule Name"
           },
           "scan_name": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Scan Name"
           },
           "status": {
@@ -36868,8 +36882,15 @@
             "title": "Project Id"
           },
           "scan_config_id": {
-            "type": "string",
-            "format": "uuid",
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Scan Config Id"
           },
           "scan_job_id": {
@@ -36903,7 +36924,14 @@
             "title": "Rule Name"
           },
           "scan_name": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Scan Name"
           },
           "status": {

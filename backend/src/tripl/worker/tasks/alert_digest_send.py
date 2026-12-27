@@ -137,9 +137,17 @@ def send_alert_digest(self: object, delivery_ids: list[str]) -> dict[str, object
             try:
                 destination = session.get(AlertDestination, delivery.destination_id)
                 rule = session.get(AlertRule, delivery.rule_id)
-                scan_config = session.get(ScanConfig, delivery.scan_config_id)
+                scan_config = (
+                    session.get(ScanConfig, delivery.scan_config_id)
+                    if delivery.scan_config_id is not None
+                    else None
+                )
                 project = session.get(Project, delivery.project_id)
-                if destination is None or rule is None or scan_config is None:
+                if (
+                    destination is None
+                    or rule is None
+                    or (delivery.scan_config_id is not None and scan_config is None)
+                ):
                     raise ValueError(f"AlertDelivery {delivery.id} is missing related objects")
                 assert_egress_allowed(destination, project)
                 # Check before rendering to skip AI and sparkline work when a

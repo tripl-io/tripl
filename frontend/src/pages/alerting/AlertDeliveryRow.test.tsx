@@ -1208,3 +1208,21 @@ describe('AlertDeliveryRow owner notifications (F07, #260)', () => {
     expect(within(block).getByText('not a project member')).toBeInTheDocument()
   })
 })
+
+describe('AlertDeliveryRow project-wide delivery (null scan)', () => {
+  it('shows Project-wide in the scan cell, its title, and the phone line', () => {
+    renderRow(
+      mockDelivery({
+        scan_config_id: null,
+        scan_name: null,
+        status: 'sent',
+        error_message: null,
+        matched_count: 2,
+      }),
+    )
+
+    const scanCellText = screen.getByText('Project-wide')
+    expect(scanCellText).toHaveAttribute('title', 'Project-wide')
+    expect(screen.getByText('Project-wide · 2 matched')).toBeInTheDocument()
+  })
+})

@@ -429,20 +429,25 @@ function muteDurationClause(mutedUntilIso: string | null): string {
       + 'find it again under the Muted filter'
 }
 
+export function deliveryScanLabel(name: string | null): string {
+  return name ?? 'Project-wide'
+}
+
 export function muteConfirmMessage(
   group: AlertInboxGroup,
   mutedUntilIso: string | null,
 ): string {
   const scopes = nameList(group.scope_names, 'this scope')
   const reason = incidentReasonLabel(group.direction, group.scope_types)
-  const scans = nameList(group.scan_names, 'this scan')
   const rules = nameList(group.rule_names, 'this rule')
   const duration = muteDurationClause(mutedUntilIso)
+  const hasScans = group.scan_names.length > 0
+  const origin = hasScans ? `from ${group.scan_names.join(', ')} via ${rules}` : `via ${rules}`
+  const other = hasScans ? ', another scan or another rule' : ' or another rule'
   return (
-    `Silences "${reason}" on ${scopes}, from ${scans} via ${rules}, ` +
+    `Silences "${reason}" on ${scopes}, ${origin}, ` +
     `${duration}. Nothing else is silenced: the same scope ` +
-    'moving the other way, a different kind of signal on it, another scan or ' +
-    'another rule all still alert.'
+    `moving the other way, a different kind of signal on it${other} all still alert.`
   )
 }
 

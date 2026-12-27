@@ -36,8 +36,9 @@ class AlertDelivery(UUIDMixin, TimestampMixin, Base):
     project_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("projects.id", ondelete="CASCADE"),
     )
-    scan_config_id: Mapped[uuid.UUID] = mapped_column(
+    scan_config_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("scan_configs.id", ondelete="CASCADE"),
+        nullable=True,
     )
     scan_job_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("scan_jobs.id", ondelete="SET NULL"),

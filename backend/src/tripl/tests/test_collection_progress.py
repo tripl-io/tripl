@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from tripl.core.collection_progress import collection_progress_to
+from tripl.core.collection_progress import collection_progress_to, latest_settled_at
 
 HOUR = timedelta(hours=1)
 BUCKET = datetime(2026, 1, 1, 10, tzinfo=UTC)
@@ -56,4 +56,19 @@ def test_naive_datetimes_are_read_as_utc() -> None:
 
     assert collection_progress_to(last_bucket=naive_bucket, watermark=None, delta=HOUR) == (
         BUCKET + HOUR
+    )
+
+
+def test_latest_settled_at_for_daily_and_hourly_intervals() -> None:
+    settling = timedelta(minutes=120)
+    # Daily: at 01:00 the previous day is not yet settled; at 02:05 it settled at 02:00.
+    assert latest_settled_at(datetime(2026, 7, 18, 1, 0, tzinfo=UTC), "1d", settling) == datetime(
+        2026, 7, 17, 2, 0, tzinfo=UTC
+    )
+    assert latest_settled_at(datetime(2026, 7, 18, 2, 5, tzinfo=UTC), "1d", settling) == datetime(
+        2026, 7, 18, 2, 0, tzinfo=UTC
+    )
+    # Hourly at 120m settling (exact multiple of 1h): aligns with the current boundary.
+    assert latest_settled_at(datetime(2026, 7, 18, 10, 30, tzinfo=UTC), "1h", settling) == datetime(
+        2026, 7, 18, 10, 0, tzinfo=UTC
     )

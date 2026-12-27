@@ -8,9 +8,10 @@ from collections import Counter
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
 from fastapi import HTTPException
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import Select, and_, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -99,14 +100,19 @@ _NEVER_ACTED = datetime.min.replace(tzinfo=UTC)
 
 # One joined row behind an inbox group: the item that fired plus the delivery
 # that carried it and the three names the card renders.
-InboxGroupRow = tuple[AlertDeliveryItem, AlertDelivery, AlertDestination, AlertRule, ScanConfig]
+InboxGroupRow = tuple[
+    AlertDeliveryItem, AlertDelivery, AlertDestination, AlertRule, ScanConfig | None
+]
 
 # Callers may read only column attributes of these five entities. The three
 # ``noload`` collections read as empty without an error, and any other
 # relationship is not loaded. For more data, add a column here or run a second
 # query. A new ``lazy="selectin"`` collection on any of them needs a ``noload``
 # here, or every inbox request loads that whole collection.
-_INBOX_GROUP_SELECT = (
+_INBOX_GROUP_SELECT: Select[
+    AlertDeliveryItem, AlertDelivery, AlertDestination, AlertRule, ScanConfig | None
+] = cast(
+    Select[AlertDeliveryItem, AlertDelivery, AlertDestination, AlertRule, ScanConfig | None],
     select(AlertDeliveryItem, AlertDelivery, AlertDestination, AlertRule, ScanConfig)
     .options(
         noload(AlertDelivery.items),
@@ -116,7 +122,7 @@ _INBOX_GROUP_SELECT = (
     .join(AlertDelivery, AlertDelivery.id == AlertDeliveryItem.delivery_id)
     .join(AlertDestination, AlertDestination.id == AlertDelivery.destination_id)
     .join(AlertRule, AlertRule.id == AlertDelivery.rule_id)
-    .join(ScanConfig, ScanConfig.id == AlertDelivery.scan_config_id)
+    .outerjoin(ScanConfig, ScanConfig.id == AlertDelivery.scan_config_id),
 )
 
 # Total order at the ``INBOX_MAX_SOURCE_ITEMS`` cap, shared by the inbox list
@@ -135,7 +141,7 @@ def delivery_to_response(
     *,
     destination_name: str,
     rule_name: str,
-    scan_name: str,
+    scan_name: str | None,
 ) -> AlertDeliveryResponse:
     is_local = delivery.channel == AlertDestinationType.demo_sink
     return AlertDeliveryResponse(
@@ -240,7 +246,7 @@ async def list_deliveries(
             select(AlertDelivery, AlertDestination.name, AlertRule.name, ScanConfig.name)
             .join(AlertDestination, AlertDestination.id == AlertDelivery.destination_id)
             .join(AlertRule, AlertRule.id == AlertDelivery.rule_id)
-            .join(ScanConfig, ScanConfig.id == AlertDelivery.scan_config_id)
+            .outerjoin(ScanConfig, ScanConfig.id == AlertDelivery.scan_config_id)
             .where(*page_filters)
             # ``id`` breaks ``created_at`` ties from same-commit collections
             # and digests so page boundaries never repeat or skip a row.
@@ -285,7 +291,7 @@ async def get_delivery(
             select(AlertDelivery, AlertDestination.name, AlertRule.name, ScanConfig.name)
             .join(AlertDestination, AlertDestination.id == AlertDelivery.destination_id)
             .join(AlertRule, AlertRule.id == AlertDelivery.rule_id)
-            .join(ScanConfig, ScanConfig.id == AlertDelivery.scan_config_id)
+            .outerjoin(ScanConfig, ScanConfig.id == AlertDelivery.scan_config_id)
             .where(
                 AlertDelivery.project_id == project.id,
                 AlertDelivery.id == delivery_id,
@@ -539,7 +545,7 @@ def headline_item(items: Collection[AlertDeliveryItem]) -> AlertDeliveryItem:
 
 async def load_incident_items(
     session: AsyncSession, *, project_id: uuid.UUID, correlation_group_id: uuid.UUID
-) -> list[tuple[AlertDeliveryItem, uuid.UUID]]:
+) -> list[tuple[AlertDeliveryItem, uuid.UUID | None]]:
     """One incident's items with their scan ids: the rows its own card is built from."""
     rows = await _load_unwindowed_group_rows(
         session, project_id=project_id, correlation_group_ids=[correlation_group_id]
@@ -584,7 +590,7 @@ def _build_inbox_group_response(
         key=lambda rule: (rule[1], str(rule[0])),
     )
     rule_names = sorted({row[3].name for row in rows})
-    scan_names = sorted({row[4].name for row in rows})
+    scan_names = sorted({row[4].name for row in rows if row[4] is not None})
     delivery_ids = {row[1].id for row in rows}
     status = _effective_inbox_status(state, now)
     reopened_at = state.reopened_at if state is not None else None
@@ -766,7 +772,8 @@ async def count_open_incidents(
 
     Mirrors :func:`list_alert_inbox` (``INBOX_LOOKBACK_DAYS``, per-project
     ``INBOX_MAX_SOURCE_ITEMS``, ``_INBOX_SOURCE_ORDER``, and
-    :func:`_effective_inbox_status`). Omits parent joins (all FKs are NOT NULL).
+    :func:`_effective_inbox_status`). Omits parent joins (``destination_id``
+    and ``rule_id`` are NOT NULL; ``scan_config_id`` is outer-joined).
     """
     if not project_ids:
         return {}

@@ -2907,8 +2907,10 @@ empty means each run reads everything the base query returns, which the Limits
 section says in place of the lookback field. Choosing **Catalog only** never
 clears a time column you already saved.
 
-Only a monitoring scan produces metric points, so only a monitoring scan can
-raise a signal or send an alert. See
+Among scans, only a monitoring scan produces metric points, so only a monitoring
+scan can raise a signal on events or send an event alert. Fact and SQL catalog
+metrics are collected on their own schedule and give signals and alerts without a
+scan. See
 [Concepts](concepts.md#monitoring-scan-vs-catalog-only-scan) for the definitions.
 
 **Always visible (the essentials), in the order they appear:** the mode choice,

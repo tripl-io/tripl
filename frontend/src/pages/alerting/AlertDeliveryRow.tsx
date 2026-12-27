@@ -10,7 +10,7 @@ import { getScopeMonitoringPath } from "@/lib/monitoring"
 import { useCanWriteProject } from "@/lib/permissions"
 import { cn, getErrorMessage } from "@/lib/utils"
 import { formatDateTime, shortTimestampParts } from "@/lib/datetime"
-import { formatIncidentCount, scopeKindLabel } from "@/lib/alertStatus"
+import { deliveryScanLabel, formatIncidentCount, scopeKindLabel } from "@/lib/alertStatus"
 import { SILENT_ERROR_META } from "@/lib/errorFeedback"
 import { countOf } from "@/lib/plural"
 import { useConfirm } from "@/hooks/useConfirm"
@@ -361,6 +361,7 @@ export function AlertDeliveryRow({
   // table, inflating every row to ~100px; split, the wrap is deliberate and
   // exactly two lines deep, and the cell keeps the full string on its `title`.
   const compactTime = shortTimestampParts(delivery.created_at)
+  const scanLabel = deliveryScanLabel(delivery.scan_name)
   const aiExplanation = snapshotText(detail?.payload_snapshot ?? null, 'ai_explanation')
   const renderedMessage = snapshotText(detail?.payload_snapshot ?? null, 'rendered_message')
   const payloadItems = Array.isArray(detail?.payload_snapshot?.items)
@@ -449,11 +450,11 @@ export function AlertDeliveryRow({
               the two facts that tell look-alike rows apart were only in the
               expanded row. */}
           <span className="block truncate text-caption text-fg-tertiary md:hidden">
-            {delivery.scan_name} · {delivery.matched_count} matched
+            {scanLabel} · {delivery.matched_count} matched
           </span>
         </TableCell>
         <TableCell className="text-body-sm max-md:hidden">
-          <span className="block truncate" title={delivery.scan_name}>{delivery.scan_name}</span>
+          <span className="block truncate" title={scanLabel}>{scanLabel}</span>
         </TableCell>
         <TableCell className="tnum text-right text-body-sm max-md:hidden">{delivery.matched_count}</TableCell>
         <TableCell className="text-body-sm text-fg-tertiary max-md:col-span-3 max-md:row-start-4 max-md:py-0.5">

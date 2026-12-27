@@ -3,7 +3,7 @@
 Sends a fixed, clearly marked test message via ``outbound.plain.send_plain_message``
 so channel request shapes match live deliveries.
 
-Writes no ``AlertDelivery`` row: ``rule_id`` and ``scan_config_id`` are NOT NULL,
+Writes no ``AlertDelivery`` row: ``rule_id`` is NOT NULL,
 so recording a test there would falsify the delivery log ("an alert fired") and
 stamp ``AlertRuleState.last_notified_at``, silencing real alerts on cooldown.
 The route records the action in the audit log instead.

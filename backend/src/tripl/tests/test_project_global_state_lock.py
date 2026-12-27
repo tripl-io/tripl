@@ -17,13 +17,12 @@ from sqlalchemy.orm import ORMExecuteState, Session, sessionmaker
 from tripl.models.alert_rule import AlertRule
 from tripl.models.alert_rule_state import AlertRuleState
 from tripl.models.domain_enums import MetricScopeType
-from tripl.models.scan_config import ScanConfig
 from tripl.tests._metric_alerts import _seed_metric_alerting
 from tripl.worker.tasks.metrics import dispatch as metrics_dispatch
 
 
-def _state_reads(session: Session, config: ScanConfig) -> list[Any]:
-    """Every SELECT over ``alert_rule_state`` one dispatch run issues."""
+def _state_reads(session: Session, project_id: uuid.UUID, metric_id: uuid.UUID) -> list[Any]:
+    """Every SELECT over ``alert_rule_state`` one metric dispatch run issues."""
     reads: list[Any] = []
 
     def _capture(context: ORMExecuteState) -> None:
@@ -34,7 +33,7 @@ def _state_reads(session: Session, config: ScanConfig) -> list[Any]:
 
     event.listen(session, "do_orm_execute", _capture)
     try:
-        metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
+        metrics_dispatch.prepare_metric_deliveries(session, project_id, [metric_id])
     finally:
         event.remove(session, "do_orm_execute", _capture)
     return reads
@@ -76,7 +75,7 @@ def test_one_ordered_locking_read_covers_every_project_global_state(
         session.commit()
         session.expire_all()
 
-        reads = _state_reads(session, config)
+        reads = _state_reads(session, config.project_id, uuid.UUID(scope_ref))
 
         locked = [read for read in reads if "FOR UPDATE" in str(read)]
         assert len(locked) == 1, "one lock statement for the whole run"
@@ -89,10 +88,10 @@ def test_one_ordered_locking_read_covers_every_project_global_state(
         bound = {
             item
             for value in locked[0].params.values()
-            if isinstance(value, list | tuple | set | frozenset)
-            for item in value
+            for item in (value if isinstance(value, list | tuple | set | frozenset) else (value,))
         }
-        assert set(metrics_dispatch.PROJECT_GLOBAL_SCOPE_TYPES) <= bound
+        assert {MetricScopeType.metric.value, scope_ref} <= bound
+        assert MetricScopeType.lifecycle.value not in bound
         assert rule_ids <= bound
         # No other read of the project-global partition bypasses the lock.
         assert all("scan_config_id IS NULL" not in str(r) for r in reads if r is not locked[0])

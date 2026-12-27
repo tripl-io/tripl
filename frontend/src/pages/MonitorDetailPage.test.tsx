@@ -877,3 +877,26 @@ describe('MonitorDetailPage — the shared page header', () => {
     expect(heading.className).toBe(reference?.className)
   })
 })
+
+describe('MonitorDetailPage — project-wide delivery without a scan', () => {
+  it('labels a null-scan delivery row as Project-wide', async () => {
+    mockApi({
+      history: {
+        items: [
+          {
+            ...HISTORY.items[0],
+            scan_config_id: null,
+            scan_name: null,
+            status: 'sent',
+            error_message: null,
+          },
+        ],
+        total: 1,
+      },
+    })
+
+    renderDetail()
+
+    expect(await screen.findByText('Project-wide')).toBeInTheDocument()
+  })
+})

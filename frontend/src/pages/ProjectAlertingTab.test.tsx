@@ -77,13 +77,17 @@ describe('ProjectAlertingTab — guided setup', () => {
     expect(screen.getByRole('button', { name: 'Slack' })).toHaveAccessibleDescription('Post to a channel')
   })
 
-  it('names the missing scan as the first step when nothing can alert yet', async () => {
+  it('explains scans are for event alerts while fact and SQL metric alerts work without one', async () => {
     mockAlertingFetch([], { scanCount: 0 })
     renderTab()
 
     expect(await screen.findByText('Connect a data source and run a scan')).toBeInTheDocument()
+    expect(screen.getByText('No destinations or rules yet')).toBeInTheDocument()
+    expect(
+      screen.getByText(/Event alerts need a scan\. Fact and SQL metric alerts work without one/),
+    ).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Go to Scans' })).toHaveAttribute('href', '/p/demo/scans')
-    // Nothing can alert yet, so the one-step card waits for a scan.
+    // Without a scan, the one-step quick card stays hidden because its rule excludes metrics.
     expect(screen.queryByRole('heading', { name: 'Where should alerts go?' })).toBeNull()
   })
 

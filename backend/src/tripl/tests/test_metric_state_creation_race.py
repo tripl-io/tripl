@@ -157,7 +157,7 @@ def _sibling_worker_opens_the_state_first(
     competitor_id = uuid.uuid4()
     raced = {"count": 0}
 
-    def _partition_after_a_competitor_lands(scope_type: str, *, config_id: uuid.UUID) -> Any:
+    def _partition_after_a_competitor_lands(scope_type: str, *, config_id: uuid.UUID | None) -> Any:
         if raced["count"] == 0:
             raced["count"] += 1
             session.connection().execute(
@@ -228,7 +228,9 @@ def test_a_racing_sibling_config_no_longer_kills_the_whole_collection(
             last_anomaly_bucket=peer_bucket,
         )
 
-        delivery_ids = metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
+        delivery_ids = metrics_dispatch.prepare_metric_deliveries(
+            session, config.project_id, [uuid.UUID(scope_ref)]
+        )
 
         assert raced["count"] == 1, "the competitor never landed; this test proves nothing"
         assert delivery_ids == [], "the peer that opened the incident owns its first notification"
@@ -281,13 +283,20 @@ def test_the_alert_the_loser_withheld_is_delivered_by_the_next_collection(
             last_anomaly_bucket=bucket,
         )
 
-        assert metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None) == []
+        assert (
+            metrics_dispatch.prepare_metric_deliveries(
+                session, config.project_id, [uuid.UUID(scope_ref)]
+            )
+            == []
+        )
         assert raced["count"] == 1
         session.commit()
 
         # Next tick. The competitor is not re-injected (the patch fires once),
         # so this is the ordinary path over the row the race left behind.
-        second = metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
+        second = metrics_dispatch.prepare_metric_deliveries(
+            session, config.project_id, [uuid.UUID(scope_ref)]
+        )
 
         assert len(second) == 1, "a peer's unsent alert must not be lost with its state row"
         assert len(_states(session)) == 1
@@ -308,7 +317,9 @@ def test_an_uncontended_metric_scope_still_opens_its_state_and_alerts(
     with sync_session_factory() as session:
         config, _rule, scope_ref, bucket = _seed_metric_alerting(session)
 
-        delivery_ids = metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
+        delivery_ids = metrics_dispatch.prepare_metric_deliveries(
+            session, config.project_id, [uuid.UUID(scope_ref)]
+        )
 
         assert len(delivery_ids) == 1
         state = session.execute(select(AlertRuleState)).scalars().one()
@@ -564,7 +575,9 @@ def test_a_racing_sibling_config_no_longer_kills_the_incident_row(
         config, rule, scope_ref, bucket = _seed_metric_alerting(session)
         handle = _metric_incident_handle(session, rule=rule, scope_ref=scope_ref)
 
-        delivery_ids = metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
+        delivery_ids = metrics_dispatch.prepare_metric_deliveries(
+            session, config.project_id, [uuid.UUID(scope_ref)]
+        )
         assert len(delivery_ids) == 1, "the first-ever metric incident still alerts"
 
         peer_id = _a_sibling_worker_opens_the_incident(

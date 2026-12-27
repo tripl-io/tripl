@@ -86,7 +86,11 @@ def _delivery_clock(
     owner's line reads "13:00" or "Nov 26 13:00" exactly where the channel's
     line for the same incident does.
     """
-    scan_config = session.get(ScanConfig, delivery.scan_config_id)
+    scan_config = (
+        session.get(ScanConfig, delivery.scan_config_id)
+        if delivery.scan_config_id is not None
+        else None
+    )
     items = list(delivery.items)
     scan_interval = scan_config.interval if scan_config else None
     intervals = resolve_bucket_intervals(session, items, scan_interval)
@@ -95,7 +99,7 @@ def _delivery_clock(
 
 def _items_text(
     session: Session,
-    scan_config_id: uuid.UUID,
+    scan_config_id: uuid.UUID | None,
     items: list[AlertDeliveryItem],
     *,
     digest: bool,

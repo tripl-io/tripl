@@ -321,7 +321,9 @@ on every event. See
 [Source freshness](./use/feature-reference.md#source-freshness).
 
 The chain also runs backwards, which is how you get from an alert to its cause.
-An alert names the scan it came from, so **Scans** is where you start:
+An alert names the scan it came from — except a project-wide catalog metric
+alert (fact or SQL), which is sent by the metric's own collection with no scan —
+so for scan alerts **Scans** is where you start:
 open that scan, expand the run in **Recent runs**, and its **Run details** puts
 you one click from the rest. **Signals added** opens
 [Anomalies](./use/feature-reference.md) filtered to that scan, and **Alerts

@@ -170,24 +170,6 @@ def _build_digest(
         ).scalars()
     }
 
-    # Project-global scopes (``metric`` and ``lifecycle``) store NULL, but
-    # ``AlertDelivery.scan_config_id`` is NOT NULL and the Inbox joins ``ScanConfig``
-    # on it. Attribute them to the project's oldest config, or their claimed rows
-    # are deleted undelivered. Identity stays keyed on NULL. Deleting that config
-    # also deletes these deliveries (``ondelete="CASCADE"``).
-    project_global_config = None
-    if any(row.scan_config_id is None for row in claimed):
-        project_global_config = (
-            session.execute(
-                select(ScanConfig)
-                .where(ScanConfig.project_id == destination.project_id)
-                .order_by(ScanConfig.created_at, ScanConfig.id)
-                .limit(1)
-            )
-            .scalars()
-            .first()
-        )
-
     # One delivery per (rule, scan config), matching the immediate path so
     # per-rule templates stay intact. A rule's project-global scopes share the NULL group.
     grouped: dict[tuple[uuid.UUID, uuid.UUID | None], list[AlertPendingItem]] = defaultdict(list)
@@ -197,12 +179,10 @@ def _build_digest(
     delivery_ids: list[uuid.UUID] = []
     for (rule_id, scan_config_id), rows in grouped.items():
         rule = rules.get(rule_id)
-        config = project_global_config if scan_config_id is None else configs.get(scan_config_id)
-        if rule is None or config is None:
-            # Either the rule or the scan was deleted while these alerts waited,
-            # or this is the project-global group in a project with no
-            # scan config left at all to render it against. The rows are still
-            # claimed and deleted below, so this cannot loop.
+        config = None if scan_config_id is None else configs.get(scan_config_id)
+        if rule is None or (scan_config_id is not None and config is None):
+            # Either the rule or the scan was deleted while these alerts waited.
+            # The rows are still claimed and deleted below, so this cannot loop.
             continue
         # Re-check enabled and mute at flush time; skipping drops these claimed
         # rows at the delete below rather than deferring them past the mute.

@@ -1295,10 +1295,10 @@ def test_creating_a_scan_config_cannot_move_the_metric_cooldown_anchor(
     from tripl.tests._metric_alerts import _add_rule, _seed_spiked_metric
 
     with sync_session_factory() as session:
-        config, _metric = _seed_spiked_metric(session)
+        config, metric = _seed_spiked_metric(session)
         _add_rule(session, config, include_metrics=True)
 
-        first = metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
+        first = metrics_dispatch.prepare_metric_deliveries(session, config.project_id, [metric.id])
         assert len(first) == 1
         state = session.execute(
             select(AlertRuleState).where(AlertRuleState.scope_type == _METRIC_SCOPE)
@@ -1316,7 +1316,8 @@ def test_creating_a_scan_config_cannot_move_the_metric_cooldown_anchor(
         _add_sibling_config(session, config, id_int=0)
 
         assert (
-            metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None) == []
+            metrics_dispatch.prepare_metric_deliveries(session, config.project_id, [metric.id])
+            == []
         ), (
             "the open metric incident is inside its cooldown; creating a scan "
             "config must not make it a first-ever firing again"
@@ -1345,12 +1346,13 @@ def test_deleting_a_scan_config_no_longer_destroys_the_shared_metric_state(
     from tripl.tests._metric_alerts import _add_rule, _seed_spiked_metric
 
     with sync_session_factory() as session:
-        config, _metric = _seed_spiked_metric(session)
+        config, metric = _seed_spiked_metric(session)
+        project_id, metric_id = config.project_id, metric.id
         _add_rule(session, config, include_metrics=True)
-        survivor_config = _add_sibling_config(session, config, id_int=0)
+        _add_sibling_config(session, config, id_int=0)
 
         assert (
-            len(metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)) == 1
+            len(metrics_dispatch.prepare_metric_deliveries(session, project_id, [metric_id])) == 1
         )
         state = _metric_states(session)[0]
         notified_at = _utc_now()
@@ -1362,10 +1364,9 @@ def test_deleting_a_scan_config_no_longer_destroys_the_shared_metric_state(
         session.delete(config)
         session.commit()
 
-        assert (
-            metrics_dispatch._prepare_alert_deliveries(session, survivor_config, scan_job_id=None)
-            == []
-        ), "deleting a scan config must not reset a project-global cooldown"
+        assert metrics_dispatch.prepare_metric_deliveries(session, project_id, [metric_id]) == [], (
+            "deleting a scan config must not reset a project-global cooldown"
+        )
 
         states = _metric_states(session)
         assert len(states) == 1
@@ -1404,29 +1405,17 @@ def test_a_buffered_metric_alert_survives_deleting_a_scan_config(
 def test_a_project_global_metric_alert_is_delivered_by_the_digest(
     sync_session_factory: sessionmaker[Session],
 ) -> None:
-    """THE GATE. A NULL-anchored buffered row must be SENT, not skipped and deleted.
+    """A NULL-anchored buffered row is minted as a NULL-scan digest delivery.
 
-    ``_build_digest`` groups by ``(rule_id, scan_config_id)``, resolves the config
-    from a dict loaded by id, and ``continue``s when it finds none — while every
-    claimed row is deleted unconditionally at the end of the same function. A
-    metric row storing NULL would therefore be dropped from every digest AND
-    destroyed, silently and permanently, within a minute of the new worker
-    booting (the flusher ticks every 60s).
-
-    So the assertion is deliberately two-sided: a delivery EXISTS, carrying the
-    metric item and a real scan name, and the buffer emptied. A test that only
-    checked the buffer emptied would pass while losing the alert.
-
-    Delete the ``project_global_config`` fallback in ``alert_flush`` and the
-    delivery assertions go red while the buffer one still passes — which is the
-    whole reason both are here.
+    ``_build_digest`` groups by ``(rule_id, scan_config_id)`` and passes
+    ``config=None`` for the project-global group, producing a delivery with
+    ``scan_config_id=None`` and ``scan_name=None`` while emptying the buffer.
     """
     with sync_session_factory() as session:
         config, destination, rule = _seed(session)
         _put_on_a_cadence(session, destination)
         scope_ref = str(uuid.uuid4())
         _buffer_metric(session, config, destination, rule, scope_ref=scope_ref)
-        config_id, config_name = config.id, config.name
 
     result, enqueued = _run_flush(sync_session_factory)
 
@@ -1443,38 +1432,43 @@ def test_a_project_global_metric_alert_is_delivered_by_the_digest(
         )
         assert [item.scope_type for item in items] == [_METRIC_SCOPE]
         assert [item.scope_ref for item in items] == [scope_ref]
-        # The delivery is ATTRIBUTED to a scan (its column is NOT NULL and the
-        # inbox INNER JOINs on it) even though the signal belongs to no scan.
-        # Presentation, resolved deterministically — it keys nothing.
-        assert delivery.scan_config_id == config_id
+        assert delivery.scan_config_id is None
         snapshot = delivery.payload_snapshot
         assert isinstance(snapshot, dict)
-        assert snapshot["scan_name"] == config_name
+        assert snapshot["scan_name"] is None
         assert session.execute(select(AlertPendingItem)).scalars().all() == []
 
 
-def test_a_project_global_metric_row_with_no_scan_left_is_skipped_not_raised(
+def test_a_project_global_metric_row_with_no_scan_left_is_delivered_with_null_scan(
     sync_session_factory: sessionmaker[Session],
 ) -> None:
-    """The genuinely unresolvable case still degrades the way the deleted-rule one does.
-
-    A project whose every scan config has been deleted has nothing to render a
-    digest against, so the ``continue`` has to stand — and the row still has to
-    be claimed, or the flusher would retry it every 60 seconds forever.
-    """
+    """A project with no scan left still delivers a buffered project-global metric."""
     with sync_session_factory() as session:
         config, destination, rule = _seed(session)
         _put_on_a_cadence(session, destination)
-        _buffer_metric(session, config, destination, rule, scope_ref=str(uuid.uuid4()))
+        scope_ref = str(uuid.uuid4())
+        _buffer_metric(session, config, destination, rule, scope_ref=scope_ref)
         session.delete(config)
         session.commit()
 
     result, enqueued = _run_flush(sync_session_factory)
 
-    assert result["deliveries"] == 0
-    assert enqueued == []
+    assert result["deliveries"] == 1
+    assert len(enqueued) == 1
     with sync_session_factory() as session:
-        assert session.execute(select(AlertDelivery)).scalars().all() == []
+        delivery = session.execute(select(AlertDelivery)).scalars().one()
+        assert delivery.scan_config_id is None
+        snapshot = delivery.payload_snapshot
+        assert isinstance(snapshot, dict)
+        assert snapshot["scan_name"] is None
+        items = (
+            session.execute(
+                select(AlertDeliveryItem).where(AlertDeliveryItem.delivery_id == delivery.id)
+            )
+            .scalars()
+            .all()
+        )
+        assert [(item.scope_type, item.scope_ref) for item in items] == [(_METRIC_SCOPE, scope_ref)]
         assert session.execute(select(AlertPendingItem)).scalars().all() == []
 
 
@@ -1870,12 +1864,12 @@ def test_an_inbox_acknowledgement_on_a_metric_incident_is_honoured_by_every_scan
     from tripl.tests._metric_alerts import _add_rule, _seed_spiked_metric
 
     with sync_session_factory() as session:
-        config, _metric = _seed_spiked_metric(session)
+        config, metric = _seed_spiked_metric(session)
         rule = _add_rule(session, config, include_metrics=True)
-        other = _add_sibling_config(session, config, id_int=0)
+        _add_sibling_config(session, config, id_int=0)
 
-        (delivery_id,) = metrics_dispatch._prepare_alert_deliveries(
-            session, config, scan_job_id=None
+        (delivery_id,) = metrics_dispatch.prepare_metric_deliveries(
+            session, config.project_id, [metric.id]
         )
         session.commit()
 
@@ -1901,9 +1895,10 @@ def test_an_inbox_acknowledgement_on_a_metric_incident_is_honoured_by_every_scan
         state.status = "acknowledged"
         session.commit()
 
-        assert metrics_dispatch._prepare_alert_deliveries(session, other, scan_job_id=None) == [], (
-            "an acknowledged project-global incident must not page from another scan"
-        )
+        assert (
+            metrics_dispatch.prepare_metric_deliveries(session, config.project_id, [metric.id])
+            == []
+        ), "an acknowledged project-global incident must not page on a later pass"
         session.commit()
 
         assert len(session.execute(select(AlertDelivery)).scalars().all()) == 1
@@ -1931,10 +1926,11 @@ def test_a_metric_scope_releases_the_acknowledgement_only_when_it_fires_again(
     from tripl.tests._metric_alerts import _add_rule, _seed_spiked_metric
 
     with sync_session_factory() as session:
-        config, _metric = _seed_spiked_metric(session)
+        config, metric = _seed_spiked_metric(session)
         _add_rule(session, config, include_metrics=True)
         assert (
-            len(metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)) == 1
+            len(metrics_dispatch.prepare_metric_deliveries(session, config.project_id, [metric.id]))
+            == 1
         )
         session.commit()
 
@@ -1954,7 +1950,10 @@ def test_a_metric_scope_releases_the_acknowledgement_only_when_it_fires_again(
         session.execute(delete(MetricAnomaly))
         session.commit()
 
-        assert metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None) == []
+        assert (
+            metrics_dispatch.prepare_metric_deliveries(session, config.project_id, [metric.id])
+            == []
+        )
         session.commit()
         session.expire_all()
 
@@ -1967,7 +1966,7 @@ def test_a_metric_scope_releases_the_acknowledgement_only_when_it_fires_again(
         for row in saved:
             session.add(MetricAnomaly(**row))
         session.commit()
-        metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
+        metrics_dispatch.prepare_metric_deliveries(session, config.project_id, [metric.id])
         session.commit()
         session.expire_all()
 
@@ -2002,26 +2001,22 @@ def test_the_digest_buffer_carries_the_handle_the_immediate_path_would_mint(
     from tripl.tests._metric_alerts import _add_rule, _seed_spiked_metric
 
     with sync_session_factory() as session:
-        config, _metric = _seed_spiked_metric(session)
+        config, metric = _seed_spiked_metric(session)
         rule = _add_rule(session, config, include_metrics=True)
-        other = _add_sibling_config(session, config, id_int=0)
+        _add_sibling_config(session, config, id_int=0)
         destination = session.execute(select(AlertDestination)).scalars().one()
         _put_on_a_cadence(session, destination)
 
-        held: list[int] = []
-        for scan in (config, other):
+        for _ in range(2):
             assert (
-                metrics_dispatch._prepare_alert_deliveries(
-                    session, scan, scan_job_id=None, buffered=held
-                )
+                metrics_dispatch.prepare_metric_deliveries(session, config.project_id, [metric.id])
                 == []
             ), "a destination on a cadence mints nothing now; it buffers"
         session.commit()
-        assert held == [1, 1], "both scans offered the same project-wide signal"
 
         buffered = session.execute(select(AlertPendingItem)).scalars().one()
         assert buffered.scan_config_id is None
-        assert buffered.observation_count == 2
+        assert buffered.observation_count == 2, "both passes offered the same signal"
         assert buffered.correlation_group_id == metrics_dispatch._correlation_group_id(
             scan_config_id=None,
             rule_id=rule.id,
@@ -2505,10 +2500,11 @@ def test_a_resolved_incident_stays_resolved_until_a_new_firing_and_the_reopen_is
     from tripl.tests._metric_alerts import _add_rule, _seed_spiked_metric
 
     with sync_session_factory() as session:
-        config, _metric = _seed_spiked_metric(session)
+        config, metric = _seed_spiked_metric(session)
         _add_rule(session, config, include_metrics=True)
         assert (
-            len(metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)) == 1
+            len(metrics_dispatch.prepare_metric_deliveries(session, config.project_id, [metric.id]))
+            == 1
         )
         session.commit()
 
@@ -2529,7 +2525,8 @@ def test_a_resolved_incident_stays_resolved_until_a_new_firing_and_the_reopen_is
         # Several quiet collections: none of them is a firing.
         for _ in range(3):
             assert (
-                metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None) == []
+                metrics_dispatch.prepare_metric_deliveries(session, config.project_id, [metric.id])
+                == []
             )
             session.commit()
         session.expire_all()
@@ -2542,7 +2539,7 @@ def test_a_resolved_incident_stays_resolved_until_a_new_firing_and_the_reopen_is
         for row in saved:
             session.add(MetricAnomaly(**row))
         session.commit()
-        metrics_dispatch._prepare_alert_deliveries(session, config, scan_job_id=None)
+        metrics_dispatch.prepare_metric_deliveries(session, config.project_id, [metric.id])
         session.commit()
         session.expire_all()
         state = session.execute(select(AlertCorrelationState)).scalars().one()

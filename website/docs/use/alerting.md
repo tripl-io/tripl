@@ -5,10 +5,11 @@ sidebar_position: 6
 
 # Alerting rules
 
-Alerting turns the anomaly and drift **signals** tripl finds during a scan into
-notifications and tickets. You configure it per project on the **Alerts** page
-(**Alerts**). Any member can read alerting config; creating,
-editing, retrying, or muting requires the **editor** or **owner** role.
+Alerting turns the anomaly and drift **signals** tripl finds during scans and
+catalog metric collections into notifications and tickets. You configure it per
+project on the **Alerts** page (**Alerts**). Any member can read alerting
+config; creating, editing, retrying, or muting requires the **editor** or
+**owner** role.
 
 The model has three layers:
 
@@ -37,7 +38,7 @@ re-dispatches down the normal path and succeeds. See
 ## Where signals come from
 
 A rule never invents an alert — it reacts to **signals** the anomaly detector
-produces on each scan. In short: for each scope the detector compares the latest
+produces on each scan and after each fact or SQL metric collection. In short: for each scope the detector compares the latest
 bucket against a seasonal baseline and scores the gap as
 `z = (actual − expected) / spread`, recording a **spike** or **drop** when
 `|z| ≥ sigma_threshold` (default 4) and the expected volume clears
@@ -407,6 +408,14 @@ ticket is per rule by contract; bundling either would cost more than it buys.
 Their alerts are still held and released on the schedule — only the packing
 differs.
 
+**Immediate rules vs. metric collections.** On an immediate destination, fact
+metrics are batched per project and interval, while each SQL metric collects and
+sends its own message (separate from scan alerts). On a digest cadence, all the
+fact and SQL metric alerts of one rule go out together in one message, on every
+channel. A rule that also matched scan signals sends those in a separate message.
+Only Slack and email can put both in the same message, and only when more than one
+rule on the destination matched in that window.
+
 :::note
 **On a cadence, the cadence is the rate limit.** A rule's
 [cooldown](#rules--what-fires-an-alert) is not applied a second time on top of
@@ -705,6 +714,10 @@ of the incident's latest unbroken run (`span_to` is when it was last seen),
 the separate runs they formed. All four are `null` on an **immediate** delivery,
 whose item is one bucket, and on deliveries recorded before they existed; read
 `bucket` there.
+
+For a **project-wide** alert that no scan produced (fact and SQL catalog metric
+alerts, and project-wide digests), `"scan"` keeps its object shape with nulls:
+`{"id": null, "name": null}`.
 
 :::warning `percent_delta` is `null` when there is no baseline
 `"percent_delta"` is **`null`**, not `0`, whenever `"expected_count"` is
@@ -1493,6 +1506,8 @@ In the rule editor, **Placeholders** lists the ones each template accepts.
 - **Message-level:** `${project_name}`, `${project_slug}`, `${org_slug}`,
   `${channel}`, `${destination_name}`, `${rule_name}`, `${scan_name}`,
   `${matched_count}`, `${items_count}`, `${items_text}`, `${footer_line}`.
+  For an alert no scan produced (fact and SQL metric alerts, or a project-wide
+  digest), `${scan_name}` renders as `Project-wide`.
 
   The default message templates name the project in the first line
   (`[tripl · Shop] 2 alerts`), list the items, put the rule, the scan and the
@@ -2583,14 +2598,15 @@ and tightened nothing".
 3. *(Optional)* **Simulate** it over recent days to confirm it isn't noisy — and
    try a stricter threshold there before saving one, see
    [Replaying a what-if without saving it](#replaying-a-what-if-without-saving-it).
-4. **Save.** The next scan that produces a matching signal sends a delivery and
-   records it in the Inbox and Delivery log views.
+4. **Save.** The next scan or catalog metric collection that produces a matching
+   signal sends a delivery and records it in the Inbox and Delivery log views.
 
 The Delivery log can be filtered to a single scan with
 `?scan=<scan_config_id>` — `/p/<slug>/alerting?scan=<scan_config_id>`.
 That is the link behind a scan run's **Alerts queued** counter, so an alert
-naming a scan is reachable from the run that queued it. An id the project does
-not have degrades to **All**.
+naming a scan is reachable from the run that queued it. Project-wide deliveries
+(alerts no scan produced, such as fact and SQL metric alerts) are left out when
+a scan filter is active. An id the project does not have degrades to **All**.
 
 If alerts don't arrive, see
 [Troubleshooting → "alerts never fire"](./troubleshooting.md). For the broader

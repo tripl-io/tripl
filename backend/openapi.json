@@ -666,9 +666,16 @@
             "type": "string"
           },
           "scan_config_id": {
-            "format": "uuid",
-            "title": "Scan Config Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Config Id"
           },
           "scan_job_id": {
             "anyOf": [
@@ -683,8 +690,15 @@
             "title": "Scan Job Id"
           },
           "scan_name": {
-            "title": "Scan Name",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Name"
           },
           "sent_at": {
             "anyOf": [
@@ -1099,9 +1113,16 @@
             "type": "string"
           },
           "scan_config_id": {
-            "format": "uuid",
-            "title": "Scan Config Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Config Id"
           },
           "scan_job_id": {
             "anyOf": [
@@ -1116,8 +1137,15 @@
             "title": "Scan Job Id"
           },
           "scan_name": {
-            "title": "Scan Name",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Name"
           },
           "sent_at": {
             "anyOf": [

@@ -21,7 +21,7 @@ from tripl.core.adapters.measure_validator import (
     quote_sql_literal,
 )
 from tripl.core.bucketing import floor_to_bucket, to_utc
-from tripl.core.collection_progress import collection_progress_to
+from tripl.core.collection_progress import collection_progress_to, latest_settled_at
 from tripl.core.collection_schedule import (
     METRIC_DEFINITION_DISPATCH_ADVISORY_LOCK_KEY,
     metric_collection_in_progress,
@@ -75,6 +75,7 @@ from tripl.services.metrics.metrics_service import (
 from tripl.services.projects.owner_membership import require_project_member_owners
 from tripl.services.projects.project_lookup import resolve_project_id
 from tripl.services.scans.data_source_scope import load_project_data_source
+from tripl.services.scans.source_freshness import load_metric_settling_delays
 from tripl.services.search.search_service import reindex_main_branch
 from tripl.services.signals.monitoring_utils import (
     classify_signal_state,
@@ -881,12 +882,15 @@ def _collection_schedule(
     latest_bucket: datetime | None,
     *,
     now: datetime,
+    settling_delay: timedelta | None,
 ) -> tuple[datetime | None, bool]:
     """Return ``(next_collection_at, collection_due)`` using scheduler semantics.
 
     Applies to active ``fact``/``sql`` metrics with an interval. Checks error
     cooldown first, then compares ``collection_progress_to`` against the bucket
-    boundary (earliest due boundary; scheduler polls every 5 minutes).
+    boundary and, for monitored metrics with ``last_collected_at``, the settling
+    instant (scheduler polls every 5 minutes). ``settling_delay`` is ``None`` for a
+    project that does not score its metrics.
     """
     status = (
         metric.status if isinstance(metric.status, MetricStatus) else MetricStatus(metric.status)
@@ -915,7 +919,17 @@ def _collection_schedule(
     )
     if progress_to is None or progress_to < current_boundary:
         return moment, True
-    return current_boundary + delta, False
+    next_at = current_boundary + delta
+    if (
+        settling_delay is not None
+        and is_metric_monitored(metric)
+        and metric.last_collected_at is not None
+    ):
+        settled_at = latest_settled_at(moment, interval_code, settling_delay)
+        if to_utc(metric.last_collected_at) < settled_at:
+            return moment, True
+        next_at = min(next_at, settled_at + delta)
+    return next_at, False
 
 
 async def get_metric_definition_enriched(
@@ -929,10 +943,12 @@ async def get_metric_definition_enriched(
             MetricValue.scan_config_id.is_(None),
         )
     )
+    settling_delays = await session.run_sync(load_metric_settling_delays, [metric.project_id])
     next_collection_at, collection_due = _collection_schedule(
         metric,
         latest_bucket,
         now=datetime.now(UTC),
+        settling_delay=settling_delays.get(metric.project_id),
     )
     return MetricDefinitionDetailResponse.model_validate(metric).model_copy(
         update={
